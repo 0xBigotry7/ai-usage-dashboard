@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { clampPercent, HUB_VERSION, numberOrNull, toIsoTime } from "./shared.mjs";
+import { clampPercent, clientEnvironment, HUB_VERSION, numberOrNull, toIsoTime } from "./shared.mjs";
 
 // Claude's own plan-usage endpoint: the same data the /usage dialog in Claude
 // Code shows. It is a plain GET against the signed-in account and does not
@@ -163,10 +163,7 @@ function isExpired(credentials, now) {
 // whenever it sends a request. The flags limit the request and managed
 // settings still apply.
 export function renewWithClaudeCode(binary, env) {
-  const childEnv = { HOME: homedir(), PATH: env.PATH || "/usr/bin:/bin" };
-  for (const key of ["USER", "LOGNAME", "TMPDIR", "LANG", "CLAUDE_CONFIG_DIR"]) {
-    if (env[key]?.trim()) childEnv[key] = env[key];
-  }
+  const childEnv = clientEnvironment(env, ["CLAUDE_CONFIG_DIR"]);
   return new Promise((resolve) => {
     const child = execFile(
       binary,

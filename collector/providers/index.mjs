@@ -4,10 +4,9 @@ import { collectAntigravityUsage } from "./antigravity.mjs";
 import { claudeOAuthUsageEnabled } from "../claude-oauth-usage.mjs";
 import { collectClaudeCodeUsage, collectClaudeFableUsage } from "./claude-code.mjs";
 import { collectCodexUsage } from "./codex.mjs";
-import { collectCursorUsage, collectGrokBotUsage } from "./cursor.mjs";
 import { collectDeepSeekBalance } from "./deepseek.mjs";
 import { collectGitHubCopilotUsage } from "./github-copilot.mjs";
-import { collectGrokUsage, groupGrokSharedUsage } from "./grok.mjs";
+import { collectGrokUsage } from "./grok.mjs";
 import { collectKimiUsage } from "./kimi.mjs";
 import { collectMuseUsage } from "./muse.mjs";
 import { collectOpenAIAdminUsage } from "./openai-api.mjs";
@@ -17,6 +16,32 @@ import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 
 const coordinators = new Map();
+
+// What each source looked like on the previous cycle. A change is written to
+// the collector log, one line per change, so an outage can be traced to the
+// moment it began and the reason the source gave. Nothing is logged while a
+// source stays as it is.
+const lastSeen = new Map();
+
+function logTransitions(providers) {
+  const present = new Set();
+  for (const provider of providers) {
+    present.add(provider.id);
+    const reading = provider.state === "ready" && provider.windows?.length ? "reading" : "no reading";
+    const signature = `${provider.state}|${reading}|${provider.source}`;
+    if (lastSeen.get(provider.id) === signature) continue;
+    const first = !lastSeen.has(provider.id);
+    lastSeen.set(provider.id, signature);
+    const why = provider.state !== "ready" || reading === "no reading" ? provider.message : null;
+    console.log(
+      `[source] ${new Date().toISOString()} ${provider.id}: ${first ? "started as" : "now"} ` +
+        `${provider.state}, ${reading}, via ${provider.source}${why ? ` (${why})` : ""}`,
+    );
+  }
+  for (const id of lastSeen.keys()) {
+    if (!present.has(id)) lastSeen.delete(id);
+  }
+}
 
 export const providerAdapters = [
   {
@@ -91,21 +116,9 @@ export const providerAdapters = [
   },
   {
     id: "grok",
-    name: "Grok",
+    name: "Grok Build",
     configured: (env) => Boolean(env.USAGE_HUB_GROK_BIN?.trim()),
     collect: collectGrokUsage,
-  },
-  {
-    id: "cursor",
-    name: "Cursor",
-    configured: (env) => env.USAGE_HUB_CURSOR_DESKTOP === "1",
-    collect: collectCursorUsage,
-  },
-  {
-    id: "grok-bot",
-    name: "Grok Bot",
-    configured: (env) => env.USAGE_HUB_CURSOR_DESKTOP === "1",
-    collect: collectGrokBotUsage,
   },
   {
     id: "antigravity",
@@ -161,10 +174,6 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     return cache.coordinator.collect([adapter], sourceEnv, options);
   }));
   const providers = results.flat();
-  return groupGrokSharedUsage(providers).map((result) => {
-    const provider = { ...result };
-    delete provider.sharedWeekStart;
-    delete provider.cursorAccount;
-    return provider;
-  });
+  logTransitions(providers);
+  return providers;
 }

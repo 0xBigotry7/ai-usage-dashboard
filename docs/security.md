@@ -32,9 +32,15 @@ These goals depend on keeping real values outside source-controlled files.
   configuration, and session saving disabled. Managed settings, policy-configured
   hooks, and a gateway configured by policy still apply to this request. Leave
   automatic renewal off on centrally managed machines. It is off by default.
-- The Cursor and Grok Bot readers use the access token the Cursor desktop app
-  stores, in memory only. When Cursor stores that token encrypted, the readers
-  report it as unreadable and stop; they do not access the encryption key.
+- Where a vendor's own CLI can report usage, the collector asks that CLI
+  instead of handling a token: Codex (`codex app-server`, rate-limit read),
+  Grok Build (its billing request over ACP) and Antigravity (`agy usage`).
+  Each CLI owns its sign-in and renews it. The CLI is started with only
+  `HOME`, `PATH`, locale and proxy variables, so keys from the private env
+  file never reach it.
+- The readers that took a token from the Cursor desktop app were removed.
+  Cursor stores that token encrypted, and the collector does not undo
+  another product's protection.
 - Optional provider keys (Kimi, OpenAI Admin, OpenRouter, DeepSeek, GitHub
   Copilot) are entered through a non-echoing prompt and stored in
   `~/.usage-hub/env` with mode `0600`, written via an atomic rename.

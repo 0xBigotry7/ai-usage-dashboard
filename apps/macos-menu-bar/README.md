@@ -33,9 +33,9 @@ perform those sign-ins. Off skips the adapter.
 
 Gemini and Muse launchers are independent opt-ins for installed apps.
 A Muse manual snapshot is a separate source. The optional Claude per-model
-reader requires a signed-in account that reports that limit. Grok Build and
-Bot share a card only when their unified weekly window matches, and Cursor
-keeps its own billing cycle.
+reader requires a signed-in account that reports that limit. One Grok Build
+card covers the Grok subscription, including the desktop app formerly called
+Cursor.
 
 Preferences, including any entered API keys, stay in the owner's local
 `~/.usage-hub/desktop-connections.json` with mode 0600. API keys are stored

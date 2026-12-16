@@ -900,16 +900,10 @@ private struct CompactQuotaCard: View {
         if provider.sourceKind == "manual", let balance = provider.balance {
             return "Referral bonus: \(balance.approximate == true ? "≈" : "")\(formatTokens(balance.value)) tokens"
         }
-        if provider.id == "cursor", let onDemand = provider.usageDetails?.first(where: { $0.label == "On-demand usage" }) {
-            return "On-demand usage: \(onDemand.value)"
-        }
         if provider.id == "antigravity",
            let window = provider.windows.first(where: { $0.id != provider.primaryWindow?.id }),
            let used = window.usedPercent {
             return "\(antigravityGroup(window)) \(formatPercent(max(0, 100 - used))) left"
-        }
-        if provider.id == "grok-bot", let balance = provider.balance {
-            return "\(balance.label) \(formatBalance(balance))"
         }
         if let window = provider.windows.first(where: {
             $0.id != provider.primaryWindow?.id && ($0.id.contains("five_hour") || $0.durationSeconds == 18_000)
@@ -1087,8 +1081,8 @@ private struct ProviderRow: View {
                 VStack(spacing: 9) {
                     ForEach(provider.windows) { window in
                         WindowRow(window: window, accent: accent,
-                                  reportPace: provider.readings?.isEmpty != false && !["grok-bot", "antigravity"].contains(provider.id),
-                                  showReset: provider.id != "cursor" && (provider.id != "antigravity" || window.resetsAt != nil))
+                                  reportPace: provider.readings?.isEmpty != false && provider.id != "antigravity",
+                                  showReset: provider.id != "antigravity" || window.resetsAt != nil)
                     }
                 }
             }
@@ -1309,8 +1303,7 @@ private struct SourceReadingView: View {
                 Text(freshnessText(date)).foregroundStyle(.secondary)
             }
             ForEach(reading.windows) { window in
-                let digits = reading.id == "grok-bot" ? 4 : 0
-                let percent = formatPercent(window.usedPercent, fractionDigits: digits)
+                let percent = formatPercent(window.usedPercent)
                 let original = window.usedPercent.map { "\($0)%" } ?? percent
                 row(window.label, window.usedPercent == nil ? percent : "\(percent) used").help(original)
                 if let reset = parseISO8601(window.resetsAt) {
@@ -1428,9 +1421,8 @@ private enum BrandAssets {
         "deepseek": "deepseek",
         "openrouter": "openrouter",
         "github-copilot": "githubcopilot",
-        "grok": "grok",
-        "grok-bot": "grok",
-        "cursor": "cursor",
+        // Grok Build keeps the mark of the desktop app it absorbed.
+        "grok": "cursor",
         "antigravity": "antigravity-mark",
     ]
     private static let palette: [String: [String]] = {
@@ -1501,9 +1493,8 @@ private func freshnessText(_ date: Date) -> String {
     return localDateTime(date)
 }
 
-private func formatPercent(_ value: Double?, fractionDigits: Int = 0) -> String {
+private func formatPercent(_ value: Double?) -> String {
     guard let value else { return "—" }
-    if fractionDigits > 0 { return "\(formatCompactNumber(value, maximumFractionDigits: fractionDigits))%" }
     return "\(Int(value.rounded()))%"
 }
 
@@ -2000,9 +1991,6 @@ private func launchBundledCollector(
 }
 
 private func quotaResetCaption(_ provider: UsageProvider) -> String {
-    if provider.id == "cursor", let billingEnd = provider.usageDetails?.first(where: { $0.label == "Billing period ends" }) {
-        return "Billing ends \(billingEnd.value)"
-    }
     guard let window = provider.primaryWindow else { return "No quota window" }
     if let reset = parseISO8601(window.resetsAt), reset >= Date() {
         return "Resets \(reset.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"

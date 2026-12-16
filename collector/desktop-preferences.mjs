@@ -30,7 +30,6 @@ export function sourceConfiguration(id, desktop, base) {
       else if (typeof value === "string" && value.trim()) overrides[key] = value.trim();
     }
     if (id === "claude-fable") overrides.USAGE_HUB_CLAUDE_OAUTH_USAGE = "1";
-    if (id === "cursor" || id === "grok-bot") overrides.USAGE_HUB_CURSOR_DESKTOP = "1";
   }
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   const fields = catalog.get(id)?.fields ?? [];

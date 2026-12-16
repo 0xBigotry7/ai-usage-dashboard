@@ -11,8 +11,6 @@ const PROVIDER_ORDER = [
   "deepseek",
   "opencode-go",
   "grok",
-  "cursor",
-  "grok-bot",
   "antigravity",
 ];
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;

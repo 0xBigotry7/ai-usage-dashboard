@@ -69,6 +69,19 @@ the version links below resolve once their tags are pushed.
 - Claude sign-in renewal writes one line per attempt to the collector log, so
   a renewal that keeps failing can be diagnosed.
 
+### Changed
+
+- Sources that have a vendor CLI now ask that CLI for usage instead of
+  handling its token, because the CLI owns and renews its own sign-in. Codex
+  uses `codex app-server` when `USAGE_HUB_CODEX_BIN` is set (the stored
+  sign-in remains the fallback), and Antigravity uses `agy usage` in place of
+  driving the terminal interface.
+- The Grok card is named Grok Build and is the only card for the Grok
+  subscription. The Cursor and Grok Bot readers are removed: Cursor encrypts
+  the sign-in they depended on.
+- Every change in a source's state is written to the collector log with the
+  reason the source gave.
+
 ## [0.10.2] - 2026-08-04
 
 ### Added

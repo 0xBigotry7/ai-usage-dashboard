@@ -2,9 +2,14 @@
   {
     "id": "codex",
     "name": "OpenAI Codex",
-    "method": "CLI sign-in",
-    "help": "Sign in with Codex first. The collector reads its local OAuth account. Leave the folder empty to use the default.",
+    "method": "CLI executable or CLI sign-in",
+    "help": "Select the Codex executable and the collector asks it for the account rate limits; the CLI renews its own sign-in. Without it the collector reads the stored sign-in, which stops when that access token expires. Leave the folder empty to use the default.",
     "fields": [
+      {
+        "key": "USAGE_HUB_CODEX_BIN",
+        "label": "Codex executable",
+        "kind": "executable"
+      },
       {
         "key": "CODEX_HOME",
         "label": "Codex data folder",
@@ -57,7 +62,7 @@
     "id": "grok",
     "name": "Grok Build",
     "method": "CLI executable",
-    "help": "Select your installed Grok executable after completing its sign-in.",
+    "help": "Select your installed Grok executable after completing its sign-in. One card covers the Grok subscription, including the desktop app formerly called Cursor.",
     "fields": [
       {
         "key": "USAGE_HUB_GROK_BIN",
@@ -67,36 +72,10 @@
     ]
   },
   {
-    "id": "grok-bot",
-    "name": "Grok Bot",
-    "method": "Desktop sign-in",
-    "help": "Uses your linked Cursor session for Bot billing. The session stays on this Mac. Cursor versions that encrypt the saved sign-in cannot be read.",
-    "fields": [
-      {
-        "key": "USAGE_HUB_CURSOR_DB",
-        "label": "Cursor state database",
-        "kind": "file"
-      }
-    ]
-  },
-  {
-    "id": "cursor",
-    "name": "Cursor",
-    "method": "Desktop sign-in",
-    "help": "Uses the signed-in desktop client. The data file is optional for standard installations. Cursor versions that encrypt the saved sign-in cannot be read.",
-    "fields": [
-      {
-        "key": "USAGE_HUB_CURSOR_DB",
-        "label": "Cursor state database",
-        "kind": "file"
-      }
-    ]
-  },
-  {
     "id": "antigravity",
     "name": "Antigravity",
     "method": "CLI executable",
-    "help": "Select agy after signing in. If agy requests workspace trust, open it in ~/Library/Application Support/AIUsageDashboard/agy-workspace and review the prompt.",
+    "help": "Select agy after signing in. The collector runs its own quota command, agy usage, and never touches the sign-in.",
     "fields": [
       {
         "key": "USAGE_HUB_AGY_BIN",

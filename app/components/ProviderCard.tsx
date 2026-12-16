@@ -53,10 +53,7 @@ export const ProviderCard = memo(function ProviderCard({
   const stale = providerHealth(provider, now) === "stale";
   const isManual = provider.sourceKind === "manual";
   const isAntigravity = provider.id === "antigravity";
-  const billingPeriod = provider.id === "cursor"
-    ? provider.usageDetails?.find((detail) => detail.label === "Billing period ends")
-    : null;
-  const usageDetails = provider.usageDetails?.filter((detail) => detail !== billingPeriod);
+  const usageDetails = provider.usageDetails;
   const usedPercent = primary?.usedPercent ?? null;
   const remainingPercent = usedPercent === null ? null : clamp(100 - usedPercent);
   const resetDate = resetWindow?.resetDate;
@@ -101,9 +98,9 @@ export const ProviderCard = memo(function ProviderCard({
             </dl>
           </div>
           <div className="quota-reset">
-            <span>{billingPeriod?.label ?? (fiveHour && fiveHour !== primary ? "5-hour reset" : "Resets")}</span>
+            <span>{fiveHour && fiveHour !== primary ? "5-hour reset" : "Resets"}</span>
             <div>
-              {billingPeriod ? <strong>{billingPeriod.value}</strong> : resetDate ? (
+              {resetDate ? (
                 <time dateTime={resetDate}>{formatResetDate(resetDate)}</time>
               ) : keyReset.resetsAt ? (
                 <>
@@ -126,7 +123,7 @@ export const ProviderCard = memo(function ProviderCard({
                   window={window}
                   reset={lookupReset(resets, provider.id, window)}
                   compact={isSingleWindow}
-                  showReset={!isSingleWindow && provider.id !== "cursor" && (!isAntigravity || Boolean(window.resetsAt))}
+                  showReset={!isSingleWindow && (!isAntigravity || Boolean(window.resetsAt))}
                 />
               ))}
             </div>
@@ -188,7 +185,7 @@ export const ProviderCard = memo(function ProviderCard({
                   <div key={window.id}>
                     <dt>{window.label}</dt>
                     <dd title={window.usedPercent === null ? undefined : `${window.usedPercent}%`}>
-                      {formatPercent(window.usedPercent, reading.id === "grok-bot" ? 4 : 0)}{window.usedPercent === null ? "" : " used"}
+                      {formatPercent(window.usedPercent)}{window.usedPercent === null ? "" : " used"}
                     </dd>
                   </div>
                 ))}
