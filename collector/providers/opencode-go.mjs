@@ -12,7 +12,7 @@ const OPENCODE_GO = {
   id: "opencode-go",
   name: "OpenCode Go",
   shortName: "OC",
-  accent: "#9be7c4",
+  accent: "#d2d2d2",
   authMessage:
     "OpenCode Go key was rejected by the usage endpoint. Check OPENCODE_GO_API_KEY, or create a new key in the OpenCode console.",
 };

@@ -16,6 +16,7 @@ const BRAND_ASSETS: Record<string, string> = {
   kimi: "/brands/kimi.svg",
   deepseek: "/brands/deepseek.svg",
   openrouter: "/brands/openrouter.svg",
+  "opencode-go": "/brands/opencode.svg",
   "github-copilot": "/brands/githubcopilot.svg",
   // Grok Build keeps the mark of the desktop app it absorbed.
   grok: "/brands/cursor.svg",

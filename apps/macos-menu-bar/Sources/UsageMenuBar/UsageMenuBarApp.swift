@@ -1420,6 +1420,7 @@ private enum BrandAssets {
         "kimi": "kimi",
         "deepseek": "deepseek",
         "openrouter": "openrouter",
+        "opencode-go": "opencode",
         "github-copilot": "githubcopilot",
         // Grok Build keeps the mark of the desktop app it absorbed.
         "grok": "cursor",
@@ -2046,6 +2047,8 @@ private struct WidgetPoolDetail: View {
 private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var store = UsageStore()
     private var dashboardWindow: NSWindow?
+    private var dashboardCloseObserver: NSObjectProtocol?
+    private var hasDockIcon = false
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
@@ -2110,6 +2113,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateMenuVisibility() {
+        updateDockPresence()
         if !UserDefaults.standard.bool(forKey: "showMenuBarItem") {
             if let item = statusItem {
                 popover?.performClose(nil)
@@ -2175,9 +2179,44 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             window.center()
             dashboardWindow = window
+            dashboardCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                // The window still counts as visible while it is closing.
+                DispatchQueue.main.async { self?.updateDockPresence() }
+            }
         }
+        // The Dock icon has to exist before a minimized window can come back
+        // out of it, so the app becomes a regular one first.
+        NSApp.setActivationPolicy(.regular)
+        if dashboardWindow?.isMiniaturized == true { dashboardWindow?.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
         dashboardWindow?.makeKeyAndOrderFront(nil)
+        updateDockPresence()
+    }
+
+    // This is a background (accessory) app: no Dock icon and no place in
+    // Command-Tab. With the menu bar item off, which is the default, a
+    // minimized or closed dashboard had no way back short of launching the
+    // app again. One visible way in is therefore kept at all times: the Dock
+    // icon while the dashboard window exists, on screen or minimized, and
+    // also whenever the menu bar item is off. Clicking it reopens the window.
+    private func updateDockPresence() {
+        guard !ProcessInfo.processInfo.arguments.contains("--demo") else { return }
+        let windowExists = dashboardWindow.map { $0.isVisible || $0.isMiniaturized } ?? false
+        let menuBarItemShown = UserDefaults.standard.bool(forKey: "showMenuBarItem")
+        let wanted: NSApplication.ActivationPolicy = windowExists || !menuBarItemShown ? .regular : .accessory
+        if NSApp.activationPolicy() != wanted { NSApp.setActivationPolicy(wanted) }
+        if wanted == .regular, !hasDockIcon {
+            // The bundle ships no icon file, so the Dock would show a blank
+            // placeholder. Draw the dashboard's own mark instead.
+            let renderer = ImageRenderer(content: AppMark(needsAttention: false).frame(width: 36, height: 36).scaleEffect(6).frame(width: 256, height: 256))
+            renderer.scale = 2
+            if let icon = renderer.nsImage {
+                NSApp.applicationIconImage = icon
+                hasDockIcon = true
+            }
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -2204,6 +2243,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let dashboardCloseObserver { NotificationCenter.default.removeObserver(dashboardCloseObserver) }
         collectorHealthTimer?.invalidate()
         collectorHealthTimer = nil
         collectorSupervisor?.stop()
