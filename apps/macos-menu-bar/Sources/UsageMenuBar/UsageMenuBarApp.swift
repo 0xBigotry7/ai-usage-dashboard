@@ -8,7 +8,7 @@ import WidgetKit
 
 private let defaultStaleInterval: TimeInterval = 10 * 60
 private let claudeStaleInterval: TimeInterval = 45 * 60
-private let notificationThresholdOptions = [70, 80, 90]
+private let notificationThresholdOptions = Array(stride(from: 50, through: 95, by: 5))
 
 private enum PreferenceKey {
     static let notificationsEnabled = "usage-menu.notifications-enabled"
@@ -746,35 +746,17 @@ private struct MenuBarPanel: View {
 
                 Spacer()
 
-                Picker("Card size", selection: $cardSizeRaw) {
-                    ForEach(CardSize.allCases, id: \.rawValue) { size in
-                        Text(size.title).tag(size.rawValue)
-                    }
-                }
-                .pickerStyle(.menu)
-                .controlSize(.mini)
-                .frame(width: 138)
-                .help("How large the plan cards are drawn, here and in the notch panel.")
+                CardSizeChooser(selection: $cardSizeRaw)
                 Toggle("Notch panel", isOn: $showNotchPanel)
                     .toggleStyle(.switch).controlSize(.mini)
                     .help("Show each plan beside the notch in turn, and open every card when the pointer rests there.")
                 Toggle("Menu bar", isOn: $showMenuBar)
                     .toggleStyle(.switch).controlSize(.mini)
-                Picker(
-                    "Alert at",
-                    selection: Binding(
-                        get: { store.notificationThreshold },
-                        set: { store.setNotificationThreshold($0) }
-                    )
-                ) {
-                    ForEach(notificationThresholdOptions, id: \.self) { threshold in
-                        Text("\(threshold)% used").tag(threshold)
-                    }
-                }
-                .pickerStyle(.menu)
-                .controlSize(.mini)
-                .disabled(!store.notificationsEnabled)
-                .frame(width: 112)
+                AlertThresholdStepper(
+                    value: store.notificationThreshold,
+                    options: notificationThresholdOptions,
+                    set: { store.setNotificationThreshold($0) }
+                )
             }
 
             HStack {
@@ -2507,6 +2489,93 @@ private struct WidgetPoolDetail: View {
     }
 }
 
+// Three blocks, small to large: the card size is the block you click.
+private struct CardSizeChooser: View {
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Card size")
+            HStack(spacing: 1) {
+                ForEach(Array(CardSize.allCases.reversed().enumerated()), id: \.element.rawValue) { index, size in
+                    let chosen = CardSize.stored(selection) == size
+                    Button { selection = size.rawValue } label: {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(chosen ? Color.primary : Color.secondary.opacity(0.6))
+                            .frame(width: 7 + CGFloat(index) * 3, height: 9 + CGFloat(index) * 3.5)
+                            .frame(width: 26, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(chosen ? 0.14 : 0)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(size.title) cards")
+                    .accessibilityLabel("\(size.title) cards")
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
+// The share of a limit at which it turns red and, with alerts on, notifies.
+// Step it with the buttons, or scroll over the number.
+private struct AlertThresholdStepper: View {
+    let value: Int
+    let options: [Int]
+    let set: (Int) -> Void
+    @StateObject private var scroll = RailScroll()
+    @State private var travelled: CGFloat = 0
+
+    private func step(_ direction: Int) {
+        guard let index = options.firstIndex(of: value) ?? options.firstIndex(where: { $0 >= value }) else { return }
+        let next = min(options.count - 1, max(0, index + direction))
+        if options[next] != value { set(options[next]) }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Alert at")
+            HStack(spacing: 0) {
+                button("minus", direction: -1, enabled: value > (options.first ?? value))
+                Text("\(value)%")
+                    .fontWeight(.semibold).monospacedDigit()
+                    .foregroundStyle(gaugeAlertColor)
+                    .frame(width: 38)
+                button("plus", direction: 1, enabled: value < (options.last ?? value))
+            }
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+            .onHover { scroll.hovering = $0 }
+            .help("A limit turns red once this much of it is used. Scroll here to change it.")
+        }
+        // One adjustable element: pressing a merged group would step it down.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Alert at")
+        .accessibilityValue("\(value) percent used")
+        .accessibilityAdjustableAction { direction in step(direction == .increment ? 1 : -1) }
+        .onAppear {
+            scroll.apply = { delta in
+                travelled += delta
+                if abs(travelled) >= 10 {
+                    step(travelled > 0 ? 1 : -1)
+                    travelled = 0
+                }
+            }
+            scroll.start()
+        }
+        .onDisappear { scroll.stop() }
+    }
+
+    private func button(_ symbol: String, direction: Int, enabled: Bool) -> some View {
+        Button { step(direction) } label: {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).frame(width: 24, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+        .disabled(!enabled)
+        .accessibilityLabel(direction < 0 ? "Lower the alert threshold" : "Raise the alert threshold")
+    }
+}
+
 // MARK: - Notch panel
 
 private enum NotchMetrics {
@@ -2522,7 +2591,7 @@ private enum NotchMetrics {
     static let tickInterval: TimeInterval = 7
 
     static func openHeight(notchHeight: CGFloat, scale: CGFloat) -> CGFloat {
-        notchHeight + 8 + gaugeCardHeight * scale + 8 + footerHeight + 12
+        notchHeight + 8 + gaugeCardHeight * scale + 8 + footerHeight * scale + 12
     }
 
     // Five cards across, or as much of that as the screen has room for.
@@ -2633,9 +2702,9 @@ private struct NotchIsland: View {
             HStack(spacing: 8) {
                 // The installation's mark, or its name where none is set.
                 Text(store.displayMark)
-                    .font(.system(size: 12.5, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
+                    .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
                 Spacer()
-                Text(updatedText).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(updatedText).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary)
                 RailArrows(offset: $railOffset, maxOffset: railMax, scale: state.scale)
             }
             .frame(height: state.notchHeight)
@@ -2665,7 +2734,7 @@ private struct NotchIsland: View {
                     Text("Pay-as-you-go").foregroundStyle(.secondary)
                     ForEach(prepaid) { provider in
                         HStack(spacing: 6) {
-                            GlassLogo(provider: provider, size: 22)
+                            GlassLogo(provider: provider, size: 22 * state.scale)
                             Text(provider.name).fontWeight(.semibold)
                             Text(provider.balance.map { formatBalance($0) } ?? "—")
                                 .fontWeight(.semibold).monospacedDigit()
@@ -2679,8 +2748,8 @@ private struct NotchIsland: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
             }
-            .font(.system(size: 12))
-            .frame(height: NotchMetrics.footerHeight)
+            .font(.system(size: 12 * state.scale))
+            .frame(height: NotchMetrics.footerHeight * state.scale)
             .padding(.horizontal, 6)
             .padding(.top, 8)
         }
