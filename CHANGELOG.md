@@ -63,6 +63,11 @@ the version links below resolve once their tags are pushed.
   and a collector whose app was killed stops instead of being adopted by the
   next launch.
 
+- Resolve the advisories that made the dependency audit gate fail on every
+  pull request: cross-spawn (critical), ws through the Cloudflare tooling
+  (high), semver, terser and minimatch. Only `package-lock.json` changed; see
+  `docs/dependency-security.md`.
+
 ## [0.10.2] - 2026-08-04
 
 ### Added
