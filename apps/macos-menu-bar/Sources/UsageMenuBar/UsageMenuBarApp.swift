@@ -1427,6 +1427,7 @@ private enum BrandAssets {
         "kimi": "kimi",
         "deepseek": "deepseek",
         "openrouter": "openrouter",
+        "opencode-go": "opencode",
         "github-copilot": "githubcopilot",
         "grok": "grok",
         "grok-bot": "grok",
