@@ -16,6 +16,7 @@ const BRAND_ASSETS: Record<string, string> = {
   kimi: "/brands/kimi.svg",
   deepseek: "/brands/deepseek.svg",
   openrouter: "/brands/openrouter.svg",
+  "opencode-go": "/brands/opencode.svg",
   "github-copilot": "/brands/githubcopilot.svg",
   grok: "/brands/grok.svg",
   "grok-bot": "/brands/grok.svg",
