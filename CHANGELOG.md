@@ -13,6 +13,33 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- macOS: a plan card draws every limit that can stop work as a ring. Limits
+  on one allowance sit inside each other, longest window outermost (OpenCode
+  Go: month, week, 5 hours); a second allowance in the same plan is a smaller
+  dial (Antigravity: Gemini and Claude models). The headline is the longest
+  window, so a nearly spent month is no longer hidden behind a fresh week.
+  A card that has more than one arrangement offers them as dots, and the
+  choice is kept per source. The Fable weekly limit is a ring on the Claude
+  card instead of a card of its own. Rings keep the source’s colour and turn
+  red only at the “Alert at” threshold. The collector describes the rings
+  once (`gauge` in the snapshot) for every surface to draw.
+- macOS: “Card size” draws the plan cards large, medium or small, in the
+  dashboard and in the notch panel alike.
+- macOS: the cards are plates of glass, and “Opacity” in the dashboard sets
+  how clear or frosted they are. Marks and rings use each source’s own brand
+  colour on dark backgrounds (Claude `#D97757`, Kimi `#1783FF`, DeepSeek
+  `#4D6BFE`, Antigravity and Gemini `#3186FF`, Codex `#7A9DFF`, Grok white)
+  in place of the lightened tints `palette.json` carried.
+- macOS: a panel that opens out of the notch. Collapsed, it shows one plan
+  at a time beside the camera housing, changing every 7 seconds; resting
+  the pointer there opens every plan’s card in one row, over full-screen
+  apps too. More cards than fit slide sideways instead of wrapping. It
+  leaves the notch itself to Blurt while Blurt runs, and stays out of the
+  way while Blurt’s own island is in use. It is off until “Notch panel” is
+  turned on in the dashboard; `aiusage-dashboard://notch` opens it for a few
+  seconds.
+- `USAGE_HUB_BRAND_NAME` and `USAGE_HUB_BRAND_MARK` give an installation its
+  own name and mark in the macOS app.
 - Native macOS six-card overview with no main scrolling list, per-card quota,
   reset and freshness information, and on-demand token/window details.
 - Single-row original-color menu-bar icons with percentages, plus paging for
