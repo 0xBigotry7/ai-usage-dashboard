@@ -4,11 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { normalizeCodexUsage } from "../collector/providers/codex.mjs";
-import { normalizeDeepSeekBalance } from "../collector/providers/deepseek.mjs";
+import {
+  collectDeepSeekBalance,
+  normalizeDeepSeekBalance,
+} from "../collector/providers/deepseek.mjs";
 import { normalizeGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
 import { normalizeKimiUsage } from "../collector/providers/kimi.mjs";
 import { normalizeOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
-import { normalizeOpenRouterUsage } from "../collector/providers/openrouter.mjs";
+import {
+  collectOpenRouterUsage,
+  normalizeOpenRouterUsage,
+} from "../collector/providers/openrouter.mjs";
 import { providerCatalog } from "../collector/providers/index.mjs";
 import { createProviderRefreshCoordinator } from "../collector/provider-refresh.mjs";
 import { estimateWeeklyQuotaTokens } from "../collector/quota-estimate.mjs";
@@ -24,7 +30,12 @@ import {
   parseEnvAssignment,
   resolvePollIntervalMs,
 } from "../collector/shared.mjs";
-import { createHistoryStore, HistoryStore } from "../collector/history.mjs";
+import {
+  createHistoryStore,
+  estimateBalanceSpend,
+  HistoryStore,
+  withBalanceSpend,
+} from "../collector/history.mjs";
 
 test("estimates a missing reset from the latest observed quota drop", () => {
   const resetsAt = estimateNextResetAt({
@@ -628,6 +639,180 @@ test("history records cached last-good data at its original observation time", (
   }
 });
 
+function prepaidProvider(value, updatedAt, extra = {}) {
+  return {
+    id: "deepseek",
+    name: "DeepSeek API",
+    state: "ready",
+    billing: "prepaid",
+    updatedAt,
+    windows: [],
+    balance: { label: "Available balance (CNY)", value, unit: "CNY" },
+    ...extra,
+  };
+}
+
+function withBalanceHistory(run) {
+  const directory = mkdtempSync(join(tmpdir(), "usage-balance-test-"));
+  const history = new HistoryStore(join(directory, "history.db"));
+  // Whole hours, so every reading lands in its own five-minute bucket.
+  const now = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000);
+  const hoursAgo = (hours) =>
+    new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const record = (value, hours, extra) =>
+    history.save([prepaidProvider(value, hoursAgo(hours), extra)], now);
+  try {
+    run({ history, now, hoursAgo, record });
+  } finally {
+    history.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test("only the prepaid adapters are marked, on good and failed readings alike", async () => {
+  assert.equal(normalizeDeepSeekBalance({ balance_infos: [] }).billing, "prepaid");
+  assert.equal(normalizeOpenRouterUsage({ data: {} }).billing, "prepaid");
+  // No key means no request is made; the result must still be listed with
+  // the balances, not among the plan cards.
+  for (const collect of [collectDeepSeekBalance, collectOpenRouterUsage]) {
+    const result = await collect({});
+    assert.equal(result.state, "needs_configuration");
+    assert.equal(result.billing, "prepaid");
+  }
+  assert.equal(normalizeCodexUsage({}).billing, undefined);
+  assert.equal(syntheticProvider().billing, undefined);
+});
+
+test("history keeps a prepaid balance apart from the quota windows", () => {
+  withBalanceHistory(({ history, now, hoursAgo, record }) => {
+    record(110, 2);
+    // Same five-minute bucket: the later reading replaces the earlier one.
+    record(109.5, 1);
+    history.save(
+      [prepaidProvider(109.25, new Date(Date.parse(hoursAgo(1)) + 60_000).toISOString())],
+      now,
+    );
+    // Not prepaid, not ready, or without a figure: nothing to record.
+    history.save(
+      [
+        prepaidProvider(50, hoursAgo(1), { id: "kimi", billing: undefined }),
+        prepaidProvider(60, hoursAgo(1), { id: "openrouter", state: "error" }),
+        prepaidProvider(0, hoursAgo(1), { id: "other", balance: null }),
+      ],
+      now,
+    );
+
+    const rows = history.database
+      .prepare(
+        `SELECT provider_id AS id, window_id AS windowId, used_percent AS usedPercent,
+                remaining_value AS remaining, captured_at AS capturedAt
+         FROM usage_history ORDER BY captured_at ASC`,
+      )
+      .all()
+      .map((row) => ({ ...row }));
+    assert.deepEqual(rows, [
+      { id: "deepseek", windowId: "balance", usedPercent: null, remaining: 110, capturedAt: hoursAgo(2) },
+      {
+        id: "deepseek", windowId: "balance", usedPercent: null, remaining: 109.25,
+        capturedAt: new Date(Date.parse(hoursAgo(1)) + 60_000).toISOString(),
+      },
+    ]);
+    // The trend feed carries quota percentages only.
+    assert.deepEqual(history.recent(24), []);
+  });
+});
+
+test("balance spend adds up the drops and leaves top-ups out", () => {
+  withBalanceHistory(({ history, now, hoursAgo, record }) => {
+    assert.equal(history.balanceSpend("deepseek", 7, now), null);
+    record(100, 72);
+    assert.equal(history.balanceSpend("deepseek", 7, now), null);
+    record(99.87, 48); // spent 0.13
+    record(199.87, 36); // topped up 100
+    record(199.87, 24); // idle
+    record(197.37, 0); // spent 2.5
+    record(42, 1, { id: "openrouter" }); // another account's balance
+
+    assert.deepEqual(history.balanceSpend("deepseek", 7, now), {
+      amount: 2.63,
+      since: hoursAgo(72),
+      periodSeconds: 72 * 3_600,
+    });
+    // A shorter look-back starts at the first reading inside it.
+    assert.deepEqual(history.balanceSpend("deepseek", 1, now), {
+      amount: 2.5,
+      since: hoursAgo(24),
+      periodSeconds: 24 * 3_600,
+    });
+    // Readings after `now` are not part of the period.
+    assert.deepEqual(history.balanceSpend("deepseek", 7, new Date(hoursAgo(30))), {
+      amount: 0.13,
+      since: hoursAgo(72),
+      periodSeconds: 36 * 3_600,
+    });
+    assert.equal(history.balanceSpend("openrouter", 7, now), null);
+    assert.equal(history.balanceSpend("unknown", 7, now), null);
+  });
+});
+
+test("pace and runway stay empty until the readings span a full day", () => {
+  const balance = { label: "Balance", value: 60, unit: "CNY" };
+  const since = "2030-01-01T00:00:00.000Z";
+
+  assert.deepEqual(
+    estimateBalanceSpend(balance, { amount: 9, since, periodSeconds: 3 * 86_400 }),
+    { amount: 9, unit: "CNY", since, periodSeconds: 3 * 86_400, perDay: 3, runwayDays: 20, estimated: true },
+  );
+  // Twenty-three hours of readings: the amount is reported, nothing is projected.
+  assert.deepEqual(
+    estimateBalanceSpend(balance, { amount: 9, since, periodSeconds: 23 * 3_600 }),
+    { amount: 9, unit: "CNY", since, periodSeconds: 23 * 3_600, perDay: null, runwayDays: null, estimated: true },
+  );
+  // Nothing spent: a pace of zero, and no runway to divide by it.
+  const idle = estimateBalanceSpend(balance, { amount: 0, since, periodSeconds: 86_400 });
+  assert.equal(idle.perDay, 0);
+  assert.equal(idle.runwayDays, null);
+  assert.equal(estimateBalanceSpend(balance, null), null);
+  assert.equal(estimateBalanceSpend(null, { amount: 9, since, periodSeconds: 86_400 }), null);
+});
+
+test("spend is attached to prepaid sources read on this machine only", () => {
+  withBalanceHistory(({ history, now, hoursAgo, record }) => {
+    record(100, 48);
+    record(96, 0);
+    const relayed = { amount: 1, unit: "CNY", since: hoursAgo(1), periodSeconds: 60, perDay: null, runwayDays: null, estimated: true };
+    const plan = syntheticProvider();
+    const [first, failed, remote, untouched] = withBalanceSpend(
+      [
+        prepaidProvider(96, hoursAgo(0)),
+        prepaidProvider(96, hoursAgo(0), { state: "error", balance: null }),
+        prepaidProvider(96, hoursAgo(0), { sourceKind: "remote_snapshot", spend: relayed }),
+        plan,
+      ],
+      history,
+      now,
+    );
+    assert.deepEqual(first.spend, {
+      amount: 4, unit: "CNY", since: hoursAgo(48), periodSeconds: 48 * 3_600,
+      perDay: 2, runwayDays: 48, estimated: true,
+    });
+    assert.equal(failed.spend, null);
+    assert.equal(remote.spend, relayed);
+    assert.equal(untouched, plan);
+    assert.equal("spend" in untouched, false);
+
+    // A history store that cannot answer must not take the reading with it.
+    const broken = { balanceSpend() { throw new Error("database is locked"); } };
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      assert.equal(withBalanceSpend([prepaidProvider(96, hoursAgo(0))], broken, now)[0].spend, null);
+    } finally {
+      console.warn = warn;
+    }
+  });
+});
+
 test("resolves the poll interval with a fallback for unparseable values", () => {
   assert.equal(resolvePollIntervalMs("120000"), 120_000);
   // "5m" is not a number; it must fall back instead of poisoning
@@ -689,6 +874,7 @@ test("createHistoryStore falls back to a no-op store on a corrupt database", () 
     // reads come back empty instead of throwing.
     store.save([syntheticProvider()], new Date());
     assert.deepEqual(store.recent(24), []);
+    assert.equal(store.balanceSpend("deepseek"), null);
     store.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });

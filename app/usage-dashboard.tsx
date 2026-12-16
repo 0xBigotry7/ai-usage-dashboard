@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { AccessGate } from "./components/AccessGate";
+import { BalanceStrip } from "./components/BalanceStrip";
 import { ConnectionAlert } from "./components/ConnectionAlert";
 import { ControlDock } from "./components/ControlDock";
 import { DashboardFooter } from "./components/DashboardFooter";
@@ -40,8 +41,14 @@ export function UsageDashboard({
   } = useUsageData();
   const [controlsOpen, setControlsOpen] = useState(false);
 
-  const { visibleProviders, resolvedResets, riskCount, summary } =
-    useDashboardModel({ data, history, hiddenProviders, warningThreshold });
+  const {
+    visibleProviders,
+    planProviders,
+    prepaidProviders,
+    resolvedResets,
+    riskCount,
+    summary,
+  } = useDashboardModel({ data, history, hiddenProviders, warningThreshold });
 
   const refresh = useCallback(() => void load(true), [load]);
   const toggleControls = useCallback(
@@ -128,23 +135,29 @@ export function UsageDashboard({
 
               <ConnectionAlert error={error} onRetry={refresh} />
 
-              <ProviderGrid
-                providers={visibleProviders}
-                hasProviders={Boolean(data?.providers.length)}
-                error={error}
-                history={history}
-                resets={resolvedResets}
-                warningThreshold={warningThreshold}
-                now={now}
-                onOpenControls={openControls}
-                onRetry={refresh}
-              />
+              {/* With only prepaid sources on screen the grid has nothing to
+                  show, and its empty state would claim they are hidden. */}
+              {planProviders.length || !prepaidProviders.length ? (
+                <ProviderGrid
+                  providers={planProviders}
+                  hasProviders={Boolean(data?.providers.length)}
+                  error={error}
+                  history={history}
+                  resets={resolvedResets}
+                  warningThreshold={warningThreshold}
+                  now={now}
+                  onOpenControls={openControls}
+                  onRetry={refresh}
+                />
+              ) : null}
 
               {historyTruncated ? (
                 <p className="history-truncated" role="note">
                   History truncated; showing only the most recent data
                 </p>
               ) : null}
+
+              <BalanceStrip providers={prepaidProviders} now={now} />
 
               <DashboardFooter collectorVersion={data?.collector.version} />
             </>

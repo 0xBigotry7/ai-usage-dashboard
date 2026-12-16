@@ -21,6 +21,17 @@ struct MenuPresentationCheck {
         assert(providers.count == 6)
         assert(Set(providers.compactMap { $0["id"] as? String }).count == 6)
         assert(providers.allSatisfy { $0["plan"] as? String == "Demo data" })
-        print("Menu presentation checks passed (pagination, token basis, synthetic fixture).")
+        let prepaid = providers.filter { $0["billing"] as? String == "prepaid" }
+        assert(prepaid.compactMap { $0["id"] as? String } == ["deepseek"], "The demo shows one pay-as-you-go source")
+        assert((prepaid[0]["spend"] as? [String: Any])?["runwayDays"] as? Double == 12)
+        assert(menuPrepaidCaption(runwayDays: 12.4, spend: "$4.9") == "7-day spend $4.9 · ≈ 12 days left")
+        assert(menuPrepaidCaption(runwayDays: 1.2, spend: "$4.9") == "7-day spend $4.9 · ≈ 1 day left")
+        assert(menuPrepaidCaption(runwayDays: 0.3, spend: "$4.9") == "7-day spend $4.9 · ≈ under 1 day left")
+        assert(menuPrepaidCaption(runwayDays: 9_000, spend: "$4.9") == "7-day spend $4.9 · ≈ 365+ days left")
+        assert(menuPrepaidCaption(runwayDays: nil, spend: "$4.9") == "7-day spend $4.9")
+        assert(menuPrepaidCaption(runwayDays: 12.4, spend: nil) == "≈ 12 days left")
+        assert(menuPrepaidCaption(runwayDays: .nan, spend: nil) == "Tracking spend")
+        assert(menuPrepaidCaption(runwayDays: nil, spend: nil) == "Tracking spend")
+        print("Menu presentation checks passed (pagination, token basis, prepaid caption, synthetic fixture).")
     }
 }

@@ -16,6 +16,11 @@ const DEEPSEEK = {
 
 const DEFAULT_BALANCE_URL = "https://api.deepseek.com/user/balance";
 
+// A prepaid balance has no total and no reset, so clients list it apart from
+// the subscription cards. Failed readings carry the mark too, or a broken
+// source would jump back among the plans.
+const BILLING = "prepaid";
+
 export function normalizeDeepSeekBalance(
   payload,
   updatedAt = new Date().toISOString(),
@@ -35,6 +40,7 @@ export function normalizeDeepSeekBalance(
     shortName: DEEPSEEK.shortName,
     accent: DEEPSEEK.accent,
     state: "ready",
+    billing: BILLING,
     plan: "API Account",
     source: "DeepSeek Balance API",
     sourceKind: "api_key",
@@ -72,6 +78,7 @@ export async function collectDeepSeekBalance(env = process.env) {
       updatedAt,
     );
     result.state = "needs_configuration";
+    result.billing = BILLING;
     result.tokenUsage = null;
     return result;
   }
@@ -86,11 +93,9 @@ export async function collectDeepSeekBalance(env = process.env) {
     });
     return normalizeDeepSeekBalance(payload, updatedAt);
   } catch (error) {
-    return providerError(
-      DEEPSEEK,
-      error,
-      "DeepSeek Balance API",
-      updatedAt,
-    );
+    return {
+      ...providerError(DEEPSEEK, error, "DeepSeek Balance API", updatedAt),
+      billing: BILLING,
+    };
   }
 }

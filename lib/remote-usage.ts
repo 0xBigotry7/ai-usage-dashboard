@@ -254,6 +254,45 @@ function sanitizeReadings(value: unknown) {
   });
 }
 
+const DAY_SECONDS = 86_400;
+
+// Unlike a clamped reading, an out-of-range spend figure is dropped: pulling
+// a negative amount up to zero would report "nothing spent".
+function numberWithin(value: unknown, minimum: number, maximum: number) {
+  const bounded = boundedNumber(value, minimum, maximum);
+  return bounded === value ? bounded : null;
+}
+
+// The amount, its unit and its starting time are the reading; without any of
+// them there is nothing honest to show, so the whole field is dropped.
+function sanitizeSpend(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const input = value as Record<string, unknown>;
+  const amount = numberWithin(input.amount, 0, Number.MAX_SAFE_INTEGER);
+  const periodSeconds = numberWithin(input.periodSeconds, 0, 31_536_000);
+  const since = safeIso(input.since);
+  const unit = boundedString(input.unit, 20);
+  if (amount === null || periodSeconds === null || !since || unit === null) {
+    return null;
+  }
+  // A pace worked out from less than a day of readings is never passed on,
+  // whatever the sender claims.
+  const projected = periodSeconds >= DAY_SECONDS;
+  return {
+    amount,
+    unit,
+    since,
+    periodSeconds,
+    perDay: projected
+      ? numberWithin(input.perDay, 0, Number.MAX_SAFE_INTEGER)
+      : null,
+    runwayDays: projected
+      ? numberWithin(input.runwayDays, 0, Number.MAX_SAFE_INTEGER)
+      : null,
+    estimated: true as const,
+  };
+}
+
 function sanitizeProvider(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
@@ -298,6 +337,9 @@ function sanitizeProvider(value: unknown) {
         ? input.accent
         : "#7bf1a8",
     state,
+    ...(input.billing === "prepaid"
+      ? { billing: "prepaid" as const, spend: sanitizeSpend(input.spend) }
+      : {}),
     plan: boundedString(input.plan, 80),
     source: boundedString(input.source, 80) || "Remote collector",
     sourceKind: boundedString(input.sourceKind, 40),
