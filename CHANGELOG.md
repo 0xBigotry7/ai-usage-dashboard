@@ -63,6 +63,12 @@ the version links below resolve once their tags are pushed.
   and a collector whose app was killed stops instead of being adopted by the
   next launch.
 
+- macOS: the dashboard window can always be found again. The app is a
+  background app with no Dock icon, and with the menu bar item off (the
+  default) a minimized or closed window had no way back. It now shows its
+  Dock icon while the window exists, and whenever the menu bar item is off;
+  clicking it reopens the window.
+
 - Resolve the advisories that made the dependency audit gate fail on every
   pull request: cross-spawn (critical), ws through the Cloudflare tooling
   (high), semver, terser and minimatch. Only `package-lock.json` changed; see
