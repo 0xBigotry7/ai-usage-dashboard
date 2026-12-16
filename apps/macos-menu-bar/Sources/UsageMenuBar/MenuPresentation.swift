@@ -12,16 +12,22 @@ func menuTokenCaption(basis: String, period: String?) -> String {
     return period == "today" ? "Today · " : "Cycle · "
 }
 
-// The one line under a prepaid source's name. A runway is a projection, so
-// it always opens with "≈"; without one the observed spend is shown, and
-// before two balance readings exist there is nothing to report yet.
+// The one line under a prepaid source's name: what was spent, then how long
+// the balance lasts at that pace. A runway is a projection, so it always
+// opens with "≈"; before two balance readings exist there is nothing to
+// report yet.
 func menuPrepaidCaption(runwayDays: Double?, spend: String?) -> String {
+    var parts: [String] = []
+    if let spend { parts.append("7-day spend \(spend)") }
     if let days = runwayDays, days.isFinite, days >= 0 {
-        if days < 1 { return "≈ under 1 day left" }
-        if days > 365 { return "≈ 365+ days left" }
-        let rounded = Int(days.rounded())
-        return "≈ \(rounded) day\(rounded == 1 ? "" : "s") left"
+        if days < 1 {
+            parts.append("≈ under 1 day left")
+        } else if days > 365 {
+            parts.append("≈ 365+ days left")
+        } else {
+            let rounded = Int(days.rounded())
+            parts.append("≈ \(rounded) day\(rounded == 1 ? "" : "s") left")
+        }
     }
-    if let spend { return "7-day spend \(spend)" }
-    return "Tracking spend"
+    return parts.isEmpty ? "Tracking spend" : parts.joined(separator: " · ")
 }
