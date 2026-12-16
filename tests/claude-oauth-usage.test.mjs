@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -214,6 +214,13 @@ test("a signed-out or unanswering Claude Code is reported as such, with the comm
   const fable = await collectClaudeFableUsage(env);
   assert.equal(fable.state, "auth_error");
   assert.equal(fable.retryable, false);
+  // With local logs present the Claude card still asks for the sign-in
+  // rather than showing "Live" over token counts alone.
+  await mkdir(join(cli.dir, "logs", "projects"), { recursive: true });
+  const claude = await collectClaudeCodeUsage({ ...env, CLAUDE_CONFIG_DIR: join(cli.dir, "logs") });
+  assert.equal(claude.state, "auth_error");
+  assert.deepEqual(claude.windows, []);
+  assert.match(claude.message, /use \/login/);
 
   // A setup token signs in but carries no plan usage.
   assert.equal(normalizeClaudeCliUsage({ subscription_type: "max", rate_limits: null }).reason, "no_plan_usage");

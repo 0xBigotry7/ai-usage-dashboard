@@ -151,9 +151,14 @@ export async function collectClaudeCodeUsage(env = process.env) {
 
   try {
     const estimates = hasLogs ? await estimateClaudeSessionLogTokenEstimates(env) : [];
+    // When plan usage is switched on but cannot be read, the card says so
+    // instead of showing "Live" over local token counts alone. The token
+    // totals still travel with it.
+    const missing = !hasQuota && oauth && !oauth.ok ? oauthFailure(oauth) : null;
     return {
       ...provider,
-      state: "ready",
+      state: missing?.state ?? "ready",
+      ...(missing ? { retryable: missing.retryable } : {}),
       message: quota.note ?? waiting ?? (
         !hasQuota && estimates.length === 0
           ? "No Claude Code token usage recorded on this machine in the last 7 days."
