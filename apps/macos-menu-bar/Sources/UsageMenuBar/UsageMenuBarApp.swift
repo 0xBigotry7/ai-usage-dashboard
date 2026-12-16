@@ -597,6 +597,7 @@ private struct MenuBarPanel: View {
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage("showNotchPanel") private var showNotchPanel = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     // The most room the panel may take; it is no wider than its cards need.
     var width: CGFloat = 640
     private var cardScale: CGFloat { CardSize.stored(cardSizeRaw).scale }
@@ -746,7 +747,6 @@ private struct MenuBarPanel: View {
 
                 Spacer()
 
-                CardSizeChooser(selection: $cardSizeRaw)
                 Toggle("Notch panel", isOn: $showNotchPanel)
                     .toggleStyle(.switch).controlSize(.mini)
                     .help("Show each plan beside the notch in turn, and open every card when the pointer rests there.")
@@ -798,6 +798,16 @@ private struct MenuBarPanel: View {
                         }
                     }
                 Spacer()
+                HStack(spacing: 6) {
+                    Text("Glass").fixedSize()
+                    Slider(value: $glassTint, in: GlassTint.range)
+                        .controlSize(.small)
+                        .frame(width: 96)
+                        .help("How clear or frosted the cards are, here and in the notch panel.")
+                        .accessibilityLabel("Glass")
+                        .accessibilityValue(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted")
+                }
+                CardSizeChooser(selection: $cardSizeRaw)
                 Toggle("Widget updates", isOn: Binding(get: { preferences.choices.widgetEnabled },
                     set: { flag in preferences.save { $0.widgetEnabled = flag } }))
                     .toggleStyle(.switch).controlSize(.mini)
@@ -853,20 +863,18 @@ private struct GlassLogo: View {
     }
 
     var body: some View {
+        // The mark keeps its brand colour exactly; the bead under it is plain.
         let tint = BrandAssets.tint(id: id, fallback: accent, dark: true)
         ZStack {
-            Circle().fill(tint.opacity(0.3))
-            Circle().strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.1)], startPoint: .top, endPoint: .bottom),
-                lineWidth: 1
-            )
+            Circle().fill(Color.white.opacity(0.1))
+            Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
             if let image = BrandAssets.image(for: id) {
                 Image(nsImage: image)
                     .resizable().renderingMode(.template).scaledToFit()
                     .frame(width: size * 0.58, height: size * 0.58)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(tint)
             } else {
-                Text(shortName).font(.system(size: size * 0.34, weight: .bold)).foregroundStyle(.white)
+                Text(shortName).font(.system(size: size * 0.34, weight: .bold)).foregroundStyle(tint)
             }
         }
         .frame(width: size, height: size)
@@ -905,6 +913,7 @@ private struct GaugeCard: View {
     let openDetails: (() -> Void)?
 
     @AppStorage private var storedArrangement: String
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @State private var highlighted: String?
     @State private var showDetails = false
 
@@ -965,7 +974,7 @@ private struct GaugeCard: View {
         }
         .padding(EdgeInsets(top: 13, leading: 13, bottom: 7, trailing: 13))
         .frame(width: gaugeCardWidth, height: gaugeCardHeight, alignment: .topLeading)
-        .background(GlassCardBackground())
+        .background(GlassCardBackground(tint: glassTint))
         .overlay(GlassSheen())
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture {
@@ -1322,6 +1331,7 @@ private struct PrepaidBalanceStrip: View {
 private struct PrepaidBalanceItem: View {
     let provider: UsageProvider
     @State private var showDetails = false
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @Environment(\.colorScheme) private var colorScheme
 
     private var accent: Color { providerQuotaTint(provider, dark: colorScheme == .dark) }
@@ -1369,7 +1379,7 @@ private struct PrepaidBalanceItem: View {
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(GlassCardBackground(cornerRadius: 12))
+            .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
             .overlay(GlassSheen(cornerRadius: 12))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
@@ -2495,7 +2505,7 @@ private struct CardSizeChooser: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Card size")
+            Text("Card size").fixedSize()
             HStack(spacing: 1) {
                 ForEach(Array(CardSize.allCases.reversed().enumerated()), id: \.element.rawValue) { index, size in
                     let chosen = CardSize.stored(selection) == size
@@ -2534,7 +2544,7 @@ private struct AlertThresholdStepper: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Alert at")
+            Text("Alert at").fixedSize()
             HStack(spacing: 0) {
                 button("minus", direction: -1, enabled: value > (options.first ?? value))
                 Text("\(value)%")

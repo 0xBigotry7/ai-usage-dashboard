@@ -25,6 +25,11 @@ the version links below resolve once their tags are pushed.
   once (`gauge` in the snapshot) for every surface to draw.
 - macOS: “Card size” draws the plan cards large, medium or small, in the
   dashboard and in the notch panel alike.
+- macOS: the cards are plates of glass, and “Glass” in the dashboard sets
+  how clear or frosted they are. Marks and rings use each source’s own brand
+  colour on dark backgrounds (Claude `#D97757`, Kimi `#1783FF`, DeepSeek
+  `#4D6BFE`, Antigravity and Gemini `#3186FF`, Codex `#7A9DFF`, Grok white)
+  in place of the lightened tints `palette.json` carried.
 - macOS: a panel that opens out of the notch. Collapsed, it shows one plan
   at a time beside the camera housing, changing every 7 seconds; resting
   the pointer there opens every plan’s card in one row, over full-screen

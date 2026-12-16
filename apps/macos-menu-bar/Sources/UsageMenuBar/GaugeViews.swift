@@ -71,63 +71,39 @@ struct GaugeDial: View {
     }
 }
 
-// Clear glass on a black panel. The fill is opaque, so a card behind another
-// card does not show through it, but on black it reads as a pane of glass:
-// a faint reflection from the top-left corner and a bright upper edge.
+// How much white the glass of a card carries: 0 is clear glass, the upper
+// end is frosted. Kept as a preference; the dashboard has the slider.
+enum GlassTint {
+    static let preferenceKey = "glassTint"
+    static let range: ClosedRange<Double> = 0...0.2
+    static let standard = 0.075
+}
+
+// A card is a plate of glass on the black panel, and what it shows is
+// printed on the plate. Nothing is behind it to blur, so the plate is an
+// even tint of white; black is laid under it so that a card behind another
+// card does not show through.
 struct GlassCardBackground: View {
     var cornerRadius: CGFloat = 14
+    var tint: Double = GlassTint.standard
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
             shape.fill(Color.black)
-            shape.fill(LinearGradient(
-                stops: [
-                    .init(color: .white.opacity(0.085), location: 0),
-                    .init(color: .white.opacity(0.03), location: 0.36),
-                    .init(color: .white.opacity(0.018), location: 1),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ))
+            shape.fill(Color.white.opacity(min(max(tint, GlassTint.range.lowerBound), GlassTint.range.upperBound)))
         }
     }
 }
 
-// The light on the glass, laid over the card's content.
+// The edge of the plate.
 struct GlassSheen: View {
     var cornerRadius: CGFloat = 14
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        GeometryReader { proxy in
-            ZStack {
-                shape.fill(RadialGradient(
-                    stops: [
-                        .init(color: .white.opacity(0.11), location: 0),
-                        .init(color: .white.opacity(0.03), location: 0.6),
-                        .init(color: .clear, location: 1),
-                    ],
-                    center: UnitPoint(x: 0.06, y: -0.22),
-                    startRadius: 0,
-                    endRadius: max(proxy.size.width, proxy.size.height) * 0.62
-                ))
-                shape.strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white.opacity(0.42), location: 0),
-                            .init(color: .white.opacity(0.08), location: 0.18),
-                            .init(color: .white.opacity(0.08), location: 0.85),
-                            .init(color: .white.opacity(0.14), location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-            }
-        }
-        .allowsHitTesting(false)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+            .allowsHitTesting(false)
     }
 }
 
