@@ -29,6 +29,34 @@ Relevant upstream advisories:
 - [sharp image-library vulnerabilities](https://github.com/advisories/GHSA-wq5f-xc86-pv6w)
 - [fflate malformed ZIP64 denial of service](https://github.com/advisories/GHSA-px8p-9vwx-vf98)
 
+## 2026-12-16 maintenance
+
+The audit gate began failing on every pull request when new advisories were
+published against transitive dependencies. Baseline: 8 affected packages
+(1 critical, 4 high, 2 moderate, 1 low), in both the full and the
+production-only trees. After `npm audit fix`, which changed only
+`package-lock.json`: **0 findings in both trees**. No direct dependency range
+and no override changed.
+
+- cross-spawn: 7.0.6 → 7.1.2 (critical: command and argument injection when
+  spawning batch files on Windows).
+- ws: 8.21.0 and a nested 8.22.0 → 8.23.1 (high: memory exhaustion through
+  automatic pong responses). The fix arrives with the Cloudflare tooling:
+  wrangler 4.164.0 → 4.171.0, miniflare 5.20261117.0-beta → 5.20261201.0-beta,
+  @cloudflare/vite-plugin 1.70.1 → 1.72.2.
+- semver: 6.3.1 → 6.3.2 and 7.8.0 → 7.8.6 (moderate: ReDoS in range parsing).
+- terser: 5.47.1 → 5.51.4 (moderate: source content leak through input
+  source maps).
+- minimatch: 11.0.9 → 11.0.13 (low).
+
+Advisories:
+
+- [cross-spawn command injection](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+- [ws memory exhaustion](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+- [node-semver ReDoS](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+- [terser source map leak](https://github.com/advisories/GHSA-6jpm-p5cq-9q44)
+- [minimatch cache-key bypass](https://github.com/advisories/GHSA-3924-r96c-gp9w)
+
 ## Verification and boundaries
 
 ```bash
