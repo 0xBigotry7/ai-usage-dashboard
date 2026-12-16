@@ -63,6 +63,12 @@ the version links below resolve once their tags are pushed.
   and a collector whose app was killed stops instead of being adopted by the
   next launch.
 
+- Grok Build: a billing period with no usage yet is read as 0% used. The CLI
+  omits a zero percentage, which made the card report an error from each
+  reset until first use.
+- Claude sign-in renewal writes one line per attempt to the collector log, so
+  a renewal that keeps failing can be diagnosed.
+
 ## [0.10.2] - 2026-08-04
 
 ### Added

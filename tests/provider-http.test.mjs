@@ -72,6 +72,29 @@ test("Grok groups only matching shared weeks and retains each source reading", (
   assert.deepEqual(groupGrokSharedUsage([build, bot, cursor], Date.parse(end)), [build, bot, cursor]);
 });
 
+test("Grok reads a period with no usage yet as 0% used, not as a failed reading", () => {
+  const currentPeriod = {
+    type: "USAGE_PERIOD_TYPE_WEEKLY",
+    start: "2030-01-01T00:00:00.000+00:00",
+    end: "2030-01-08T00:00:00.000+00:00",
+  };
+  // The CLI omits a zero percentage right after a reset.
+  const fresh = normalizeGrokBilling({ config: { currentPeriod, isUnifiedBillingUser: true }, subscription_tier: "Sample" });
+  assert.equal(fresh.state, "ready");
+  assert.deepEqual(fresh.windows.map((w) => [w.id, w.usedPercent, w.resetsAt]), [
+    ["weekly", 0, "2030-01-08T00:00:00.000Z"],
+  ]);
+  assert.match(fresh.message, /No usage reported yet in this period/);
+
+  const used = normalizeGrokBilling({ config: { currentPeriod, creditUsagePercent: 4 } });
+  assert.equal(used.windows[0].usedPercent, 4);
+  assert.doesNotMatch(used.message, /No usage reported/);
+
+  // A percentage that is present but unusable, or a missing period, still fails.
+  assert.throws(() => normalizeGrokBilling({ config: { currentPeriod, creditUsagePercent: "n/a" } }));
+  assert.throws(() => normalizeGrokBilling({ config: { isUnifiedBillingUser: true } }));
+});
+
 test("Cursor reports an encrypted desktop sign-in as unreadable, not as signed out", async () => {
   const dir = await mkdtemp(join(tmpdir(), "usage-hub-cursor-"));
   const path = join(dir, "state.vscdb");

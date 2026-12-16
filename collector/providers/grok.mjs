@@ -70,7 +70,11 @@ function getBilling(binary) {
 export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString()) {
   const config = payload?.config;
   const period = config?.currentPeriod;
-  const usedPercent = clampPercent(config?.creditUsagePercent);
+  // The CLI serializes a zero by leaving the field out, so a period with no
+  // usage yet arrives without a percentage. That is 0% used, not a failed
+  // reading: without this the card errors from each reset until first use.
+  const unused = config?.creditUsagePercent === undefined;
+  const usedPercent = unused ? 0 : clampPercent(config.creditUsagePercent);
   const resetsAt = toIsoTime(period?.end);
   const monthly = period?.type === "USAGE_PERIOD_TYPE_MONTHLY";
   const weekly = period?.type === "USAGE_PERIOD_TYPE_WEEKLY";
@@ -107,9 +111,12 @@ export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString
     balance: Number.isFinite(prepaidCents) && prepaidCents !== 0
       ? { label: "Prepaid credits", value: Math.abs(prepaidCents) / 100, unit: "USD" }
       : null,
-    message: config.isUnifiedBillingUser === true
-      ? "Shared account allowance reported by Grok Build."
-      : "Subscription allowance reported by Grok Build.",
+    message: [
+      config.isUnifiedBillingUser === true
+        ? "Shared account allowance reported by Grok Build."
+        : "Subscription allowance reported by Grok Build.",
+      unused ? "No usage reported yet in this period." : null,
+    ].filter(Boolean).join(" "),
     tokenUsage: null,
     tokenEstimates: [],
   };

@@ -175,7 +175,18 @@ export function renewWithClaudeCode(binary, env) {
         "--no-session-persistence", "--system-prompt", "Reply with one word.",
       ],
       { cwd: tmpdir(), env: childEnv, timeout: RENEWAL_TIMEOUT_MS },
-      (error) => resolve(!error),
+      (error, stdout, stderr) => {
+        // One line per attempt in the collector log. Without it a card that
+        // stays dark for days leaves no trace of why renewal did not work.
+        if (error) {
+          const reason = error.killed ? "timed out" : `exit ${error.code ?? error.signal}`;
+          const said = `${stderr || stdout || ""}`.trim().split("\n")[0].slice(0, 160);
+          console.warn(`Claude sign-in renewal failed (${reason})${said ? `: ${said}` : ""}`);
+        } else {
+          console.log("Claude Code completed the sign-in renewal request");
+        }
+        resolve(!error);
+      },
     );
     // Without this Claude Code would wait for a prompt on the open pipe.
     child.stdin?.end();
