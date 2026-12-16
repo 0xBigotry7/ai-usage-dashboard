@@ -23,6 +23,8 @@ the version links below resolve once their tags are pushed.
   card instead of a card of its own. Rings keep the source’s colour and turn
   red only at the “Alert at” threshold. The collector describes the rings
   once (`gauge` in the snapshot) for every surface to draw.
+- macOS: “Card size” draws the plan cards large, medium or small, in the
+  dashboard and in the notch panel alike.
 - macOS: a panel that opens out of the notch. Collapsed, it shows one plan
   at a time beside the camera housing, changing every 7 seconds; resting
   the pointer there opens every plan’s card in one row, over full-screen

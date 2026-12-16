@@ -596,7 +596,13 @@ private struct MenuBarPanel: View {
     @State private var showingConnections = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage("showNotchPanel") private var showNotchPanel = false
+    @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
+    // The most room the panel may take; it is no wider than its cards need.
     var width: CGFloat = 640
+    private var cardScale: CGFloat { CardSize.stored(cardSizeRaw).scale }
+    private var panelWidth: CGFloat {
+        width <= 640 ? 640 : max(640, min(width, railWidth(cards: 5, scale: cardScale) + 36))
+    }
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
     private var planProviders: [UsageProvider] { store.cardProviders }
@@ -611,13 +617,14 @@ private struct MenuBarPanel: View {
                     .frame(height: 220)
             } else {
                 if !planProviders.isEmpty {
-                    CardRail(count: planProviders.count, offset: $railOffset, maxOffset: $railMax) {
+                    CardRail(count: planProviders.count, scale: cardScale, offset: $railOffset, maxOffset: $railMax) {
                         ForEach(planProviders) { provider in
                             GaugeCard(
                                 provider: provider,
                                 merged: store.mergedSources(into: provider.id),
                                 alertAtUsed: Double(store.notificationThreshold)
                             )
+                            .cardScaled(cardScale)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -635,7 +642,7 @@ private struct MenuBarPanel: View {
             footer
                 .disabled(ProcessInfo.processInfo.arguments.contains("--demo"))
         }
-        .frame(width: width)
+        .frame(width: panelWidth)
         // The whole panel is black, in light mode too; the cards are panes
         // of glass on it.
         .background(Color.black)
@@ -662,7 +669,7 @@ private struct MenuBarPanel: View {
 
             Spacer()
 
-            RailArrows(offset: $railOffset, maxOffset: railMax)
+            RailArrows(offset: $railOffset, maxOffset: railMax, scale: cardScale)
 
             Button {
                 Task { await store.refresh(collect: true) }
@@ -739,6 +746,15 @@ private struct MenuBarPanel: View {
 
                 Spacer()
 
+                Picker("Card size", selection: $cardSizeRaw) {
+                    ForEach(CardSize.allCases, id: \.rawValue) { size in
+                        Text(size.title).tag(size.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .controlSize(.mini)
+                .frame(width: 138)
+                .help("How large the plan cards are drawn, here and in the notch panel.")
                 Toggle("Notch panel", isOn: $showNotchPanel)
                     .toggleStyle(.switch).controlSize(.mini)
                     .help("Show each plan beside the notch in turn, and open every card when the pointer rests there.")
@@ -1206,22 +1222,33 @@ private final class RailScroll: ObservableObject {
 
 // Cards in one row. More cards than fit do not wrap onto a second row: the
 // row slides, by dragging it, by a scroll gesture, or by its owner's arrows.
+private extension View {
+    // A card drawn at its design size and scaled, layout included.
+    func cardScaled(_ scale: CGFloat) -> some View {
+        scaleEffect(scale, anchor: .topLeading)
+            .frame(width: gaugeCardWidth * scale, height: gaugeCardHeight * scale, alignment: .topLeading)
+    }
+}
+
+private func railWidth(cards: Int, scale: CGFloat) -> CGFloat {
+    (CGFloat(cards) * gaugeCardWidth + CGFloat(max(0, cards - 1)) * gaugeCardSpacing) * scale
+}
+
 private struct CardRail<Content: View>: View {
     let count: Int
+    var scale: CGFloat = 1
     @Binding var offset: CGFloat
     @Binding var maxOffset: CGFloat
     @ViewBuilder var content: () -> Content
     @State private var dragOrigin: CGFloat?
     @StateObject private var scroll = RailScroll()
 
-    private var contentWidth: CGFloat {
-        CGFloat(count) * gaugeCardWidth + CGFloat(max(0, count - 1)) * gaugeCardSpacing
-    }
+    private var contentWidth: CGFloat { railWidth(cards: count, scale: scale) }
 
     var body: some View {
         GeometryReader { proxy in
             let limit = max(0, contentWidth - proxy.size.width)
-            HStack(spacing: gaugeCardSpacing) { content() }
+            HStack(spacing: gaugeCardSpacing * scale) { content() }
                 .offset(x: -min(offset, limit))
                 .frame(width: proxy.size.width, alignment: .leading)
                 .clipped()
@@ -1247,7 +1274,7 @@ private struct CardRail<Content: View>: View {
                     offset = min(offset, updated)
                 }
         }
-        .frame(height: gaugeCardHeight)
+        .frame(height: gaugeCardHeight * scale)
         .onDisappear { scroll.stop() }
     }
 
@@ -1262,6 +1289,7 @@ private struct CardRail<Content: View>: View {
 private struct RailArrows: View {
     @Binding var offset: CGFloat
     let maxOffset: CGFloat
+    var scale: CGFloat = 1
 
     var body: some View {
         if maxOffset > 0 {
@@ -1275,7 +1303,7 @@ private struct RailArrows: View {
     private func arrow(_ symbol: String, enabled: Bool, step: CGFloat) -> some View {
         Button {
             withAnimation(.easeOut(duration: 0.25)) {
-                offset = max(0, min(maxOffset, offset + step * 2 * (gaugeCardWidth + gaugeCardSpacing)))
+                offset = max(0, min(maxOffset, offset + step * 2 * (gaugeCardWidth + gaugeCardSpacing) * scale))
             }
         } label: {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
@@ -2493,8 +2521,13 @@ private enum NotchMetrics {
     static let closeDelay: TimeInterval = 0.4
     static let tickInterval: TimeInterval = 7
 
-    static func openHeight(notchHeight: CGFloat) -> CGFloat {
-        notchHeight + 8 + gaugeCardHeight + 8 + footerHeight + 12
+    static func openHeight(notchHeight: CGFloat, scale: CGFloat) -> CGFloat {
+        notchHeight + 8 + gaugeCardHeight * scale + 8 + footerHeight + 12
+    }
+
+    // Five cards across, or as much of that as the screen has room for.
+    static func openWidth(scale: CGFloat, screenWidth: CGFloat) -> CGFloat {
+        min(max(640, railWidth(cards: 5, scale: scale) + 2 * sideInset), screenWidth - 24)
     }
 }
 
@@ -2508,6 +2541,7 @@ private final class NotchState: ObservableObject {
     @Published var notchWidth: CGFloat = 195
     @Published var notchHeight: CGFloat = 33
     @Published var panelWidth: CGFloat = NotchMetrics.openWidth
+    @Published var scale: CGFloat = 1
 }
 
 // What grows out of the notch. Collapsed, it shows one source at a time on
@@ -2525,7 +2559,7 @@ private struct NotchIsland: View {
         plans.filter { $0.state == "ready" && $0.gauge?.value != nil }
     }
     private var prepaid: [UsageProvider] { store.providers.filter { $0.isPrepaid && $0.state == "ready" } }
-    private var openHeight: CGFloat { NotchMetrics.openHeight(notchHeight: state.notchHeight) }
+    private var openHeight: CGFloat { NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) }
     private var alertAtUsed: Double { Double(store.notificationThreshold) }
 
     var body: some View {
@@ -2602,17 +2636,17 @@ private struct NotchIsland: View {
                     .font(.system(size: 12.5, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
                 Spacer()
                 Text(updatedText).font(.system(size: 12)).foregroundStyle(.secondary)
-                RailArrows(offset: $railOffset, maxOffset: railMax)
+                RailArrows(offset: $railOffset, maxOffset: railMax, scale: state.scale)
             }
             .frame(height: state.notchHeight)
             .padding(.horizontal, 6)
 
             if plans.isEmpty {
                 Text("No plans to show yet").font(.system(size: 12)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity).frame(height: gaugeCardHeight)
+                    .frame(maxWidth: .infinity).frame(height: gaugeCardHeight * state.scale)
                     .padding(.top, 8)
             } else {
-                CardRail(count: plans.count, offset: $railOffset, maxOffset: $railMax) {
+                CardRail(count: plans.count, scale: state.scale, offset: $railOffset, maxOffset: $railMax) {
                     ForEach(plans) { provider in
                         GaugeCard(
                             provider: provider,
@@ -2620,6 +2654,7 @@ private struct NotchIsland: View {
                             alertAtUsed: alertAtUsed,
                             openDetails: openDashboard
                         )
+                        .cardScaled(state.scale)
                     }
                 }
                 .padding(.top, 8)
@@ -2758,16 +2793,24 @@ private final class NotchPanelController {
         layout(on: screen)
     }
 
+    // The card size is a preference; follow it when it changes.
+    func applyPreferences() {
+        guard panel != nil, let screen = notchScreen() else { return }
+        let scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
+        if scale != state.scale { layout(on: screen) }
+    }
+
     private func layout(on screen: NSScreen) {
         guard let panel, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return }
         let notchWidth = max(120, screen.frame.width - left.width - right.width)
         state.notchWidth = notchWidth
         state.notchHeight = screen.safeAreaInsets.top
-        state.panelWidth = min(NotchMetrics.openWidth, screen.frame.width - 24)
+        state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
+        state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: screen.frame.width)
         notchMidX = left.maxX + notchWidth / 2
         let size = NSSize(
             width: state.panelWidth + 2 * NotchMetrics.margin,
-            height: NotchMetrics.openHeight(notchHeight: state.notchHeight) + NotchMetrics.margin
+            height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) + NotchMetrics.margin
         )
         panel.setFrame(
             NSRect(x: notchMidX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height),
@@ -2801,7 +2844,7 @@ private final class NotchPanelController {
         let notchHeight = state.notchHeight
 
         if state.isOpen {
-            let height = NotchMetrics.openHeight(notchHeight: notchHeight)
+            let height = NotchMetrics.openHeight(notchHeight: notchHeight, scale: state.scale)
             let body = NSRect(x: notchMidX - state.panelWidth / 2, y: top - height, width: state.panelWidth, height: height + 2)
                 .insetBy(dx: -8, dy: -8)
             // A drag that leaves the panel is still a drag on the panel.
@@ -2856,7 +2899,9 @@ private final class NotchPanelController {
     static func demoBitmap(store: UsageStore) -> NSBitmapImageRep? {
         let state = NotchState()
         state.isOpen = true
-        let size = NSSize(width: state.panelWidth, height: NotchMetrics.openHeight(notchHeight: state.notchHeight))
+        state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
+        state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: 1470)
+        let size = NSSize(width: state.panelWidth, height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openDashboard: {}))
@@ -2966,6 +3011,12 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             notchPanel = NotchPanelController(store: store, openDashboard: { [weak self] in self?.showDashboard() })
         }
         if wanted { notchPanel?.start() } else { notchPanel?.stop() }
+        notchPanel?.applyPreferences()
+        // The dashboard is as wide as its cards; follow a change of card size.
+        if let window = dashboardWindow, let size = window.contentViewController?.view.fittingSize,
+           size.width > 0, abs(size.width - window.frame.width) > 1 {
+            window.setContentSize(size)
+        }
     }
 
     private func updateMenuVisibility() {

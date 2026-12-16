@@ -104,6 +104,14 @@ final class GaugeModelTests: XCTestCase {
         XCTAssertNil(ringHit(layout, at: CGPoint(x: 2, y: 2)))
     }
 
+    func testCardSizesShrinkFromLargeAndAnUnknownChoiceIsLarge() {
+        XCTAssertEqual(CardSize.allCases.map(\.scale), [1, 0.85, 0.7])
+        XCTAssertEqual(CardSize.stored("small"), .small)
+        XCTAssertEqual(CardSize.stored("huge"), .large)
+        XCTAssertEqual(CardSize.stored(nil), .large)
+        XCTAssertEqual(CardSize.medium.title, "Medium")
+    }
+
     func testShortNamesForTheNotch() {
         XCTAssertEqual(gaugeShortName("Claude Code"), "Claude")
         XCTAssertEqual(gaugeShortName("OpenAI Codex"), "Codex")

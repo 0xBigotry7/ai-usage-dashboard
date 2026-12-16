@@ -169,6 +169,25 @@ func gaugeLongName(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
     return prefix.isEmpty ? ring.long : prefix + ring.long.lowercased()
 }
 
+// How large the cards are drawn. Large is the size they are designed at.
+enum CardSize: String, CaseIterable {
+    case large, medium, small
+
+    static let preferenceKey = "cardSize"
+
+    var scale: CGFloat {
+        switch self {
+        case .large: return 1
+        case .medium: return 0.85
+        case .small: return 0.7
+        }
+    }
+
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    static func stored(_ raw: String?) -> CardSize { raw.flatMap(CardSize.init(rawValue:)) ?? .large }
+}
+
 // The few words that stand for a source beside the notch.
 func gaugeShortName(_ name: String) -> String {
     let words = name.split(separator: " ").map(String.init)
