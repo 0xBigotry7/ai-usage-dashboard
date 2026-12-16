@@ -20,8 +20,8 @@
   {
     "id": "claude",
     "name": "Claude Code",
-    "method": "CLI logs / optional OAuth",
-    "help": "Use local Claude Code logs. Enable account usage to include subscription quotas, and select the Claude Code executable to renew that sign-in when it expires. A status-line snapshot is the fallback.",
+    "method": "CLI executable / CLI logs",
+    "help": "Local Claude Code logs give token totals. Select the Claude Code executable and it fetches the plan quotas itself, with no token handled here and no model request. A sign-in folder of its own keeps that sign-in apart from other Claude Code sessions: sign in once with CLAUDE_CONFIG_DIR set to that folder. The stored-token option and the status-line snapshot are older fallbacks.",
     "fields": [
       {
         "key": "CLAUDE_CONFIG_DIR",
@@ -29,14 +29,19 @@
         "kind": "directory"
       },
       {
-        "key": "USAGE_HUB_CLAUDE_OAUTH_USAGE",
-        "label": "Use signed-in account for quotas",
-        "kind": "toggle"
+        "key": "USAGE_HUB_CLAUDE_BIN",
+        "label": "Claude Code executable (fetches plan usage)",
+        "kind": "executable"
       },
       {
-        "key": "USAGE_HUB_CLAUDE_BIN",
-        "label": "Claude Code executable (renews the sign-in)",
-        "kind": "executable"
+        "key": "USAGE_HUB_CLAUDE_SIGNIN_DIR",
+        "label": "Sign-in folder for usage (optional)",
+        "kind": "directory"
+      },
+      {
+        "key": "USAGE_HUB_CLAUDE_OAUTH_USAGE",
+        "label": "Read the stored sign-in token instead (older route)",
+        "kind": "toggle"
       },
       {
         "key": "USAGE_HUB_CLAUDE_QUOTA_FILE",
@@ -48,12 +53,17 @@
   {
     "id": "claude-fable",
     "name": "Claude Fable",
-    "method": "Signed-in account",
-    "help": "Uses the model-specific limit reported by the Claude account. Enabling this source opts into account quota access.",
+    "method": "CLI executable",
+    "help": "Uses the model-specific limit that Claude Code reports for the account. Select the same Claude Code executable and sign-in folder as the Claude source.",
     "fields": [
       {
-        "key": "CLAUDE_CONFIG_DIR",
-        "label": "Claude data folder",
+        "key": "USAGE_HUB_CLAUDE_BIN",
+        "label": "Claude Code executable",
+        "kind": "executable"
+      },
+      {
+        "key": "USAGE_HUB_CLAUDE_SIGNIN_DIR",
+        "label": "Sign-in folder for usage (optional)",
         "kind": "directory"
       }
     ]

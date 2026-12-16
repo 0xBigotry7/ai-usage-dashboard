@@ -20,9 +20,6 @@ the version links below resolve once their tags are pushed.
 - Isolated `--demo` mode, reproducible synthetic native screenshot, bilingual
   documentation, and presentation regression checks. No private collectors,
   remote-host configuration, or credentials are included.
-- Optional `USAGE_HUB_CLAUDE_BIN`: when the Claude Code sign-in used for
-  account usage has expired, the collector lets Claude Code renew it by
-  sending one minimal request. The collector never uses the refresh token.
 - `collector/claude-statusline.mjs` ships with the collector and writes its
   snapshot to the same path the collector is configured to read.
 
@@ -66,16 +63,19 @@ the version links below resolve once their tags are pushed.
 - Grok Build: a billing period with no usage yet is read as 0% used. The CLI
   omits a zero percentage, which made the card report an error from each
   reset until first use.
-- Claude sign-in renewal writes one line per attempt to the collector log, so
-  a renewal that keeps failing can be diagnosed.
 
 ### Changed
 
 - Sources that have a vendor CLI now ask that CLI for usage instead of
-  handling its token, because the CLI owns and renews its own sign-in. Codex
-  uses `codex app-server` when `USAGE_HUB_CODEX_BIN` is set (the stored
-  sign-in remains the fallback), and Antigravity uses `agy usage` in place of
-  driving the terminal interface.
+  handling its token, because the CLI owns and renews its own sign-in. Claude
+  Code answers a `get_usage` control request when `USAGE_HUB_CLAUDE_BIN` is
+  set, with no prompt and no model call. Codex uses `codex app-server` when
+  `USAGE_HUB_CODEX_BIN` is set (the stored sign-in remains the fallback), and
+  Antigravity uses `agy usage` in place of driving the terminal interface.
+- `USAGE_HUB_CLAUDE_SIGNIN_DIR` points Claude usage at a sign-in folder of its
+  own, apart from the default one that every Claude Code process shares.
+- Removed: renewing the Claude sign-in by sending a model request. Claude Code
+  now fetches usage itself, so nothing needs renewing from outside.
 - The Grok card is named Grok Build and is the only card for the Grok
   subscription. The Cursor and Grok Bot readers are removed: Cursor encrypts
   the sign-in they depended on.

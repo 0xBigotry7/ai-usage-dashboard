@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { claudeProjectsDir } from "../claude-session-log.mjs";
 import { collectAntigravityUsage } from "./antigravity.mjs";
-import { claudeOAuthUsageEnabled } from "../claude-oauth-usage.mjs";
-import { collectClaudeCodeUsage, collectClaudeFableUsage } from "./claude-code.mjs";
+import {
+  claudeAccountUsageEnabled,
+  collectClaudeCodeUsage,
+  collectClaudeFableUsage,
+} from "./claude-code.mjs";
 import { collectCodexUsage } from "./codex.mjs";
 import { collectDeepSeekBalance } from "./deepseek.mjs";
 import { collectGitHubCopilotUsage } from "./github-copilot.mjs";
@@ -64,14 +67,14 @@ export const providerAdapters = [
     defaultEnabled: false,
     configured: (env) =>
       Boolean(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim()) ||
-      claudeOAuthUsageEnabled(env) ||
+      claudeAccountUsageEnabled(env) ||
       existsSync(claudeProjectsDir(env)),
     collect: collectClaudeCodeUsage,
   },
   {
     id: "claude-fable",
     name: "Claude Fable",
-    configured: (env) => claudeOAuthUsageEnabled(env),
+    configured: (env) => claudeAccountUsageEnabled(env),
     collect: collectClaudeFableUsage,
   },
   {
