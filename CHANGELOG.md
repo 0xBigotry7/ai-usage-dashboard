@@ -63,6 +63,11 @@ the version links below resolve once their tags are pushed.
   omits a zero percentage, which made the card report an error from each
   reset until first use.
 
+- Resolve the advisories that made the dependency audit gate fail on every
+  pull request: cross-spawn (critical), ws through the Cloudflare tooling
+  (high), semver, terser and minimatch. Only `package-lock.json` changed; see
+  `docs/dependency-security.md`.
+
 ### Changed
 
 - Sources that have a vendor CLI now ask that CLI for usage instead of
