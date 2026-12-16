@@ -22,19 +22,25 @@ These goals depend on keeping real values outside source-controlled files.
   `refresh_token_reused` and forces a fresh sign-in), and the CLI may keep
   its canonical tokens in the OS keyring rather than `auth.json`. Refreshing
   outside the CLI could therefore invalidate the user's real Codex session.
-- Claude Code credentials are read only when `USAGE_HUB_CLAUDE_OAUTH_USAGE=1`
-  opts in, from the CLI's own store (macOS Keychain, or `.credentials.json`),
-  and are never modified. The access token is sent only to Claude's usage
-  endpoint. For the same reason as Codex, the collector never calls the OAuth
-  refresh endpoint. With an absolute `USAGE_HUB_CLAUDE_BIN` path, the collector
-  asks Claude Code to renew its own sign-in in a non-interactive Haiku request.
-  The CLI runs in safe mode with built-in tools disabled, strict MCP
-  configuration, and session saving disabled. Managed settings, policy-configured
-  hooks, and a gateway configured by policy still apply to this request. Leave
-  automatic renewal off on centrally managed machines. It is off by default.
-- The Cursor and Grok Bot readers use the access token the Cursor desktop app
-  stores, in memory only. When Cursor stores that token encrypted, the readers
-  report it as unreadable and stop; they do not access the encryption key.
+- Claude Code: with `USAGE_HUB_CLAUDE_BIN` set, Claude Code fetches its own
+  plan usage and the collector reads no credential. It is started in stream
+  mode with one `get_usage` control request and no prompt, in safe mode with
+  built-in tools disabled, strict MCP configuration, and session saving
+  disabled. Managed settings and policy-configured hooks still apply. Without
+  the executable, `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` opts into reading the access
+  token from the CLI's own store (macOS Keychain, or `.credentials.json`); it
+  is never modified and is sent only to Claude's usage endpoint. For the same
+  reason as Codex, the collector never calls the OAuth refresh endpoint.
+- Where a vendor's own CLI can report usage, the collector asks that CLI
+  instead of handling a token: Claude Code (`get_usage`), Codex
+  (`codex app-server`, rate-limit read), Grok Build (its billing request over
+  ACP) and Antigravity (`agy usage`).
+  Each CLI owns its sign-in and renews it. The CLI is started with only
+  `HOME`, `PATH`, locale and proxy variables, so keys from the private env
+  file never reach it.
+- The readers that took a token from the Cursor desktop app were removed.
+  Cursor stores that token encrypted, and the collector does not undo
+  another product's protection.
 - Optional provider keys (Kimi, OpenAI Admin, OpenRouter, DeepSeek, GitHub
   Copilot) are entered through a non-echoing prompt and stored in
   `~/.usage-hub/env` with mode `0600`, written via an atomic rename.

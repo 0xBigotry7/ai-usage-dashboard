@@ -1,22 +1,26 @@
 import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
-import { clampPercent, HUB_VERSION, providerError, toIsoTime } from "../shared.mjs";
+import { clampPercent, clientEnvironment, HUB_VERSION, providerError, toIsoTime } from "../shared.mjs";
 
+// One card for the Grok subscription. The desktop product formerly called
+// Cursor is now Grok Build and draws on this same allowance, so it has no
+// card of its own; the id stays "grok" to keep the recorded history.
 const GROK = {
   id: "grok",
-  name: "Grok",
-  shortName: "GR",
+  name: "Grok Build",
+  shortName: "GB",
   accent: "#d7d9e0",
 };
 const SOURCE = "Grok Build usage";
 
 // The local ACP billing extension is the same read-only request used by the
 // official /usage panel. Grok manages login and sends the upstream request.
-function getBilling(binary) {
+function getBilling(binary, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, ["agent", "stdio"], {
       cwd: tmpdir(),
+      env: clientEnvironment(env),
       stdio: ["pipe", "pipe", "ignore"],
     });
     const lines = createInterface({ input: child.stdout });
@@ -70,7 +74,11 @@ function getBilling(binary) {
 export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString()) {
   const config = payload?.config;
   const period = config?.currentPeriod;
-  const usedPercent = clampPercent(config?.creditUsagePercent);
+  // The CLI serializes a zero by leaving the field out, so a period with no
+  // usage yet arrives without a percentage. That is 0% used, not a failed
+  // reading: without this the card errors from each reset until first use.
+  const unused = config?.creditUsagePercent === undefined;
+  const usedPercent = unused ? 0 : clampPercent(config.creditUsagePercent);
   const resetsAt = toIsoTime(period?.end);
   const monthly = period?.type === "USAGE_PERIOD_TYPE_MONTHLY";
   const weekly = period?.type === "USAGE_PERIOD_TYPE_WEEKLY";
@@ -93,7 +101,6 @@ export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString
     sourceKind: "cli",
     host: hostname(),
     updatedAt,
-    sharedWeekStart: weekly && config.isUnifiedBillingUser === true ? toIsoTime(period.start) : null,
     windows: [{
       id: weekly ? "weekly" : "monthly",
       label: weekly ? "Weekly" : "Monthly",
@@ -107,50 +114,15 @@ export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString
     balance: Number.isFinite(prepaidCents) && prepaidCents !== 0
       ? { label: "Prepaid credits", value: Math.abs(prepaidCents) / 100, unit: "USD" }
       : null,
-    message: config.isUnifiedBillingUser === true
-      ? "Shared account allowance reported by Grok Build."
-      : "Subscription allowance reported by Grok Build.",
+    message: [
+      config.isUnifiedBillingUser === true
+        ? "Shared account allowance reported by Grok Build."
+        : "Subscription allowance reported by Grok Build.",
+      unused ? "No usage reported yet in this period." : null,
+    ].filter(Boolean).join(" "),
     tokenUsage: null,
     tokenEstimates: [],
   };
-}
-
-export function groupGrokSharedUsage(providers, now = Date.now()) {
-  const build = providers.find(({ id }) => id === "grok");
-  const bot = providers.find(({ id }) => id === "grok-bot");
-  const buildWeek = build?.windows.find(({ id }) => id === "weekly");
-  const botWeek = bot?.windows.find(({ id }) => id === "weekly");
-
-  if (build?.state !== "ready" || bot?.state !== "ready" ||
-      !build.sharedWeekStart || build.sharedWeekStart !== bot.sharedWeekStart ||
-      !buildWeek?.resetsAt || buildWeek.resetsAt !== botWeek?.resetsAt ||
-      Date.parse(buildWeek.resetsAt) <= now) {
-    return providers;
-  }
-
-  const readings = [
-    [build, "Grok Build", "Shared account meter"],
-    [bot, "Grok Bot", "Bot-reported weekly meter"],
-  ].filter(([provider]) => provider).map(([provider, name, scope]) => ({
-    id: provider.id,
-    name,
-    scope,
-    updatedAt: provider.updatedAt,
-    windows: provider.windows,
-    details: provider.usageDetails ?? [],
-    message: provider.state === "ready" && !provider.message?.includes("Stale data") ? null : provider.message,
-  }));
-
-  const shared = {
-    ...build,
-    name: "Grok Shared Usage",
-    windows: [{ ...buildWeek, label: "Weekly shared allowance" }],
-    readings,
-  };
-  return providers.flatMap((provider) => {
-    if (provider === build) return [shared];
-    return provider === bot ? [] : [provider];
-  });
 }
 
 export async function collectGrokUsage(env = process.env) {
@@ -164,7 +136,7 @@ export async function collectGrokUsage(env = process.env) {
     };
   }
   try {
-    return normalizeGrokBilling(await getBilling(binary), updatedAt);
+    return normalizeGrokBilling(await getBilling(binary, env), updatedAt);
   } catch (error) {
     return providerError(GROK, error, SOURCE, updatedAt);
   }

@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
-import {
-  collectCursorUsage,
-  collectGrokBotUsage,
-  normalizeCursorUsage,
-  normalizeGrokBotUsage,
-} from "../collector/providers/cursor.mjs";
+import { collectCodexUsage } from "../collector/providers/codex.mjs";
 import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
 import { collectGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
-import { groupGrokSharedUsage, normalizeGrokBilling } from "../collector/providers/grok.mjs";
+import { normalizeGrokBilling } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
 import { collectOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
 import { collectOpenRouterUsage } from "../collector/providers/openrouter.mjs";
@@ -40,80 +34,88 @@ function jsonResponse(status, payload) {
   });
 }
 
-test("Grok groups only matching shared weeks and retains each source reading", () => {
-  const start = "2030-01-01T00:00:00.000Z";
-  const end = "2030-01-08T00:00:00.000Z";
-  const now = Date.parse("2030-01-03T00:00:00Z");
-  const build = normalizeGrokBilling({ config: {
-    currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start, end },
-    creditUsagePercent: 1,
-    isUnifiedBillingUser: true,
-  } });
-  const bot = {
-    ...normalizeGrokBotUsage({ currentPeriodStart: start, nextResetTimestampUtc: end, usagePercent: 0.1234, isUnified: true }),
-    cursorAccount: "current-account",
+test("Grok reads a period with no usage yet as 0% used, not as a failed reading", () => {
+  const currentPeriod = {
+    type: "USAGE_PERIOD_TYPE_WEEKLY",
+    start: "2030-01-01T00:00:00.000+00:00",
+    end: "2030-01-08T00:00:00.000+00:00",
   };
-  const cursor = {
-    ...normalizeCursorUsage({ individualUsage: { plan: { totalPercentUsed: 42 } } }),
-    cursorAccount: "current-account",
-  };
-  const grouped = groupGrokSharedUsage([build, bot, cursor], now);
-  assert.deepEqual(grouped.map(({ id }) => id), ["grok", "cursor"]);
-  assert.equal(grouped[0].windows[0].usedPercent, 1);
-  assert.equal(grouped[0].windows[0].resetsAt, end);
-  assert.deepEqual(grouped[0].readings.map(({ id, windows }) => [id, windows[0].usedPercent]), [
-    ["grok", 1], ["grok-bot", 0.1234],
+  // The CLI omits a zero percentage right after a reset.
+  const fresh = normalizeGrokBilling({ config: { currentPeriod, isUnifiedBillingUser: true }, subscription_tier: "Sample" });
+  assert.equal(fresh.state, "ready");
+  assert.deepEqual(fresh.windows.map((w) => [w.id, w.usedPercent, w.resetsAt]), [
+    ["weekly", 0, "2030-01-08T00:00:00.000Z"],
   ]);
+  assert.match(fresh.message, /No usage reported yet in this period/);
 
-  const switched = groupGrokSharedUsage([build, bot, { ...cursor, cursorAccount: "another-account" }], now);
-  assert.deepEqual(switched.map(({ id }) => id), ["grok", "cursor"]);
-  const otherWeek = { ...bot, sharedWeekStart: "2030-01-02T00:00:00.000Z" };
-  assert.deepEqual(groupGrokSharedUsage([build, otherWeek, cursor], now), [build, otherWeek, cursor]);
-  assert.deepEqual(groupGrokSharedUsage([build, bot, cursor], Date.parse(end)), [build, bot, cursor]);
+  const used = normalizeGrokBilling({ config: { currentPeriod, creditUsagePercent: 4 } });
+  assert.equal(used.windows[0].usedPercent, 4);
+  assert.doesNotMatch(used.message, /No usage reported/);
+
+  // A percentage that is present but unusable, or a missing period, still fails.
+  assert.throws(() => normalizeGrokBilling({ config: { currentPeriod, creditUsagePercent: "n/a" } }));
+  assert.throws(() => normalizeGrokBilling({ config: { isUnifiedBillingUser: true } }));
 });
 
-test("Cursor reports an encrypted desktop sign-in as unreadable, not as signed out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "usage-hub-cursor-"));
-  const path = join(dir, "state.vscdb");
-  const db = new DatabaseSync(path);
-  db.exec("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)");
-  const save = db.prepare("INSERT OR REPLACE INTO ItemTable (key, value) VALUES ('cursorAuth/accessToken', ?)");
-  const env = { USAGE_HUB_CURSOR_DB: path };
-
-  save.run("0123456789abcdef012:v1:c2FtcGxlIGNpcGhlcnRleHQ=");
-  const cursor = await collectCursorUsage(env);
-  assert.equal(cursor.state, "error");
-  assert.equal(cursor.retryable, false);
-  assert.match(cursor.message, /encrypted on this Mac/);
-  const bot = await collectGrokBotUsage(env);
-  assert.equal(bot.state, "error");
-  assert.match(bot.message, /encrypted on this Mac.*Grok card still counts/);
-
-  // A missing or lapsed sign-in is still the user's to fix in Cursor.
-  save.run("");
-  assert.equal((await collectCursorUsage(env)).state, "auth_error");
-  const expired = ["e30", Buffer.from(JSON.stringify({ sub: "auth0|sample", exp: 1 })).toString("base64url"), "sig"].join(".");
-  save.run(expired);
-  assert.equal((await collectCursorUsage(env)).state, "auth_error");
-  db.close();
-  assert.equal((await collectCursorUsage({ USAGE_HUB_CURSOR_DB: join(dir, "missing.vscdb") })).state, "auth_error");
+test("Antigravity reads the tab-separated limits its own usage command prints", () => {
+  const output = [
+    "Gemini Models\tWeekly Limit Remaining\t88%\t2030-01-06T00:00:00Z",
+    "Gemini Models\tFive Hour Limit Remaining\t99.5%\t2030-01-01T05:00:00Z",
+    "Claude and GPT models\tWeekly Limit Remaining\t100%\t",
+    "A New Group\tWeekly Limit Remaining\t40%\t2030-01-07T00:00:00Z",
+    "Gemini Models\tDaily Limit Remaining\t10%\t",
+    "a line that is not a limit",
+  ].join("\n");
+  const usage = normalizeAntigravityUsage(output, "2030-01-01T00:00:00.000Z");
+  assert.equal(usage.state, "ready");
+  assert.equal(usage.updatedAt, "2030-01-01T00:00:00.000Z");
+  // 5-hour limits first, then weekly ones with the tightest last (the headline).
+  assert.deepEqual(usage.windows.map(({ id, usedPercent, resetsAt }) => [id, usedPercent, resetsAt]), [
+    ["gemini_5h", 0.5, "2030-01-01T05:00:00.000Z"],
+    ["3p_weekly", 0, null],
+    ["gemini_weekly", 12, "2030-01-06T00:00:00.000Z"],
+    ["a_new_group_weekly", 60, "2030-01-07T00:00:00.000Z"],
+  ]);
+  assert.equal(usage.windows[1].label, "Claude and GPT models · Weekly");
+  assert.match(usage.message, /no active reset/);
+  assert.throws(() => normalizeAntigravityUsage("Sign in required\n"));
 });
 
-test("Antigravity rounds its percentages and only notes a missing reset when one is missing", () => {
-  const capturedAt = "2030-01-01T00:00:00.000Z";
-  const active = { id: "gemini-weekly", remainingFraction: 0.879712, resetTime: "2030-01-06T00:00:00Z" };
-  const used = normalizeAntigravityUsage({ capturedAt, windows: [active] });
-  assert.equal(used.windows[0].usedPercent, 12);
-  assert.equal(used.updatedAt, capturedAt);
-  assert.equal(used.message, null);
-  const untouched = normalizeAntigravityUsage({
-    capturedAt,
-    windows: [active, { id: "3p-weekly", remainingFraction: 1, resetTime: "2030-01-08T00:00:00Z" }],
-  });
-  assert.deepEqual(untouched.windows.map(({ id, resetsAt }) => [id, resetsAt]), [
-    ["3p_weekly", null], ["gemini_weekly", "2030-01-06T00:00:00.000Z"],
+test("Codex prefers the CLI's own rate-limit answer and falls back to the stored sign-in", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-codex-cli-"));
+  const fake = join(dir, "codex");
+  // A stand-in for `codex app-server`: answers initialize, then the rate limits.
+  await writeFile(fake, `#!${process.execPath}
+const reply = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method === "initialize") reply({ id: m.id, result: { userAgent: "sample" } });
+  if (m.method === "account/rateLimits/read") reply({ id: m.id, result: { rateLimits: {
+    planType: "pro",
+    primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1893460000 },
+    secondary: { usedPercent: 82, windowDurationMins: 10080, resetsAt: 1893974400 },
+    credits: { hasCredits: true, unlimited: false, balance: "120.5" },
+  } } });
+});
+`);
+  await chmod(fake, 0o755);
+  const env = { CODEX_HOME: dir, USAGE_HUB_CODEX_LOG_ESTIMATE: "off", PATH: process.env.PATH };
+
+  const viaCli = await collectCodexUsage({ ...env, USAGE_HUB_CODEX_BIN: fake });
+  assert.equal(viaCli.state, "ready");
+  assert.equal(viaCli.source, "Codex CLI");
+  assert.equal(viaCli.plan, "Pro");
+  assert.deepEqual(viaCli.windows.map(({ id, usedPercent, resetsAt }) => [id, usedPercent, resetsAt]), [
+    ["five_hour", 12, new Date(1893460000 * 1000).toISOString()],
+    ["weekly", 82, new Date(1893974400 * 1000).toISOString()],
   ]);
-  assert.match(untouched.message, /no active reset/);
+  assert.deepEqual(viaCli.balance, { label: "Available credits", value: 120.5, unit: "credits" });
+
+  // An executable that cannot answer must not take the card down with it:
+  // the stored sign-in route still reports its own, accurate state.
+  const fallback = await collectCodexUsage({ ...env, USAGE_HUB_CODEX_BIN: join(dir, "missing") });
+  assert.equal(fallback.source, "Local Codex OAuth");
+  assert.equal(fallback.state, "auth_error");
 });
 
 test("github copilot adapter sends a real published GitHub API version", async () => {

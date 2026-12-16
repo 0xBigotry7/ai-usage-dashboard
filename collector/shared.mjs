@@ -159,6 +159,23 @@ export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
   }
 }
 
+// The environment handed to a vendor's own CLI: enough to find its sign-in
+// and reach the network, and nothing else. Keys loaded from the private env
+// file for other providers never reach it.
+const CLIENT_ENV_KEYS = [
+  "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL",
+  "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+  "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+];
+
+export function clientEnvironment(env = process.env, extraKeys = []) {
+  const result = { HOME: homedir(), PATH: env.PATH || "/usr/bin:/bin" };
+  for (const key of [...CLIENT_ENV_KEYS, ...extraKeys]) {
+    if (typeof env[key] === "string" && env[key].trim()) result[key] = env[key];
+  }
+  return result;
+}
+
 export function providerError(provider, error, source, updatedAt = new Date().toISOString()) {
   const status = error?.status;
   const authError = status === 401 || status === 403;

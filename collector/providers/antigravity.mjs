@@ -1,59 +1,57 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { homedir, hostname, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { clampPercent, providerError, readJson, toIsoTime } from "../shared.mjs";
+import { hostname, tmpdir } from "node:os";
+import { clampPercent, clientEnvironment, providerError, toIsoTime } from "../shared.mjs";
 
 const ANTIGRAVITY = {
   id: "antigravity", name: "Antigravity", shortName: "AG", accent: "#94b9ff",
   authMessage: "Open agy to finish signing in before the next refresh.",
 };
 const SOURCE = "Antigravity CLI quota";
-const run = promisify(execFile);
 
-function shellQuote(value) {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
+const GROUPS = [
+  [/^gemini/i, "gemini", "Gemini models"],
+  [/claude and gpt/i, "3p", "Claude and GPT models"],
+];
+const SPANS = [
+  [/weekly/i, "weekly", "Weekly", 604_800],
+  [/five hour/i, "5h", "5 hours", 18_000],
+];
 
-function normalizeWindow(bucket) {
-  const id = typeof bucket?.id === "string" ? bucket.id.toLowerCase() : "";
-  const kind = id.match(/^([a-z0-9_-]+?)-(weekly|5h|five-hour)$/);
-  const remaining = bucket?.remainingFraction;
-  if (!kind || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) return null;
+// `agy usage` is the CLI's own quota command. It signs in and renews by
+// itself and prints one tab-separated line per limit:
+//   Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-23T04:40:00Z
+// The reset column is empty while a limit has not been touched.
+function parseLimit(line) {
+  const [groupName, limitName, remainingText, resetText] = line.split("\t").map((cell) => cell.trim());
+  const span = SPANS.find(([pattern]) => pattern.test(limitName ?? ""));
+  const remaining = /^\d+(\.\d+)?%$/.test(remainingText ?? "") ? Number.parseFloat(remainingText) : NaN;
+  if (!groupName || !span || !Number.isFinite(remaining) || remaining < 0 || remaining > 100) return null;
 
-  const weekly = kind[2] === "weekly";
-  const durationSeconds = weekly ? 604_800 : 18_000;
-  const group = {
-    gemini: "Gemini models",
-    "3p": "Claude and GPT models",
-  }[kind[1]] ?? kind[1].split(/[_-]/).map((word) =>
-    word ? word[0].toUpperCase() + word.slice(1) : "").join(" ");
-
-  // With a full untouched bucket, agy emits now + duration while /usage says
-  // "Quota available". Only show reset information for active windows.
-  const resetsAt = remaining < 1 ? toIsoTime(bucket.resetTime) : null;
+  const known = GROUPS.find(([pattern]) => pattern.test(groupName));
+  const groupId = known?.[1] ?? groupName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  if (!groupId) return null;
   return {
-    id: id.replaceAll("-", "_"),
-    label: `${group} · ${weekly ? "Weekly" : "5 hours"}`,
-    durationSeconds, resetsAt,
-    usedPercent: clampPercent((1 - remaining) * 100),
+    id: `${groupId}_${span[1]}`,
+    label: `${known?.[2] ?? groupName} · ${span[2]}`,
+    durationSeconds: span[3],
+    resetsAt: toIsoTime(resetText || null),
+    usedPercent: clampPercent(100 - remaining),
     used: null, limit: null, remaining: null,
   };
 }
 
-export function normalizeAntigravityUsage(snapshot) {
-  const updatedAt = toIsoTime(snapshot?.capturedAt);
-  const windows = (Array.isArray(snapshot?.windows) ? snapshot.windows : [])
-    .map(normalizeWindow)
+export function normalizeAntigravityUsage(output, updatedAt = new Date().toISOString()) {
+  const windows = String(output ?? "").split(/\r?\n/)
+    .map(parseLimit)
     .filter(Boolean)
-    .sort((left, right) => left.usedPercent - right.usedPercent);
-  if (!updatedAt || !windows.length) throw new Error("agy did not return fresh model group quotas.");
+    // The dashboards headline the last window, so weekly limits go after the
+    // 5-hour ones and the tightest weekly limit goes last.
+    .sort((left, right) => left.durationSeconds - right.durationSeconds || left.usedPercent - right.usedPercent);
+  if (!windows.length) throw new Error("agy usage did not report any quota limits.");
   return {
     id: ANTIGRAVITY.id, name: ANTIGRAVITY.name, shortName: ANTIGRAVITY.shortName,
     accent: ANTIGRAVITY.accent, source: SOURCE, sourceKind: "cli", host: hostname(),
-    state: "ready", plan: snapshot.plan ?? null, updatedAt, windows,
+    state: "ready", plan: null, updatedAt, windows,
     balance: null,
     message: windows.some((window) => !window.resetsAt)
       ? "Fully available windows can have no active reset yet."
@@ -62,38 +60,31 @@ export function normalizeAntigravityUsage(snapshot) {
   };
 }
 
+function runUsage(binary, env) {
+  return new Promise((resolve, reject) => {
+    execFile(binary, ["usage"], {
+      cwd: tmpdir(),
+      env: clientEnvironment(env),
+      timeout: 25_000, maxBuffer: 65_536,
+    }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      // Keep what the CLI said: it is the only clue to why a reading failed.
+      const said = `${stderr || stdout || ""}`.trim().split("\n")[0].slice(0, 160);
+      reject(Object.assign(new Error(said || error.message), {
+        signIn: /sign.?in|log.?in|auth|onboard/i.test(said),
+      }));
+    });
+  });
+}
+
 export async function collectAntigravityUsage(env = process.env) {
+  const updatedAt = new Date().toISOString();
   try {
-    const onboarding = await readJson(join(homedir(), ".gemini", "antigravity-cli", "cache", "onboarding.json"))
-      .catch(() => null);
-    if (!onboarding?.consumerOnboardingComplete && !onboarding?.enterpriseOnboardingComplete &&
-        !onboarding?.onboardingComplete) {
-      throw Object.assign(new Error("agy setup is incomplete."), { status: 401 });
-    }
-    const temp = await mkdtemp(join(tmpdir(), "usage-hub-agy-"));
-    try {
-      const snapshot = join(temp, "quota.json");
-      const helper = fileURLToPath(new URL("./agy-statusline.mjs", import.meta.url));
-      const script = fileURLToPath(new URL("./agy-usage.exp", import.meta.url));
-      const command = [process.execPath, helper, snapshot].map(shellQuote).join(" ");
-      const settings = JSON.stringify({ statusLine: { type: "command", command, enabled: true } });
-      const workspace = join(homedir(), "Library", "Application Support", "AIUsageDashboard", "agy-workspace");
-      await mkdir(workspace, {recursive: true, mode: 0o700});
-      const { stdout } = await run("/usr/bin/expect", [script, env.USAGE_HUB_AGY_BIN.trim(), settings, snapshot], {
-        cwd: workspace,
-        env: { HOME: homedir(), PATH: env.PATH || "/usr/bin:/bin", TERM: "xterm-256color" },
-        timeout: 25_000, maxBuffer: 65_536,
-      });
-      return normalizeAntigravityUsage(JSON.parse(stdout));
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
+    return normalizeAntigravityUsage(await runUsage(env.USAGE_HUB_AGY_BIN.trim(), env), updatedAt);
   } catch (error) {
-    const detail = String(error?.stderr ?? "").trim();
-    const needsSetup = error?.status === 401 || detail === "AGY_SETUP";
-    const failure = needsSetup
-      ? Object.assign(new Error("agy sign-in or workspace setup is incomplete."), { status: 401 })
-      : new Error("Could not verify a fresh quota response from agy /usage.");
-    return providerError(ANTIGRAVITY, failure, SOURCE);
+    const failure = error?.signIn
+      ? Object.assign(new Error("agy sign-in is incomplete."), { status: 401 })
+      : new Error(`agy usage failed: ${error?.message || "no output"}`);
+    return providerError(ANTIGRAVITY, failure, SOURCE, updatedAt);
   }
 }

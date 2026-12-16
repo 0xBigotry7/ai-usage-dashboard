@@ -12,6 +12,7 @@ import {
 import { estimateWeeklyQuotaTokens } from "../quota-estimate.mjs";
 import { estimateCodexSessionLogTokenEstimates } from "../session-log-estimate.mjs";
 import { describeDurationAgo, jwtExpiresAtMs } from "../jwt.mjs";
+import { readCodexRateLimits, usagePayloadFromRateLimits } from "../codex-app-server.mjs";
 
 const CODEX = {
   id: "codex",
@@ -35,7 +36,11 @@ function formatPlan(plan) {
     .join(" ");
 }
 
-export function normalizeCodexUsage(payload, updatedAt = new Date().toISOString()) {
+export function normalizeCodexUsage(
+  payload,
+  updatedAt = new Date().toISOString(),
+  { source = "Local Codex OAuth", sourceKind = "oauth" } = {},
+) {
   const rawWindows = [
     payload?.rate_limit?.primary_window,
     payload?.rate_limit?.secondary_window,
@@ -68,8 +73,8 @@ export function normalizeCodexUsage(payload, updatedAt = new Date().toISOString(
     accent: CODEX.accent,
     state: "ready",
     plan: formatPlan(payload?.plan_type),
-    source: "Local Codex OAuth",
-    sourceKind: "oauth",
+    source,
+    sourceKind,
     host: hostname(),
     updatedAt,
     windows,
@@ -95,6 +100,35 @@ export async function collectCodexUsage(env = process.env) {
     console.warn(
       `Codex session-log token estimate failed: ${error?.message || error}`,
     );
+  }
+
+  const withTokenEstimates = (provider) => {
+    const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
+      id: "codex-subscription",
+      label: "Codex subscription (combined)",
+      capacityTokens: env.USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY,
+    });
+    provider.tokenUsage =
+      logEstimates.find((estimate) => estimate.periodId === "today") ||
+      quotaEstimate;
+    provider.tokenEstimates = [...logEstimates, quotaEstimate].filter(Boolean);
+    return provider;
+  };
+
+  // Preferred route: let the Codex CLI fetch its own rate limits. It renews
+  // its sign-in as part of the call, so the reading does not stop when the
+  // stored access token runs out. The stored-token route below remains for
+  // machines where the executable is not configured or does not answer.
+  const binary = env.USAGE_HUB_CODEX_BIN?.trim();
+  if (binary) {
+    try {
+      const payload = usagePayloadFromRateLimits(await readCodexRateLimits(binary, env));
+      return withTokenEstimates(
+        normalizeCodexUsage(payload, updatedAt, { source: "Codex CLI", sourceKind: "cli" }),
+      );
+    } catch (error) {
+      console.warn(`Codex CLI rate-limit request failed; using the stored sign-in: ${error?.message || error}`);
+    }
   }
 
   try {
@@ -130,17 +164,7 @@ export async function collectCodexUsage(env = process.env) {
         ...(accountId ? { "ChatGPT-Account-Id": accountId } : {}),
       },
     });
-    const provider = normalizeCodexUsage(payload, updatedAt);
-    const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
-      id: "codex-subscription",
-      label: "Codex subscription (combined)",
-      capacityTokens: env.USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY,
-    });
-    provider.tokenUsage =
-      logEstimates.find((estimate) => estimate.periodId === "today") ||
-      quotaEstimate;
-    provider.tokenEstimates = [...logEstimates, quotaEstimate].filter(Boolean);
-    return provider;
+    return withTokenEstimates(normalizeCodexUsage(payload, updatedAt));
   } catch (error) {
     if (error?.code === "ENOENT") {
       error.status = 401;

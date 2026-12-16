@@ -1,6 +1,12 @@
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import {
+  claudeCliUsageEnabled,
+  claudeSignInDir,
+  getClaudeCliUsage,
+} from "../claude-cli-usage.mjs";
+import {
+  claudeOAuthUsageEnabled,
   getClaudeOAuthUsage,
   planLabelFromSubscription,
   readClaudePlanName,
@@ -27,6 +33,7 @@ const FABLE = {
 
 const LOGS_SOURCE = "Local Claude Code session logs";
 const ENDPOINT_SOURCE = "Claude usage endpoint";
+const CLI_SOURCE = "Claude Code CLI";
 const STATUS_LINE_SOURCE = "Claude Code status line";
 
 function baseProvider(identity, plan) {
@@ -44,15 +51,36 @@ function baseProvider(identity, plan) {
   };
 }
 
+// Whether either route to the account's plan usage is switched on.
+export function claudeAccountUsageEnabled(env = process.env) {
+  return claudeCliUsageEnabled(env) || claudeOAuthUsageEnabled(env);
+}
+
+// One route per configuration, never a mix: with the executable set, Claude
+// Code fetches its own usage; otherwise the stored-token route applies when
+// it has been opted into. Mixing them could show two accounts as one.
+function getAccountUsage(env) {
+  return claudeCliUsageEnabled(env) ? getClaudeCliUsage(env) : getClaudeOAuthUsage(env);
+}
+
+function accountSource(usage) {
+  return usage?.route === "cli"
+    ? { source: CLI_SOURCE, sourceKind: "cli" }
+    : { source: ENDPOINT_SOURCE, sourceKind: "oauth_usage" };
+}
+
+// The plan name is recorded with the sign-in that the usage comes from.
 async function planName(env, oauth) {
-  return (await readClaudePlanName(env)) ?? planLabelFromSubscription(oauth?.subscriptionType);
+  const signInDir = claudeCliUsageEnabled(env) ? claudeSignInDir(env) : null;
+  const accountEnv = signInDir ? { ...env, CLAUDE_CONFIG_DIR: signInDir } : env;
+  return (await readClaudePlanName(accountEnv)) ?? planLabelFromSubscription(oauth?.subscriptionType);
 }
 
 // A lapsed or missing sign-in is not a fault that a quick retry can clear, so
 // only network and server trouble is marked retryable.
 function oauthFailure(oauth) {
-  const signIn = ["expired", "http_401", "http_403"].includes(oauth.reason);
-  const unconfigured = oauth.reason === "no_credentials";
+  const signIn = ["expired", "http_401", "http_403", "signed_out"].includes(oauth.reason);
+  const unconfigured = ["no_credentials", "no_plan_usage"].includes(oauth.reason);
   return {
     state: unconfigured ? "needs_configuration" : signIn ? "auth_error" : "error",
     message: oauth.message,
@@ -71,8 +99,7 @@ function subscriptionQuota(oauth, snapshot) {
     return {
       windows: oauth.windows,
       readAt: oauth.fetchedAt,
-      source: ENDPOINT_SOURCE,
-      sourceKind: "oauth_usage",
+      ...accountSource(oauth),
       note: null,
     };
   }
@@ -92,7 +119,7 @@ function subscriptionQuota(oauth, snapshot) {
 export async function collectClaudeCodeUsage(env = process.env) {
   const quotaPath = env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
   const [oauth, snapshot] = await Promise.all([
-    getClaudeOAuthUsage(env),
+    getAccountUsage(env),
     readClaudeQuota(quotaPath),
   ]);
   const quota = subscriptionQuota(oauth, snapshot);
@@ -124,9 +151,14 @@ export async function collectClaudeCodeUsage(env = process.env) {
 
   try {
     const estimates = hasLogs ? await estimateClaudeSessionLogTokenEstimates(env) : [];
+    // When plan usage is switched on but cannot be read, the card says so
+    // instead of showing "Live" over local token counts alone. The token
+    // totals still travel with it.
+    const missing = !hasQuota && oauth && !oauth.ok ? oauthFailure(oauth) : null;
     return {
       ...provider,
-      state: "ready",
+      state: missing?.state ?? "ready",
+      ...(missing ? { retryable: missing.retryable } : {}),
       message: quota.note ?? waiting ?? (
         !hasQuota && estimates.length === 0
           ? "No Claude Code token usage recorded on this machine in the last 7 days."
@@ -156,20 +188,19 @@ export async function collectClaudeCodeUsage(env = process.env) {
 }
 
 // Fable has its own weekly allowance inside the plan; it is reported only by
-// the account usage endpoint, never by the status line.
+// the account's plan usage, never by the status line.
 export async function collectClaudeFableUsage(env = process.env) {
-  const oauth = await getClaudeOAuthUsage(env);
+  const oauth = await getAccountUsage(env);
   const base = {
     ...baseProvider(FABLE, await planName(env, oauth)),
-    source: ENDPOINT_SOURCE,
-    sourceKind: "oauth_usage",
+    ...accountSource(oauth),
     updatedAt: oauth?.fetchedAt ?? new Date().toISOString(),
   };
   if (!oauth) {
     return {
       ...base,
       state: "needs_configuration",
-      message: "Set USAGE_HUB_CLAUDE_OAUTH_USAGE=1 to read per-model Claude limits.",
+      message: "Set USAGE_HUB_CLAUDE_BIN to the claude executable to read per-model Claude limits.",
     };
   }
   if (!oauth.ok) return { ...base, ...oauthFailure(oauth) };

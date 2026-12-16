@@ -1,12 +1,18 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { clampPercent, HUB_VERSION, numberOrNull, toIsoTime } from "./shared.mjs";
 
-// Claude's own plan-usage endpoint: the same data the /usage dialog in Claude
-// Code shows. It is a plain GET against the signed-in account and does not
+// The stored-token route to Claude's plan usage. The collector reads the
+// access token Claude Code keeps and calls the usage endpoint with it. That
+// token lasts a few hours and only Claude Code can renew it, so this route
+// goes dark whenever the terminal CLI has not been used for a while. The
+// route in claude-cli-usage.mjs, where Claude Code fetches its own usage, has
+// no such gap and is preferred whenever USAGE_HUB_CLAUDE_BIN is set.
+//
+// The endpoint is the same data the /usage dialog in Claude Code shows. It is a plain GET against the signed-in account and does not
 // call a model, so it spends no tokens. Besides the weekly total it lists
 // per-model weekly windows (for example Fable) that the status line never
 // receives.
@@ -17,8 +23,6 @@ const FAILURE_BACKOFF_MS = 15 * 60_000;
 // A token this close to its expiry is treated as expired, so a request is
 // never sent with a token that lapses on the way.
 const EXPIRY_MARGIN_MS = 60_000;
-const RENEWAL_RETRY_MS = 30 * 60_000;
-const RENEWAL_TIMEOUT_MS = 60_000;
 
 export function claudeOAuthUsageEnabled(env = process.env) {
   return env.USAGE_HUB_CLAUDE_OAUTH_USAGE?.trim() === "1";
@@ -92,12 +96,12 @@ export async function readClaudeOAuthCredentials(env = process.env) {
 
 // The endpoint reports the same reset a few milliseconds apart on each call.
 // Rounding to the minute keeps it stable for history and alert de-duplication.
-function resetTime(value) {
+export function resetTime(value) {
   const iso = toIsoTime(value);
   return iso && new Date(Math.round(Date.parse(iso) / 60_000) * 60_000).toISOString();
 }
 
-function weeklyWindow(id, label, usedPercent, resetsAt) {
+export function weeklyWindow(id, label, usedPercent, resetsAt) {
   return {
     id,
     label,
@@ -150,51 +154,10 @@ const readings = new Map();
 
 export function resetClaudeOAuthUsageCache() {
   readings.clear();
-  renewal.attemptedAt = -Infinity;
-  renewal.pending = null;
 }
 
 function isExpired(credentials, now) {
   return Boolean(credentials?.expiresAt) && credentials.expiresAt - EXPIRY_MARGIN_MS <= now;
-}
-
-// The collector never uses the refresh token itself: rotating it outside
-// Claude Code could sign the CLI out. Claude Code renews its own sign-in
-// whenever it sends a request. The flags limit the request and managed
-// settings still apply.
-export function renewWithClaudeCode(binary, env) {
-  const childEnv = { HOME: homedir(), PATH: env.PATH || "/usr/bin:/bin" };
-  for (const key of ["USER", "LOGNAME", "TMPDIR", "LANG", "CLAUDE_CONFIG_DIR"]) {
-    if (env[key]?.trim()) childEnv[key] = env[key];
-  }
-  return new Promise((resolve) => {
-    const child = execFile(
-      binary,
-      [
-        "-p", "ok", "--model", "haiku", "--safe-mode", "--strict-mcp-config", "--tools", "",
-        "--no-session-persistence", "--system-prompt", "Reply with one word.",
-      ],
-      { cwd: tmpdir(), env: childEnv, timeout: RENEWAL_TIMEOUT_MS },
-      (error) => resolve(!error),
-    );
-    // Without this Claude Code would wait for a prompt on the open pipe.
-    child.stdin?.end();
-  });
-}
-
-const renewal = { attemptedAt: -Infinity, pending: null };
-
-// One attempt at a time for every card that shares the sign-in, and no more
-// than one attempt per retry period however often the cards refresh.
-function renewExpiredSignIn(binary, env, now, renew) {
-  if (renewal.pending || now - renewal.attemptedAt < RENEWAL_RETRY_MS) return;
-  renewal.attemptedAt = now;
-  renewal.pending = Promise.resolve()
-    .then(() => renew(binary, env))
-    .catch(() => false)
-    .finally(() => {
-      renewal.pending = null;
-    });
 }
 
 async function fetchUsage(credentials, fetchImpl) {
@@ -229,27 +192,18 @@ async function fetchUsage(credentials, fetchImpl) {
 // period no matter how many cards read it.
 export async function getClaudeOAuthUsage(
   env = process.env,
-  { fetchImpl = fetch, now = Date.now(), renew = renewWithClaudeCode } = {},
+  { fetchImpl = fetch, now = Date.now() } = {},
 ) {
   if (!claudeOAuthUsageEnabled(env)) return null;
   const credentials = await readClaudeOAuthCredentials(env);
   if (isExpired(credentials, now)) {
-    const binary = env.USAGE_HUB_CLAUDE_BIN?.trim();
-    let message = "Claude sign-in has expired. It renews the next time Claude Code runs in a terminal on this Mac.";
-    if (binary && isAbsolute(binary)) {
-      // Let the next poll read the renewed sign-in so manual refresh stays responsive.
-      renewExpiredSignIn(binary, env, now, renew);
-      message = renewal.pending
-        ? "Claude Code is renewing the sign-in. Check again after it finishes."
-        : "Claude sign-in could not be renewed automatically. Open Claude Code in a terminal and sign in again if it asks.";
-    } else if (binary) {
-      message = "Claude sign-in has expired. USAGE_HUB_CLAUDE_BIN needs an absolute path.";
-    }
     return {
       ok: false,
       reason: "expired",
       subscriptionType: credentials.subscriptionType,
-      message,
+      message:
+        "Claude sign-in has expired. It renews the next time Claude Code runs in a terminal on this Mac. " +
+        "Set USAGE_HUB_CLAUDE_BIN to let Claude Code read its own usage instead.",
       fetchedAt: new Date().toISOString(),
     };
   }

@@ -71,31 +71,49 @@ USAGE_HUB_CLAUDE_LOG_ESTIMATE=off npm run local
 
 #### Subscription quota (opt-in)
 
-Two optional sources add the plan's weekly and 5-hour percentages. Each
-reading carries the time it was taken, so a card that has not been refreshed
-is marked stale instead of looking current.
+Each reading carries the time it was taken, so a card that has not been
+refreshed is marked stale instead of looking current.
 
-1. **Account usage** — `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` reads the access token
-   Claude Code keeps for the terminal CLI (macOS Keychain, or
-   `.credentials.json` elsewhere) and asks Claude's usage endpoint, the data
-   behind `/usage`. It also enables the separate Claude Fable card. The token
-   is only sent to that endpoint and is never stored or logged. It expires
-   after a few hours and only Claude Code can renew it. The Claude desktop app
-   keeps its own sign-in and does not renew this one.
-2. **Automatic renewal** — set `USAGE_HUB_CLAUDE_BIN` to the absolute path of
-   the `claude` executable. Claude Code sends a non-interactive Haiku request
-   in safe mode, with built-in tools disabled, strict MCP configuration, and
-   session saving disabled. Managed settings, policy-configured hooks, and a
-   gateway configured by policy still apply to this request. Leave this option
-   off on centrally managed machines. The collector checks for the renewed
-   sign-in on the next poll and retries a failed attempt after 30 minutes.
-   Without this setting, the card waits until Claude Code next runs in a terminal.
-3. **Status line** — the fallback when account usage is off or unavailable.
-   Point Claude Code's `statusLine` command at
-   `node <collector>/claude-statusline.mjs` and set
-   `USAGE_HUB_CLAUDE_QUOTA_FILE` to the snapshot path. The script reads that
-   same setting, so it always writes where the collector reads. It only runs
-   during terminal sessions.
+1. **Claude Code fetches it (recommended)** — set `USAGE_HUB_CLAUDE_BIN` to
+   the absolute path of the `claude` executable. The collector starts Claude
+   Code in its stream mode and sends one control request, `get_usage`: the
+   structured data behind `/usage`, with the 5-hour, weekly and per-model
+   limits. No prompt is sent, so no model is called and no quota is spent, and
+   it still answers when the plan is used up. Claude Code owns the sign-in and
+   renews it; the collector never reads a token. This also enables the
+   separate Claude Fable card. Claude Code marks the request experimental; if
+   it changes, the card says that the CLI could not return usage.
+
+   Claude Code runs in safe mode with built-in tools disabled, strict MCP
+   configuration, and session saving disabled. Managed settings and
+   policy-configured hooks still apply.
+
+2. **A sign-in of its own (recommended with 1)** — set
+   `USAGE_HUB_CLAUDE_SIGNIN_DIR` to a folder such as `~/.usage-hub/claude-profile`
+   and sign in there once:
+
+   ```bash
+   CLAUDE_CONFIG_DIR="$HOME/.usage-hub/claude-profile" claude
+   ```
+
+   then `/login`. The default sign-in is shared by every Claude Code process
+   on the machine, including the sessions the desktop app starts, and any of
+   them rewriting it can leave a stale token behind and end the session. A
+   folder used only for usage has no other writers. The session logs are
+   still read from the default Claude Code folder. A second account is a
+   second folder.
+
+3. **Stored token (older route)** — `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` without
+   the executable reads the access token Claude Code keeps (macOS Keychain, or
+   `.credentials.json` elsewhere) and calls the usage endpoint with it. That
+   token expires after a few hours and only Claude Code renews it, so this
+   route goes dark whenever the terminal CLI has not been used for a while.
+
+4. **Status line** — the fallback when neither route answers. Point Claude
+   Code's `statusLine` command at `node <collector>/claude-statusline.mjs`
+   and set `USAGE_HUB_CLAUDE_QUOTA_FILE` to the snapshot path. The script
+   reads that same setting, so it always writes where the collector reads. It
+   only runs during terminal sessions.
 
 ### Kimi Code
 
@@ -260,8 +278,12 @@ and only credential-free normalized values are stored.
 | `KIMI_CODE_HOME` | local collector | Optional Kimi data directory |
 | `USAGE_HUB_CODEX_LOG_ESTIMATE` | local collector | Set to `off` to disable Codex local log estimation |
 | `USAGE_HUB_CLAUDE_LOG_ESTIMATE` | local collector | Set to `off` to disable Claude Code local log estimation |
-| `USAGE_HUB_CLAUDE_OAUTH_USAGE` | local collector | Set to `1` to read subscription quota from Claude's usage endpoint with the terminal CLI's sign-in |
-| `USAGE_HUB_CLAUDE_BIN` | local collector | Optional absolute path to the `claude` executable for automatic sign-in renewal |
+| `USAGE_HUB_CLAUDE_BIN` | local collector | Absolute path to the `claude` executable; Claude Code then fetches the plan usage itself |
+| `USAGE_HUB_CLAUDE_SIGNIN_DIR` | local collector | Optional Claude Code config folder holding a sign-in used only for usage |
+| `USAGE_HUB_CLAUDE_OAUTH_USAGE` | local collector | Older route: set to `1` to read the stored token and call the usage endpoint; used only without `USAGE_HUB_CLAUDE_BIN` |
+| `USAGE_HUB_CODEX_BIN` | local collector | Optional `codex` executable; rate limits are then read through `codex app-server` and the stored sign-in becomes the fallback |
+| `USAGE_HUB_GROK_BIN` | local collector | `grok` executable; enables the Grok Build card |
+| `USAGE_HUB_AGY_BIN` | local collector | `agy` executable; enables the Antigravity card through `agy usage` |
 | `USAGE_HUB_CLAUDE_QUOTA_FILE` | local collector | Optional status-line snapshot path, shared by the collector and `collector/claude-statusline.mjs` |
 | `USAGE_HUB_PUSH_URL` | local collector | Hosted `/api/ingest` endpoint |
 | `USAGE_HUB_PUSH_TOKEN` | local collector | Hosted ingest bearer secret |

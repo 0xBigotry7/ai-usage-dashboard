@@ -20,18 +20,14 @@ the version links below resolve once their tags are pushed.
 - Isolated `--demo` mode, reproducible synthetic native screenshot, bilingual
   documentation, and presentation regression checks. No private collectors,
   remote-host configuration, or credentials are included.
-- Optional `USAGE_HUB_CLAUDE_BIN`: when the Claude Code sign-in used for
-  account usage has expired, the collector lets Claude Code renew it by
-  sending one minimal request. The collector never uses the refresh token.
 - `collector/claude-statusline.mjs` ships with the collector and writes its
   snapshot to the same path the collector is configured to read.
 
 ### Fixed
 
-- Keep Claude sign-in renewal off the manual refresh path and require an
-  absolute executable path. Keep cloud push credentials paired by source,
-  mark undated uploads and expired Muse widget readings stale, and advance
-  the web dashboard's next reset as time passes.
+- Require an absolute path for the Claude executable. Keep cloud push
+  credentials paired by source, mark undated uploads and expired Muse widget
+  readings stale, and advance the web dashboard's next reset as time passes.
 
 - Upgrade vulnerable web/build dependencies: Next.js 16.4.6, aligned React/RSC
   19.3.1, vinext 1.4.6, and patched transitive tooling. Update the existing
@@ -63,6 +59,9 @@ the version links below resolve once their tags are pushed.
   and a collector whose app was killed stops instead of being adopted by the
   next launch.
 
+- Grok Build: a billing period with no usage yet is read as 0% used. The CLI
+  omits a zero percentage, which made the card report an error from each
+  reset until first use.
 - macOS: the dashboard window can always be found again. The app is a
   background app with no Dock icon, and with the menu bar item off (the
   default) a minimized or closed window had no way back. It now shows its
@@ -73,6 +72,24 @@ the version links below resolve once their tags are pushed.
   pull request: cross-spawn (critical), ws through the Cloudflare tooling
   (high), semver, terser and minimatch. Only `package-lock.json` changed; see
   `docs/dependency-security.md`.
+
+### Changed
+
+- Sources that have a vendor CLI now ask that CLI for usage instead of
+  handling its token, because the CLI owns and renews its own sign-in. Claude
+  Code answers a `get_usage` control request when `USAGE_HUB_CLAUDE_BIN` is
+  set, with no prompt and no model call. Codex uses `codex app-server` when
+  `USAGE_HUB_CODEX_BIN` is set (the stored sign-in remains the fallback), and
+  Antigravity uses `agy usage` in place of driving the terminal interface.
+- `USAGE_HUB_CLAUDE_SIGNIN_DIR` points Claude usage at a sign-in folder of its
+  own, apart from the default one that every Claude Code process shares.
+- Removed: renewing the Claude sign-in by sending a model request. Claude Code
+  now fetches usage itself, so nothing needs renewing from outside.
+- The Grok card is named Grok Build and is the only card for the Grok
+  subscription. The Cursor and Grok Bot readers are removed: Cursor encrypts
+  the sign-in they depended on.
+- Every change in a source's state is written to the collector log with the
+  reason the source gave.
 
 ## [0.10.2] - 2026-08-04
 

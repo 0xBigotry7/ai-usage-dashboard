@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 import { sourceConfiguration, widgetSnapshot } from "../collector/desktop-preferences.mjs";
-import { groupGrokSharedUsage } from "../collector/providers/grok.mjs";
 
 test("desktop overrides are allowlisted and scoped to a selected source", () => {
   const settings = {sources: {deepseek: {mode:"on", values:{DEEPSEEK_API_KEY:"sample", PATH:"ignored"}}, claude:{mode:"off"}}};
@@ -46,14 +45,6 @@ test("widget follows the shared staleness rule for old readings and manual snaps
   const staleAt = Object.fromEntries(pools.map((pool) => [pool.id, pool.staleAt]));
   assert.equal(staleAt.claude, new Date(now + 15 * 60_000).toISOString());
   assert.equal(staleAt["manual-open"], new Date("2030-01-04T00:00:00").toISOString());
-});
-
-test("unified Grok keeps source readings but never absorbs the Cursor billing pool", () => {
-  const base={state:"ready",sharedWeekStart:"2030-01-01T00:00:00Z",windows:[{id:"weekly",resetsAt:"2030-01-08T00:00:00Z"}]};
-  const providers=[{...base,id:"grok"},{...base,id:"grok-bot",cursorAccount:"sample"},{...base,id:"cursor",cursorAccount:"sample"}];
-  const grouped=groupGrokSharedUsage(providers,Date.parse("2030-01-05"));
-  assert.deepEqual(grouped.map(p=>p.id),["grok","cursor"]);
-  assert.deepEqual(grouped[0].readings.map(p=>p.id),["grok","grok-bot"]);
 });
 
 test("the private env file sets only allowlisted keys, and a removed line stops applying", async () => {

@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import {
+  getClaudeCliUsage,
+  normalizeClaudeCliUsage,
+  resetClaudeCliUsageCache,
+} from "../collector/claude-cli-usage.mjs";
 import {
   getClaudeOAuthUsage,
   normalizeClaudeOAuthUsage,
@@ -122,75 +127,106 @@ test("a status-line fallback keeps its own capture time and says why it is shown
   assert.deepEqual(fable.windows, []);
 });
 
-test("an expired sign-in renews once in the background and the next poll uses it", { timeout: 2_000 }, async () => {
+test("an expired stored token says so and points at the route that does not expire", async () => {
   resetClaudeOAuthUsageCache();
   const now = Date.parse("2031-01-01T00:00:00Z");
-  const { dir, env, write } = await claudeProfile(now - HOUR, "old-token");
-  const renewed = [];
-  const sent = [];
-  const fetchImpl = async (_url, options) => {
-    sent.push(options.headers.Authorization);
-    return { ok: true, json: async () => ({ seven_day: { utilization: 18 } }) };
-  };
-  const finished = Promise.withResolvers();
-  const renew = (binary) => {
-    renewed.push(binary);
-    return finished.promise;
-  };
-  const binary = join(dir, "claude-fixture");
-  const withBinary = { ...env, USAGE_HUB_CLAUDE_BIN: binary };
-
-  const [first, second] = await Promise.all([
-    getClaudeOAuthUsage(withBinary, { fetchImpl, now, renew }),
-    getClaudeOAuthUsage(withBinary, { fetchImpl, now, renew }),
-  ]);
-  assert.equal(first.reason, "expired");
-  assert.match(first.message, /is renewing/);
-  assert.equal(second.reason, "expired");
-  assert.deepEqual(renewed, [binary]);
-  assert.deepEqual(sent, []);
-
-  await write("new-token", now + 8 * HOUR);
-  finished.resolve(true);
-  const next = await getClaudeOAuthUsage(withBinary, { fetchImpl, now, renew });
-  assert.equal(next.ok, true);
-  assert.equal(next.windows[0].usedPercent, 18);
-  assert.deepEqual(sent, ["Bearer new-token"]);
-});
-
-test("a relative Claude executable is ignored and the card asks for an absolute path", async () => {
-  resetClaudeOAuthUsageCache();
-  const { dir, env } = await claudeProfile(Date.now() - HOUR);
-  const result = await collectClaudeFableUsage({
-    ...env, USAGE_HUB_CLAUDE_BIN: "./claude-fixture", USAGE_HUB_CLAUDE_QUOTA_FILE: join(dir, "missing.json"),
-  });
-  assert.equal(result.state, "auth_error");
-  assert.match(result.message, /USAGE_HUB_CLAUDE_BIN needs an absolute path/);
-  const renew = test.mock.fn();
-  await getClaudeOAuthUsage({ ...env, USAGE_HUB_CLAUDE_BIN: "./claude-fixture" }, { renew });
-  assert.equal(renew.mock.callCount(), 0);
-});
-
-test("renewal is opt-in, and a failed attempt is not repeated until the retry period ends", async () => {
-  resetClaudeOAuthUsageCache();
-  const now = Date.parse("2031-01-01T00:00:00Z");
-  const { dir, env } = await claudeProfile(now - HOUR);
-  let attempts = 0;
-  const renew = async () => { attempts += 1; return false; };
+  const { env } = await claudeProfile(now - HOUR);
   const fetchImpl = async () => { throw new Error("must not be called with an expired token"); };
+  const result = await getClaudeOAuthUsage(env, { fetchImpl, now });
+  assert.equal(result.reason, "expired");
+  assert.match(result.message, /USAGE_HUB_CLAUDE_BIN/);
+});
 
-  const off = await getClaudeOAuthUsage(env, { fetchImpl, now, renew });
-  assert.equal(off.reason, "expired");
-  assert.match(off.message, /renews the next time Claude Code runs/);
-  assert.equal(attempts, 0);
+// A stand-in for the claude executable: it answers the get_usage control
+// request the way Claude Code does and records what it was started with.
+async function fakeClaude(response) {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-claude-cli-"));
+  const binary = join(dir, "claude");
+  const seen = join(dir, "seen.json");
+  await writeFile(binary, `#!${process.execPath}
+const fs = require("node:fs");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
+    args: process.argv.slice(2), request: message.request, env: Object.keys(process.env).sort(),
+    configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+  }));
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init" }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "control_response", response: {
+    subtype: "success", request_id: message.request_id, response: ${JSON.stringify(response)},
+  } }) + "\\n");
+});
+`);
+  await chmod(binary, 0o755);
+  return { dir, binary, seen: async () => JSON.parse(await readFile(seen, "utf8")) };
+}
 
-  resetClaudeOAuthUsageCache();
-  const on = { ...env, USAGE_HUB_CLAUDE_BIN: join(dir, "claude-fixture") };
-  await getClaudeOAuthUsage(on, { fetchImpl, now, renew });
-  const failed = await getClaudeOAuthUsage(on, { fetchImpl, now: now + 10 * 60_000, renew });
-  assert.equal(failed.reason, "expired");
-  assert.match(failed.message, /could not be renewed automatically/);
-  assert.equal(attempts, 1);
-  await getClaudeOAuthUsage(on, { fetchImpl, now: now + 31 * 60_000, renew });
-  assert.equal(attempts, 2);
+const SIGNED_IN = {
+  subscription_type: "max",
+  rate_limits_available: true,
+  rate_limits: {
+    five_hour: { utilization: 7, utilization_precise: 7.4, resets_at: "2031-06-01T05:00:00.031Z" },
+    seven_day: { utilization: 100, utilization_precise: 99.6, resets_at: "2031-06-05T07:59:59.911Z" },
+    model_scoped: [{ display_name: "Fable", utilization: 31, resets_at: "2031-06-05T08:00:00.000Z" }],
+  },
+};
+
+test("Claude Code fetches its own plan usage: no prompt, no token, a sign-in folder of its own", async () => {
+  resetClaudeCliUsageCache();
+  const cli = await fakeClaude(SIGNED_IN);
+  const env = {
+    USAGE_HUB_CLAUDE_BIN: cli.binary,
+    USAGE_HUB_CLAUDE_SIGNIN_DIR: join(cli.dir, "profile"),
+    CLAUDE_CONFIG_DIR: join(cli.dir, "no-logs-here"),
+    PATH: process.env.PATH,
+    DEEPSEEK_API_KEY: "must-not-reach-the-cli",
+  };
+
+  const claude = await collectClaudeCodeUsage(env);
+  assert.equal(claude.source, "Claude Code CLI");
+  assert.equal(claude.sourceKind, "cli");
+  assert.equal(claude.plan, "Max");
+  // A used-up plan still reads, with resets rounded to the minute.
+  assert.deepEqual(claude.windows.map((w) => [w.id, w.durationSeconds, w.usedPercent, w.resetsAt]), [
+    ["five_hour", 18_000, 7.4, "2031-06-01T05:00:00.000Z"],
+    ["weekly", 604_800, 100, "2031-06-05T08:00:00.000Z"],
+  ]);
+  const fable = await collectClaudeFableUsage(env);
+  assert.equal(fable.state, "ready");
+  assert.deepEqual(fable.windows.map((w) => [w.id, w.usedPercent]), [["weekly", 31]]);
+
+  const seen = await cli.seen();
+  // Both cards were served by one run of the CLI.
+  assert.deepEqual(seen.request, { subtype: "get_usage", skip_behaviors: true });
+  assert.ok(seen.args.includes("--input-format") && seen.args.includes("--safe-mode"));
+  // The sign-in folder is the one for usage, and other providers' keys stay behind.
+  assert.equal(seen.configDir, env.USAGE_HUB_CLAUDE_SIGNIN_DIR);
+  assert.equal(seen.env.includes("DEEPSEEK_API_KEY"), false);
+});
+
+test("a signed-out or unanswering Claude Code is reported as such, with the command that fixes it", async () => {
+  resetClaudeCliUsageCache();
+  const cli = await fakeClaude({ subscription_type: null, rate_limits_available: false, rate_limits: null });
+  const env = { USAGE_HUB_CLAUDE_BIN: cli.binary, USAGE_HUB_CLAUDE_SIGNIN_DIR: "/profiles/usage", PATH: process.env.PATH };
+  const usage = await getClaudeCliUsage(env);
+  assert.equal(usage.reason, "signed_out");
+  assert.match(usage.message, /CLAUDE_CONFIG_DIR="\/profiles\/usage" claude/);
+  const fable = await collectClaudeFableUsage(env);
+  assert.equal(fable.state, "auth_error");
+  assert.equal(fable.retryable, false);
+  // With local logs present the Claude card still asks for the sign-in
+  // rather than showing "Live" over token counts alone.
+  await mkdir(join(cli.dir, "logs", "projects"), { recursive: true });
+  const claude = await collectClaudeCodeUsage({ ...env, CLAUDE_CONFIG_DIR: join(cli.dir, "logs") });
+  assert.equal(claude.state, "auth_error");
+  assert.deepEqual(claude.windows, []);
+  assert.match(claude.message, /use \/login/);
+
+  // A setup token signs in but carries no plan usage.
+  assert.equal(normalizeClaudeCliUsage({ subscription_type: "max", rate_limits: null }).reason, "no_plan_usage");
+
+  resetClaudeCliUsageCache();
+  const missing = await getClaudeCliUsage({ USAGE_HUB_CLAUDE_BIN: join(cli.dir, "missing"), PATH: process.env.PATH });
+  assert.equal(missing.reason, "cli_failed");
+  assert.match(missing.message, /could not return usage/);
 });
