@@ -22,6 +22,13 @@ the version links below resolve once their tags are pushed.
   remote-host configuration, or credentials are included.
 - `collector/claude-statusline.mjs` ships with the collector and writes its
   snapshot to the same path the collector is configured to read.
+- Pay-as-you-go sources (DeepSeek, OpenRouter) leave the plan cards for a
+  strip of their own in the web dashboard and the macOS panel, and are no
+  longer drawn in the menu bar's icon row. Each shows the remaining balance,
+  what was spent over the last seven days, and roughly how many days are left
+  at that pace. The collector works the spend out from the balance readings
+  it keeps in local history: a top-up is not counted as spend, and no pace is
+  shown until the readings span a full day.
 
 ### Fixed
 

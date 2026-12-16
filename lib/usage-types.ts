@@ -56,12 +56,34 @@ export type TokenUsage = {
   assumption: string;
 };
 
+/**
+ * What a prepaid balance lost over the readings the collector kept, and the
+ * pace that implies. `amount` is observed; `perDay` and `runwayDays` are
+ * projections and stay null until the readings span a full day.
+ */
+export type BalanceSpend = {
+  amount: number;
+  unit: string;
+  /** Time of the first reading the amount is counted from. */
+  since: string;
+  /** Span from that first reading to the latest one. */
+  periodSeconds: number;
+  perDay: number | null;
+  runwayDays: number | null;
+  estimated: true;
+};
+
 export type Provider = {
   id: string;
   name: string;
   shortName: string;
   accent: string;
   state: "ready" | "needs_configuration" | "auth_error" | "error";
+  /**
+   * Set for pay-as-you-go sources: a balance with no total and no reset,
+   * listed apart from the subscription cards.
+   */
+  billing?: "prepaid";
   plan: string | null;
   source: string;
   sourceKind?: string;
@@ -78,6 +100,8 @@ export type Provider = {
     unit: string;
     approximate?: boolean;
   } | null;
+  /** Prepaid sources only; null until two balance readings exist. */
+  spend?: BalanceSpend | null;
   message: string | null;
   usageDetails?: { label: string; value: string }[];
   readings?: ProviderReading[];

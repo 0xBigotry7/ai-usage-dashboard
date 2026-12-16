@@ -5,8 +5,9 @@ import type { HistoryPoint, UsagePayload } from "../../lib/usage-types";
 
 /**
  * Memoized read-models over the usage payload that multiple dashboard
- * sections share: hidden-provider filtering, the per-window reset lookup,
- * the warning-risk count, and the copy-summary input.
+ * sections share: hidden-provider filtering, the split between subscription
+ * plans and prepaid balances, the per-window reset lookup, the warning-risk
+ * count, and the copy-summary input.
  */
 export function useDashboardModel({
   data,
@@ -27,6 +28,21 @@ export function useDashboardModel({
     [data, hiddenProviders],
   );
 
+  // A prepaid balance has no quota window to draw, so it leaves the card
+  // grid for its own strip. Health, tokens and the copied summary still
+  // count every visible source.
+  const { planProviders, prepaidProviders } = useMemo(
+    () => ({
+      planProviders: visibleProviders.filter(
+        (provider) => provider.billing !== "prepaid",
+      ),
+      prepaidProviders: visibleProviders.filter(
+        (provider) => provider.billing === "prepaid",
+      ),
+    }),
+    [visibleProviders],
+  );
+
   // Resolve every reset once per payload; cards, the next-reset overview,
   // and the copy summary all read this map instead of re-deriving.
   const resolvedResets = useMemo(
@@ -34,12 +50,14 @@ export function useDashboardModel({
     [data, history],
   );
 
+  // Only the plan cards mark a quota warning, so only they are counted: the
+  // overview must not point at a source that shows none.
   const riskCount = useMemo(
     () =>
-      visibleProviders.filter(
+      planProviders.filter(
         (provider) => providerRisk(provider, warningThreshold) !== "normal",
       ).length,
-    [visibleProviders, warningThreshold],
+    [planProviders, warningThreshold],
   );
 
   const summary = useMemo<CopySummaryInput | null>(
@@ -54,5 +72,12 @@ export function useDashboardModel({
     [data, visibleProviders, resolvedResets],
   );
 
-  return { visibleProviders, resolvedResets, riskCount, summary };
+  return {
+    visibleProviders,
+    planProviders,
+    prepaidProviders,
+    resolvedResets,
+    riskCount,
+    summary,
+  };
 }

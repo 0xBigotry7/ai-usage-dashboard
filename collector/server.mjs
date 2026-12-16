@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { collectLocalProviders } from "./providers/index.mjs";
 import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs";
-import { createHistoryStore } from "./history.mjs";
+import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
@@ -55,8 +55,10 @@ function outboundSnapshot(snapshot) {
         source: provider.source,
         sourceKind: provider.sourceKind,
         updatedAt: provider.updatedAt,
+        billing: provider.billing,
         windows: provider.windows,
         balance: provider.balance,
+        spend: provider.spend,
         usageDetails: provider.usageDetails,
         readings: provider.readings,
         message: provider.message,
@@ -112,15 +114,17 @@ async function refresh({ forceLocal = false } = {}) {
       process.env,
       localProviders.map((provider) => provider.id),
     );
-    const providers = [...localProviders, ...remoteProviders.filter(p => desktop.sources[p.id]?.mode !== "off")];
+    const collected = [...localProviders, ...remoteProviders.filter(p => desktop.sources[p.id]?.mode !== "off")];
     const generatedAt = new Date();
     try {
-      history.save(providers, generatedAt);
+      history.save(collected, generatedAt);
     } catch (error) {
       console.warn(
         `Failed to write history: ${error?.message || "unknown error"}`,
       );
     }
+    // After the save, so this cycle's reading is part of the spend it reports.
+    const providers = withBalanceSpend(collected, history, generatedAt);
     latest = {
       desktopShortcuts: { gemini: desktop.shortcuts.gemini === true, muse: desktop.shortcuts.muse === true },
       generatedAt: generatedAt.toISOString(),

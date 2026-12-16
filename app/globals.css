@@ -1482,6 +1482,161 @@ kbd {
   text-align: center;
 }
 
+.balance-strip {
+  margin-top: 18px;
+}
+
+.balance-strip__heading {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  padding: 0 4px 10px;
+}
+
+.balance-strip__heading h2 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.balance-strip__heading small {
+  color: #697078;
+  font-size: 10px;
+}
+
+.balance-strip__list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.balance-item {
+  --provider-accent: #7bf1a8;
+  align-items: center;
+  background:
+    linear-gradient(100deg, color-mix(in srgb, var(--provider-accent) 8%, transparent), transparent 340px),
+    #14171d;
+  border: 1px solid color-mix(in srgb, var(--provider-accent) 15%, #222731);
+  border-radius: 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  overflow: hidden;
+  padding: 16px 20px;
+  position: relative;
+}
+
+.balance-item::before {
+  background: var(--provider-accent);
+  border-radius: 0 0 3px 3px;
+  content: "";
+  height: 3px;
+  left: 20px;
+  position: absolute;
+  top: 0;
+  width: 42px;
+}
+
+.balance-item--stale {
+  border-color: rgba(244, 202, 113, 0.24);
+  filter: saturate(0.72);
+}
+
+.balance-item__identity {
+  align-items: center;
+  display: flex;
+  flex: 1 1 200px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.balance-item__identity h3 {
+  font-size: 15px;
+  font-weight: 670;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.balance-item__identity p {
+  color: #adb4be;
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.balance-item__balance {
+  display: flex;
+  flex: 0 1 170px;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.balance-item__balance strong {
+  color: var(--provider-accent);
+  font-size: clamp(22px, 2.05vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.balance-item__balance span {
+  color: #b2bac7;
+  font-size: 11px;
+}
+
+.balance-item__pace {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.balance-item__pace p {
+  color: #e8edf4;
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.balance-item__pace p + p,
+.balance-item__pace .balance-item__pending {
+  color: #b2bac7;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Takes the place of the balance and pace columns: their two bases plus the
+   gap between them, so the message starts where the balances do. */
+.balance-item__problem {
+  color: #b2bac7;
+  flex: 1 1 418px;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+  min-width: 0;
+}
+
+/* A fixed width, whatever the pill says, keeps the columns of every row
+   lined up. */
+.balance-item__meta {
+  align-items: flex-end;
+  display: flex;
+  flex: 0 0 136px;
+  flex-direction: column;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.balance-item__meta small {
+  color: #626770;
+  font-size: 9px;
+}
+
 .source-meta {
   align-items: flex-end;
   display: flex;
@@ -2281,6 +2436,30 @@ kbd {
   .micro-bars {
     height: 27px;
     width: 94px;
+  }
+
+  .balance-item {
+    align-items: stretch;
+    border-radius: 14px;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 18px;
+  }
+
+  /* The row layout's flex-basis would become a height once stacked. */
+  .balance-item__identity,
+  .balance-item__balance,
+  .balance-item__pace,
+  .balance-item__problem,
+  .balance-item__meta {
+    flex: none;
+  }
+
+  .balance-item__meta {
+    align-items: center;
+    flex-direction: row;
+    gap: 8px;
+    margin-left: 0;
   }
 
   .dashboard-footer {

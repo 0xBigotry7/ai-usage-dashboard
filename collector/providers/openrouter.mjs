@@ -17,6 +17,11 @@ const OPENROUTER = {
 
 const DEFAULT_USAGE_URL = "https://openrouter.ai/api/v1/key";
 
+// Prepaid credit rather than a subscription: clients list it apart from the
+// plan cards. Failed readings carry the mark too, or a broken source would
+// jump back among the plans.
+const BILLING = "prepaid";
+
 function nextBoundary(reset) {
   const now = new Date();
   if (reset === "daily") {
@@ -86,6 +91,7 @@ export function normalizeOpenRouterUsage(
     shortName: OPENROUTER.shortName,
     accent: OPENROUTER.accent,
     state: "ready",
+    billing: BILLING,
     plan: data.is_free_tier ? "Free" : "Usage-based",
     source: "OpenRouter /api/v1/key",
     sourceKind: "api_key",
@@ -129,6 +135,7 @@ export async function collectOpenRouterUsage(env = process.env) {
       updatedAt,
     );
     result.state = "needs_configuration";
+    result.billing = BILLING;
     result.tokenUsage = null;
     return result;
   }
@@ -143,11 +150,9 @@ export async function collectOpenRouterUsage(env = process.env) {
     });
     return normalizeOpenRouterUsage(payload, updatedAt);
   } catch (error) {
-    return providerError(
-      OPENROUTER,
-      error,
-      "OpenRouter /api/v1/key",
-      updatedAt,
-    );
+    return {
+      ...providerError(OPENROUTER, error, "OpenRouter /api/v1/key", updatedAt),
+      billing: BILLING,
+    };
   }
 }

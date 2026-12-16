@@ -153,6 +153,13 @@ It never prints a saved key.
   and are not included by this adapter. Set the optional monthly credit limit
   only if you want a percentage gauge.
 
+OpenRouter and DeepSeek are prepaid balances, not subscriptions, so the
+dashboard and the menu bar panel list them in a "Pay-as-you-go" strip under
+the plan cards: the balance, what was spent over the last seven days, and
+roughly how many days are left at that pace. The collector works the spend out
+from the balance readings it keeps in `~/.usage-hub/usage.db`. A top-up is not
+counted as spend, and no pace is shown until the readings span 24 hours.
+
 To override auto-discovery, select adapters explicitly:
 
 ```text

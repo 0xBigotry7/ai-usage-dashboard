@@ -52,11 +52,14 @@ private struct UsageProvider: Decodable, Identifiable {
     let shortName: String
     let accent: String
     let state: String
+    let billing: String?
     let plan: String?
     let sourceKind: String?
     let updatedAt: String?
     let windows: [UsageWindow]
     let balance: UsageBalance?
+    // Lossy: a damaged spend figure must not take the whole source with it.
+    let spend: LossyDecodable<UsageSpend>?
     let usageDetails: [UsageDetail]?
     let readings: [ProviderReading]?
     let message: String?
@@ -69,6 +72,12 @@ private struct UsageProvider: Decodable, Identifiable {
     var primaryWindow: UsageWindow? {
         windows.first(where: { $0.id == "weekly" && $0.usedPercent != nil })
             ?? windows.last(where: { $0.usedPercent != nil })
+    }
+
+    // A pay-as-you-go balance: no total and no reset, so it is listed under
+    // the plan cards instead of getting a ring of its own.
+    var isPrepaid: Bool {
+        billing == "prepaid"
     }
 
     var updatedDate: Date? {
@@ -129,6 +138,15 @@ private struct UsageBalance: Decodable {
     let value: Double
     let unit: String
     let approximate: Bool?
+}
+
+// What a prepaid balance lost over the collector's readings. `amount` is
+// observed; `runwayDays` is a projection and absent until the readings span
+// a full day.
+private struct UsageSpend: Decodable {
+    let amount: Double
+    let unit: String
+    let runwayDays: Double?
 }
 
 private struct UsageDetail: Decodable {
@@ -250,9 +268,11 @@ private final class UsageStore: ObservableObject {
 
     // Ready sources first, so a failed one never pushes a working one out of
     // the menu bar's six slots.
+    // A prepaid balance has no percentage to put beside its mark.
     var menuBarProviders: [UsageProvider] {
-        let ready = providers.filter { $0.state == "ready" && $0.primaryWindow != nil }
-        let rest = providers.filter { !($0.state == "ready" && $0.primaryWindow != nil) }
+        let plans = providers.filter { !$0.isPrepaid }
+        let ready = plans.filter { $0.state == "ready" && $0.primaryWindow != nil }
+        let rest = plans.filter { !($0.state == "ready" && $0.primaryWindow != nil) }
         return Array((ready + rest).prefix(6))
     }
 
@@ -543,9 +563,11 @@ private struct MenuBarPanel: View {
     @State private var showingConnections = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @State private var page = 0
-    private var pageCount: Int { max(1, (store.providers.count + 5) / 6) }
+    private var planProviders: [UsageProvider] { store.providers.filter { !$0.isPrepaid } }
+    private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
+    private var pageCount: Int { max(1, (planProviders.count + 5) / 6) }
     private var currentPage: Int { min(page, pageCount - 1) }
-    private var visibleProviders: [UsageProvider] { Array(store.providers[menuPageRange(count: store.providers.count, page: currentPage)]) }
+    private var visibleProviders: [UsageProvider] { Array(planProviders[menuPageRange(count: planProviders.count, page: currentPage)]) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -566,7 +588,7 @@ private struct MenuBarPanel: View {
                             }
                         }
                     }
-                    if store.providers.count > 6 {
+                    if planProviders.count > 6 {
                         HStack {
                             Button("Previous") { page = max(0, page - 1) }.disabled(currentPage == 0)
                             Spacer()
@@ -577,7 +599,14 @@ private struct MenuBarPanel: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.bottom, 14)
+                // With only prepaid sources there are no cards to space out.
+                .padding(.bottom, planProviders.isEmpty ? 0 : 14)
+
+                if !prepaidProviders.isEmpty {
+                    PrepaidBalanceStrip(providers: prepaidProviders)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 14)
+                }
             }
 
             Divider()
@@ -933,6 +962,108 @@ private struct CompactQuotaCard: View {
         if provider.balance != nil { return "balance" }
         if provider.tokenUsage != nil { return "tokens" }
         return "not provided"
+    }
+}
+
+// Pay-as-you-go sources, under the plan cards. No ring: a balance has no
+// whole to take a share of.
+private struct PrepaidBalanceStrip: View {
+    let providers: [UsageProvider]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Pay-as-you-go")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: min(3, providers.count)),
+                spacing: 8
+            ) {
+                ForEach(providers) { provider in
+                    PrepaidBalanceItem(provider: provider)
+                }
+            }
+        }
+    }
+}
+
+private struct PrepaidBalanceItem: View {
+    let provider: UsageProvider
+    @State private var showDetails = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var accent: Color { providerQuotaTint(provider, dark: colorScheme == .dark) }
+    private var isReady: Bool { provider.state == "ready" }
+
+    private var balanceText: String {
+        guard isReady, let balance = provider.balance else { return "—" }
+        return formatBalance(balance)
+    }
+
+    private var caption: String {
+        guard isReady else { return "Unavailable" }
+        // Without a balance there is no spend to track either.
+        guard provider.balance != nil else { return "No balance reported" }
+        let spend = provider.spend?.value
+        return menuPrepaidCaption(
+            runwayDays: spend?.runwayDays,
+            spend: spend.map { formatBalance(value: $0.amount, unit: $0.unit) }
+        )
+    }
+
+    var body: some View {
+        Button { showDetails = true } label: {
+            HStack(spacing: 9) {
+                ProviderLogo(provider: provider, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(provider.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
+                    Text(caption)
+                        .font(.system(size: 10))
+                        .foregroundStyle(isReady ? Color.secondary : Color.orange)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                Spacer(minLength: 6)
+                Text(balanceText)
+                    .font(.system(size: 17, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    // An old reading stays visible but must not look current.
+                    .opacity(provider.isStale ? 0.45 : 1)
+                Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 13).fill(Color.primary.opacity(0.045))
+                RoundedRectangle(cornerRadius: 13).fill(
+                    LinearGradient(colors: [accent.opacity(0.12), .clear], startPoint: .leading, endPoint: .trailing)
+                )
+            }
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(accent.opacity(0.25), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 13))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(provider.name), balance \(balanceText), \(caption)\(provider.isStale && isReady ? ", stale" : "")")
+        .accessibilityHint("Open balance details")
+        .help("View \(provider.name) balance and collection details")
+        .popover(isPresented: $showDetails, arrowEdge: .trailing) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Provider details").font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Button("Done") { showDetails = false }.buttonStyle(.borderless)
+                }.padding(14)
+                Divider()
+                ScrollView { ProviderRow(provider: provider).padding(12) }
+                    .frame(maxHeight: 420)
+            }
+            .frame(width: 390)
+        }
     }
 }
 
@@ -1601,13 +1732,17 @@ private func paceColor(_ level: Int) -> Color {
 }
 
 private func formatBalance(_ balance: UsageBalance) -> String {
-    let value = formatCompactNumber(balance.value, maximumFractionDigits: 2)
-    switch balance.unit.uppercased() {
+    formatBalance(value: balance.value, unit: balance.unit, approximate: balance.approximate == true)
+}
+
+private func formatBalance(value amount: Double, unit: String, approximate: Bool = false) -> String {
+    let value = formatCompactNumber(amount, maximumFractionDigits: 2)
+    switch unit.uppercased() {
     case "USD": return "$\(value)"
     case "CNY": return "¥\(value)"
     case "CREDITS": return value
-    case "TOKENS": return "\(balance.approximate == true ? "≈" : "")\(value) tokens"
-    default: return "\(value) \(balance.unit.uppercased())"
+    case "TOKENS": return "\(approximate ? "≈" : "")\(value) tokens"
+    default: return "\(value) \(unit.uppercased())"
     }
 }
 

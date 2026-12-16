@@ -39,7 +39,9 @@ register(`data:text/javascript,${encodeURIComponent(`
 `)}`);
 
 const { buildCopySummary } = await import("../lib/copy-summary.ts");
-const { formatAge, formatQuotaReset, formatUpdated } = await import("../lib/format.ts");
+const {
+  formatAge, formatQuotaReset, formatRunway, formatSpend, formatUpdated,
+} = await import("../lib/format.ts");
 const {
   getPrimaryWindow,
   healthSummary,
@@ -151,6 +153,96 @@ test("the cloud validator never turns a missing reading or time into a real-look
   assert.equal(providers[0].updatedAt, "");
   assert.deepEqual(providers[0].windows.map((w) => [w.id, w.usedPercent]), [["weekly", null], ["five_hour", 37.5]]);
   assert.equal(isProviderStale(providers[0]), true);
+});
+
+const spendFixture = (extra = {}) => ({
+  amount: 4.2, unit: "CNY", since: "2029-12-27T12:00:00.000Z", periodSeconds: 604_800,
+  perDay: 0.6, runwayDays: 175, estimated: true, ...extra,
+});
+const sanitizedPrepaid = (extra) => sanitizeRemoteSnapshot({
+  generatedAt: minutesAgo(0),
+  providers: [provider("deepseek", { windows: [], billing: "prepaid", ...extra })],
+}).providers[0];
+
+test("the cloud validator lets a prepaid source and its spend through unchanged", () => {
+  const result = sanitizedPrepaid({ spend: spendFixture() });
+  assert.equal(result.billing, "prepaid");
+  assert.deepEqual(result.spend, spendFixture());
+  // A source still collecting its first two readings: marked, with no figure.
+  assert.equal(sanitizedPrepaid({ spend: null }).spend, null);
+  assert.equal(sanitizedPrepaid({}).spend, null);
+  // Fields the collector does not send are not carried along.
+  assert.deepEqual(
+    Object.keys(sanitizedPrepaid({ spend: spendFixture({ note: "x" }) }).spend).sort(),
+    Object.keys(spendFixture()).sort(),
+  );
+});
+
+test("the cloud validator refuses a billing mark or spend figure it cannot vouch for", () => {
+  for (const billing of ["postpaid", "PREPAID", true, 1, null]) {
+    const result = sanitizeRemoteSnapshot({
+      generatedAt: minutesAgo(0),
+      providers: [provider("deepseek", { billing, spend: spendFixture() })],
+    }).providers[0];
+    assert.equal("billing" in result, false, `billing ${billing}`);
+    // Spend means nothing on a source that is not prepaid.
+    assert.equal("spend" in result, false, `billing ${billing}`);
+  }
+  for (const bad of [
+    { amount: "4.2" }, { amount: -1 }, { amount: Number.NaN }, { amount: null },
+    { periodSeconds: "604800" }, { periodSeconds: -5 }, { periodSeconds: 1e12 },
+    { since: "last week" }, { since: 1_893_000_000 }, { since: null },
+    { unit: 7 }, { unit: null },
+  ]) {
+    assert.equal(sanitizedPrepaid({ spend: spendFixture(bad) }).spend, null, JSON.stringify(bad));
+  }
+  assert.equal(sanitizedPrepaid({ spend: "4.2 CNY" }).spend, null);
+  assert.equal(sanitizedPrepaid({ spend: [spendFixture()] }).spend, null);
+
+  // A projection that is not a number is dropped; the observed amount stays.
+  const partial = sanitizedPrepaid({ spend: spendFixture({ perDay: "0.6", runwayDays: -3 }) }).spend;
+  assert.deepEqual([partial.amount, partial.perDay, partial.runwayDays], [4.2, null, null]);
+  // Less than a day of readings never carries a pace, whatever was sent.
+  const hasty = sanitizedPrepaid({ spend: spendFixture({ periodSeconds: 600 }) }).spend;
+  assert.deepEqual([hasty.amount, hasty.perDay, hasty.runwayDays], [4.2, null, null]);
+  assert.equal(sanitizedPrepaid({ spend: spendFixture({ unit: "x".repeat(40) }) }).spend.unit.length, 20);
+  assert.equal(sanitizedPrepaid({ spend: spendFixture({ estimated: false }) }).spend.estimated, true);
+});
+
+test("spend is worded by the span it covers, and a runway is always marked as an estimate", () => {
+  assert.equal(formatSpend(null), "Tracking spend from now");
+  assert.equal(formatSpend(undefined), "Tracking spend from now");
+  assert.match(formatSpend(spendFixture()), /^7-day spend ¥4[.,]2$/);
+  // Three days of readings must not be passed off as a week.
+  const short = formatSpend(spendFixture({ periodSeconds: 3 * 86_400, amount: 1.25, unit: "USD" }));
+  assert.match(short, /^Spent \$1[.,]25 since \S/);
+  assert.doesNotMatch(short, /7-day/);
+  assert.match(formatSpend(spendFixture({ periodSeconds: 3_600, since: "garbage" })), /^Spent ¥4[.,]2$/);
+  assert.match(formatSpend(spendFixture({ amount: 0.004 })), /^7-day spend <¥0[.,]01$/);
+  assert.match(formatSpend(spendFixture({ amount: 0 })), /^7-day spend ¥0$/);
+
+  assert.equal(formatRunway(null), null);
+  assert.equal(formatRunway(undefined), null);
+  assert.equal(formatRunway(Number.NaN), null);
+  assert.equal(formatRunway(12.4), "≈ 12 days left at this pace");
+  assert.equal(formatRunway(1.2), "≈ 1 day left at this pace");
+  assert.equal(formatRunway(0.3), "≈ under 1 day left at this pace");
+  assert.equal(formatRunway(9_000), "≈ 365+ days left at this pace");
+});
+
+test("the dashboard lists prepaid sources in the balance strip, not the card grid", async () => {
+  const [model, dashboard, strip] = await Promise.all(
+    ["app/hooks/use-dashboard-model.ts", "app/usage-dashboard.tsx", "app/components/BalanceStrip.tsx"]
+      .map((file) => readFile(new URL(`../${file}`, import.meta.url), "utf8")),
+  );
+  assert.match(model, /planProviders: visibleProviders\.filter\(\s*\(provider\) => provider\.billing !== "prepaid"/);
+  assert.match(model, /prepaidProviders: visibleProviders\.filter\(\s*\(provider\) => provider\.billing === "prepaid"/);
+  assert.match(dashboard, /<ProviderGrid\s+providers=\{planProviders\}/);
+  assert.match(dashboard, /<BalanceStrip providers=\{prepaidProviders\} now=\{now\} \/>/);
+  assert.match(strip, /if \(!providers\.length\) return null;/);
+  assert.match(strip, /Pay-as-you-go/);
+  // No ring: a balance has no whole to take a share of.
+  assert.doesNotMatch(strip, /usage-ring|conic-gradient/);
 });
 
 test("ingest stores dated readings and leaves undated uploads stale and out of history", async (t) => {

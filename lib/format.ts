@@ -1,4 +1,5 @@
 /** Pure display formatters shared by the dashboard client components. */
+import type { BalanceSpend } from "./usage-types";
 
 export function clamp(value: number) {
   return Math.max(0, Math.min(100, value));
@@ -29,7 +30,15 @@ export function exactTokens(value: number) {
   return `${new Intl.NumberFormat(undefined).format(value)} tokens`;
 }
 
-export function formatBalance(value: number, unit: string) {
+/**
+ * `maximumFractionDigits` is for figures read as money: the default single
+ * decimal would show a ¥0.04 spend as ¥0.
+ */
+export function formatBalance(
+  value: number,
+  unit: string,
+  maximumFractionDigits?: number,
+) {
   const normalizedUnit = unit.toUpperCase();
   const prefix =
     normalizedUnit === "USD" ? "$" : normalizedUnit === "CNY" ? "¥" : "";
@@ -37,7 +46,51 @@ export function formatBalance(value: number, unit: string) {
     prefix || !normalizedUnit || normalizedUnit === "CREDITS"
       ? ""
       : ` ${normalizedUnit}`;
-  return `${prefix}${formatNumber(value)}${suffix}`;
+  const amount =
+    maximumFractionDigits === undefined
+      ? formatNumber(value)
+      : new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value);
+  return `${prefix}${amount}${suffix}`;
+}
+
+// The collector sums a seven-day window, but readings land on five-minute
+// buckets and a sleeping machine skips some, so the first one rarely falls on
+// the window's first minute. Half a day short still reads as the full week.
+const FULL_WEEK_SECONDS = 6.5 * 86_400;
+
+/** The observed-spend line of a prepaid source. */
+export function formatSpend(spend: BalanceSpend | null | undefined) {
+  if (!spend) return "Tracking spend from now";
+  const amount =
+    spend.amount > 0 && spend.amount < 0.01
+      ? `<${formatBalance(0.01, spend.unit, 2)}`
+      : formatBalance(spend.amount, spend.unit, 2);
+  if (spend.periodSeconds >= FULL_WEEK_SECONDS) return `7-day spend ${amount}`;
+  const since = validDate(spend.since);
+  if (!since) return `Spent ${amount}`;
+  return `Spent ${amount} since ${new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+  }).format(since)}`;
+}
+
+/**
+ * How long a prepaid balance lasts at the observed pace, or null when there
+ * is no pace to go by. A projection, so the text always opens with "≈".
+ */
+export function formatRunway(runwayDays: number | null | undefined) {
+  if (
+    runwayDays === null ||
+    runwayDays === undefined ||
+    !Number.isFinite(runwayDays) ||
+    runwayDays < 0
+  ) {
+    return null;
+  }
+  if (runwayDays < 1) return "≈ under 1 day left at this pace";
+  if (runwayDays > 365) return "≈ 365+ days left at this pace";
+  const days = Math.round(runwayDays);
+  return `≈ ${days} day${days === 1 ? "" : "s"} left at this pace`;
 }
 
 function validDate(value: string) {

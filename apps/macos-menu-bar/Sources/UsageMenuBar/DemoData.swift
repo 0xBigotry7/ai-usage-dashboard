@@ -39,7 +39,14 @@ func menuBarDemoData() -> Data {
         }
         if id == "deepseek" {
             provider["windows"] = []
+            provider["billing"] = "prepaid"
             provider["balance"] = ["label": "Available balance", "value": 8.4, "unit": "USD"]
+            provider["spend"] = [
+                "amount": 4.9, "unit": "USD",
+                "since": iso.string(from: now.addingTimeInterval(-7 * 86400)),
+                "periodSeconds": 604800, "perDay": 0.7, "runwayDays": 12,
+                "estimated": true,
+            ]
         }
         if id == "github-copilot" {
             provider["windows"] = [[
