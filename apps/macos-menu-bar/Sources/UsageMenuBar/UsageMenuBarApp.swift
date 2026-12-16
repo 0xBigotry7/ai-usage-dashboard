@@ -799,12 +799,12 @@ private struct MenuBarPanel: View {
                     }
                 Spacer()
                 HStack(spacing: 6) {
-                    Text("Glass").fixedSize()
+                    Text("Opacity").fixedSize()
                     Slider(value: $glassTint, in: GlassTint.range)
                         .controlSize(.small)
                         .frame(width: 96)
-                        .help("How clear or frosted the cards are, here and in the notch panel.")
-                        .accessibilityLabel("Glass")
+                        .help("How opaque the glass of the cards is, here and in the notch panel.")
+                        .accessibilityLabel("Card opacity")
                         .accessibilityValue(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted")
                 }
                 CardSizeChooser(selection: $cardSizeRaw)
@@ -2499,22 +2499,22 @@ private struct WidgetPoolDetail: View {
     }
 }
 
-// Three blocks, small to large: the card size is the block you click.
+// S, M, L: the card size is the letter you click.
 private struct CardSizeChooser: View {
     @Binding var selection: String
 
     var body: some View {
         HStack(spacing: 6) {
             Text("Card size").fixedSize()
-            HStack(spacing: 1) {
-                ForEach(Array(CardSize.allCases.reversed().enumerated()), id: \.element.rawValue) { index, size in
+            HStack(spacing: 0) {
+                ForEach(CardSize.allCases.reversed(), id: \.rawValue) { size in
                     let chosen = CardSize.stored(selection) == size
                     Button { selection = size.rawValue } label: {
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(chosen ? Color.primary : Color.secondary.opacity(0.6))
-                            .frame(width: 7 + CGFloat(index) * 3, height: 9 + CGFloat(index) * 3.5)
-                            .frame(width: 26, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(chosen ? 0.14 : 0)))
+                        Text(size.title.prefix(1))
+                            .fontWeight(chosen ? .semibold : .regular)
+                            .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                            .frame(width: 24, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(chosen ? 0.16 : 0)))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -2523,6 +2523,7 @@ private struct CardSizeChooser: View {
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
             }
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
         }
     }
 }

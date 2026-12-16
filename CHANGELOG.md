@@ -25,7 +25,7 @@ the version links below resolve once their tags are pushed.
   once (`gauge` in the snapshot) for every surface to draw.
 - macOS: “Card size” draws the plan cards large, medium or small, in the
   dashboard and in the notch panel alike.
-- macOS: the cards are plates of glass, and “Glass” in the dashboard sets
+- macOS: the cards are plates of glass, and “Opacity” in the dashboard sets
   how clear or frosted they are. Marks and rings use each source’s own brand
   colour on dark backgrounds (Claude `#D97757`, Kimi `#1783FF`, DeepSeek
   `#4D6BFE`, Antigravity and Gemini `#3186FF`, Codex `#7A9DFF`, Grok white)
