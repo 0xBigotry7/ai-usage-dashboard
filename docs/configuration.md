@@ -291,6 +291,8 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_CODEX_BIN` | local collector | Optional `codex` executable; rate limits are then read through `codex app-server` and the stored sign-in becomes the fallback |
 | `USAGE_HUB_GROK_BIN` | local collector | `grok` executable; enables the Grok Build card |
 | `USAGE_HUB_AGY_BIN` | local collector | `agy` executable; enables the Antigravity card through `agy usage` |
+| `USAGE_HUB_BRAND_NAME` | local collector | Name this installation shows in the macOS app (window title, the link that opens the dashboard); default `AI Usage Dashboard` |
+| `USAGE_HUB_BRAND_MARK` | local collector | Short mark, up to 16 characters, shown in place of the name at the top of the macOS panels |
 | `USAGE_HUB_CLAUDE_QUOTA_FILE` | local collector | Optional status-line snapshot path, shared by the collector and `collector/claude-statusline.mjs` |
 | `USAGE_HUB_PUSH_URL` | local collector | Hosted `/api/ingest` endpoint |
 | `USAGE_HUB_PUSH_TOKEN` | local collector | Hosted ingest bearer secret |

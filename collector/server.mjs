@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { collectLocalProviders } from "./providers/index.mjs";
 import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
+import { branding, withGauges } from "./gauge.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
@@ -124,10 +125,11 @@ async function refresh({ forceLocal = false } = {}) {
       );
     }
     // After the save, so this cycle's reading is part of the spend it reports.
-    const providers = withBalanceSpend(collected, history, generatedAt);
+    const providers = withGauges(withBalanceSpend(collected, history, generatedAt));
     latest = {
       desktopShortcuts: { gemini: desktop.shortcuts.gemini === true, muse: desktop.shortcuts.muse === true },
       generatedAt: generatedAt.toISOString(),
+      branding: branding(process.env),
       collector: {
         host: hostname(),
         version: HUB_VERSION,

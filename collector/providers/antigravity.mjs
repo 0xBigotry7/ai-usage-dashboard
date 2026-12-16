@@ -8,9 +8,12 @@ const ANTIGRAVITY = {
 };
 const SOURCE = "Antigravity CLI quota";
 
+// [pattern, id, label, short name for the card, brand whose colour the group takes]
+// The second group is named after what it holds today: the CLI still calls it
+// "Claude and GPT models" but lists only Claude models in it.
 const GROUPS = [
-  [/^gemini/i, "gemini", "Gemini models"],
-  [/claude and gpt/i, "3p", "Claude and GPT models"],
+  [/^gemini/i, "gemini", "Gemini models", "Gemini", null],
+  [/claude and gpt/i, "3p", "Claude and GPT models", "Claude", "claude"],
 ];
 const SPANS = [
   [/weekly/i, "weekly", "Weekly", 604_800],
@@ -37,6 +40,10 @@ function parseLimit(line) {
     resetsAt: toIsoTime(resetText || null),
     usedPercent: clampPercent(100 - remaining),
     used: null, limit: null, remaining: null,
+    // Each group is an allowance of its own: see collector/gauge.mjs.
+    group: known?.[3] ?? groupName,
+    groupBrand: known?.[4] ?? null,
+    groupRank: known ? GROUPS.indexOf(known) : GROUPS.length,
   };
 }
 

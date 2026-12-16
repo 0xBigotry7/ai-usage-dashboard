@@ -33,6 +33,8 @@ const PRIVATE_ENV_KEYS = new Set([
   "USAGE_HUB_CODEX_BIN",
   "USAGE_HUB_GROK_BIN",
   "USAGE_HUB_AGY_BIN",
+  "USAGE_HUB_BRAND_NAME",
+  "USAGE_HUB_BRAND_MARK",
 ]);
 
 // Per environment object: the values it held before the file overrode them,
