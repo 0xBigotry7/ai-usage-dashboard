@@ -600,7 +600,8 @@ private struct MenuBarPanel: View {
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     // The most room the panel may take; it is no wider than its cards need.
     var width: CGFloat = 640
-    private var cardScale: CGFloat { CardSize.stored(cardSizeRaw).scale }
+    // The size choice is for the notch panel; the dashboard keeps its design size.
+    private let cardScale: CGFloat = 1
     private var panelWidth: CGFloat {
         width <= 640 ? 640 : max(640, min(width, railWidth(cards: 5, scale: cardScale) + 36))
     }
@@ -2505,7 +2506,7 @@ private struct CardSizeChooser: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Card size").fixedSize()
+            Text("Notch size").fixedSize()
             HStack(spacing: 0) {
                 ForEach(CardSize.allCases.reversed(), id: \.rawValue) { size in
                     let chosen = CardSize.stored(selection) == size

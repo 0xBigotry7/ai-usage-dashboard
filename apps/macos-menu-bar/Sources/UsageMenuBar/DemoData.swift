@@ -23,7 +23,7 @@ func menuBarDemoData() -> Data {
         ring(source, "weekly", "This week", "Wk", "Weekly", 7 * day, used, resetDays)
     }
     func fiveHour(_ source: String, _ used: Double, _ resetDays: Double? = 0.1) -> [String: Any] {
-        ring(source, "five_hour", "5-hour window", "5h", "5-hour", 18_000, used, resetDays)
+        ring(source, "five_hour", "This session", "5h", "5-hour", 18_000, used, resetDays)
     }
     func plan(_ id: String, _ name: String, _ shortName: String, _ accent: String, windows: [[String: Any]],
               pools: [[String: Any]], views: [String], defaultView: String) -> [String: Any] {

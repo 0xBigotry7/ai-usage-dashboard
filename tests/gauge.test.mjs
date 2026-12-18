@@ -15,7 +15,7 @@ test("limits on one allowance become rings, longest window outermost", () => {
   const gauge = buildGauge(provider);
   assert.equal(gauge.pools.length, 1);
   assert.deepEqual(gauge.pools[0].rings.map((ring) => ring.tag), ["Mo", "Wk", "5h"]);
-  assert.deepEqual(gauge.pools[0].rings.map((ring) => ring.caption), ["This month", "This week", "5-hour window"]);
+  assert.deepEqual(gauge.pools[0].rings.map((ring) => ring.caption), ["This month", "This week", "This session"]);
   assert.equal(gauge.pools[0].rings[0].usedPercent, 82);
   assert.deepEqual(gauge.views, ["concentric", "inside"]);
   assert.equal(gauge.defaultView, "inside");
@@ -64,6 +64,18 @@ test("separate allowances in one plan are separate pools, the plan's own first",
   assert.equal(gauge.pools[0].rings[1].usedPercent, 1);
   assert.deepEqual(gauge.views, ["inside", "beside"]);
   assert.equal(gauge.defaultView, "beside");
+});
+
+test("a plan with a session limit gets a third ring; a plan without one does not", () => {
+  const session = { id: "five_hour", label: "5-hour", durationSeconds: 18_000, usedPercent: 40, resetsAt: null };
+  const [withSession] = withGauges([
+    plan("claude", [session, window("weekly", 604_800, 20)]),
+    plan("claude-fable", [window("weekly", 604_800, 5)]),
+  ]);
+  assert.deepEqual(withSession.gauge.pools[0].rings.map((ring) => ring.caption), ["This week", "Fable this week", "This session"]);
+  assert.deepEqual(withSession.gauge.views, ["concentric", "inside"]);
+  const [weekOnly] = withGauges([plan("claude", [window("weekly", 604_800, 20)])]);
+  assert.deepEqual(weekOnly.gauge.pools[0].rings.map((ring) => ring.tag), ["Wk"]);
 });
 
 test("no gauge without a limit to draw", () => {

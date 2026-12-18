@@ -87,7 +87,9 @@ function runUsage(binary, env) {
 export async function collectAntigravityUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   try {
-    return normalizeAntigravityUsage(await runUsage(env.USAGE_HUB_AGY_BIN.trim(), env), updatedAt);
+    // `agy usage` does not say which Google AI plan the account is on.
+    const plan = env.USAGE_HUB_ANTIGRAVITY_PLAN?.trim().slice(0, 40) || null;
+    return { ...normalizeAntigravityUsage(await runUsage(env.USAGE_HUB_AGY_BIN.trim(), env), updatedAt), plan };
   } catch (error) {
     const failure = error?.signIn
       ? Object.assign(new Error("agy sign-in is incomplete."), { status: 401 })
