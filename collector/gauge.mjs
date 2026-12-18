@@ -25,7 +25,7 @@ function span(window) {
   const seconds = Number(window.durationSeconds);
   if (seconds >= 27 * DAY) return { caption: "This month", tag: "Mo", long: "Monthly" };
   if (seconds >= 6 * DAY) return { caption: "This week", tag: "Wk", long: "Weekly" };
-  if (seconds === 18_000) return { caption: "5-hour window", tag: "5h", long: "5-hour" };
+  if (seconds === 18_000) return { caption: "This session", tag: "5h", long: "5-hour" };
   const label = String(window.label ?? window.id ?? "Limit");
   return { caption: label, tag: label, long: label };
 }

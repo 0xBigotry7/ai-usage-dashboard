@@ -71,6 +71,10 @@ function getBilling(binary, env) {
   });
 }
 
+// The CLI still reports the name a plan was bought under. Since October 2026
+// the $30 tier is sold as Premium (https://docs.grok.com/x-subscription/pricing).
+const CURRENT_TIER_NAMES = { SuperGrok: "Premium" };
+
 export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString()) {
   const config = payload?.config;
   const period = config?.currentPeriod;
@@ -95,7 +99,7 @@ export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString
     ...GROK,
     state: "ready",
     plan: typeof payload.subscription_tier === "string"
-      ? payload.subscription_tier.slice(0, 80)
+      ? (CURRENT_TIER_NAMES[payload.subscription_tier] ?? payload.subscription_tier.slice(0, 80))
       : null,
     source: SOURCE,
     sourceKind: "cli",
