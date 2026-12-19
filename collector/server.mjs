@@ -6,6 +6,7 @@ import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
+import { describeSources } from "./source-inventory.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 import { HUB_VERSION, resolvePollIntervalMs } from "./shared.mjs";
 
@@ -246,6 +247,19 @@ const server = createServer(async (request, response) => {
         });
       }
       sendJson(response, 200, latest, origin);
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/sources") {
+      // For the desktop app only: it names local paths, so no web page,
+      // the dashboard's included, gets to read it.
+      if (origin) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      sendJson(response, 200, {
+        version: HUB_VERSION,
+        sources: await describeSources(await readDesktopPreferences(), process.env),
+      }, origin);
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/history") {

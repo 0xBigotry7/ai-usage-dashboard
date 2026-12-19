@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { describeSources, versionFromOutput } from "../collector/source-inventory.mjs";
+
+test("source inventory names paths but never echoes a key, token or account name", async () => {
+  const desktop = {
+    sources: {
+      deepseek: { mode: "on", values: { DEEPSEEK_API_KEY: "sk-from-app" } },
+      grok: { mode: "off", values: {} },
+    },
+  };
+  const env = {
+    USAGE_HUB_CLAUDE_BIN: "/usr/bin/true",
+    USAGE_HUB_CLAUDE_SIGNIN_DIR: "/tmp/claude-profile",
+    USAGE_HUB_GROK_BIN: "/usr/bin/true",
+    OPENROUTER_API_KEY: "sk-or-from-env",
+    GITHUB_COPILOT_USERNAME: "someone",
+  };
+  const asked = [];
+  const sources = await describeSources(desktop, env, {
+    ask: async (path) => { asked.push(path); return "2.1.299 (Claude Code)\n"; },
+  });
+  const byId = Object.fromEntries(sources.map(source => [source.id, source]));
+  const serialized = JSON.stringify(sources);
+  for (const secret of ["sk-from-app", "sk-or-from-env", "someone"]) {
+    assert.ok(!serialized.includes(secret), `${secret} must not be reported`);
+  }
+  const field = (id, key) => byId[id].fields.find(f => f.key === key);
+  assert.deepEqual(field("deepseek", "DEEPSEEK_API_KEY"), { key: "DEEPSEEK_API_KEY", set: true, from: "app" });
+  assert.deepEqual(field("openrouter", "OPENROUTER_API_KEY"), { key: "OPENROUTER_API_KEY", set: true, from: "env" });
+  assert.equal(field("github-copilot", "GITHUB_COPILOT_USERNAME").set, true);
+  assert.equal(field("claude", "USAGE_HUB_CLAUDE_BIN").value, "/usr/bin/true");
+  assert.equal(field("claude", "USAGE_HUB_CLAUDE_SIGNIN_DIR").value, "/tmp/claude-profile");
+  assert.equal(byId.claude.version, "2.1.299");
+  assert.equal(byId["claude-fable"].version, "2.1.299");
+  // A source that is off is not asked anything.
+  assert.equal(byId.grok.mode, "off");
+  assert.equal(byId.grok.version, null);
+  // Claude and Claude Fable share the binary, so it is asked once.
+  assert.deepEqual(asked, ["/usr/bin/true"]);
+});
+
+test("a version is read from what each command line prints", () => {
+  assert.equal(versionFromOutput("2.1.299 (Claude Code)"), "2.1.299");
+  assert.equal(versionFromOutput("codex-cli 0.179.0-alpha.5.1"), "0.179.0-alpha.5.1");
+  assert.equal(versionFromOutput("grok 1.0.116"), "1.0.116");
+  assert.equal(versionFromOutput("no version here"), null);
+});

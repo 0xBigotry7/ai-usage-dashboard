@@ -67,6 +67,8 @@ struct UsageProvider: Decodable, Identifiable {
     let billing: String?
     let plan: String?
     let sourceKind: String?
+    // How the collector read it, such as "Codex CLI".
+    let source: String?
     let updatedAt: String?
     let windows: [UsageWindow]
     let balance: UsageBalance?
@@ -191,6 +193,10 @@ struct TokenEstimate: Decodable {
     let outputTokens: Double?
     let reasoningOutputTokens: Double?
     let periodSeconds: Double?
+    let periodStartAt: String?
+    let sessionCount: Double?
+    // Only on a `quota_percentage` layer: the calibrated weekly capacity.
+    let capacityTokens: Double?
     let models: [ModelTokenUsage]?
 }
 
@@ -215,7 +221,7 @@ private struct ModelTokenDisplay: Identifiable {
     let cachedInputTokens: Double?
 }
 
-private struct WindowPace {
+struct WindowPace {
     let projectedPercent: Double
     let exhaustionDate: Date?
 
@@ -233,7 +239,7 @@ private struct WindowPace {
     }
 }
 
-private func parseISO8601(_ value: String?) -> Date? {
+func parseISO8601(_ value: String?) -> Date? {
     guard let value else { return nil }
     let fractional = ISO8601DateFormatter()
     fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -288,6 +294,9 @@ final class UsageStore: ObservableObject {
         guard let lastUpdated else { return false }
         return Date().timeIntervalSince(lastUpdated) > 5 * 60
     }
+
+    // When the minute timer reads the collector next.
+    var nextTimedRead: Date? { refreshTimer?.fireDate }
 
     var displayName: String { branding?.name ?? "AI Usage Dashboard" }
     var displayMark: String { branding?.mark ?? displayName }
@@ -608,14 +617,19 @@ final class UsageStore: ObservableObject {
 }
 
 // Where the panel is shown: under the menu bar item, or as the dashboard window.
-private enum PanelStyle {
+enum PanelStyle {
     case popover, window
 }
 
-// Which page the panel's on. `detail` carries the provider id.
-private enum PanelPage: Equatable {
+// Which page the panel's on. `detail` carries the provider id. The
+// pay-as-you-go, token and history pages are reached from the window's
+// sidebar only; the popover keeps to the first three.
+enum PanelPage: Equatable {
     case overview
     case detail(String)
+    case prepaid
+    case tokens
+    case history
     case settings
 }
 
@@ -627,7 +641,6 @@ private struct MenuBarPanel: View {
     let style: PanelStyle
     @ObservedObject private var preferences = DesktopPreferences.shared
     @State private var page: PanelPage
-    @State private var showingConnections = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage("showNotchPanel") private var showNotchPanel = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
@@ -641,21 +654,31 @@ private struct MenuBarPanel: View {
     @State private var gridWidth: CGFloat = 0
     @State private var pointedCard: String?
     @State private var cardLanding: Landing?
-    @State private var settingsSection = SettingsSection.appearance
+    @State private var settingsSection: SettingsSection
     @State private var settingsWidth: CGFloat = 0
+    @State private var windowWidth: CGFloat = 0
+    @AppStorage("windowSidebarHidden") private var sidebarHidden = false
+    @AppStorage(HistoryRange.preferenceKey) private var historyRange = HistoryRange.week.rawValue
+    @ObservedObject private var history = UsageHistory.shared
     @Environment(\.colorScheme) private var colorScheme
 
     private let popoverWidth: CGFloat = 640
 
-    init(store: UsageStore, style: PanelStyle = .popover, opening page: PanelPage = .overview) {
+    init(store: UsageStore, style: PanelStyle = .popover, opening page: PanelPage = .overview,
+         section: SettingsSection = .appearance) {
         self.store = store
         self.style = style
         _page = State(initialValue: page)
+        _settingsSection = State(initialValue: section)
     }
 
     private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder) }
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+    // The window lists its pages down a sidebar, which can be hidden; a
+    // narrow window gets the sidebar as a rail of icons.
+    private var showsSidebar: Bool { style == .window && !sidebarHidden }
+    private var sidebarIsRail: Bool { windowWidth > 0 && windowWidth < 780 }
     // The plan whose page is open, while it still exists.
     private var detailProvider: UsageProvider? {
         guard case .detail(let id) = page else { return nil }
@@ -663,21 +686,38 @@ private struct MenuBarPanel: View {
     }
 
     var body: some View {
-        let content = VStack(spacing: 0) {
-            header
-            switch page {
-            case .overview:
-                overview
-            case .detail:
-                if let provider = detailProvider {
-                    paged { PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id), alertAtUsed: Double(store.notificationThreshold)) }
-                } else {
+        let content = HStack(alignment: .top, spacing: 0) {
+            if showsSidebar {
+                WindowSidebar(store: store, page: $page, section: $settingsSection,
+                              plans: planProviders, prepaid: prepaidProviders, rail: sidebarIsRail)
+            }
+            VStack(spacing: 0) {
+                header
+                switch page {
+                case .overview:
                     overview
+                case .detail:
+                    if let provider = detailProvider {
+                        paged {
+                            PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id),
+                                       alertAtUsed: Double(store.notificationThreshold), extended: style == .window,
+                                       openSources: { settingsSection = .sources; page = .settings })
+                        }
+                    } else {
+                        overview
+                    }
+                case .prepaid:
+                    if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
+                case .tokens:
+                    paged { TokenUsagePage(plans: planProviders, prepaid: prepaidProviders) }
+                case .history:
+                    paged { historyPage }
+                case .settings:
+                    paged { settings.disabled(isDemo) }
                 }
-            case .settings:
-                paged { settings.disabled(isDemo) }
             }
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
         // Every word is read again in a newly chosen language, and the page
         // is laid out again in its direction; the open page stays.
         .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
@@ -716,18 +756,47 @@ private struct MenuBarPanel: View {
         switch page {
         case .overview: return store.displayMark
         case .detail: return detailProvider?.name ?? store.displayMark
-        case .settings: return tr("Settings")
+        case .prepaid: return tr("Pay-as-you-go")
+        case .tokens: return tr("Token usage")
+        case .history: return tr("History")
+        // In the window the sidebar names the section; the popover says where it is.
+        case .settings: return showsSidebar ? settingsSection.title : tr("Settings")
         }
     }
 
     private var subtitle: String {
-        if case .detail = page, let provider = detailProvider { return provider.plan ?? tr("Usage") }
-        return statusText
+        switch page {
+        case .detail: return detailProvider.map { $0.plan ?? tr("Usage") } ?? statusText
+        case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
+        case .tokens: return tr("This Mac's logs and official records")
+        case .history: return tr("What was left of each limit")
+        case .settings where showsSidebar: return tr("Settings")
+        default: return statusText
+        }
+    }
+
+    // Room on the leading side for the window's close, minimize and zoom
+    // buttons, where the sidebar doesn't already leave it.
+    private var titleBarInset: CGFloat {
+        guard style == .window else { return 0 }
+        guard showsSidebar else { return 64 }
+        return sidebarIsRail ? 14 : 0
     }
 
     private var header: some View {
         HStack(spacing: 11) {
-            if page != .overview, detailProvider != nil || page == .settings {
+            if style == .window {
+                Button { withAnimation(.easeOut(duration: 0.18)) { sidebarHidden.toggle() } } label: {
+                    Image(systemName: "sidebar.leading")
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(tr(sidebarHidden ? "Show the sidebar" : "Hide the sidebar"))
+                .accessibilityLabel(tr(sidebarHidden ? "Show the sidebar" : "Hide the sidebar"))
+            }
+            if showsBackButton {
                 Button { page = .overview } label: {
                     Label(tr("Overview"), systemImage: "chevron.left").labelStyle(.titleAndIcon)
                         .font(.system(size: 12))
@@ -777,22 +846,36 @@ private struct MenuBarPanel: View {
             .disabled(store.isRefreshing)
             .help(tr("Refresh"))
 
-            Button { page = page == .settings ? .overview : .settings } label: {
-                Image(systemName: "gearshape")
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            if !showsSidebar {
+                Button { page = page == .settings ? .overview : .settings } label: {
+                    Image(systemName: "gearshape")
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(page == .settings ? Color.primary : Color.secondary)
+                .help(tr("Settings"))
+                .accessibilityLabel(tr("Settings"))
+                .accessibilityAddTraits(page == .settings ? .isSelected : [])
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(page == .settings ? Color.primary : Color.secondary)
-            .help(tr("Settings"))
-            .accessibilityLabel(tr("Settings"))
-            .accessibilityAddTraits(page == .settings ? .isSelected : [])
         }
         .padding(14)
         // The window's content runs under its title bar; keep clear of the
         // close, minimize and zoom buttons. They stay on the left in Arabic,
         // where the header's leading edge is on the right.
-        .padding(AppLanguage.current.layoutDirection == .rightToLeft ? .trailing : .leading, style == .window ? 64 : 0)
+        .padding(AppLanguage.current.layoutDirection == .rightToLeft ? .trailing : .leading, titleBarInset)
+    }
+
+    // The way back to every plan, from a page under it. In the window the
+    // sidebar is the way between the other pages.
+    private var showsBackButton: Bool {
+        switch page {
+        case .overview: return false
+        case .detail: return detailProvider != nil
+        case .prepaid: return !showsSidebar || style == .window
+        case .settings: return !showsSidebar
+        case .tokens, .history: return !showsSidebar
+        }
     }
 
     private var statusText: String {
@@ -812,8 +895,9 @@ private struct MenuBarPanel: View {
 
     @ViewBuilder private var overview: some View {
         if store.providers.isEmpty {
+            // The window centers it in the room under the header.
             emptyState
-                .frame(height: 220)
+                .frame(maxWidth: .infinity, minHeight: 220, maxHeight: style == .window ? .infinity : 220)
         } else if style == .popover {
             VStack(spacing: 14) {
                 if !planProviders.isEmpty {
@@ -830,6 +914,7 @@ private struct MenuBarPanel: View {
             // are more rows than fit.
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
                     let columns = max(1, Int((gridWidth + gaugeCardSpacing) / (gaugeCardWidth + gaugeCardSpacing)))
                     CardWrap(columns: columns) { cards(columns: columns) }
                     if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
@@ -873,7 +958,7 @@ private struct MenuBarPanel: View {
                     ?? store.errorMessage
                     ?? (store.lastUpdated == nil
                         ? tr("Waiting for the collector’s first reading…")
-                        : tr("Turn on a source in Connections"))
+                        : tr("Turn on a source on the Sources page"))
             )
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -903,20 +988,25 @@ private struct MenuBarPanel: View {
         .disabled(isDemo)
     }
 
-    // The settings in groups, one group at a time, as in System Settings:
-    // the groups listed down one side and the chosen one beside them. Where
-    // that does not fit (the menu bar popover, a narrow window) the groups
-    // are a row of tabs above the chosen one.
+    // The settings in groups, one group at a time, as in System Settings.
+    // In the window the groups are in its sidebar. Elsewhere (the menu bar
+    // popover, or the window with its sidebar hidden) they are listed down
+    // one side of the page, or as a row of tabs above it where that does
+    // not fit.
     private var settings: some View {
-        let sections = SettingsSection.allCases.filter { $0 != .cards || !store.cardProviders.isEmpty }
-        let shown = sections.contains(settingsSection) ? settingsSection : .appearance
+        let sections = SettingsSection.allCases
+        let shown = settingsSection
         let sideBySide = settingsWidth == 0 ? style == .window : settingsWidth >= SettingsSection.sideBySideWidth
         return Group {
-            if sideBySide {
+            if showsSidebar {
+                // Rows this wide are hard to follow; the sources take more.
+                settingsPane(shown, titled: false)
+                    .frame(maxWidth: shown == .sources ? 900 : 720, alignment: .leading)
+            } else if sideBySide {
                 HStack(alignment: .top, spacing: 18) {
                     SettingsSectionList(sections: sections, chosen: $settingsSection)
                         .frame(width: 196)
-                    settingsPane(shown)
+                    settingsPane(shown, titled: true)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -925,7 +1015,7 @@ private struct MenuBarPanel: View {
                         SettingsSectionList(sections: sections, chosen: $settingsSection, look: .tabs)
                         SettingsSectionList(sections: sections, chosen: $settingsSection, look: .iconTabs)
                     }
-                    settingsPane(shown)
+                    settingsPane(shown, titled: true)
                 }
             }
         }
@@ -933,11 +1023,11 @@ private struct MenuBarPanel: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { settingsWidth = $0 }
     }
 
-    // The right-hand side (or below the tabs): one section's title + rows.
-    private func settingsPane(_ section: SettingsSection) -> some View {
+    // One section: its title, where the page has none, and its groups.
+    private func settingsPane(_ section: SettingsSection, titled: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(section.title).font(.system(size: 17, weight: .semibold))
-            SettingsGroup { settingsRows(section) }
+            if titled { Text(section.title).font(.system(size: 17, weight: .semibold)) }
+            settingsGroups(section)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
@@ -947,108 +1037,159 @@ private struct MenuBarPanel: View {
 
     // What goes in each section. Kept here rather than in SettingsPage.swift
     // because the rows bind straight to this view's @AppStorage and store.
-    @ViewBuilder private func settingsRows(_ section: SettingsSection) -> some View {
+    @ViewBuilder private func settingsGroups(_ section: SettingsSection) -> some View {
         switch section {
         case .appearance:
-            SettingsRow(tr("Opacity")) {
-                Slider(value: $glassTint, in: GlassTint.range)
-                    .controlSize(.small)
-                    .frame(width: 140)
-                    .help(tr("How opaque the glass of the cards is, here and in the notch panel."))
-                    .accessibilityLabel(tr("Card opacity"))
-                    .accessibilityValue(tr(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted"))
+            SettingsGroup {
+                SettingsRow(tr("Opacity")) {
+                    Slider(value: $glassTint, in: GlassTint.range)
+                        .controlSize(.small)
+                        .frame(width: 140)
+                        .help(tr("How opaque the glass of the cards is, here and in the notch panel."))
+                        .accessibilityLabel(tr("Card opacity"))
+                        .accessibilityValue(tr(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted"))
+                }
+                SettingsRow(tr("Move the reset bar to the next limit")) {
+                    ChoiceStrip(
+                        options: ResetCycle.options, selected: resetCycle,
+                        title: { $0 == 0 ? tr("Off") : tr("%ds", $0) },
+                        help: { $0 == 0 ? tr("Keep the reset bar on the limit you click") : tr("Show the next limit's reset every %d seconds", $0) },
+                        choose: { resetCycle = $0 }
+                    )
+                }
+                SettingsRow(tr("Raise the card under the pointer")) {
+                    ChoiceStrip(
+                        options: HoverLift.allCases, selected: HoverLift(rawValue: hoverLift) ?? .standard,
+                        title: \.title,
+                        help: \.help,
+                        choose: { hoverLift = $0.rawValue }
+                    )
+                }
+                SettingsRow(tr("Language")) { LanguageMenu(selection: $language) }
             }
-            SettingsRow(tr("Move the reset bar to the next limit")) {
-                ChoiceStrip(
-                    options: ResetCycle.options, selected: resetCycle,
-                    title: { $0 == 0 ? tr("Off") : tr("%ds", $0) },
-                    help: { $0 == 0 ? tr("Keep the reset bar on the limit you click") : tr("Show the next limit's reset every %d seconds", $0) },
-                    choose: { resetCycle = $0 }
-                )
+            if !store.cardProviders.isEmpty {
+                SettingsGroup(tr("Card order")) {
+                    CardOrderList(providers: store.cardProviders)
+                    Text(tr("Drag a line to change the order. The notch panel, the menu bar and this window keep the same order; you can also hold a card itself, then drag it."))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            SettingsRow(tr("Raise the card under the pointer")) {
-                ChoiceStrip(
-                    options: HoverLift.allCases, selected: HoverLift(rawValue: hoverLift) ?? .standard,
-                    title: \.title,
-                    help: \.help,
-                    choose: { hoverLift = $0.rawValue }
-                )
-            }
-            SettingsRow(tr("Language")) { LanguageMenu(selection: $language) }
-        case .cards:
-            CardOrderList(providers: store.cardProviders)
-            Text(tr("Drag a line to change the order. The notch panel, the menu bar and this window keep the same order; you can also hold a card itself, then drag it."))
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        case .notch:
-            SettingsRow(tr("Show beside the notch")) {
-                Toggle(tr("Show beside the notch"), isOn: $showNotchPanel)
-                    .help(tr("Show each plan beside the notch in turn, and open every card when the pointer rests there."))
-            }
-            SettingsRow(tr("Size")) { CardSizeChooser(selection: $cardSizeRaw) }
         case .alerts:
-            SettingsRow(tr("Notify when a limit is nearly used")) {
-                Toggle(tr("Quota alerts"), isOn: Binding(
-                    get: { store.notificationsEnabled },
-                    set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
-                ))
+            SettingsGroup {
+                SettingsRow(tr("Notify when a limit is nearly used")) {
+                    Toggle(tr("Quota alerts"), isOn: Binding(
+                        get: { store.notificationsEnabled },
+                        set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
+                    ))
+                }
+                SettingsRow(tr("Alert at")) {
+                    AlertThresholdStepper(
+                        value: store.notificationThreshold,
+                        options: notificationThresholdOptions,
+                        set: { store.setNotificationThreshold($0) }
+                    )
+                }
+                if let message = store.notificationMessage { SettingsIssue(message) }
+                SettingsRow(tr("Launch at login")) {
+                    Toggle(tr("Launch at login"), isOn: Binding(
+                        get: { store.launchAtLoginEnabled },
+                        set: { store.setLaunchAtLogin($0) }
+                    ))
+                }
+                if let message = store.launchAtLoginMessage { SettingsIssue(message) }
             }
-            SettingsRow(tr("Alert at")) {
-                AlertThresholdStepper(
-                    value: store.notificationThreshold,
-                    options: notificationThresholdOptions,
-                    set: { store.setNotificationThreshold($0) }
-                )
-            }
-            if let message = store.notificationMessage { SettingsIssue(message) }
         case .otherPlaces:
-            SettingsRow(tr("Menu bar icons")) {
-                Toggle(tr("Menu bar"), isOn: $showMenuBar)
-                    .help(tr("Each plan's mark and what is left, in the menu bar beside the notch; click it for every card."))
+            SettingsGroup(tr("Notch panel")) {
+                SettingsRow(tr("Show beside the notch")) {
+                    Toggle(tr("Show beside the notch"), isOn: $showNotchPanel)
+                        .help(tr("Show each plan beside the notch in turn, and open every card when the pointer rests there."))
+                }
+                SettingsRow(tr("Size")) { CardSizeChooser(selection: $cardSizeRaw) }
             }
-            SettingsRow(tr("Desktop widget readings")) {
-                Toggle(tr("Widget updates"), isOn: Binding(get: { preferences.choices.widgetEnabled },
-                    set: { flag in preferences.save { $0.widgetEnabled = flag } }))
-                    .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for AI Usage Dashboard. Turned off, a widget already there hides its readings."))
+            SettingsGroup(tr("Menu bar")) {
+                SettingsRow(tr("Menu bar icons")) {
+                    Toggle(tr("Menu bar"), isOn: $showMenuBar)
+                        .help(tr("Each plan's mark and what is left, in the menu bar beside the notch; click it for every card."))
+                }
             }
-            SettingsRow(tr("Launch at login")) {
-                Toggle(tr("Launch at login"), isOn: Binding(
-                    get: { store.launchAtLoginEnabled },
-                    set: { store.setLaunchAtLogin($0) }
-                ))
+            SettingsGroup(tr("Desktop widget")) {
+                SettingsRow(tr("Desktop widget readings")) {
+                    Toggle(tr("Widget updates"), isOn: Binding(get: { preferences.choices.widgetEnabled },
+                        set: { flag in preferences.save { $0.widgetEnabled = flag } }))
+                        .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for AI Usage Dashboard. Turned off, a widget already there hides its readings."))
+                }
             }
-            if let message = store.launchAtLoginMessage { SettingsIssue(message) }
         case .sources:
-            SettingsRow(tr("The sources this dashboard reads")) {
-                Button(tr("Connections…")) { showingConnections = true }
-                    .sheet(isPresented: $showingConnections) {
-                        ConnectionSettingsView(preferences: preferences, connected: Set(store.providers.filter { $0.state == "ready" }.map(\.id))) {
-                            Task { await store.applyConnections() }
-                        }
-                    }
+            SourcesPage(store: store)
+        }
+    }
+
+    // Every plan's limits over time, side by side.
+    private var historyPage: some View {
+        let range = HistoryRange.stored(historyRange)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Spacer()
+                HistoryRangeChooser(raw: $historyRange)
             }
-            if let issue = preferences.issue { SettingsIssue(issue) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+                ForEach(planProviders) { provider in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 7) {
+                            ProviderLogo(provider: provider, size: 18)
+                            Text(provider.name).font(.system(size: 12, weight: .semibold))
+                            Spacer(minLength: 6)
+                            Text(provider.plan ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        HistoryChart(series: historySeries(for: provider, history: history, dark: colorScheme == .dark),
+                                     range: range, alertLeft: 100 - Double(store.notificationThreshold), height: 120,
+                                     reading: history.isReading(range))
+                    }
+                    .padding(14)
+                    .background(GlassCardBackground(tint: glassTint))
+                    .overlay(GlassSheen())
+                }
+            }
+            if history.failed {
+                SettingsIssue(tr("The collector's history could not be read."))
+            }
+        }
+        .task(id: historyRange) {
+            while !Task.isCancelled {
+                await history.load(range, demo: store.providers)
+                try? await Task.sleep(for: .seconds(300))
+            }
         }
     }
 }
 
 // One plan on a page of its own: its dial, every limit with the time it has
-// left, and what the source reports beyond its limits.
+// left, and what the source reports beyond its limits. In the window
+// (`extended`) the page goes on with the limits' trend, every token layer,
+// and where the readings come from.
 private struct PlanDetail: View {
     let provider: UsageProvider
     let merged: [UsageProvider]
     let alertAtUsed: Double
+    let extended: Bool
+    let openSources: () -> Void
 
     @AppStorage private var storedArrangement: String
     @AppStorage private var storedOrder: String
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @AppStorage(HistoryRange.preferenceKey) private var historyRange = HistoryRange.week.rawValue
+    @ObservedObject private var history = UsageHistory.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var highlighted: String?
 
-    init(provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double) {
+    init(provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double, extended: Bool = false,
+         openSources: @escaping () -> Void = {}) {
         self.provider = provider
         self.merged = merged
         self.alertAtUsed = alertAtUsed
+        self.extended = extended
+        self.openSources = openSources
         _storedArrangement = AppStorage(wrappedValue: "", "gauge.arrangement.\(provider.id)")
         _storedOrder = AppStorage(wrappedValue: "", KeptOrder.ringsKey(provider.id))
     }
@@ -1060,12 +1201,65 @@ private struct PlanDetail: View {
                     .frame(width: 250)
                     .opacity(provider.isStale ? 0.45 : 1)
             }
-            VStack(spacing: 12) {
-                ProviderRow(provider: provider)
-                ForEach(merged) { ProviderRow(provider: $0) }
+            VStack(alignment: .leading, spacing: 12) {
+                ProviderRow(provider: provider, showsTokens: !extended)
+                ForEach(merged) { ProviderRow(provider: $0, showsTokens: !extended) }
+                if extended { more }
             }
             .frame(maxWidth: .infinity)
         }
+    }
+
+    // The window's part of the page, under the limits.
+    @ViewBuilder private var more: some View {
+        let range = HistoryRange.stored(historyRange)
+        section(tr("Trend of what is left")) {
+            HistoryRangeChooser(raw: $historyRange)
+        } content: {
+            HistoryChart(series: historySeries(for: provider, history: history, dark: colorScheme == .dark),
+                         range: range, alertLeft: 100 - alertAtUsed, reading: history.isReading(range))
+        }
+        .task(id: historyRange) {
+            while !Task.isCancelled {
+                await history.load(range, demo: [provider] + merged)
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+        section(tr("Tokens")) {
+            EmptyView()
+        } content: {
+            TokenLayersList(providers: [provider] + merged)
+        }
+        HStack(spacing: 7) {
+            Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
+            Text(([provider.source.map { tr("Source: %@", $0) }, provider.updatedDate.map(freshnessText)].compactMap { $0 })
+                .joined(separator: " · "))
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 8)
+            Button(tr("Connection details"), action: openSources)
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func section<Accessory: View, Content: View>(
+        _ title: String, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                accessory()
+            }
+            .padding(.horizontal, 4)
+            content()
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GlassCardBackground(tint: glassTint))
+                .overlay(GlassSheen())
+        }
+        .padding(.top, 4)
     }
 
     // The detail page's list of limits, one block per ring, in kept order.
@@ -1162,7 +1356,7 @@ struct GlassLogo: View {
 
 // The colours of one plan's rings and numbers: the plan's own colour, a step
 // fainter for each ring inwards; only a limit past the alert line leaves it.
-private struct GaugePalette {
+struct GaugePalette {
     let provider: UsageProvider
     let gauge: UsageGauge?
     // The used share, in percent, at which a limit takes the alert colour.
@@ -1192,7 +1386,7 @@ private struct GaugePalette {
 }
 
 // A plan's gauge with its lines in the order kept for that plan.
-private func keptGauge(_ provider: UsageProvider, order stored: String?) -> (gauge: UsageGauge, rows: [GaugeRow])? {
+func keptGauge(_ provider: UsageProvider, order stored: String?) -> (gauge: UsageGauge, rows: [GaugeRow])? {
     guard provider.state == "ready", let gauge = provider.gauge?.value else { return nil }
     let kept = gaugeArranged(gauge, order: KeptOrder.decode(stored))
     return kept.rows.isEmpty ? nil : kept
@@ -1200,7 +1394,7 @@ private func keptGauge(_ provider: UsageProvider, order stored: String?) -> (gau
 
 // Prefer the day-only reset when the collector sent one (sources that only
 // know the date, like a hand-entered Muse reset), else the exact timestamp.
-private func ringResetDate(_ ring: GaugeRing) -> Date? {
+func ringResetDate(_ ring: GaugeRing) -> Date? {
     parseResetDate(ring.resetDate) ?? parseISO8601(ring.resetsAt)
 }
 
@@ -1775,7 +1969,7 @@ private struct PrepaidBalanceStrip: View {
     }
 }
 
-private struct PrepaidBalanceItem: View {
+struct PrepaidBalanceItem: View {
     let provider: UsageProvider
     @State private var showDetails = false
     @State private var pointed = false
@@ -1929,8 +2123,10 @@ private struct AppMark: View {
     }
 }
 
-private struct ProviderRow: View {
+struct ProviderRow: View {
     let provider: UsageProvider
+    // Off where the page shows every token layer on its own.
+    var showsTokens = true
     @Environment(\.colorScheme) private var colorScheme
 
     private var accent: Color {
@@ -2030,7 +2226,7 @@ private struct ProviderRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !modelTokens.isEmpty {
+            if showsTokens, !modelTokens.isEmpty {
                 Divider()
                     .opacity(0.55)
                 VStack(alignment: .leading, spacing: 7) {
@@ -2274,7 +2470,7 @@ private struct ModelTokenRow: View {
     }
 }
 
-private struct ProviderLogo: View {
+struct ProviderLogo: View {
     let id: String
     let name: String
     let shortName: String
@@ -2384,7 +2580,7 @@ private func notificationCycle(_ window: UsageWindow) -> String {
     return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: hour))
 }
 
-private func shortDateTime(_ date: Date) -> String {
+func shortDateTime(_ date: Date) -> String {
     date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
 }
 
@@ -2426,7 +2622,7 @@ private func resetLabel(_ window: UsageWindow) -> String {
     return resetText(window.resetsAt)
 }
 
-private func paceForWindow(
+func paceForWindow(
     _ window: UsageWindow,
     now: Date = Date()
 ) -> WindowPace? {
@@ -2465,7 +2661,7 @@ private func paceForWindow(
     )
 }
 
-private func futureText(_ date: Date) -> String {
+func futureText(_ date: Date) -> String {
     let seconds = date.timeIntervalSinceNow
     if seconds < 3_600 {
         return tr("in %dm", max(1, Int(seconds / 60)))
@@ -2477,20 +2673,20 @@ private func futureText(_ date: Date) -> String {
     return localDateTime(date)
 }
 
-private func localDateTime(_ date: Date) -> String {
+func localDateTime(_ date: Date) -> String {
     let formatter = DateFormatter()
     formatter.dateStyle = .medium
     formatter.timeStyle = .short
     return formatter.string(from: date)
 }
 
-private func providerHealthColor(_ provider: UsageProvider) -> Color {
+func providerHealthColor(_ provider: UsageProvider) -> Color {
     if provider.state != "ready" { return .red }
     if provider.isStale { return .orange }
     return .green
 }
 
-private func providerQuotaTint(_ provider: UsageProvider, dark: Bool) -> Color {
+func providerQuotaTint(_ provider: UsageProvider, dark: Bool) -> Color {
     BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: dark)
 }
 
@@ -2517,7 +2713,7 @@ func formatBalance(value amount: Double, unit: String, approximate: Bool = false
     }
 }
 
-private func formatTokens(_ value: Double) -> String {
+func formatTokens(_ value: Double) -> String {
     if value >= 1_000_000_000 {
         return "\(formatCompactNumber(value / 1_000_000_000))B"
     }
@@ -2539,7 +2735,7 @@ private let compactNumberFormatter: NumberFormatter = {
     return formatter
 }()
 
-private func formatCompactNumber(
+func formatCompactNumber(
     _ value: Double,
     maximumFractionDigits: Int = 1
 ) -> String {
@@ -2906,7 +3102,7 @@ private func quotaResetCaption(_ provider: UsageProvider) -> String {
     return resetLabel(window)
 }
 
-private struct UsageAppShortcuts: View {
+struct UsageAppShortcuts: View {
     @ObservedObject private var preferences = DesktopPreferences.shared
     var body: some View {
         HStack(spacing: 9) {
@@ -2969,8 +3165,10 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     // through, following the system's light and dark. It opens wide enough
     // for five cards in a row where the screen allows it, and can be resized
     // or taken full screen.
-    private func makeDashboardWindow(title: String, opening page: PanelPage = .overview) -> NSWindow {
-        let width = min(1196, (NSScreen.main?.visibleFrame.width ?? 1196) - 40)
+    private func makeDashboardWindow(title: String, opening page: PanelPage = .overview,
+                                     section: SettingsSection = .appearance) -> NSWindow {
+        // Five cards in a row beside the sidebar.
+        let width = min(1400, (NSScreen.main?.visibleFrame.width ?? 1400) - 40)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 620),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -2985,7 +3183,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = NSSize(width: 520, height: 420)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: MenuBarPanel(store: store, style: .window, opening: page).modifier(SpeaksChosenLanguage(rebuilds: false)))
+        window.contentView = NSHostingView(rootView: MenuBarPanel(store: store, style: .window, opening: page, section: section)
+            .modifier(SpeaksChosenLanguage(rebuilds: false)))
         window.center()
         return window
     }
@@ -3008,11 +3207,23 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--demo") {
-            // `--demo-page settings`, or the id of a plan, opens the demo on that page.
+            // `--demo-page` opens the demo on a page: settings, a settings
+            // section (appearance, alerts, otherPlaces, sources), prepaid,
+            // tokens, history, or the id of a plan.
             let arguments = ProcessInfo.processInfo.arguments
             let named = arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-            let page: PanelPage = named.map { $0 == "settings" ? .settings : .detail($0) } ?? .overview
-            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: page)
+            let section = named.flatMap(SettingsSection.init(rawValue:))
+            let page: PanelPage
+            switch named {
+            case nil, "overview": page = .overview
+            case "settings": page = .settings
+            case "prepaid": page = .prepaid
+            case "tokens": page = .tokens
+            case "history": page = .history
+            case let name? where section != nil: _ = name; page = .settings
+            case let id?: page = .detail(id)
+            }
+            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: page, section: section ?? .appearance)
             // `--demo-width 640` draws the demo window that many points wide.
             if let flag = arguments.firstIndex(of: "--demo-width"), arguments.indices.contains(flag + 1),
                let width = Double(arguments[flag + 1]) {

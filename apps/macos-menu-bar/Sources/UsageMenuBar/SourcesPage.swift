@@ -1,0 +1,720 @@
+import AppKit
+import SwiftUI
+
+// The Sources settings: one line per source, each with a status light, what
+// it is doing, its version, the one fix it needs if any, and a switch.
+// Signing in stays with each provider's own command line; the app only
+// shows how. Keys are entered here but never shown back.
+
+// What the collector reports about a source (GET /api/sources). A secret
+// comes back only as `set`; paths come back as `value`.
+struct SourceStatus: Decodable, Identifiable {
+    struct Field: Decodable {
+        let key: String
+        let set: Bool
+        let from: String?
+        let value: String?
+    }
+
+    let id: String
+    let mode: String
+    let fields: [Field]
+    let version: String?
+
+    func value(_ key: String) -> String? { fields.first { $0.key == key }?.value }
+    var executable: Field? { fields.first { $0.key.hasSuffix("_BIN") && $0.value != nil } }
+}
+
+// A change in a source's state, from the `[source]` lines of the collector log.
+struct SourceEvent: Identifiable, Sendable {
+    let id: Int
+    let date: Date
+    let started: Bool
+    let state: String
+    let reading: Bool
+    let via: String
+    let note: String?
+}
+
+@MainActor
+final class SourcesModel: ObservableObject {
+    static let shared = SourcesModel()
+
+    @Published private(set) var statuses: [String: SourceStatus] = [:]
+    @Published private(set) var collectorVersion: String?
+    @Published private(set) var events: [String: [SourceEvent]] = [:]
+    @Published private(set) var checking = false
+    // The collector didn't answer, or is a version without /api/sources.
+    @Published private(set) var unreported = false
+
+    func check() async {
+        checking = true
+        defer { checking = false }
+        if ProcessInfo.processInfo.arguments.contains("--demo") {
+            statuses = demoStatuses()
+            collectorVersion = "0.10.2"
+            return
+        }
+        do {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/sources")!)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = 20
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            struct Payload: Decodable {
+                let version: String?
+                let sources: [SourceStatus]
+            }
+            let payload = try JSONDecoder().decode(Payload.self, from: data)
+            statuses = Dictionary(payload.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            collectorVersion = payload.version
+            unreported = false
+        } catch {
+            NSLog("Source check failed: %@", String(describing: error))
+            unreported = true
+        }
+        events = await Task.detached(priority: .utility) { readSourceEvents() }.value
+    }
+
+    private func demoStatuses() -> [String: SourceStatus] {
+        let paths = ["claude": "USAGE_HUB_CLAUDE_BIN", "codex": "USAGE_HUB_CODEX_BIN",
+                     "grok": "USAGE_HUB_GROK_BIN", "antigravity": "USAGE_HUB_AGY_BIN"]
+        var result: [String: SourceStatus] = [:]
+        for (id, key) in paths {
+            let binary = "/opt/homebrew/bin/\(id == "antigravity" ? "agy" : id)"
+            result[id] = SourceStatus(id: id, mode: "auto",
+                                      fields: [.init(key: key, set: true, from: "env", value: binary)],
+                                      version: id == "claude" ? "2.1.0" : "1.0.0")
+        }
+        return result
+    }
+}
+
+private let collectorLogURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/AIUsageDashboard/collector.log")
+
+// The last few changes per source. A collector restart repeats every
+// source's state; a line that only repeats the one before it is dropped.
+func readSourceEvents(keeping limit: Int = 6) -> [String: [SourceEvent]] {
+    guard let handle = try? FileHandle(forReadingFrom: collectorLogURL) else { return [:] }
+    defer { try? handle.close() }
+    let size = (try? handle.seekToEnd()) ?? 0
+    try? handle.seek(toOffset: size > 400_000 ? size - 400_000 : 0)
+    guard let data = try? handle.readToEnd() else { return [:] }
+    return parseSourceEvents(String(decoding: data, as: UTF8.self), keeping: limit)
+}
+
+func parseSourceEvents(_ log: String, keeping limit: Int = 6) -> [String: [SourceEvent]] {
+    let pattern = try! NSRegularExpression(
+        pattern: #"^\[source\] (\S+) ([a-z0-9-]+): (started as|now) ([a-z_]+), (reading|no reading), via (.*)$"#
+    )
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    var events: [String: [SourceEvent]] = [:]
+    var number = 0
+    for line in log.split(separator: "\n") {
+        let text = String(line)
+        guard text.hasPrefix("[source]"),
+              let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { continue }
+        func group(_ index: Int) -> String { String(text[Range(match.range(at: index), in: text)!]) }
+        guard let date = fractional.date(from: group(1)) else { continue }
+        // "Codex CLI (a note)": the note may run on past this line.
+        var via = group(6)
+        var note: String?
+        if let open = via.range(of: " (") {
+            let rest = via[open.upperBound...]
+            note = String(rest.hasSuffix(")") ? rest.dropLast() : rest)
+            via = String(via[..<open.lowerBound])
+        }
+        number += 1
+        let event = SourceEvent(id: number, date: date, started: group(3) == "started as", state: group(4),
+                                reading: group(5) == "reading", via: via, note: note)
+        let id = group(2)
+        if let last = events[id]?.last, last.state == event.state, last.reading == event.reading,
+           last.via == event.via, last.note == event.note { continue }
+        events[id, default: []].append(event)
+    }
+    return events.mapValues { Array($0.suffix(limit)) }
+}
+
+// A path as it is typed in Terminal: home as $HOME, quoted when needed.
+private func shellPath(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let shown = path.hasPrefix(home + "/") ? "$HOME" + path.dropFirst(home.count) : path
+    return shown.contains("$") || shown.contains(" ") ? "\"\(shown)\"" : shown
+}
+
+private func homeAbbreviated(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+}
+
+// The command that signs a command line in, and what to do once it runs.
+func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, then: String?)? {
+    let binary = status?.executable?.value
+    switch id {
+    case "claude", "claude-fable":
+        let folder = status?.value("USAGE_HUB_CLAUDE_SIGNIN_DIR") ?? status?.value("CLAUDE_CONFIG_DIR")
+        let prefix = folder.map { "CLAUDE_CONFIG_DIR=\(shellPath($0)) " } ?? ""
+        return (prefix + shellPath(binary ?? "claude"), tr("Then type /login and follow it."))
+    case "codex":
+        return (shellPath(binary ?? "codex") + " login", nil)
+    case "grok":
+        return (shellPath(binary ?? "grok"), tr("Then follow its sign-in prompts."))
+    case "antigravity":
+        return (shellPath(binary ?? "agy"), tr("Then follow its sign-in prompts."))
+    default:
+        return nil
+    }
+}
+
+struct SourcesPage: View {
+    @ObservedObject var store: UsageStore
+    @ObservedObject private var model = SourcesModel.shared
+    @ObservedObject private var preferences = DesktopPreferences.shared
+    @State private var expanded: String?
+    @State private var editing: SourceSetup?
+    @State private var signingIn: String?
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
+
+    // In the order of the cards; a source drawn on another's card follows it.
+    private func inCardOrder(_ sources: [SourceSetup]) -> [SourceSetup] {
+        let order = KeptOrder.decode(cardOrder)
+        func rank(_ id: String) -> Double {
+            let owner = store.providers.first { $0.id == id }?.mergedInto
+            let index = order.firstIndex(of: owner ?? id).map(Double.init) ?? Double(order.count)
+            return index + (owner == nil ? 0 : 0.5)
+        }
+        return sources.enumerated().sorted {
+            rank($0.element.id) != rank($1.element.id) ? rank($0.element.id) < rank($1.element.id) : $0.offset < $1.offset
+        }.map(\.element)
+    }
+
+    private var commandLines: [SourceSetup] { inCardOrder(preferences.catalog.filter { $0.fields.contains { $0.kind == "executable" } }) }
+    private var keyed: [SourceSetup] { inCardOrder(preferences.catalog.filter { $0.fields.contains { $0.kind == "secret" } }) }
+    private var manual: [SourceSetup] { preferences.catalog.filter { $0.fields.contains { $0.kind == "snapshot" } } }
+
+    // A key source with a key, or with a reading, gets a line of its own;
+    // the rest share one line that offers to connect them.
+    private func inUse(_ source: SourceSetup) -> Bool {
+        if store.providers.contains(where: { $0.id == source.id }) { return true }
+        if mode(source.id) == "off" { return true }
+        return model.statuses[source.id]?.fields.contains { $0.set } ?? false
+    }
+
+    private func mode(_ id: String) -> String {
+        preferences.choices.sources[id]?.mode ?? model.statuses[id]?.mode ?? "auto"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            collector
+            Text(tr("Signing in is left to each provider's own command line: this app never handles a token and has no sign-in of its own. A key you enter is kept in a settings file only you can read, and is never shown back."))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 4)
+            group(tr("Official command lines"), tr("The app finds each one and reads its version."))
+            plate { lines(commandLines) }
+            group(tr("API keys"), tr("These services have no command line that reports usage."))
+            plate {
+                lines(keyed.filter(inUse))
+                let idle = keyed.filter { !inUse($0) }
+                if !idle.isEmpty {
+                    if keyed.contains(where: inUse) { Divider().opacity(0.5) }
+                    HStack(spacing: 9) {
+                        Circle().fill(Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
+                        Text(tr("Not connected: %@", idle.map(\.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))))
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                        Spacer(minLength: 8)
+                        Button(tr("Connect…")) { editing = idle.first }
+                            .controlSize(.small)
+                    }
+                    .frame(minHeight: 34)
+                }
+            }
+            group(tr("Checked by hand"), tr("No way to read these automatically; open them from here instead."))
+            plate {
+                shortcut("gemini", tr("Gemini app"), "com.google.GeminiMacOS",
+                         note: tr("Its allowance shows only on gemini.google.com."))
+                Divider().opacity(0.5)
+                shortcut("muse", "Muse", "com.meta.endo", note: tr("No readable usage; you can keep a snapshot by hand."))
+                lines(manual)
+            }
+            if let issue = preferences.issue { SettingsIssue(issue) }
+        }
+        .task { await model.check() }
+        .sheet(item: $editing) { source in
+            SourceEditor(source: source, choices: keyed.filter { !inUse($0) || $0.id == source.id },
+                         status: model.statuses, store: store, preferences: preferences) {
+                Task { await model.check() }
+            }
+        }
+    }
+
+    // MARK: - The collector
+
+    private var collector: some View {
+        let health = CollectorHealth(store: store)
+        let details = [
+            model.collectorVersion.map { tr("Version %@", $0) },
+            store.lastUpdated.map { tr("round done at %@", $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale))) },
+            tr("every 60 seconds"),
+            tr("history kept 31 days"),
+        ].compactMap { $0 }
+        return HStack(spacing: 10) {
+            Circle().fill(health.color).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(health.long)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                Text(details.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button(tr("Check again")) { Task { await model.check() } }
+                .disabled(model.checking)
+            Button(tr("Refresh now")) { Task { await store.refresh(collect: true); await model.check() } }
+                .disabled(store.isRefreshing)
+            Button {
+                NSWorkspace.shared.open(collectorLogURL)
+            } label: {
+                Image(systemName: "doc.text").frame(width: 22, height: 20).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(tr("Open the collector log"))
+            .accessibilityLabel(tr("Open the collector log"))
+        }
+        .controlSize(.small)
+        .padding(14)
+        .background(GlassCardBackground(tint: glassTint))
+        .overlay(GlassSheen())
+    }
+
+    // MARK: - Lines
+
+    private func group(_ title: String, _ note: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .semibold))
+            Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.top, 6)
+    }
+
+    private func plate<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(GlassCardBackground(tint: glassTint))
+            .overlay(GlassSheen())
+    }
+
+    @ViewBuilder private func lines(_ sources: [SourceSetup]) -> some View {
+        ForEach(Array(sources.enumerated()), id: \.element.id) { offset, source in
+            if offset > 0 { Divider().opacity(0.5) }
+            line(source)
+        }
+    }
+
+    private struct Condition {
+        var color: Color
+        var text: String
+        var attention = false
+        var fix: Fix?
+    }
+
+    private enum Fix { case signIn, setUp, checkAgain }
+
+    private func condition(_ source: SourceSetup, _ provider: UsageProvider?) -> Condition {
+        if mode(source.id) == "off" { return Condition(color: Color.secondary.opacity(0.4), text: tr("Off")) }
+        let isCommandLine = source.fields.contains { $0.kind == "executable" }
+        guard let provider else {
+            if store.lastUpdated == nil { return Condition(color: .secondary, text: tr("Waiting for the collector")) }
+            return Condition(color: Color.secondary.opacity(0.4), text: tr("Not set up"), fix: .setUp)
+        }
+        let message = provider.message.map { tr($0) }
+        switch provider.state {
+        case "ready":
+            let read = provider.updatedDate.map { freshnessText($0) }
+            if provider.isStale {
+                return Condition(color: .orange, text: tr("Stale · read %@", provider.updatedDate.map(shortDateTime) ?? "—"),
+                                 attention: true, fix: .checkAgain)
+            }
+            let what = provider.balance.map { "\($0.label) \(formatBalance($0))" } ?? provider.plan
+            return Condition(color: .green, text: ([tr("Working")] + [what, read].compactMap { $0 }).joined(separator: " · "))
+        case "auth_error":
+            return Condition(color: .orange, text: message ?? tr("Sign-in required"), attention: true, fix: isCommandLine ? .signIn : .setUp)
+        case "needs_configuration":
+            let signedOut = isCommandLine && model.statuses[source.id]?.executable != nil
+            return Condition(color: .orange, text: message ?? tr("Needs setup"), attention: true, fix: signedOut ? .signIn : .setUp)
+        default:
+            return Condition(color: .red, text: message ?? tr("Connection error"), attention: true, fix: .checkAgain)
+        }
+    }
+
+    private func line(_ source: SourceSetup) -> some View {
+        let provider = store.providers.first { $0.id == source.id }
+        let status = model.statuses[source.id]
+        let isOpen = expanded == source.id
+        let isKeyed = source.fields.contains { $0.kind == "secret" }
+        let state = model.checking && status == nil
+            ? Condition(color: .secondary, text: tr("Checking…"))
+            : condition(source, provider)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                Circle().fill(state.color).frame(width: 7, height: 7)
+                ProviderLogo(id: source.id, name: source.name, shortName: String(source.name.prefix(1)),
+                             accent: provider?.accent ?? "#8E8E93", size: 20)
+                Text(source.name).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
+                Text(state.text)
+                    .font(.system(size: 11)).foregroundStyle(state.attention ? Color.orange : Color.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .help(state.text)
+                if let version = status?.version, mode(source.id) != "off" {
+                    Text(version).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                }
+                Spacer(minLength: 6)
+                fixButton(state.fix, source: source, status: status)
+                if isKeyed, state.fix != .setUp {
+                    Button(tr("Edit…")) { editing = source }.controlSize(.small)
+                }
+                Toggle(source.name, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
+                    .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                    .help(tr("Collect and show %@", source.name))
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(tr(isOpen ? "Hide details" : "Show details"))
+            }
+            .frame(minHeight: 36)
+            if isOpen { details(source, provider: provider, status: status) }
+        }
+    }
+
+    @ViewBuilder private func fixButton(_ fix: Fix?, source: SourceSetup, status: SourceStatus?) -> some View {
+        switch fix {
+        case .signIn:
+            signInButton(source, status: status, title: tr("Sign in…"))
+        case .setUp:
+            Button(tr("Set up…")) { editing = source }.controlSize(.small)
+        case .checkAgain:
+            Button(tr("Check again")) { Task { await store.refresh(collect: true); await model.check() } }
+                .controlSize(.small)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func signInButton(_ source: SourceSetup, status: SourceStatus?, title: String) -> some View {
+        Button(title) { signingIn = source.id }
+            .controlSize(.small)
+            .popover(isPresented: Binding(get: { signingIn == source.id }, set: { if !$0 { signingIn = nil } }), arrowEdge: .bottom) {
+                if let steps = signInCommand(source.id, status) {
+                    SignInSteps(name: source.name, command: steps.command, then: steps.then) {
+                        signingIn = nil
+                        Task { await store.refresh(collect: true); await model.check() }
+                    }
+                }
+            }
+    }
+
+    private func details(_ source: SourceSetup, provider: UsageProvider?, status: SourceStatus?) -> some View {
+        let rows: [(String, String)] = source.fields.compactMap { field in
+            guard let reported = status?.fields.first(where: { $0.key == field.key }) else { return nil }
+            let place = reported.from == "app" ? tr("set in this app") : reported.from == "env" ? tr("from ~/.usage-hub/env") : nil
+            switch field.kind {
+            case "secret", "text":
+                return (field.label, reported.set ? [tr("Saved"), place].compactMap { $0 }.joined(separator: " · ") : tr("Not set"))
+            case "toggle":
+                return nil
+            default:
+                guard let value = reported.value else { return nil }
+                return (field.label, homeAbbreviated(value) + (place.map { " (\($0))" } ?? ""))
+            }
+        }
+        + (status?.version.map { [(tr("Version"), $0)] } ?? [])
+        + (provider?.source.map { [(tr("Read through"), $0)] } ?? [])
+        let events = model.events[source.id] ?? []
+        return VStack(alignment: .leading, spacing: 9) {
+            if !rows.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        let (label, value) = row
+                        GridRow {
+                            Text(label).foregroundStyle(.secondary)
+                            Text(value).textSelection(.enabled).lineLimit(2)
+                        }
+                    }
+                }
+                .font(.system(size: 11))
+            } else if model.unreported {
+                Text(tr("The collector did not say which files it reads. Choose Check Again once it is running."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Button(tr("Change…")) { editing = source }
+                if signInCommand(source.id, status) != nil {
+                    signInButton(source, status: status, title: tr("How to sign in…"))
+                }
+                Button(tr("Check again")) { Task { await store.refresh(collect: true); await model.check() } }
+            }
+            .controlSize(.small)
+            Text(tr("Recent changes")).font(.system(size: 11, weight: .semibold)).padding(.top, 2)
+            if events.isEmpty {
+                Text(tr("Nothing logged yet")).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            ForEach(events.reversed()) { event in
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(event.date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(AppLanguage.current.locale)))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                    Circle().fill(event.state == "ready" ? Color.green : event.state == "error" ? Color.red : Color.orange)
+                        .frame(width: 6, height: 6)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(eventSummary(event))
+                        if let note = event.note { Text(tr(note)).foregroundStyle(.secondary).lineLimit(2) }
+                    }
+                }
+                .font(.system(size: 11))
+            }
+        }
+        .padding(.leading, 36)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func eventSummary(_ event: SourceEvent) -> String {
+        let state: String
+        switch event.state {
+        case "ready": state = event.reading ? tr("Working") : tr("Working, no reading")
+        case "needs_configuration": state = tr("Needs setup")
+        case "auth_error": state = tr("Sign-in required")
+        default: state = tr("Connection error")
+        }
+        let head = event.started ? tr("Collector started: %@", state) : state
+        return "\(head) · \(tr("via %@", event.via))"
+    }
+
+    // Off stops collecting a source and hides it; on goes back to the
+    // values saved for it, or to the collector's own configuration.
+    private func turn(_ id: String, on: Bool) {
+        let saved = preferences.save { choices in
+            var choice = choices.sources[id] ?? ConnectionChoice()
+            choice.mode = on ? (choice.values.values.contains { !$0.isEmpty } ? "on" : "auto") : "off"
+            choices.sources[id] = choice
+        }
+        if saved { Task { await store.applyConnections(); await model.check() } }
+    }
+
+    private func shortcut(_ key: String, _ title: String, _ bundle: String, note: String) -> some View {
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+        return HStack(spacing: 9) {
+            Group {
+                if let app {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "app.dashed").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 20, height: 20)
+            .padding(.leading, 16)
+            Text(app == nil ? tr("%@ (not installed)", title) : title).font(.system(size: 13, weight: .medium)).fixedSize()
+            Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(note)
+            Spacer(minLength: 6)
+            Text(tr("Shortcut")).font(.system(size: 11)).foregroundStyle(.secondary)
+            Toggle(tr("Shortcut"), isOn: Binding(
+                get: { preferences.choices.shortcuts[key] == true },
+                set: { enabled in if preferences.save({ $0.shortcuts[key] = enabled }) { Task { await store.applyConnections() } } }
+            ))
+            .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+            .disabled(app == nil && preferences.choices.shortcuts[key] != true)
+            .help(tr("Show a button that opens %@ under the cards in the menu bar panel", title))
+            Color.clear.frame(width: 20, height: 1)
+        }
+        .frame(minHeight: 36)
+    }
+}
+
+// How to sign a command line in, for the user to run in Terminal.
+struct SignInSteps: View {
+    let name: String
+    let command: String
+    let then: String?
+    let checkAgain: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(tr("Sign in to %@ in Terminal", name)).font(.system(size: 13, weight: .semibold))
+            Text(tr("%@ signs itself in; this app never handles the sign-in. Run this, then come back and choose Check Again.", name))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(command)
+                .font(.system(size: 11.5, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                .environment(\.layoutDirection, .leftToRight)
+            if let then { Text(then).font(.system(size: 11)) }
+            HStack(spacing: 8) {
+                Button(copied ? tr("Copied") : tr("Copy command")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                    copied = true
+                }
+                Button(tr("Open Terminal")) {
+                    NSWorkspace.shared.openApplication(
+                        at: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                        configuration: NSWorkspace.OpenConfiguration()
+                    )
+                }
+                Spacer()
+                Button(tr("Check again"), action: checkAgain).keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.small)
+        }
+        .padding(14)
+        .frame(width: 400)
+    }
+}
+
+// Sets up one source: whether it follows the collector's own configuration,
+// uses values set here, or is off; and those values. A saved key shows as
+// dots, never as text. Saving asks the collector to read again and says
+// what came back.
+struct SourceEditor: View {
+    let choices: [SourceSetup]
+    let status: [String: SourceStatus]
+    @ObservedObject var store: UsageStore
+    @ObservedObject var preferences: DesktopPreferences
+    let saved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var sourceID: String
+    @State private var draft: ConnectionChoice
+    @State private var result: String?
+    @State private var working = false
+
+    init(source: SourceSetup, choices: [SourceSetup], status: [String: SourceStatus], store: UsageStore,
+         preferences: DesktopPreferences, saved: @escaping () -> Void) {
+        self.choices = choices.isEmpty ? [source] : choices
+        self.status = status
+        self.store = store
+        self.preferences = preferences
+        self.saved = saved
+        _sourceID = State(initialValue: source.id)
+        _draft = State(initialValue: preferences.choices.sources[source.id] ?? ConnectionChoice())
+    }
+
+    private var source: SourceSetup? { preferences.catalog.first { $0.id == sourceID } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let source {
+                Text(source.name).font(.headline)
+                if choices.count > 1 {
+                    Picker(tr("Source"), selection: $sourceID) {
+                        ForEach(choices) { Text($0.name).tag($0.id) }
+                    }
+                    .onChange(of: sourceID) {
+                        draft = preferences.choices.sources[sourceID] ?? ConnectionChoice()
+                        result = nil
+                    }
+                }
+                Text(source.method).font(.subheadline)
+                Text(source.help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Picker(tr("Collect"), selection: $draft.mode) {
+                    Text(tr("Automatic")).tag("auto")
+                    Text(tr("On")).tag("on")
+                    Text(tr("Off")).tag("off")
+                }
+                .pickerStyle(.segmented)
+                if draft.mode == "on" {
+                    ForEach(source.fields) { field in fieldView(field) }
+                } else {
+                    Text(tr(draft.mode == "auto" ? "Follow the collector’s existing configuration and detection rules." : "Skip collection for this source."))
+                        .font(.caption)
+                }
+                Text(tr("API keys are stored only in the owner-readable local settings file. Leave an override empty to use the collector’s existing configuration."))
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                HStack {
+                    if let result { Text(result).font(.caption).lineLimit(2) }
+                    Spacer()
+                    Button(tr("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(result == nil ? tr("Save and check") : tr("Done")) {
+                        if result != nil { dismiss(); return }
+                        save(source)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working)
+                }
+            }
+        }
+        .padding(18)
+        .frame(width: 480, height: 420)
+    }
+
+    private func save(_ source: SourceSetup) {
+        guard preferences.save({ $0.sources[source.id] = draft }) else { return }
+        working = true
+        result = tr("Checking…")
+        Task {
+            await store.applyConnections()
+            saved()
+            working = false
+            let provider = store.providers.first { $0.id == source.id }
+            if draft.mode == "off" {
+                result = tr("Saved. %@ is off.", source.name)
+            } else if let provider, provider.state == "ready" {
+                result = "✓ " + tr("Connected · %@", provider.updatedDate.map(freshnessText) ?? tr("Working"))
+            } else if let provider {
+                result = provider.message.map { tr($0) } ?? tr("Connection error")
+            } else {
+                result = tr("Saved. The collector has no reading for it yet.")
+            }
+        }
+    }
+
+    @ViewBuilder private func fieldView(_ field: SourceField) -> some View {
+        let value = Binding(get: { draft.values[field.key] ?? "" }, set: { draft.values[field.key] = $0 })
+        let reported = status[sourceID]?.fields.first { $0.key == field.key }
+        switch field.kind {
+        case "secret":
+            SecureField(reported?.set == true && value.wrappedValue.isEmpty ? tr("Saved. Paste a new key to replace it.") : field.label,
+                        text: value)
+                .textFieldStyle(.roundedBorder)
+        case "toggle":
+            Toggle(field.label, isOn: Binding(get: { value.wrappedValue == "1" }, set: { value.wrappedValue = $0 ? "1" : "0" }))
+        default:
+            Text(field.label).font(.caption)
+            HStack {
+                TextField(reported?.value.map(homeAbbreviated) ?? field.label, text: value).textFieldStyle(.roundedBorder)
+                if field.kind != "text" {
+                    Button(tr("Choose…")) { choose(field, into: value) }
+                }
+            }
+        }
+    }
+
+    private func choose(_ field: SourceField, into value: Binding<String>) {
+        if field.kind == "snapshot" {
+            let dialog = NSSavePanel()
+            dialog.nameFieldStringValue = "muse-usage.json"
+            if dialog.runModal() == .OK, let path = dialog.url?.path { value.wrappedValue = path }
+        } else {
+            let dialog = NSOpenPanel()
+            dialog.canChooseDirectories = field.kind == "directory"
+            dialog.canChooseFiles = field.kind != "directory"
+            if dialog.runModal() == .OK, let path = dialog.url?.path { value.wrappedValue = path }
+        }
+    }
+}

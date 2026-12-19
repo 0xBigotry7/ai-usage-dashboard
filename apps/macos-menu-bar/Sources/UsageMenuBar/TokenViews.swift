@@ -1,0 +1,266 @@
+import SwiftUI
+
+// Tokens in three layers, as the web dashboard has them: what this Mac's
+// logs recorded, what a provider's API recorded, and what a limit's
+// percentage works out to. The layers are never added together.
+
+// The layers a source reports, each once: today, then the cycle, then the
+// last seven days, then anything else.
+func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
+    let order = ["today", "weekly_cycle", "rolling_7d"]
+    var seen = Set<String>()
+    let unique = ((provider.tokenUsage.map { [$0] } ?? []) + (provider.tokenEstimates ?? [])).filter {
+        seen.insert("\($0.basis)|\($0.periodId ?? "")|\($0.totalTokens ?? -1)").inserted
+    }
+    func rank(_ layer: TokenEstimate) -> Int { order.firstIndex(of: layer.periodId ?? "") ?? order.count }
+    return unique.enumerated()
+        .sorted { rank($0.element) != rank($1.element) ? rank($0.element) < rank($1.element) : $0.offset < $1.offset }
+        .map(\.element)
+}
+
+func tokenPeriodLabel(_ layer: TokenEstimate) -> String {
+    switch layer.periodId {
+    case "today":
+        return tr("Today")
+    case "weekly_cycle":
+        guard let start = parseISO8601(layer.periodStartAt) else { return tr("Cycle") }
+        return tr("This cycle, since %@", start.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)))
+    case "rolling_7d":
+        return tr("Last 7 days")
+    default:
+        return layer.basis == "quota_percentage" ? tr("This limit") : tr("Other")
+    }
+}
+
+func tokenBasisLabel(_ basis: String) -> String {
+    switch basis {
+    case "session_logs": return tr("Local logs")
+    case "api_usage": return tr("Official API records")
+    case "quota_percentage": return tr("Worked out from the limit")
+    default: return tr("Other")
+    }
+}
+
+private let cachedInputColor = Color(red: 0.47, green: 0.63, blue: 1.0)
+private let outputColor = Color(red: 0.88, green: 0.64, blue: 0.23)
+
+// One layer: its period and basis, the total, what it is made of, and the
+// models that used it.
+struct TokenLayerView: View {
+    let layer: TokenEstimate
+    let accent: Color
+
+    var body: some View {
+        let cached = layer.cachedInputTokens ?? 0
+        let fresh = max(0, (layer.inputTokens ?? 0) - cached)
+        let output = layer.outputTokens ?? 0
+        let models = (layer.models ?? []).compactMap { model in model.estimatedTokens.map { (model, $0) } }
+            .sorted { $0.1 > $1.1 }.prefix(6)
+        let largest = models.first?.1 ?? 1
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(([tokenPeriodLabel(layer), tokenBasisLabel(layer.basis)]
+                      + (layer.sessionCount.map { [tr("%d sessions", Int($0))] } ?? [])).joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0))
+                    .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+            }
+            if cached + fresh + output > 0 {
+                GeometryReader { geometry in
+                    let total = cached + fresh + output
+                    let room = max(0, geometry.size.width - 2)
+                    HStack(spacing: 1) {
+                        Rectangle().fill(cachedInputColor.opacity(0.85)).frame(width: room * cached / total)
+                        Rectangle().fill(cachedInputColor.opacity(0.42)).frame(width: room * fresh / total)
+                        Rectangle().fill(outputColor).frame(width: room * output / total)
+                    }
+                }
+                .frame(height: 7)
+                .clipShape(Capsule())
+                .accessibilityHidden(true)
+                FlowLayout(spacing: 12, lineSpacing: 3) {
+                    swatch(cachedInputColor.opacity(0.85), tr("Cached input %@", formatTokens(cached)))
+                    swatch(cachedInputColor.opacity(0.42), tr("New input %@", formatTokens(fresh)))
+                    swatch(outputColor, tr("Output %@", formatTokens(output)))
+                    if let reasoning = layer.reasoningOutputTokens, reasoning > 0 {
+                        Text(tr("(reasoning %@, counted in output)", formatTokens(reasoning)))
+                    }
+                }
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            ForEach(Array(models), id: \.0.id) { model, tokens in
+                HStack(spacing: 8) {
+                    Text(model.label).font(.system(size: 11)).lineLimit(1).frame(width: 130, alignment: .leading)
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.08))
+                            Capsule().fill(accent).frame(width: geometry.size.width * tokens / max(largest, 1))
+                        }
+                    }
+                    .frame(height: 5)
+                    Text(formatTokens(tokens)).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .frame(minWidth: 44, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    private func swatch(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
+            Text(text)
+        }
+    }
+}
+
+// Every layer of a plan (and of the sources merged into its card), or why
+// there are none.
+struct TokenLayersList: View {
+    let providers: [UsageProvider]
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let layers = providers.flatMap { provider in tokenLayers(provider).map { (provider, $0) } }
+        VStack(alignment: .leading, spacing: 14) {
+            if layers.isEmpty, let provider = providers.first {
+                Text(tr("%@ reports only how much of each limit is used, not tokens.", provider.name))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(layers.enumerated()), id: \.offset) { offset, entry in
+                if offset > 0 { Divider().opacity(0.5) }
+                TokenLayerView(layer: entry.1, accent: providerQuotaTint(entry.0, dark: colorScheme == .dark))
+            }
+        }
+    }
+}
+
+// The window's token page: the three layers summed across sources, then
+// every layer of every source in one table.
+struct TokenUsagePage: View {
+    let plans: [UsageProvider]
+    let prepaid: [UsageProvider]
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @State private var width: CGFloat = 0
+
+    private struct Entry {
+        let provider: UsageProvider
+        let layer: TokenEstimate
+    }
+
+    // An API record beats this Mac's logs for the same period, as on the web.
+    private func recorded(_ period: String) -> [Entry] {
+        plans.compactMap { provider in
+            let matches = tokenLayers(provider).filter {
+                $0.periodId == period && ($0.basis == "api_usage" || $0.basis == "session_logs")
+            }
+            return (matches.first { $0.basis == "api_usage" } ?? matches.first).map { Entry(provider: provider, layer: $0) }
+        }
+    }
+
+    private var converted: [Entry] {
+        plans.compactMap { provider in
+            tokenLayers(provider).first { $0.basis == "quota_percentage" && ($0.capacityTokens ?? 0) > 0 }
+                .map { Entry(provider: provider, layer: $0) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Side by side at one height where they fit, else one above another.
+            let tiles = Group {
+                tile(tr("Recorded today"), recorded("today"), empty: tr("No token records for today yet"))
+                tile(tr("Recorded this subscription cycle"), recorded("weekly_cycle"), empty: tr("No token records for this cycle yet"))
+                tile(tr("Worked out from limits"), converted, empty: tr("No source has a calibrated capacity, so nothing is worked out."))
+            }
+            Group {
+                if width == 0 || width >= 640 {
+                    HStack(alignment: .top, spacing: 10) { tiles }
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 10) { tiles }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+            Text(tr("The three layers are never added together. The first two are recorded by this Mac's logs or by a provider; the third only multiplies a limit's percentage by its capacity. Input includes cached input and output includes reasoning, so neither is counted twice."))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            table
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GlassCardBackground(tint: glassTint))
+                .overlay(GlassSheen())
+        }
+    }
+
+    private func tile(_ title: String, _ entries: [Entry], empty: String) -> some View {
+        let total = entries.reduce(0) { $0 + ($1.layer.totalTokens ?? 0) }
+        let covered = Set(entries.map(\.provider.id))
+        let missing = plans.filter { !covered.contains($0.id) }.map(\.name)
+        let caption = entries.isEmpty ? empty
+            : (entries.map { "\($0.provider.name) · \(tokenBasisLabel($0.layer.basis))" }
+               + (missing.isEmpty ? [] : [tr("none for %@", missing.formatted(.list(type: .and).locale(AppLanguage.current.locale)))]))
+                .joined(separator: "\n")
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(entries.isEmpty ? "—" : (entries.contains { $0.layer.estimated == true } ? "≈" : "") + formatTokens(total))
+                .font(.system(size: 24, weight: .semibold)).monospacedDigit()
+            Text(caption).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .topLeading)
+        .background(GlassCardBackground(tint: glassTint))
+        .overlay(GlassSheen())
+    }
+
+    private var table: some View {
+        let rows = plans.flatMap { provider in tokenLayers(provider).map { (provider, $0) } }
+        let silent = plans.filter { tokenLayers($0).isEmpty }.map(\.name)
+        return VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                GridRow {
+                    Text(tr("Source"))
+                    Text(tr("Period"))
+                    Text(tr("Total")).gridColumnAlignment(.trailing)
+                    Text(tr("Input")).gridColumnAlignment(.trailing)
+                    Text(tr("Of which cached")).gridColumnAlignment(.trailing)
+                    Text(tr("Output")).gridColumnAlignment(.trailing)
+                    Text(tr("Sessions")).gridColumnAlignment(.trailing)
+                    Text(tr("Models"))
+                }
+                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    let (provider, layer) = row
+                    GridRow {
+                        HStack(spacing: 6) {
+                            ProviderLogo(provider: provider, size: 16)
+                            Text(provider.name).lineLimit(1)
+                        }
+                        .fixedSize()
+                        Text(tokenPeriodLabel(layer)).lineLimit(1)
+                        Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0)).fontWeight(.semibold)
+                        Text(layer.inputTokens.map(formatTokens) ?? "—")
+                        Text(layer.cachedInputTokens.map(formatTokens) ?? "—")
+                        Text(layer.outputTokens.map(formatTokens) ?? "—")
+                        Text(layer.sessionCount.map { "\(Int($0))" } ?? "—")
+                        Text((layer.models ?? []).map(\.label).joined(separator: ", "))
+                            .lineLimit(1).truncationMode(.tail)
+                            .foregroundStyle(.secondary)
+                            .help((layer.models ?? []).map(\.label).joined(separator: ", "))
+                    }
+                    .font(.system(size: 12)).monospacedDigit()
+                }
+            }
+            if !silent.isEmpty || !prepaid.isEmpty {
+                Text(([silent.isEmpty ? nil : tr("Only limit percentages, no tokens: %@.", silent.formatted(.list(type: .and).locale(AppLanguage.current.locale)))]
+                      + [prepaid.isEmpty ? nil : tr("Pay-as-you-go sources report only a balance.")]).compactMap { $0 }.joined(separator: " "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}

@@ -5,9 +5,12 @@ import SwiftUI
 // the glass plate a section sits on, and the small controls the rows use.
 // The page itself, which owns the state these bind to, is in MenuBarPanel.
 
-// The groups of the settings page, in the order they are listed.
+// The groups of the settings page, in the order they are listed. The card
+// order is part of Appearance; the notch panel, the menu bar item and the
+// desktop widget are all under Other places, being other ways of showing
+// the same cards.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case appearance, cards, notch, alerts, otherPlaces, sources
+    case appearance, alerts, otherPlaces, sources
 
     // The narrowest page that has room for the list beside a group.
     static let sideBySideWidth: CGFloat = 700
@@ -17,8 +20,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .appearance: return tr("Appearance")
-        case .cards: return tr("Cards")
-        case .notch: return tr("Notch panel")
         case .alerts: return tr("Alerts")
         case .otherPlaces: return tr("Other places")
         case .sources: return tr("Sources")
@@ -28,8 +29,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .appearance: return "circle.lefthalf.filled"
-        case .cards: return "rectangle.grid.2x2.fill"
-        case .notch: return "macbook"
         case .alerts: return "bell.fill"
         case .otherPlaces: return "menubar.rectangle"
         case .sources: return "antenna.radiowaves.left.and.right"
@@ -39,8 +38,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .appearance: return Color(red: 0.37, green: 0.55, blue: 1.0)
-        case .cards: return Color(red: 0.88, green: 0.50, blue: 0.23)
-        case .notch: return Color(white: 0.13)
         case .alerts: return Color(red: 0.90, green: 0.28, blue: 0.30)
         case .otherPlaces: return Color(red: 0.19, green: 0.64, blue: 0.42)
         case .sources: return Color(red: 0.56, green: 0.31, blue: 0.78)
@@ -69,12 +66,7 @@ struct SettingsSectionList: View {
                 let isChosen = section == chosen
                 Button { chosen = section } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: section.symbol)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 20, height: 20)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(section.tint))
-                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                        SymbolTile(symbol: section.symbol, tint: section.tint)
                         if look != .iconTabs || isChosen {
                             Text(section.title)
                                 .font(.system(size: 13))
@@ -317,8 +309,6 @@ struct AlertThresholdStepper: View {
         .accessibilityLabel(tr(direction < 0 ? "Lower the alert threshold" : "Raise the alert threshold"))
     }
 }
-
-// MARK: - Notch panel
 
 // The cards in the order they are shown, one line each.
 struct CardOrderList: View {
