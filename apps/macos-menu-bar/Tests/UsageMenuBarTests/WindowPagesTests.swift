@@ -1,0 +1,63 @@
+import Foundation
+import XCTest
+@testable import UsageMenuBar
+
+final class WindowPagesTests: XCTestCase {
+    func testHistoryKeepsTheLastReadingInEachBucketAndStoresWhatWasLeft() throws {
+        let json = """
+        {"points": [
+          {"providerId": "claude", "windowId": "weekly", "usedPercent": 10, "capturedAt": "2026-12-18T10:00:30.000Z"},
+          {"providerId": "claude", "windowId": "weekly", "usedPercent": 12, "capturedAt": "2026-12-18T10:04:00Z"},
+          {"providerId": "claude", "windowId": "weekly", "usedPercent": 20, "capturedAt": "2026-12-18T10:05:00.000Z"},
+          {"providerId": "claude", "windowId": "weekly", "usedPercent": null, "capturedAt": "2026-12-18T10:06:00.000Z"},
+          {"providerId": "codex", "windowId": "5h", "usedPercent": 130, "capturedAt": "2026-12-18T10:00:00.000Z"},
+          {"providerId": "codex", "windowId": "5h", "usedPercent": 5, "capturedAt": "not a date"}
+        ]}
+        """
+        let series = try UsageHistory.decode(Data(json.utf8), bucket: 300)
+
+        let claude = try XCTUnwrap(series["claude/weekly"])
+        XCTAssertEqual(claude.map(\.left), [88, 80])
+        XCTAssertEqual(claude.first?.date, ISO8601DateFormatter().date(from: "2026-12-18T10:00:00Z"))
+
+        // Readings past the limit draw at zero, not below it; unreadable rows are skipped.
+        XCTAssertEqual(series["codex/5h"]?.map(\.left), [0])
+    }
+
+    func testTokenLayersDropRepeatsAndRunFromTodayToTheLastSevenDays() throws {
+        let json = """
+        {"id": "claude", "name": "Claude Code", "shortName": "Claude", "accent": "#d97757", "state": "ready", "windows": [],
+         "tokenUsage": {"basis": "session_logs", "periodId": "rolling_7d", "totalTokens": 900},
+         "tokenEstimates": [
+           {"basis": "quota_percentage", "periodId": "weekly_cycle", "totalTokens": 5000},
+           {"basis": "session_logs", "periodId": "today", "totalTokens": 120},
+           {"basis": "session_logs", "periodId": "rolling_7d", "totalTokens": 900}
+         ]}
+        """
+        let provider = try JSONDecoder().decode(UsageProvider.self, from: Data(json.utf8))
+        XCTAssertEqual(tokenLayers(provider).map(\.periodId), ["today", "weekly_cycle", "rolling_7d"])
+    }
+
+    func testSourceEventsKeepChangesAndTheirNotes() {
+        let log = """
+        [collector] listening on 127.0.0.1:4317
+        [source] 2026-12-19T04:41:20.471Z deepseek: started as ready, no reading, via DeepSeek Balance API (Account returned balances in multiple currencies: CNY / USD.)
+        [source] 2026-12-19T04:42:20.000Z grok: started as ready, reading, via Grok Build usage
+        [source] 2026-12-19T04:43:20.000Z grok: now ready, reading, via Grok Build usage
+        [source] 2026-12-19T04:44:20.000Z grok: now auth_error, no reading, via Grok Build usage (sign-in expired (401))
+        [source] 2026-12-19T04:45:20.000Z grok: now ready, reading, via Grok Build usage
+        """
+        let events = parseSourceEvents(log, keeping: 2)
+
+        let deepseek = events["deepseek"]?.first
+        XCTAssertEqual(deepseek?.via, "DeepSeek Balance API")
+        XCTAssertEqual(deepseek?.note, "Account returned balances in multiple currencies: CNY / USD.")
+        XCTAssertEqual(deepseek?.reading, false)
+        XCTAssertEqual(deepseek?.started, true)
+
+        // The repeated "now ready" is dropped, and only the last two changes are kept.
+        let grok = events["grok"] ?? []
+        XCTAssertEqual(grok.map(\.state), ["auth_error", "ready"])
+        XCTAssertEqual(grok.first?.note, "sign-in expired (401)")
+    }
+}
