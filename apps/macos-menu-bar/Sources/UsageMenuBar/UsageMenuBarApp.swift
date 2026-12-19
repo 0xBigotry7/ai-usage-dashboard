@@ -974,15 +974,7 @@ private struct MenuBarPanel: View {
                     choose: { hoverLift = $0.rawValue }
                 )
             }
-            SettingsRow(tr("Language")) {
-                Picker(tr("Language"), selection: $language) {
-                    ForEach(AppLanguage.allCases) { choice in
-                        Text(choice.nativeName).tag(choice.rawValue)
-                    }
-                }
-                .pickerStyle(.menu)
-                .fixedSize()
-            }
+            SettingsRow(tr("Language")) { LanguageMenu(selection: $language) }
         case .cards:
             CardOrderList(providers: store.cardProviders)
             Text(tr("Drag a line to change the order. The notch panel, the menu bar and this window keep the same order; you can also hold a card itself, then drag it."))
