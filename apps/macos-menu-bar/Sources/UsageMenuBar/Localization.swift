@@ -1,0 +1,146 @@
+import Foundation
+import SwiftUI
+
+// The languages the panel speaks. The product's name, the sources' names and
+// their plan names stay as they are in every language; the rings turn the
+// same way in every language too, and only the layout around them is
+// mirrored for Arabic.
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case system
+    case english = "en"
+    case simplifiedChinese = "zh-Hans"
+    case traditionalChinese = "zh-Hant"
+    case japanese = "ja"
+    case korean = "ko"
+    case arabic = "ar"
+    case spanish = "es"
+    case french = "fr"
+
+    static let preferenceKey = "appLanguage"
+
+    var id: String { rawValue }
+
+    // Each language is listed under its own name, so that it can be found
+    // by someone who reads only that language.
+    var nativeName: String {
+        switch self {
+        case .system: tr("Same as the system")
+        case .english: "English"
+        case .simplifiedChinese: "简体中文"
+        case .traditionalChinese: "繁體中文"
+        case .japanese: "日本語"
+        case .korean: "한국어"
+        case .arabic: "العربية"
+        case .spanish: "Español"
+        case .french: "Français"
+        }
+    }
+
+    // The language in use: the one chosen, or the first of the system's
+    // preferred languages that the panel speaks, or English.
+    static var current: AppLanguage {
+        resolve(UserDefaults.standard.string(forKey: preferenceKey), preferred: Locale.preferredLanguages)
+    }
+
+    // Split out from `current` so the tests can feed in any system language
+    // list without touching UserDefaults.
+    static func resolve(_ stored: String?, preferred: [String]) -> AppLanguage {
+        if let stored, let chosen = AppLanguage(rawValue: stored), chosen != .system { return chosen }
+        for identifier in preferred {
+            let language = Locale(identifier: identifier).language
+            switch language.languageCode?.identifier {
+            case "en": return .english
+            case "zh":
+                let traditional = language.script?.identifier == "Hant"
+                    || ["TW", "HK", "MO"].contains(language.region?.identifier ?? "")
+                return traditional ? .traditionalChinese : .simplifiedChinese
+            case "ja": return .japanese
+            case "ko": return .korean
+            case "ar": return .arabic
+            case "es": return .spanish
+            case "fr": return .french
+            default: continue
+            }
+        }
+        return .english
+    }
+
+    var locale: Locale { Locale(identifier: self == .system ? AppLanguage.current.rawValue : rawValue) }
+
+    var layoutDirection: LayoutDirection { self == .arabic ? .rightToLeft : .leftToRight }
+}
+
+// The words of the panel in the language in use. The English wording is the
+// key; wording with no translation, such as a note a collector sends in
+// English, is shown as it is.
+func tr(_ english: String) -> String {
+    translation(english, in: AppLanguage.current) ?? english
+}
+
+// Wording with values in it: `%@` for text, `%d` for whole numbers.
+func tr(_ english: String, _ values: CVarArg...) -> String {
+    let language = AppLanguage.current
+    return String(format: translation(english, in: language) ?? english, locale: language.locale, arguments: values)
+}
+
+// nil means "no entry", which `tr` treats as "show the English". The tables
+// live in Translations.swift.
+func translation(_ english: String, in language: AppLanguage) -> String? {
+    switch language {
+    case .system, .english: english
+    case .simplifiedChinese: simplifiedChineseWords[english]
+    case .traditionalChinese: traditionalChineseWords[english]
+    case .japanese: japaneseWords[english]
+    case .korean: koreanWords[english]
+    case .arabic: arabicWords[english]
+    case .spanish: spanishWords[english]
+    case .french: frenchWords[english]
+    }
+}
+
+// A span of time in its shortest form, such as 6d 5h, in the language in use.
+func localizedShortDuration(_ seconds: Double) -> String {
+    let language = AppLanguage.current
+    guard language != .english else { return shortDuration(seconds) }
+    let formatter = DateComponentsFormatter()
+    var calendar = Calendar.current
+    calendar.locale = language.locale
+    formatter.calendar = calendar
+    formatter.unitsStyle = .abbreviated
+    formatter.maximumUnitCount = 2
+    let minutes = max(1, (seconds / 60).rounded())
+    formatter.allowedUnits = minutes >= 1440 ? [.day, .hour] : minutes >= 60 ? [.hour, .minute] : [.minute]
+    return formatter.string(from: minutes * 60) ?? shortDuration(seconds)
+}
+
+// Applied once at the top of every window and panel: the language's own
+// direction of reading, its way of writing dates and numbers, and a fresh
+// drawing of everything when the language changes.
+struct SpeaksChosenLanguage: ViewModifier {
+    // A view that keeps state of its own across a change of language (the
+    // dashboard remembers which page is open) passes false and rebuilds
+    // only what lies under that state.
+    var rebuilds = true
+    @AppStorage(AppLanguage.preferenceKey) private var stored = AppLanguage.system.rawValue
+
+    func body(content: Content) -> some View {
+        let language = AppLanguage.current
+        let spoken = content
+            .environment(\.locale, language.locale)
+            .environment(\.layoutDirection, language.layoutDirection)
+        if rebuilds { spoken.id(stored) } else { spoken }
+    }
+}
+
+// The name of a limit as the collector sends it: "This week", or with the
+// name of an allowance in front, as in "Fable this week". The allowance's
+// name stays; the rest is translated.
+func trLimitName(_ name: String) -> String {
+    if translation(name, in: AppLanguage.current) != nil { return tr(name) }
+    for base in ["This week", "This month", "This session", "Weekly", "Monthly", "5-hour", "Daily", "Wk", "Mo", "5h"] {
+        let suffix = " " + base.lowercased()
+        guard name.hasSuffix(suffix), name.count > suffix.count else { continue }
+        return String(name.dropLast(suffix.count)) + " " + tr(base).lowercased()
+    }
+    return name
+}

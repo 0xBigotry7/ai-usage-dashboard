@@ -63,7 +63,7 @@ final class DesktopPreferences: ObservableObject {
                 if choices.version != 1 { throw CocoaError(.fileReadUnknown) }
             } catch {
                 unreadable = true
-                issue = "The existing connection settings could not be read. They have been preserved."
+                issue = tr("The existing connection settings could not be read. They have been preserved.")
             }
         }
     }
@@ -91,7 +91,7 @@ final class DesktopPreferences: ObservableObject {
             WidgetCenter.shared.reloadTimelines(ofKind: "AIUsageQuotaPools")
             return true
         } catch {
-            issue = "Could not save the private connection settings."
+            issue = tr("Could not save the private connection settings.")
             return false
         }
     }
@@ -108,9 +108,9 @@ struct ConnectionSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Data connections").font(.headline)
+                Text(tr("Data connections")).font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }
+                Button(tr("Done")) { dismiss() }
             }
             HStack(alignment: .top, spacing: 16) {
                 ScrollView {
@@ -125,7 +125,7 @@ struct ConnectionSettingsView: View {
                                     Text(source.name)
                                     Spacer()
                                     if preferences.choices.sources[source.id]?.mode == "off" {
-                                        Text("Off").foregroundStyle(.secondary)
+                                        Text(tr("Off")).foregroundStyle(.secondary)
                                     } else if connected.contains(source.id) { Image(systemName: "checkmark") }
                                 }.padding(5).contentShape(Rectangle())
                             }.buttonStyle(.plain)
@@ -140,28 +140,28 @@ struct ConnectionSettingsView: View {
                             Text(source.name).font(.headline)
                             Text(source.method).font(.subheadline)
                             Text(source.help).font(.caption).foregroundStyle(.secondary)
-                            Picker("Collect", selection: $draft.mode) {
-                                Text("Automatic").tag("auto"); Text("On").tag("on"); Text("Off").tag("off")
+                            Picker(tr("Collect"), selection: $draft.mode) {
+                                Text(tr("Automatic")).tag("auto"); Text(tr("On")).tag("on"); Text(tr("Off")).tag("off")
                             }.pickerStyle(.segmented)
                             if draft.mode == "on" {
                                 ForEach(source.fields) { field in fieldView(field) }
                             } else {
-                                Text(draft.mode == "auto" ? "Follow the collector’s existing configuration and detection rules." : "Skip collection for this source.").font(.caption)
+                                Text(tr(draft.mode == "auto" ? "Follow the collector’s existing configuration and detection rules." : "Skip collection for this source.")).font(.caption)
                             }
-                            Text("API keys are stored only in the owner-readable local settings file. Leave an override empty to use the collector’s existing configuration.").font(.caption2).foregroundStyle(.secondary)
-                            Button("Apply connection") {
+                            Text(tr("API keys are stored only in the owner-readable local settings file. Leave an override empty to use the collector’s existing configuration.")).font(.caption2).foregroundStyle(.secondary)
+                            Button(tr("Apply connection")) {
                                 if preferences.save({ $0.sources[source.id] = draft }) {
-                                    status = "Connection saved."
+                                    status = tr("Connection saved.")
                                     refresh()
                                 }
                             }
                             if let status { Text(status).font(.caption) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else { Text("Select a source").foregroundStyle(.secondary) }
+                } else { Text(tr("Select a source")).foregroundStyle(.secondary) }
             }
             Divider()
-            Text("App shortcuts").font(.headline)
+            Text(tr("App shortcuts")).font(.headline)
             HStack {
                 shortcut("gemini", "Gemini", "com.google.GeminiMacOS")
                 shortcut("muse", "Muse", "com.meta.endo")
@@ -187,7 +187,7 @@ struct ConnectionSettingsView: View {
             HStack {
                 TextField(field.label, text: value).textFieldStyle(.roundedBorder)
                 if field.kind != "text" {
-                    Button("Choose…") {
+                    Button(tr("Choose…")) {
                         if field.kind == "snapshot" {
                             let dialog = NSSavePanel()
                             dialog.nameFieldStringValue = "muse-usage.json"
@@ -206,7 +206,7 @@ struct ConnectionSettingsView: View {
 
     private func shortcut(_ key: String, _ title: String, _ bundle: String) -> some View {
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil
-        return Toggle(installed ? title : title + " (not installed)", isOn: Binding(
+        return Toggle(installed ? title : tr("%@ (not installed)", title), isOn: Binding(
             get: { preferences.choices.shortcuts[key] == true },
             set: { enabled in if preferences.save({ $0.shortcuts[key] = enabled }) { refresh() } }
         )).disabled(!installed && preferences.choices.shortcuts[key] != true)

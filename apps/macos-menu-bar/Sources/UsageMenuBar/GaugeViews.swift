@@ -21,12 +21,15 @@ struct RingMark: View {
 }
 
 // All the rings of one card. `highlighted` is the ring under the pointer, or
-// the row the pointer is on; the other rings step back while it is set.
+// the row the pointer is on; the other rings step back while it is set. A
+// click is handed to `onTap` with the ring under it, or nil for the space
+// between the rings.
 struct GaugeDial: View {
     let gauge: UsageGauge
     let arrangement: GaugeArrangement
     let color: (_ pool: Int, _ index: Int) -> Color
     @Binding var highlighted: String?
+    var onTap: ((String?) -> Void)?
 
     var body: some View {
         let layout = dialLayout(gauge, arrangement)
@@ -48,7 +51,7 @@ struct GaugeDial: View {
                     .opacity(highlighted == nil || highlighted == slot.id ? 1 : 0.2)
                 }
                 ForEach(layout.labels) { label in
-                    Text(label.text)
+                    Text(tr(label.text))
                         .font(.system(size: max(9, 13 * scale)))
                         .foregroundStyle(.secondary)
                         .position(x: inset.width + label.center.x * scale, y: inset.height + label.center.y * scale)
@@ -65,6 +68,10 @@ struct GaugeDial: View {
                     highlighted = nil
                 }
             }
+            .gesture(SpatialTapGesture().onEnded { value in
+                let designPoint = CGPoint(x: (value.location.x - inset.width) / scale, y: (value.location.y - inset.height) / scale)
+                onTap?(ringHit(layout, at: designPoint))
+            })
         }
         .aspectRatio(gaugeDesignSize.width / gaugeDesignSize.height, contentMode: .fit)
         .accessibilityHidden(true)
@@ -79,19 +86,118 @@ enum GlassTint {
     static let standard = 0.075
 }
 
-// A card is a plate of glass on the black panel, and what it shows is
-// printed on the plate. Nothing is behind it to blur, so the plate is an
-// even tint of white; black is laid under it so that a card behind another
-// card does not show through.
+// What the cards lie on. The notch panel and the menu bar panel are black
+// in light mode too; the dashboard window is the system's own glass, with
+// the desktop showing through, and follows the system's light and dark.
+enum PanelSurface {
+    case black, glass
+}
+
+private struct PanelSurfaceKey: EnvironmentKey {
+    static let defaultValue = PanelSurface.black
+}
+
+extension EnvironmentValues {
+    var panelSurface: PanelSurface {
+        get { self[PanelSurfaceKey.self] }
+        set { self[PanelSurfaceKey.self] = newValue }
+    }
+}
+
+// The window's glass: the system material, blurring what is behind the window.
+struct WindowGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+// A card is a plate of glass, and what it shows is printed on the plate. On
+// the black panel nothing is behind it to blur, so the plate is an even tint
+// of white, with black laid under it so that a card behind another card does
+// not show through. On the window's glass the plate is the tint alone.
 struct GlassCardBackground: View {
     var cornerRadius: CGFloat = 14
     var tint: Double = GlassTint.standard
+    @Environment(\.panelSurface) private var surface
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.cardLight) private var light
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let amount = min(max(tint, GlassTint.range.lowerBound), GlassTint.range.upperBound)
         ZStack {
-            shape.fill(Color.black)
-            shape.fill(Color.white.opacity(min(max(tint, GlassTint.range.lowerBound), GlassTint.range.upperBound)))
+            if surface == .black { shape.fill(Color.black) }
+            // A light plate needs more white to read as a plate at all.
+            shape.fill(Color.white.opacity(surface == .glass && colorScheme == .light ? 0.3 + amount * 2 : amount))
+            // The light on the plate is under what is printed on it, so that
+            // it never pales a colour.
+            if let light, light.strength > 0 { CardLightLayer(light: light, shape: shape) }
+        }
+    }
+}
+
+// Where the pointer is on a card, as a share of its width and height; nil
+// while it is elsewhere. Only the light on the plate reads it, so a move of
+// the pointer redraws that one layer and nothing else.
+@MainActor @Observable
+final class CardPointer {
+    var spot: UnitPoint?
+}
+
+// How a card is lit where the pointer rests on it: a soft round light that
+// follows the pointer, and on the strongest setting a bright stretch of edge
+// nearest to it. Fixed, it is a light along the top instead.
+struct CardLight {
+    var strength: Double
+    var edge: Double = 0
+    var follows = true
+    var pointer: CardPointer
+}
+
+private struct CardLightKey: EnvironmentKey {
+    static var defaultValue: CardLight? { nil }
+}
+
+extension EnvironmentValues {
+    var cardLight: CardLight? {
+        get { self[CardLightKey.self] }
+        set { self[CardLightKey.self] = newValue }
+    }
+}
+
+private struct CardLightLayer: View {
+    let light: CardLight
+    let shape: RoundedRectangle
+
+    var body: some View {
+        if light.follows, let spot = light.pointer.spot {
+            ZStack {
+                shape.fill(RadialGradient(
+                    stops: [
+                        .init(color: .white.opacity(light.strength), location: 0),
+                        .init(color: .white.opacity(light.strength * 0.28), location: 0.48),
+                        .init(color: .white.opacity(0), location: 0.72),
+                    ],
+                    center: spot, startRadius: 0, endRadius: 160
+                ))
+                if light.edge > 0 {
+                    shape.strokeBorder(RadialGradient(
+                        colors: [.white.opacity(light.edge), .white.opacity(0)],
+                        center: spot, startRadius: 0, endRadius: 85
+                    ), lineWidth: 1.2)
+                }
+            }
+            .allowsHitTesting(false)
+        } else {
+            shape.fill(LinearGradient(colors: [.white.opacity(light.strength * 0.8), .white.opacity(0)],
+                                      startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.38)))
+                .allowsHitTesting(false)
         }
     }
 }
@@ -99,11 +205,51 @@ struct GlassCardBackground: View {
 // The edge of the plate.
 struct GlassSheen: View {
     var cornerRadius: CGFloat = 14
+    @Environment(\.panelSurface) private var surface
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+            .strokeBorder(Color.white.opacity(surface == .glass && colorScheme == .light ? 0.7 : 0.1), lineWidth: 1)
             .allowsHitTesting(false)
+    }
+}
+
+// The time a limit has left before it resets, as a bar that starts full and
+// runs down. Without a share it is drawn whole and faint.
+struct ResetBar: View {
+    let share: Double?
+    let color: Color
+    var height: CGFloat = 7
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule().fill(Color.primary.opacity(0.12))
+            Capsule()
+                .fill(share == nil ? color.opacity(0.4) : color)
+                .frame(width: max(0, proxy.size.width * (share ?? 1)))
+        }
+        .frame(height: height)
+    }
+}
+
+// Six dots in two columns: the mark of something that can be picked up and
+// moved. Its height is about that of a capital in 11.5-point text, and it
+// grows and shrinks with the card around it.
+struct GripDots: View {
+    var dot: CGFloat = 1.8
+    var gap: CGFloat = 1.6
+
+    var body: some View {
+        Canvas { context, _ in
+            for column in 0..<2 {
+                for row in 0..<3 {
+                    let origin = CGPoint(x: CGFloat(column) * (dot + gap), y: CGFloat(row) * (dot + gap))
+                    context.fill(Path(ellipseIn: CGRect(origin: origin, size: CGSize(width: dot, height: dot))), with: .foreground)
+                }
+            }
+        }
+        .frame(width: 2 * dot + gap, height: 3 * dot + 2 * gap)
     }
 }
 

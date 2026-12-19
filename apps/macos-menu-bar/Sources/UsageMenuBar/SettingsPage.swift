@@ -1,0 +1,298 @@
+import SwiftUI
+
+// Building blocks for the settings page: the section list (sidebar or tabs),
+// the glass plate a section sits on, and the small controls the rows use.
+// The page itself, which owns the state these bind to, is in MenuBarPanel.
+
+// The groups of the settings page, in the order they are listed.
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case appearance, cards, notch, alerts, otherPlaces, sources
+
+    // The narrowest page that has room for the list beside a group.
+    static let sideBySideWidth: CGFloat = 700
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: return tr("Appearance")
+        case .cards: return tr("Cards")
+        case .notch: return tr("Notch panel")
+        case .alerts: return tr("Alerts")
+        case .otherPlaces: return tr("Other places")
+        case .sources: return tr("Sources")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .appearance: return "circle.lefthalf.filled"
+        case .cards: return "rectangle.grid.2x2.fill"
+        case .notch: return "macbook"
+        case .alerts: return "bell.fill"
+        case .otherPlaces: return "menubar.rectangle"
+        case .sources: return "antenna.radiowaves.left.and.right"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .appearance: return Color(red: 0.37, green: 0.55, blue: 1.0)
+        case .cards: return Color(red: 0.88, green: 0.50, blue: 0.23)
+        case .notch: return Color(white: 0.13)
+        case .alerts: return Color(red: 0.90, green: 0.28, blue: 0.30)
+        case .otherPlaces: return Color(red: 0.19, green: 0.64, blue: 0.42)
+        case .sources: return Color(red: 0.56, green: 0.31, blue: 0.78)
+        }
+    }
+}
+
+// The groups of the settings page, down the side or as a row of tabs.
+struct SettingsSectionList: View {
+    // `list` is the sidebar; `tabs` is the row used when the window's narrow
+    // or in the popover; `iconTabs` is that row with the titles dropped,
+    // for when even the tabs don't fit (long languages, mostly).
+    enum Look { case list, tabs, iconTabs }
+
+    let sections: [SettingsSection]
+    @Binding var chosen: SettingsSection
+    var look = Look.list
+
+    var body: some View {
+        let asTabs = look != .list
+        let layout = asTabs
+            ? AnyLayout(HStackLayout(spacing: 4))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        layout {
+            ForEach(sections) { section in
+                let isChosen = section == chosen
+                Button { chosen = section } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(section.tint))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                        if look != .iconTabs || isChosen {
+                            Text(section.title)
+                                .font(.system(size: 13))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: asTabs, vertical: false)
+                        }
+                        if !asTabs { Spacer(minLength: 0) }
+                    }
+                    .padding(.horizontal, asTabs ? 7 : 8)
+                    .frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(isChosen ? 0.13 : 0)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(section.title)
+                .accessibilityLabel(section.title)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("Settings"))
+    }
+}
+
+// One group of settings, on a plate like the cards.
+struct SettingsGroup<Content: View>: View {
+    let title: String?
+    @ViewBuilder var content: () -> Content
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    init(_ title: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(tint: glassTint))
+        .overlay(GlassSheen())
+    }
+}
+
+// One "label ........ control" line inside a group.
+struct SettingsRow<Control: View>: View {
+    let label: String
+    @ViewBuilder var control: () -> Control
+
+    init(_ label: String, @ViewBuilder control: @escaping () -> Control) {
+        self.label = label
+        self.control = control
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label).font(.system(size: 13))
+            Spacer(minLength: 12)
+            control()
+        }
+        .frame(minHeight: 28)
+    }
+}
+
+// A heads-up under a row when something didn't take (e.g. a setting that
+// couldn't be saved).
+struct SettingsIssue: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(.orange)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// A row of small buttons, one of which is chosen.
+struct ChoiceStrip<Value: Hashable>: View {
+    let options: [Value]
+    let selected: Value
+    let title: (Value) -> String
+    let help: (Value) -> String
+    let choose: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                let chosen = option == selected
+                Button { choose(option) } label: {
+                    Text(title(option))
+                        .fontWeight(chosen ? .semibold : .regular)
+                        .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 24, minHeight: 22)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(chosen ? 0.16 : 0)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(help(option))
+                .accessibilityLabel(help(option))
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+    }
+}
+
+// S, M, L: the card size is the letter you click.
+struct CardSizeChooser: View {
+    @Binding var selection: String
+
+    var body: some View {
+        ChoiceStrip(
+            options: CardSize.allCases.reversed(), selected: CardSize.stored(selection),
+            // S, M and L in every language, as on the preview.
+            title: { $0.rawValue.prefix(1).uppercased() },
+            help: { tr("\($0.rawValue.capitalized) cards") },
+            choose: { selection = $0.rawValue }
+        )
+    }
+}
+
+// The share of a limit at which it turns red and, with alerts on, notifies.
+// Step it with the buttons, or scroll over the number.
+struct AlertThresholdStepper: View {
+    let value: Int
+    let options: [Int]
+    let set: (Int) -> Void
+    @StateObject private var scroll = RailScroll()
+    @State private var travelled: CGFloat = 0
+
+    // Moves to the next/previous allowed value. A stored value that isn't in
+    // `options` (from an older build, say) snaps to the next one up first.
+    private func step(_ direction: Int) {
+        guard let index = options.firstIndex(of: value) ?? options.firstIndex(where: { $0 >= value }) else { return }
+        let next = min(options.count - 1, max(0, index + direction))
+        if options[next] != value { set(options[next]) }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 0) {
+                button("minus", direction: -1, enabled: value > (options.first ?? value))
+                Text("\(value)%")
+                    .fontWeight(.semibold).monospacedDigit()
+                    .foregroundStyle(gaugeAlertColor)
+                    .frame(width: 38)
+                button("plus", direction: 1, enabled: value < (options.last ?? value))
+            }
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+            .onHover { scroll.hovering = $0 }
+            .help(tr("A limit turns red once this much of it is used. Scroll here to change it."))
+        }
+        // One adjustable element: pressing a merged group would step it down.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("Alert at"))
+        .accessibilityValue(tr("%d percent used", value))
+        .accessibilityAdjustableAction { direction in step(direction == .increment ? 1 : -1) }
+        .onAppear {
+            scroll.apply = { delta in
+                travelled += delta
+                if abs(travelled) >= 10 {
+                    step(travelled > 0 ? 1 : -1)
+                    travelled = 0
+                }
+            }
+            scroll.start()
+        }
+        .onDisappear { scroll.stop() }
+    }
+
+    private func button(_ symbol: String, direction: Int, enabled: Bool) -> some View {
+        Button { step(direction) } label: {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).frame(width: 24, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+        .disabled(!enabled)
+        .accessibilityLabel(tr(direction < 0 ? "Lower the alert threshold" : "Raise the alert threshold"))
+    }
+}
+
+// MARK: - Notch panel
+
+// The cards in the order they are shown, one line each.
+struct CardOrderList: View {
+    let providers: [UsageProvider]
+    @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
+    @State private var landing: Landing?
+
+    private let lineHeight: CGFloat = 34
+
+    var body: some View {
+        let cards = inKeptOrder(providers, cardOrder)
+        VStack(spacing: 0) {
+            ForEach(cards) { provider in
+                HStack(spacing: 9) {
+                    // A size up from the cards' dots, for the larger names here.
+                    GripDots(dot: 2.1, gap: 1.9).foregroundStyle(.tertiary)
+                    GlassLogo(provider: provider, size: 22)
+                    Text(provider.name).font(.system(size: 13, weight: .semibold))
+                    Spacer(minLength: 8)
+                    Text(provider.plan ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: lineHeight)
+                .contentShape(Rectangle())
+                .modifier(LineMove(id: provider.id, order: cards.map(\.id), lineHeight: lineHeight, landing: $landing) {
+                    cardOrder = KeptOrder.encode(KeptOrder.merging($0, into: KeptOrder.decode(cardOrder)))
+                })
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(tr("Hold, then drag to move this card"))
+            }
+        }
+        .padding(.horizontal, -8)
+    }
+}

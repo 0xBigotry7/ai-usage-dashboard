@@ -1,43 +1,43 @@
 {
   "codex": [
-    "#7A9DFF",
-    "#634ADB"
+    "#7095FE",
+    "#7095FE"
   ],
   "claude": [
     "#D97757",
-    "#A4482E"
+    "#D97757"
   ],
   "claude-fable": [
     "#D97757",
-    "#A4482E"
+    "#D97757"
   ],
   "grok": [
-    "#FFFFFF",
-    "#595B75"
+    "#EDECEC",
+    "#26251E"
   ],
   "antigravity": [
     "#3186FF",
-    "#2F65BA"
+    "#3186FF"
   ],
   "gemini": [
     "#3186FF",
-    "#4B69BB"
+    "#3186FF"
   ],
   "kimi": [
     "#1783FF",
-    "#5068AD"
+    "#1783FF"
   ],
   "muse": [
     "#E8B0D1",
     "#964D78"
   ],
   "openai-api": [
-    "#DEDFE3",
-    "#515761"
+    "#FFFFFF",
+    "#000000"
   ],
   "opencode-go": [
-    "#D2D2D2",
-    "#131010"
+    "#EEEEEE",
+    "#1F1F1F"
   ],
   "deepseek": [
     "#4D6BFE",

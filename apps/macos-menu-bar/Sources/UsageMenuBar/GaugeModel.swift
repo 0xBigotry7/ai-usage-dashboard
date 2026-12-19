@@ -44,9 +44,9 @@ enum GaugeArrangement: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .concentric: return "Concentric rings"
-        case .inside: return "Small dials inside"
-        case .beside: return "Small dial beside"
+        case .concentric: return tr("Concentric rings")
+        case .inside: return tr("Small dials inside")
+        case .beside: return tr("Small dial beside")
         }
     }
 }
@@ -130,15 +130,178 @@ func dialLayout(_ gauge: UsageGauge, _ arrangement: GaugeArrangement) -> DialLay
     return DialLayout(rings: rings, labels: labels)
 }
 
-// The ring whose number heads the card: the longest window, unless a shorter
-// limit of the same allowance has crossed the alert line and is tighter.
-func gaugeHero(_ gauge: UsageGauge, alertAtUsed threshold: Double) -> (pool: Int, index: Int)? {
-    guard let main = gauge.pools.first, let first = main.rings.first else { return nil }
-    let alerting = main.rings.enumerated()
-        .filter { $0.element.usedPercent >= threshold }
-        .max { $0.element.usedPercent < $1.element.usedPercent }
-    if let alerting, alerting.element.usedPercent > first.usedPercent { return (0, alerting.offset) }
-    return (0, 0)
+// One line of a card: a ring, and where it sits in the gauge being drawn.
+// The key names the ring whatever order the lines are in.
+struct GaugeRow: Identifiable, Equatable {
+    let key: String
+    let pool: Int
+    let index: Int
+    let ring: GaugeRing
+
+    var id: String { key }
+    // The id of the ring's slot on the dial.
+    var slot: String { "\(pool)-\(index)" }
+}
+
+// A kept order applied to what exists now: the kept names that are still
+// there, in the kept order, then whatever is new, in the order it arrives.
+func arranged(_ current: [String], by stored: [String]) -> [String] {
+    let present = Set(current)
+    var seen = Set<String>()
+    let kept = stored.filter { present.contains($0) && seen.insert($0).inserted }
+    return kept + current.filter { !seen.contains($0) }
+}
+
+// The order after one name is moved to another's place.
+func moved(_ order: [String], from: Int, to: Int) -> [String] {
+    guard order.indices.contains(from), order.indices.contains(to), from != to else { return order }
+    var order = order
+    order.insert(order.remove(at: from), at: to)
+    return order
+}
+
+// Where a card or a line that is being dragged would land if let go now.
+struct Landing: Equatable {
+    var id: String
+    var to: Int
+}
+
+// The place a name takes while another is dragged over the others: the ones
+// between the dragged name and where it would land step one place toward
+// where it came from, to make room.
+func makingRoom(_ index: Int, for landing: Landing?, in order: [String]) -> Int {
+    guard let landing, let from = order.firstIndex(of: landing.id), index != from else { return index }
+    if from < landing.to, index > from, index <= landing.to { return index - 1 }
+    if from > landing.to, index >= landing.to, index < from { return index + 1 }
+    return index
+}
+
+// A gauge with its lines in the order the user keeps them. The order of the
+// lines decides the dial: the allowance of the first line is the main one,
+// and the rings of an allowance go from the outside in as its lines go down
+// the card. Without a kept order the collector's own order stands.
+func gaugeArranged(_ gauge: UsageGauge, order stored: [String]) -> (gauge: UsageGauge, rows: [GaugeRow]) {
+    var rings: [String: (pool: Int, ring: GaugeRing)] = [:]
+    var keys: [String] = []
+    for (poolIndex, pool) in gauge.pools.enumerated() {
+        for ring in pool.rings {
+            let key = "\(pool.id)/\(ring.id)"
+            guard rings[key] == nil else { continue }
+            rings[key] = (poolIndex, ring)
+            keys.append(key)
+        }
+    }
+    let order = arranged(keys, by: stored)
+    var poolOrder: [Int] = []
+    var poolRings: [Int: [GaugeRing]] = [:]
+    for key in order {
+        guard let entry = rings[key] else { continue }
+        if poolRings[entry.pool] == nil { poolOrder.append(entry.pool) }
+        poolRings[entry.pool, default: []].append(entry.ring)
+    }
+    let pools = poolOrder.map { index in
+        let pool = gauge.pools[index]
+        return GaugePool(id: pool.id, name: pool.name, brand: pool.brand, rings: poolRings[index] ?? [])
+    }
+    let rows = order.compactMap { key -> GaugeRow? in
+        guard let entry = rings[key], let pool = poolOrder.firstIndex(of: entry.pool),
+              let index = poolRings[entry.pool]?.firstIndex(of: entry.ring) else { return nil }
+        return GaugeRow(key: key, pool: pool, index: index, ring: entry.ring)
+    }
+    return (UsageGauge(pools: pools, views: gauge.views, defaultView: gauge.defaultView), rows)
+}
+
+// Orders are kept as one string, so that they fit a plain preference.
+enum KeptOrder {
+    static let cardsKey = "cards.order"
+    static func ringsKey(_ source: String) -> String { "gauge.order.\(source)" }
+
+    static func decode(_ raw: String?) -> [String] { (raw ?? "").split(separator: "\n").map(String.init) }
+    static func encode(_ order: [String]) -> String { order.joined(separator: "\n") }
+
+    // Writes a new order of what's on screen back into the full kept order.
+    // Ids that aren't showing right now (a source switched off, say) hold
+    // their slots instead of dropping to the end when they come back; the
+    // slots the shown ids sit in are refilled in their new order.
+    static func merging(_ shown: [String], into stored: [String]) -> [String] {
+        var seen = Set<String>()
+        let full = (stored + shown).filter { seen.insert($0).inserted }
+        let showing = Set(shown)
+        var next = shown.makeIterator()
+        return full.map { showing.contains($0) ? (next.next() ?? $0) : $0 }
+    }
+}
+
+// The line under the pointer in a column of lines, the first of which may be
+// taller than the rest.
+func rowIndex(at y: CGFloat, firstHeight: CGFloat, rowHeight: CGFloat, count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    let index = y < firstHeight ? 0 : 1 + Int((y - firstHeight) / max(1, rowHeight))
+    return max(0, min(count - 1, index))
+}
+
+// How often a card's reset bar moves on to its next limit, in seconds. Zero
+// keeps the bar on the limit last chosen.
+enum ResetCycle {
+    static let preferenceKey = "resetCycleSeconds"
+    static let standard = 5
+    static let options = [0, 3, 5, 8, 15]
+}
+
+// How far a card rises where the pointer rests on it.
+enum HoverLift: String, CaseIterable {
+    case off, light, medium, strong
+
+    static let preferenceKey = "cardHoverLift"
+    static let standard = HoverLift.light
+
+    var title: String { tr(rawValue.prefix(1).uppercased() + rawValue.dropFirst()) }
+
+    var help: String {
+        switch self {
+        case .off: tr("Keep every card still")
+        case .light: tr("Raise the card slightly")
+        case .medium: tr("Raise the card a little more, lit where the pointer is")
+        case .strong: tr("Raise the card, light it and its nearest edge, and dim the others")
+        }
+    }
+}
+
+// The line after the given one, back to the first after the last; the first
+// line when the given one is gone. Drives the reset bar's rotation.
+func nextRowKey(after key: String?, in keys: [String]) -> String? {
+    guard let index = keys.firstIndex(where: { $0 == key }) else { return keys.first }
+    return keys[(index + 1) % keys.count]
+}
+
+// How far a limit is from its reset.
+struct ResetClock: Equatable {
+    // The share of the window still to run, from 1 down to 0. A window that
+    // has not started has all of it to run; nil where the share is unknown:
+    // a reset time passed but not yet read again, or a window of unknown
+    // length.
+    let share: Double?
+    // The time left in a few characters, such as "4d 6h".
+    let countdown: String
+}
+
+// `format` is injectable so tests get stable English and the UI gets the
+// localized one (see localizedShortDuration).
+func resetClock(resetsAt: Date?, windowSeconds: Double?, now: Date = Date(),
+                format: (Double) -> String = shortDuration) -> ResetClock {
+    guard let resetsAt else { return ResetClock(share: windowSeconds == nil ? nil : 1, countdown: "—") }
+    guard resetsAt > now else { return ResetClock(share: nil, countdown: "—") }
+    let left = resetsAt.timeIntervalSince(now)
+    let share = windowSeconds.flatMap { $0 > 0 ? max(0, min(1, left / $0)) : nil }
+    return ResetClock(share: share, countdown: format(left))
+}
+
+// "4d 6h" / "3h 12m" / "9m": two units max, never "0m".
+func shortDuration(_ seconds: Double) -> String {
+    let minutes = Int((seconds / 60).rounded())
+    if minutes >= 1440 { return "\(minutes / 1440)d \(minutes % 1440 / 60)h" }
+    if minutes >= 60 { return "\(minutes / 60)h \(minutes % 60)m" }
+    return "\(max(1, minutes))m"
 }
 
 // The ring under a point of the design box. Inner rings win over the rings
@@ -156,17 +319,17 @@ private func poolPrefix(_ gauge: UsageGauge, _ pool: Int) -> String {
 }
 
 func gaugeRowLabel(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
-    pool == 0 ? ring.tag : poolPrefix(gauge, pool) + ring.tag.lowercased()
+    pool == 0 ? trLimitName(ring.tag) : poolPrefix(gauge, pool) + trLimitName(ring.tag).lowercased()
 }
 
 func gaugeHeroCaption(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
     let prefix = poolPrefix(gauge, pool)
-    return prefix.isEmpty ? ring.caption : prefix + ring.caption.lowercased()
+    return prefix.isEmpty ? trLimitName(ring.caption) : prefix + trLimitName(ring.caption).lowercased()
 }
 
 func gaugeLongName(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
     let prefix = poolPrefix(gauge, pool)
-    return prefix.isEmpty ? ring.long : prefix + ring.long.lowercased()
+    return prefix.isEmpty ? trLimitName(ring.long) : prefix + trLimitName(ring.long).lowercased()
 }
 
 // How large the cards are drawn. Large is the size they are designed at.
@@ -183,7 +346,7 @@ enum CardSize: String, CaseIterable {
         }
     }
 
-    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var title: String { tr(rawValue.prefix(1).uppercased() + rawValue.dropFirst()) }
 
     static func stored(_ raw: String?) -> CardSize { raw.flatMap(CardSize.init(rawValue:)) ?? .large }
 }
