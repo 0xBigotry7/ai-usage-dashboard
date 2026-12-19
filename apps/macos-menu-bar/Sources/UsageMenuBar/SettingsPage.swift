@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // Building blocks for the settings page: the section list (sidebar or tabs),
@@ -198,6 +199,62 @@ struct CardSizeChooser: View {
             help: { tr("\($0.rawValue.capitalized) cards") },
             choose: { selection = $0.rawValue }
         )
+    }
+}
+
+// The language picker, as a native pull-down: the current language with one
+// down chevron, and a checkmarked list under it. A `.menu` Picker draws the
+// up/down pop-up chevrons instead, which read like a stepper; and a SwiftUI
+// `Menu` here didn't open on a real mouse click at all (synthetic clicks
+// were fine, go figure), so this is a plain AppKit NSPopUpButton.
+// "Same as the system" sits above a divider so it doesn't look like just
+// another language.
+struct LanguageMenu: NSViewRepresentable {
+    @Binding var selection: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        button.setAccessibilityLabel(tr("Language"))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.selection = $selection
+        let current = AppLanguage(rawValue: selection) ?? .system
+        let menu = NSMenu()
+        // A pull-down shows its first item as the button's title and never
+        // lists it, so the current language goes in twice.
+        menu.addItem(withTitle: current.nativeName, action: nil, keyEquivalent: "")
+        for language in AppLanguage.allCases {
+            if language == .english { menu.addItem(.separator()) }
+            let item = NSMenuItem(title: language.nativeName, action: #selector(Coordinator.picked(_:)), keyEquivalent: "")
+            item.target = context.coordinator
+            item.representedObject = language.rawValue
+            item.state = language == current ? .on : .off
+            menu.addItem(item)
+        }
+        let direction: NSUserInterfaceLayoutDirection = context.environment.layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        menu.userInterfaceLayoutDirection = direction
+        button.userInterfaceLayoutDirection = direction
+        button.menu = menu
+    }
+
+    // Only as wide as the current language's name, not the whole row.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
+        nsView.intrinsicContentSize
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var selection: Binding<String>
+        init(selection: Binding<String>) { self.selection = selection }
+
+        @objc func picked(_ item: NSMenuItem) {
+            if let raw = item.representedObject as? String { selection.wrappedValue = raw }
+        }
     }
 }
 
