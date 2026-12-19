@@ -13,6 +13,35 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- macOS: cards can be put in any order. Hold a card and drag it; the
+  others slide aside to make room, and the order is kept. The same order
+  can be set from the list under Settings › Cards. The lines on a card
+  move the same way, and since their order decides the dial, moving a line
+  also moves its ring.
+- macOS: click a ring or a line to choose which limit the reset bar under
+  the dial counts down. The bar moves on to the next limit every 5 seconds
+  (3, 8, 15 or never in Settings), and holds still while the pointer is on
+  it.
+- macOS: “Raise the card under the pointer” lifts a card where the pointer
+  rests: off, light (the default), medium, or strong, which also lights the
+  plate where the pointer is and catches the nearest edge.
+- macOS: a brand’s mark moves while the pointer rests on its card, after
+  the brand’s own motion: Claude’s loader, the Codex spin, OpenCode drawing
+  its mark, the Cursor cube’s tumble on the Grok Build card, Antigravity’s
+  breathing. DeepSeek’s whale swims. Every mark stays still when Reduce
+  motion is on.
+- macOS: the app speaks English, Simplified and Traditional Chinese,
+  Japanese, Korean, Arabic (laid out right to left), Spanish and French. It
+  follows the system language unless one is chosen under Settings ›
+  Appearance › Language, and switches without a relaunch. Notes the
+  collector sends are shown as sent.
+- macOS: the settings are grouped into Appearance, Cards, Notch panel,
+  Alerts, Other places and Sources. A wide window lists the groups down
+  the side; a narrow one, and the menu bar popover, show them as tabs.
+- macOS: the dashboard window is the system’s glass and follows light and
+  dark mode. By day the open notch panel keeps only a notch-high strip
+  black and lays the cards on glass below it.
+
 - macOS: a plan card draws every limit that can stop work as a ring. Limits
   on one allowance sit inside each other, longest window outermost (OpenCode
   Go: month, week, 5 hours); a second allowance in the same plan is a smaller
@@ -28,7 +57,8 @@ the version links below resolve once their tags are pushed.
 - macOS: the cards are plates of glass, and “Opacity” in the dashboard sets
   how clear or frosted they are. Marks and rings use each source’s own brand
   colour on dark backgrounds (Claude `#D97757`, Kimi `#1783FF`, DeepSeek
-  `#4D6BFE`, Antigravity and Gemini `#3186FF`, Codex `#7A9DFF`, Grok white)
+  `#4D6BFE`, Antigravity and Gemini `#3186FF`, Codex `#7095FE` from the
+  middle of its app icon’s blue, Grok white)
   in place of the lightened tints `palette.json` carried.
 - macOS: a panel that opens out of the notch. Collapsed, it shows one plan
   at a time beside the camera housing, changing every 7 seconds; resting
@@ -58,6 +88,20 @@ the version links below resolve once their tags are pushed.
   shown until the readings span a full day.
 
 ### Fixed
+
+- macOS: a card can be picked up anywhere on it, and as often as you like.
+  Before, the second long press after a drag did nothing, and the lines on
+  a card swallowed the press. Lines in the settings list follow the pointer
+  from the start of the drag.
+- macOS: reordering cards while a source is switched off no longer sends
+  that source to the end; it comes back where it was.
+- macOS: the menu bar item on a MacBook with a notch shows just the plan
+  with the least left. macOS hides an item that doesn’t fit rather than
+  shortening it, so the full row never showed there. A position saved by
+  an earlier build that put the item under the notch is moved once.
+- macOS: right after launch the panel reads “Collector is starting…” and
+  asks every second until the first round is in, instead of showing a
+  connection error and then nothing for up to a minute.
 
 - Require an absolute path for the Claude executable. Keep cloud push
   credentials paired by source, mark undated uploads and expired Muse widget
@@ -108,6 +152,16 @@ the version links below resolve once their tags are pushed.
   `docs/dependency-security.md`.
 
 ### Changed
+
+- macOS: the notch panel steps aside as soon as Blurt is listening, read
+  from the system’s audio state for Blurt’s process. No microphone access
+  is asked for.
+- `public/brands/palette.json` uses each brand’s published colours for
+  both entries instead of a lighter and a darker tint worked out from them.
+- macOS: `UsageMenuBarApp.swift` is split up. The notch panel, card
+  reordering and the settings page’s building blocks each have a file of
+  their own (`NotchPanel.swift`, `CardReorder.swift`, `SettingsPage.swift`).
+  Nothing in behaviour changes with the move.
 
 - Sources that have a vendor CLI now ask that CLI for usage instead of
   handling its token, because the CLI owns and renews its own sign-in. Claude

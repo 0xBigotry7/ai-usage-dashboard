@@ -1,9 +1,24 @@
 # macOS dashboard and desktop widgets
 
-Open the app from Applications to change settings. The **Menu bar** switch is
-off by default. **Widget updates** independently controls whether a placed
-widget can show quota readings. The app does not create any floating desktop
+Open the app from Applications and click the gear to change settings. They're
+grouped into **Appearance**, **Cards**, **Notch panel**, **Alerts**, **Other
+places** and **Sources**: down the side in a wide window, as tabs in a narrow
+one or in the menu bar popover. Under **Other places**, **Menu bar icons** is
+off by default, and **Desktop widget readings** separately controls whether a
+placed widget can show quota readings. The notch panel is off until
+**Show beside the notch** is turned on. The app creates no other floating
 windows.
+
+## Language
+
+The app follows the system language when it speaks it: English, Simplified
+and Traditional Chinese, Japanese, Korean, Arabic (right to left), Spanish and
+French. Pick one under **Appearance › Language** to override; it switches in
+place. The English wording is the lookup key (`tr()` in `Localization.swift`,
+tables in `Translations.swift`), so a string with no entry, such as a note the
+collector sends, shows up in English rather than blank. Adding a string to the
+UI means adding its translations too; `LocalizationTests` fails if one
+language has an entry the others don't.
 
 ## Add a desktop widget
 
@@ -20,6 +35,9 @@ including its product readings where available. WidgetKit schedules updates
 and may defer the requested 15-minute refresh. A stopped collector produces
 an offline state. Switching **Widget updates** off hides readings on the
 next system reload. Placement and removal belong to macOS.
+
+The order of the cards (drag them in the app, or under **Settings › Cards**)
+is the app's own and isn't shared with the widget.
 
 ## Choose data sources
 
@@ -86,7 +104,17 @@ node scripts/capture-menu-bar-preview.mjs
 
 `--demo` is handled before collector startup and before session or API access.
 It displays six synthetic providers in a dedicated preview window and disables
-account settings. The capture script renders only the app's own demo content
+account settings. `--demo-page settings` (or a provider id) opens it on that
+page, `--demo-width 640` sets the window width in points, and
+`--demo-export /tmp/shot.png` writes a PNG and quits without showing anything,
+which is handy for checking a layout in every language:
+
+```bash
+for lang in en zh-Hans ar; do
+  apps/macos-menu-bar/.build/debug/UsageMenuBar --demo --demo-page settings \
+    --demo-export "/tmp/settings-$lang.png" -appLanguage "$lang"
+done
+``` The capture script renders only the app's own demo content
 to `docs/images/menu-bar-overview.png`; it does not capture the desktop.
 The demo uses illustrative values.
 

@@ -18,7 +18,7 @@ private enum PreferenceKey {
 
 // The name and mark this installation shows (USAGE_HUB_BRAND_NAME and
 // USAGE_HUB_BRAND_MARK in the collector's environment).
-private struct UsageBranding: Decodable, Equatable {
+struct UsageBranding: Decodable, Equatable {
     let name: String
     let mark: String?
 }
@@ -48,7 +48,9 @@ private struct UsagePayload: Decodable {
     }
 }
 
-private struct LossyDecodable<Value: Decodable>: Decodable {
+// Decodes to nil instead of throwing, so one malformed provider from the
+// collector drops just that provider rather than the whole snapshot.
+struct LossyDecodable<Value: Decodable>: Decodable {
     let value: Value?
 
     init(from decoder: Decoder) throws {
@@ -56,7 +58,7 @@ private struct LossyDecodable<Value: Decodable>: Decodable {
     }
 }
 
-private struct UsageProvider: Decodable, Identifiable {
+struct UsageProvider: Decodable, Identifiable {
     let id: String
     let name: String
     let shortName: String
@@ -122,7 +124,7 @@ private struct UsageProvider: Decodable, Identifiable {
     }
 }
 
-private struct UsageWindow: Decodable, Identifiable {
+struct UsageWindow: Decodable, Identifiable {
     let id: String
     let label: String
     let durationSeconds: Double?
@@ -147,7 +149,7 @@ private struct UsageWindow: Decodable, Identifiable {
     }
 }
 
-private struct UsageBalance: Decodable {
+struct UsageBalance: Decodable {
     let label: String
     let value: Double
     let unit: String
@@ -157,18 +159,18 @@ private struct UsageBalance: Decodable {
 // What a prepaid balance lost over the collector's readings. `amount` is
 // observed; `runwayDays` is a projection and absent until the readings span
 // a full day.
-private struct UsageSpend: Decodable {
+struct UsageSpend: Decodable {
     let amount: Double
     let unit: String
     let runwayDays: Double?
 }
 
-private struct UsageDetail: Decodable {
+struct UsageDetail: Decodable {
     let label: String
     let value: String
 }
 
-private struct ProviderReading: Decodable, Identifiable {
+struct ProviderReading: Decodable, Identifiable {
     let id: String
     let name: String
     let scope: String
@@ -178,7 +180,7 @@ private struct ProviderReading: Decodable, Identifiable {
     let message: String?
 }
 
-private struct TokenEstimate: Decodable {
+struct TokenEstimate: Decodable {
     let basis: String
     let periodId: String?
     let scope: String?
@@ -192,7 +194,7 @@ private struct TokenEstimate: Decodable {
     let models: [ModelTokenUsage]?
 }
 
-private struct ModelTokenUsage: Decodable {
+struct ModelTokenUsage: Decodable {
     let id: String
     let label: String
     let estimatedTokens: Double?
@@ -225,9 +227,9 @@ private struct WindowPace {
 
     var summary: String {
         if let exhaustionDate {
-            return "on pace to run out \(futureText(exhaustionDate))"
+            return tr("on pace to run out %@", futureText(exhaustionDate))
         }
-        return "on pace for \(Int(projectedPercent.rounded()))% at cycle end"
+        return tr("on pace for %d%% at cycle end", Int(projectedPercent.rounded()))
     }
 }
 
@@ -238,8 +240,11 @@ private func parseISO8601(_ value: String?) -> Date? {
     return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
 }
 
+// The app's single source of truth: polls the local collector, holds the
+// latest snapshot, and owns the app-level toggles (login item, alerts).
+// Every window and panel observes the same instance.
 @MainActor
-private final class UsageStore: ObservableObject {
+final class UsageStore: ObservableObject {
     @Published var providers: [UsageProvider] = []
     @Published var branding: UsageBranding?
     @Published var lastUpdated: Date?
@@ -256,6 +261,9 @@ private final class UsageStore: ObservableObject {
     private let refreshEndpoint = URL(string: "http://127.0.0.1:4317/api/refresh")!
     private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
     private var refreshTimer: Timer?
+    // True from launch until the collector's first round is in (or we give up
+    // waiting for it), while connection refusals are just the collector booting.
+    private var awaitingCollector = true
     private let defaults = UserDefaults.standard
     private var deliveredNotificationCycles: Set<String> = []
     private var pendingNotificationKeys: Set<String> = []
@@ -329,15 +337,20 @@ private final class UsageStore: ObservableObject {
         refreshLaunchAtLoginStatus()
         Task {
             await synchronizeNotificationAuthorization()
-            for delaySeconds in [0, 2, 4, 8, 16] {
-                if delaySeconds > 0 {
-                    try? await Task.sleep(
-                        nanoseconds: UInt64(delaySeconds) * 1_000_000_000
-                    )
-                }
+            // The collector starts with the app and takes a few seconds to
+            // half a minute for its first round. Ask every second until that
+            // round is in, rather than leaving the window empty until the
+            // next minute's read.
+            let start = Date()
+            while Date().timeIntervalSince(start) < 180 {
                 await refresh()
-                if !providers.isEmpty { break }
+                if lastUpdated != nil { break }
+                try? await Task.sleep(for: .seconds(1))
             }
+            awaitingCollector = false
+            // If it never came up, the next read reports why instead of
+            // leaving the window quietly empty until the minute timer fires.
+            if lastUpdated == nil { await refresh() }
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -383,15 +396,19 @@ private final class UsageStore: ObservableObject {
             // Stays nil until the collector has finished its first cycle.
             lastUpdated = parseISO8601(payload.generatedAt)
             errorMessage = payload.skippedProviderCount > 0
-                ? "Skipped \(payload.skippedProviderCount) provider(s) with incompatible data"
+                ? tr("Skipped %d provider(s) with incompatible data", payload.skippedProviderCount)
                 : nil
             evaluateQuotaNotifications()
         } catch {
+            // The collector boots alongside us and isn't listening yet for the
+            // first several seconds. That's expected, not "disconnected", so
+            // don't say so (or log it) until the startup wait is over.
+            if awaitingCollector, (error as? URLError)?.code == .cannotConnectToHost { return }
             NSLog("Usage menu refresh failed: %@", String(describing: error))
-            let kept = providers.isEmpty ? "" : "; showing last data"
+            let kept = providers.isEmpty ? "" : tr("; showing last data")
             errorMessage = error is DecodingError
-                ? "Collector data format incompatible\(kept)"
-                : "Local collector disconnected\(kept)"
+                ? tr("Collector data format incompatible") + kept
+                : tr("Local collector disconnected") + kept
         }
     }
 
@@ -423,13 +440,13 @@ private final class UsageStore: ObservableObject {
             }
             refreshLaunchAtLoginStatus()
             if enabled && SMAppService.mainApp.status == .requiresApproval {
-                launchAtLoginMessage = "Allow it in System Settings › General › Login Items"
+                launchAtLoginMessage = tr("Allow it in System Settings › General › Login Items")
             } else {
                 launchAtLoginMessage = nil
             }
         } catch {
             refreshLaunchAtLoginStatus()
-            launchAtLoginMessage = "Cannot change Login Items; run the app from Applications"
+            launchAtLoginMessage = tr("Cannot change Login Items; run the app from Applications")
         }
     }
 
@@ -447,14 +464,14 @@ private final class UsageStore: ObservableObject {
                 .requestAuthorization(options: [.alert, .sound])
             notificationsEnabled = granted
             defaults.set(granted, forKey: PreferenceKey.notificationsEnabled)
-            notificationMessage = granted ? nil : "Allow notifications in System Settings"
+            notificationMessage = granted ? nil : tr("Allow notifications in System Settings")
             if granted {
                 evaluateQuotaNotifications()
             }
         } catch {
             notificationsEnabled = false
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
-            notificationMessage = "Could not enable quota alerts"
+            notificationMessage = tr("Could not enable quota alerts")
         }
     }
 
@@ -483,7 +500,7 @@ private final class UsageStore: ObservableObject {
             notificationMessage = nil
         case .denied:
             notificationsEnabled = false
-            notificationMessage = "Notifications are disabled in System Settings"
+            notificationMessage = tr("Notifications are disabled in System Settings")
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
         case .notDetermined:
             notificationsEnabled = false
@@ -545,8 +562,8 @@ private final class UsageStore: ObservableObject {
         key: String
     ) {
         let content = UNMutableNotificationContent()
-        content.title = "\(provider.name) at \(Int(percent.rounded()))% used"
-        var details = "\(window.label) quota hit the \(notificationThreshold)% alert threshold"
+        content.title = tr("%@ at %d%% used", provider.name, Int(percent.rounded()))
+        var details = tr("%@ quota hit the %d%% alert threshold", trLimitName(window.label), notificationThreshold)
         if let pace = paceForWindow(window), pace.level > 0 {
             details += "; \(pace.summary)"
         }
@@ -568,7 +585,7 @@ private final class UsageStore: ObservableObject {
                 self.notificationMessage = nil
             } catch {
                 self.pendingNotificationKeys.remove(key)
-                self.notificationMessage = "Quota alert failed to send; retrying on next refresh"
+                self.notificationMessage = tr("Quota alert failed to send; retrying on next refresh")
                 NSLog(
                     "Usage menu notification failed: %@",
                     String(describing: error)
@@ -590,74 +607,141 @@ private final class UsageStore: ObservableObject {
     }
 }
 
+// Where the panel is shown: under the menu bar item, or as the dashboard window.
+private enum PanelStyle {
+    case popover, window
+}
+
+// Which page the panel's on. `detail` carries the provider id.
+private enum PanelPage: Equatable {
+    case overview
+    case detail(String)
+    case settings
+}
+
+// The overview of every plan, one plan's page, and the settings. The same
+// three pages serve the menu bar popover, which is black like the notch
+// panel, and the dashboard window, which is glass and can be resized.
 private struct MenuBarPanel: View {
     @ObservedObject var store: UsageStore
+    let style: PanelStyle
     @ObservedObject private var preferences = DesktopPreferences.shared
+    @State private var page: PanelPage
     @State private var showingConnections = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage("showNotchPanel") private var showNotchPanel = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
-    // The most room the panel may take; it is no wider than its cards need.
-    var width: CGFloat = 640
-    // The size choice is for the notch panel; the dashboard keeps its design size.
-    private let cardScale: CGFloat = 1
-    private var panelWidth: CGFloat {
-        width <= 640 ? 640 : max(640, min(width, railWidth(cards: 5, scale: cardScale) + 36))
-    }
+    @AppStorage(ResetCycle.preferenceKey) private var resetCycle = ResetCycle.standard
+    @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
+    @AppStorage(HoverLift.preferenceKey) private var hoverLift = HoverLift.standard.rawValue
+    @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system.rawValue
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
-    private var planProviders: [UsageProvider] { store.cardProviders }
+    @State private var gridWidth: CGFloat = 0
+    @State private var pointedCard: String?
+    @State private var cardLanding: Landing?
+    @State private var settingsSection = SettingsSection.appearance
+    @State private var settingsWidth: CGFloat = 0
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let popoverWidth: CGFloat = 640
+
+    init(store: UsageStore, style: PanelStyle = .popover, opening page: PanelPage = .overview) {
+        self.store = store
+        self.style = style
+        _page = State(initialValue: page)
+    }
+
+    private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder) }
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
+    private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+    // The plan whose page is open, while it still exists.
+    private var detailProvider: UsageProvider? {
+        guard case .detail(let id) = page else { return nil }
+        return store.cardProviders.first { $0.id == id }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let content = VStack(spacing: 0) {
             header
-
-            if store.providers.isEmpty {
-                emptyState
-                    .frame(height: 220)
-            } else {
-                if !planProviders.isEmpty {
-                    CardRail(count: planProviders.count, scale: cardScale, offset: $railOffset, maxOffset: $railMax) {
-                        ForEach(planProviders) { provider in
-                            GaugeCard(
-                                provider: provider,
-                                merged: store.mergedSources(into: provider.id),
-                                alertAtUsed: Double(store.notificationThreshold)
-                            )
-                            .cardScaled(cardScale)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 14)
+            switch page {
+            case .overview:
+                overview
+            case .detail:
+                if let provider = detailProvider {
+                    paged { PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id), alertAtUsed: Double(store.notificationThreshold)) }
+                } else {
+                    overview
                 }
-
-                if !prepaidProviders.isEmpty {
-                    PrepaidBalanceStrip(providers: prepaidProviders)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 14)
-                }
+            case .settings:
+                paged { settings.disabled(isDemo) }
             }
-
-            Divider()
-            footer
-                .disabled(ProcessInfo.processInfo.arguments.contains("--demo"))
         }
-        .frame(width: panelWidth)
-        // The whole panel is black, in light mode too; the cards are panes
-        // of glass on it.
-        .background(Color.black)
-        .environment(\.colorScheme, .dark)
+        // Every word is read again in a newly chosen language, and the page
+        // is laid out again in its direction; the open page stays.
+        .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        .environment(\.locale, AppLanguage.current.locale)
+        .id(language)
+        .onExitCommand { page = .overview }
+
+        switch style {
+        case .popover:
+            // The whole panel is black, in light mode too; the cards are
+            // panes of glass on it.
+            content
+                .frame(width: popoverWidth)
+                .background(Color.black)
+                .environment(\.colorScheme, .dark)
+        case .window:
+            content
+                .frame(minWidth: 520, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .top)
+                // The material alone is a flat grey; a veil over it keeps the
+                // window deep at night and bright by day, as the cards expect.
+                .background(colorScheme == .dark ? Color(red: 0.06, green: 0.06, blue: 0.08).opacity(0.55) : Color.white.opacity(0.48))
+                .background(WindowGlass())
+                .environment(\.panelSurface, .glass)
+                // The content runs under the transparent title bar.
+                .ignoresSafeArea(.container, edges: .top)
+        }
+    }
+
+    // A page that scrolls. The popover has no height of its own to give it.
+    private func paged<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView { content().padding(14) }
+            .frame(height: style == .popover ? 460 : nil)
+    }
+
+    private var title: String {
+        switch page {
+        case .overview: return store.displayMark
+        case .detail: return detailProvider?.name ?? store.displayMark
+        case .settings: return tr("Settings")
+        }
+    }
+
+    private var subtitle: String {
+        if case .detail = page, let provider = detailProvider { return provider.plan ?? tr("Usage") }
+        return statusText
     }
 
     private var header: some View {
         HStack(spacing: 11) {
+            if page != .overview, detailProvider != nil || page == .settings {
+                Button { page = .overview } label: {
+                    Label(tr("Overview"), systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 8).frame(height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(tr("Back to every plan"))
+            }
             VStack(alignment: .leading, spacing: 2) {
                 // The installation's mark, or its name where none is set.
-                Text(store.displayMark)
-                    .font(.system(size: 13, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
-                Text(statusText)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold, design: page == .overview && store.branding?.mark != nil ? .monospaced : .default))
+                Text(subtitle)
                     .font(.system(size: 10))
                     .foregroundStyle(
                         store.errorMessage == nil
@@ -671,7 +755,9 @@ private struct MenuBarPanel: View {
 
             Spacer()
 
-            RailArrows(offset: $railOffset, maxOffset: railMax, scale: cardScale)
+            if page == .overview, style == .popover {
+                RailArrows(offset: $railOffset, maxOffset: railMax)
+            }
 
             Button {
                 Task { await store.refresh(collect: true) }
@@ -689,24 +775,90 @@ private struct MenuBarPanel: View {
             }
             .buttonStyle(.borderless)
             .disabled(store.isRefreshing)
-            .help("Refresh")
+            .help(tr("Refresh"))
+
+            Button { page = page == .settings ? .overview : .settings } label: {
+                Image(systemName: "gearshape")
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(page == .settings ? Color.primary : Color.secondary)
+            .help(tr("Settings"))
+            .accessibilityLabel(tr("Settings"))
+            .accessibilityAddTraits(page == .settings ? .isSelected : [])
         }
         .padding(14)
+        // The window's content runs under its title bar; keep clear of the
+        // close, minimize and zoom buttons. They stay on the left in Arabic,
+        // where the header's leading edge is on the right.
+        .padding(AppLanguage.current.layoutDirection == .rightToLeft ? .trailing : .leading, style == .window ? 64 : 0)
     }
 
     private var statusText: String {
-        if ProcessInfo.processInfo.arguments.contains("--demo") { return "Offline demo · synthetic data" }
+        if isDemo { return tr("Offline demo · synthetic data") }
         if let collectorFailure = store.activeCollectorFailure {
             return collectorFailure
         }
         if let errorMessage = store.errorMessage { return errorMessage }
         // This is the time of the collector's last cycle, not of any reading;
         // each card carries its own reading time.
-        guard let lastUpdated = store.lastUpdated else { return "Collector is starting…" }
+        guard let lastUpdated = store.lastUpdated else { return tr("Collector is starting…") }
         if store.collectorIsStalled {
-            return "Collector stalled · last cycle \(shortDateTime(lastUpdated))"
+            return tr("Collector stalled · last cycle %@", shortDateTime(lastUpdated))
         }
-        return "Collector running"
+        return tr("Collector running")
+    }
+
+    @ViewBuilder private var overview: some View {
+        if store.providers.isEmpty {
+            emptyState
+                .frame(height: 220)
+        } else if style == .popover {
+            VStack(spacing: 14) {
+                if !planProviders.isEmpty {
+                    CardRail(count: planProviders.count, offset: $railOffset, maxOffset: $railMax) { cards(columns: nil) }
+                }
+                if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+            Divider()
+            shortcuts
+        } else {
+            // In the window the cards wrap, and the page scrolls when there
+            // are more rows than fit.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    let columns = max(1, Int((gridWidth + gaugeCardSpacing) / (gaugeCardWidth + gaugeCardSpacing)))
+                    CardWrap(columns: columns) { cards(columns: columns) }
+                    if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { gridWidth = $0 }
+                .padding(.horizontal, 14)
+                // Room above the first row for a raised card.
+                .padding(.top, cardLiftRoom)
+                .padding(.bottom, 14)
+            }
+        }
+    }
+
+    // The plan cards, draggable. `columns` nil = one sliding row (popover),
+    // otherwise they wrap at that many per row (window).
+    private func cards(columns: Int?) -> some View {
+        ForEach(planProviders) { provider in
+            GaugeCard(
+                provider: provider,
+                merged: store.mergedSources(into: provider.id),
+                alertAtUsed: Double(store.notificationThreshold),
+                openDetails: { page = .detail(provider.id) }
+            )
+            .modifier(CardMove(id: provider.id, order: planProviders.map(\.id), columns: columns, pointed: $pointedCard,
+                               landing: $cardLanding, open: { page = .detail(provider.id) }) {
+                cardOrder = KeptOrder.encode(KeptOrder.merging($0, into: KeptOrder.decode(cardOrder)))
+            })
+        }
     }
 
     private var emptyState: some View {
@@ -714,14 +866,14 @@ private struct MenuBarPanel: View {
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
                 .font(.system(size: 24))
                 .foregroundStyle(.secondary)
-            Text("No providers to show yet")
+            Text(tr("No providers to show yet"))
                 .font(.system(size: 12, weight: .medium))
             Text(
                 store.activeCollectorFailure
                     ?? store.errorMessage
                     ?? (store.lastUpdated == nil
-                        ? "Waiting for the collector’s first reading…"
-                        : "Turn on a source in Connections")
+                        ? tr("Waiting for the collector’s first reading…")
+                        : tr("Turn on a source in Connections"))
             )
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -731,149 +883,282 @@ private struct MenuBarPanel: View {
         .padding(.vertical, 34)
     }
 
-    private var footer: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Toggle(
-                    "Quota alerts",
-                    isOn: Binding(
-                        get: { store.notificationsEnabled },
-                        set: { enabled in
-                            Task { await store.setNotificationsEnabled(enabled) }
-                        }
-                    )
+    // Under the popover's cards: the ways out of it.
+    private var shortcuts: some View {
+        HStack {
+            UsageAppShortcuts()
+            if store.providers.contains(where: { $0.id == "muse" && $0.sourceKind == "manual" }) {
+                Button(tr("Update Muse")) { store.openMuseUsage() }
+                    .buttonStyle(.borderless)
+            }
+            Spacer()
+            Button(tr("Open Dashboard")) { store.openDashboard() }
+                .buttonStyle(.borderless)
+            Button(tr("Quit")) { NSApplication.shared.terminate(nil) }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11))
+        .padding(12)
+        .disabled(isDemo)
+    }
+
+    // The settings in groups, one group at a time, as in System Settings:
+    // the groups listed down one side and the chosen one beside them. Where
+    // that does not fit (the menu bar popover, a narrow window) the groups
+    // are a row of tabs above the chosen one.
+    private var settings: some View {
+        let sections = SettingsSection.allCases.filter { $0 != .cards || !store.cardProviders.isEmpty }
+        let shown = sections.contains(settingsSection) ? settingsSection : .appearance
+        let sideBySide = settingsWidth == 0 ? style == .window : settingsWidth >= SettingsSection.sideBySideWidth
+        return Group {
+            if sideBySide {
+                HStack(alignment: .top, spacing: 18) {
+                    SettingsSectionList(sections: sections, chosen: $settingsSection)
+                        .frame(width: 196)
+                    settingsPane(shown)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    // Every tab named where they fit; otherwise only the chosen one.
+                    ViewThatFits(in: .horizontal) {
+                        SettingsSectionList(sections: sections, chosen: $settingsSection, look: .tabs)
+                        SettingsSectionList(sections: sections, chosen: $settingsSection, look: .iconTabs)
+                    }
+                    settingsPane(shown)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { settingsWidth = $0 }
+    }
+
+    // The right-hand side (or below the tabs): one section's title + rows.
+    private func settingsPane(_ section: SettingsSection) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(section.title).font(.system(size: 17, weight: .semibold))
+            SettingsGroup { settingsRows(section) }
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .labelsHidden()
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // What goes in each section. Kept here rather than in SettingsPage.swift
+    // because the rows bind straight to this view's @AppStorage and store.
+    @ViewBuilder private func settingsRows(_ section: SettingsSection) -> some View {
+        switch section {
+        case .appearance:
+            SettingsRow(tr("Opacity")) {
+                Slider(value: $glassTint, in: GlassTint.range)
+                    .controlSize(.small)
+                    .frame(width: 140)
+                    .help(tr("How opaque the glass of the cards is, here and in the notch panel."))
+                    .accessibilityLabel(tr("Card opacity"))
+                    .accessibilityValue(tr(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted"))
+            }
+            SettingsRow(tr("Move the reset bar to the next limit")) {
+                ChoiceStrip(
+                    options: ResetCycle.options, selected: resetCycle,
+                    title: { $0 == 0 ? tr("Off") : tr("%ds", $0) },
+                    help: { $0 == 0 ? tr("Keep the reset bar on the limit you click") : tr("Show the next limit's reset every %d seconds", $0) },
+                    choose: { resetCycle = $0 }
                 )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-
-                Spacer()
-
-                Toggle("Notch panel", isOn: $showNotchPanel)
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .help("Show each plan beside the notch in turn, and open every card when the pointer rests there.")
-                Toggle("Menu bar", isOn: $showMenuBar)
-                    .toggleStyle(.switch).controlSize(.mini)
+            }
+            SettingsRow(tr("Raise the card under the pointer")) {
+                ChoiceStrip(
+                    options: HoverLift.allCases, selected: HoverLift(rawValue: hoverLift) ?? .standard,
+                    title: \.title,
+                    help: \.help,
+                    choose: { hoverLift = $0.rawValue }
+                )
+            }
+            SettingsRow(tr("Language")) {
+                Picker(tr("Language"), selection: $language) {
+                    ForEach(AppLanguage.allCases) { choice in
+                        Text(choice.nativeName).tag(choice.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+        case .cards:
+            CardOrderList(providers: store.cardProviders)
+            Text(tr("Drag a line to change the order. The notch panel, the menu bar and this window keep the same order; you can also hold a card itself, then drag it."))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .notch:
+            SettingsRow(tr("Show beside the notch")) {
+                Toggle(tr("Show beside the notch"), isOn: $showNotchPanel)
+                    .help(tr("Show each plan beside the notch in turn, and open every card when the pointer rests there."))
+            }
+            SettingsRow(tr("Size")) { CardSizeChooser(selection: $cardSizeRaw) }
+        case .alerts:
+            SettingsRow(tr("Notify when a limit is nearly used")) {
+                Toggle(tr("Quota alerts"), isOn: Binding(
+                    get: { store.notificationsEnabled },
+                    set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
+                ))
+            }
+            SettingsRow(tr("Alert at")) {
                 AlertThresholdStepper(
                     value: store.notificationThreshold,
                     options: notificationThresholdOptions,
                     set: { store.setNotificationThreshold($0) }
                 )
             }
-
-            HStack {
-                Toggle(
-                    "Launch at login",
-                    isOn: Binding(
-                        get: { store.launchAtLoginEnabled },
-                        set: { store.setLaunchAtLogin($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-
-                Spacer()
-
-                UsageAppShortcuts()
-                if store.providers.contains(where: { $0.id == "muse" && $0.sourceKind == "manual" }) {
-                    Button("Update Muse") { store.openMuseUsage() }
-                        .buttonStyle(.borderless)
-                }
-
-                Button("Open Dashboard") {
-                    store.openDashboard()
-                }
-                .buttonStyle(.borderless)
-
-                Button("Quit") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+            if let message = store.notificationMessage { SettingsIssue(message) }
+        case .otherPlaces:
+            SettingsRow(tr("Menu bar icons")) {
+                Toggle(tr("Menu bar"), isOn: $showMenuBar)
+                    .help(tr("Each plan's mark and what is left, in the menu bar beside the notch; click it for every card."))
             }
-
-            HStack {
-                Button("Connections…") { showingConnections = true }
+            SettingsRow(tr("Desktop widget readings")) {
+                Toggle(tr("Widget updates"), isOn: Binding(get: { preferences.choices.widgetEnabled },
+                    set: { flag in preferences.save { $0.widgetEnabled = flag } }))
+                    .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for AI Usage Dashboard. Turned off, a widget already there hides its readings."))
+            }
+            SettingsRow(tr("Launch at login")) {
+                Toggle(tr("Launch at login"), isOn: Binding(
+                    get: { store.launchAtLoginEnabled },
+                    set: { store.setLaunchAtLogin($0) }
+                ))
+            }
+            if let message = store.launchAtLoginMessage { SettingsIssue(message) }
+        case .sources:
+            SettingsRow(tr("The sources this dashboard reads")) {
+                Button(tr("Connections…")) { showingConnections = true }
                     .sheet(isPresented: $showingConnections) {
                         ConnectionSettingsView(preferences: preferences, connected: Set(store.providers.filter { $0.state == "ready" }.map(\.id))) {
                             Task { await store.applyConnections() }
                         }
                     }
-                Spacer()
-                HStack(spacing: 6) {
-                    Text("Opacity").fixedSize()
-                    Slider(value: $glassTint, in: GlassTint.range)
-                        .controlSize(.small)
-                        .frame(width: 96)
-                        .help("How opaque the glass of the cards is, here and in the notch panel.")
-                        .accessibilityLabel("Card opacity")
-                        .accessibilityValue(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted")
+            }
+            if let issue = preferences.issue { SettingsIssue(issue) }
+        }
+    }
+}
+
+// One plan on a page of its own: its dial, every limit with the time it has
+// left, and what the source reports beyond its limits.
+private struct PlanDetail: View {
+    let provider: UsageProvider
+    let merged: [UsageProvider]
+    let alertAtUsed: Double
+
+    @AppStorage private var storedArrangement: String
+    @AppStorage private var storedOrder: String
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var highlighted: String?
+
+    init(provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double) {
+        self.provider = provider
+        self.merged = merged
+        self.alertAtUsed = alertAtUsed
+        _storedArrangement = AppStorage(wrappedValue: "", "gauge.arrangement.\(provider.id)")
+        _storedOrder = AppStorage(wrappedValue: "", KeptOrder.ringsKey(provider.id))
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            if let (gauge, rows) = keptGauge(provider, order: storedOrder) {
+                limits(gauge, rows)
+                    .frame(width: 250)
+                    .opacity(provider.isStale ? 0.45 : 1)
+            }
+            VStack(spacing: 12) {
+                ProviderRow(provider: provider)
+                ForEach(merged) { ProviderRow(provider: $0) }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    // The detail page's list of limits, one block per ring, in kept order.
+    private func limits(_ gauge: UsageGauge, _ rows: [GaugeRow]) -> some View {
+        let palette = GaugePalette(provider: provider, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
+        return VStack(alignment: .leading, spacing: 12) {
+            GaugeDial(
+                gauge: gauge,
+                arrangement: gaugeArrangement(gauge, stored: storedArrangement),
+                color: palette.ring,
+                highlighted: $highlighted
+            )
+            .frame(width: 176, height: 140)
+            .frame(maxWidth: .infinity)
+            ForEach(rows) { row in
+                let resetsAt = ringResetDate(row.ring)
+                let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds, format: localizedShortDuration)
+                let color = palette.text(pool: row.pool, ring: row.ring)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(gaugeHeroCaption(gauge, pool: row.pool, ring: row.ring)).font(.system(size: 13))
+                        Spacer(minLength: 6)
+                        Text(formatPercent(row.ring.remainingPercent))
+                            .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+                    }
+                    ResetBar(share: clock.share, color: color, height: 6)
+                    Text(([ringResetText(row.ring, capitalized: true)] + (resetsAt.map { $0 > Date() } == true ? [tr("%@ left", clock.countdown)] : [])).joined(separator: " · "))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                CardSizeChooser(selection: $cardSizeRaw)
-                Toggle("Widget updates", isOn: Binding(get: { preferences.choices.widgetEnabled },
-                    set: { flag in preferences.save { $0.widgetEnabled = flag } }))
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .help("Right-click the desktop and choose Edit Widgets to add, resize, or remove AI Usage Dashboard. Turning updates off hides quota readings.")
-            }
-            if let issue = preferences.issue {
-                Text(issue)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let launchAtLoginMessage = store.launchAtLoginMessage {
-                Text(launchAtLoginMessage)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let notificationMessage = store.notificationMessage {
-                Text(notificationMessage)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(highlighted == row.slot ? 0.08 : 0)))
+                .padding(.horizontal, -6)
+                .onHover { inside in
+                    if inside { highlighted = row.slot } else if highlighted == row.slot { highlighted = nil }
+                }
             }
         }
-        .font(.system(size: 11))
-        .padding(12)
+        .padding(14)
+        .background(GlassCardBackground(tint: glassTint))
+        .overlay(GlassSheen())
     }
 }
 
 // MARK: - Plan cards with rings
 
-private let gaugeAlertColor = Color(.sRGB, red: 0.92, green: 0.38, blue: 0.39, opacity: 1)
-private let gaugeCardWidth: CGFloat = 224
-private let gaugeCardHeight: CGFloat = 336
-private let gaugeCardSpacing: CGFloat = 10
+let gaugeAlertColor = Color(.sRGB, red: 0.92, green: 0.38, blue: 0.39, opacity: 1)
+let gaugeCardWidth: CGFloat = 224
+let gaugeCardHeight: CGFloat = 336
+let gaugeCardSpacing: CGFloat = 10
 
 // A source's mark in a small bead of tinted glass.
-private struct GlassLogo: View {
+struct GlassLogo: View {
     let id: String
     let name: String
     let shortName: String
     let accent: String
     var size: CGFloat = 28
+    // Whether the mark moves; left out, it moves while the pointer rests on
+    // the card it heads.
+    var playing: Bool?
 
-    init(provider: UsageProvider, size: CGFloat = 28) {
+    init(provider: UsageProvider, size: CGFloat = 28, playing: Bool? = nil) {
         id = provider.id
         name = provider.name
         shortName = provider.shortName
         accent = provider.accent
         self.size = size
+        self.playing = playing
     }
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.markPlaying) private var cardPointed
 
     var body: some View {
         // The mark keeps its brand colour exactly; the bead under it is plain.
-        let tint = BrandAssets.tint(id: id, fallback: accent, dark: true)
+        let tint = BrandAssets.tint(id: id, fallback: accent, dark: colorScheme == .dark)
+        let motion = MarkMotion(providerID: id)
         ZStack {
-            Circle().fill(Color.white.opacity(0.1))
-            Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+            Circle().fill(Color.primary.opacity(0.1))
+            Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
             if let image = BrandAssets.image(for: id) {
-                Image(nsImage: image)
-                    .resizable().renderingMode(.template).scaledToFit()
-                    .frame(width: size * 0.58, height: size * 0.58)
-                    .foregroundStyle(tint)
+                MovingMark(motion: motion, image: image,
+                           turnsInto: motion == .codexSpin ? BrandAssets.image(for: "openai-api") : nil,
+                           turnsIntoTint: BrandAssets.tint(id: "openai-api", fallback: "#FFFFFF", dark: colorScheme == .dark),
+                           tint: tint, side: size * 0.58, playing: playing ?? cardPointed)
             } else {
                 Text(shortName).font(.system(size: size * 0.34, weight: .bold)).foregroundStyle(tint)
             }
@@ -883,93 +1168,142 @@ private struct GlassLogo: View {
     }
 }
 
-private func ringResetText(_ ring: GaugeRing, capitalized: Bool) -> String {
-    let lead = capitalized ? "Resets" : "resets"
-    if let day = parseResetDate(ring.resetDate) {
-        return "\(lead) \(day.formatted(.dateTime.month(.abbreviated).day()))"
+// The colours of one plan's rings and numbers: the plan's own colour, a step
+// fainter for each ring inwards; only a limit past the alert line leaves it.
+private struct GaugePalette {
+    let provider: UsageProvider
+    let gauge: UsageGauge?
+    // The used share, in percent, at which a limit takes the alert colour.
+    let alertAtUsed: Double
+    let dark: Bool
+
+    var tint: Color { BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: dark) }
+
+    // A second allowance can carry its own brand (Antigravity's Claude pool
+    // is Claude-coloured); otherwise it's the card's colour.
+    private func base(pool: Int) -> Color {
+        guard let gauge, gauge.pools.indices.contains(pool), let brand = gauge.pools[pool].brand else { return tint }
+        return BrandAssets.tint(id: brand, fallback: provider.accent, dark: dark)
     }
-    guard let date = parseISO8601(ring.resetsAt) else { return capitalized ? "Not started yet" : "not started yet" }
-    if date < Date() { return capitalized ? "Awaiting refresh" : "awaiting refresh" }
-    return "\(lead) \(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
+
+    func ring(pool: Int, index: Int) -> Color {
+        guard let gauge, gauge.pools.indices.contains(pool), gauge.pools[pool].rings.indices.contains(index) else { return tint }
+        if gauge.pools[pool].rings[index].usedPercent >= alertAtUsed { return gaugeAlertColor }
+        // Every ring in the brand's own colour, at full strength: a paler ring
+        // over light glass reads as a different colour.
+        return base(pool: pool)
+    }
+
+    func text(pool: Int, ring: GaugeRing) -> Color {
+        ring.usedPercent >= alertAtUsed ? gaugeAlertColor : base(pool: pool)
+    }
+}
+
+// A plan's gauge with its lines in the order kept for that plan.
+private func keptGauge(_ provider: UsageProvider, order stored: String?) -> (gauge: UsageGauge, rows: [GaugeRow])? {
+    guard provider.state == "ready", let gauge = provider.gauge?.value else { return nil }
+    let kept = gaugeArranged(gauge, order: KeptOrder.decode(stored))
+    return kept.rows.isEmpty ? nil : kept
+}
+
+// Prefer the day-only reset when the collector sent one (sources that only
+// know the date, like a hand-entered Muse reset), else the exact timestamp.
+private func ringResetDate(_ ring: GaugeRing) -> Date? {
+    parseResetDate(ring.resetDate) ?? parseISO8601(ring.resetsAt)
+}
+
+private func ringResetText(_ ring: GaugeRing, capitalized: Bool) -> String {
+        if let day = parseResetDate(ring.resetDate) {
+        return tr(capitalized ? "Resets %@" : "resets %@", day.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)))
+    }
+    guard let date = parseISO8601(ring.resetsAt) else { return tr(capitalized ? "Not started yet" : "not started yet") }
+    if date < Date() { return tr(capitalized ? "Awaiting refresh" : "awaiting refresh") }
+    return tr(capitalized ? "Resets %@" : "resets %@", date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
 }
 
 private func cardFreshness(_ provider: UsageProvider) -> String {
-    if provider.state != "ready" { return provider.sourceKind == "manual" ? "Awaiting entry" : "Unavailable" }
-    guard let date = provider.updatedDate else { return provider.isStale ? "Stale" : "Waiting" }
+    if provider.state != "ready" { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "Unavailable") }
+    guard let date = provider.updatedDate else { return tr(provider.isStale ? "Stale" : "Waiting") }
     // Say how old a stale reading is; the word alone hides a two-day gap.
-    if provider.isStale { return "Stale · read \(shortDateTime(date))" }
+    if provider.isStale { return tr("Stale · read %@", shortDateTime(date)) }
     return provider.sourceKind == "manual" ? "Updated \(localDateTime(date))" : freshnessText(date)
 }
 
 // One plan as a card: its rings, the number that matters most, every other
 // limit on a line of its own, then when it resets and what was used today.
 // Every card is the same size whatever it holds.
-private struct GaugeCard: View {
+struct GaugeCard: View {
     let provider: UsageProvider
     // Sources whose only limit is a ring on this card.
     let merged: [UsageProvider]
     // The used share, in percent, at which a limit takes the alert colour.
     let alertAtUsed: Double
-    // Set where the card cannot show a popover of its own (the notch panel).
-    let openDetails: (() -> Void)?
+    // Opens this plan's page from a click on the dial between its rings; a
+    // click elsewhere on the card is taken with the hold that moves it.
+    let openDetails: () -> Void
 
     @AppStorage private var storedArrangement: String
+    // The order the user keeps this card's lines in.
+    @AppStorage private var storedOrder: String
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @AppStorage(ResetCycle.preferenceKey) private var cycleSeconds = ResetCycle.standard
     @State private var highlighted: String?
-    @State private var showDetails = false
+    @State private var hoveredRow: String?
+    @State private var clockHovered = false
+    // The line whose reset the bar shows: the one last clicked, then each in
+    // turn. `chosen` counts clicks, so that clicking the same line again
+    // restarts the wait.
+    @State private var current: String?
+    @State private var chosen = 0
+    // The line being dragged, and the place it would take if let go now.
+    @State private var draggedRow: String?
+    @State private var dropIndex: Int?
 
-    init(provider: UsageProvider, merged: [UsageProvider] = [], alertAtUsed: Double, openDetails: (() -> Void)? = nil) {
+    init(provider: UsageProvider, merged: [UsageProvider] = [], alertAtUsed: Double, openDetails: @escaping () -> Void) {
         self.provider = provider
         self.merged = merged
         self.alertAtUsed = alertAtUsed
         self.openDetails = openDetails
         _storedArrangement = AppStorage(wrappedValue: "", "gauge.arrangement.\(provider.id)")
+        _storedOrder = AppStorage(wrappedValue: "", KeptOrder.ringsKey(provider.id))
     }
 
-    private var gauge: UsageGauge? { provider.state == "ready" ? provider.gauge?.value : nil }
-    private var tint: Color { BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: true) }
+    @Environment(\.colorScheme) private var colorScheme
 
-    private func baseColor(pool: Int) -> Color {
-        guard let gauge, gauge.pools.indices.contains(pool), let brand = gauge.pools[pool].brand else { return tint }
-        return BrandAssets.tint(id: brand, fallback: provider.accent, dark: true)
+    private var arrangedGauge: (gauge: UsageGauge, rows: [GaugeRow])? { keptGauge(provider, order: storedOrder) }
+    private var gauge: UsageGauge? { arrangedGauge?.gauge }
+    private var palette: GaugePalette {
+        GaugePalette(provider: provider, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
     }
-
-    private func inAlert(_ ring: GaugeRing) -> Bool { ring.usedPercent >= alertAtUsed }
-
-    // The card's own colour, a step fainter for each ring inwards; only a
-    // limit past the alert line leaves it.
-    private func ringColor(pool: Int, index: Int) -> Color {
-        guard let gauge, gauge.pools.indices.contains(pool), gauge.pools[pool].rings.indices.contains(index) else { return tint }
-        if inAlert(gauge.pools[pool].rings[index]) { return gaugeAlertColor }
-        return baseColor(pool: pool).opacity([1, 0.72, 0.52][min(index, 2)])
-    }
-
-    private func textColor(pool: Int, ring: GaugeRing) -> Color {
-        inAlert(ring) ? gaugeAlertColor : baseColor(pool: pool)
-    }
+    private var tint: Color { palette.tint }
+    private func ringColor(pool: Int, index: Int) -> Color { palette.ring(pool: pool, index: index) }
+    private func textColor(pool: Int, ring: GaugeRing) -> Color { palette.text(pool: pool, ring: ring) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if let gauge, let hero = gaugeHero(gauge, alertAtUsed: alertAtUsed) {
+            if let (gauge, rows) = arrangedGauge {
                 GaugeDial(
                     gauge: gauge,
                     arrangement: gaugeArrangement(gauge, stored: storedArrangement),
                     color: ringColor,
-                    highlighted: $highlighted
+                    highlighted: $highlighted,
+                    onTap: { slot in
+                        if let row = rows.first(where: { $0.slot == slot }) { choose(row) } else { openDetails() }
+                    }
                 )
                 .frame(width: 136, height: 108)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 // An old reading stays visible but must not look current.
                 .opacity(provider.isStale ? 0.45 : 1)
-                readouts(gauge, hero: hero)
+                readouts(gauge, rows: rows)
                     .opacity(provider.isStale ? 0.45 : 1)
             } else {
                 fallback
             }
             Spacer(minLength: 0)
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
             infoLines
             footer
         }
@@ -978,30 +1312,11 @@ private struct GaugeCard: View {
         .background(GlassCardBackground(tint: glassTint))
         .overlay(GlassSheen())
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onTapGesture {
-            if let openDetails { openDetails() } else { showDetails = true }
-        }
+        .task(id: CycleKey(rows: arrangedGauge?.rows.map(\.key) ?? [], current: current, chosen: chosen,
+                           paused: clockHovered, seconds: cycleSeconds)) { await cycle() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(provider.name), \(spokenSummary)")
-        .accessibilityHint("Open quota and token details")
-        .popover(isPresented: $showDetails, arrowEdge: .bottom) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Provider details").font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Button("Done") { showDetails = false }.buttonStyle(.borderless)
-                }.padding(14)
-                Divider()
-                ScrollView {
-                    VStack(spacing: 12) {
-                        ProviderRow(provider: provider)
-                        ForEach(merged) { ProviderRow(provider: $0) }
-                    }.padding(12)
-                }
-                .frame(maxHeight: 420)
-            }
-            .frame(width: 390)
-        }
+        .accessibilityHint(tr("Open quota and token details"))
     }
 
     private var header: some View {
@@ -1009,7 +1324,7 @@ private struct GaugeCard: View {
             GlassLogo(provider: provider)
             VStack(alignment: .leading, spacing: 1) {
                 Text(provider.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                Text(provider.plan ?? "Usage").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Text(provider.plan ?? tr("Usage")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
@@ -1017,58 +1332,157 @@ private struct GaugeCard: View {
         .frame(height: 32)
     }
 
-    private func readouts(_ gauge: UsageGauge, hero: (pool: Int, index: Int)) -> some View {
-        let heroRing = gauge.pools[hero.pool].rings[hero.index]
-        let heroKey = "\(hero.pool)-\(hero.index)"
-        var others: [(key: String, pool: Int, index: Int, ring: GaugeRing)] = []
-        for (poolIndex, pool) in gauge.pools.enumerated() {
-            for (ringIndex, ring) in pool.rings.enumerated() where "\(poolIndex)-\(ringIndex)" != heroKey {
-                others.append(("\(poolIndex)-\(ringIndex)", poolIndex, ringIndex, ring))
-            }
-        }
-        return VStack(alignment: .leading, spacing: 1) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(gaugeHeroCaption(gauge, pool: hero.pool, ring: heroRing))
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 6)
-                Text(formatPercent(heroRing.remainingPercent))
-                    .font(.system(size: 24, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(textColor(pool: hero.pool, ring: heroRing))
-            }
-            .padding(.horizontal, 5)
-            .background(rowHighlight(heroKey))
-            .padding(.horizontal, -5)
-            .onHover { hover(heroKey, $0) }
+    // Anything that should restart the reset bar's rotation timer. Used as
+    // a .task id, so a change here cancels the old loop and starts fresh.
+    private struct CycleKey: Equatable {
+        let rows: [String]
+        let current: String?
+        let chosen: Int
+        let paused: Bool
+        let seconds: Int
+    }
 
-            VStack(spacing: 0) {
-                ForEach(others.prefix(3), id: \.key) { item in
-                    HStack(spacing: 5) {
-                        RingSwatch(color: ringColor(pool: item.pool, index: item.index))
-                        Text(gaugeRowLabel(gauge, pool: item.pool, ring: item.ring))
-                            .foregroundStyle(.secondary).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(formatPercent(item.ring.remainingPercent))
-                            .fontWeight(.semibold).monospacedDigit()
-                            .foregroundStyle(textColor(pool: item.pool, ring: item.ring))
-                    }
-                    .font(.system(size: 11.5))
-                    .frame(height: 18)
-                    .padding(.horizontal, 5)
-                    .background(rowHighlight(item.key))
-                    .padding(.horizontal, -5)
-                    .onHover { hover(item.key, $0) }
-                }
-            }
-            .frame(height: 54, alignment: .top)
+    // The line the reset bar is showing; falls back to the top line if the
+    // one we had went away (e.g. a limit the collector stopped sending).
+    private func currentRow(_ rows: [GaugeRow]) -> GaugeRow? {
+        rows.first { $0.key == current } ?? rows.first
+    }
+
+    // A click on a ring or line. Bumping `chosen` resets the cycle timer
+    // even when the same line is clicked again.
+    private func choose(_ row: GaugeRow) {
+        current = row.key
+        chosen += 1
+    }
+
+    // After the chosen line has been shown for a full interval, the bar
+    // moves on to the next one. Every click, and the pointer leaving the
+    // bar, starts the interval over; while the pointer is on the bar, it
+    // stays put.
+    private func cycle() async {
+        guard let rows = arrangedGauge?.rows, rows.count > 1, cycleSeconds > 0, !clockHovered else { return }
+        try? await Task.sleep(for: .seconds(cycleSeconds))
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            current = nextRowKey(after: currentRow(rows)?.key, in: rows.map(\.key))
         }
+    }
+
+    // The first line is the headline and carries its full name; the lines
+    // under it are abbreviated. Any line can be dragged to another's place,
+    // and clicking one puts the reset bar on it. The line the bar is on is
+    // named in its colour.
+    private func readouts(_ gauge: UsageGauge, rows: [GaugeRow]) -> some View {
+        let shown = Array(rows.prefix(4))
+        let marked = rows.count > 1 ? currentRow(rows)?.key : nil
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.element.key) { position, row in
+                Group {
+                    if position == 0 {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(gaugeHeroCaption(gauge, pool: row.pool, ring: row.ring))
+                                .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
+                                .foregroundStyle(row.key == marked ? textColor(pool: row.pool, ring: row.ring) : Color.secondary)
+                            Spacer(minLength: 6)
+                            Text(formatPercent(row.ring.remainingPercent))
+                                .font(.system(size: 24, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(textColor(pool: row.pool, ring: row.ring))
+                        }
+                        .frame(height: readoutHeroHeight)
+                    } else {
+                        HStack(spacing: 5) {
+                            RingSwatch(color: ringColor(pool: row.pool, index: row.index))
+                            Text(gaugeRowLabel(gauge, pool: row.pool, ring: row.ring))
+                                .foregroundStyle(row.key == marked ? textColor(pool: row.pool, ring: row.ring) : Color.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(formatPercent(row.ring.remainingPercent))
+                                .fontWeight(.semibold).monospacedDigit()
+                                .foregroundStyle(textColor(pool: row.pool, ring: row.ring))
+                        }
+                        .font(.system(size: 11.5))
+                        .frame(height: readoutRowHeight)
+                    }
+                }
+                .padding(.horizontal, 5)
+                .background(rowHighlight(row.slot))
+                .overlay(alignment: .leading) {
+                    grip(hero: position == 0)
+                        .opacity(shown.count > 1 && (draggedRow == row.key || draggedRow == nil && hoveredRow == row.key) ? 1 : 0)
+                }
+                .overlay(alignment: dropEdge(position, in: shown)) { dropMark(position) }
+                .padding(.horizontal, -5)
+                .opacity(draggedRow == row.key ? 0.35 : 1)
+                .contentShape(Rectangle())
+                .onHover { hover(row, $0) }
+                .onTapGesture { choose(row) }
+                .gesture(rowDrag(row, in: rows, shown: shown.count))
+            }
+        }
+        .frame(height: readoutHeroHeight + 3 * readoutRowHeight, alignment: .top)
+        .coordinateSpace(name: readoutSpace)
+        .animation(.easeOut(duration: 0.18), value: storedOrder)
+        .animation(.easeOut(duration: 0.2), value: marked)
+    }
+
+    private let readoutHeroHeight: CGFloat = 30
+    private let readoutRowHeight: CGFloat = 18
+    private let readoutSpace = "readouts"
+
+    // Shown at the edge of the line the pointer is on, and of the line being
+    // dragged: the lines can be picked up. It sits midway between the edge
+    // of the card and the text, and on the first line level with the name,
+    // which keeps to the foot of the large number.
+    private func grip(hero: Bool) -> some View {
+        GripDots()
+            .foregroundStyle(.tertiary)
+            .offset(x: -4, y: hero ? 5.5 : 0)
+            .allowsHitTesting(false)
+    }
+
+    // A dragged line lands above the line it is moved up to and below the
+    // line it is moved down to.
+    private func dropEdge(_ position: Int, in shown: [GaugeRow]) -> Alignment {
+        let from = shown.firstIndex { $0.key == draggedRow } ?? 0
+        return position > from ? .bottom : .top
+    }
+
+    // The thin brand-coloured line showing where a dragged line will land.
+    private func dropMark(_ position: Int) -> some View {
+        Capsule().fill(tint).frame(height: 2)
+            .opacity(draggedRow != nil && dropIndex == position ? 1 : 0)
+            .allowsHitTesting(false)
+    }
+
+    // Drag a line up or down to reorder the card's limits; the new order is
+    // saved per source and also re-nests the rings on the dial.
+    private func rowDrag(_ row: GaugeRow, in rows: [GaugeRow], shown: Int) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(readoutSpace))
+            .onChanged { value in
+                draggedRow = row.key
+                highlighted = nil
+                let target = rowIndex(at: value.location.y, firstHeight: readoutHeroHeight, rowHeight: readoutRowHeight, count: shown)
+                dropIndex = rows[target].key == row.key ? nil : target
+            }
+            .onEnded { _ in
+                if let to = dropIndex, let from = rows.firstIndex(where: { $0.key == row.key }) {
+                    storedOrder = KeptOrder.encode(moved(rows.map(\.key), from: from, to: to))
+                }
+                draggedRow = nil
+                dropIndex = nil
+            }
     }
 
     private func rowHighlight(_ key: String) -> some View {
-        RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(highlighted == key ? 0.08 : 0))
+        RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(highlighted == key ? 0.08 : 0))
     }
 
-    private func hover(_ key: String, _ inside: Bool) {
-        if inside { highlighted = key } else if highlighted == key { highlighted = nil }
+    // Pointer over a line lights up its ring on the dial. Skipped mid-drag
+    // so the dial doesn't flicker as the line passes over others.
+    private func hover(_ row: GaugeRow, _ inside: Bool) {
+        if inside { hoveredRow = row.key } else if hoveredRow == row.key { hoveredRow = nil }
+        guard draggedRow == nil else { return }
+        if inside { highlighted = row.slot } else if highlighted == row.slot { highlighted = nil }
     }
 
     // A source with no limit to draw: its balance or token count instead.
@@ -1094,17 +1508,24 @@ private struct GaugeCard: View {
     }
 
     private var summaryLabel: String {
-        guard provider.state == "ready" else { return provider.sourceKind == "manual" ? "Awaiting entry" : "No reading" }
-        if provider.balance != nil { return "balance" }
-        if provider.tokenUsage != nil { return "tokens" }
-        return "No quota window"
+        guard provider.state == "ready" else { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "No reading") }
+        if provider.balance != nil { return tr("balance") }
+        if provider.tokenUsage != nil { return tr("tokens") }
+        return tr("No quota window")
     }
 
     private var infoLines: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
-                Text(resetLine).font(.system(size: 11.5)).lineLimit(1).minimumScaleFactor(0.82)
+            Group {
+                if let (gauge, rows) = arrangedGauge {
+                    resetMeter(gauge, currentRow(rows) ?? rows[0])
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(provider.state == "ready" ? quotaResetCaption(provider) : tr(provider.message ?? "No reading yet"))
+                            .font(.system(size: 11.5)).lineLimit(1).minimumScaleFactor(0.82)
+                    }
+                }
             }
             .frame(height: 19)
             Text(detailLine)
@@ -1115,33 +1536,55 @@ private struct GaugeCard: View {
         .padding(.top, 6)
     }
 
-    // When the headline limit resets; while the pointer is on a ring or its
-    // line, that limit's name and reset instead.
-    private var resetLine: String {
-        guard let gauge, let hero = gaugeHero(gauge, alertAtUsed: alertAtUsed) else {
-            return provider.state == "ready" ? quotaResetCaption(provider) : (provider.message ?? "No reading yet")
+    // How long until a limit resets: a bar that starts full and runs down,
+    // and the time left beside it. It shows the limit last clicked and then
+    // each in turn; the date itself is shown only while the pointer rests on
+    // the bar.
+    private func resetMeter(_ gauge: UsageGauge, _ row: GaugeRow) -> some View {
+        let resetsAt = ringResetDate(row.ring)
+        let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds, format: localizedShortDuration)
+        let name = gaugeLongName(gauge, pool: row.pool, ring: row.ring)
+        let detail = [name, ringResetText(row.ring, capitalized: false)]
+            + (resetsAt.map { $0 > Date() } == true ? [tr("%@ left", clock.countdown)] : [])
+        return HStack(spacing: 8) {
+            ResetBar(share: clock.share, color: textColor(pool: row.pool, ring: row.ring))
+            Text(clock.countdown)
+                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
+                .frame(minWidth: 44, alignment: .trailing)
         }
-        if let highlighted {
-            let parts = highlighted.split(separator: "-").compactMap { Int($0) }
-            if parts.count == 2, gauge.pools.indices.contains(parts[0]), gauge.pools[parts[0]].rings.indices.contains(parts[1]) {
-                let ring = gauge.pools[parts[0]].rings[parts[1]]
-                return "\(gaugeLongName(gauge, pool: parts[0], ring: ring)) · \(ringResetText(ring, capitalized: false))"
+        .contentShape(Rectangle())
+        .onHover { clockHovered = $0 }
+        // Above the bar, whatever height the text takes.
+        .overlay(alignment: .topLeading) {
+            Color.clear.frame(height: 0).overlay(alignment: .bottomLeading) {
+                if clockHovered {
+                    Text(detail.joined(separator: " · "))
+                        .font(.system(size: 11.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(white: colorScheme == .dark ? 0.17 : 1)))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+                        .frame(width: gaugeCardWidth - 26, alignment: .leading)
+                        .padding(.bottom, 4)
+                        .allowsHitTesting(false)
+                }
             }
         }
-        return ringResetText(gauge.pools[hero.pool].rings[hero.index], capitalized: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(detail.joined(separator: ", "))
     }
 
     private var detailLine: String {
         var parts: [String] = []
         if let token = provider.tokenUsage, let total = token.totalTokens {
-            let lead = menuTokenCaption(basis: token.basis, period: token.periodId)
+            let lead = menuTokenCaption(basis: token.basis, period: token.periodId, say: tr)
             let approximate = token.estimated == true && !lead.hasSuffix("≈") ? "≈" : ""
-            parts.append("\(lead)\(approximate)\(formatTokens(total)) tokens")
+            parts.append(lead + approximate + tr("%@ tokens", formatTokens(total)))
         }
         if let balance = provider.balance, provider.sourceKind != "manual" {
-            parts.append(balance.unit.uppercased() == "CREDITS" ? "\(formatBalance(balance)) credits" : formatBalance(balance))
+            parts.append(balance.unit.uppercased() == "CREDITS" ? tr("%@ credits", formatBalance(balance)) : formatBalance(balance))
         }
-        if parts.isEmpty, provider.state == "ready", gauge != nil, let message = provider.message { parts.append(message) }
+        if parts.isEmpty, provider.state == "ready", gauge != nil, let message = provider.message { parts.append(tr(message)) }
         return parts.isEmpty ? " " : parts.joined(separator: " · ")
     }
 
@@ -1182,7 +1625,7 @@ private struct GaugeCard: View {
     private var spokenSummary: String {
         guard let gauge else { return "\(summaryValue) \(summaryLabel), \(cardFreshness(provider))" }
         let limits = gauge.pools.enumerated().flatMap { poolIndex, pool in
-            pool.rings.map { "\(gaugeLongName(gauge, pool: poolIndex, ring: $0)) \(formatPercent($0.remainingPercent)) remaining" }
+            pool.rings.map { gaugeLongName(gauge, pool: poolIndex, ring: $0) + " " + tr("%@ remaining", formatPercent($0.remainingPercent)) }
         }
         return (limits + [cardFreshness(provider)]).joined(separator: ", ")
     }
@@ -1190,7 +1633,7 @@ private struct GaugeCard: View {
 
 // Receives scroll gestures for a rail while the pointer is on it.
 @MainActor
-private final class RailScroll: ObservableObject {
+final class RailScroll: ObservableObject {
     var hovering = false
     var apply: ((CGFloat) -> Void)?
     private var monitor: Any?
@@ -1212,21 +1655,28 @@ private final class RailScroll: ObservableObject {
     }
 }
 
-// Cards in one row. More cards than fit do not wrap onto a second row: the
-// row slides, by dragging it, by a scroll gesture, or by its owner's arrows.
-private extension View {
-    // A card drawn at its design size and scaled, layout included.
+extension View {
+    // Draws a card at its design size, then scales it, layout included, so a
+    // scaled card takes up the space it looks like it does.
     func cardScaled(_ scale: CGFloat) -> some View {
         scaleEffect(scale, anchor: .topLeading)
             .frame(width: gaugeCardWidth * scale, height: gaugeCardHeight * scale, alignment: .topLeading)
     }
 }
 
-private func railWidth(cards: Int, scale: CGFloat) -> CGFloat {
+// The cards in the order the user keeps them.
+func inKeptOrder(_ providers: [UsageProvider], _ stored: String) -> [UsageProvider] {
+    arranged(providers.map(\.id), by: KeptOrder.decode(stored)).compactMap { id in providers.first { $0.id == id } }
+}
+
+// Width of `cards` cards side by side, gaps included, at this card size.
+func railWidth(cards: Int, scale: CGFloat) -> CGFloat {
     (CGFloat(cards) * gaugeCardWidth + CGFloat(max(0, cards - 1)) * gaugeCardSpacing) * scale
 }
 
-private struct CardRail<Content: View>: View {
+// Cards in one row. More cards than fit don't wrap onto a second row: the
+// row slides instead, by dragging it, by a scroll gesture, or by its owner's arrows.
+struct CardRail<Content: View>: View {
     let count: Int
     var scale: CGFloat = 1
     @Binding var offset: CGFloat
@@ -1240,9 +1690,12 @@ private struct CardRail<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let limit = max(0, contentWidth - proxy.size.width)
+            // The row is clipped a little outside its bounds, so that a
+            // raised or held card keeps its edges.
             HStack(spacing: gaugeCardSpacing * scale) { content() }
+                .padding(cardLiftRoom)
                 .offset(x: -min(offset, limit))
-                .frame(width: proxy.size.width, alignment: .leading)
+                .frame(width: proxy.size.width + 2 * cardLiftRoom, alignment: .leading)
                 .clipped()
                 .contentShape(Rectangle())
                 .gesture(
@@ -1255,6 +1708,7 @@ private struct CardRail<Content: View>: View {
                 )
                 .overlay(alignment: .leading) { fade(from: .leading).opacity(offset > 2 ? 1 : 0) }
                 .overlay(alignment: .trailing) { fade(from: .trailing).opacity(offset < limit - 2 ? 1 : 0) }
+                .padding(-cardLiftRoom)
                 .onHover { scroll.hovering = $0 }
                 .onAppear {
                     maxOffset = limit
@@ -1278,7 +1732,7 @@ private struct CardRail<Content: View>: View {
 }
 
 // The arrows that step a rail, drawn where its owner has room for them.
-private struct RailArrows: View {
+struct RailArrows: View {
     @Binding var offset: CGFloat
     let maxOffset: CGFloat
     var scale: CGFloat = 1
@@ -1303,7 +1757,7 @@ private struct RailArrows: View {
         .buttonStyle(.plain)
         .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
         .disabled(!enabled)
-        .accessibilityLabel(step < 0 ? "Earlier cards" : "More cards")
+        .accessibilityLabel(tr(step < 0 ? "Earlier cards" : "More cards"))
     }
 }
 
@@ -1314,7 +1768,7 @@ private struct PrepaidBalanceStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Pay-as-you-go")
+            Text(tr("Pay-as-you-go"))
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
             LazyVGrid(
@@ -1332,6 +1786,7 @@ private struct PrepaidBalanceStrip: View {
 private struct PrepaidBalanceItem: View {
     let provider: UsageProvider
     @State private var showDetails = false
+    @State private var pointed = false
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @Environment(\.colorScheme) private var colorScheme
 
@@ -1344,20 +1799,21 @@ private struct PrepaidBalanceItem: View {
     }
 
     private var caption: String {
-        guard isReady else { return "Unavailable" }
+        guard isReady else { return tr("Unavailable") }
         // Without a balance there is no spend to track either.
-        guard provider.balance != nil else { return "No balance reported" }
+        guard provider.balance != nil else { return tr("No balance reported") }
         let spend = provider.spend?.value
         return menuPrepaidCaption(
             runwayDays: spend?.runwayDays,
-            spend: spend.map { formatBalance(value: $0.amount, unit: $0.unit) }
+            spend: spend.map { formatBalance(value: $0.amount, unit: $0.unit) },
+            say: tr
         )
     }
 
     var body: some View {
         Button { showDetails = true } label: {
             HStack(spacing: 9) {
-                GlassLogo(provider: provider, size: 28)
+                GlassLogo(provider: provider, size: 28, playing: pointed)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(provider.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
                     Text(caption)
@@ -1385,16 +1841,17 @@ private struct PrepaidBalanceItem: View {
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .onHover { pointed = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(provider.name), balance \(balanceText), \(caption)\(provider.isStale && isReady ? ", stale" : "")")
-        .accessibilityHint("Open balance details")
-        .help("View \(provider.name) balance and collection details")
+        .accessibilityHint(tr("Open balance details"))
+        .help(tr("View %@ balance and collection details", provider.name))
         .popover(isPresented: $showDetails, arrowEdge: .trailing) {
             VStack(spacing: 0) {
                 HStack {
-                    Text("Provider details").font(.system(size: 12, weight: .semibold))
+                    Text(tr("Provider details")).font(.system(size: 12, weight: .semibold))
                     Spacer()
-                    Button("Done") { showDetails = false }.buttonStyle(.borderless)
+                    Button(tr("Done")) { showDetails = false }.buttonStyle(.borderless)
                 }.padding(14)
                 Divider()
                 ScrollView { ProviderRow(provider: provider).padding(12) }
@@ -1441,7 +1898,7 @@ private struct AppMark: View {
             .frame(width: 36, height: 36)
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
             }
 
             Circle()
@@ -1458,10 +1915,10 @@ private struct AppMark: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             needsAttention
-                ? "AI usage; some providers need attention"
-                : "AI usage; data is healthy"
+                ? tr("AI usage; some providers need attention")
+                : tr("AI usage; data is healthy")
         )
-        .help(needsAttention ? "Some providers need attention" : "Data is healthy")
+        .help(tr(needsAttention ? "Some providers need attention" : "Data is healthy"))
     }
 
     private func meterTrack(
@@ -1471,7 +1928,7 @@ private struct AppMark: View {
     ) -> some View {
         ZStack(alignment: .bottom) {
             Capsule()
-                .fill(Color.white.opacity(0.09))
+                .fill(Color.primary.opacity(0.09))
             Capsule()
                 .fill(color)
                 .frame(height: fillHeight)
@@ -1562,7 +2019,7 @@ private struct ProviderRow: View {
             }
 
             if let readings = provider.readings, !readings.isEmpty {
-                DisclosureGroup("Source readings") {
+                DisclosureGroup(tr("Source readings")) {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(readings) { reading in SourceReadingView(reading: reading) }
                     }.padding(.top, 8)
@@ -1571,7 +2028,7 @@ private struct ProviderRow: View {
 
             if let message = provider.message, !message.isEmpty {
                 // A note on a healthy, current source is information, not a warning.
-                Label(message, systemImage: provider.isDegraded ? "clock.badge.exclamationmark" : "info.circle")
+                Label(tr(message), systemImage: provider.isDegraded ? "clock.badge.exclamationmark" : "info.circle")
                     .font(.system(size: 9))
                     .foregroundStyle(
                         provider.state != "ready" ? Color.red
@@ -1589,7 +2046,7 @@ private struct ProviderRow: View {
                        usage.periodId == "today",
                        let total = usage.totalTokens {
                         HStack {
-                            Text("OBSERVED TOKENS TODAY")
+                            Text(tr("OBSERVED TOKENS TODAY"))
                             Spacer()
                             Text(formatTokens(total))
                                 .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -1599,7 +2056,7 @@ private struct ProviderRow: View {
 
                         if let input = usage.inputTokens,
                            let output = usage.outputTokens {
-                            Text("Input \(formatTokens(input)) + output \(formatTokens(output))")
+                            Text(tr("Input %@ + output %@", formatTokens(input), formatTokens(output)))
                                 .font(.system(size: 8))
                                 .foregroundStyle(.secondary)
                         }
@@ -1607,8 +2064,8 @@ private struct ProviderRow: View {
 
                     Text(
                         preferredTokenEstimate?.periodId == "today"
-                            ? "MODEL TOKENS TODAY"
-                            : "MODEL TOKENS"
+                            ? tr("MODEL TOKENS TODAY")
+                            : tr("MODEL TOKENS")
                     )
                         .font(.system(size: 8, weight: .semibold))
                         .tracking(0.7)
@@ -1656,7 +2113,7 @@ private struct ProviderRow: View {
                     .monospacedDigit()
                 Text(provider.updatedDate.map { date in
                     provider.sourceKind == "manual" ? "Updated \(localDateTime(date))" : freshnessText(date)
-                } ?? "update time unknown")
+                } ?? tr("update time unknown"))
                     .font(.system(size: 8))
                     .foregroundStyle(
                         provider.state != "ready"
@@ -1669,7 +2126,7 @@ private struct ProviderRow: View {
 
     private var primaryValue: String {
         if let remaining = provider.primaryWindow?.remainingPercent {
-            return "\(formatPercent(remaining)) left"
+            return tr("%@ left", formatPercent(remaining))
         }
         if let balance = provider.balance {
             return formatBalance(balance)
@@ -1679,10 +2136,10 @@ private struct ProviderRow: View {
 
     private var stateLabel: String {
         switch provider.state {
-        case "ready": return "Live"
-        case "needs_configuration": return "Needs setup"
-        case "auth_error": return "Sign-in required"
-        default: return "Connection error"
+        case "ready": return tr("Live")
+        case "needs_configuration": return tr("Needs setup")
+        case "auth_error": return tr("Sign-in required")
+        default: return tr("Connection error")
         }
     }
 }
@@ -1700,7 +2157,7 @@ private struct WindowRow: View {
                     .font(.system(size: 11, weight: .semibold))
                 Spacer()
                 if let remaining = window.remainingPercent {
-                    Text("\(formatPercent(remaining)) remaining")
+                    Text(tr("%@ remaining", formatPercent(remaining)))
                         .font(.system(size: 11, weight: .semibold))
                         .monospacedDigit()
                 }
@@ -1758,9 +2215,9 @@ private struct SourceReadingView: View {
             ForEach(reading.windows) { window in
                 let percent = formatPercent(window.usedPercent)
                 let original = window.usedPercent.map { "\($0)%" } ?? percent
-                row(window.label, window.usedPercent == nil ? percent : "\(percent) used").help(original)
+                row(trLimitName(window.label), window.usedPercent == nil ? percent : tr("%@ used", percent)).help(original)
                 if let reset = parseISO8601(window.resetsAt) {
-                    row("Resets", localDateTime(reset))
+                    row(tr("Resets"), localDateTime(reset))
                 }
             }
             ForEach(reading.details, id: \.label) { detail in
@@ -1800,7 +2257,7 @@ private struct ModelTokenRow: View {
         HStack(spacing: 7) {
             Text(
                 model.periodId == "today"
-                    ? "Today · local"
+                    ? tr("Today · local")
                     : basisLabel(model.basis)
             )
                 .font(.system(size: 7, weight: .semibold))
@@ -1864,7 +2321,7 @@ private struct ProviderLogo: View {
     }
 }
 
-private enum BrandAssets {
+enum BrandAssets {
     private static let names = [
         "codex": "codex",
         "claude": "claude",
@@ -1939,27 +2396,27 @@ private func shortDateTime(_ date: Date) -> String {
     date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
 }
 
-private func freshnessText(_ date: Date) -> String {
+func freshnessText(_ date: Date) -> String {
     let seconds = max(0, Date().timeIntervalSince(date))
-    if seconds < 60 { return "updated just now" }
-    if seconds < 3_600 { return "updated \(Int(seconds / 60))m ago" }
-    if seconds < 86_400 { return "updated \(Int(seconds / 3_600))h ago" }
+    if seconds < 60 { return tr("updated just now") }
+    if seconds < 3_600 { return tr("updated %dm ago", Int(seconds / 60)) }
+    if seconds < 86_400 { return tr("updated %dh ago", Int(seconds / 3_600)) }
     return localDateTime(date)
 }
 
-private func formatPercent(_ value: Double?) -> String {
+func formatPercent(_ value: Double?) -> String {
     guard let value else { return "—" }
     return "\(Int(value.rounded()))%"
 }
 
 private func resetText(_ value: String?) -> String {
     guard let date = parseISO8601(value) else {
-        return "no reset time provided"
+        return tr("no reset time provided")
     }
     if date < Date() {
-        return "awaiting refresh"
+        return tr("awaiting refresh")
     }
-    return "resets \(localDateTime(date))"
+    return tr("resets %@", localDateTime(date))
 }
 
 private func parseResetDate(_ value: String?) -> Date? {
@@ -1972,7 +2429,7 @@ private func parseResetDate(_ value: String?) -> Date? {
 
 private func resetLabel(_ window: UsageWindow) -> String {
     if let date = parseResetDate(window.resetDate) {
-        return "resets \(date.formatted(.dateTime.month(.abbreviated).day()))"
+        return tr("resets %@", date.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)))
     }
     return resetText(window.resetsAt)
 }
@@ -2019,11 +2476,11 @@ private func paceForWindow(
 private func futureText(_ date: Date) -> String {
     let seconds = date.timeIntervalSinceNow
     if seconds < 3_600 {
-        return "in \(max(1, Int(seconds / 60)))m"
+        return tr("in %dm", max(1, Int(seconds / 60)))
     }
     if seconds < 86_400 {
         let hours = seconds / 3_600
-        return "in \(formatCompactNumber(hours))h"
+        return tr("in %@h", formatCompactNumber(hours))
     }
     return localDateTime(date)
 }
@@ -2053,17 +2510,17 @@ private func paceColor(_ level: Int) -> Color {
     }
 }
 
-private func formatBalance(_ balance: UsageBalance) -> String {
+func formatBalance(_ balance: UsageBalance) -> String {
     formatBalance(value: balance.value, unit: balance.unit, approximate: balance.approximate == true)
 }
 
-private func formatBalance(value amount: Double, unit: String, approximate: Bool = false) -> String {
+func formatBalance(value amount: Double, unit: String, approximate: Bool = false) -> String {
     let value = formatCompactNumber(amount, maximumFractionDigits: 2)
     switch unit.uppercased() {
     case "USD": return "$\(value)"
     case "CNY": return "¥\(value)"
     case "CREDITS": return value
-    case "TOKENS": return "\(approximate ? "≈" : "")\(value) tokens"
+    case "TOKENS": return (approximate ? "≈" : "") + tr("%@ tokens", value)
     default: return "\(value) \(unit.uppercased())"
     }
 }
@@ -2103,7 +2560,7 @@ private func basisLabel(_ basis: String) -> String {
     case "api_usage": return "API · account"
     case "session_logs": return "Logs · local"
     case "quota_percentage": return "Quota · calibrated"
-    default: return "Other"
+    default: return tr("Other")
     }
 }
 
@@ -2449,11 +2906,11 @@ private func launchBundledCollector(
 }
 
 private func quotaResetCaption(_ provider: UsageProvider) -> String {
-    guard let window = provider.primaryWindow else { return "No quota window" }
+    guard let window = provider.primaryWindow else { return tr("No quota window") }
     if let reset = parseISO8601(window.resetsAt), reset >= Date() {
-        return "Resets \(reset.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
+        return tr("Resets %@", reset.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
     }
-    if provider.id == "antigravity", window.resetsAt == nil { return "No active reset" }
+    if provider.id == "antigravity", window.resetsAt == nil { return tr("No active reset") }
     return resetLabel(window)
 }
 
@@ -2475,7 +2932,7 @@ private struct UsageAppShortcuts: View {
                         .resizable().scaledToFit().frame(width: 22, height: 22)
                     Text(title)
                 }
-            }.buttonStyle(.borderless).help("Open " + title + " to check usage")
+            }.buttonStyle(.borderless).help(tr("Open %@ to check usage", title))
         }
     }
 }
@@ -2488,511 +2945,15 @@ private struct WidgetPoolDetail: View {
             if let provider = store.providers.first(where: { $0.id == poolID }) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(provider.id == "claude-fable" ? "Claude · Fable weekly allowance" : provider.name).font(.title3.bold())
-                    if provider.id == "claude" { Text("Subscription allowance · Claude Code").font(.caption) }
+                    if provider.id == "claude" { Text(tr("Subscription allowance · Claude Code")).font(.caption) }
                     ProviderRow(provider: provider)
                 }.padding(16)
             } else {
                 Text(store.isRefreshing || store.lastUpdated == nil
-                    ? "Loading quota pool…" : "This quota pool is no longer available.")
+                    ? tr("Loading quota pool…") : tr("This quota pool is no longer available."))
                     .padding()
             }
         }.frame(minWidth: 380, minHeight: 320)
-    }
-}
-
-// S, M, L: the card size is the letter you click.
-private struct CardSizeChooser: View {
-    @Binding var selection: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text("Notch size").fixedSize()
-            HStack(spacing: 0) {
-                ForEach(CardSize.allCases.reversed(), id: \.rawValue) { size in
-                    let chosen = CardSize.stored(selection) == size
-                    Button { selection = size.rawValue } label: {
-                        Text(size.title.prefix(1))
-                            .fontWeight(chosen ? .semibold : .regular)
-                            .foregroundStyle(chosen ? Color.primary : Color.secondary)
-                            .frame(width: 24, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(chosen ? 0.16 : 0)))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(size.title) cards")
-                    .accessibilityLabel("\(size.title) cards")
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                }
-            }
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
-        }
-    }
-}
-
-// The share of a limit at which it turns red and, with alerts on, notifies.
-// Step it with the buttons, or scroll over the number.
-private struct AlertThresholdStepper: View {
-    let value: Int
-    let options: [Int]
-    let set: (Int) -> Void
-    @StateObject private var scroll = RailScroll()
-    @State private var travelled: CGFloat = 0
-
-    private func step(_ direction: Int) {
-        guard let index = options.firstIndex(of: value) ?? options.firstIndex(where: { $0 >= value }) else { return }
-        let next = min(options.count - 1, max(0, index + direction))
-        if options[next] != value { set(options[next]) }
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text("Alert at").fixedSize()
-            HStack(spacing: 0) {
-                button("minus", direction: -1, enabled: value > (options.first ?? value))
-                Text("\(value)%")
-                    .fontWeight(.semibold).monospacedDigit()
-                    .foregroundStyle(gaugeAlertColor)
-                    .frame(width: 38)
-                button("plus", direction: 1, enabled: value < (options.last ?? value))
-            }
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
-            .onHover { scroll.hovering = $0 }
-            .help("A limit turns red once this much of it is used. Scroll here to change it.")
-        }
-        // One adjustable element: pressing a merged group would step it down.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Alert at")
-        .accessibilityValue("\(value) percent used")
-        .accessibilityAdjustableAction { direction in step(direction == .increment ? 1 : -1) }
-        .onAppear {
-            scroll.apply = { delta in
-                travelled += delta
-                if abs(travelled) >= 10 {
-                    step(travelled > 0 ? 1 : -1)
-                    travelled = 0
-                }
-            }
-            scroll.start()
-        }
-        .onDisappear { scroll.stop() }
-    }
-
-    private func button(_ symbol: String, direction: Int, enabled: Bool) -> some View {
-        Button { step(direction) } label: {
-            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).frame(width: 24, height: 22).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
-        .disabled(!enabled)
-        .accessibilityLabel(direction < 0 ? "Lower the alert threshold" : "Raise the alert threshold")
-    }
-}
-
-// MARK: - Notch panel
-
-private enum NotchMetrics {
-    static let earWidth: CGFloat = 118
-    static let openWidth: CGFloat = 1196
-    static let sideInset: CGFloat = 18
-    static let footerHeight: CGFloat = 34
-    // Room around the open panel for its shadow.
-    static let margin: CGFloat = 40
-    // A pause on the way past must not open the panel.
-    static let dwell: TimeInterval = 0.18
-    static let closeDelay: TimeInterval = 0.4
-    static let tickInterval: TimeInterval = 7
-
-    static func openHeight(notchHeight: CGFloat, scale: CGFloat) -> CGFloat {
-        notchHeight + 8 + gaugeCardHeight * scale + 8 + footerHeight * scale + 12
-    }
-
-    // Five cards across, or as much of that as the screen has room for.
-    static func openWidth(scale: CGFloat, screenWidth: CGFloat) -> CGFloat {
-        min(max(640, railWidth(cards: 5, scale: scale) + 2 * sideInset), screenWidth - 24)
-    }
-}
-
-@MainActor
-private final class NotchState: ObservableObject {
-    @Published var isOpen = false
-    // Which source the collapsed panel is showing beside the notch.
-    @Published var tick = 0
-    // Another app is using the notch right now; stay out of its way.
-    @Published var yielding = false
-    @Published var notchWidth: CGFloat = 195
-    @Published var notchHeight: CGFloat = 33
-    @Published var panelWidth: CGFloat = NotchMetrics.openWidth
-    @Published var scale: CGFloat = 1
-}
-
-// What grows out of the notch. Collapsed, it shows one source at a time on
-// either side of the camera housing; open, every plan's card in one row.
-// The panel is black throughout so that it reads as part of the notch.
-private struct NotchIsland: View {
-    @ObservedObject var store: UsageStore
-    @ObservedObject var state: NotchState
-    let openDashboard: () -> Void
-    @State private var railOffset: CGFloat = 0
-    @State private var railMax: CGFloat = 0
-
-    private var plans: [UsageProvider] { store.cardProviders }
-    private var tickerPlans: [UsageProvider] {
-        plans.filter { $0.state == "ready" && $0.gauge?.value != nil }
-    }
-    private var prepaid: [UsageProvider] { store.providers.filter { $0.isPrepaid && $0.state == "ready" } }
-    private var openHeight: CGFloat { NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) }
-    private var alertAtUsed: Double { Double(store.notificationThreshold) }
-
-    var body: some View {
-        let showEars = !state.isOpen && !state.yielding && !tickerPlans.isEmpty
-        let width = state.isOpen ? state.panelWidth : state.notchWidth + 2 * NotchMetrics.earWidth
-        let height = state.isOpen ? openHeight : state.notchHeight
-        let radius: CGFloat = state.isOpen ? 22 : 11
-        ZStack(alignment: .top) {
-            if state.isOpen || showEars {
-                UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
-                    .fill(Color.black)
-                    .frame(width: width, height: height)
-                    .shadow(color: .black.opacity(state.isOpen ? 0.55 : 0), radius: 26, y: 16)
-            }
-            if state.isOpen {
-                sheet
-                    .frame(width: state.panelWidth, height: openHeight, alignment: .top)
-                    .transition(.opacity.animation(.easeOut(duration: 0.22).delay(0.12)))
-            } else if showEars {
-                ears
-                    .frame(width: width, height: state.notchHeight)
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: state.isOpen)
-        .animation(.easeOut(duration: 0.2), value: showEars)
-        .environment(\.colorScheme, .dark)
-    }
-
-    // Left of the notch the source's mark and name, right of it the limit
-    // that heads its card.
-    private var ears: some View {
-        let provider = tickerPlans[state.tick % tickerPlans.count]
-        let tint = BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: true)
-        let gauge = provider.gauge?.value
-        let hero = gauge.flatMap { gaugeHero($0, alertAtUsed: alertAtUsed) }
-        let ring = hero.flatMap { gauge?.pools[$0.pool].rings[$0.index] }
-        let color = (ring?.usedPercent ?? 0) >= alertAtUsed ? gaugeAlertColor : tint
-        return HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if let image = BrandAssets.image(for: provider.id) {
-                    Image(nsImage: image).resizable().renderingMode(.template).scaledToFit().frame(width: 15, height: 15)
-                }
-                Text(gaugeShortName(provider.name)).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(tint)
-            .frame(width: NotchMetrics.earWidth - 14, alignment: .leading)
-            .padding(.leading, 14)
-
-            Color.clear.frame(width: state.notchWidth)
-
-            HStack(spacing: 5) {
-                RingMark(remaining: ring?.remainingPercent ?? 0, color: color, lineWidth: 2.6).frame(width: 12, height: 12)
-                Text(formatPercent(ring?.remainingPercent)).monospacedDigit()
-            }
-            .foregroundStyle(color)
-            .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
-            .padding(.trailing, 14)
-        }
-        .font(.system(size: 12.5, weight: .semibold))
-        .id(provider.id)
-        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
-        .animation(.easeOut(duration: 0.25), value: state.tick)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(provider.name), \(formatPercent(ring?.remainingPercent)) remaining")
-    }
-
-    private var sheet: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                // The installation's mark, or its name where none is set.
-                Text(store.displayMark)
-                    .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
-                Spacer()
-                Text(updatedText).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary)
-                RailArrows(offset: $railOffset, maxOffset: railMax, scale: state.scale)
-            }
-            .frame(height: state.notchHeight)
-            .padding(.horizontal, 6)
-
-            if plans.isEmpty {
-                Text("No plans to show yet").font(.system(size: 12)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity).frame(height: gaugeCardHeight * state.scale)
-                    .padding(.top, 8)
-            } else {
-                CardRail(count: plans.count, scale: state.scale, offset: $railOffset, maxOffset: $railMax) {
-                    ForEach(plans) { provider in
-                        GaugeCard(
-                            provider: provider,
-                            merged: store.mergedSources(into: provider.id),
-                            alertAtUsed: alertAtUsed,
-                            openDetails: openDashboard
-                        )
-                        .cardScaled(state.scale)
-                    }
-                }
-                .padding(.top, 8)
-            }
-
-            HStack(spacing: 10) {
-                if !prepaid.isEmpty {
-                    Text("Pay-as-you-go").foregroundStyle(.secondary)
-                    ForEach(prepaid) { provider in
-                        HStack(spacing: 6) {
-                            GlassLogo(provider: provider, size: 22 * state.scale)
-                            Text(provider.name).fontWeight(.semibold)
-                            Text(provider.balance.map { formatBalance($0) } ?? "—")
-                                .fontWeight(.semibold).monospacedDigit()
-                                .foregroundStyle(BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: true))
-                                .opacity(provider.isStale ? 0.45 : 1)
-                        }
-                    }
-                }
-                Spacer()
-                Button("Open \(store.displayName)") { openDashboard() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-            }
-            .font(.system(size: 12 * state.scale))
-            .frame(height: NotchMetrics.footerHeight * state.scale)
-            .padding(.horizontal, 6)
-            .padding(.top, 8)
-        }
-        .padding(.horizontal, NotchMetrics.sideInset)
-    }
-
-    private var updatedText: String {
-        guard let date = store.lastUpdated else { return "Collector is starting…" }
-        let text = freshnessText(date)
-        return text.prefix(1).uppercased() + text.dropFirst()
-    }
-}
-
-// Owns the borderless panel under the notch. The panel is always as large as
-// it gets when open and lets clicks through while collapsed; the pointer is
-// polled rather than tracked so that it works over full-screen apps too.
-@MainActor
-private final class NotchPanelController {
-    private let store: UsageStore
-    private let openDashboard: () -> Void
-    private let state = NotchState()
-    private var panel: NSPanel?
-    private var pollTimer: Timer?
-    private var tickTimer: Timer?
-    private var screenObserver: NSObjectProtocol?
-    private var hoverSince: Date?
-    private var awaySince: Date?
-    private var pollCount = 0
-    private var notchMidX: CGFloat = 0
-    private var otherIslandRunning = false
-    private var holdUntil = Date.distantPast
-
-    // Blurt draws its own island on the notch: hovering the notch opens it,
-    // and it grows ears while it records or takes dictation.
-    private static let otherIslandBundle = "dev.blurt.recorder"
-
-    init(store: UsageStore, openDashboard: @escaping () -> Void) {
-        self.store = store
-        self.openDashboard = openDashboard
-    }
-
-    var isRunning: Bool { panel != nil }
-
-    private func notchScreen() -> NSScreen? {
-        NSScreen.screens.first {
-            $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
-        }
-    }
-
-    func start() {
-        guard panel == nil, let screen = notchScreen() else { return }
-        let panel = NSPanel(
-            contentRect: .zero,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isMovable = false
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.ignoresMouseEvents = true
-        // Above the menu bar and above another island's windows, so that the
-        // open panel is never drawn half under them.
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.appearance = NSAppearance(named: .darkAqua)
-        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openDashboard: { [weak self] in
-            self?.setOpen(false)
-            self?.openDashboard()
-        }))
-        host.sizingOptions = []
-        panel.contentView = host
-        self.panel = panel
-        layout(on: screen)
-        panel.orderFrontRegardless()
-
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
-        }
-        tickTimer = Timer.scheduledTimer(withTimeInterval: NotchMetrics.tickInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.state.isOpen, !self.state.yielding else { return }
-                self.state.tick += 1
-            }
-        }
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.screensChanged() }
-        }
-    }
-
-    func stop() {
-        pollTimer?.invalidate()
-        tickTimer?.invalidate()
-        pollTimer = nil
-        tickTimer = nil
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        screenObserver = nil
-        panel?.orderOut(nil)
-        panel = nil
-        state.isOpen = false
-    }
-
-    private func screensChanged() {
-        guard let screen = notchScreen() else { stop(); return }
-        layout(on: screen)
-    }
-
-    // The card size is a preference; follow it when it changes.
-    func applyPreferences() {
-        guard panel != nil, let screen = notchScreen() else { return }
-        let scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
-        if scale != state.scale { layout(on: screen) }
-    }
-
-    private func layout(on screen: NSScreen) {
-        guard let panel, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return }
-        let notchWidth = max(120, screen.frame.width - left.width - right.width)
-        state.notchWidth = notchWidth
-        state.notchHeight = screen.safeAreaInsets.top
-        state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
-        state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: screen.frame.width)
-        notchMidX = left.maxX + notchWidth / 2
-        let size = NSSize(
-            width: state.panelWidth + 2 * NotchMetrics.margin,
-            height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) + NotchMetrics.margin
-        )
-        panel.setFrame(
-            NSRect(x: notchMidX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height),
-            display: true
-        )
-    }
-
-    private func setOpen(_ open: Bool) {
-        guard state.isOpen != open else { return }
-        state.isOpen = open
-        panel?.ignoresMouseEvents = !open
-        hoverSince = nil
-        awaySince = nil
-    }
-
-    // Opens the panel without the pointer, and keeps it open that long even
-    // though the pointer is elsewhere.
-    func open(holdingFor seconds: TimeInterval) {
-        guard panel != nil, !state.yielding else { return }
-        holdUntil = Date().addingTimeInterval(seconds)
-        setOpen(true)
-    }
-
-    private func poll() {
-        guard let screen = notchScreen() else { return }
-        pollCount += 1
-        if pollCount % 10 == 0 { refreshOtherIsland() }
-        let point = NSEvent.mouseLocation
-        let now = Date()
-        let top = screen.frame.maxY
-        let notchHeight = state.notchHeight
-
-        if state.isOpen {
-            let height = NotchMetrics.openHeight(notchHeight: notchHeight, scale: state.scale)
-            let body = NSRect(x: notchMidX - state.panelWidth / 2, y: top - height, width: state.panelWidth, height: height + 2)
-                .insetBy(dx: -8, dy: -8)
-            // A drag that leaves the panel is still a drag on the panel.
-            if body.contains(point) || NSEvent.pressedMouseButtons != 0 || now < holdUntil {
-                awaySince = nil
-            } else if let since = awaySince {
-                if now.timeIntervalSince(since) >= NotchMetrics.closeDelay { setOpen(false) }
-            } else {
-                awaySince = now
-            }
-            return
-        }
-
-        guard !state.yielding else { hoverSince = nil; return }
-        let band = NSRect(x: 0, y: top - notchHeight - 3, width: 0, height: notchHeight + 5)
-        let leftEar = NSRect(x: notchMidX - state.notchWidth / 2 - NotchMetrics.earWidth, y: band.minY, width: NotchMetrics.earWidth, height: band.height)
-        let rightEar = NSRect(x: notchMidX + state.notchWidth / 2, y: band.minY, width: NotchMetrics.earWidth, height: band.height)
-        let notch = NSRect(x: notchMidX - state.notchWidth / 2, y: band.minY, width: state.notchWidth, height: band.height)
-        // The notch itself belongs to the other island while that app runs.
-        let mine = leftEar.contains(point) || rightEar.contains(point) || (!otherIslandRunning && notch.contains(point))
-        guard mine else { hoverSince = nil; return }
-        if let since = hoverSince {
-            if now.timeIntervalSince(since) >= NotchMetrics.dwell { setOpen(true) }
-        } else {
-            hoverSince = now
-        }
-    }
-
-    // Whether the other island is in use. Its windows are not ours to ask,
-    // so this goes by what the window server reports: at rest its panel is
-    // on screen but its topmost window is not; that window comes on screen
-    // while the island is open or live. Observed, not documented.
-    private func refreshOtherIsland() {
-        let app = NSRunningApplication.runningApplications(withBundleIdentifier: Self.otherIslandBundle).first
-        otherIslandRunning = app != nil
-        guard let pid = app?.processIdentifier else {
-            if state.yielding { state.yielding = false }
-            return
-        }
-        let live = ((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []).contains { window in
-            (window[kCGWindowOwnerPID as String] as? pid_t) == pid
-                && (window[kCGWindowLayer as String] as? Int) == Int(NSWindow.Level.statusBar.rawValue) + 2
-        }
-        if state.yielding != live {
-            state.yielding = live
-            if live { setOpen(false) }
-        }
-    }
-
-    // For the demo export: the open panel in a window of its own, drawn the
-    // way the screen draws it.
-    static func demoBitmap(store: UsageStore) -> NSBitmapImageRep? {
-        let state = NotchState()
-        state.isOpen = true
-        state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
-        state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: 1470)
-        let size = NSSize(width: state.panelWidth, height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale))
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
-        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openDashboard: {}))
-        host.sizingOptions = []
-        host.frame = NSRect(origin: .zero, size: size)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        return bitmap
     }
 }
 
@@ -3012,9 +2973,29 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private var statusUpdateCancellable: AnyCancellable?
     private var notchPanel: NotchPanelController?
 
-    // Wide enough for five cards in a row where the screen allows it.
-    private var dashboardWidth: CGFloat {
-        min(1196, (NSScreen.main?.visibleFrame.width ?? 1196) - 40)
+    // The dashboard window: the system's glass with the desktop showing
+    // through, following the system's light and dark. It opens wide enough
+    // for five cards in a row where the screen allows it, and can be resized
+    // or taken full screen.
+    private func makeDashboardWindow(title: String, opening page: PanelPage = .overview) -> NSWindow {
+        let width = min(1196, (NSScreen.main?.visibleFrame.width ?? 1196) - 40)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 620),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.contentMinSize = NSSize(width: 520, height: 420)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: MenuBarPanel(store: store, style: .window, opening: page).modifier(SpeaksChosenLanguage(rebuilds: false)))
+        window.center()
+        return window
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -3035,10 +3016,16 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--demo") {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: dashboardWidth, height: 620), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "\(store.displayName) — Demo"
-            window.contentViewController = NSHostingController(rootView: MenuBarPanel(store: store, width: dashboardWidth))
-            window.center()
+            // `--demo-page settings`, or the id of a plan, opens the demo on that page.
+            let arguments = ProcessInfo.processInfo.arguments
+            let named = arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+            let page: PanelPage = named.map { $0 == "settings" ? .settings : .detail($0) } ?? .overview
+            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: page)
+            // `--demo-width 640` draws the demo window that many points wide.
+            if let flag = arguments.firstIndex(of: "--demo-width"), arguments.indices.contains(flag + 1),
+               let width = Double(arguments[flag + 1]) {
+                window.setContentSize(NSSize(width: max(520, width), height: window.contentLayoutRect.height))
+            }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             previewWindow = window
@@ -3057,7 +3044,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             if let flag = ProcessInfo.processInfo.arguments.firstIndex(of: "--demo-export"),
                ProcessInfo.processInfo.arguments.indices.contains(flag + 1) {
                 let path = ProcessInfo.processInfo.arguments[flag + 1]
-                DispatchQueue.main.async {
+                // A moment for pages that lay out again once they know their width.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     window.contentView?.layoutSubtreeIfNeeded()
                     guard let view = window.contentView,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -3093,11 +3081,6 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         }
         if wanted { notchPanel?.start() } else { notchPanel?.stop() }
         notchPanel?.applyPreferences()
-        // The dashboard is as wide as its cards; follow a change of card size.
-        if let window = dashboardWindow, let size = window.contentViewController?.view.fittingSize,
-           size.width > 0, abs(size.width - window.frame.width) > 1 {
-            window.setContentSize(size)
-        }
     }
 
     private func updateMenuVisibility() {
@@ -3115,12 +3098,19 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         guard statusItem == nil else { return }
         let statusItemPositionKey =
             "NSStatusItem Preferred Position AIUsageDashboardUsage"
-        if UserDefaults.standard.object(forKey: statusItemPositionKey) == nil {
+        let defaults = UserDefaults.standard
+        let storedPosition = defaults.object(forKey: statusItemPositionKey) as? Double
+        // 540 was the hard-coded first position before the notch grew ears;
+        // on a MacBook it parks the item under the right ear, out of sight.
+        // Move it once. After that, 540 may well be a spot the user
+        // Command-dragged to, and that's theirs to keep.
+        let migratedKey = "statusItemPositionMigrated"
+        if storedPosition == nil || (storedPosition == 540 && !defaults.bool(forKey: migratedKey)) {
             // Tahoe may otherwise place a new variable-width item underneath
-            // the camera housing on a crowded MacBook menu bar. This is only
-            // a first-launch position; Command-dragging the item is preserved.
-            UserDefaults.standard.set(540, forKey: statusItemPositionKey)
+            // the camera housing on a crowded MacBook menu bar.
+            defaults.set(firstStatusItemPosition(), forKey: statusItemPositionKey)
         }
+        defaults.set(true, forKey: migratedKey)
         let statusItem = NSStatusBar.system.statusItem(
             withLength: NSStatusItem.variableLength
         )
@@ -3132,7 +3122,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         popover.contentSize = NSSize(width: 640, height: 620)
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.contentViewController = NSHostingController(
-            rootView: MenuBarPanel(store: store)
+            rootView: MenuBarPanel(store: store).modifier(SpeaksChosenLanguage(rebuilds: false))
         )
 
         if let button = statusItem.button {
@@ -3150,6 +3140,17 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         updateStatusItem()
     }
 
+    // Where a new menu bar item first goes, in points from the right edge of
+    // the screen: just clear of the notch, and of the ear beside it while
+    // the notch shows the plans.
+    private func firstStatusItemPosition() -> Double {
+        guard let screen = NSScreen.screens.first(where: { $0.auxiliaryTopRightArea != nil }),
+              let right = screen.auxiliaryTopRightArea else { return 540 }
+        let ears = UserDefaults.standard.bool(forKey: "showNotchPanel")
+        let clear = right.minX + (ears ? NotchMetrics.earWidth : 0) + 12
+        return Double(max(120, screen.frame.maxX - clear))
+    }
+
     // The panel has exactly one window. SwiftUI still requires a scene, and
     // macOS can open that scene's Settings window on its own (Command-comma,
     // or restoring it at launch), which used to put a second copy of the
@@ -3163,12 +3164,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
 
     private func showDashboard() {
         if dashboardWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: MenuBarPanel(store: store, width: dashboardWidth)))
-            window.title = store.displayName
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.isReleasedWhenClosed = false
-            window.center()
+            let window = makeDashboardWindow(title: store.displayName)
             dashboardWindow = window
             dashboardCloseObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
@@ -3216,11 +3212,11 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         if url.host == "notch" { notchPanel?.open(holdingFor: 8); return }
         let id = url.lastPathComponent
         guard url.host == "pool", id.range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil else { return }
-        let pane = NSHostingController(rootView: WidgetPoolDetail(store: store, poolID: id))
+        let pane = NSHostingController(rootView: WidgetPoolDetail(store: store, poolID: id).modifier(SpeaksChosenLanguage()))
         let window = poolWindow ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 465),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.contentViewController = pane
-        window.title = "Quota pool details"
+        window.title = tr("Quota pool details")
         window.isReleasedWhenClosed = false
         if poolWindow == nil { window.center() }
         poolWindow = window
@@ -3314,7 +3310,20 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        let values = store.menuBarProviders.map { provider -> (UsageProvider, String) in
+        // Beside a notch the menu bar has little room, and macOS hides an
+        // item that does not fit instead of shortening it: six plans side by
+        // side never showed at all. There the item carries only the plan with
+        // the least left; clicking it still lists every plan.
+        let screen = button.window?.screen ?? NSScreen.screens.first
+        let notched = screen?.auxiliaryTopRightArea != nil
+        let plans = store.menuBarProviders
+        // Least left wins; a ready plan with no reading sorts after the ones
+        // that have one, and a plan that isn't ready goes last.
+        func left(_ plan: UsageProvider) -> Double {
+            plan.state == "ready" ? plan.primaryWindow?.remainingPercent ?? 101 : 102
+        }
+        let shown = notched ? plans.min { left($0) < left($1) }.map { [$0] } ?? [] : plans
+        let values = shown.map { provider -> (UsageProvider, String) in
             let value = provider.state == "ready"
                 ? provider.primaryWindow?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—"
                 : "—"
@@ -3348,7 +3357,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         button.attributedTitle = NSAttributedString(string: "")
         button.image = image
         button.imagePosition = .imageOnly
-        button.toolTip = store.providers.map { "\($0.name): \(formatPercent($0.primaryWindow?.remainingPercent)) left\($0.isStale ? " (stale)" : "")" }.joined(separator: "\n")
+        button.toolTip = store.providers.map { "\($0.name): " + tr("%@ left", formatPercent($0.primaryWindow?.remainingPercent)) + ($0.isStale ? " (\(tr("Stale")))" : "") }.joined(separator: "\n")
         button.setAccessibilityLabel(store.providers.isEmpty ? "AI Usage Dashboard" : button.toolTip)
         statusItem?.length = NSStatusItem.variableLength
     }
