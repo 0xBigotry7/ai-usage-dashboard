@@ -175,7 +175,18 @@ struct CollectorHealth {
     }
 }
 
-// Above the cards in the window: is collection working, which limit resets
+// Classify by the full allowance period, never by the time left.
+func upcomingWeeklyReset(_ ring: GaugeRing, now: Date) -> Date? {
+    if let seconds = ring.durationSeconds {
+        guard seconds == 7 * 86_400 else { return nil }
+    } else {
+        guard ring.windowId == "weekly" || ring.windowId.hasSuffix("_weekly") else { return nil }
+    }
+    guard let date = ringResetDate(ring), date > now else { return nil }
+    return date
+}
+
+// Above the cards in the window: is collection working, which weekly limit resets
 // next, which have reached the alert line, and when the next read is.
 struct OverviewStatusStrip: View {
     @ObservedObject var store: UsageStore
@@ -200,7 +211,9 @@ struct OverviewStatusStrip: View {
         let health = CollectorHealth(store: store)
         let limits = limits
         let now = Date()
-        let next = limits.compactMap { limit in ringResetDate(limit.ring).flatMap { $0 > now ? (limit, $0) : nil } }
+        let next = limits.compactMap { limit in
+            upcomingWeeklyReset(limit.ring, now: now).map { (limit, $0) }
+        }
             .min { $0.1 < $1.1 }
         let threshold = Double(store.notificationThreshold)
         let alerts = limits.filter { $0.ring.usedPercent >= threshold }
@@ -211,11 +224,11 @@ struct OverviewStatusStrip: View {
                  caption: store.lastUpdated.map { tr("%d sources · round done at %@", sources, $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale))) } ?? health.long,
                  dot: health.color)
             if let (limit, date) = next {
-                cell(tr("Next reset"), value: "\(limit.provider.name) · \(limit.caption)",
+                cell(tr("Next weekly reset"), value: limit.provider.name,
                      caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)),
                                  date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale))))
             } else {
-                cell(tr("Next reset"), value: "—", caption: tr("No limit is counting down"))
+                cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
             }
             cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? gaugeAlertColor : .primary,
                  caption: alerts.isEmpty ? tr("Every plan has room")
