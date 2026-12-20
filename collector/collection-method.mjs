@@ -1,3 +1,4 @@
+import { orcaAntigravity } from "./orca-antigravity.mjs";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -7,10 +8,10 @@ import { readCodexSessionQuota } from "./providers/codex.mjs";
 import { normalizeKimiUsage } from "./providers/kimi.mjs";
 import { clampPercent, durationToWindow, toIsoTime } from "./shared.mjs";
 
-async function snapshot(path) {
+async function snapshot(path, maxSize = 256 * 1024) {
   if (!path) return null;
   const info = await lstat(path);
-  if (!info.isFile() || info.size > 256 * 1024) return null;
+  if (!info.isFile() || info.size > maxSize) return null;
   return JSON.parse(await readFile(path, "utf8"));
 }
 
@@ -59,7 +60,9 @@ async function localReading(id, env, now) {
     case "grok": return readGrokCache(join(homedir(), "Library/Application Support/Grok Bot/sand-client-persistence"), now);
     case "antigravity":
     case "kimi": {
-      const data = await snapshot(env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`]);
+      const path = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`];
+      const data = await snapshot(path, id === "antigravity" ? 8 * 1024 * 1024 : undefined);
+      if (id === "antigravity" && data?.series) return orcaAntigravity(data, now);
       const updatedAt = toIsoTime(data?.capturedAt);
       if (!updatedAt || Date.parse(updatedAt) > now) return null;
       const card = id === "kimi"

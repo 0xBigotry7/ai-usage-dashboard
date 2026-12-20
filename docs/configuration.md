@@ -325,3 +325,24 @@ USAGE_HUB_DISABLE_PROVIDERS=claude npm run local
 
 The value is a comma-separated list of provider ids and can live in
 `~/.usage-hub/env`.
+
+### Separate local and remote accounts on macOS
+
+For Antigravity, Codex, Grok or Kimi, open the source editor and enable
+**Separate local and remote accounts** only if the existing remote snapshot
+represents a different account. Enter two distinct, short display aliases.
+This adds no login or quota request. Local collection still follows the
+selected method. The remote card requires an existing cloud snapshot.
+Both split cards are excluded from outgoing sync, so this Mac cannot replace
+the remote quota with its local one. Other sources keep their sync settings.
+
+Each source has one local and one remote slot. History follows the slot,
+even after renaming it. Old unsplit history is retained separately. Switching
+login within a slot does not create a new identity. This does not support
+multiple simultaneous local logins or automatic account detection.
+
+For Antigravity passive collection, the snapshot file can also be an existing
+Orca v1 usage-readings JSON file. Only local default Gemini weekly and
+five-hour points with valid future resets are used. Orca stores changes, so
+a reading can be old even when Orca is running. Choose Passive to prevent
+account queries when readings are old or missing.

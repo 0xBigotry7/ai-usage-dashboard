@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { accountCards, canPublish } from "../collector/account-cards.mjs";
+import { orcaAntigravity } from "../collector/orca-antigravity.mjs";
+import { withGauges } from "../collector/gauge.mjs";
+import { widgetSnapshot } from "../collector/desktop-preferences.mjs";
+
+const now = 1800000000000;
+const point = [now / 1000 - 5000, 13, now / 1000 + 1000];
+const data = { version: 1, series: {
+  "local|antigravity|default|gemini-weekly": { windowMinutes: 10080, points: [point] },
+  "local|antigravity|default|gemini-5h": { windowMinutes: 300, points: [[point[0], 18, now / 1000]] },
+  "remote|antigravity|default|gemini-weekly": { windowMinutes: 10080, points: [[point[0], 67, point[2]]] },
+} };
+
+test("Orca uses only local Gemini changes, preserves age and drops reset windows", () => {
+  const card = orcaAntigravity(data, now);
+  assert.deepEqual(card.windows.map(w => w.usedPercent), [13]);
+  assert.equal(Date.parse(card.updatedAt), point[0] * 1000);
+  assert.equal(orcaAntigravity(data, point[2] * 1000), null);
+  assert.equal(orcaAntigravity(data, point[0] * 1000 - 1), null);
+});
+
+test("split accounts keep independent stable IDs and do not sync either card", () => {
+  for (const id of ["antigravity", "codex", "grok", "kimi"]) {
+    const a = { ...orcaAntigravity(data, now), id };
+    const b = { ...a, sourceKind: "remote_snapshot", updatedAt: new Date(now).toISOString() };
+    const settings = { separateAccounts: true, localAlias: "Work", remoteAlias: "Home" };
+    const desktop = { sources: { [id]: settings } };
+    const cards = accountCards([a], [b], desktop);
+    assert.deepEqual(cards.map(c => c.id), [id + "--local", id + "--remote"]);
+    assert.equal(cards.filter(canPublish).length, 0);
+    assert.equal(withGauges(cards).filter(c => c.gauge).length, 2);
+    assert.deepEqual(widgetSnapshot({providers:cards}, true, now).pools.map(p => p.stale), [false,true]);
+    settings.localAlias = "New";
+    assert.equal(accountCards([a], [], desktop)[0].id, cards[0].id);
+    assert.deepEqual(accountCards([a], [b], {sources:{}}), [a]);
+    settings.mode = "off";
+    assert.deepEqual(accountCards([a], [b], desktop), []);
+  }
+});
+
+test("percentage-only windows cannot interrupt another account's history", async () => {
+  const { HistoryStore } = await import("../collector/history.mjs");
+  const history = new HistoryStore(":memory:");
+  try {
+    const card = { state:"ready", updatedAt:new Date().toISOString(), windows:[{id:"weekly", usedPercent:10}] };
+    history.save(["grok", "antigravity--local", "antigravity--remote"].map(id => ({...card,id})));
+    assert.equal(history.recent().length, 3);
+  } finally {
+    history.close();
+  }
+});

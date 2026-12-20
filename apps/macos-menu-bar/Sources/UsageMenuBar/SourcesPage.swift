@@ -201,7 +201,7 @@ struct SourcesPage: View {
     // A key source with a key, or with a reading, gets a line of its own;
     // the rest share one line that offers to connect them.
     private func inUse(_ source: SourceSetup) -> Bool {
-        if store.providers.contains(where: { $0.id == source.id }) { return true }
+        if store.providers.contains(where: { $0.id == source.id || $0.id == source.id + "--local" }) { return true }
         if mode(source.id) == "off" { return true }
         return model.statuses[source.id]?.fields.contains { $0.set } ?? false
     }
@@ -361,7 +361,7 @@ struct SourcesPage: View {
     }
 
     private func line(_ source: SourceSetup) -> some View {
-        let provider = store.providers.first { $0.id == source.id }
+        let provider = store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
         let status = model.statuses[source.id]
         let isOpen = expanded == source.id
         let isKeyed = source.fields.contains { $0.kind == "secret" }
@@ -657,6 +657,17 @@ struct SourceEditor: View {
                         } else if draft.mode != "off" {
                             Text(source.help).font(.caption).foregroundStyle(.secondary)
                         }
+                        if ["antigravity", "codex", "grok", "kimi"].contains(source.id), draft.mode != "off" {
+                            Toggle(tr("Separate local and remote accounts"), isOn: $draft.separateAccounts)
+                            if draft.separateAccounts {
+                                HStack {
+                                    TextField(tr("Local alias"), text: $draft.localAlias)
+                                    TextField(tr("Remote alias"), text: $draft.remoteAlias)
+                                }
+                                Text(tr("Uses an existing remote snapshot. Both cards stay on this Mac."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         if draft.mode == "on" {
                             ForEach(source.fields.filter(showField)) { field in fieldView(field) }
                         } else {
@@ -731,7 +742,7 @@ struct SourceEditor: View {
             await store.applyConnections()
             saved()
             working = false
-            let provider = store.providers.first { $0.id == source.id }
+            let provider = store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
             if draft.mode == "off" {
                 result = tr("Saved. %@ is off.", source.name)
             } else if let provider, provider.state == "ready" {

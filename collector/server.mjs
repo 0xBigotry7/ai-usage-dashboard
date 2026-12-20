@@ -1,3 +1,4 @@
+import { accountCards, canPublish, separates } from "./account-cards.mjs";
 import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { collectLocalProviders } from "./providers/index.mjs";
@@ -46,7 +47,7 @@ function outboundSnapshot(snapshot) {
       startedAt: snapshot.collector.startedAt,
     },
     providers: snapshot.providers
-      .filter((provider) => provider.sourceKind !== "remote_snapshot" && provider.sourceKind !== "manual")
+      .filter(canPublish)
       .map((provider) => ({
         id: provider.id,
         name: provider.name,
@@ -114,9 +115,9 @@ async function refresh({ forceLocal = false } = {}) {
     });
     const remoteProviders = await collectRemoteSnapshotProviders(
       process.env,
-      localProviders.map((provider) => provider.id),
+      localProviders.filter(p => !separates(p.id, desktop)).map((provider) => provider.id),
     );
-    const collected = [...localProviders, ...remoteProviders.filter(p => sourceConfiguration(p.id, desktop, process.env).mode !== "off")];
+    const collected = accountCards(localProviders, remoteProviders.filter(p => sourceConfiguration(p.id, desktop, process.env).mode !== "off"), desktop);
     const generatedAt = new Date();
     try {
       history.save(collected, generatedAt);
@@ -225,7 +226,7 @@ const server = createServer(async (request, response) => {
         return;
       }
       const {widgetEnabled, sources} = await readDesktopPreferences();
-      const visible = latest.providers.filter(p => sources[p.id]?.mode !== "off");
+      const visible = latest.providers.filter(p => sources[p.id.replace(/--(local|remote)$/, "")]?.mode !== "off");
       sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled), origin);
       return;
     }
