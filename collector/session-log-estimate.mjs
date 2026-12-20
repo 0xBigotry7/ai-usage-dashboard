@@ -148,6 +148,7 @@ async function readTokenCountRecords(path) {
   let inheritedCounter = null;
   let parentRolloutId = null;
   let oversizedLines = 0;
+  let latestQuota = null;
 
   for await (const line of boundedJsonlLines(path, () => {
     oversizedLines += 1;
@@ -196,6 +197,20 @@ async function readTokenCountRecords(path) {
     if (event.payload?.type !== "token_count") continue;
 
     const timestamp = new Date(event.timestamp).getTime();
+    // Some quota-only events have no token counters.
+    const limits = event.payload.rate_limits;
+    if (event.type === "event_msg" && limits && (limits.limit_id == null || limits.limit_id === "codex") &&
+        Number.isFinite(timestamp) && timestamp <= Date.now() && (!latestQuota || timestamp >= latestQuota.timestamp)) {
+      const windows = [limits.primary, limits.secondary].flatMap((entry) => {
+        const window = normalizedRateLimitWindow(entry);
+        const used = entry?.used_percent;
+        if (!window || !Number.isFinite(used) || used < 0 || used > 100 ||
+            window.windowSeconds > 31 * 86400 || window.resetsAtMs <= timestamp ||
+            window.resetsAtMs > timestamp + window.windowSeconds * 1000 + 300000) return [];
+        return [{ ...window, usedPercent: used }];
+      });
+      if (windows.length) latestQuota = { timestamp, windows };
+    }
     const totalTokens = finiteTokenCount(
       event.payload?.info?.total_token_usage?.total_tokens,
     );
@@ -242,7 +257,7 @@ async function readTokenCountRecords(path) {
       model,
     });
   }
-  return { rolloutId, parentRolloutId, records, oversizedLines };
+  return { rolloutId, parentRolloutId, records, oversizedLines, latestQuota };
 }
 
 function cumulativeStateKey(record) {
@@ -631,10 +646,10 @@ function sessionLogEstimate(
 export async function estimateCodexSessionLogTokenEstimates(
   env = process.env,
   now = Date.now(),
+  quota = null,
 ) {
-  if (/^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CODEX_LOG_ESTIMATE || "")) {
-    return [];
-  }
+  const skipEstimates = /^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CODEX_LOG_ESTIMATE || "");
+  if (!quota && skipEstimates) return [];
 
   const fallbackSinceMs = now - WEEK_SECONDS * 1000;
   const codexHome = env.CODEX_HOME || join(homedir(), ".codex");
@@ -698,6 +713,10 @@ export async function estimateCodexSessionLogTokenEstimates(
         }
       }
       visitedPaths.add(path);
+      const reading = result.latestQuota;
+      if (quota && reading && reading.timestamp <= now && (!quota.latest || reading.timestamp > quota.latest.timestamp)) {
+        quota.latest = reading;
+      }
       for (const record of result.records) records.push(record);
       oversizedLineCount += result.oversizedLines;
       if (
@@ -729,6 +748,7 @@ export async function estimateCodexSessionLogTokenEstimates(
   for (const path of fileCache.keys()) {
     if (!visitedPaths.has(path)) fileCache.delete(path);
   }
+  if (skipEstimates) return [];
   const firstRecordByRollout = new Map();
   for (const record of records) {
     const rolloutId = record.rolloutId || record.sessionId;

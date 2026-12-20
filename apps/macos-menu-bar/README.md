@@ -41,7 +41,7 @@ is the app's own and isn't shared with the widget.
 
 ## Choose data sources
 
-Open **Connections** to set each source to **Automatic**, **On**, or **Off**.
+Open **Sources** to set each source to **Automatic**, **On**, or **Off**.
 Automatic follows existing collector detection and environment settings. On
 enables the selected adapter and displays its supported connection fields.
 Select a local CLI, a client profile or snapshot, or enter a provider API
@@ -94,6 +94,48 @@ collector already listening on port 4317 is adopted instead of duplicated.
 Provider request cadence and backoff remain controlled by the collector itself.
 
 The application requires macOS 14 or newer.
+
+### Choose a quota method
+
+Open **Sources → Edit** for Codex, Claude Code, Grok Build, Antigravity or
+Kimi Code. **Collect** controls whether a source runs. **Quota** controls how
+an enabled source reads its limits. Selecting a method switches Automatic to
+On so a local file works without a configured account. Save to apply.
+
+| Method | What happens on each collector cycle or manual refresh |
+| --- | --- |
+| Default | Retain the existing provider behavior, including configured fallbacks. Older settings use this mode. |
+| Passive | Read local data only. Show the original timestamp or a waiting state. Never probe the provider executable, read sign-in credentials or query the provider for that source. |
+| Hybrid | Prefer a valid local reading up to 10 minutes old (45 for Claude). Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
+| Active | Use the existing account reader for quota. Local token totals remain independent. |
+| Collect → Off | Skip the source and hide its card. |
+
+Use **Passive** when contacting the provider is unacceptable. **Hybrid**
+can send a request immediately on save if no recent reading exists. Saving
+does not cancel requests already in progress. A refresh can check other
+enabled sources too. These choices control this collector only. They do
+not disable the provider app's own activity or independently configured
+dashboard sync. Use a matching collector build because older collectors
+do not understand the method field.
+
+| Source | Passive input |
+| --- | --- |
+| Codex | Latest valid account quota in a local session’s `token_count` event under the selected Codex data folder. Review-specific limits are ignored. Use separate folders for separate accounts. |
+| Claude Code | Existing [status-line snapshot](../../collector/claude-statusline.mjs) selected in the editor. Passive and Hybrid suppress the separate Fable reader so it cannot start another account query. |
+| Grok Build | A single personal Grok Bot weekly cache on macOS. Ambiguous profiles, team seats and expired caches are ignored. |
+| Antigravity | A JSON file containing `capturedAt` (ISO time) and `report` (saved tab-separated agy usage output). |
+| Kimi Code | A JSON file containing `capturedAt` and `report` (saved usage response object). |
+
+The last two files must already be produced by a trusted local process.
+The dashboard does not create a scheduled query to populate them. Keep the
+account used for local data and any active fallback the same. The collector
+does not join windows across readings or verify that two accounts match.
+
+For example, a Kimi snapshot with synthetic data looks like this.
+
+```json
+{"capturedAt":"2026-01-01T00:00:00Z","report":{"usage":{"used":2,"limit":10}}}
+```
 
 ## Offline demo and documentation screenshots
 

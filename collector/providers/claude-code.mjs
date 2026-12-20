@@ -116,6 +116,20 @@ function subscriptionQuota(oauth, snapshot) {
   return { windows: [], readAt: null, source: null, sourceKind: "session_logs", note: unavailable };
 }
 
+export async function readClaudeStatusLine(env) {
+  const snapshot = await readClaudeQuota(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim());
+  if (!snapshot) return null;
+  return {
+    ...baseProvider(CLAUDE, null),
+    state: "ready",
+    updatedAt: snapshot.capturedAt,
+    windows: snapshot.windows,
+    source: STATUS_LINE_SOURCE,
+    sourceKind: "status_line",
+    message: null,
+  };
+}
+
 export async function collectClaudeCodeUsage(env = process.env) {
   const quotaPath = env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
   const [oauth, snapshot] = await Promise.all([

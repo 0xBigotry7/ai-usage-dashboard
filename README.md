@@ -92,6 +92,8 @@ From a source checkout, `npm run configure:kimi` and
 
 ## macOS menu bar
 
+In **Sources → Edit**, choose local-only quota readings, active queries, or a local-first hybrid for each supported source. See [quota methods](apps/macos-menu-bar/README.md#choose-a-quota-method) for supported inputs and fallback rules.
+
 ```bash
 npm run build:menubar
 open "dist/AI Usage Dashboard Menu Bar.app"

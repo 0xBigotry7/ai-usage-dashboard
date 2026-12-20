@@ -13,6 +13,8 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- macOS Sources now supports passive, hybrid and active quota collection for Codex, Claude Code, Grok Build, Antigravity and Kimi Code. Existing settings keep their previous behavior.
+
 - macOS: cards can be put in any order. Hold a card and drag it; the
   others slide aside to make room, and the order is kept. The same order
   can be set from the list under Settings › Cards. The lines on a card

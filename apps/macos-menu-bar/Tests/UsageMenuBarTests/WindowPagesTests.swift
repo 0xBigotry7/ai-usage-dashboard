@@ -3,6 +3,17 @@ import XCTest
 @testable import UsageMenuBar
 
 final class WindowPagesTests: XCTestCase {
+    func testQuotaMethodPreservesLegacyPreferencesAndRoundTrips() throws {
+        let old = Data(#"{"mode":"on","values":{"CODEX_HOME":"fixture"}}"#.utf8)
+        var choice = try JSONDecoder().decode(ConnectionChoice.self, from: old)
+        XCTAssertEqual(choice.method, "default")
+        choice.method = "passive"
+        let bytes = try JSONEncoder().encode(choice)
+        let saved = try JSONDecoder().decode(ConnectionChoice.self, from: bytes)
+        XCTAssertEqual(saved.method, "passive")
+        XCTAssertEqual(saved.values["CODEX_HOME"], "fixture")
+    }
+
     func testHistoryKeepsTheLastReadingInEachBucketAndStoresWhatWasLeft() throws {
         let json = """
         {"points": [

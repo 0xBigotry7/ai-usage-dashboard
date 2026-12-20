@@ -116,7 +116,7 @@ async function refresh({ forceLocal = false } = {}) {
       process.env,
       localProviders.map((provider) => provider.id),
     );
-    const collected = [...localProviders, ...remoteProviders.filter(p => desktop.sources[p.id]?.mode !== "off")];
+    const collected = [...localProviders, ...remoteProviders.filter(p => sourceConfiguration(p.id, desktop, process.env).mode !== "off")];
     const generatedAt = new Date();
     try {
       history.save(collected, generatedAt);

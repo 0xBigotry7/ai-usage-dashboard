@@ -206,8 +206,13 @@ struct SourcesPage: View {
         return model.statuses[source.id]?.fields.contains { $0.set } ?? false
     }
 
+    private func blockedByClaude(_ id: String) -> Bool {
+        id == "claude-fable" && ["passive", "hybrid"].contains(preferences.choices.sources["claude"]?.method ?? "default")
+    }
+
     private func mode(_ id: String) -> String {
-        preferences.choices.sources[id]?.mode ?? model.statuses[id]?.mode ?? "auto"
+        if blockedByClaude(id) { return "off" }
+        return preferences.choices.sources[id]?.mode ?? model.statuses[id]?.mode ?? "auto"
     }
 
     var body: some View {
@@ -248,7 +253,8 @@ struct SourcesPage: View {
         }
         .task { await model.check() }
         .sheet(item: $editing) { source in
-            SourceEditor(source: source, choices: keyed.filter { !inUse($0) || $0.id == source.id },
+            SourceEditor(source: source, choices: keyed.contains(where: { $0.id == source.id })
+                         ? keyed.filter { !inUse($0) || $0.id == source.id } : [source],
                          status: model.statuses, store: store, preferences: preferences) {
                 Task { await model.check() }
             }
@@ -329,7 +335,7 @@ struct SourcesPage: View {
 
     private func condition(_ source: SourceSetup, _ provider: UsageProvider?) -> Condition {
         if mode(source.id) == "off" { return Condition(color: Color.secondary.opacity(0.4), text: tr("Off")) }
-        let isCommandLine = source.fields.contains { $0.kind == "executable" }
+        let isCommandLine = source.fields.contains { $0.kind == "executable" } && preferences.choices.sources[source.id]?.method != "passive"
         guard let provider else {
             if store.lastUpdated == nil { return Condition(color: .secondary, text: tr("Waiting for the collector")) }
             return Condition(color: Color.secondary.opacity(0.4), text: tr("Not set up"), fix: .setUp)
@@ -377,12 +383,13 @@ struct SourcesPage: View {
                 }
                 Spacer(minLength: 6)
                 fixButton(state.fix, source: source, status: status)
-                if isKeyed, state.fix != .setUp {
+                if isKeyed || source.supportsMethods, state.fix != .setUp {
                     Button(tr("Edit…")) { editing = source }.controlSize(.small)
                 }
                 Toggle(source.name, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                    .help(tr("Collect and show %@", source.name))
+                    .disabled(blockedByClaude(source.id))
+                    .help(blockedByClaude(source.id) ? tr("Fable follows Claude’s account access.") : tr("Collect and show %@", source.name))
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
                 } label: {
@@ -462,7 +469,7 @@ struct SourcesPage: View {
             }
             HStack(spacing: 8) {
                 Button(tr("Change…")) { editing = source }
-                if signInCommand(source.id, status) != nil {
+                if signInCommand(source.id, status) != nil, preferences.choices.sources[source.id]?.method != "passive", !blockedByClaude(source.id) {
                     signInButton(source, status: status, title: tr("How to sign in…"))
                 }
                 Button(tr("Check again")) { Task { await store.refresh(collect: true); await model.check() } }
@@ -508,7 +515,7 @@ struct SourcesPage: View {
     private func turn(_ id: String, on: Bool) {
         let saved = preferences.save { choices in
             var choice = choices.sources[id] ?? ConnectionChoice()
-            choice.mode = on ? (choice.values.values.contains { !$0.isEmpty } ? "on" : "auto") : "off"
+            choice.mode = on ? (choice.method != "default" || choice.values.values.contains { !$0.isEmpty } ? "on" : "auto") : "off"
             choices.sources[id] = choice
         }
         if saved { Task { await store.applyConnections(); await model.check() } }
@@ -629,22 +636,48 @@ struct SourceEditor: View {
                         result = nil
                     }
                 }
-                Text(source.method).font(.subheadline)
-                Text(source.help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Picker(tr("Collect"), selection: $draft.mode) {
-                    Text(tr("Automatic")).tag("auto")
-                    Text(tr("On")).tag("on")
-                    Text(tr("Off")).tag("off")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker(tr("Collect"), selection: $draft.mode) {
+                            Text(tr("Automatic")).tag("auto")
+                            Text(tr("On")).tag("on")
+                            Text(tr("Off")).tag("off")
+                        }
+                        .pickerStyle(.segmented)
+                        if source.supportsMethods && draft.mode != "off" {
+                            Picker(tr("Quota"), selection: $draft.method) {
+                                Text(tr("Default")).tag("default")
+                                Text(tr("Passive")).tag("passive")
+                                Text(tr("Hybrid")).tag("hybrid")
+                                Text(tr("Active")).tag("active")
+                            }
+                            .pickerStyle(.segmented)
+                            Text(methodHelp(source)).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if draft.mode != "off" {
+                            Text(source.help).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if draft.mode == "on" {
+                            ForEach(source.fields.filter(showField)) { field in fieldView(field) }
+                        } else {
+                            Text(tr(draft.mode == "auto" ? "Follow the collector’s existing configuration and detection rules." : "Skip collection for this source."))
+                                .font(.caption)
+                        }
+                        if draft.mode == "on" && draft.method != "passive" {
+                            Text(tr("API keys are stored only in the owner-readable local settings file. Leave an override empty to use the collector’s existing configuration."))
+                                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 6)
                 }
-                .pickerStyle(.segmented)
-                if draft.mode == "on" {
-                    ForEach(source.fields) { field in fieldView(field) }
-                } else {
-                    Text(tr(draft.mode == "auto" ? "Follow the collector’s existing configuration and detection rules." : "Skip collection for this source."))
-                        .font(.caption)
+                .onChange(of: draft.method) {
+                    if draft.method != "default" && draft.mode == "auto" { draft.mode = "on" }
+                    result = nil
                 }
-                Text(tr("API keys are stored only in the owner-readable local settings file. Leave an override empty to use the collector’s existing configuration."))
-                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .onChange(of: draft.mode) { result = nil }
+                .onChange(of: draft.values) { result = nil }
+                .disabled(working)
                 Spacer(minLength: 0)
                 HStack {
                     if let result { Text(result).font(.caption).lineLimit(2) }
@@ -660,7 +693,34 @@ struct SourceEditor: View {
             }
         }
         .padding(18)
-        .frame(width: 480, height: 420)
+        .frame(width: 500, height: 470)
+    }
+
+    private func showField(_ field: SourceField) -> Bool {
+        guard source?.supportsMethods == true else { return true }
+        switch draft.method {
+        case "passive": return field.key == "CODEX_HOME" || field.key.hasSuffix("_QUOTA_FILE")
+        case "active": return !field.key.hasSuffix("_QUOTA_FILE")
+        case "default": return sourceID == "claude" || !field.key.hasSuffix("_QUOTA_FILE")
+        default: return true
+        }
+    }
+
+    private func methodHelp(_ source: SourceSetup) -> String {
+        let local: String
+        switch source.id {
+        case "codex": local = "Codex · token_count"
+        case "claude": local = "Claude Code · StatusLine"
+        case "grok": local = "Grok Bot · weekly-usage.cache"
+        default: local = source.name + " · JSON"
+        }
+        let note = source.id == "claude" ? " " + tr("Fable follows Claude’s account access.") : ""
+        switch draft.method {
+        case "passive": return local + " — " + tr("Read local data only, even on refresh.") + note
+        case "hybrid": return local + " — " + tr("Query the account only if local data is missing or stale.") + note
+        case "active": return tr("Use the configured account query for quota.")
+        default: return source.help
+        }
     }
 
     private func save(_ source: SourceSetup) {
