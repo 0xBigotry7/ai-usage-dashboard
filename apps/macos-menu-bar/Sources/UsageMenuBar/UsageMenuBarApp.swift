@@ -2060,39 +2060,11 @@ private struct AppMark: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.10, green: 0.13, blue: 0.14),
-                                Color(red: 0.04, green: 0.07, blue: 0.08),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
-                HStack(alignment: .bottom, spacing: 2.5) {
-                    meterTrack(height: 13, fillHeight: 6, color: .green)
-                    meterTrack(
-                        height: 21,
-                        fillHeight: 13,
-                        color: Color(red: 0.14, green: 0.91, blue: 0.67)
-                    )
-                    meterTrack(
-                        height: 16,
-                        fillHeight: 8,
-                        color: Color(red: 0.08, green: 0.74, blue: 0.82)
-                    )
+            MeterTile()
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 1)
                 }
-                .padding(.bottom, 7)
-            }
-            .frame(width: 36, height: 36)
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-            }
 
             Circle()
                 .fill(needsAttention ? Color.orange : Color.green)
@@ -2112,21 +2084,6 @@ private struct AppMark: View {
                 : tr("AI usage; data is healthy")
         )
         .help(tr(needsAttention ? "Some providers need attention" : "Data is healthy"))
-    }
-
-    private func meterTrack(
-        height: CGFloat,
-        fillHeight: CGFloat,
-        color: Color
-    ) -> some View {
-        ZStack(alignment: .bottom) {
-            Capsule()
-                .fill(Color.primary.opacity(0.09))
-            Capsule()
-                .fill(color)
-                .frame(height: fillHeight)
-        }
-        .frame(width: 5, height: height)
     }
 }
 
@@ -3157,7 +3114,6 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var store = UsageStore()
     private var dashboardWindow: NSWindow?
     private var dashboardCloseObserver: NSObjectProtocol?
-    private var hasDockIcon = false
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
@@ -3404,16 +3360,6 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         let menuBarItemShown = UserDefaults.standard.bool(forKey: "showMenuBarItem")
         let wanted: NSApplication.ActivationPolicy = windowExists || !menuBarItemShown ? .regular : .accessory
         if NSApp.activationPolicy() != wanted { NSApp.setActivationPolicy(wanted) }
-        if wanted == .regular, !hasDockIcon {
-            // The bundle ships no icon file, so the Dock would show a blank
-            // placeholder. Draw the dashboard's own mark instead.
-            let renderer = ImageRenderer(content: AppMark(needsAttention: false).frame(width: 36, height: 36).scaleEffect(6).frame(width: 256, height: 256))
-            renderer.scale = 2
-            if let icon = renderer.nsImage {
-                NSApp.applicationIconImage = icon
-                hasDockIcon = true
-            }
-        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -3577,6 +3523,21 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
 private struct UsageMenuBarApp: App {
     @NSApplicationDelegateAdaptor(UsageMenuBarDelegate.self)
     private var appDelegate
+
+    init() {
+        // `--export-icon <folder>.iconset` draws the app icon at every size
+        // and quits before the app starts; see AppIcon.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of: "--export-icon"), arguments.indices.contains(flag + 1) {
+            do {
+                try AppIcon.export(to: URL(fileURLWithPath: arguments[flag + 1], isDirectory: true))
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("Could not export the app icon: \(error)\n".utf8))
+                exit(1)
+            }
+        }
+    }
 
     var body: some Scene {
         Settings {
