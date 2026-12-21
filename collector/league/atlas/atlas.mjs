@@ -37,7 +37,6 @@ export function countRows(data,r) {
 const by=id=>document.getElementById(id);
 const num=n=>n.toLocaleString('en-US');
 const short=n=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(n);
-const money=(n,c='USD')=>Number.isFinite(n)?(c==='USD'?'$':(c??'')+' ')+short(n):'—';
 function el(parent,tag,text,cls) {
   const node=document.createElement(tag);
   if(text!==undefined)node.textContent=text;
@@ -133,7 +132,7 @@ function table(p,entries,t) {
       if(i && entries[i-1]?.value!==r.value) place=i+1;
       const line=div(list,r.mine?'row mine':'row');
       el(line,'em','#'+(r.place??place));
-      const title=div(line);el(title,'b',r.name);
+      const title=div(line);if(r.open)btn(title,r.name+'  ›',r.open,'person');else el(title,'b',r.name);
       if(r.note)el(title,'div',r.note,'note');
       const meter=el(line,'meter');meter.max=max;meter.value=r.value;
       el(line,'strong',short(r.value)).title=num(r.value);
@@ -146,22 +145,15 @@ const agents={codex:'Codex',claude:'Claude Code',kimi:'Kimi Code',antigravity:'A
 function linkText(p,url){
   if(typeof url==='string' && url.startsWith('https://'))el(p,'p',url,'source');
 }
-function library(root,db,t,capital) {
-  const tabs=capital?['events','orgs','metrics','capex']:['models','benchmarks'];
-  const labels=capital?[t('Deals','事件'),t('Organizations','机构'),t('Financials','财务指标'),t('CapEx','资本支出')]:
-    [t('Model catalog','模型库'),t('Benchmarks','基准测试')];
-  hero(capital?'Capital  /  Tokscale':'Models  /  models.dev',capital?db.events.length+' '+t('events','项事件'):db.models.length+' '+t('models','个模型'),
-    capital?t('Funding, deals and filings. Figures have different bases.','融资、交易与披露。各金额的统计口径不同。'):
+function library(root,db,t) {
+  const tabs=['models','benchmarks'];
+  const labels=[t('Model catalog','模型库'),t('Benchmarks','基准测试')];
+  hero('Models  /  models.dev',db.models.length+' '+t('models','个模型'),
       t('List prices in USD per million tokens. Check the snapshot date.','每百万 Token 的美元标价，注意快照日期。'),
-    capital?[[t('Organizations','机构'),db.orgs.length],[t('CapEx series','资本支出序列'),db.capex.series.length],[t('Latest event','最近事件'),db.events[0].date]]:
-      [[t('Benchmarks','基准'),db.benchmarks.length],[t('Price snapshot','价格快照'),db.pricesAt.slice(0,10)]],capital?6:5);
+      [[t('Benchmarks','基准'),db.benchmarks.length],[t('Price snapshot','价格快照'),db.pricesAt.slice(0,10)]],5);
   const tools=div(root,'tools'),filter=div(root,'tools'),grid=div(root,'grid');
   const input=el(filter,'input');input.type='search';input.placeholder=t('Search names or keywords','搜索名称或关键词');
   const options=div(filter,'tools');
-  const org=id=>db.orgs.find(x=>x.id===id)?.name??id;
-  const source=(p,id)=>{
-    const s=db.sources[id];if(s){el(p,'b',s.publisher+' · '+s.date);linkText(p,s.url);}
-  };
   let tab,items,limit,compare=[];
   const compareBar=div(root,'tools');
   root.insertBefore(compareBar,grid);
@@ -197,12 +189,6 @@ function library(root,db,t,capital) {
     }).disabled=compare.length>=3 || compare.includes(m);
     prices(p,m);scores(p,m);
   }
-  function event(e){
-    const p=modal(e.title);el(p,'small',e.date+' · '+e.kind+' · '+e.status);
-    el(p,'p',e.summary);
-    for(const a of e.amounts)el(p,'p',[a.label,a.basis,money(a.value,a.currency),a.status].filter(Boolean).join(' · '));
-    for(const id of e.sources)source(p,id);
-  }
   function draw(){
     grid.replaceChildren();
     const needle=input.value.trim().toLowerCase();
@@ -235,27 +221,6 @@ function library(root,db,t,capital) {
         }]);draw();
       };
       select(options,db.benchmarks.map(b=>[b.id,b.name]),db.benchmarks[0].id,update);update(db.benchmarks[0].id);
-    }else if(tab==='events'){
-      const update=key=>{
-        items=db.events.filter(e=>key==='all'||e.kind===key).map(e=>[e.title,e.kind+' · '+e.date,
-          e.parties.map(org).join(' / ')+' · '+e.status,()=>event(e)]);draw();
-      };
-      select(options,[['all',t('All types','全部类型')],...[...new Set(db.events.map(e=>e.kind))].map(x=>[x,x])],'all',update);update('all');
-    }else if(tab==='orgs'){
-      items=db.orgs.map(o=>[o.name,o.status??'—',(o.categories??[]).join(' · '),()=>{
-        const p=modal(o.name);const rows=db.events.filter(e=>e.parties.includes(o.id));
-        el(p,'small',rows.length+' '+t('related events','项相关事件'));
-        rows.forEach(e=>btn(p,e.date+' · '+e.title,()=>event(e)));
-      }]);
-    }else if(tab==='metrics'){
-      items=db.metrics.map(m=>[org(m.org),m.asOf,m.label+' · '+money(m.value,m.currency),()=>{
-        const p=modal(org(m.org));el(p,'b',m.label);el(p,'p',[m.asOf,m.status,m.basis,money(m.value,m.currency)].join(' · '));source(p,m.sourceId);
-      }]);
-    }else{
-      items=db.capex.series.map(s=>[org(s.org),'SEC · '+s.cik,s.lineItem,()=>{
-        const p=modal(org(s.org));el(p,'p',db.capex.definition);
-        for(const f of [...s.facts].sort((a,b)=>b.end.localeCompare(a.end)))el(p,'p',f.start+' → '+f.end+' · '+money(f.value,s.currency)+' · '+f.form+' · '+f.accession);
-      }]);
     }
     draw();
   }
@@ -264,33 +229,168 @@ function library(root,db,t,capital) {
   change(tabs[0]);
 }
 
+// The contribution total is authoritative. Never add client or model splits to it.
+export function publicDays(input) {
+  const rows=[],utc={},seen=new Set();
+  for(const d of input.contributions){
+    if(!/^\d{4}-\d\d-\d\d$/.test(d.date) || day(Date.parse(d.date))!==d.date || seen.has(d.date))throw Error();
+    seen.add(d.date);
+    const total=d.totals.tokens;
+    if(!Number.isSafeInteger(total)||total<0)throw Error();
+    if(!total)continue;
+    utc[d.date]=total;
+    for(const c of d.clients??[])for(const [model,m] of Object.entries(c.models??{})){
+      if(Number.isSafeInteger(m.tokens)&&m.tokens>0)rows.push({date:d.date,model,source:String(c.client),total:m.tokens});
+    }
+  }
+  return {rows,utc,mix:input.contributions.map(d=>({date:d.date,total:d.totals.tokens,
+    cache:d.tokenBreakdown?.cacheRead,output:d.tokenBreakdown?.output,write:d.tokenBreakdown?.cacheWrite}))};
+}
+function breakdown(rows,r){
+  const a=rows.filter(x=>x.date>=r.start&&x.date<=r.end&&x.total>0);
+  const sum=k=>a.reduce((n,x)=>n+x[k],0);
+  if(!a.length||a.some(x=>['cache','output','write'].some(k=>!Number.isSafeInteger(x[k])||x[k]<0)||x.cache+x.output+x.write>x.total))return;
+  const total=sum('total'),read=sum('cache'),output=sum('output'),write=sum('write');
+  return [total-read-write-output,output,read,write];
+}
+function calendar(root,days,t,open){
+  if(!days.length)return;
+  const box=div(root,'block'),line=div(box,'line');
+  el(line,'h3',t('Contributions','活跃日历'));
+  const hover=el(line,'small');
+  const map=new Map(days),peak=Math.max(...map.values());
+  const last=Date.parse(days.at(-1)[0]),first=Math.max(Date.parse(days[0][0]),last-363*unit);
+  const grid=div(box,'calendar');
+  const compact=last-first<31*unit;
+  if(compact)grid.classList.add('compact');
+  const pad=compact?0:(new Date(first).getUTCDay()+6)%7;
+  for(let i=0;i<pad;i++)div(grid,'');
+  for(let ms=first;ms<=last;ms+=unit){
+    const d=day(ms),n=map.get(d);
+    const b=btn(grid,'',()=>open(d),'cell');
+    if(compact)b.textContent=d.slice(-2);
+    b.disabled=!n;
+    b.dataset.level=n?Math.ceil(5*Math.sqrt(n/peak)):0;
+    b.title=d+' · '+(n?num(n):t('No record','无记录'));
+    b.setAttribute('aria-label',b.title);
+    b.onfocus=b.onpointerenter=()=>hover.textContent=b.title;
+    if(ms===last)hover.textContent=b.title;
+  }
+  const foot=div(box,'line');
+  el(foot,'small',day(first)+' — '+day(last));
+  const legend=div(foot,'tools');el(legend,'small',t('Less','少'));
+  for(let i=1;i<=5;i++)div(legend,'cell').dataset.level=i;
+  el(legend,'small',t('More','多'));
+  grid.scrollLeft=grid.scrollWidth;
+}
+function profileView(root,input,r,t,history,label,note,stats){
+  const {total,days}=stats;
+  const mix=breakdown(input.mix??input.rows,r);
+  const cache=mix?(100*mix[2]/mix.reduce((a,b)=>a+b)).toFixed(1)+'%':'—';
+  let best=0,run=0,last=-Infinity;
+  for(const [d] of days){
+    run=Date.parse(d)-last===unit?run+1:1;best=Math.max(best,run);last=Date.parse(d);
+  }
+  hero(label,total?num(total):'—',note,[
+    [t('Active days','活跃天数'),days.length],[t('Best streak','最长连续天数'),best],
+    [t('Peak day','单日峰值'),days.length?short(Math.max(...days.map(x=>x[1]))):'—'],
+    [t('Cache reads','缓存读取'),cache]]);
+  if(!days.length){
+    el(root,'p',t('No daily records in this range. Missing days are not zeros.','所选日期没有可用明细，缺失日期不计作零。'));return;
+  }
+  function details(p,s,parts){
+    if(parts){
+      const box=div(p,'block');el(box,'h3',t('Token mix','Token 构成'));
+      const band=div(box,'band'),descriptions=div(box,'line');
+      const labels=[t('Input','输入'),t('Output','输出'),t('Cache read','缓存读取'),t('Cache write','缓存写入')];
+      parts.forEach((v,i)=>{
+        const segment=el(band,'span');segment.style.flexGrow=v;
+        const item=div(descriptions,'metric');el(item,'small',labels[i]);el(item,'b',short(v)).title=num(v);
+      });
+    }
+    const grid=div(p,'grid');
+    for(const k of ['models','agents']){
+      if(!s[k].length)continue;
+      const panel=div(grid,'block');el(panel,'h3',k==='models'?t('Models','模型'):t('Agents','工具'));
+      table(panel,s[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name})),t);
+    }
+  }
+  function open(d){
+    const range={start:d,end:d},s=countRows(input,range);
+    const p=modal(d+'  ·  '+num(s.total)+' tokens');
+    if(input.utc&&!input.mix)el(p,'small',t('Splits follow local dates when available.','如有分类明细，按本地日期显示。'));
+    details(p,s,breakdown(input.mix??input.rows,range));
+  }
+  calendar(root,days,t,open);
+  if(history){
+    const box=div(root,'block'),top=div(box,'line');
+    el(top,'h3',t('Daily history','每日用量记录'));
+    const body=div(box);
+    function draw(order){
+      body.replaceChildren();
+      const sorted=[...days].reverse();
+      if(order==='peak')sorted.sort((a,b)=>b[1]-a[1]);
+      let offset=0;
+      function page(){
+        for(const [date,value] of sorted.slice(offset,offset+31)){
+          const line=btn(body,'',()=>open(date),'dayline');
+          el(line,'span',date);el(line,'strong',num(value)+'  ›');
+        }
+        offset+=31;
+        if(offset<days.length){const more=btn(body,t('More','更多'),()=>{more.remove();page();});}
+      }
+      page();
+    }
+    select(top,[['new',t('Newest','最近')],['peak',t('Most tokens','用量最高')]],'new',draw);draw('new');
+  }
+  chart(root,days,t);
+  if(!history)details(root,stats,mix);
+}
+
 export function mount(data,db,service) {
   const scope=by('scope'),root=by('view'),nav=by('nav');
   let zh=data.zh??navigator.language.startsWith('zh');
   const t=(a,b)=>zh?b:a;
   const today=day(Date.now());
-  let preset='month',start=today.slice(0,7)+'-01',end=today,tab='tracker',board='local';
+  let preset='month',start=today.slice(0,7)+'-01',end=today,tab=data.initialTab??'tracker',board='local';
   let kind='humans',remote,revision=0,loading=false,message='';
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
   by('lang').onclick=()=>{zh=!zh;render();};
   by('credits').onclick=()=>el(modal(t('Sources and notices','来源与许可')),'pre',db.credits);
-  function render(){
+  let person=null,history=false,live=null;
+  function enter(next){
+    person={...next,previous:[preset,start,end,remote,window.scrollY]};
+    history=false;render();window.scrollTo(0,0);
+  }
+  function back(){
+    const prev=person.previous,restore=person.restore;
+    [preset,start,end,remote]=prev;
+    person=null;render(restore);window.scrollTo(0,prev[4]);
+  }
+  function member(x,restore){
+    const utc=Object.fromEntries(Object.entries(x.history??{}).map(([d,v])=>[d,v*1000]));
+    enter({name:x.name,score:x.thousands*1000,input:{rows:[],utc,mix:[]},member:true,restore});
+  }
+  function render(restore){
     const version=++revision;
     document.documentElement.lang=zh?'zh-CN':'en';
     by('lang').textContent=zh?'English':'中文';
     by('mode').textContent=data.readOnly?t('Read only · no submissions','只读对比 · 无投稿'):t('No automatic submissions','不自动投稿');
     by('credits').textContent=t('Sources & licenses','数据来源与许可')+' · '+db.rev.slice(0,8);
     nav.replaceChildren();scope.replaceChildren();root.replaceChildren();by('hero').replaceChildren();
-    const tabs=[['tracker',t('Tracker','趋势')],['boards',t('Leaderboards','排行榜')],['library',t('Models','模型库')],['capital',t('Capital','产业资本')],['circles',t('Circles','我的圈子')]];
-    for(const [id,name] of tabs)btn(nav,name,()=>{tab=id;render();}).setAttribute('aria-pressed',tab===id);
-    if(tab==='library'||tab==='capital')return library(root,db,t,tab==='capital');
+    const tabs=[['tracker',t('Token usage','用量趋势')],['history',t('History','历史')],['boards',t('Leaderboards','排行榜')],['library',t('Models','模型库')],['circles',t('Circles','我的圈子')]];
+    if(person){
+      btn(nav,t('‹ Back','‹ 返回'),back);
+      for(const [key,name] of tabs.slice(0,2))btn(nav,name,()=>{history=key==='history';render();}).setAttribute('aria-pressed',history===(key==='history'));
+    }else for(const [id,name] of tabs)btn(nav,name,()=>{tab=id;render();}).setAttribute('aria-pressed',tab===id);
+    if(tab==='library')return library(root,db,t);
     const presets=[['today',t('Today','今天')],['yesterday',t('Yesterday','昨天')],['week',t('This week','本周')],['lastWeek',t('Last week','上周')],
       ['seven',t('Last 7 days','近 7 天')],['thirty',t('Last 30 days','近 30 天')],['month',t('This month','本月')],
       ['previous',t('Last month','上月')],['year',t('This year','今年')],['all',t('All time','全部历史')],['custom',t('Custom','自定义')]];
-    const change=()=>{remote=null;loading=false;message='';render();};
-    select(scope,presets,preset,id=>{preset=id;change();}).setAttribute('aria-label',t('Period','周期'));
-    if(preset==='custom')for(const side of ['from','to']){
+    const change=()=>{live=null;remote=null;loading=false;message='';render();};
+    if(!person?.member)select(scope,presets,preset,id=>{preset=id;change();}).setAttribute('aria-label',t('Period','周期'));
+    if(!person?.member&&preset==='custom')for(const side of ['from','to']){
       const input=el(scope,'input');input.type='date';input.max=today;input.min='1970-01-01';input.value=side==='from'?start:end;
       input.setAttribute('aria-label',side);input.onchange=()=>{if(side==='from')start=input.value;else end=input.value;change();};
     }
@@ -301,29 +401,39 @@ export function mount(data,db,service) {
     const coverage=days.length?days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
     const note=(data.partial?t('Partial logs · ','部分记录 · '):'')+t('Observed dates ','实际记录 ')+coverage;
-    const api={root,btn,el,div,select,modal,close,t,hero,table,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision};
+    const splitNote=data.utc?t(' Splits follow local dates. Ranking uses UTC.',' 分类按本地日期，排名按 UTC。'):'';
+    if(person){
+      const p=person;
+      if(!p.input){
+        hero('Tokscale  /  '+p.name,num(p.score),t('Board total · public profile fetched only on request. Tokscale sees your IP and the selected username.','榜单总量 · 手动读取公开资料，Tokscale 可见 IP 和所选用户名。'));
+        const load=btn(root,t('Read public history','读取公开历史'),async()=>{
+          load.disabled=true;
+          try{
+            const input=publicDays(await service.profile(p.name.slice(1)));
+            if(person===p){p.input=input;render();}
+          }catch{load.disabled=false;el(root,'p',t('Profile unavailable. Check download settings or try again later.','资料暂不可用，请检查联网设置或稍后再试。'));}
+        },'primary');
+        for(const b of data.boards??[]){
+          const i=b.names.indexOf(p.name.slice(1));
+          if(i!==-1)el(root,'p',b.period+'   ·   '+num(b.scores[i])+' tokens');
+        }
+        return;
+      }
+      const personal=countRows(p.input,r);
+      if(p.member)personal.total=p.score;
+      return profileView(root,p.input,r,t,history,(p.member||p.local?'League':'Tokscale')+'  /  '+p.name,
+        p.member?(personal.days.length?t('Shared daily totals · up to 31 dates, rounded down to 1K','自愿分享的每日用量 · 最多 31 天，向下取整到千'):t('Daily history not shared','成员未分享每日明细')):
+          p.local?note+splitNote:t('Public profile · totals may differ from earlier snapshots.','公开资料 · 与较早的榜单快照可能有差异。'),personal);
+    }
+    const api={restore,member,root,btn,el,div,select,modal,close,t,hero,table,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision};
     if(tab==='circles'){
       if(service?.manage && !data.readOnly)return service.manage(api);
       hero('Circles  /  Read only',t('Private mode','私人只读模式'),t('No membership or submission key on this client.','此客户端不创建成员身份，不提交用量。'));
       el(root,'p',t('View listed circle totals under Leaderboards → Groups. Private leaderboards require membership.','在「排行榜 → 圈子」查看自愿公开的圈子总榜。私密榜只向成员开放。'));return;
     }
-    const splitNote=data.utc?t('Model and agent entries follow the local reporting calendar. Totals and ranking use UTC.','模型与工具明细按本地报表日历。总量、趋势与排名按 UTC。'):'';
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
-    if(tab==='tracker'){
-      hero(t('Local tracker   /   tokens incl. cache','本机统计   /   含缓存 Token'),total?num(total):'—',note,[
-        [t('Active days','活跃天数'),days.length],[t('Daily average¹','活跃日均值'),days.length?short(Math.round(total/days.length)):'—'],
-        [t('Models','模型'),stats.models.length],[t('Agents','工具'),stats.agents.length]],4);
-      if(!total)el(root,'p',t('Read selected logs in League or choose a different period. Missing dates are not zeros.','请在 League 读取所选记录或更换日期。没有记录的日期不会计作零。'));
-      chart(root,days,t);
-      el(root,'p',t('¹ Active days only. All time includes only available logs.','仅按活跃日计算均值。全部历史只包含已读取的日志。')+splitNote);
-      const grid=div(root,'grid');
-      for(const k of ['models','agents']){
-        const panel=div(grid,'block');
-        el(panel,'h2',k==='models'?t('Models','模型'):t('Agents','工具'));
-        table(panel,rowsFor(k),t);
-      }
-      return;
-    }
+    if(tab==='tracker'||tab==='history')return profileView(root,data,r,t,tab==='history',
+      t('Tracker  /  Local tokens incl. cache','本机趋势  /  含缓存 Token'),note+splitNote,stats);
     const bar=div(root,'tools');
     for(const [k,title] of [['humans',t('Humans','用户')],['models',t('Models','模型')],['agents',t('Agents','工具')],['groups',t('Groups','圈子')]]){
       btn(bar,title,()=>{kind=k;if(k==='groups')board='open';render();}).setAttribute('aria-pressed',kind===k);
@@ -337,6 +447,33 @@ export function mount(data,db,service) {
       table(root,rows,t);return;
     }
     if(board==='local'){
+      const range=r.key==='all'?'all':r.start+'_'+r.end;
+      async function browse(n){
+        if(loading)return;
+        loading=true;message='';render();
+        try{
+          const page=await service.page(range,n);
+          if(page.period!==(range==='all'?'all':'custom')||page.sortBy!=='tokens'||
+            page.pagination.page!==n||page.pagination.limit!==100||page.users.length>100||
+            !page.users.every((u,i)=>/^[a-zA-Z0-9_-]{1,100}$/.test(u.username)&&Number.isSafeInteger(u.totalTokens)&&u.totalTokens>=0&&(!i||u.totalTokens<=page.users[i-1].totalTokens)))throw Error();
+          if(revision===version+1)live={...page,range};
+        }catch{message=t('Check public downloads or try later.','请检查榜单下载设置或稍后重试。');}
+        finally{loading=false;render();}
+      }
+      btn(bar,loading?t('Reading…','读取中…'):t('Browse live pages','逐页查看实时榜'),()=>browse(1)).disabled=loading;
+      if(message)el(bar,'small',message);
+      if(live?.range===range){
+        const {page,totalPages,totalUsers}=live.pagination;
+        btn(bar,t('Snapshot','回到快照'),()=>{live=null;render();});
+        hero('Tokscale  /  '+t('Live','实时榜'),num(totalUsers)+' '+t('accounts','个账号'),t('Public positions only. Trial ranks require a complete snapshot.','仅显示公开榜位置。本地试排需完整快照。'));
+        const controls=div(root,'tools');
+        btn(controls,'‹',()=>browse(page-1)).disabled=loading||page<=1;
+        el(controls,'span',page+' / '+Math.max(1,totalPages));
+        btn(controls,'›',()=>browse(page+1)).disabled=loading||page>=totalPages||page>=999;
+        table(root,live.users.map(({username,totalTokens},i)=>({place:100*(page-1)+i+1,name:'@'+username,
+          value:totalTokens,open:()=>enter({name:'@'+username,score:totalTokens,live:true})})),t);
+        return;
+      }
       const b=data.boards?.find(b=>b.period===r.key);
       const size=b?.scores.length;
       const rank=total && size ? 1+b.scores.filter(v=>v>total).length:null;
@@ -344,8 +481,8 @@ export function mount(data,db,service) {
         size?note:t('No verified snapshot for this range. Select Open League or use a cached day or month.','该区间没有完整快照。可选公开联赛或已缓存的日榜、月榜。'),
         [[t('Local tokens','本机用量'),total?short(total):'—'],[t('Public accounts','公开账号'),size??'—']]);
       if(size){
-        const rows=b.names.map((name,i)=>({name:'@'+name,value:b.scores[i],place:1+b.scores.filter(x=>x>b.scores[i]).length+Number(total>b.scores[i])}));
-        if(rank)rows.splice(rank-1,0,{name:t('You · local','我 · 试排'),value:total,mine:true,place:rank});
+        const rows=b.names.map((name,i)=>({name:'@'+name,open:()=>enter({name:'@'+name,score:b.scores[i]}),value:b.scores[i],place:1+b.scores.filter(x=>x>b.scores[i]).length+Number(total>b.scores[i])}));
+        if(rank)rows.splice(rank-1,0,{name:t('You · local','我 · 试排'),value:total,open:()=>enter({name:t('Local','本机'),input:data,local:true}),mine:true,place:rank});
         table(root,rows,t);
         el(root,'p',t('Snapshot · ','快照 · ')+new Date(b.fetched).toISOString().slice(0,16).replace('T',' ')+' UTC');
       }
@@ -362,7 +499,7 @@ export function mount(data,db,service) {
       finally{loading=false;render();}
     }).disabled=loading;
     const entries=remote?.[kind]?.map(row=>({value:row.thousands*1000,name:kind==='agents'?(agents[row.name]??row.name):row.name,
-      note:row.users?row.users+' '+t('contributors','人参与'):''}))??[];
+      open:kind==='humans'?()=>member(row):null,note:row.users?row.users+' '+t('contributors','人参与'):''}))??[];
     const hint=loading?t('Reading…','正在读取…'):message||(!remote?t('Read by UTC period only. No score or ID is sent. The service sees your IP.','仅读取所选 UTC 区间，不发成绩或身份标识。服务可见 IP。'):
       entries.length?t('Self-reported · rounded to 1K. Models and agents include only volunteered breakdowns.','自愿申报，取整至千位。模型和工具只统计主动分享的明细。'):
       kind==='groups'?t('No listed circle has three scores in this period.','尚无公开圈子在本期达到 3 份成绩。'):

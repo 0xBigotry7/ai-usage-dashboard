@@ -156,12 +156,17 @@ export function manage(api){
     el(p,'p',id==='open'?t('Public alias and rounded total at 20 entries.','满 20 人公开化名与千位取整总量。'):
       t('Members see your alias and rounded score at 3 entries.','满 3 人后成员可见你的化名和千位取整用量。')+
       (info.listed?t(' Circle totals will be public.',' 本圈汇总将公开。'):''));
+    const daily=field(p,id==='open'
+      ?t('Publish daily totals with my alias (last 31 recorded days, rounded down to 1K)','公开化名下最近 31 个记录日的每日用量（向下取整到千）')
+      :t('Show members my daily totals under my alias (last 31 recorded days, rounded down to 1K)','向成员分享化名下最近 31 个记录日的每日用量（向下取整到千）'),'', 'checkbox');
     const detail=field(p,t('Include model and agent totals for aggregate charts','附带模型和工具分类汇总用于统计'),'', 'checkbox');
     el(p,'p',t('Small groups may reveal individual usage. Updating replaces the previous score for this window. Scores expire in 90 days.','小圈子可能推断个人使用情况。重复提交覆盖本区间成绩，90 天后清理。'));
     const preview=el(p,'pre');
     const breakdown=rows=>Object.fromEntries(rows.filter(x=>x.value>=1000).map(x=>[x.name,Math.floor(x.value/1000)]));
-    const payload=()=>({period:r.key,thousands:Math.floor(stats.total/1000),models:detail.checked?breakdown(stats.models):{},agents:detail.checked?breakdown(stats.agents):{}});
-    detail.onchange=()=>preview.textContent=JSON.stringify(payload(),null,2);
+    const payload=()=>({
+      ...(daily.checked?{history:Object.fromEntries(stats.days.slice(-31).filter(([,v])=>v>=1000).map(([d,v])=>[d,Math.floor(v/1000)]))}:{}),
+      period:r.key,thousands:Math.floor(stats.total/1000),models:detail.checked?breakdown(stats.models):{},agents:detail.checked?breakdown(stats.agents):{}});
+    daily.onchange=detail.onchange=()=>preview.textContent=JSON.stringify(payload(),null,2);
     detail.onchange();
     const confirm=btn(p,t('Submit only to this board','仅向本榜提交一次'),null,'primary');
     run(confirm,p,async()=>{
@@ -189,7 +194,7 @@ export function manage(api){
       act(t('Withdraw this score','撤回本期成绩'),'withdraw',{period:r.key});
       if(info.limited)el(body,'p',t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
       else{
-        const ranked=info.humans.map(x=>({...x,value:x.thousands*1000,mine:x.name===info.alias}));
+        const ranked=info.humans.map(x=>({...x,value:x.thousands*1000,mine:x.name===info.alias,open:()=>api.member(x,id)}));
         const mine=ranked.find(x=>x.mine);
         if(mine){
           const place=1+ranked.filter(x=>x.value>mine.value).length;
@@ -234,5 +239,17 @@ export function manage(api){
   }
   const list=div(root,'tools');root.insertBefore(list,body);
   for(const [id,room] of Object.entries(rooms))btn(list,room.title,()=>open(id));
+  if(api.restore && Object.hasOwn(rooms,api.restore))return open(api.restore);
   el(body,'p',t('Choose a board to view. Membership, scores and optional breakdowns are independent of the anonymous community. Leave before clearing app storage.','点选圈名查看。成员身份、成绩和可选分类独立于匿名社区。清除本机存储前请先退出。'));
+}
+
+// Only a deliberate selection of a cached public name can request a profile.
+export const profile=name=>local('profile/'+encodeURIComponent(name));
+export const page=(range,n)=>local('page/'+range+'/'+n);
+async function local(path){
+  const response=await fetch('../'+path,{
+    method:'POST',credentials:'omit',headers:{'X-League-Local':'scan'}
+  });
+  if(!response.ok)throw Error();
+  return response.json();
 }

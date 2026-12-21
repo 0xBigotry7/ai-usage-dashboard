@@ -79,6 +79,7 @@ const assets = new Map([
   ['style.css', 'style.css'],
 ]);
 let busy = false;
+const viewedNames=new Set();
 export async function serveLeague(req, res, url) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
@@ -87,8 +88,8 @@ export async function serveLeague(req, res, url) {
   res.setHeader(
     'Content-Security-Policy',
     url.pathname === '/league/atlas/index.html'
-      ? "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-      : "frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      ? "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'"
+      : "frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'",
   );
   const fail = (status) => {
     res.writeHead(status);
@@ -114,8 +115,10 @@ export async function serveLeague(req, res, url) {
     res.end(file);
     return;
   }
+  const page = /^page\/(all|\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d)\/([1-9]\d{0,2})$/.exec(path);
+  const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(open|status|on|off|refresh)$/.exec(path);
-  if (req.method !== 'POST' || (!tok && !Object.keys(sources).some(id => path === 'scan/' + id)))
+  if (req.method !== 'POST' || (!tok && !page && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)))
     return fail(404);
   if (
     req.headers.origin !== url.origin ||
@@ -123,6 +126,47 @@ export async function serveLeague(req, res, url) {
     !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
   )
     return fail(403);
+  if (page) {
+    try {
+      if (!(await tokScale.command('status')).enabled) return fail(403);
+      const period=page[1]==='all'?'all':'custom';
+      const params=new URLSearchParams({period,sortBy:'tokens',limit:'100',page:page[2]});
+      if(period==='custom'){
+        const [from,to]=page[1].split('_');
+        params.set('from',from);
+        params.set('to',to);
+      }
+      const upstream=await fetch('https://tokscale.ai/api/leaderboard?'+params,{
+        redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000),
+      });
+      if(!upstream.ok)return fail(502);
+      const {users,pagination,period:actual,sortBy}=await upstream.json();
+      if(actual!==period||sortBy!=='tokens'||!Array.isArray(users)||users.length>100)return fail(502);
+      const list=users.map(({username,totalTokens})=>({username,totalTokens}));
+      for(const {username} of list){
+        if(viewedNames.size>=1000)viewedNames.delete(viewedNames.values().next().value);
+        viewedNames.add(username);
+      }
+      res.writeHead(200, { 'Content-Type':'application/json' });
+      res.end(JSON.stringify({users:list,pagination,period,sortBy}));
+    } catch {fail(502);}
+    return;
+  }
+  if (profile) {
+    try {
+      const state = await tokScale.command('status');
+      if (!state.enabled || (!viewedNames.has(profile[1]) && !state.boards.some(b=>b.names.includes(profile[1])))) return fail(403);
+      const upstream = await fetch('https://tokscale.ai/api/users/'+profile[1]+'?period=all', {
+        redirect:'error', credentials:'omit', signal:AbortSignal.timeout(12000),
+      });
+      if (!upstream.ok) return fail(502);
+      const {contributions}=await upstream.json();
+      if (!Array.isArray(contributions)) return fail(502);
+      res.writeHead(200, { 'Content-Type':'application/json' });
+      res.end(JSON.stringify({contributions}));
+    } catch { fail(502); }
+    return;
+  }
   if (tok) {
     try {
       const state = await tokScale.command(tok[1]);

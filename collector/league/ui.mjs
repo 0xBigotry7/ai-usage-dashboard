@@ -630,19 +630,26 @@ try {
   /* private browsing */
 }
 $('explore').onclick = () => {
-  $('explorer').showModal();
+  $('explorer').hidden=false;
+  document.body.classList.add('exploring');
+  window.scrollTo(0,0);
   $('leagueView').src = './atlas/index.html';
 };
-$('backToReport').onclick = () => $('explorer').close();
-$('explorer').onclose = () => $('leagueView').removeAttribute('src');
+$('backToReport').onclick = () => {
+  $('explorer').hidden=true;
+  document.body.classList.remove('exploring');
+  $('leagueView').removeAttribute('src');
+};
 window.addEventListener('message', e=>{
   if (e.origin!==location.origin || e.source!==$('leagueView').contentWindow ||
-      e.data!=='league-ready' || !$('explorer').open) return;
+      e.data!=='league-ready' || $('explorer').hidden) return;
   const result=merge([local,imported]);
   // Exclude demo records and session keys from the embedded dashboard.
-  e.source.atlasReceive({rows:result.rows.map(({date,total,source,model})=>({date,total,source,model})),
+  e.source.atlasReceive({rows:result.rows.map(({date,total,source,model,cache,write,output})=>({date,total,source,model,cache,write,output})),
     partial:result.partial});
 });
 tab(0);
 render();
 changeMode();
+
+if(location.hash==='#dashboard')$('explore').click();

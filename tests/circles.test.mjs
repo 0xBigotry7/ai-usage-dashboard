@@ -65,10 +65,14 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   await call(2,'score',entry);
   assert.equal((await call(3,'board')).limited,true);
   await call(3,'score',entry);
-  await call(3,'score',{...entry,thousands:60});
+  await call(3,'score',{...entry,thousands:60,history:{'2026-01-01':37}});
   const board=await call(2,'board');
   assert.equal(board.humans.length,3);
   assert.equal(board.humans[0].name,'Mars');
+  assert.deepEqual(board.humans[0].history,{'2026-01-01':37});
+  assert.equal(board.humans[1].history,undefined);
+  await call(3,'score',{...entry,thousands:60});
+  assert.equal((await call(2,'board')).humans[0].history,undefined);
   assert.equal(board.models[0].users,3);
   assert.equal(board.agents[0].thousands,123);
   assert.equal(board.roster,undefined);
@@ -92,4 +96,29 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   }
   assert.equal((await call(0,'board',null,200,'open')).humans.length,20);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM standings').get().n,0);
+});
+
+test('Shared history is opt-in, rounded and confined to the exact period',()=>{
+  const now=Date.parse('2026-03-14');
+  const score={period:'2026-02',thousands:20,models:{},agents:{}};
+  const check=history=>validEntry({...score,history},now);
+  assert.equal(validEntry(score,now),true);
+  assert.equal(check({'2026-02-03':10}),true);
+  assert.equal(check({'2026-02-03':10.1}),false);
+  assert.equal(check({'2026-02-03':10,'2026-02-04':11}),false);
+  assert.equal(check({'2026-02-29':10}),false);
+  assert.equal(check({'2026-03-01':10}),false);
+  assert.equal(check({name:1}),false);
+  assert.equal(check(null),false);
+});
+
+test('Public history totals never double-count cache, agents or models',async()=>{
+  const {publicDays}=await import('../collector/league/atlas/atlas.mjs');
+  const item={date:'2026-02-28',totals:{tokens:321},tokenBreakdown:{cacheRead:121},
+    clients:[{client:'codex',models:{a:{tokens:200},b:{tokens:121}}}]};
+  const data=publicDays({contributions:[item]});
+  assert.equal(countRows(data,{start:item.date,end:item.date}).total,321);
+  assert.equal(data.rows.length,2);
+  assert.throws(()=>publicDays({contributions:[item,item]}));
+  assert.throws(()=>publicDays({contributions:[{...item,date:'2026-02-30'}]}));
 });

@@ -18,7 +18,12 @@ function split(value,max,accept) {
     Object.values(value).reduce((a,b)=>a+b,0)<=max;
 }
 export function validEntry(body,now) {
-  return exact(body,'agents,models,period,thousands') && validRange(body.period,now) &&
+  const history=exact(body,'agents,history,models,period,thousands');
+  if(!(history || exact(body,'agents,models,period,thousands')) || !validRange(body.period,now)) return false;
+  const [from,to]=body.period.split('..');
+  return (!history || (split(body.history,body.thousands,d=>validDay(d) && d<=day(now) &&
+    (body.period==='all' || (to ? d>=from && d<=to : d.startsWith(from)))) &&
+    Object.keys(body.history).length<=31)) &&
     between(body.thousands,1e10) && split(body.models,body.thousands,k=>k.length<60 && modelBucket(k)===k) &&
     split(body.agents,body.thousands,k=>Object.hasOwn(sources,k));
 }
@@ -59,7 +64,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     const rows=(await q('SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=? ORDER BY s.thousands DESC,m.alias LIMIT 5001',room,period).all()).results;
     if(rows.length>5000) return answer('Board capacity reached',503);
     if(rows.length<min) return reply({...info,limited:true});
-    return reply({...info,humans:rows.map(({alias,thousands})=>({name:alias,thousands})),
+    return reply({...info,humans:rows.map(({alias,thousands,dimensions})=>({name:alias,thousands,...(JSON.parse(dimensions).history ? {history:JSON.parse(dimensions).history} : {})})),
       models:aggregate(rows,'models'),agents:aggregate(rows,'agents')});
   }
   if (req.method!=='PUT' || !owner) return answer('Key required',401);
@@ -90,7 +95,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   if(!me) return answer('Members only',403);
   if(action==='score' && validEntry(body,now)) {
     await q('INSERT INTO league_results VALUES(?,?,?,?,?,?) ON CONFLICT(room,member,period) DO UPDATE SET thousands=excluded.thousands,dimensions=excluded.dimensions,updated=excluded.updated',
-      room,owner,body.period,body.thousands,JSON.stringify({models:body.models,agents:body.agents}),now).run();
+      room,owner,body.period,body.thousands,JSON.stringify({models:body.models,agents:body.agents,history:body.history}),now).run();
   } else if(action==='withdraw' && exact(body,'period') && validRange(body.period,now)) {
     await q('DELETE FROM league_results WHERE room=? AND member=? AND period=?',room,owner,body.period).run();
   } else if(action==='leave' && me.owner!==owner && exact(body,'')) {

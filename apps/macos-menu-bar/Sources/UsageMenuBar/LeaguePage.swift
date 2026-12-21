@@ -5,6 +5,7 @@ struct LeagueRow: Decodable {
     let date, source, model: String
     let total: Int
     let cache: Int?
+    var output, write: Int?
 }
 
 struct LeagueReport: Decodable {
@@ -122,8 +123,12 @@ private struct LeagueBadges: View {
 struct LeaguePage: View {
     @State private var fullHistory = false
     @State private var selected = Set<String>()
-    @State private var report = LeagueReport()
+    @Binding var report: LeagueReport
+    var initialTab = "boards"
+    @State private var classic = false
+    @State private var revision = UUID()
     @State private var busy = false
+    @State private var showSources = false
     @State private var message = ""
     @State private var range = 1
     @State private var models = false
@@ -138,6 +143,27 @@ struct LeaguePage: View {
     }
 
     var body: some View {
+        VStack(spacing:8) {
+            HStack {
+                if !classic {
+                    DisclosureGroup(leagueText("Local logs","本地日志"),isExpanded:$showSources) {
+                        controls
+                        if !message.isEmpty { Text(message).font(.caption) }
+                    }
+                }
+                Spacer()
+                Button(classic ? leagueText("Back","返回") : leagueText("Cards & settings","分享卡与设置")) { classic.toggle() }
+            }.padding(.horizontal,14)
+            if classic {
+                ScrollView { reportBody.padding(14) }
+            } else {
+                LeagueExplorer(report:report,chinese:AppLanguage.current == .simplifiedChinese,tab:initialTab)
+                    .id(revision).frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }
+    }
+
+    @ViewBuilder private var reportBody: some View {
         let rows = report.rows.filter { $0.date.hasPrefix(period) }
         let total = rows.reduce(0) { $0 + $1.total }
         let cached = rows.reduce(0) { $0 + ($1.cache ?? 0) }
@@ -146,7 +172,6 @@ struct LeaguePage: View {
             .mapValues { $0.reduce(0) { $0 + $1.total } }
         VStack(alignment: .leading, spacing: 16) {
             controls
-            LeagueExplorerButton(report:report)
             if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             if report.partial {
                 Label(leagueText("Partial logs · observed tokens only", "记录不完整 · 仅统计已读到的用量"), systemImage: "info.circle")
@@ -194,7 +219,7 @@ struct LeaguePage: View {
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
                 if busy { ProgressView().controlSize(.small) }
                 Button(leagueText("Clear", "清空")) {
-                    report = LeagueReport(); selected.removeAll(); message = ""
+                    report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
                 }.disabled(busy)
             }
         }
@@ -205,6 +230,8 @@ struct LeaguePage: View {
         defer { busy = false }
         do {
             report = try await LeagueReader.read(selected,history:fullHistory)
+            revision = UUID()
+            showSources=false
             date = Date()
             message = leagueText("Last read ", "上次读取 ") + date.formatted()
         } catch {

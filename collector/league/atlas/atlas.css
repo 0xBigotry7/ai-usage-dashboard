@@ -75,3 +75,23 @@ nav{gap:18px}#scope small{width:100%;margin:2px 0 0}#scope input{width:43%;paddi
  #scope input{flex:1;min-width:0}
  article label:has(input[type=checkbox]){display:grid;grid-template-columns:1fr 22px}
 }
+#view{grid-template-columns:minmax(0,1fr)}
+.calendar{display:grid;grid-template-rows:repeat(7,15px);grid-auto-columns:minmax(14px,19px);grid-auto-flow:column;gap:4px;overflow:auto;padding:4px}
+.cell{min-height:0;min-width:0;padding:0;border:0;border-radius:3px;background:#263149}
+.tools .cell{width:11px;height:11px}
+.cell[data-level="1"]{background:#384678}.cell[data-level="2"]{background:#5867b1}.cell[data-level="3"]{background:#9499f8}.cell[data-level="4"]{background:#73c7df}.cell[data-level="5"]{background:#a2fadc}
+.cell:enabled:hover{outline:2px solid white}
+.person,.dayline{background:none;border:none;text-align:left;font-weight:580;color:var(--mint);padding:4px 0;overflow-wrap:anywhere}
+.dayline{display:flex;width:100%;justify-content:space-between;border-top:1px solid var(--edge);border-radius:0;padding:10px;color:var(--ink)}
+.band{display:flex;border-radius:6px;height:12px;overflow:hidden}
+.band span,.band+.line .metric:before{background:#969cf6}
+.band+.line .metric:before{content:"";height:3px;width:18px}
+.band span:nth-child(2),.band+.line .metric:nth-child(2):before{background:#5e8bff}
+.band span:nth-child(3),.band+.line .metric:nth-child(3):before{background:var(--mint)}
+.band span:nth-child(4),.band+.line .metric:nth-child(4):before{background:#f9cda4}
+@media(max-width:640px){nav{gap:17px}.row{gap:8px}.block{padding:14px}.calendar{grid-template-rows:repeat(7,12px);grid-auto-columns:12px;gap:3px}}
+
+.calendar.compact{grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(auto-fit,minmax(27px,1fr));gap:5px}
+.compact .cell{height:31px;max-width:56px;font:600 11px ui-monospace,monospace;color:#091328;border-radius:6px}
+.compact .cell:is([data-level="0"],[data-level="1"],[data-level="2"]){color:white}
+@media(max-width:640px){.calendar.compact{grid-template-columns:repeat(7,1fr)}}

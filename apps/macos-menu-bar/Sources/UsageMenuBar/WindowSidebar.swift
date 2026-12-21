@@ -6,6 +6,7 @@ import SwiftUI
 // windows get it as a rail of icons.
 struct WindowSidebar: View {
     @ObservedObject var store: UsageStore
+    @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @Binding var page: PanelPage
     @Binding var section: SettingsSection
     let plans: [UsageProvider]
@@ -32,7 +33,9 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SymbolTile(symbol: "sum", tint: Color(red: 0.76, green: 0.48, blue: 0.17)) }
                     item(.history, tr("History")) { SymbolTile(symbol: "chart.xyaxis.line", tint: Color(red: 0.18, green: 0.56, blue: 0.51)) }
-                    item(.league, "AI Usage League") { SymbolTile(symbol: "trophy.fill", tint: Color(red: 0.76, green: 0.48, blue: 0.17)) }
+                    if leagueEnabled {
+                        item(.league, "AI Usage League") { SymbolTile(symbol: "trophy.fill", tint: Color(red: 0.76, green: 0.48, blue: 0.17)) }
+                    }
                     heading(tr("Settings"))
                     ForEach(SettingsSection.allCases) { choice in
                         row(selected: page == .settings && section == choice, title: choice.title, trailing: nil, go: {

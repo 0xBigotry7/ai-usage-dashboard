@@ -641,6 +641,10 @@ private struct MenuBarPanel: View {
     @ObservedObject var store: UsageStore
     let style: PanelStyle
     @ObservedObject private var preferences = DesktopPreferences.shared
+    @AppStorage("League.feature.enabled") private var leagueEnabled = false
+    @State private var leagueReport = LeagueReport()
+    @State private var expandedTokens = false
+    @State private var expandedHistory = false
     @State private var page: PanelPage
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage("showNotchPanel") private var showNotchPanel = false
@@ -710,11 +714,31 @@ private struct MenuBarPanel: View {
                 case .prepaid:
                     if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
                 case .tokens:
-                    paged { TokenUsagePage(plans: planProviders, prepaid: prepaidProviders) }
+                    VStack {
+                        if leagueEnabled && !isDemo {
+                            Picker("",selection:$expandedTokens) {
+                                Text(tr("Overview")).tag(false)
+                                Text(AppLanguage.current == .simplifiedChinese ? "用量详情" : "Usage details").tag(true)
+                            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal,14)
+                        }
+                        if leagueEnabled && expandedTokens && !isDemo {
+                            LeaguePage(report:$leagueReport,initialTab:"tracker")
+                        } else { paged { TokenUsagePage(plans: planProviders, prepaid: prepaidProviders) } }
+                    }
                 case .league:
-                    paged { LeaguePage().disabled(isDemo) }
+                    if leagueEnabled && !isDemo { LeaguePage(report:$leagueReport) } else { overview }
                 case .history:
-                    paged { historyPage }
+                    VStack {
+                        if leagueEnabled && !isDemo {
+                            Picker("",selection:$expandedHistory) {
+                                Text(tr("Overview")).tag(false)
+                                Text(AppLanguage.current == .simplifiedChinese ? "用量详情" : "Usage details").tag(true)
+                            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal,14)
+                        }
+                        if leagueEnabled && expandedHistory && !isDemo {
+                            LeaguePage(report:$leagueReport,initialTab:"history")
+                        } else { paged { historyPage } }
+                    }
                 case .settings:
                     paged { settings.disabled(isDemo) }
                 }
@@ -1046,6 +1070,16 @@ private struct MenuBarPanel: View {
         switch section {
         case .appearance:
             SettingsGroup {
+                SettingsRow("AI Usage League") {
+                    Toggle("", isOn:$leagueEnabled).labelsHidden().toggleStyle(.switch)
+                        .onChange(of:leagueEnabled) {
+                            if !leagueEnabled {
+                                expandedTokens=false
+                                expandedHistory=false
+                                leagueReport=LeagueReport()
+                            }
+                        }
+                }
                 SettingsRow(tr("Opacity")) {
                     Slider(value: $glassTint, in: GlassTint.range)
                         .controlSize(.small)
