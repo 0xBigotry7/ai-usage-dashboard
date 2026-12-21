@@ -89,6 +89,10 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- macOS: the app has an icon. Finder, Stage Manager, Mission Control,
+  Spotlight and notifications showed a blank placeholder, because only the
+  Dock was given the mark, and only while the app ran.
+
 - macOS: a card can be picked up anywhere on it, and as often as you like.
   Before, the second long press after a drag did nothing, and the lines on
   a card swallowed the press. Lines in the settings list follow the pointer

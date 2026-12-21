@@ -106,6 +106,19 @@ await copyFile(
   join(contentsPath, "Resources", "package.json"),
 );
 
+// The app draws its own icon (AppIcon.swift). Pack it so Finder, Stage
+// Manager, Mission Control, Spotlight and notifications show it, not only the
+// Dock.
+const iconSetPath = join(stagingRoot, "AppIcon.iconset");
+execFileSync(join(binPath, "UsageMenuBar"), ["--export-icon", iconSetPath], {
+  stdio: "inherit",
+});
+execFileSync(
+  "iconutil",
+  ["-c", "icns", iconSetPath, "-o", join(contentsPath, "Resources", "AppIcon.icns")],
+  { stdio: "inherit" },
+);
+
 await writeFile(
   join(contentsPath, "Info.plist"),
   `<?xml version="1.0" encoding="UTF-8"?>
@@ -116,6 +129,8 @@ await writeFile(
   <string>AI Usage Dashboard</string>
   <key>CFBundleExecutable</key>
   <string>UsageMenuBar</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>dev.aiusage.dashboard.menubar</string>
   <key>CFBundleInfoDictionaryVersion</key>
