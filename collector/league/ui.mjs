@@ -1,0 +1,595 @@
+import { merge, summarize, submission, periods, rates } from './stats.mjs';
+import { compact, draw } from './poster.mjs';
+const $ = (id) => document.getElementById(id);
+const put = (id, value) => {
+  $(id).textContent = value;
+};
+const format = (n) => n.toLocaleString('en-US');
+const money = (n) =>
+  n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const group = (id, n) =>
+  Array.from($(id).querySelectorAll('button')).forEach((b, i) =>
+    b.setAttribute('aria-pressed', String(i === n)),
+  );
+const tabs = ['insights', 'standings', 'method'];
+const empty = () => ({ version: 1, rows: [] });
+let local = empty(),
+  imported = empty(),
+  sample = false,
+  index = 0,
+  theme = 0,
+  report,
+  rank = '',
+  revision = 0;
+let current = periods(Date.now());
+let pending = null;
+function example() {
+  const rows = [];
+  const split = (n, count, i) => Math.floor(n / count) + Number(i < n % count);
+  for (const [month, days, total, cache, output] of [
+    [current[2], 26, 412300000, 295800000, 26400000],
+    [
+      current[1],
+      Math.min(14, Number(current[0].slice(-2)) - 1),
+      35620000,
+      26705000,
+      1380000,
+    ],
+  ]) {
+    for (let i = 0; i < days; i++)
+      rows.push({
+        date: month + '-' + String(i + 1).padStart(2, '0'),
+        source: 'codex',
+        model: 'gpt-5.4',
+        total: split(total, days, i),
+        cache: split(cache, days, i),
+        output: split(output, days, i),
+        write: 0,
+      });
+  }
+  rows.push({
+    date: current[0],
+    source: 'codex',
+    model: 'gpt-5.4',
+    total: 12847239,
+    cache: 9183282,
+    output: 714008,
+    write: 0,
+  });
+  return { version: 1, rows };
+}
+function modal(id) {
+  for (const el of $('sheet').querySelectorAll('section'))
+    el.hidden = el.id !== id;
+  $('sheet').showModal();
+}
+function paint() {
+  const focus = $('focus');
+  focus.options[1].disabled =
+    report.partial || !report.total || report.priced !== report.total;
+  focus.options[2].disabled =
+    report.partial ||
+    !report.total ||
+    (!index && report.priced !== report.total);
+  if (focus.selectedOptions[0].disabled) focus.value = 'raw';
+  draw(
+    $('poster'),
+    report,
+    theme,
+    sample,
+    rank,
+    focus.value,
+    $('fee').valueAsNumber,
+  );
+  group('palette', theme);
+  $('download').disabled = $('share').disabled = !report.total;
+  put(
+    'shareStatus',
+    sample
+      ? 'Sample watermark included. No ranking.'
+      : focus.value === 'value'
+        ? 'This card can reveal your fee through the multiplier.'
+        : 'Only the preview is shared. No account details.',
+  );
+}
+function resetBoard() {
+  rank = '';
+  revision++;
+  $('board').replaceChildren();
+  put('network', '');
+}
+function render() {
+  resetBoard();
+  current = periods(Date.now());
+  group('periods', index);
+  const period = current[index];
+  const file = sample ? example() : merge([local, imported]);
+  report = summarize(file, period);
+  const { total, cache, unknown, known, output, priced, value, days, partial } =
+    report;
+  const complete = total && !unknown;
+  put('raw', total ? format(total) : '—');
+  put('range', period + ' UTC');
+  put('cache', complete ? compact(cache) : '—');
+  put('net', complete ? compact(total - cache) : '—');
+  put('out', complete ? compact(output) : '—');
+  const parts = [cache, known - cache - output, output, unknown];
+  document
+    .querySelectorAll('.bar b')
+    .forEach((el, i) => (el.style.flexGrow = total ? parts[i] / total : 0));
+  const breakdown = Object.entries(report.bySource)
+    .filter(([, n]) => n)
+    .map(([k, n]) => (k === 'codex' ? 'Codex ' : 'Claude Code ') + compact(n));
+  put(
+    'mix',
+    total
+      ? [
+          sample ? 'SAMPLE' : partial ? 'PARTIAL LOGS' : '',
+          ...breakdown,
+          complete
+            ? ((100 * cache) / total).toFixed(1) + '% cache reads'
+            : compact(unknown) + ' without a complete split',
+          index ? days + ' active day' + (days === 1 ? '' : 's') : '',
+        ]
+          .filter(Boolean)
+          .join('  ·  ')
+      : file.rows.length
+        ? 'No recorded tokens for this period. Try another date.'
+        : 'Select a source to begin. No logs have been read by League.',
+  );
+  $('split').hidden = !total;
+  $('counters').replaceChildren();
+  for (const [label, count] of [
+    ['New input', report.fresh],
+    ['Cache reads', cache],
+    ['Cache writes', report.write],
+    ['Output incl. reasoning', output],
+    ['Unclassified', unknown],
+  ]) {
+    const item = document.createElement('div');
+    item.textContent = label;
+    const number = document.createElement('b');
+    number.textContent = format(count);
+    item.append(number);
+    $('counters').append(item);
+  }
+  put('demo', sample ? 'Exit sample' : 'Try a sample');
+  put('value', priced ? money(value) : '—');
+  const fee = $('fee').valueAsNumber;
+  $('fee').disabled = index === 0;
+  put(
+    'multiple',
+    index && fee > 0 && priced === total && total && !partial
+      ? (value / fee).toFixed(2) + '×'
+      : '—',
+  );
+  put(
+    'coverage',
+    total
+      ? (priced
+          ? format(priced) +
+            ' of ' +
+            format(total) +
+            ' tokens priced at standard rates. '
+          : 'No matching price breakdown. ') +
+          (index
+            ? 'Multiplier requires full price coverage and monthly fee.'
+            : 'Switch to a month for the fee comparison.')
+      : 'List-price estimate. Your actual bill may differ.',
+  );
+  const prefix = sample ? 'Sample · ' : '';
+  if (index === 0) {
+    put('basis', 'DAILY API EQUIVALENT / 2026');
+    put('reference', '$29 median  /  $215 P90');
+    put(
+      'context',
+      prefix +
+        (priced === total && total && !partial
+          ? 'Today so far · ' +
+            (value / 29).toFixed(2) +
+            '× the published median. '
+          : 'Full price coverage needed for comparison. ') +
+        'Voluntary coding days, not a population rank.',
+    );
+    $('study').href = 'https://www.viberank.app/blog/state-of-ai-coding-2026';
+    put('study', 'Viberank · 29,230 coding days across 792 developers ↗');
+  } else {
+    put('basis', 'MONTHLY TOKENS / Q1 2026');
+    put('reference', '51M median  /  380M P90');
+    put(
+      'context',
+      !total || partial
+        ? 'Monthly coding tokens including cache. No extrapolation or global rank.'
+        : prefix +
+            (index === 1 ? 'Month to date' : 'Last month') +
+            ' recorded ' +
+            (total / 51e6).toFixed(2) +
+            '× the published monthly median' +
+            (total >= 380e6 ? ' and reached the P90 threshold' : '') +
+            '. Historical reference only.',
+    );
+    $('study').href =
+      'https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/';
+    put('study', 'Jellyfish · 12,000 developers at 200 companies ↗');
+  }
+  put(
+    'payload',
+    sample
+      ? 'Samples cannot be submitted.'
+      : partial
+        ? 'Incomplete scan. Submission disabled.'
+        : total >= 1000
+          ? 'Score to submit · ' +
+            format(Math.floor(total / 1000) * 1000) +
+            ' raw tokens · ' +
+            period
+          : 'At least 1,000 recorded tokens required.',
+  );
+  $('submit').disabled = sample || partial || total < 1000 || total > 1e13;
+  $('export').disabled = !local.rows.length;
+  $('browse').disabled = sample;
+  paint();
+}
+function tab(i) {
+  tabs.forEach((id, j) => ($(id).hidden = i !== j));
+  group('tabs', i);
+}
+function buttons(id, fn) {
+  $(id)
+    .querySelectorAll('button')
+    .forEach((el, i) => (el.onclick = () => fn(i)));
+}
+buttons('periods', (i) => {
+  index = i;
+  render();
+});
+buttons('palette', (i) => {
+  theme = i;
+  paint();
+});
+buttons('tabs', tab);
+$('fee').oninput = render;
+$('focus').onchange = paint;
+$('privacy').onclick = () => modal('policy');
+$('scan').onclick = () => modal('choose');
+$('files').onclick = () => modal('transfer');
+$('close').onclick = () => $('sheet').close();
+$('demo').onclick = () => {
+  sample = !sample;
+  put('notice', '');
+  render();
+};
+$('clear').onclick = () => {
+  imported = local = empty();
+  sample = false;
+  $('fee').value = '';
+  $('sheet').close();
+  put(
+    'notice',
+    'Local reports cleared. Published scores are managed under Standings.',
+  );
+  render();
+};
+$('read').onclick = async () => {
+  const sources = ['codex', 'claude'].filter((id) => $(id).checked);
+  if (!sources.length) return;
+  $('sheet').close();
+  $('scan').disabled = true;
+  $('files').disabled = true;
+  put('notice', 'Reading selected local logs…');
+  try {
+    const files = [];
+    for (const source of sources) {
+      const res = await fetch('./scan/' + source, {
+        method: 'POST',
+        headers: { 'X-League-Local': 'scan' },
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      if (!res.ok) throw Error();
+      files.push(await res.json());
+    }
+    const next = merge(files);
+    merge([next, imported]);
+    local = next;
+    sample = false;
+    render();
+    put(
+      'notice',
+      !local.rows.length
+        ? 'No matching counters found. Check source and log settings.'
+        : local.partial
+          ? 'Some files were unreadable. Results are partial.'
+          : 'Local scan complete. Nothing sent.',
+    );
+  } catch {
+    put(
+      'notice',
+      'Scan unavailable. Check that selected sources are enabled. Previous report retained.',
+    );
+  } finally {
+    $('scan').disabled = false;
+    $('files').disabled = false;
+  }
+};
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+$('export').onclick = () =>
+  download(
+    new Blob([JSON.stringify(local)], { type: 'application/json' }),
+    'private-league.json',
+  );
+$('import').onchange = async (e) => {
+  const files = Array.from(e.target.files);
+  $('sheet').close();
+  try {
+    if (files.length > 10 || files.reduce((n, f) => n + f.size, 0) > 20000000)
+      throw Error();
+    const reports = await Promise.all(
+      files.map(async (file) => JSON.parse(await file.text())),
+    );
+    const next = merge([imported, ...reports]);
+    merge([local, next]);
+    imported = next;
+    sample = false;
+    render();
+    put(
+      'notice',
+      'Device reports combined locally. Overlapping session buckets count once.',
+    );
+  } catch {
+    put(
+      'notice',
+      'Invalid or oversized report. Import up to 10 files, 20 MB combined.',
+    );
+  }
+  e.target.value = '';
+};
+const png = () =>
+  new Promise((resolve) => $('poster').toBlob(resolve, 'image/png'));
+const name = () =>
+  'AI-Usage-League-' + report.period + (sample ? '-sample' : '') + '.png';
+$('download').onclick = async () => download(await png(), name());
+$('share').onclick = async () => {
+  const file = new File([await png()], name(), { type: 'image/png' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': file }),
+      ]);
+      put('shareStatus', 'Image copied. Paste it into your post.');
+      return;
+    }
+    download(file, name());
+  } catch (e) {
+    if (e.name !== 'AbortError')
+      put('shareStatus', 'Use Save PNG to share this card.');
+  }
+};
+
+function endpoint() {
+  const url = new URL($('server').value);
+  if (url.protocol !== 'https:' || url.origin + '/' !== url.href) throw Error();
+  return url.origin;
+}
+function credential(server, create = false) {
+  const key = 'league/v1/' + server;
+  let token = localStorage.getItem(key);
+  if (!token && create) {
+    token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
+      x.toString(16).padStart(2, '0'),
+    ).join('');
+    localStorage.setItem(key, token);
+    localStorage.setItem('league/last', server);
+  }
+  return token;
+}
+async function request(server, method, body, tier) {
+  const token = credential(server, method === 'PUT');
+  if (method === 'DELETE' && !token) throw Error();
+  const headers = token ? { Authorization: 'Bearer ' + token } : {};
+  if (body) headers['Content-Type'] = 'application/json';
+  const query = tier
+    ? '?' + new URLSearchParams({ period: report.period, tier })
+    : '';
+  const res = await fetch(server + '/v1/league' + query, {
+    method,
+    headers,
+    body: body && JSON.stringify(body),
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw Error();
+  return res.json();
+}
+function showBoard(result, tier) {
+  const heading = document.createElement('h3');
+  const title = tier === 'Private' ? 'Overall' : tier + ' group';
+  heading.textContent = title;
+  $('board').append(heading);
+  function line(s) {
+    const p = document.createElement('p');
+    p.textContent = s;
+    $('board').append(p);
+  }
+  if (result.limited) {
+    line('Waiting for at least 20 entries. No rank published.');
+    return;
+  }
+  if (!Number.isSafeInteger(result.size) || result.size < 20) throw Error();
+  const p = result.personal;
+  if (
+    p &&
+    p.thousands === Math.floor(report.total / 1000) &&
+    Number.isSafeInteger(p.place) &&
+    p.place > 0 &&
+    p.place <= result.size &&
+    Number.isInteger(p.top) &&
+    p.top > 0 &&
+    p.top <= 100 &&
+    !report.partial &&
+    !sample
+  ) {
+    rank =
+      title +
+      ' #' +
+      format(p.place) +
+      ' / ' +
+      format(result.size) +
+      ' · Top ' +
+      p.top +
+      '% · Community';
+    line(rank + (p.tied > 1 ? ' · tied with ' + (p.tied - 1) : ''));
+  } else
+    line(
+      format(result.size) +
+        ' entries' +
+        (p ? ' · Submitted score differs from this preview.' : ''),
+    );
+  for (const row of result.leaders.slice(0, 5)) {
+    const item = document.createElement('div');
+    item.className = 'leader';
+    item.textContent =
+      '#' +
+      row.place +
+      '   ·   ' +
+      format(row.thousands * 1000) +
+      ' raw tokens';
+    $('board').append(item);
+  }
+}
+async function browse() {
+  resetBoard();
+  paint();
+  const seq = revision;
+  put('network', 'Loading…');
+  try {
+    const server = endpoint();
+    const tier = $('tier').value;
+    for (const t of new Set(['Private', tier])) {
+      const data = await request(server, 'GET', undefined, t);
+      if (seq !== revision) return;
+      showBoard(data, t);
+    }
+    put(
+      'network',
+      new URL(server).hostname + ' · ' + report.period + ' UTC · self-reported',
+    );
+    paint();
+  } catch {
+    if (seq === revision)
+      put('network', 'Check the HTTPS League server address and availability.');
+  }
+}
+$('browse').onclick = browse;
+for (const id of ['server', 'tier'])
+  $(id).oninput = () => {
+    resetBoard();
+    paint();
+  };
+$('submit').onclick = () => {
+  try {
+    if (sample || periods(Date.now())[index] !== report.period) throw Error();
+    const server = endpoint(),
+      body = submission(report, $('tier').value);
+    pending = { server, body, revision };
+    put(
+      'review',
+      server +
+        ' · ' +
+        body.period +
+        ' UTC · ' +
+        format(body.thousands * 1000) +
+        ' tokens · ' +
+        (body.tier === 'Private' ? 'no budget group' : body.tier),
+    );
+    modal('consent');
+  } catch {
+    put('network', 'Check the HTTPS server and refresh your reporting period.');
+  }
+};
+$('send').onclick = async () => {
+  if (
+    !pending ||
+    pending.revision !== revision ||
+    sample ||
+    pending.body?.period !== periods(Date.now())[index]
+  ) {
+    $('sheet').close();
+    render();
+    put('network', 'Period changed. Rescan before submitting.');
+    return;
+  }
+  const { server, body } = pending;
+  pending = null;
+  $('sheet').close();
+  $('submit').disabled = true;
+  put('network', 'Submitting…');
+  try {
+    const data = await request(server, 'PUT', body);
+    if (!data.accepted) throw Error();
+    if (server === endpoint()) await browse();
+  } catch {
+    put('network', 'Submission not confirmed. Check the board or retry.');
+  } finally {
+    $('submit').disabled =
+      sample || report.partial || report.total < 1000 || report.total > 1e13;
+  }
+};
+$('delete').onclick = () => {
+  try {
+    const server = endpoint();
+    if (!credential(server)) throw Error();
+    pending = { server, remove: true };
+    put('target', 'Remove every entry tied to this browser on ' + server + '?');
+    modal('remove');
+  } catch {
+    put('network', 'No browser credential for that server.');
+  }
+};
+$('erase').onclick = async () => {
+  if (!pending?.remove) return;
+  const { server } = pending;
+  pending = null;
+  $('sheet').close();
+  try {
+    if (!(await request(server, 'DELETE')).deleted) throw Error();
+    localStorage.removeItem('league/v1/' + server);
+    localStorage.removeItem('league/last');
+    resetBoard();
+    paint();
+    put('network', 'Entries deleted.');
+  } catch {
+    put(
+      'network',
+      'Deletion not confirmed. Your credential is retained to retry.',
+    );
+  }
+};
+put(
+  'rates',
+  [
+    'Model · input / read / output / write',
+    ...Array.from(rates, ([k, v]) => k + '  ' + v.join(' / ')),
+  ].join('\n'),
+);
+try {
+  $('server').value = localStorage.getItem('league/last') || '';
+} catch {
+  /* private browsing */
+}
+tab(0);
+render();

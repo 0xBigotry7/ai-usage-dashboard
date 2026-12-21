@@ -60,6 +60,8 @@ export const Topbar = memo(function Topbar({
       </div>
 
       <div className="topbar__actions">
+        <a className="utility-button" href="http://127.0.0.1:4317/league/" target="_blank" rel="noreferrer"
+          title="Open AI Usage League on this device (requires local collector)">✦ League</a>
         {shortcuts?.gemini && <a className="utility-button gemini-launch" href="https://gemini.google.com/" target="_blank" rel="noreferrer"
           title="Open Gemini, then choose Settings → Usage limits">
           <ProviderLogo provider={{ id: "gemini", name: "Gemini", shortName: "GE", accent: "#79a9ff" }} />

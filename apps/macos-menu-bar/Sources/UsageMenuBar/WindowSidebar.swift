@@ -32,6 +32,9 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SymbolTile(symbol: "sum", tint: Color(red: 0.76, green: 0.48, blue: 0.17)) }
                     item(.history, tr("History")) { SymbolTile(symbol: "chart.xyaxis.line", tint: Color(red: 0.18, green: 0.56, blue: 0.51)) }
+                    row(selected: false, title: "AI Usage League", trailing: nil, go: {
+                        if let url = URL(string: "http://127.0.0.1:4317/league/") { NSWorkspace.shared.open(url) }
+                    }) { SymbolTile(symbol: "trophy.fill", tint: Color(red: 0.76, green: 0.48, blue: 0.17)) }
                     heading(tr("Settings"))
                     ForEach(SettingsSection.allCases) { choice in
                         row(selected: page == .settings && section == choice, title: choice.title, trailing: nil, go: {

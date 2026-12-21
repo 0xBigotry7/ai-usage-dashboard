@@ -1,0 +1,13 @@
+{
+  "name": "ai-usage-league",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-12-01",
+  "observability": { "enabled": false },
+  "d1_databases": [
+    { "binding": "LEAGUE", "database_name": "ai-usage-league", "database_id": "REPLACE_WITH_DEDICATED_DATABASE_ID" }
+  ],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "3101", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "triggers": { "crons": ["7 0 * * *"] }
+}

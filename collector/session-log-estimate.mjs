@@ -56,6 +56,7 @@ async function* jsonlFiles(directory) {
 }
 
 function finiteTokenCount(value) {
+  if (value == null) return null;
   const count = Number(value);
   if (!Number.isFinite(count) || count < 0) return null;
   return Math.floor(count);
@@ -237,6 +238,9 @@ async function readTokenCountRecords(path) {
       cachedLastTokens: finiteTokenCount(
         event.payload?.info?.last_token_usage?.cached_input_tokens,
       ),
+      cacheWriteLastTokens: finiteTokenCount(
+        event.payload?.info?.last_token_usage?.cache_write_input_tokens,
+      ),
       cacheWriteTokens: finiteTokenCount(
         event.payload?.info?.total_token_usage?.cache_write_input_tokens,
       ),
@@ -398,6 +402,7 @@ export function summarizeTokenCountRecords(
   records,
   sinceMs,
   untilMs = Number.POSITIVE_INFINITY,
+  onDelta = null,
 ) {
   const sessions = new Map();
   for (const record of removeAncestorReplayRecords(records)) {
@@ -423,6 +428,7 @@ export function summarizeTokenCountRecords(
     let previousTotal = null;
     let previousInput = null;
     let previousCached = null;
+    let previousWrite = null;
     let previousOutput = null;
     let previousReasoningOutput = null;
     for (const record of sessionRecords) {
@@ -493,6 +499,8 @@ export function summarizeTokenCountRecords(
         record.cachedLastTokens,
       );
       previousCached = cachedCounter.previous;
+      const writeCounter = componentIncrement(record.cacheWriteTokens, previousWrite, record.cacheWriteLastTokens);
+      previousWrite = writeCounter.previous;
       const outputCounter = componentIncrement(
         record.outputTokens,
         previousOutput,
@@ -535,6 +543,10 @@ export function summarizeTokenCountRecords(
       reasoningOutputTokens += reasoningCounter.increment;
       countedSessions.add(sessionId);
       const model = record.model || "Codex";
+      if (onDelta && increment > 0) {
+        onDelta(sessionId, record.timestamp, model, increment, hasCachedInput ? cachedCounter.increment : null,
+          hasOutput ? outputCounter.increment : null, writeCounter.increment);
+      }
       const entry = modelTotals.get(model) || {
         totalTokens: 0,
         inputTokens: 0,
@@ -647,11 +659,12 @@ export async function estimateCodexSessionLogTokenEstimates(
   env = process.env,
   now = Date.now(),
   quota = null,
+  league = null,
 ) {
   const skipEstimates = /^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CODEX_LOG_ESTIMATE || "");
   if (!quota && skipEstimates) return [];
 
-  const fallbackSinceMs = now - WEEK_SECONDS * 1000;
+  const fallbackSinceMs = league?.since ?? now - WEEK_SECONDS * 1000;
   const codexHome = env.CODEX_HOME || join(homedir(), ".codex");
   const records = [];
   const pathsByRollout = new Map();
@@ -805,6 +818,11 @@ export async function estimateCodexSessionLogTokenEstimates(
       .filter(Boolean)
       .join(" ") || null;
 
+  if (league) {
+    summarizeTokenCountRecords(records, league.since, now, league.add);
+    league.partial = Boolean(coverageNote);
+    return [];
+  }
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(
     60,

@@ -270,6 +270,7 @@ function sessionLogEstimate(
 export async function estimateClaudeSessionLogTokenEstimates(
   env = process.env,
   now = Date.now(),
+  league = null,
 ) {
   if (/^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CLAUDE_LOG_ESTIMATE || "")) {
     return [];
@@ -282,7 +283,7 @@ export async function estimateClaudeSessionLogTokenEstimates(
   const countUnreadable = () => {
     unreadableEntries += 1;
   };
-  const mtimeCutoffMs = now - FILE_MTIME_WINDOW_MS;
+  const mtimeCutoffMs = league?.since ?? now - FILE_MTIME_WINDOW_MS;
 
   for await (const path of jsonlFiles(claudeProjectsDir(env), countUnreadable)) {
     try {
@@ -355,6 +356,16 @@ export async function estimateClaudeSessionLogTokenEstimates(
       .join(" ") || null;
   const records = Array.from(dedupedRecords.values());
 
+  if (league) {
+    league.partial = Boolean(coverageNote);
+    for (const r of records) {
+      if (r.timestamp < league.since || r.timestamp > now) continue;
+      league.add(r.sessionId, r.timestamp, r.model,
+        r.inputTokens + r.cacheCreationTokens + r.cacheReadTokens + r.outputTokens,
+        r.cacheReadTokens, r.outputTokens, r.cacheCreationTokens);
+    }
+    return [];
+  }
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(60, Math.round((now - todaySinceMs) / 1000));
   const today = sessionLogEstimate(

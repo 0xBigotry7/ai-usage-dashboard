@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>AI Usage League · AI Usage Dashboard</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <a class="brand" href="./"><i>✳</i> AI Usage League</a
+        ><button id="privacy">◈ &nbsp; Private by default</button>
+      </div>
+    </header>
+    <main>
+      <section class="intro">
+        <small>AI USAGE DASHBOARD &nbsp; / &nbsp; LEAGUE</small>
+        <h1>Your token report</h1>
+        <nav id="periods" aria-label="Reporting period">
+          <button>Today</button><button>This month</button
+          ><button>Last month</button>
+        </nav>
+      </section>
+      <section class="stats">
+        <div class="metrics">
+          <div class="lead">
+            <div>
+              <small>RAW TOKENS · INCLUDES CACHE</small>
+              <h2 id="raw">—</h2>
+            </div>
+            <span id="range"></span>
+          </div>
+          <div class="bar" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
+          <div class="numbers">
+            <div>Cache reads<strong id="cache">—</strong></div>
+            <div>Excl. reads<strong id="net">—</strong></div>
+            <div>Output<strong id="out">—</strong></div>
+          </div>
+          <p id="mix"></p>
+          <details id="split" hidden>
+            <summary>Token breakdown</summary>
+            <div id="counters"></div>
+          </details>
+          <div class="row">
+            <button id="scan" class="primary">Read local logs</button
+            ><button id="demo">Try a sample</button
+            ><button id="files">Devices</button>
+          </div>
+          <p id="notice" role="status"></p>
+        </div>
+        <div class="details">
+          <div class="tabs" id="tabs">
+            <button>Insights</button><button>Standings</button
+            ><button>Method</button>
+          </div>
+          <section id="insights">
+            <div class="line">
+              <div>
+                <small>API EQUIVALENT</small>
+                <h3 id="value">—</h3>
+              </div>
+              <div>
+                <small>VALUE / FEE</small>
+                <h3 id="multiple">—</h3>
+              </div>
+              <label
+                >Monthly fee · local only<input
+                  id="fee"
+                  type="number"
+                  min="0"
+                  max="100000"
+                  placeholder="USD"
+              /></label>
+            </div>
+            <p id="coverage"></p>
+            <div class="benchmark">
+              <small id="basis">INDUSTRY REFERENCE</small>
+              <h3 id="reference"></h3>
+              <p id="context"></p>
+              <a
+                id="study"
+                href="https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/"
+                target="_blank"
+                rel="noreferrer"
+                >Jellyfish · 12,000 developers at 200 companies ↗</a
+              >
+            </div>
+          </section>
+          <section id="standings" hidden>
+            <h3>Community standings</h3>
+            <p>
+              Self-reported raw tokens, UTC. One entry per browser identity per
+              period. Submit from just one browser. A board shows results at 20
+              entries. No population estimates. Viewing sends a request to the
+              server below.
+            </p>
+            <label
+              >League server · use a trusted operator<input
+                id="server"
+                type="url"
+                placeholder="https://your-league.workers.dev"
+                autocomplete="off"
+            /></label>
+            <label
+              >Optional monthly budget group<select id="tier">
+                <option value="Private">Overall only · no group</option>
+                <option value="Free">Free · $0</option>
+                <option value="Starter">Starter · up to $30</option>
+                <option value="Builder">Builder · over $30 to $100</option>
+                <option value="Power">Power · over $100 to $300</option>
+                <option value="Studio">Studio · over $300 to $1,000</option>
+                <option value="Unlimited">
+                  Unlimited · over $1,000 or sponsored
+                </option>
+              </select></label
+            >
+            <p id="payload"></p>
+            <div class="row">
+              <button id="browse">View board</button
+              ><button id="submit" class="primary">Review submission</button
+              ><button id="delete">Withdraw</button>
+            </div>
+            <p id="network" role="status"></p>
+            <div id="board"></div>
+          </section>
+          <section id="method" hidden>
+            <h3>How to read this card</h3>
+            <p>
+              Codex cumulative deltas and Claude Code message counters only.
+              Cache reads and writes count once. Reasoning is already in output.
+              Unknown splits stay unknown. No quota percentages are converted
+              into tokens.
+            </p>
+            <p>
+              Local transfers merge the largest total per source, session, UTC
+              date and model bucket. Use one browser to submit the merged
+              report. Missing logs, rewritten session IDs or divergent histories
+              can change the result.
+            </p>
+            <p>
+              API equivalent applies standard short-context list prices and
+              5-minute Claude or 30-minute GPT-6.2 cache writes. Actual bills,
+              long-context premiums, discounts and tool costs differ. Only
+              matched models count. Multiples use your full monthly fee, even
+              mid-month.
+            </p>
+            <details>
+              <summary>Price sheet · USD per million</summary>
+              <pre id="rates"></pre>
+              <a
+                target="_blank"
+                rel="noreferrer"
+                href="https://developers.openai.com/api/docs/pricing/"
+                >OpenAI rates ↗</a
+              >
+              ·
+              <a
+                target="_blank"
+                rel="noreferrer"
+                href="https://platform.claude.com/docs/en/about-claude/pricing"
+                >Anthropic rates ↗</a
+              >
+            </details>
+            <p>
+              Viberank reports historical API-equivalent values for voluntarily
+              tracked coding days. Today is still in progress. Jellyfish
+              published approximate monthly P50 and P90 thresholds in Q1 2026.
+              Different tools and populations limit comparison. No distribution
+              is inferred between thresholds.
+            </p>
+            <p>
+              Community totals round down to 1K. Ties share a rank. Top %
+              includes everyone tied, rounded up. A membership is pseudonymous,
+              not proof of a unique person or productivity.
+            </p>
+          </section>
+        </div>
+      </section>
+      <aside>
+        <canvas
+          id="poster"
+          width="1200"
+          height="1500"
+          aria-label="Share card preview"
+          role="img"
+        ></canvas>
+        <div class="palette" id="palette">
+          <span>Card edition</span><button aria-label="Aurora"></button
+          ><button aria-label="Solar"></button
+          ><button aria-label="Ice"></button>
+        </div>
+        <label class="highlight"
+          >Card detail<select id="focus">
+            <option value="raw">Token mix</option>
+            <option value="value">API equivalent</option>
+            <option value="benchmark">Industry reference</option>
+          </select></label
+        >
+        <div class="row share">
+          <button id="download" class="primary">↓ &nbsp; Save PNG</button
+          ><button id="share">Share ↗</button>
+        </div>
+        <p id="shareStatus" role="status">
+          Preview only. Nothing uploads automatically.
+        </p>
+      </aside>
+    </main>
+    <dialog id="sheet">
+      <button id="close" aria-label="Close">×</button>
+      <section id="choose">
+        <h3>Read on this device</h3>
+        <p>
+          Read usage counters from this and last month’s local session logs. No
+          provider requests. Selection replaces the last local scan. Imported
+          files stay in this tab.
+        </p>
+        <label><input type="checkbox" id="codex" /> Codex sessions</label
+        ><label
+          ><input type="checkbox" id="claude" /> Claude Code sessions</label
+        ><button id="read" class="primary">Read selected logs</button>
+      </section>
+      <section id="transfer">
+        <h3>Combine devices</h3>
+        <p>
+          Export local counters, dates, model buckets and one-way session
+          fingerprints. Treat this file as private. Import it on your primary
+          device before submitting. Never send this file to the leaderboard.
+        </p>
+        <input id="import" type="file" accept=".json" multiple />
+        <div class="row">
+          <button id="export">Export this device</button
+          ><button id="clear">Clear reports</button>
+        </div>
+      </section>
+      <section id="policy">
+        <h3>Private by default</h3>
+        <p>
+          Local reports live in this tab. Saving a card creates a local PNG.
+          Only the system share sheet can send it to a recipient you choose.
+        </p>
+        <p>
+          League participation is off. Each submission requires confirmation.
+          The server receives a random browser credential, UTC period, token
+          count rounded down to thousands and optional tier. No prompts, logs,
+          account names, prices, models, hostnames or location are included.
+        </p>
+        <p>
+          The operator sees normal network metadata including your IP. Scores
+          can be recognizable. A credential is stored locally per server to
+          update or withdraw entries. Withdraw before clearing browser data. The
+          reference server purges old entries after 62–93 days.
+        </p>
+      </section>
+      <section id="consent">
+        <h3>Submit once?</h3>
+        <p id="review"></p>
+        <p>
+          Top scores may appear publicly. The operator receives your IP and a
+          random credential. Your browser stores the credential for updates and
+          withdrawal. No background uploads. Submit again to replace this
+          period.
+        </p>
+        <button id="send" class="primary">Submit this score</button>
+      </section>
+      <section id="remove">
+        <h3>Withdraw all entries?</h3>
+        <p id="target"></p>
+        <button id="erase">Delete my entries</button>
+      </section>
+    </dialog>
+    <script type="module" src="./ui.mjs"></script>
+  </body>
+</html>

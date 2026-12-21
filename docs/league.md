@@ -1,0 +1,53 @@
+# AI Usage League
+
+Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar. Both open the local collector at `http://127.0.0.1:4317/league/`. A custom collector port needs the corresponding local URL. A remote dashboard does not provide access to the remote host’s logs.
+
+![Three sample cards for raw tokens, API value and industry reference](images/league-cards.png)
+
+*Watermarked synthetic reports. These scores cannot enter standings.*
+
+## Start locally
+
+1. Try a watermarked sample, or click **Read local logs** and select Codex or Claude Code. Neither box is selected initially. League never runs a model CLI, invokes a provider, reads OAuth credentials or starts the normal refresh pipeline. The existing Dashboard collectors have their own independent settings.
+2. Choose today, month to date or the last calendar month, in UTC. Re-scan to pick up new activity. A date without observations has no score. Tokens reflect the selected logs, which may not cover all activity.
+3. For multiple devices, export **Devices → Export this device** on each secondary device and import those files on one primary device. Only the local scan is exported. Imported reports stay in the current tab. Keep these private files off public channels.
+4. Pick a palette and card detail. The artwork varies with token mix and volume. Milestones from one million through one trillion tokens use observed counts. The 1200 × 1500 PNG is generated on the device. The share button uses the OS share sheet, clipboard or download. Only share a preview you are comfortable making public. The optional value card may reveal a fee through its ratio.
+5. Participation is optional. There is no hardcoded server, auto-upload, tracking pixel or external font. With a trusted operator’s HTTPS origin, use **Standings** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
+
+## What is counted
+
+Codex uses cumulative token deltas with the existing replay and counter-reset handling. The raw total already includes cached input and reasoning output. Claude Code sums input, cache creation, cache reads and output from deduplicated assistant messages. An input or reasoning component already included in a counter is never added again. **Excl. reads** keeps newly written cache tokens. If the split is unavailable, the raw total remains usable. Quota percentages, account balances and estimated plan capacities do not qualify.
+
+League requests a longer lookback only for an explicit scan. The collector reads JSONL locally and returns counters by UTC day, source, known model bucket and a day-scoped session fingerprint. A file contains these same fields, with unsupported models grouped as other. No raw session IDs, prompts, machine names or file paths are included. Fingerprints are for local deduplication and can be linkable. Merging retains the largest total per matching bucket. This prevents mirrored files and repeated imports from summing twice. Renamed or divergent logs can still overcount or undercount. Scans flagged incomplete are ineligible for submission. Missing files or external activity cannot always be detected.
+
+### Published references
+
+- [Jellyfish, Q1 2026](https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/) studied 12,000 developers across 200 companies. It reports roughly 51 million monthly coding tokens at the median and 380 million at P90. The monthly comparison includes cache. A month in progress is never projected forward.
+- [Viberank, State of AI Coding Spend 2026](https://www.viberank.app/blog/state-of-ai-coding-2026) reports 29,230 coding days from 792 volunteer developers. Daily API-equivalent median and P90 were $29 and $215. An unfinished day can be compared only as a running total with full price coverage.
+- [Tokscale methodology](https://tokscale.ai/methodology) describes self-selection and the effect of cached context. Voluntary public profiles and cumulative totals are not pooled with company samples.
+
+These are historical anchors. Differences in tools, periods, prices and sampling make population percentiles or global headcounts unjustified. Neither high usage nor a high list-price ratio establishes productivity or savings.
+
+### Valuation
+
+The price sheet in **Method** uses a fixed reference scenario. Read `collector/league/stats.mjs` for the exact allowlist and per-million USD rates. Sources are the [OpenAI price sheet](https://developers.openai.com/api/docs/pricing/), [GPT-6.2 Sol model page](https://developers.openai.com/api/docs/models/gpt-6.2-sol) and [Anthropic API pricing](https://platform.claude.com/docs/en/about-claude/pricing). Standard short-context pricing and 5-minute Claude or 30-minute GPT-6.2 cache writes are assumed. Pricing snapshot reviewed December 2026. Discounts, long-context premiums, other cache durations, tools and actual subscription charges are outside this estimate.
+
+API equivalent = (new input × input rate + cache reads × read rate + cache writes × write rate + output × output rate) / 1,000,000. The estimated subtotal reports coverage. Unknown rates or missing components do not default to a family price. The multiple divides the fully priced monthly estimate by the full monthly fee entered locally.
+
+## Optional community service
+
+The reference Worker in `league/` is deployed separately with its own empty D1 database. Running or deploying Dashboard does not provision a public leaderboard. For a new operator, copy the example config into a private file beside it, use a **dedicated** database binding and rate-limit namespace, and keep IDs out of version control. The following commands are for operators choosing to publish their own server.
+
+```sh
+cp league/wrangler.example.jsonc league/wrangler.local.jsonc
+npx wrangler d1 create ai-usage-league
+# Fill the private config with the returned database ID.
+npx wrangler d1 execute LEAGUE --config league/wrangler.local.jsonc --remote --file=league/schema.sql
+npx wrangler deploy --config league/wrangler.local.jsonc
+```
+
+Enter the deployed HTTPS origin without a path. The Worker accepts loopback browser origins. Each confirmed PUT carries only UTC period, total rounded down to thousands and an optional band (Private means overall only). The browser sends a random 256-bit bearer credential for updates and deletion. D1 stores a one-way digest, period, integer thousands and tier. Exact fees, individual models, component totals, geography, session fingerprints and account data are excluded. Use the same server to compare users. Operators should disable request logging, protect the database, publish a privacy notice and provide abuse reporting before inviting participants. Edge infrastructure processes IPs for rate limiting. Server operators and other observers could correlate distinctive scores. This is pseudonymous participation.
+
+One entry per credential and period is replaced on resubmission. A budget score also counts toward the overall board. The reference board lists the top five scores and your own place only in groups of at least 20. Equal scores share competition rank. Top percentage uses the last tied position divided by group size, rounded up. Results are self-reported browser entries. Rate limits and input validation cannot prevent forged logs, multiple identities or inference from repeated queries. There is no proof of individual identity or entitlement. Do not use for prizes or employee evaluation.
+
+**Withdraw** removes all entries for the stored credential on that origin. Do it before clearing site data. Without the credential the operator cannot associate you with a score. Daily cleanup removes periods older than the month containing the 62-day cutoff. This retains approximately 62–93 days of period data, subject to platform backup policies. No background requests are made by the League page.

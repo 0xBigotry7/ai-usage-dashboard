@@ -8,6 +8,8 @@
 **One glance at every AI subscription you burn: quota windows, reset timers,
 balances, and real token counts — collected locally, shown your way.**
 
+**[AI Usage League](docs/league.md)** · Open League in the dashboard or macOS sidebar for cache-inclusive token reports, industry comparisons and local share cards. Community standings require a separate server and explicit consent.
+
 <img src="docs/images/menu-bar-overview.png" alt="Native six-card overview with quota, token and balance examples" width="640">
 
 *Native macOS preview with synthetic demo data. Available metrics depend on each adapter.*

@@ -13,6 +13,8 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- AI Usage League adds local Codex and Claude Code token reports, multi-device file merging, published benchmark references, exportable cards and optional self-hosted community standings.
+
 - macOS Sources now supports passive, hybrid and active quota collection for Codex, Claude Code, Grok Build, Antigravity and Kimi Code. Existing settings keep their previous behavior.
 
 - macOS: cards can be put in any order. Hold a card and drag it; the

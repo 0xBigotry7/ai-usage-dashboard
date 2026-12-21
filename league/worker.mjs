@@ -1,0 +1,140 @@
+// Optional standalone deployment, never bound to the private Dashboard database.
+import { periods, tiers, day } from '../collector/league/stats.mjs';
+const minimum = 20;
+const validPeriod = (period, now) =>
+  typeof period === 'string' && periods(now).includes(period);
+export function validScore(s, now) {
+  return (
+    s &&
+    Object.keys(s).sort().join(',') === 'period,thousands,tier' &&
+    validPeriod(s.period, now) &&
+    tiers.includes(s.tier) &&
+    Number.isSafeInteger(s.thousands) &&
+    s.thousands > 0 &&
+    s.thousands <= 1e10
+  );
+}
+export function cutoff(now) {
+  return day(now - 62 * 86400000).slice(0, 7);
+}
+async function ownerOf(auth) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(auth),
+  );
+  return Array.from(new Uint8Array(digest), (x) =>
+    x.toString(16).padStart(2, '0'),
+  ).join('');
+}
+async function standings(db, period, tier, owner) {
+  const scoped = tier !== 'Private';
+  const where = 'period=?' + (scoped ? ' AND tier=?' : '');
+  const args = scoped ? [period, tier] : [period];
+  const sql = ' FROM standings WHERE ' + where;
+  const [count, mine, leaders] = await db.batch([
+    db.prepare('SELECT COUNT(*) AS n' + sql).bind(...args),
+    db
+      .prepare(
+        'WITH scores AS (SELECT owner, thousands, RANK() OVER (ORDER BY thousands DESC) AS place, COUNT(*) OVER (PARTITION BY thousands) AS tied' +
+          sql +
+          ') SELECT thousands,place,tied FROM scores WHERE owner=?',
+      )
+      .bind(...args, owner),
+    db
+      .prepare(
+        'SELECT thousands, RANK() OVER (ORDER BY thousands DESC) AS place' +
+          sql +
+          ' ORDER BY thousands DESC LIMIT 5',
+      )
+      .bind(...args),
+  ]);
+  const size = count.results[0].n;
+  if (size < minimum) return { limited: true, minimum };
+  const own = mine.results[0];
+  const personal = own
+    ? { ...own, top: Math.ceil((100 * (own.place + own.tied - 1)) / size) }
+    : null;
+  return { size, personal, leaders: leaders.results };
+}
+const leagueWorker = {
+  async scheduled(_, env) {
+    await env.LEAGUE.prepare('DELETE FROM standings WHERE period < ?')
+      .bind(cutoff(Date.now()))
+      .run();
+  },
+  async fetch(req, env) {
+    const origin = req.headers.get('Origin');
+    const headers = {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'application/json',
+      Vary: 'Origin',
+    };
+    const reply = (payload, status = 200) =>
+      new Response(JSON.stringify(payload), { status, headers });
+    if (
+      !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}$/.test(
+        origin ?? '',
+      )
+    )
+      return reply({}, 403);
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+    headers['Access-Control-Allow-Methods'] = 'GET, PUT, DELETE, OPTIONS';
+    if (req.method === 'OPTIONS')
+      return new Response(null, { status: 204, headers });
+    const url = new URL(req.url);
+    if (url.pathname !== '/v1/league') return reply({}, 404);
+    if (!env.LEAGUE || !env.LIMIT) return reply({}, 503);
+    const { success } = await env.LIMIT.limit({
+      key: req.headers.get('CF-Connecting-IP') || 'unknown',
+    });
+    if (!success) return reply({}, 429);
+    const auth = req.headers.get('Authorization') || '';
+    if (auth && !/^Bearer [a-f0-9]{64}$/.test(auth)) return reply({}, 401);
+    const owner = auth ? await ownerOf(auth) : '';
+    const db = env.LEAGUE;
+    const now = Date.now();
+    try {
+      if (req.method === 'GET') {
+        const period = url.searchParams.get('period');
+        const tier = url.searchParams.get('tier');
+        if (!validPeriod(period, now) || !tiers.includes(tier))
+          return reply({}, 400);
+        return reply(await standings(db, period, tier, owner));
+      }
+      if (!owner) return reply({}, 401);
+      if (req.method === 'DELETE') {
+        await db
+          .prepare('DELETE FROM standings WHERE owner=?')
+          .bind(owner)
+          .run();
+        return reply({ deleted: true });
+      }
+      if (req.method !== 'PUT') return reply({}, 405);
+      if (
+        req.headers.get('Content-Type') !== 'application/json' ||
+        !/^\d+$/.test(req.headers.get('Content-Length') || '') ||
+        Number(req.headers.get('Content-Length')) > 256
+      )
+        return reply({}, 400);
+      let s;
+      try {
+        s = await req.json();
+      } catch {
+        return reply({}, 400);
+      }
+      if (!validScore(s, now)) return reply({}, 400);
+      await db
+        .prepare(
+          'INSERT INTO standings(owner,period,thousands,tier) VALUES(?,?,?,?) ON CONFLICT(owner,period) DO UPDATE SET thousands=excluded.thousands,tier=excluded.tier',
+        )
+        .bind(owner, s.period, s.thousands, s.tier)
+        .run();
+      return reply({ accepted: true });
+    } catch {
+      return reply({}, 503);
+    }
+  },
+};
+
+export default leagueWorker;
