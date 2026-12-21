@@ -17,6 +17,8 @@ const group = (id, n) =>
 const tok = setupTokscale();
 const tabs = ['insights', 'standings', 'method', 'tokscale'];
 const empty = () => ({ version: 1, rows: [] });
+const originOf=new WeakMap();
+let deviceNumber=0;
 let local = empty(),
   imported = empty(),
   sample = false,
@@ -288,7 +290,7 @@ $('demo').onclick = () => {
   render();
 };
 $('clear').onclick = () => {
-  imported = local = empty();
+  imported = local = empty();deviceNumber=0;
   sample = false;
   $('fee').value = '';
   $('sheet').close();
@@ -363,8 +365,15 @@ $('import').onchange = async (e) => {
       files.map(async (file) => JSON.parse(await file.text())),
     );
     const next = merge([imported, ...reports]);
+    const ownership=new Map();
+    for(const [i,file] of [imported,...reports].entries())for(const x of file.rows){
+      const id=[x.source,x.key,x.date,x.model].join('/');
+      if(!ownership.has(id)||ownership.get(id).total<x.total)
+        ownership.set(id,{total:x.total,device:i?'Import '+(deviceNumber+i):originOf.get(x)});
+    }
+    for(const x of next.rows)originOf.set(x,ownership.get([x.source,x.key,x.date,x.model].join('/')).device);
     merge([local, next]);
-    imported = next;
+    imported = next;deviceNumber+=reports.length;
     sample = false;
     render();
     put(
@@ -645,8 +654,15 @@ window.addEventListener('message', e=>{
       e.data!=='league-ready' || $('explorer').hidden) return;
   const result=merge([local,imported]);
   // Exclude demo records and session keys from the embedded dashboard.
-  e.source.atlasReceive({rows:result.rows.map(({date,total,source,model,cache,write,output})=>({date,total,source,model,cache,write,output})),
-    partial:result.partial});
+  const id=x=>[x.source,x.key,x.date,x.model].join('/');
+  const originals=new Map(local.rows.map(x=>[id(x),x.total]));
+  const imports=new Map(imported.rows.map(x=>[id(x),originOf.get(x)]));
+  const rows=result.rows.map(x=>{
+    const {date,total,source,model,cache,write,output,reasoning}=x;
+    return {date,total,source,model,cache,write,output,reasoning,
+      device:originals.get(id(x))===total?'local':imports.get(id(x))};
+  });
+  e.source.atlasReceive({rows,partial:result.partial});
 });
 tab(0);
 render();

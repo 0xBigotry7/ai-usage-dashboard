@@ -52,7 +52,7 @@ export function merge(files, now = Date.now()) {
       total,
       cache,
       output,
-      write,
+      write, reasoning,
     } of file.rows) {
       if (
         !/^\d{4}-\d\d-\d\d$/.test(date) ||
@@ -67,6 +67,7 @@ export function merge(files, now = Date.now()) {
         !(cache === null || valid(cache)) ||
         !(output === null || valid(output)) ||
         !valid(write) ||
+        (reasoning!==undefined && (!valid(reasoning)||output===null||reasoning>output)) ||
         (cache ?? 0) + (output ?? 0) + write > total
       )
         throw Error('Invalid League row');
@@ -82,6 +83,7 @@ export function merge(files, now = Date.now()) {
           cache,
           output,
           write,
+          ...(reasoning===undefined?{}:{reasoning}),
         });
     }
   }

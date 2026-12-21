@@ -122,3 +122,34 @@ test('Public history totals never double-count cache, agents or models',async()=
   assert.throws(()=>publicDays({contributions:[item,item]}));
   assert.throws(()=>publicDays({contributions:[{...item,date:'2026-02-30'}]}));
 });
+
+test('UTC splits keep exclusive public reasoning separate and local reasoning inside output',async()=>{
+  const {breakdown,publicDays}=await import('../collector/league/atlas/atlas.mjs');
+  const date='2026-02-28',range={start:date,end:date};
+  const data=publicDays({contributions:[{date,totals:{tokens:100},tokenBreakdown:{input:10,output:15,cacheRead:60,cacheWrite:5,reasoning:10}}]});
+  const rows=[{date,total:100,cache:60,write:5,output:25,reasoning:10},{date:'2026-03-01',total:999}];
+  assert.deepEqual(breakdown(data.mix,range,100).parts,[10,15,60,5,10]);
+  assert.deepEqual(breakdown(rows,range,100).parts,[10,15,60,5,10]);
+  assert.equal(breakdown(rows,range,88),undefined);
+  assert.equal(breakdown([{...rows[0],reasoning:30}],range,100),undefined);
+  assert.equal(breakdown([{...rows[0],reasoning:null}],range,100).known,false);
+});
+
+test('Period achievements use observed UTC days and inclusive Titan threshold',async()=>{
+  const {achievements}=await import('../collector/league/atlas/atlas.mjs');
+  const days=[['2026-01-31',5000000000],['2026-02-01',4000000000],['2026-02-03',1000000000]];
+  const scores=achievements({days,total:1e10,models:[{name:'other'}],agents:[]});
+  assert.equal(scores.best,2);
+  assert.equal(scores.peak,5e9);
+  assert.deepEqual(scores.items[5],[1e10,1e10]);
+  assert.equal(scores.items[1][0],0);
+});
+
+test('Device imports deduplicate mirrored sessions, reject inflated reasoning and strip device labels',async()=>{
+  const {merge}=await import('../collector/league/stats.mjs');
+  const row={date:'2025-01-01',key:'c'.repeat(32),model:'other',source:'codex',total:120,cache:60,output:20,write:0,reasoning:10};
+  const report={version:1,rows:[row]};
+  const result=merge([report,{version:1,rows:[{...row,device:'example'}]}]);
+  assert.deepEqual(result.rows,[row]);
+  assert.throws(()=>merge([{version:1,rows:[{...row,reasoning:21}]}]));
+});

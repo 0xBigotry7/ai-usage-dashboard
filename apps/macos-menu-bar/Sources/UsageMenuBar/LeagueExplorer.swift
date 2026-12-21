@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct LeagueExplorer: NSViewRepresentable {
     let report: LeagueReport
     let chinese: Bool
-    var tab = "boards"
+    var tab = "tracker"
 
     func makeCoordinator() -> Coordinator { Coordinator(report:report,chinese:chinese,tab:tab) }
     func makeNSView(context:Context) -> WKWebView {
@@ -39,15 +39,15 @@ struct LeagueExplorer: NSViewRepresentable {
                       data.starts(with:[137,80,78,71,13,10,26,10]) else { return }
                 let panel=NSSavePanel()
                 panel.allowedContentTypes=[.png]
-                panel.nameFieldStringValue="League-Circle.png"
+                panel.nameFieldStringValue="AI-Usage-League.png"
                 if panel.runModal() == .OK,let url=panel.url {
                     do { try data.write(to:url,options:.atomic) } catch { NSAlert(error:error).runModal() }
                 }
                 return
             }
             guard body=="ready" else { return }
-            let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"source":$0.source,"model":$0.model,"total":$0.total,"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
-            let input:[String:Any]=["initialTab":tab,"rows":rows,"partial":report.partial,"zh":chinese]
+            let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
+            let input:[String:Any]=["native":true,"initialTab":tab,"rows":rows,"partial":report.partial,"zh":chinese]
             view.callAsyncJavaScript("window.atlasReceive(input)",arguments:["input":input],in:nil,in:.page,completionHandler:nil)
         }
     }

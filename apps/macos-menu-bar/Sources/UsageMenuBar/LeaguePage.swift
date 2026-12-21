@@ -5,12 +5,18 @@ struct LeagueRow: Decodable {
     let date, source, model: String
     let total: Int
     let cache: Int?
+    var reasoning: Int?
+    var device: String?
+    var observed: Double?
     var output, write: Int?
+    var key: String?
 }
 
 struct LeagueReport: Decodable {
     var rows: [LeagueRow] = []
     var partial = false
+    var version: Int?
+    var imports: Int?
 }
 
 private enum LeagueReader {
@@ -217,12 +223,55 @@ struct LeaguePage: View {
             HStack {
                 Button(leagueText("Read selected logs", "读取所选记录")) { Task { await load() } }
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
+                Button(leagueText("Import device…","导入设备…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
                 Button(leagueText("Clear", "清空")) {
                     report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
                 }.disabled(busy)
             }
         }
+    }
+
+    private func importDevice() {
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.json]
+        guard panel.runModal() == .OK, let url=panel.url else {return}
+        do {
+            let data=try Data(contentsOf:url,options:.mappedIfSafe)
+            guard data.count<=20_000_000 else {throw URLError(.dataLengthExceedsMaximum)}
+            let file=try JSONDecoder().decode(LeagueReport.self,from:data)
+            guard file.version==1, !file.rows.isEmpty, file.rows.count+report.rows.count<=100_000 else {throw URLError(.cannotDecodeContentData)}
+            let index=(report.imports ?? 0)+1
+            var merged=report.rows
+            var known=[String:Int]()
+            func identity(_ x:LeagueRow)->String { [x.date,x.source,x.model,x.key ?? ""].joined(separator:"/") }
+            for (i,x) in merged.enumerated() {known[identity(x)]=i}
+            let today=String(Date().ISO8601Format().prefix(10))
+            let parser=ISO8601DateFormatter()
+            parser.formatOptions=[.withFullDate]
+            parser.timeZone=TimeZone(secondsFromGMT:0)
+            for var x in file.rows {
+                let nums=[x.total,x.cache ?? 0,x.output ?? 0,x.write ?? 0,x.reasoning ?? 0]
+                guard LeagueReader.labels[x.source] != nil, x.total>0,
+                      x.date<=today,let parsed=parser.date(from:x.date),parser.string(from:parsed)==x.date,
+                      nums.allSatisfy({(0...10_000_000_000_000).contains($0)}),
+                      nums[1]+nums[2]+nums[3]<=x.total,nums[4]<=nums[2],
+                      x.key?.range(of:#"^[a-f0-9]{32}$"#,options:.regularExpression) != nil,
+                      x.model.range(of:#"^[a-zA-Z0-9._-]{1,80}$"#,options:.regularExpression) != nil
+                else {throw URLError(.cannotDecodeContentData)}
+                x.device=leagueText("Import ","导入设备 ")+String(index)
+                x.observed=nil
+                let id=identity(x)
+                if let pos=known[id] {
+                    if merged[pos].total<x.total {merged[pos]=x}
+                } else {known[id]=merged.count;merged.append(x)}
+            }
+            report.rows=merged
+            report.partial=report.partial || file.partial
+            report.imports=index
+            revision=UUID()
+            message=leagueText("Merged locally. A new scan replaces the report.","已在本机合并。重新扫描将替换当前报告。")
+        } catch {message=leagueText("Invalid League export","请选择有效的 League 导出文件")}
     }
 
     private func load() async {

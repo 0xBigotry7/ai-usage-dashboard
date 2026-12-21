@@ -15,7 +15,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
   const league = {
     since: history ? 0 : Date.parse(periods(now)[2] + '-01'),
     partial: false,
-    add(session, ms, raw, total, cache, output, write) {
+    add(session, ms, raw, total, cache, output, write, reasoning) {
       const date = day(ms);
       const modelId = raw
         .toLowerCase()
@@ -36,6 +36,8 @@ export async function scan(source, env, now = Date.now(), history = false) {
         output: 0,
         write: 0,
       };
+      if (Number.isSafeInteger(reasoning) && reasoning>=0 && reasoning<=output)
+        row.reasoning=(row.reasoning??0)+reasoning;
       row.total += total;
       row.cache =
         cache === null || row.cache === null ? null : row.cache + cache;
@@ -57,6 +59,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
       row.cache = null;
       row.output = null;
       row.write = 0;
+      delete row.reasoning;
     }
   }
   return merge(
@@ -160,10 +163,10 @@ export async function serveLeague(req, res, url) {
         redirect:'error', credentials:'omit', signal:AbortSignal.timeout(12000),
       });
       if (!upstream.ok) return fail(502);
-      const {contributions}=await upstream.json();
+      const {contributions,user,stats,updatedAt}=await upstream.json();
       if (!Array.isArray(contributions)) return fail(502);
       res.writeHead(200, { 'Content-Type':'application/json' });
-      res.end(JSON.stringify({contributions}));
+      res.end(JSON.stringify({contributions,updatedAt,user:{displayName:user?.displayName,createdAt:user?.createdAt,rank:user?.rank},stats:{sessionCount:stats?.sessionCount,submissionCount:stats?.submissionCount}}));
     } catch { fail(502); }
     return;
   }

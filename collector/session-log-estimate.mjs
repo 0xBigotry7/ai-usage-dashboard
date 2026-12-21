@@ -545,7 +545,7 @@ export function summarizeTokenCountRecords(
       const model = record.model || "Codex";
       if (onDelta && increment > 0) {
         onDelta(sessionId, record.timestamp, model, increment, hasCachedInput ? cachedCounter.increment : null,
-          hasOutput ? outputCounter.increment : null, writeCounter.increment);
+          hasOutput ? outputCounter.increment : null, writeCounter.increment, hasReasoningOutput ? reasoningCounter.increment : null);
       }
       const entry = modelTotals.get(model) || {
         totalTokens: 0,

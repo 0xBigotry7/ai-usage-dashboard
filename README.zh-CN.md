@@ -8,11 +8,11 @@
 **一眼看清你烧掉的每个 AI 订阅：配额窗口、重置倒计时、余额、真实 token
 用量 —— 全部在本机采集，按你的方式呈现。**
 
-**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，网页版支持多设备导入。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
+**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，Mac 与网页均支持导入多设备报告。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
 
 首次打开 Mac 的 League 或网页的 **Tokscale** 标签后，自动每日下载公开榜，在本地试排。Tokscale 可见 IP，不接收个人用量。可在下载设置里暂停。 日赛季、月赛季分别记录名次变化与最佳徽章。挑战卡含安装二维码，朋友可先在本地试排，再自行决定是否参与社区排名。
 
-在网页控制栏或 Mac 外观设置启用 **AI Usage League**，查看自选日期趋势、模型和工具用量、离线模型库及公开账号的用量历史。可创建邀请制圈子。公开化名、加入圈子与提交成绩分别操作。[数据授权与可见范围](docs/league.md#explore-league)。
+在网页控制栏或 Mac 外观设置启用 **AI Usage League**，查看自选日期趋势、模型和工具用量、离线模型库及公开账号的用量历史。支持同期本机对比、贡献日历、推理用量分类、设备分析、成就卡和邀请制圈子。公开化名、加入圈子与提交成绩分别操作。[数据授权与可见范围](docs/league.md#explore-league)。
 
 <img src="docs/images/menu-bar-overview.png" alt="原生六宫格用量面板：配额、Token 与余额示例" width="640">
 

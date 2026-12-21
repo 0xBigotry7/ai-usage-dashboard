@@ -726,7 +726,7 @@ private struct MenuBarPanel: View {
                         } else { paged { TokenUsagePage(plans: planProviders, prepaid: prepaidProviders) } }
                     }
                 case .league:
-                    if leagueEnabled && !isDemo { LeaguePage(report:$leagueReport) } else { overview }
+                    if leagueEnabled && !isDemo { LeaguePage(report:$leagueReport,initialTab:"tracker") } else { overview }
                 case .history:
                     VStack {
                         if leagueEnabled && !isDemo {
