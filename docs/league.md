@@ -26,6 +26,10 @@ These optional pseudonymous boards use the reference service and a key per board
 
 ## Profiles and local comparisons
 
+- **Compare with me** shows public and local UTC totals, timestamps and shared days. The default chart normalizes each line to its own peak. Switch to Tokens for a shared scale. Point at a date or use the arrow keys to inspect both sides. Missing days break the line. The ratio uses all observed days in the period, including days covered by only one side.
+- **Near me** uses cached scores, including accounts whose names were not cached. Search covers cached names only. The trial row preserves public positions. A public profile can be newer than the board, so its observed total can differ from its ranking score.
+- **History** filters whole days by date, model or tool. Public costs and message counts are shown where available. Model catalog filters cover reasoning, tool calling and open weights.
+
 - The profile header shows the selected period, observed tokens, active days, longest streak and peak. A trial rank appears only when a complete matching snapshot exists. Public positions reflect the originating board. Profile totals can be newer. Changing the period does not transfer a rank from another period.
 - Choose **Compare with me** after reading a public profile. Both sides use the same inclusive UTC bounds. Comparison runs locally and does not submit either report. Session and device identifiers never enter the charts. For public accounts, only fields available in the requested profile are shown. Profile sessions refer to lifetime activity.
 - Use **2D** or **3D** on the calendar and select a day for details. Long selections show the most recent year on the calendar. History retains the selected range. Trends offer daily values and 7 or 30 day averages over observed days. Charts group smaller series under Others. Cost controls appear for records with price data.

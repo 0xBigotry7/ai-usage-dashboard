@@ -153,3 +153,31 @@ test('Device imports deduplicate mirrored sessions, reject inflated reasoning an
   assert.deepEqual(result.rows,[row]);
   assert.throws(()=>merge([{version:1,rows:[{...row,reasoning:21}]}]));
 });
+
+test('Trial comparison preserves uncovered days and does not impute zero',async()=>{
+  const {pairedDays}=await import('../collector/league/atlas/atlas.mjs');
+  const a={days:[['2026-01-01',10],['2026-01-02',44]]};
+  const b={days:[['2026-01-02',20],['2026-01-04',51]]};
+  assert.deepEqual(pairedDays(a,b),[
+    {date:'2026-01-01',values:[10,undefined]},
+    {date:'2026-01-02',values:[44,20]},
+    {date:'2026-01-04',values:[undefined,51]}
+  ]);
+  assert.deepEqual(pairedDays({days:[]},{days:[]}),[]);
+});
+
+test('Snapshot preserves unnamed scores and competition ranks across ties',async()=>{
+  const {snapshotRows}=await import('../collector/league/atlas/atlas.mjs');
+  const rows=snapshotRows({names:['first'],scores:[120,80,80,40]});
+  assert.deepEqual(rows.map(r=>r.place),[1,2,2,4]);
+  assert.equal(rows[3].name,undefined);
+  assert.equal(rows[3].value,40);
+});
+
+test('Public dates use client messages for placeholder zeros without double counting',async()=>{
+  const {publicDays}=await import('../collector/league/atlas/atlas.mjs');
+  const data=publicDays({contributions:[0,5].map((messages,i)=>({
+    date:'2026-01-0'+(i+1),totals:{tokens:100,messages},clients:[{messages:2},{messages:1}]
+  }))});
+  assert.deepEqual(data.mix.map(d=>d.messages),[3,5]);
+});

@@ -247,3 +247,36 @@ article:has(canvas[width="1200"]) canvas{max-height:57vh;width:auto;justify-self
 .identity .metric:first-child small:last-child{font-size:10px}
 @media(max-width:700px){.identity .metric:first-child small:last-child{display:none}}
 @media(max-width:700px){.calendar.yearmap{grid-template-rows:16px repeat(7,11px)}}
+
+#hero.duel{background:linear-gradient(108deg,#21203d,#13151e 47%,#112627);display:grid;gap:14px}
+.arena,.race .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:relative;gap:15%}
+.side{display:flex;align-items:center;gap:14px;overflow-wrap:anywhere;color:#b7afff}
+.side:last-of-type{color:inherit}
+.side:nth-child(2){flex-direction:row-reverse;text-align:right;color:#60e5cb}
+#hero.duel .seal{margin:0;flex:none;width:clamp(70px,8vw,112px);height:auto}
+.side:nth-child(2) .seal{filter:hue-rotate(-65deg)}
+.side b,.side small,.factor b{display:block}
+.side b,.factor b{color:#fafbff;font-size:clamp(27px,3.4vw,48px);font-weight:570;letter-spacing:-.045em}
+.factor{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;max-width:22%;overflow-wrap:anywhere}
+.factor b{font-size:clamp(20px,2.2vw,31px)}
+.footnote{border-top:1px solid #ffffff19;padding-top:10px}
+.plot{position:relative;height:165px}
+.plot canvas,.plot input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;min-width:0}
+.plot input{opacity:0;cursor:crosshair}
+.plot:focus-within{outline:2px solid var(--blue)}
+.race .pair{gap:10px}
+.reading{background:#ffffff06;border:1px solid #ffffff0e;padding:10px 14px;border-radius:8px;display:grid;gap:4px;overflow-wrap:anywhere}
+.reading:last-child{text-align:right}
+.versus strong:nth-child(2){color:#b7afff}
+.versus strong:last-child{color:#60e5cb}
+.versus,.race .line{overflow-wrap:anywhere}
+@media(max-width:840px){
+ #hero.duel{padding:12px;gap:9px}
+ .arena{gap:8px}
+ .side,.side:nth-child(2){display:block;text-align:center}
+ #hero.duel .seal{margin:auto;width:54px}
+ .factor{position:static;max-width:none;transform:none;grid-column:1/-1;display:flex;gap:8px;align-items:center;justify-content:center}
+ .side small,.reading small{font-size:11px}
+ .race .line{font-size:11px}
+ .reading{padding:8px;font-size:12px}
+}
