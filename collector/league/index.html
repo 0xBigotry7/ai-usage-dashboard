@@ -40,6 +40,7 @@
             <div>Output<strong id="out">—</strong></div>
           </div>
           <p id="mix"></p>
+          <details id="models" hidden><summary>Tokens by model</summary><div id="modelList"></div></details>
           <details id="split" hidden>
             <summary>Token breakdown</summary>
             <div id="counters"></div>
@@ -187,11 +188,7 @@
           aria-label="Share card preview"
           role="img"
         ></canvas>
-        <div class="palette" id="palette">
-          <span>Card edition</span><button aria-label="Aurora"></button
-          ><button aria-label="Solar"></button
-          ><button aria-label="Ice"></button>
-        </div>
+        <div id="awards"></div>
         <label class="highlight"
           >Card detail<select id="focus">
             <option value="raw">Token mix</option>
@@ -220,7 +217,7 @@
         <label><input type="checkbox" id="codex" /> Codex sessions</label
         ><label
           ><input type="checkbox" id="claude" /> Claude Code sessions</label
-        ><button id="read" class="primary">Read selected logs</button>
+        ><label><input type="checkbox" id="kimi" /> Kimi Code sessions</label><label><input type="checkbox" id="antigravity" /> Antigravity CLI sessions</label><button id="read" class="primary">Read selected logs</button>
       </section>
       <section id="transfer">
         <h3>Combine devices</h3>

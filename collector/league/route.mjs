@@ -6,7 +6,8 @@ import {
 } from '../desktop-preferences.mjs';
 import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mjs';
 import { estimateCodexSessionLogTokenEstimates } from '../session-log-estimate.mjs';
-import { rates, day, periods, merge } from './stats.mjs';
+import { antigravity, kimi } from './local-logs.mjs';
+import { sources, modelBucket, day, periods, merge } from './stats.mjs';
 
 export async function scan(source, env, now = Date.now()) {
   const rows = new Map();
@@ -18,7 +19,7 @@ export async function scan(source, env, now = Date.now()) {
       const modelId = raw
         .toLowerCase()
         .replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, '');
-      const model = rates.has(modelId) ? modelId : 'other';
+      const model = modelBucket(modelId);
       const key = createHash('sha256')
         .update([source, date, session].join('/'))
         .digest('hex')
@@ -47,6 +48,8 @@ export async function scan(source, env, now = Date.now()) {
     await estimateCodexSessionLogTokenEstimates(env, now, null, league);
   else if (source === 'claude')
     await estimateClaudeSessionLogTokenEstimates(env, now, league);
+  else if (source === 'kimi') await kimi(env, now, league);
+  else if (source === 'antigravity') await antigravity(env, now, league);
   else throw Error('Unsupported source');
   for (const row of rows.values()) {
     if ((row.cache ?? 0) + (row.output ?? 0) + row.write > row.total) {
@@ -63,6 +66,7 @@ export async function scan(source, env, now = Date.now()) {
 
 const assets = new Map([
   ['', 'index.html'],
+  ['awards.mjs', 'awards.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
   ['poster.mjs', 'poster.mjs'],
@@ -100,7 +104,7 @@ export async function serveLeague(req, res, url) {
     res.end(file);
     return;
   }
-  if (req.method !== 'POST' || !['scan/codex', 'scan/claude'].includes(path))
+  if (req.method !== 'POST' || !Object.keys(sources).some(id => path === 'scan/' + id))
     return fail(404);
   if (
     req.headers.origin !== url.origin ||

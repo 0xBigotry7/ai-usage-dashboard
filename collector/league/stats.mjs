@@ -9,6 +9,13 @@ export const rates = new Map([
   ['claude-sonnet-4-6', [3, 0.3, 15, 3.75]],
   ['claude-opus-4-6', [5, 0.5, 25, 6.25]],
 ]);
+export const sources = { codex: 'Codex', claude: 'Claude Code', kimi: 'Kimi Code', antigravity: 'Antigravity' };
+// Keep private aliases and custom route names out of exported counters.
+export function modelBucket(id) {
+  if (typeof id !== 'string') return 'other';
+  const name = id.toLowerCase().replace(/^kimi-code\/k/, 'kimi-k');
+  return rates.has(name) || /^(?:gpt-\d+(?:\.\d+)?(?:-codex|-sol|-astra)?|claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?|gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-n|-r|-tiered-high)?|kimi-k\d+(?:\.\d+)?(?:-pro)?)$/.test(name) ? name : 'other';
+}
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 export function periods(ms) {
   const today = day(ms);
@@ -51,10 +58,10 @@ export function merge(files, now = Date.now()) {
         !/^\d{4}-\d\d-\d\d$/.test(date) ||
         date > today ||
         day(Date.parse(date)) !== date ||
-        !['claude', 'codex'].includes(source) ||
+        typeof source !== 'string' || !Object.hasOwn(sources, source) ||
         typeof key !== 'string' ||
         !/^[0-9a-f]{32}$/.test(key) ||
-        !(rates.has(model) || model === 'other') ||
+        modelBucket(model) !== model ||
         !valid(total) ||
         !total ||
         !(cache === null || valid(cache)) ||
@@ -91,7 +98,8 @@ export function summarize(file, period) {
     value = 0,
     priced = 0;
   const active = new Set();
-  const bySource = { codex: 0, claude: 0 };
+  const bySource = Object.fromEntries(Object.keys(sources).map(id => [id, 0]));
+  const byModel = {};
   for (const r of file.rows) {
     if (!r.date.startsWith(period)) continue;
     active.add(r.date);
@@ -99,6 +107,7 @@ export function summarize(file, period) {
     if (!Number.isSafeInteger(total))
       throw Error('Total exceeds supported range');
     bySource[r.source] += r.total;
+    byModel[r.model] = (byModel[r.model] ?? 0) + r.total;
     if (r.cache === null || r.output === null) continue;
     known += r.total;
     cache += r.cache;
@@ -124,6 +133,7 @@ export function summarize(file, period) {
     priced,
     value,
     bySource,
+    byModel,
     days: active.size,
     partial: file.partial,
     fresh: known - cache - output - write,

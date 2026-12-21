@@ -1,0 +1,302 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LeagueRow: Decodable {
+    let date, source, model: String
+    let total: Int
+    let cache: Int?
+}
+
+struct LeagueReport: Decodable {
+    var rows: [LeagueRow] = []
+    var partial = false
+}
+
+private enum LeagueReader {
+    static let labels = ["codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity"]
+    static let offset = 0
+    static let zone = "UTC"
+
+    static func read(_ selected: Set<String>) async throws -> LeagueReport {
+        let origin = "http://127.0.0.1:4317"
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        var report = LeagueReport()
+        for id in selected.sorted() where labels[id] != nil {
+            try Task.checkCancellation()
+            var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
+            request.httpMethod = "POST"
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue("scan", forHTTPHeaderField: "X-League-Local")
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let part = try JSONDecoder().decode(LeagueReport.self, from: data)
+            report.partial = report.partial || part.partial
+            report.rows += part.rows
+        }
+        return report
+    }
+}
+
+private func leagueText(_ en: String, _ zh: String) -> String {
+    AppLanguage.current == .simplifiedChinese ? zh : en
+}
+
+struct LeagueAwards {
+    let level: Int
+    let badges: [Badge]
+    let remaining: Int
+    var theme: Int { [2, 2, 0, 1][level] }
+    var name: String { ["Unranked", "Ice", "Aurora", "Solar"][level] }
+    var count: Int { badges.filter(\.earned).count }
+
+    struct Badge {
+        let icon: String
+        let title: String
+        let goal: String
+        let earned: Bool
+    }
+
+    init(rows: [LeagueRow]) {
+        let used = rows.filter { $0.total > 0 }
+        let total = used.reduce(0) { $0 + $1.total }
+        level = total >= 1_000_000_000 ? 3 : total >= 100_000_000 ? 2 : total > 0 ? 1 : 0
+        remaining = max(0, [1, 100_000_000, 1_000_000_000, 0][level] - total)
+        let models = Set(used.map(\.model)).subtracting(["other"])
+        let sources = Set(used.map(\.source))
+        let days = Dictionary(grouping: used, by: \.date).mapValues { $0.reduce(0) { $0 + $1.total } }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withFullDate]
+        parser.timeZone = TimeZone(secondsFromGMT: 0)
+        var previous: Date?
+        var run = 0, longest = 0
+        for label in days.keys.sorted() {
+            guard let day = parser.date(from: label) else { continue }
+            run = previous.map { day.timeIntervalSince($0) == 86400 } == true ? run + 1 : 1
+            longest = max(longest, run)
+            previous = day
+        }
+        badges = [
+            Badge(icon: "sparkles", title: leagueText("Ignition","点火"), goal: leagueText("1M tokens","累计 100 万"), earned: total >= 1_000_000),
+            Badge(icon: "square.stack.3d.up.fill", title: leagueText("Polyglot","多面手"), goal: leagueText("3 named models","3 个已识别模型"), earned: models.count >= 3),
+            Badge(icon: "circle.hexagongrid.fill", title: leagueText("Orbit","多轨并行"), goal: leagueText("3 sources","3 个来源"), earned: sources.count >= 3),
+            Badge(icon: "bolt.fill", title: leagueText("Surge","爆发"), goal: leagueText("100M in a day","单日 1 亿"), earned: (days.values.max() ?? 0) >= 100_000_000),
+            Badge(icon: "flame.fill", title: leagueText("Momentum","持续燃烧"), goal: leagueText("7 consecutive days","连续 7 天"), earned: longest >= 7),
+            Badge(icon: "crown.fill", title: leagueText("Titan","泰坦"), goal: leagueText("10B tokens","累计 100 亿"), earned: total >= 10_000_000_000)
+        ]
+    }
+}
+
+private struct LeagueBadges: View {
+    let awards: LeagueAwards
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("LV " + String(awards.level) + "  /  " + awards.name.uppercased()).bold()
+                Spacer()
+                if awards.remaining > 0 {
+                    Text(leagueText("Next level in ", "距下一级还差 ") + awards.remaining.formatted() + " Token")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(leagueText("Highest level", "已达最高等级")).foregroundStyle(.secondary)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), alignment: .leading)], spacing: 8) {
+                ForEach(awards.badges, id: \.icon) { badge in
+                    HStack {
+                        Image(systemName: badge.earned ? badge.icon : "lock")
+                            .frame(width: 24).foregroundStyle(badge.earned ? LeagueCard.colors[awards.theme] : Color.secondary)
+                        VStack(alignment: .leading) {
+                            Text(badge.title).fontWeight(.semibold)
+                            Text(badge.goal).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+        }
+    }
+}
+
+struct LeaguePage: View {
+    @State private var selected = Set<String>()
+    @State private var report = LeagueReport()
+    @State private var busy = false
+    @State private var message = ""
+    @State private var range = 1
+    @State private var models = false
+    @State private var date = Date()
+
+    private var period: String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: LeagueReader.offset)!
+        let point = range == 2 ? calendar.date(byAdding: .month, value: -1, to: date)! : date
+        let d = calendar.dateComponents([.year, .month, .day], from: point)
+        return String(format: "%04d-%02d", d.year!, d.month!) + (range == 0 ? String(format: "-%02d", d.day!) : "")
+    }
+
+    var body: some View {
+        let rows = report.rows.filter { $0.date.hasPrefix(period) }
+        let total = rows.reduce(0) { $0 + $1.total }
+        let cached = rows.reduce(0) { $0 + ($1.cache ?? 0) }
+        let split = rows.allSatisfy { $0.cache != nil }
+        let groups = Dictionary(grouping: rows) { models ? $0.model : (LeagueReader.labels[$0.source] ?? $0.source) }
+            .mapValues { $0.reduce(0) { $0 + $1.total } }
+        VStack(alignment: .leading, spacing: 16) {
+            controls
+            if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+            if report.partial {
+                Label(leagueText("Partial logs · observed tokens only", "记录不完整 · 仅统计已读到的用量"), systemImage: "info.circle")
+            }
+            Picker("", selection: $range) {
+                Text(leagueText("Today","今天")).tag(0)
+                Text(leagueText("This month","本月")).tag(1)
+                Text(leagueText("Last month","上月")).tag(2)
+            }.labelsHidden().pickerStyle(.segmented)
+            if total > 0 {
+                let awards = LeagueAwards(rows: rows)
+                let card = LeagueCard(total: total, cache: split ? cached : nil, period: period + "  " + LeagueReader.zone,
+                                      awards: awards, partial: report.partial)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 24) {
+                        ranking(groups, total).frame(minWidth: 254)
+                        preview(card)
+                    }
+                    VStack(spacing: 20) { ranking(groups, total); preview(card) }
+                }
+                LeagueBadges(awards: awards)
+            } else {
+                ContentUnavailableView(leagueText("No counters for this period","这个周期暂无记录"), systemImage: "chart.bar",
+                    description: Text(leagueText("Select local logs and read them to begin.", "选择来源并读取本地记录。")))
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(leagueText("Local only · No uploads", "仅在本机统计 · 不上传"), systemImage: "lock.fill")
+                .font(.callout).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
+                ForEach(LeagueReader.labels.keys.sorted(), id: \.self) { id in
+                    Toggle(LeagueReader.labels[id]!, isOn: Binding(get: { selected.contains(id) }, set: { on in
+                        if on { selected.insert(id) } else { selected.remove(id) }
+                    })).toggleStyle(.checkbox)
+                }
+            }.disabled(busy)
+            HStack {
+                Button(leagueText("Read selected logs", "读取所选记录")) { Task { await load() } }
+                    .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
+                if busy { ProgressView().controlSize(.small) }
+                Button(leagueText("Clear", "清空")) {
+                    report = LeagueReport(); selected.removeAll(); message = ""
+                }.disabled(busy)
+            }
+        }
+    }
+
+    private func load() async {
+        busy = true
+        defer { busy = false }
+        do {
+            report = try await LeagueReader.read(selected)
+            date = Date()
+            message = leagueText("Last read ", "上次读取 ") + date.formatted()
+        } catch {
+            message = leagueText("Read failed. Check source settings. Previous results retained.", "读取失败，请检查来源设置。已保留原结果。")
+        }
+    }
+
+    private func ranking(_ groups: [String:Int], _ total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(total.formatted()).font(.system(size: 36, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.5).lineLimit(1)
+            Text(leagueText("Tokens including cache", "Token 总量 · 含缓存")).foregroundStyle(.secondary)
+            Picker("", selection: $models) {
+                Text(leagueText("Sources","按来源")).tag(false)
+                Text(leagueText("Models","按模型")).tag(true)
+            }.labelsHidden().pickerStyle(.segmented)
+            ForEach(groups.keys.sorted { groups[$0]! > groups[$1]! }, id: \.self) { key in
+                let count = groups[key]!
+                VStack(spacing: 5) {
+                    HStack { Text(key); Spacer(); Text(count.formatted()).monospacedDigit() }
+                    ProgressView(value: Double(count), total: Double(total)).tint(.teal)
+                }
+            }
+        }
+    }
+
+    private func preview(_ card: LeagueCard) -> some View {
+        VStack(spacing: 12) {
+            card
+            HStack {
+                Text(String(card.awards.count) + leagueText(" / 6 badges", " / 6 枚徽章")).font(.caption)
+                Spacer()
+                Button(leagueText("Save PNG…","保存 PNG…")) { save(card) }
+            }
+        }.frame(width: 240)
+    }
+
+    private func save(_ card: LeagueCard) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "AI-Usage-League-" + period + ".png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 5
+        do {
+            guard let image = renderer.cgImage,
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            else { throw CocoaError(.fileWriteUnknown) }
+            try png.write(to: url, options: .atomic)
+        } catch { message = leagueText("Could not save PNG.", "图片保存失败。") }
+    }
+}
+
+struct LeagueCard: View {
+    let total: Int
+    let cache: Int?
+    let period: String
+    let awards: LeagueAwards
+    private var levelLabel: String {
+        let name = awards.name.uppercased()
+        let unit = awards.count == 1 ? "BADGE" : "BADGES"
+        return "LV \(awards.level) · \(name) / \(awards.count) \(unit)" + (partial ? " · PARTIAL" : "")
+    }
+    private var theme: Int { awards.theme }
+    let partial: Bool
+    static let colors = [Color.mint, .orange, .cyan]
+
+    var body: some View {
+        let accent = Self.colors[theme]
+        let secondary = [Color.indigo, .pink, .blue][theme]
+        let petals = 5 + Int(5 * Double(cache ?? 0) / Double(max(total,1)))
+        VStack(spacing: 6) {
+            HStack {
+                Text("✳ AI Usage League").bold()
+                Spacer()
+                Text(period).font(.system(size: 8, design: .monospaced)).foregroundStyle(accent)
+            }
+            Canvas { context, size in
+                context.translateBy(x: size.width/2, y: size.height/2)
+                for i in 0..<60 {
+                    var path = Path()
+                    let phase = Double(i) / 60
+                    for j in 0...240 {
+                        let angle = Double(j) * .pi / 120
+                        let r = 42 + 11*sin(Double(petals)*angle+phase*3) + 8*cos(3*angle+phase*6)
+                        let point = CGPoint(x: r*cos(angle+phase), y: r*sin(angle+phase))
+                        if j == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                    }
+                    context.stroke(path, with: .color((i < 30 ? accent : secondary).opacity(0.58)), lineWidth: 0.5)
+                }
+            }.frame(height: 126)
+            Text(levelLabel).font(.system(size: 9, design: .monospaced)).foregroundStyle(accent)
+            Text(total.formatted(.number.notation(.compactName).precision(.fractionLength(0...2))))
+                .font(.system(size: 38, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.55)
+            Text(total.formatted() + " TOKENS · INCL. CACHE").monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            if let cache { Text("CACHE READS   " + cache.formatted()).font(.system(size: 10)).foregroundStyle(accent) }
+        }.font(.system(size: 11)).foregroundStyle(.white).padding(16).frame(width: 240,height: 300)
+            .background(RadialGradient(colors: [secondary.opacity(0.35), .clear], center: .top, startRadius: 0, endRadius: 250))
+            .background(Color(red: 0.05, green: 0.08, blue: 0.14)).clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+}

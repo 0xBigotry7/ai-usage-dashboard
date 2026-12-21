@@ -109,7 +109,9 @@ export function draw(canvas, r, theme, sample, rank, focus, fee) {
     mono,
   );
   text(
-    sample ? 'SAMPLE DATA' : r.partial ? 'PARTIAL LOGS' : milestone(r.total),
+    sample ? 'SAMPLE DATA' : r.total && r.awards ?
+      'LV ' + r.awards.level + ' / ' + r.awards.name.toUpperCase() + '   ·   ' +
+      r.awards.badges.filter(b => b[3]).length + ' BADGES' + (r.partial ? '   ·   PARTIAL LOGS' : '') : milestone(r.total),
     600,
     898,
     33,

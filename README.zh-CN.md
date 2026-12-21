@@ -8,7 +8,7 @@
 **一眼看清你烧掉的每个 AI 订阅：配额窗口、重置倒计时、余额、真实 token
 用量 —— 全部在本机采集，按你的方式呈现。**
 
-**[AI Usage League](docs/league.md)** · 从网页顶栏或 macOS 侧栏打开。可在本地统计含缓存的 Token 总量、对照行业研究、生成分享卡。社区榜默认关闭，需要单独配置服务并逐次确认提交。
+**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。网页版另有行业参考和多设备导入。社区榜默认关闭，需要单独配置服务并逐次确认提交。
 
 <img src="docs/images/menu-bar-overview.png" alt="原生六宫格用量面板：配额、Token 与余额示例" width="640">
 

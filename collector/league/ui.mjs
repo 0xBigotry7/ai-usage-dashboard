@@ -1,4 +1,5 @@
-import { merge, summarize, submission, periods, rates } from './stats.mjs';
+import {awards, showAwards} from './awards.mjs';
+import { sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
 import { compact, draw } from './poster.mjs';
 const $ = (id) => document.getElementById(id);
 const put = (id, value) => {
@@ -17,7 +18,6 @@ let local = empty(),
   imported = empty(),
   sample = false,
   index = 0,
-  theme = 0,
   report,
   rank = '',
   revision = 0;
@@ -75,13 +75,13 @@ function paint() {
   draw(
     $('poster'),
     report,
-    theme,
+    report.awards.theme,
     sample,
     rank,
     focus.value,
     $('fee').valueAsNumber,
   );
-  group('palette', theme);
+  showAwards($('awards'), report.awards, report.total);
   $('download').disabled = $('share').disabled = !report.total;
   put(
     'shareStatus',
@@ -105,6 +105,7 @@ function render() {
   const period = current[index];
   const file = sample ? example() : merge([local, imported]);
   report = summarize(file, period);
+  report.awards = awards(file.rows, report.period);
   const { total, cache, unknown, known, output, priced, value, days, partial } =
     report;
   const complete = total && !unknown;
@@ -119,7 +120,17 @@ function render() {
     .forEach((el, i) => (el.style.flexGrow = total ? parts[i] / total : 0));
   const breakdown = Object.entries(report.bySource)
     .filter(([, n]) => n)
-    .map(([k, n]) => (k === 'codex' ? 'Codex ' : 'Claude Code ') + compact(n));
+    .sort((a,b) => b[1]-a[1])
+    .map(([k, n]) => labels[k] + ' ' + compact(n));
+  $('models').hidden = !total;
+  $('modelList').replaceChildren();
+  for (const [model, count] of Object.entries(report.byModel).sort((a,b) => b[1]-a[1])) {
+    const row = document.createElement('div');
+    const amount = document.createElement('strong');
+    amount.textContent = format(count);
+    row.append(model === 'other' ? 'Other / unrecognized' : model, amount);
+    $('modelList').append(row);
+  }
   put(
     'mix',
     total
@@ -243,10 +254,6 @@ buttons('periods', (i) => {
   index = i;
   render();
 });
-buttons('palette', (i) => {
-  theme = i;
-  paint();
-});
 buttons('tabs', tab);
 $('fee').oninput = render;
 $('focus').onchange = paint;
@@ -271,7 +278,7 @@ $('clear').onclick = () => {
   render();
 };
 $('read').onclick = async () => {
-  const sources = ['codex', 'claude'].filter((id) => $(id).checked);
+  const sources = Object.keys(labels).filter((id) => $(id).checked);
   if (!sources.length) return;
   $('sheet').close();
   $('scan').disabled = true;

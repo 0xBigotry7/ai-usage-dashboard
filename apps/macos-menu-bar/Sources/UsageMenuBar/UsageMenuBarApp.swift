@@ -630,6 +630,7 @@ enum PanelPage: Equatable {
     case prepaid
     case tokens
     case history
+    case league
     case settings
 }
 
@@ -710,6 +711,8 @@ private struct MenuBarPanel: View {
                     if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
                 case .tokens:
                     paged { TokenUsagePage(plans: planProviders, prepaid: prepaidProviders) }
+                case .league:
+                    paged { LeaguePage().disabled(isDemo) }
                 case .history:
                     paged { historyPage }
                 case .settings:
@@ -758,6 +761,7 @@ private struct MenuBarPanel: View {
         case .detail: return detailProvider?.name ?? store.displayMark
         case .prepaid: return tr("Pay-as-you-go")
         case .tokens: return tr("Token usage")
+        case .league: return "AI Usage League"
         case .history: return tr("History")
         // In the window the sidebar names the section; the popover says where it is.
         case .settings: return showsSidebar ? settingsSection.title : tr("Settings")
@@ -769,6 +773,7 @@ private struct MenuBarPanel: View {
         case .detail: return detailProvider.map { $0.plan ?? tr("Usage") } ?? statusText
         case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
         case .tokens: return tr("This Mac's logs and official records")
+        case .league: return tr("Token usage")
         case .history: return tr("What was left of each limit")
         case .settings where showsSidebar: return tr("Settings")
         default: return statusText
@@ -874,7 +879,7 @@ private struct MenuBarPanel: View {
         case .detail: return detailProvider != nil
         case .prepaid: return !showsSidebar || style == .window
         case .settings: return !showsSidebar
-        case .tokens, .history: return !showsSidebar
+        case .tokens, .history, .league: return !showsSidebar
         }
     }
 
@@ -3182,6 +3187,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             case "settings": page = .settings
             case "prepaid": page = .prepaid
             case "tokens": page = .tokens
+            case "league": page = .league
             case "history": page = .history
             case let name? where section != nil: _ = name; page = .settings
             case let id?: page = .detail(id)

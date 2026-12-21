@@ -1,24 +1,31 @@
 # AI Usage League
 
-Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar. Both open the local collector at `http://127.0.0.1:4317/league/`. A custom collector port needs the corresponding local URL. A remote dashboard does not provide access to the remote host’s logs.
+Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar. The Mac sidebar opens a native SwiftUI page. Choose sources and click **Read selected logs** to see local totals, switch between source and model rankings, and save a 1200 × 1500 PNG. The Mac page has no upload or community client. It sends scan commands only to the bundled loopback collector. The web interface at `http://127.0.0.1:4317/league/` also offers multi-device import, references and opt-in community standings. A remote dashboard does not provide access to the remote host’s logs.
 
 ![Three sample cards for raw tokens, API value and industry reference](images/league-cards.png)
 
 *Watermarked synthetic reports. These scores cannot enter standings.*
 
-## Start locally
+## Web controls
 
-1. Try a watermarked sample, or click **Read local logs** and select Codex or Claude Code. Neither box is selected initially. League never runs a model CLI, invokes a provider, reads OAuth credentials or starts the normal refresh pipeline. The existing Dashboard collectors have their own independent settings.
+1. Try a watermarked sample, or click **Read local logs** and select any combination of Codex, Claude Code, Kimi Code and Antigravity CLI. All four start unchecked. League never runs a model CLI, invokes a provider, reads OAuth credentials or starts the normal refresh pipeline. The existing Dashboard collectors have their own independent settings.
 2. Choose today, month to date or the last calendar month, in UTC. Re-scan to pick up new activity. A date without observations has no score. Tokens reflect the selected logs, which may not cover all activity.
 3. For multiple devices, export **Devices → Export this device** on each secondary device and import those files on one primary device. Only the local scan is exported. Imported reports stay in the current tab. Keep these private files off public channels.
-4. Pick a palette and card detail. The artwork varies with token mix and volume. Milestones from one million through one trillion tokens use observed counts. The 1200 × 1500 PNG is generated on the device. The share button uses the OS share sheet, clipboard or download. Only share a preview you are comfortable making public. The optional value card may reveal a fee through its ratio.
+4. Choose card detail. Colors follow the selected period automatically. The artwork varies with token mix and volume. Ice starts at one observed token, Aurora at 100 million and Solar at one billion, including cache. Six badges recognize a million tokens, three named models, three sources, a hundred million in one day, seven consecutive active days and ten billion tokens. Levels and badges are calculated within the selected period from observed records. They are local achievements, independent of the community budget band. The 1200 × 1500 PNG is generated on the device. The share button uses the OS share sheet, clipboard or download. Only share a preview you are comfortable making public. The optional value card may reveal a fee through its ratio.
 5. Participation is optional. There is no hardcoded server, auto-upload, tracking pixel or external font. With a trusted operator’s HTTPS origin, use **Standings** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
 
 ## What is counted
 
 Codex uses cumulative token deltas with the existing replay and counter-reset handling. The raw total already includes cached input and reasoning output. Claude Code sums input, cache creation, cache reads and output from deduplicated assistant messages. An input or reasoning component already included in a counter is never added again. **Excl. reads** keeps newly written cache tokens. If the split is unavailable, the raw total remains usable. Quota percentages, account balances and estimated plan capacities do not qualify.
 
-League requests a longer lookback only for an explicit scan. The collector reads JSONL locally and returns counters by UTC day, source, known model bucket and a day-scoped session fingerprint. A file contains these same fields, with unsupported models grouped as other. No raw session IDs, prompts, machine names or file paths are included. Fingerprints are for local deduplication and can be linkable. Merging retains the largest total per matching bucket. This prevents mirrored files and repeated imports from summing twice. Renamed or divergent logs can still overcount or undercount. Scans flagged incomplete are ineligible for submission. Missing files or external activity cannot always be detected.
+League requests a longer lookback only for an explicit scan. The collector reads JSONL and SQLite locally and returns counters by UTC day, source, known model bucket and a day-scoped session fingerprint. A file contains these same fields, with unsupported models grouped as other. No raw session IDs, prompts, machine names or file paths are included. Fingerprints are for local deduplication and can be linkable. Merging retains the largest total per matching bucket. This prevents mirrored files and repeated imports from summing twice. Renamed or divergent logs can still overcount or undercount. Scans flagged incomplete are ineligible for submission. Missing files or external activity cannot always be detected.
+
+### Additional local sources
+
+- Kimi Code reads only `usage.record` events under `~/.kimi-code/sessions/**/wire.jsonl`. The total adds other input, cache reads, cache writes and output. Context snapshots do not count as new calls.
+- Antigravity CLI reads `~/.gemini/antigravity-cli/conversations/*.db` in immutable read-only mode. It associates generation counters with timestamps via metadata or generation steps. Repeated response IDs count once. Output already includes reasoning when available. Uncheckpointed changes may be missing until a later scan. The local protobuf schema is version-dependent.
+- Model labels use a restricted set of recognized names. Unknown labels roll into **Other**. Models without an exact price still contribute to the raw token score. Grouping by source or model uses the same underlying counts.
+- No remote discovery, device addresses, account mapping or subscription assumptions are required. Community submissions still contain only the UTC period, rounded total and optional band. Source and model breakdowns stay local.
 
 ### Published references
 

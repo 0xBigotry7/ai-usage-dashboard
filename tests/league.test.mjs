@@ -240,3 +240,65 @@ test('League SQL enforces self-only replacement, ties, minimum population, group
   assert.equal((await call(1, 'DELETE')).status, 200);
   assert.equal((await (await call(2, 'GET')).json()).limited, true);
 });
+
+test('Kimi and Antigravity count real components once and keep local labels off the wire', async t => {
+  const HOME = await mkdtemp(join(tmpdir(), 'league-'));
+  t.after(() => rm(HOME, {recursive:true, force:true}));
+  const root = join(HOME,'.kimi-code','sessions','private-session');
+  await mkdir(root,{recursive:true});
+  const e = {type:'usage.record',time:now,model:'kimi-code/k3.1-pro',usage:{
+    inputOther:100,inputCacheRead:500,inputCacheCreation:50,output:100,
+  }};
+  await writeFile(join(root,'wire.jsonl'),[e,{...e,type:'context'}, {...e,model:'private-alias'}].map(x=>JSON.stringify(x)).join('\n'));
+  const kimi = await scan('kimi',{HOME},now);
+  assert.equal(kimi.partial,false);
+  assert.equal(kimi.rows.length,2);
+  assert(!JSON.stringify(kimi).includes('private'));
+  const agy = join(HOME,'.gemini','antigravity-cli','conversations');
+  await mkdir(agy,{recursive:true});
+  const variable = n => n < 128 ? [n] : [128 + n % 128, ...variable(Math.floor(n/128))];
+  const message = fields => Buffer.concat(Object.entries(fields).map(([key,value])=>{
+    if(typeof value === 'number') return Buffer.from([...variable(key*8), ...variable(value)]);
+    const b = Buffer.from(value);
+    return Buffer.concat([Buffer.from([...variable(key*8+2), ...variable(b.length)]), b]);
+  }));
+  const db = new DatabaseSync(join(agy,'private.db'));
+  db.exec('CREATE TABLE steps(step_type INTEGER,metadata BLOB); CREATE TABLE gen_metadata(idx INTEGER,data BLOB)');
+  db.prepare('INSERT INTO steps VALUES(15,?)').run(message({1:message({1:Math.floor(now/1000)}),9:message({11:'private-id'})}));
+  const chat = message({19:'gemini-3.5-flash',4:message({2:400,3:120,4:40,5:900,9:100,10:20,11:'private-id'})});
+  for(const idx of [1,2]) db.prepare('INSERT INTO gen_metadata VALUES(?,?)').run(idx,message({1:chat}));
+  db.close();
+  const file = await scan('antigravity',{HOME},now);
+  assert(!JSON.stringify(file).includes('private'));
+  assert.equal(file.partial,false);
+  const combined = summarize(merge([file,kimi,file,kimi],now),month);
+  assert.deepEqual(combined.byModel,{'gemini-3.5-flash':1460,'kimi-k3.1-pro':750,other:750});
+  assert.equal(combined.total,2960);
+  assert.equal(combined.cache,1900);
+  assert.equal(combined.output,320);
+  assert.equal(combined.write,140);
+  assert.equal(combined.priced,0);
+  assert.deepEqual(submission(combined,'Private'),{period:month,thousands:2,tier:'Private'});
+  await writeFile(join(agy,'bad.db'),'corrupt');
+  assert.equal((await scan('antigravity',{HOME},now)).partial,true);
+  assert.throws(()=>merge([{version:1,rows:[{...fixture,model:'private-alias'}]}]));
+});
+
+test('League levels use raw period tokens, badges require distinct sources, days and known models', async () => {
+  const { awards } = await import('../collector/league/awards.mjs');
+  for (const [total, level] of [[0,0],[1,1],[99999999,1],[100000000,2],[999999999,2],[1e9,3]]) {
+    assert.equal(awards([{...fixture,total}],month).level,level);
+  }
+  const rows = Array.from({length:7},(_,i)=>({
+    date: '2026-01-0'+(i+1), source:['kimi','codex','antigravity'][i%3],
+    model:['kimi-k3','gpt-5.4','gemini-3.5-flash'][i%3],total:2e9,
+  }));
+  const all = awards(rows,'2026-01');
+  assert.equal(all.level,3);
+  assert.equal(all.badges.filter(b=>b[3]).length,6);
+  const gap = awards(rows.filter((_,i)=>i!==3).map(r=>({...r,model:'other'})),'2026-01');
+  assert.equal(gap.badges.filter(b=>b[3]).length,4);
+  assert.equal(awards(rows,'2026-02').level,0);
+  assert.equal(awards(rows,'2026-01-01').badges.filter(b=>b[3]).length,2);
+  assert.deepEqual(submission({...summarize(snapshot,month),awards:all},'Private'),{period:month,thousands:1234,tier:'Private'});
+});
