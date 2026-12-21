@@ -272,7 +272,9 @@ test('Kimi and Antigravity count real components once and keep local labels off 
   const chat = message({19:'gemini-3.5-flash',4:message({2:400,3:120,4:40,5:900,9:100,10:20,11:'private-id'})});
   for(const idx of [1,2]) db.prepare('INSERT INTO gen_metadata VALUES(?,?)').run(idx,message({1:chat}));
   db.close();
+  const before = await readFile(join(agy,'private.db'));
   const file = await scan('antigravity',{HOME},now);
+  assert.deepEqual(await readFile(join(agy,'private.db')),before);
   assert(!JSON.stringify(file).includes('private'));
   assert.equal(file.partial,false);
   const combined = summarize(merge([file,kimi,file,kimi],now),month);

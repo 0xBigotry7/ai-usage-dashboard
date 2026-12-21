@@ -23,7 +23,7 @@ League requests a longer lookback only for an explicit scan. The collector reads
 ### Additional local sources
 
 - Kimi Code reads only `usage.record` events under `~/.kimi-code/sessions/**/wire.jsonl`. The total adds other input, cache reads, cache writes and output. Context snapshots do not count as new calls.
-- Antigravity CLI reads `~/.gemini/antigravity-cli/conversations/*.db` in immutable read-only mode. It associates generation counters with timestamps via metadata or generation steps. Repeated response IDs count once. Output already includes reasoning when available. Uncheckpointed changes may be missing until a later scan. The local protobuf schema is version-dependent.
+- Antigravity CLI reads `~/.gemini/antigravity-cli/conversations/*.db` in immutable read-only mode where available. On older runtimes without SQLite URI support, only rollback-journal files are opened read-only. Skipped WAL files mark the scan incomplete. It associates generation counters with timestamps via metadata or generation steps. Repeated response IDs count once. Output already includes reasoning when available. Uncheckpointed changes may be missing until a later scan. The local protobuf schema is version-dependent.
 - Model labels use a restricted set of recognized names. Unknown labels roll into **Other**. Models without an exact price still contribute to the raw token score. Grouping by source or model uses the same underlying counts.
 - No remote discovery, device addresses, account mapping or subscription assumptions are required. Community submissions still contain only the UTC period, rounded total and optional band. Source and model breakdowns stay local.
 

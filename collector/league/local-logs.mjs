@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { readdir, lstat } from 'node:fs/promises';
+import { readdir, lstat, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -91,14 +91,34 @@ function fields(buf = new Uint8Array()) {
 }
 const responseID = v => v instanceof Uint8Array && v.length ? Buffer.from(v).toString('hex') : undefined;
 
+async function openConversation(path) {
+  const options = { readOnly: true, enableDoubleQuotedStringLiterals: false };
+  try {
+    return new DatabaseSync(pathToFileURL(path).href + '?mode=ro&immutable=1', options);
+  } catch (error) {
+    // Node 22.13 treats file: URIs as literal paths (SQLITE_CANTOPEN).
+    // Only fall back for rollback-journal databases: opening a WAL database
+    // without immutable=1 could create shared-memory files beside the log.
+    if (error.errcode !== 14) throw error;
+    const file = await open(path, 'r');
+    try {
+      const header = Buffer.alloc(20);
+      const { bytesRead } = await file.read(header, 0, header.length, 0);
+      if (bytesRead !== 20 || header[18] !== 1 || header[19] !== 1) throw error;
+    } finally {
+      await file.close();
+    }
+    return new DatabaseSync(path, options);
+  }
+}
+
 export async function antigravity(env, now, league) {
   const root = join(env.HOME || homedir(), '.gemini', 'antigravity-cli', 'conversations');
   const seen = new Set();
   for await (const path of files(root, league)) {
     let db;
     try {
-      const uri = pathToFileURL(path).href + '?mode=ro&immutable=1';
-      db = new DatabaseSync(uri, { readOnly: true, enableDoubleQuotedStringLiterals: false });
+      db = await openConversation(path);
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
       const times = new Map(), indices = new Map();
       let count = 0;
