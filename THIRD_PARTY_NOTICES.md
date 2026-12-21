@@ -105,3 +105,9 @@ approach to local CLI usage analysis. No ccusage source code is vendored here.
 
 For a more complete dependency and provenance summary, see
 [Attribution and provenance](docs/attribution.md).
+
+## Quota collection choices
+
+Orca's ability to surface both session readings and account queries inspired
+the choice of methods. This implementation is original. No Orca code, assets
+or dependencies are distributed, and no Orca license is required to use it.

@@ -88,6 +88,22 @@ export function normalizeCodexUsage(
   };
 }
 
+export async function readCodexSessionQuota(env, now = Date.now()) {
+  const quota = {};
+  const estimates = await estimateCodexSessionLogTokenEstimates(env, now, quota);
+  if (!quota.latest) return null;
+  const windows = quota.latest.windows.filter(w => w.resetsAtMs > now).map(w => ({
+    used_percent: w.usedPercent, reset_at: w.resetsAtMs, limit_window_seconds: w.windowSeconds,
+  }));
+  if (!windows.length) return null;
+  const provider = normalizeCodexUsage(
+    { rate_limit: { primary_window: windows[0], secondary_window: windows[1] } },
+    new Date(quota.latest.timestamp).toISOString(),
+    { source: "Codex session events", sourceKind: "session_logs" },
+  );
+  return { ...provider, tokenEstimates: estimates, tokenUsage: estimates.find(e => e.periodId === "today") ?? null };
+}
+
 export async function collectCodexUsage(env = process.env) {
   const codexHome = env.CODEX_HOME || join(homedir(), ".codex");
   const authPath = join(codexHome, "auth.json");

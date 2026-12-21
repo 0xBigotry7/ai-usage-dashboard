@@ -358,3 +358,10 @@ func gaugeShortName(_ name: String) -> String {
     if ["OpenAI", "GitHub", "Google"].contains(first), words.count > 1 { return words[1] }
     return first
 }
+
+func accountBaseID(_ id: String) -> String {
+    for suffix in ["--local", "--remote"] where id.hasSuffix(suffix) {
+        return String(id.dropLast(suffix.count))
+    }
+    return id
+}

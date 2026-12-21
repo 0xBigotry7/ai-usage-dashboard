@@ -132,7 +132,7 @@ struct NotchIsland: View {
                 if let image = BrandAssets.image(for: provider.id) {
                     Image(nsImage: image).resizable().renderingMode(.template).scaledToFit().frame(width: 15, height: 15)
                 }
-                Text(gaugeShortName(provider.name)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(accountBaseID(provider.id) == provider.id ? gaugeShortName(provider.name) : provider.shortName + "·" + (provider.name.components(separatedBy: " · ").last ?? "")).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(tint)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .leading)

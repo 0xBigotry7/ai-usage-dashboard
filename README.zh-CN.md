@@ -69,6 +69,8 @@ npm run configure:provider -- openai-api        # 或 openrouter / deepseek / gi
 
 ## macOS 菜单栏
 
+在「来源 → 编辑」中，可按来源选择仅被动、混合或仅主动的额度采集方式。混合模式会在本地读数缺失或过期时查询账户。如需禁止该来源主动查询，请选「仅被动」。[查看各来源支持的数据格式](apps/macos-menu-bar/README.md#choose-a-quota-method)。
+
 ```bash
 npm run build:menubar
 open "dist/AI Usage Dashboard Menu Bar.app"

@@ -3,6 +3,35 @@ import XCTest
 @testable import UsageMenuBar
 
 final class WindowPagesTests: XCTestCase {
+    func testWeeklySummaryUsesThePeriodAndRequiresAFutureReset() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func reset(_ duration: Double?, _ id: String, _ offset: Double) -> Date? {
+            let timestamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(offset))
+            let ring = GaugeRing(id: id, source: "test", windowId: id, scope: nil, caption: "",
+                                 tag: "", long: "", durationSeconds: duration, usedPercent: 1,
+                                 resetsAt: timestamp, resetDate: nil)
+            return upcomingWeeklyReset(ring, now: now)
+        }
+        XCTAssertNil(reset(18000, "5h", 60))
+        XCTAssertNil(reset(2592000, "monthly", 120))
+        XCTAssertNil(reset(604800, "weekly", 0))
+        XCTAssertNil(reset(18000, "weekly", 90))
+        XCTAssertNil(reset(nil, "session", 90))
+        XCTAssertEqual(reset(nil, "gemini_weekly", 60), now.addingTimeInterval(60))
+        XCTAssertEqual(reset(604800, "secondary", 30), now.addingTimeInterval(30))
+    }
+
+    func testQuotaMethodPreservesLegacyPreferencesAndRoundTrips() throws {
+        let old = Data(#"{"mode":"on","values":{"CODEX_HOME":"fixture"}}"#.utf8)
+        var choice = try JSONDecoder().decode(ConnectionChoice.self, from: old)
+        XCTAssertEqual(choice.method, "default")
+        choice.method = "passive"
+        let bytes = try JSONEncoder().encode(choice)
+        let saved = try JSONDecoder().decode(ConnectionChoice.self, from: bytes)
+        XCTAssertEqual(saved.method, "passive")
+        XCTAssertEqual(saved.values["CODEX_HOME"], "fixture")
+    }
+
     func testHistoryKeepsTheLastReadingInEachBucketAndStoresWhatWasLeft() throws {
         let json = """
         {"points": [

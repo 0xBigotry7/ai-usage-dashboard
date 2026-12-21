@@ -2143,8 +2143,8 @@ struct ProviderRow: View {
                 VStack(spacing: 9) {
                     ForEach(provider.windows) { window in
                         WindowRow(window: window, accent: accent,
-                                  reportPace: provider.readings?.isEmpty != false && provider.id != "antigravity",
-                                  showReset: provider.id != "antigravity" || window.resetsAt != nil)
+                                  reportPace: provider.readings?.isEmpty != false && accountBaseID(provider.id) != "antigravity",
+                                  showReset: accountBaseID(provider.id) != "antigravity" || window.resetsAt != nil)
                     }
                 }
             }
@@ -2507,7 +2507,7 @@ enum BrandAssets {
 
     @MainActor static func image(for providerID: String) -> NSImage? {
         if let cached = images[providerID] { return cached }
-        let image = loadImage(for: providerID)
+        let image = loadImage(for: accountBaseID(providerID))
         images[providerID] = image
         return image
     }
@@ -3062,7 +3062,7 @@ private func quotaResetCaption(_ provider: UsageProvider) -> String {
     if let reset = parseISO8601(window.resetsAt), reset >= Date() {
         return tr("Resets %@", reset.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
     }
-    if provider.id == "antigravity", window.resetsAt == nil { return tr("No active reset") }
+    if accountBaseID(provider.id) == "antigravity", window.resetsAt == nil { return tr("No active reset") }
     return resetLabel(window)
 }
 

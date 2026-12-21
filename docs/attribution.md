@@ -96,3 +96,9 @@ AI Usage Dashboard is not affiliated with, endorsed by, or sponsored by OpenAI,
 Moonshot AI, Cloudflare, CodexBar, Lobe Icons, or ccusage. Product names, model
 names, logos, and trademarks belong to their respective owners. Their inclusion
 identifies compatible services and does not imply endorsement.
+
+## Quota collection choices
+
+Orca's ability to surface both session readings and account queries inspired
+the choice of methods. This implementation is original. No Orca code, assets
+or dependencies are distributed, and no Orca license is required to use it.

@@ -91,6 +91,11 @@
         "key": "USAGE_HUB_AGY_BIN",
         "label": "agy executable",
         "kind": "executable"
+      },
+      {
+        "key": "USAGE_HUB_ANTIGRAVITY_QUOTA_FILE",
+        "kind": "file",
+        "label": "Local usage snapshot (JSON)"
       }
     ]
   },
@@ -104,6 +109,11 @@
         "key": "KIMI_CODE_API_KEY",
         "label": "API key",
         "kind": "secret"
+      },
+      {
+        "key": "USAGE_HUB_KIMI_QUOTA_FILE",
+        "kind": "file",
+        "label": "Local usage snapshot (JSON)"
       }
     ]
   },

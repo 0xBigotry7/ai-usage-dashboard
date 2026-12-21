@@ -22,6 +22,11 @@ export async function readDesktopPreferences(path = join(homedir(), ".usage-hub"
 export function sourceConfiguration(id, desktop, base) {
   const record = desktop?.sources?.[id];
   const mode = record?.mode ?? "auto";
+  // An unknown method must never silently enable an account request.
+  const method = record?.method === undefined ? "default" : record.method;
+  if (!["default", "active", "passive", "hybrid"].includes(method)) {
+    throw new Error("Unknown quota collection method");
+  }
   const overrides = {};
   if (mode === "on") {
     for (const {key, kind} of catalog.get(id)?.fields ?? []) {
@@ -31,11 +36,15 @@ export function sourceConfiguration(id, desktop, base) {
     }
     if (id === "claude-fable") overrides.USAGE_HUB_CLAUDE_OAUTH_USAGE = "1";
   }
+  // Fable uses the same account query. It cannot bypass the parent policy.
+  const parent = desktop?.sources?.claude?.method;
+  const blocked = id === "claude-fable" && parent !== undefined &&
+    !["default", "active"].includes(parent);
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
-  const revision = createHash("sha256").update(JSON.stringify([mode, ...fields.map(f => env[f.key])])).digest("hex");
-  return {mode, env, revision};
+  const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key])])).digest("hex");
+  return {mode: blocked ? "off" : mode, method, env, revision};
 }
 
 const STALE_AFTER_MS = 10 * 60_000;

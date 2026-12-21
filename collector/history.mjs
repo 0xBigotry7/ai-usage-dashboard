@@ -90,11 +90,11 @@ export class HistoryStore {
         this.insert.run(
           provider.id,
           window.id,
-          window.usedPercent,
-          window.used,
-          window.limit,
-          window.remaining,
-          window.resetsAt,
+          window.usedPercent ?? null,
+          window.used ?? null,
+          window.limit ?? null,
+          window.remaining ?? null,
+          window.resetsAt ?? null,
           capturedIso,
           fiveMinuteBucket,
         );

@@ -11,17 +11,26 @@ struct SourceField: Decodable, Identifiable {
 struct SourceSetup: Decodable, Identifiable {
     let id, name, method, help: String
     let fields: [SourceField]
+    var supportsMethods: Bool { ["codex", "claude", "grok", "kimi", "antigravity"].contains(id) }
 }
 // Both types read as leniently as collector/desktop-preferences.mjs does: a
 // file the collector accepts must not lock the app out of saving settings.
 struct ConnectionChoice: Codable {
     var mode = "auto"
+    var method = "default"
+    var separateAccounts = false
+    var localAlias = ""
+    var remoteAlias = ""
     var values: [String: String] = [:]
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        separateAccounts = try container.decodeIfPresent(Bool.self, forKey: .separateAccounts) ?? false
+        localAlias = try container.decodeIfPresent(String.self, forKey: .localAlias) ?? ""
+        remoteAlias = try container.decodeIfPresent(String.self, forKey: .remoteAlias) ?? ""
+        method = try container.decodeIfPresent(String.self, forKey: .method) ?? "default"
         mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "auto"
         values = try container.decodeIfPresent([String: String].self, forKey: .values) ?? [:]
     }
