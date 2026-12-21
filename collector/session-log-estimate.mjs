@@ -1,3 +1,4 @@
+import * as zlib from "node:zlib";
 import { createReadStream } from "node:fs";
 import { opendir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -36,7 +37,7 @@ const TOKEN_EVENT_PATTERN =
 // fork/resume fields whenever they are available.
 const INHERITED_COUNTER_RATIO = 3;
 
-async function* jsonlFiles(directory) {
+async function* jsonlFiles(directory, archives) {
   let entries;
   try {
     entries = await opendir(directory);
@@ -48,8 +49,9 @@ async function* jsonlFiles(directory) {
   for await (const entry of entries) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      yield* jsonlFiles(path);
-    } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      yield* jsonlFiles(path, archives);
+    } else if (entry.isFile() && (entry.name.endsWith(".jsonl") ||
+        (archives && entry.name.endsWith(".jsonl.zst")))) {
       yield path;
     }
   }
@@ -91,8 +93,13 @@ function rateLimitWindow(payload) {
     .find((window) => window?.windowSeconds === WEEK_SECONDS) || null;
 }
 
+// Compression changes the filename, never the session or its deduplication key.
+function sessionName(path) {
+  return basename(path).replace(/\.jsonl(?:\.zst)?$/, "");
+}
+
 function rolloutIdForPath(path) {
-  const fileId = basename(path, ".jsonl");
+  const fileId = sessionName(path);
   return (
     fileId.match(
       /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i,
@@ -104,14 +111,19 @@ function rolloutIdForPath(path) {
 // bounded line in memory. Lines longer than MAX_LINE_LENGTH are dropped as
 // they stream past and reported once each through onOversizedLine.
 async function* boundedJsonlLines(path, onOversizedLine) {
-  const input = createReadStream(path, {
-    encoding: "utf8",
-    highWaterMark: 256 * 1024,
-  });
+  const compressed = path.endsWith(".zst");
+  if (compressed && !zlib.createZstdDecompress) throw Error("Zstandard unavailable");
+  let decoded = 0;
+  const source = createReadStream(path, { highWaterMark: 256 * 1024 });
+  const input = compressed ? source.compose(zlib.createZstdDecompress({ chunkSize: 256 * 1024 })) : source;
+  input.setEncoding("utf8");
   let tail = "";
   let skippingOversized = false;
   try {
     for await (const chunk of input) {
+      // A tiny corrupt archive must not monopolize the local reader indefinitely.
+      if (compressed && (decoded += Buffer.byteLength(chunk)) > 2 ** 31)
+        throw Error("Rollout exceeds 2 GiB");
       const pieces = (tail + chunk).split("\n");
       tail = pieces.pop();
       for (const piece of pieces) {
@@ -134,6 +146,7 @@ async function* boundedJsonlLines(path, onOversizedLine) {
     }
   } finally {
     input.destroy();
+    source.destroy();
   }
   if (skippingOversized || tail.length > MAX_LINE_LENGTH) {
     onOversizedLine();
@@ -220,7 +233,7 @@ async function readTokenCountRecords(path) {
     );
     if (!Number.isFinite(timestamp) || totalTokens === null) continue;
     records.push({
-      sessionId: basename(path, ".jsonl"),
+      sessionId: sessionName(path),
       rolloutId,
       parentRolloutId,
       timestamp,
@@ -693,12 +706,16 @@ export async function estimateCodexSessionLogTokenEstimates(
   // The ordinary quota estimator keeps its original scope. League includes
   // archives. Prefer the newest copy of a moved rollout, active on a tie.
   const folders = league ? ["sessions", "archived_sessions"] : ["sessions"];
-  for (const folder of folders) for await (const path of jsonlFiles(join(codexHome, folder))) {
+  for (const folder of folders) for await (const path of jsonlFiles(join(codexHome, folder), !!league)) {
     try {
       const metadata = await stat(path);
       const id = rolloutIdForPath(path);
       const existing = pathsByRollout.get(id);
-      if (league && existing && statByPath.get(existing).mtimeMs >= metadata.mtimeMs) continue;
+      if (league && existing) {
+        const previous = statByPath.get(existing).mtimeMs;
+        if (previous > metadata.mtimeMs || (previous === metadata.mtimeMs &&
+            (!existing.endsWith(".zst") || path.endsWith(".zst")))) continue;
+      }
       pathsByRollout.set(id, path);
       statByPath.set(path, { size: metadata.size, mtimeMs: metadata.mtimeMs });
       if (metadata.mtimeMs >= fallbackSinceMs) recentPaths.push(path);

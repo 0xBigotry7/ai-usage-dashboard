@@ -452,11 +452,15 @@ test('Local season history keeps peak badges and distinct places, isolated by sc
 test('Snapshot keeps only numeric GitHub avatar references, never remote URLs',async()=>{
   const get=async url=>{
     const page=publicPage(url);
+    page.users[0].totalCost=123.45;
+    if(page.users[1])page.users[1].totalCost=-1;
     page.users[0].avatarUrl='https://avatars.githubusercontent.com/u/77?v=4';
     if(page.users[1])page.users[1].avatarUrl='https://avatars.githubusercontent.com.example.org/u/88';
     return {ok:true,json:async()=>page};
   };
   const board=await downloadBoard(1,new AbortController().signal,{get,now:()=>clock,pause:async()=>{}});
+  assert.equal(board.costs.u0,123.45);
+  assert.equal(board.costs.u1,undefined);
   assert.equal(board.avatars.u0,'77');
   assert.equal(board.avatars.u1,undefined);
   assert.ok(!JSON.stringify(board).includes('https://'));
@@ -518,4 +522,70 @@ test('A missing last count is uncovered and offsetting turn gaps stay visible',a
   check=recordTurnCheck(check,30,null,false);
   const result=auditRows([{date:today,source:'Codex',total:180,check}],null,{start:today,end:today});
   assert.deepEqual([result.left,result.right,result.changed,result.list[0].missing,result.list[0].resets],[150,150,1,30,1]);
+});
+
+test('League streams Zstandard rollouts once, keeping plain session identity and handling corrupt archives', async t=>{
+  const zlib=await import('node:zlib');
+  const home=await mkdtemp(join(tmpdir(),'league-compressed-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const dir=join(home,'sessions');
+  await mkdir(dir);
+  const file=join(dir,'rollout-00000000-1111-4222-8333-000000000000.jsonl');
+  const events=JSON.stringify({timestamp:new Date(now-1000).toISOString(),type:'event_msg',
+    payload:{type:'token_count',info:{total_token_usage:{total_tokens:15000},last_token_usage:{total_tokens:15000}}}});
+  const read=()=>scan('codex',{CODEX_HOME:home},now,true);
+  await writeFile(file,events);
+  const expected=await read();
+  assert.equal(expected.rows[0].total,15000);
+  if(zlib.zstdCompressSync){
+    await writeFile(file+'.zst',zlib.zstdCompressSync(events));
+    assert.deepEqual(await read(),expected);
+    await rm(file);
+    assert.deepEqual(await read(),expected);
+  }
+  await writeFile(join(dir,'broken.jsonl.zst'),'corrupt');
+  const failed=await read();
+  assert.equal(failed.partial,true);
+  assert.deepEqual(failed.rows,expected.rows);
+});
+
+test('Local history retains high-water counters across rotation, rollback and corruption, with isolated scopes and erasure',async t=>{
+  const {retainHistory,clearHistory}=await import('../collector/league/history.mjs');
+  const {readdir,stat}=await import('node:fs/promises');
+  const home=await mkdtemp(join(tmpdir(),'league-history-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const read=(rows,all=false,root='first')=>retainHistory('codex',{CODEX_HOME:root},{version:1,rows},now,all,home);
+  const older={...fixture,date:'2001-01-01',key:'a'.repeat(32)};
+  const first=await read([older,fixture],true);
+  assert.deepEqual(first.retainedDates,[]);
+  assert.deepEqual((await read([])).rows,[fixture]);
+  assert.deepEqual((await read([],true,'second')).rows,[]);
+  const more={...fixture,total:fixture.total+700};
+  assert.deepEqual((await read([more])).rows,[more]);
+  const reduced=await read([fixture]);
+  assert.equal(reduced.partial,true);
+  assert.deepEqual(reduced.retainedDates,[today]);
+  assert.deepEqual(reduced.rows,[more]);
+  const file=join(home,(await readdir(home)).find(x=>x.endsWith('.json')));
+  if(process.platform!=='win32')assert.equal((await stat(file)).mode&0o777,0o600);
+  await writeFile(file,'{');
+  assert.equal((await read([],true)).rows.length,2);
+  await writeFile(file,'{}');
+  await writeFile(file+'.bak','{}');
+  await assert.rejects(read([fixture]));
+  await clearHistory('codex',{CODEX_HOME:'first'},home);
+  assert.deepEqual(await readdir(home),[]);
+});
+
+test('Profile compares adjacent equal UTC spans without inventing inactive days',async()=>{
+  const {periodPulse}=await import('../collector/league/atlas/atlas.mjs');
+  const rows=[['2024-02-27',500],['2024-02-28',80],['2024-03-01',100],['2024-03-03',500]]
+    .map(([date,total])=>({date,total}));
+  const span={start:'2024-03-01',end:'2024-03-02',id:'custom'};
+  const result=periodPulse({rows},span);
+  assert.equal(result.span,2);
+  assert.equal(result.delta,25);
+  assert.deepEqual(result.previous.days,[['2024-02-28',80]]);
+  assert.equal(periodPulse({rows:[]},span),null);
+  assert.equal(periodPulse({rows},{...span,id:'all'}),null);
 });

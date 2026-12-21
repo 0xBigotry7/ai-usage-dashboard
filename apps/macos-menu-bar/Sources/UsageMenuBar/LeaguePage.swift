@@ -14,6 +14,7 @@ struct LeagueRow: Decodable {
 }
 
 struct LeagueReport: Decodable {
+    var retainedDates: [String]? = []
     var rows: [LeagueRow] = []
     var partial = false
     var version: Int?
@@ -25,7 +26,7 @@ private enum LeagueReader {
     static let offset = 0
     static let zone = "UTC"
 
-    static func read(_ selected: Set<String>, history: Bool) async throws -> LeagueReport {
+    static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false) async throws -> LeagueReport {
         let origin = "http://127.0.0.1:4317"
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
@@ -34,14 +35,20 @@ private enum LeagueReader {
             try Task.checkCancellation()
             var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
             request.httpMethod = "POST"
+            if erase || retain { request.setValue(erase ? "erase" : "local",forHTTPHeaderField:"X-League-Retain") }
             if history { request.setValue("all",forHTTPHeaderField:"X-League-History") }
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue("scan", forHTTPHeaderField: "X-League-Local")
             let (data, response) = try await session.data(for: request)
+            if erase {
+                guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw URLError(.badServerResponse) }
+                continue
+            }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let part = try JSONDecoder().decode(LeagueReport.self, from: data)
             report.partial = report.partial || part.partial
             report.rows += part.rows
+            report.retainedDates?.append(contentsOf: part.retainedDates ?? [])
         }
         return report
     }
@@ -128,6 +135,8 @@ private struct LeagueBadges: View {
 }
 
 struct LeaguePage: View {
+    @AppStorage("league.retain") private var retain = true
+    @State private var confirmErase = false
     @State private var fullHistory = false
     @State private var selected = Set<String>()
     @Binding var report: LeagueReport
@@ -220,13 +229,19 @@ struct LeaguePage: View {
                     })).toggleStyle(.checkbox)
                 }
             }.disabled(busy)
+            Toggle(leagueText("Keep daily counters and hashed session keys on this Mac", "本机留存每日统计与会话指纹"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
+            Button(leagueText("Delete saved history for selected tools…","删除所选工具的本地历史…")) { confirmErase = true }
+                .disabled(selected.isEmpty || busy)
+                .confirmationDialog(leagueText("Delete selected League history and backup? Original logs are untouched.", "删除所选工具的历史统计及备份？原始日志不受影响。"),isPresented:$confirmErase,titleVisibility:.visible) {
+                    Button(leagueText("Delete history","删除历史"),role:.destructive) { Task { await load(erase:true) } }
+                }
             Toggle(leagueText("Include all retained logs","读取全部留存日志"),isOn:$fullHistory).toggleStyle(.checkbox).disabled(busy)
             HStack {
                 Button(leagueText("Read selected logs", "读取所选记录")) { Task { await load() } }
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
                 Button(leagueText("Import device…","导入设备…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
-                Button(leagueText("Clear", "清空")) {
+                Button(leagueText("Clear view", "清空视图")) {
                     report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
                 }.disabled(busy)
             }
@@ -276,15 +291,15 @@ struct LeaguePage: View {
         } catch {message=leagueText("Invalid League export","请选择有效的 League 导出文件")}
     }
 
-    private func load() async {
+    private func load(erase: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
-            report = try await LeagueReader.read(selected,history:fullHistory)
+            report = try await LeagueReader.read(selected,history:fullHistory,retain:retain,erase:erase)
             revision = UUID()
             showSources=false
             date = Date()
-            message = leagueText("Last read ", "上次读取 ") + date.formatted()
+            message = erase ? leagueText("History deleted","历史已删除") : leagueText("Last read ", "上次读取 ") + date.formatted()
         } catch {
             message = leagueText("Read failed. Check source settings. Previous results retained.", "读取失败，请检查来源设置。已保留原结果。")
         }

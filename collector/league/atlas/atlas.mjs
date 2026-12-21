@@ -147,6 +147,77 @@ function portraits(service){
   }
   return {icon,toggle(){enabled=!enabled;return enabled;},on:()=>enabled};
 }
+// A local sort is a view of the selected sample. Keep the original positions,
+// including ties and filtered-out accounts. Never add the trial score to shares.
+function standingsGrid(parent,items,t,kind,state={},universe=items){
+  if(!items.length)return;
+  const names={humans:t('Account','账号'),models:t('Model','模型'),agents:t('Agent','工具'),groups:t('Circle','圈子')};
+  const data=universe.filter(x=>!x.mine);
+  const total=data.reduce((s,x)=>s+x.value,0);
+  const hasCost=data.some(x=>Number.isFinite(x.cost)),hasUsers=data.some(x=>Number.isFinite(x.users));
+  const extra=hasUsers?'users':hasCost?'cost':'';
+
+  const block=div(parent,'standings'+(extra?' extended':''));
+  const original=new Map();
+  let position=1;
+  data.forEach((x,i)=>{
+    if(i&&data[i-1].value!==x.value)position=i+1;
+    original.set(x,x.place??position);
+  });
+  const limit=20;
+  function draw(scroll=false){
+    block.replaceChildren();
+    const head=div(block,'scoreRow scoreHead');
+    const sort=state.sort===extra&&extra?extra:'value';
+    const toggle=(key,label)=>{
+      const b=btn(head,label+(key===sort?' ↓':''),()=>{state.sort=key;state.page=0;draw();});
+      b.setAttribute('aria-pressed',key===sort);
+    };
+    el(head,'span','#');el(head,'span',names[kind]);
+    el(head,'span',t('Share of list','榜内占比'),'portion');
+    if(extra)toggle(extra,hasUsers?t('Contributors','参与人数'):t('Est. cost','估算费用'));
+    toggle('value','Tokens');
+    const list=sort==='value'?items:[...items].sort((a,b)=>(b[sort]??-1)-(a[sort]??-1));
+    const pages=Math.ceil(list.length/limit),page=Math.min(state.page||0,pages-1);
+    const shown=list.slice(page*limit,(page+1)*limit);
+    const mine=items.find(x=>x.mine);
+    if(mine&&!shown.includes(mine))shown.push(mine);
+    for(const x of shown){
+      const rank=x.place??original.get(x);
+      const line=div(block,'scoreRow'+(x.mine?' mine':''));
+      const badge=el(line,'em',(x.mine?'≈':'')+rank);
+      if(!x.mine&&rank<=3)badge.className='podium p'+rank;
+      const title=div(line,x.portrait?'handle':'');
+      x.portrait?.(title,x);
+      if(x.open)btn(title,x.name+'  ›',x.open,'person');else el(title,'b',x.name);
+      if(x.note)el(title,'div',x.note,'note');
+      const part=div(line,'portion');
+      const meter=el(part,'meter');meter.max=Math.max(1,...shown.map(row=>row.value));meter.value=x.value;
+      meter.title=t('Relative to page leader','相对本页最高用量');
+      el(part,'small',!total||x.mine?'—':(100*x.value/total).toFixed(2)+'%');
+      if(extra)el(line,'span',Number.isFinite(x[extra])?(hasUsers?num(x.users):'$'+short(x.cost)):'—','scoreExtra');
+      const score=div(line,'scoreValue');el(score,'strong',short(x.value));
+      if(extra&&Number.isFinite(x[extra]))el(score,'small',hasUsers?num(x.users)+t(' users',' 人'):'$'+short(x.cost),'mobileExtra');
+      el(score,'small',num(x.value));
+      score.title=num(x.value);
+    }
+    const foot=div(block,'line pager');
+    el(foot,'small',num(list.length)+t(' entries · Token ranks preserved',' 条 · 保留 Token 原名次'));
+    if(extra)btn(foot,sort==='value'?(hasUsers?t('Sort by people','按人数'):t('Sort by cost','按费用')):'Tokens',()=>{
+      state.sort=sort==='value'?extra:'value';state.page=0;draw(true);
+    },'mobileSort');
+    if(pages>1){
+      const go=n=>{state.page=n;draw(true);};
+      btn(foot,'‹',()=>go(page-1)).disabled=page===0;
+      select(foot,Array.from({length:pages},(_,i)=>[String(i),(i+1)+' / '+pages]),String(page),v=>go(+v))
+        .setAttribute('aria-label',t('Page','页码'));
+      btn(foot,'›',()=>go(page+1)).disabled=page===pages-1;
+    }
+    if(scroll)block.scrollIntoView({block:'start'});
+  }
+  draw();
+}
+
 function table(p,entries,t) {
   const list=div(p,'list');
   let limit=15;
@@ -309,11 +380,21 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
   if(!sample.rows.length){el(root,'p',t('No public model records in this period.','本期样本没有模型明细。'));return;}
   trend(root,sample.rows,t);
   const box=div(root,'block');
-  el(box,'h3',t('Adoption by model','模型使用率'));
-  el(box,'small',t('Change in active accounts vs the preceding equal span. Missing periods are unknown.','人数变动对比相邻等长时段。缺少上期记录时不推算。'));
-  matrix(box,[['name',t('Model','模型')],['active',t('Users','活跃人数')],['delta',t('Change','变动'),v=>(v>0?'+':'')+v],
-    ['active',t('Adoption','使用率'),v=>rate(v,sample.people)],['total','Tokens',short],['top',t('Top agent','主要工具'),sourceName],['days',t('Days','活跃天数')]],
-    sample.list.map(x=>({...x,active:x.users.size,days:x.days.size})),x=>trend(modal(x.name),x.rows,t),t);
+  const header=div(box,'line');
+  el(header,'h3',t('Adoption','使用率'));
+  const choice=select(header,[['model',t('Models','模型')],['source',t('Agents','工具')]],'model',draw);
+  const host=div(box);
+  function draw(){
+    const tools=choice.value==='source';
+    const list=tools?cohort([...profiles].map(([k,v])=>[k,{rows:v.rows.map(x=>({...x,model:x.source,source:x.model}))}]),r).list:sample.list;
+    host.replaceChildren();
+    el(host,'small',t('Change in active accounts vs the preceding equal span. Missing periods are unknown.','人数变动对比相邻等长时段。缺少上期记录时不推算。'));
+    matrix(host,[['name',tools?t('Agent','工具'):t('Model','模型')],['active',t('Users','活跃人数')],['delta',t('Change','变动'),v=>(v>0?'+':'')+v],
+    ['active',t('Adoption','使用率'),v=>rate(v,sample.people)],['total','Tokens',short],['top',tools?t('Top model','主要模型'):t('Top agent','主要工具'),v=>tools?v:sourceName(v)],['days',t('Days','活跃天数')]],
+    list.map(x=>({...x,name:tools?sourceName(x.name):x.name,active:x.users.size,days:x.days.size,
+      rows:tools?x.rows.map(y=>({...y,source:y.model,model:y.source})):x.rows})),x=>inspectUsage(x.name,x.rows,t),t);
+  }
+  draw();
 }
 
 function library(root,db,t) {
@@ -569,6 +650,50 @@ function savePNG(panel,image,t){
   },'primary');
 }
 
+export function periodPulse(input,r){
+  const start=Date.parse(r.start),span=(Date.parse(r.end)-start)/unit+1;
+  if(r.id==='all'||span<1||span>366)return null;
+  const previous=countRows(input,{start:day(start-span*unit),end:day(start-unit)});
+  if(!previous.total)return null;
+  const current=countRows(input,r);
+  return {span,previous,current,delta:(current.total/previous.total-1)*100};
+}
+function pulse(host,input,r,t){
+  const result=periodPulse(input,r);
+  if(!result)return;
+  const {span,previous,current,delta}=result;
+  const area=div(host,'pulse');
+  const info=div(area);
+  el(info,'small',t('Recorded · previous ','已记录 · 前 ')+span+t(' days',' 天'));
+  el(info,'b',short(previous.total)+'   '+(delta>0?'+':'')+delta.toFixed(1)+'%');
+  el(info,'small',t('Days with data ','有记录天数 ')+previous.days.length+' → '+current.days.length);
+  const plot=el(area,'canvas');plot.width=360;plot.height=88;
+  const ctx=plot.getContext('2d');
+  const peak=Math.max(...[...previous.days,...current.days].map(x=>x[1]));
+  for(const [i,stats] of [previous,current].entries()){
+    const origin=Date.parse(r.start)-(1-i)*span*unit;
+    ctx.strokeStyle=i?'#9de8da':'#878fb6';ctx.fillStyle=ctx.strokeStyle;
+    ctx.lineWidth=3;ctx.lineJoin='round';ctx.beginPath();
+    let last=-2;
+    for(const [date,value] of stats.days){
+      const n=(Date.parse(date)-origin)/unit,x=span===1?180:6+n*348/(span-1),y=82-75*value/peak;
+      if(n===last+1)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+      ctx.fillRect(x-2,y-2,4,4);last=n;
+    }
+    ctx.stroke();
+  }
+  plot.title=t('Mint: selected · gray: preceding equal span. Gaps have no records.','薄荷色为本期，灰色为上个等长周期。空缺处无记录。');
+}
+function inspectUsage(title,rows,t){
+  const box=modal(title);
+  const stats=countRows({rows},{start:'',end:'9999'});
+  statsLine(box,[['Tokens',short(stats.total)],[t('Active days','活跃天数'),stats.days.length],
+    [t('Peak day','单日峰值'),short(achievements(stats).peak)]]);
+  const focus=div(box,'block dayFocus');
+  const inspect=d=>dayDetails(focus,{rows},d,t);
+  inspect(stats.days.at(-1)[0]);
+  trend(box,rows,t,inspect);
+}
 function identity(input,s,r,t,ctx){
   const h=by('hero');h.className='identity';
   const {peak,best}=achievements(s);
@@ -586,6 +711,7 @@ function identity(input,s,r,t,ctx){
   const rank=ctx.self&&size&&s.total?1+b.scores.filter(x=>x>s.total).length:ctx.place;
   if(rank)el(title,'span',(ctx.self?t('Trial','试排'):'Tokscale')+'  #'+rank+(ctx.self?' / '+(size+1):''),'rankchip').title=stamp(b?.fetched);
   el(title,'small',ctx.self?(s.total>=1e9?'Solar':s.total>=1e8?'Aurora':s.total?'Ice':'—')+t(' · Local only · includes cache',' · 仅本机 · 含缓存'):ctx.name+(input.joined?' · '+t('Joined ','加入 ')+stamp(input.joined).slice(0,7):''));
+  pulse(line,input,r,t);
   if(ctx.compare)btn(line,ctx.comparing?t('Back to usage','返回用量'):t('Compare with me','与我对比'),ctx.compare,'primary');
   else if(ctx.self){
     const track=div(line,'milestone');
@@ -773,7 +899,8 @@ function modelPanel(root,rows,t,group='model'){
     for(const v of [t('Name','名称'),'Tokens',...(cost?[t('Cost','成本')]:[]),t('Share','占比')])el(top,'small',v);
     for(const [k,a] of list){
       const row=div(body,'modelRow');
-      el(row,'b',group==='source'?sourceName(k):k);
+      const name=group==='source'?sourceName(k):k;
+      btn(row,name+'  ›',()=>inspectUsage(name,rows.filter(x=>x[group]===k),t),'person');
       el(row,'span',short(a.total)).title=num(a.total);
       if(cost)el(row,'span','$'+short(a.cost));
       el(row,'small',rate(a[metric],sum));
@@ -1334,12 +1461,15 @@ function profileView(root,input,r,t,mode,s,ctx){
   identity(input,s,r,t,ctx);
   if(ctx.compare||ctx.self){
     const tools=div(root,'tools subtabs');
-    for(const [key,title] of [['usage',t('Overview','概览')],['models',t('Model details','模型明细')],['awards',t('Achievements','成就')],...(ctx.self?[['devices',t('Devices','设备')],['audit',t('Reconcile','用量对账')]]:[])]){
+    for(const [key,title] of [['usage',t('Overview','概览')],['models',t('Model details','模型明细')],['awards',t('Achievements','成就')],...(ctx.self?[['devices',t('Devices','设备')]]:[])]){
       btn(tools,title,()=>ctx.switch(key)).setAttribute('aria-pressed',mode===key);
     }
   }
 
-  if(mode==='audit'&&ctx.self)return auditPanel(root,input,r,t,ctx.audit);
+  if(mode==='audit'&&ctx.self){
+    btn(root,t('‹ Daily history','‹ 每日记录'),()=>ctx.switch('history'));
+    return auditPanel(root,input,r,t,ctx.audit);
+  }
   if(!s.days.length){el(root,'p',t('No daily records for this selection.','当前选择没有每日明细。'));return;}
   if(mode==='devices')return devices(root,rows,r,t);
   if(mode==='awards')return medals(root,s,t,true);
@@ -1351,6 +1481,12 @@ function profileView(root,input,r,t,mode,s,ctx){
   if(mode==='history'){
     const box=div(root,'block'),top=div(box,'line');
     el(top,'h3',t('Daily history','每日用量记录'));
+    const retained=new Set((input.retainedDates??[]).filter(d=>d>=r.start&&d<=r.end));
+    if(ctx.self){
+      if(retained.size)el(box,'p',num(retained.size)+t(' days include saved counters.',' 天含本机留存的统计。'));
+      const issues=rows.reduce((n,x)=>n+(x.check?.different??0),0);
+      if(issues||ctx.audit.graph)btn(top,t('Inspect counters','检查记录')+' · '+issues,()=>ctx.switch('audit'));
+    }
     const body=div(box);
     const groups=new Map();
     for(const x of rows){
@@ -1372,7 +1508,7 @@ function profileView(root,input,r,t,mode,s,ctx){
           const row=btn(body,'',()=>open(date),'dayline');
           const top=countRows({rows:groups.get(date)??[]},r).models[0];
           el(row,'span',date);const stat=daily.get(date);
-          el(row,'small',[top?.name??'—',Number.isFinite(stat?.cost)?'$'+stat.cost.toFixed(2):'',Number.isFinite(stat?.messages)?num(stat.messages)+t(' messages',' 条消息'):''].filter(Boolean).join(' · '));
+          el(row,'small',[retained.has(date)?t('Saved','留存'):'',top?.name??'—',Number.isFinite(stat?.cost)?'$'+stat.cost.toFixed(2):'',Number.isFinite(stat?.messages)?num(stat.messages)+t(' messages',' 条消息'):''].filter(Boolean).join(' · '));
           const m=el(row,'meter');m.max=peak;m.value=value;el(row,'strong',num(value)+'  ›');
         }
         offset+=31;
@@ -1399,6 +1535,7 @@ function profileView(root,input,r,t,mode,s,ctx){
     el(insight,'h2',s.models[0]?.name);
     el(insight,'small',rate(s.models[0]?.value,s.total)+t(' of tokens · most used',' · 使用最多的模型'));
     statsLine(insight,[[t('Models','模型'),s.models.length],[t('Tools','工具'),s.agents.length],...(input.sessions!=null?[[t('Sessions · all','会话 · 历史'),short(input.sessions)]]:[])]);
+    if(input.lifetimeRank)el(insight,'small',t('Lifetime rank #','历史总榜 #')+num(input.lifetimeRank));
     if(input.submissions!=null)el(insight,'small',t('Lifetime submissions ','历史提交 ')+num(input.submissions));
     mixPanel(side,input.mix??rows,r,s,t);
     medals(root,s,t,false);
@@ -1423,14 +1560,16 @@ export function mount(data,db,service) {
     el(panel,'h3','Tokscale  /  Junho Yeo & contributors');
     el(panel,'p',t('Public standings and profiles via tokscale.ai. Independent local comparison. Optional graph import tested with CLI 4.26.1. No bundled Tokscale runtime.','公开榜单和个人资料来自 tokscale.ai。试排在本机完成。离线报告已用 CLI 4.26.1 验证，本应用独立开发，未打包 Tokscale 运行时。'));
     el(panel,'p','github.com/junhoyeo/tokscale   ·   CLI / Core MIT   ·   Web AGPL-3.0');
+    if(!person&&data.rows.length)btn(panel,t('Open offline diagnostics','打开离线诊断'),()=>{close();switchMode('audit');});
     el(panel,'pre',db.credits);
   };
   document.body.classList.toggle('native',!!data.native);
   const audit={filter:''};
+  let saved={},savedRange;
   const portraitsUI=portraits(service),profiles=new Map();
   let person=null,mode=tab==='history'?'history':'usage',live=null;
   function switchMode(next){
-    if(!person)tab=next==='history'?'history':'tracker';
+    if(!person)tab=['history','audit'].includes(next)?'history':'tracker';
     mode=next;render();window.scrollTo(0,0);
   }
   function enter(next){
@@ -1462,7 +1601,7 @@ export function mount(data,db,service) {
     const presets=[['today',t('Today','今天')],['yesterday',t('Yesterday','昨天')],['week',t('This week','本周')],['lastWeek',t('Last week','上周')],
       ['seven',t('Last 7 days','近 7 天')],['thirty',t('Last 30 days','近 30 天')],['month',t('This month','本月')],
       ['previous',t('Last month','上月')],['year',t('This year','今年')],['all',t('All time','全部历史')],['custom',t('Custom','自定义')]];
-    const change=()=>{live=null;remote=null;loading=false;message='';render();};
+    const change=()=>{saved={};live=null;remote=null;loading=false;message='';render();};
     if(!person?.member && (!person||person.input))for(const id of ['today','week','seven','month','previous','thirty','all','custom']){
       const label=presets.find(x=>x[0]===id)[1];
       btn(scope,label,()=>{preset=id;change();},'quick').setAttribute('aria-pressed',preset===id);
@@ -1485,7 +1624,7 @@ export function mount(data,db,service) {
     const {total,days}=stats;
     const coverage=days.length?days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
-    const note=(data.partial?t('Partial logs · ','部分记录 · '):'')+t('Observed dates ','实际记录 ')+coverage;
+    const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+t('Observed dates ','实际记录 ')+coverage;
 
     const own={audit,self:true,local:data,switch:switchMode,note};
     if(person){
@@ -1533,10 +1672,20 @@ export function mount(data,db,service) {
     const choices=[['open',t('Open League · voluntary','公开联赛 · 自愿参加')]];
     if(kind!=='groups')choices.unshift(['local',kind==='humans'?t('Tokscale · cached','Tokscale · 已缓存'):t('My usage','我的用量')]);
     select(bar,choices,board,v=>{board=v;render();});
+    if(kind==='groups'&&!data.readOnly)btn(bar,t('My circles','我的圈子'),()=>{tab='circles';render();});
     if(board==='local' && kind!=='humans'){
       const rows=rowsFor(kind);
       hero(t('Personal · tokens','本机 · Token'),rows.length?rows[0].name:'—',note,[[t('Observed','已记录'),short(rows.reduce((s,x)=>s+x.value,0))]]);
-      table(root,rows,t);return;
+      const values=kind==='models'?stats.models:stats.agents;
+      const column=kind==='models'?'model':'source';
+      const records=data.rows.filter(x=>x.date>=r.start&&x.date<=r.end&&x.total>0);
+      rows.forEach((item,i)=>{
+        const match=records.filter(x=>x[column]===values[i].name);
+        const detail=countRows({rows:match},r);
+        item.note=detail.days.length+t(' active days · ',' 天 · ')+(kind==='models'?sourceName(detail.agents[0]?.name):detail.models[0]?.name);
+        if(match.length)item.open=()=>inspectUsage(item.name,match,t);
+      });
+      standingsGrid(root,rows,t,kind);return;
     }
     if(board==='local'){
       const range=r.key==='all'?'all':r.start+'_'+r.end;
@@ -1557,13 +1706,13 @@ export function mount(data,db,service) {
       if(live?.range===range){
         const {page,totalPages,totalUsers}=live.pagination;
         btn(bar,t('Snapshot','回到快照'),()=>{live=null;render();});
-        hero('Tokscale  /  '+t('Live','实时榜'),num(totalUsers)+' '+t('accounts','个账号'),t('Public positions only. Trial ranks require a complete snapshot.','仅显示公开榜位置。本地试排需完整快照。'));
+        hero('Tokscale  /  '+t('Live','实时榜'),num(totalUsers)+' '+t('accounts','个账号'),t('Shares and sorting apply to this page. Trial ranks need a full snapshot.','占比和排序限当前页，试排需完整快照。'));
         const controls=div(root,'tools');
         btn(controls,'‹',()=>browse(page-1)).disabled=loading||page<=1;
         el(controls,'span',page+' / '+Math.max(1,totalPages));
         btn(controls,'›',()=>browse(page+1)).disabled=loading||page>=totalPages||page>=999;
-        table(root,live.users.map(({username,totalTokens},i)=>({place:100*(page-1)+i+1,name:'@'+username,
-          value:totalTokens,open:()=>enter({name:'@'+username,score:totalTokens,live:true,fetched:live.fetched,place:100*(page-1)+i+1,key:r.key})})),t);
+        standingsGrid(root,live.users.map(({username,totalTokens,totalCost},i)=>({cost:totalCost,place:100*(page-1)+i+1,name:'@'+username,
+          value:totalTokens,open:()=>enter({name:'@'+username,score:totalTokens,live:true,fetched:live.fetched,place:100*(page-1)+i+1,key:r.key})})),t,kind);
         return;
       }
       const b=data.boards?.find(b=>b.period===r.key);
@@ -1575,13 +1724,14 @@ export function mount(data,db,service) {
       if(size){
         const rows=snapshotRows(b).map(({name,value,place})=>({
           name:name?'@'+name:t('Name not cached','未缓存昵称'),value,place,
-          avatar:b.avatars?.[name],portrait:name?portraitsUI.icon:null,
+          cost:b.costs?.[name],avatar:b.avatars?.[name],portrait:name?portraitsUI.icon:null,
           note:total?(value>total?'+':value<total?'−':'')+short(Math.abs(value-total))+t(' vs me',' 相比我'):null,
-          open:name?()=>enter({name:'@'+name,avatar:b.avatars?.[name],score:value,fetched:b.fetched,place,key:r.key}):null
+          open:name?()=>enter({name:'@'+name,input:profiles.get('@'+name.toLowerCase()),avatar:b.avatars?.[name],score:value,fetched:b.fetched,place,key:r.key}):null
         }));
         const controls=div(root,'tools'),search=el(controls,'input'),results=div(root);
         search.type='search';search.placeholder=t('Search cached names · ','搜索已缓存昵称 · ')+b.names.length;
         if(rank)rows.splice(rank-1,0,{name:t('You · local','我 · 试排'),value:total,open:()=>enter({name:t('Local','本机'),input:data,local:true}),mine:true,place:rank});
+        if(savedRange!==r.key){savedRange=r.key;saved={};}
         let current;
         if(service?.avatar&&Object.keys(b.avatars??{}).length){
           const label=()=>portraitsUI.on()?t('Hide avatars','隐藏头像'):t('Load GitHub avatars','加载 GitHub 头像');
@@ -1593,16 +1743,19 @@ export function mount(data,db,service) {
         function show(list){
           current=list;
           results.replaceChildren();
-          if(list.length)table(results,list,t);
+          if(list.length)standingsGrid(results,list,t,kind,saved,rows);
           else el(results,'small',t('No matches','没有匹配项'));
         }
-        search.oninput=()=>show(rows.filter(x=>x.name.toLowerCase().includes(search.value.trim().toLowerCase())));
+        const filtered=()=>rows.filter(x=>x.name.toLowerCase().includes(search.value.trim().toLowerCase()));
+        const nearby=()=>rows.slice(Math.max(0,rank-5),rank+4);
+        search.value=saved.query??'';
+        search.oninput=()=>{saved={query:search.value};show(filtered());};
         if(rank){
-          btn(controls,t('Near me','我的附近'),()=>{search.value='';show(rows.slice(Math.max(0,rank-5),rank+4));});
-          btn(controls,t('All ranks','全部名次'),()=>{search.value='';show(rows);});
+          btn(controls,t('Near me','我的附近'),()=>{search.value='';saved={near:true};show(nearby());});
+          btn(controls,t('All ranks','全部名次'),()=>{search.value='';saved={};show(rows);});
           el(controls,'small',t('Public ranks unchanged','保留公开名次')+(rank>1?t(' · To pass next ',' · 超过前一名还差 ')+num(b.scores[rank-2]-total+1):''));
         }
-        show(rows);
+        show(saved.near&&rank?nearby():filtered());
         el(root,'p',t('Snapshot · ','快照 · ')+new Date(b.fetched).toISOString().slice(0,16).replace('T',' ')+' UTC');
       }
       return;
@@ -1617,8 +1770,8 @@ export function mount(data,db,service) {
       }catch{message=t('Board unavailable. Try later.','榜单暂不可用，请稍后再试。');}
       finally{loading=false;render();}
     }).disabled=loading;
-    const entries=remote?.[kind]?.map(row=>({value:row.thousands*1000,name:kind==='agents'?(agents[row.name]??row.name):row.name,
-      open:kind==='humans'?()=>member(row):null,note:row.users?row.users+' '+t('contributors','人参与'):''}))??[];
+    const entries=remote?.[kind]?.map(row=>({value:row.thousands*1000,users:row.users,name:kind==='agents'?(agents[row.name]??row.name):row.name,
+      open:kind==='humans'?()=>member(row):null,note:kind==='groups'&&row.users?t('Per contributor ','人均 ')+short(row.thousands*1000/row.users):''}))??[];
     const hint=loading?t('Reading…','正在读取…'):message||(!remote?t('Read by UTC period only. No score or ID is sent. The service sees your IP.','仅读取所选 UTC 区间，不发成绩或身份标识。服务可见 IP。'):
       entries.length?t('Self-reported · rounded to 1K. Models and agents include only volunteered breakdowns.','自愿申报，取整至千位。模型和工具只统计主动分享的明细。'):
       kind==='groups'?t('No listed circle has three scores in this period.','尚无公开圈子在本期达到 3 份成绩。'):
@@ -1626,8 +1779,9 @@ export function mount(data,db,service) {
     const localK=Math.floor(total/1000);
     const trial=kind==='humans' && localK && entries.length ? 1+entries.filter(x=>x.value>localK*1000).length:null;
     hero('Open League   /   '+kind,trial?'#'+trial+' / '+(entries.length+1):entries.length?entries[0].name:'—',hint,
-      trial?[[t('Hypothetical extra entry','假设新增一人'),t('Local only','本地试排')]]:[]);
-    table(root,entries,t);
+      entries.length?[[t('Entries','条目'),entries.length],['Tokens',short(entries.reduce((s,x)=>s+x.value,0))],
+        ...(trial?[[t('Trial rank','试排'),t('Local only','仅本机')]]:[])]:[]);
+    standingsGrid(root,entries,t,kind);
     if(!data.readOnly)btn(root,t('Join or manage participation','参加或管理投稿'),()=>{tab='circles';render();});
   }
   render();

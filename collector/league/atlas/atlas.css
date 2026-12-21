@@ -341,3 +341,65 @@ article:has(canvas[width="1200"]) canvas{max-height:57vh;width:auto;justify-self
  .auditLine b:before{width:8px}
 }
 .auditGap{color:#eab982}
+
+/* The same density and numeric alignment across all four standings. */
+.standings{margin:12px 0;border:1px solid var(--edge);border-radius:13px;overflow:hidden;background:#11131a}
+.scoreRow{display:grid;grid-template-columns:50px minmax(0,1fr) 28% 155px;align-items:center;gap:16px;padding:10px 17px;border-bottom:1px solid var(--edge);font-variant-numeric:tabular-nums}
+.extended .scoreRow{grid-template-columns:50px minmax(0,1fr) 24% 108px 150px}
+.scoreRow:hover:not(.mine,.scoreHead){background:#171b26}
+.scoreRow>.handle{min-width:0}
+.scoreRow .person,.modelRow .person{font-size:13px;padding:0;min-height:21px;overflow-wrap:anywhere;text-align:left}
+.scoreRow>.portion{display:flex;align-items:center;gap:15px}
+.portion small{min-width:58px;text-align:right;font-size:12px}
+.portion meter{width:100%;min-width:0;height:5px}
+.scoreRow em{font:500 13px ui-monospace,monospace;text-align:center;color:var(--low)}
+.scoreRow .podium{color:#eed0a2;border:1px solid currentColor;outline:1px solid #f1d39e44;outline-offset:3px;width:24px;height:24px;line-height:22px;margin:auto;border-radius:9px 3px}
+.scoreRow .p2{color:#c5cdff;outline-color:#c5cdff44}
+.scoreRow .p3{color:#daa999;outline-color:#daa99944}
+.scoreRow.mine{border-radius:0;background:#142827;box-shadow:inset 3px 0 var(--mint)}
+.scoreRow.mine em{color:var(--mint)}
+.scoreHead{color:var(--low);font-size:12px;background:#1a1d27;padding-block:7px}
+.scoreHead span:first-child{text-align:center}
+.scoreHead button[aria-pressed]{background:transparent;border:0;padding:0;text-align:right;min-height:24px;color:var(--low)}
+.scoreHead button[aria-pressed=true]{color:var(--mint)}
+.scoreValue,.scoreExtra{text-align:right}
+.scoreValue strong,.scoreValue small{display:block}
+.scoreValue strong{font-size:15px;letter-spacing:-.25px}
+.scoreValue small,.scoreRow .note{font-size:11px;color:var(--low)}
+.pager{padding:9px 16px;justify-content:flex-end;gap:6px}
+.pager small{margin-right:auto}
+.pulse{display:flex;align-items:center;gap:12px}
+.pulse b,.pulse small{display:block}
+.pulse b{font-size:13px;color:var(--mint)}
+.pulse small{font-size:11px}
+#hero .pulse canvas{position:static;width:135px;height:40px;z-index:auto}
+@media(max-width:940px){
+ #hero .pulse canvas{display:none}
+ .scoreRow,.extended .scoreRow{grid-template-columns:44px minmax(0,1fr) 19% 132px;gap:10px;padding-inline:10px}
+ .extended .scoreRow{grid-template-columns:44px minmax(0,1fr) 19% 75px 130px}
+ .scoreRow>.portion{gap:6px}
+}
+@media(max-width:700px){
+ .scoreRow,.extended .scoreRow{grid-template-columns:40px minmax(0,1fr) 88px;gap:7px;padding-inline:6px}
+ .scoreRow>.portion,.extended .scoreHead button:first-of-type,.scoreRow .scoreExtra{display:none}
+ .scoreRow .note,.scoreValue small{font-size:10px;overflow-wrap:anywhere}
+ .scoreRow .person{font-size:12px}
+ .scoreRow .handle{grid-template-columns:26px minmax(0,1fr);gap:0 6px}
+ .scoreRow .portrait{width:26px;height:26px;font-size:10px}
+ .pager{padding:8px;gap:4px}
+ .pager small{font-size:10px}
+ .pulse{order:3;width:100%;border-top:1px solid var(--edge);padding-top:7px}
+ .pulse>div{display:flex;flex-wrap:wrap;align-items:center;gap:2px 9px}
+}
+.mobileExtra,.mobileSort{display:none}
+.scoreRow>div{overflow-wrap:anywhere}
+@media(max-width:700px){
+ .scoreValue .mobileExtra,.mobileSort{display:block}
+ .scoreRow .scoreValue small.mobileExtra{color:var(--mint)}
+ .scoreRow .scoreValue:has(.mobileExtra) small:last-child{display:none}
+ .standings .pager{flex-wrap:wrap}
+ .standings .pager small{min-width:90px;flex:1}
+ .standings .pager button{padding:5px 8px}
+ .standings .pager select{max-width:78px}
+}
+@media(min-width:701px){.scoreValue .mobileExtra{display:none}}

@@ -10,7 +10,7 @@ balances, and real token counts — collected locally, shown your way.**
 
 **[AI Usage League](docs/league.md)** · Read Codex, Claude Code, Kimi Code and Antigravity CLI counters locally. The native Mac page shows token totals by source or model and saves PNG cards. Industry references work offline. [Community standings](https://league-api.sailinglabs.ai/) are read-only by default. Compare locally without submitting or explicitly review each pseudonymous submission.
 
-**[Reconcile usage](docs/league.md#local-reconciliation)** · Compare Codex cumulative deltas with per-turn readings. Optionally open a [Tokscale](https://github.com/junhoyeo/tokscale) offline graph on your device. No extra runtime, account or submission is required by Dashboard.
+**[Local League history](docs/league.md#local-history)** · Read plain and compressed Codex logs. Keep daily counters locally across log rotation, explore profiles and compare public standings without submitting usage.
 
 Opening League on Mac or the **Tokscale** tab on web starts daily public downloads for local comparison. Tokscale sees your IP and receives no usage. Pause under **Download settings**. Daily and monthly seasons keep local rank history and Top 1%, 5% and 10% badges. Challenge cards invite friends to install the dashboard without sending a score.
 

@@ -1,3 +1,4 @@
+import { clearHistory, retainHistory } from './history.mjs';
 import { tokScale } from './tokscale.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -168,7 +169,8 @@ export async function serveLeague(req, res, url) {
       if(!upstream.ok)return fail(502);
       const {users,pagination,period:actual,sortBy}=await upstream.json();
       if(actual!==period||sortBy!=='tokens'||!Array.isArray(users)||users.length>100)return fail(502);
-      const list=users.map(({username,totalTokens})=>({username,totalTokens}));
+      const list=users.map(({username,totalTokens,totalCost})=>({username,totalTokens,
+        ...(Number.isFinite(totalCost) && totalCost >= 0 ? {totalCost} : {})}));
       for(const {username} of list){
         if(viewedNames.size>=1000)viewedNames.delete(viewedNames.values().next().value);
         viewedNames.add(username);
@@ -210,6 +212,13 @@ export async function serveLeague(req, res, url) {
       await readDesktopPreferences(),
       process.env,
     );
+    const retention = req.headers['x-league-retain'];
+    if (retention === 'erase') {
+      await clearHistory(source, settings.env);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     if (
       settings.mode === 'off' ||
       (process.env.USAGE_HUB_DISABLE_PROVIDERS || '')
@@ -217,7 +226,11 @@ export async function serveLeague(req, res, url) {
         .some((id) => id.trim().toLowerCase() === source)
     )
       return fail(403);
-    const data = await scan(source, settings.env, Date.now(), req.headers['x-league-history'] === 'all');
+    const now = Date.now(), all = req.headers['x-league-history'] === 'all';
+    const current = await scan(source, settings.env, now, all);
+    const data = retention === 'local'
+      ? await retainHistory(source, settings.env, current, now, all)
+      : current;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
   } catch {

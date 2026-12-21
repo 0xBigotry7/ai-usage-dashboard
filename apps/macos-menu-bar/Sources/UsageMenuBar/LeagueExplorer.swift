@@ -56,7 +56,7 @@ struct LeagueExplorer: NSViewRepresentable {
             }
             guard body=="ready" else { return }
             let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"check":($0.check as Any?) ?? NSNull(),"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
-            let input:[String:Any]=["native":true,"initialTab":tab,"rows":rows,"partial":report.partial,"zh":chinese]
+            let input:[String:Any]=["native":true,"initialTab":tab,"retainedDates":report.retainedDates ?? [],"rows":rows,"partial":report.partial,"zh":chinese]
             view.callAsyncJavaScript("window.atlasReceive(input)",arguments:["input":input],in:nil,in:.page,completionHandler:nil)
         }
     }

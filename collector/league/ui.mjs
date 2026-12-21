@@ -300,6 +300,30 @@ $('clear').onclick = () => {
   );
   render();
 };
+try {
+  $('keepHistory').checked = localStorage.getItem('league-keep-history') !== 'off';
+} catch { $('keepHistory').checked = false; }
+$('keepHistory').onchange = () => {
+  try { localStorage.setItem('league-keep-history', $('keepHistory').checked ? 'on' : 'off'); }
+  catch { /* Only apply the current selection. */ }
+};
+$('eraseHistory').onclick = async () => {
+  const selected = Object.keys(labels).filter(id => $(id).checked);
+  if (!selected.length) return alert('Select tools first.');
+  if (!confirm('Delete local League history and backup for ' + selected.join(', ') + '? Original logs are untouched.')) return;
+  $('sheet').close();
+  try {
+    for (const source of selected) {
+      const res = await fetch('./scan/' + source, {
+        method:'POST', credentials:'omit', redirect:'error',
+        headers:{ 'X-League-Local':'scan', 'X-League-Retain':'erase' }
+      });
+      if (res.status !== 204) throw Error();
+    }
+    $('clear').click();
+    put('notice','Selected history deleted. Read logs again to rebuild.');
+  } catch { put('notice','Could not delete all selected history.'); }
+};
 $('read').onclick = async () => {
   const sources = Object.keys(labels).filter((id) => $(id).checked);
   if (!sources.length) return;
@@ -312,7 +336,7 @@ $('read').onclick = async () => {
     for (const source of sources) {
       const res = await fetch('./scan/' + source, {
         method: 'POST',
-        headers: { 'X-League-Local': 'scan', ...($('fullHistory').checked ? {'X-League-History':'all'} : {}) },
+        headers: { 'X-League-Local': 'scan', ...($('keepHistory').checked ? {'X-League-Retain':'local'} : {}), ...($('fullHistory').checked ? {'X-League-History':'all'} : {}) },
         credentials: 'omit',
         redirect: 'error',
       });
@@ -322,13 +346,14 @@ $('read').onclick = async () => {
     const next = merge(files);
     merge([next, imported]);
     local = next;
+    local.retainedDates = files.flatMap(x=>x.retainedDates??[]);
     sample = false;
     render();
     put(
       'notice',
       !local.rows.length
         ? 'No matching counters found. Check source and log settings.'
-        : local.partial
+        : local.retainedDates.length ? 'Includes saved counters for incomplete days. See History.' : local.partial
           ? 'Some files were unreadable. Results are partial.'
           : 'Local scan complete. Nothing sent.',
     );
@@ -662,7 +687,7 @@ window.addEventListener('message', e=>{
     return {date,total,source,model,cache,write,output,reasoning,check:x.check,
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
-  e.source.atlasReceive({rows,partial:result.partial});
+  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial});
 });
 tab(0);
 render();

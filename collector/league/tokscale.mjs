@@ -19,7 +19,7 @@ function validBoard(b) {
 export async function downloadBoard(slot, signal, { get = fetch, now = Date.now, pause = wait } = {}) {
   const period = periods(now())[slot];
   const kind = kinds[slot];
-  const scores = [], names = [], avatars = Object.create(null), seen = new Set();
+  const scores = [], names = [], costs = Object.create(null), avatars = Object.create(null), seen = new Set();
   let pages = 1, count;
   for (let page = 1; page <= pages; page++) {
     signal.throwIfAborted();
@@ -47,20 +47,21 @@ export async function downloadBoard(slot, signal, { get = fetch, now = Date.now,
         info.totalUsers !== count || info.totalPages !== pages || pages !== Math.ceil(count/pageSize) ||
         !Array.isArray(batch.users) || batch.users.length !== Math.min(pageSize,count-scores.length))
       throw Error('Inconsistent pages');
-    for (const {username,totalTokens,avatarUrl} of batch.users) {
+    for (const {username,totalTokens,avatarUrl,totalCost} of batch.users) {
       if (!validName(username) || seen.has(username.toLowerCase()) || !validScore(totalTokens) ||
           totalTokens > (scores.at(-1) ?? Infinity)) throw Error('Invalid ranking');
       seen.add(username.toLowerCase());
       names.push(username);
       const id = /^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(avatarUrl)?.[1];
       if (id) avatars[username]=id;
+      if (Number.isFinite(totalCost) && totalCost >= 0) costs[username]=totalCost;
       scores.push(totalTokens);
     }
     if (page < pages) await pause(750,undefined,{signal});
   }
   signal.throwIfAborted();
   if (periods(now())[slot] !== period) throw Error('Period changed');
-  return {period, scores, names, avatars, fetched:now()};
+  return {period, scores, names, avatars, costs, fetched:now()};
 }
 
 export function createTokscale(options = {}) {

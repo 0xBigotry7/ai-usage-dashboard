@@ -10,7 +10,7 @@
 
 **[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，Mac 与网页均支持导入多设备报告。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
 
-**[用量对账](docs/league.md#local-reconciliation)** · 在 League 的用量趋势中核对 Codex 累计增量和逐次记录，也可打开已有的 [Tokscale](https://github.com/junhoyeo/tokscale) 离线报告。Dashboard 无需另装引擎或登录。对账只在本机进行，不会改变成绩或提交数据。
+**[League 本地历史](docs/league.md#local-history)** · 读取普通和压缩的 Codex 日志，按天保留本地用量。查看个人趋势、模型明细和排行榜无需上传用量。
 
 首次打开 Mac 的 League 或网页的 **Tokscale** 标签后，自动每日下载公开榜，在本地试排。Tokscale 可见 IP，不接收个人用量。可在下载设置里暂停。 日赛季、月赛季分别记录名次变化与最佳徽章。挑战卡含安装二维码，朋友可先在本地试排，再自行决定是否参与社区排名。
 

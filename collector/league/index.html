@@ -237,7 +237,9 @@
         <label><input type="checkbox" id="codex" /> Codex sessions</label
         ><label
           ><input type="checkbox" id="claude" /> Claude Code sessions</label
-        ><label><input type="checkbox" id="kimi" /> Kimi Code sessions</label><label><input type="checkbox" id="antigravity" /> Antigravity CLI sessions</label><label><input type="checkbox" id="fullHistory" /> Include all retained logs</label><button id="read" class="primary">Read selected logs</button>
+        ><label><input type="checkbox" id="kimi" /> Kimi Code sessions</label><label><input type="checkbox" id="antigravity" /> Antigravity CLI sessions</label><label><input type="checkbox" id="fullHistory" /> Include all retained logs</label><label><input type="checkbox" id="keepHistory" checked /> Keep daily counters and hashed session keys on the collector device</label>
+        <button id="eraseHistory">Delete saved history for selected tools…</button>
+        <button id="read" class="primary">Read selected logs</button>
       </section>
       <section id="transfer">
         <h3>Combine devices</h3>
@@ -249,7 +251,7 @@
         <input id="import" type="file" accept=".json" multiple />
         <div class="row">
           <button id="export">Export this device</button
-          ><button id="clear">Clear reports</button>
+          ><button id="clear">Clear displayed reports</button>
         </div>
       </section>
       <section id="policy">
@@ -257,7 +259,7 @@
         <p>
           Season history stores places, board sizes and badges locally for up to 90 daily and 24 monthly seasons per board. Clear it under History.
           Challenge cards include your place, period and board size. The QR opens public installation instructions.
-          Local reports live in this tab. Saving a card creates a local PNG.
+          Imported reports stay in this tab. With retention enabled, local scans and backups persist on the collector until deleted under Read local logs. Saving a card creates a local PNG.
           Only the system share sheet can send it to a recipient you choose.
         </p>
         <p>
