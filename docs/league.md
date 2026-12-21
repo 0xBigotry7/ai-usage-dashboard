@@ -24,6 +24,22 @@ These optional pseudonymous boards use the reference service and a key per board
 3. Choose the same UTC window. Review exactly one report and confirm its destination. Each client can replace one rounded score per board and window. Three scores unlock circle ranks for members. Twenty unlock public aliases and totals on Open League. Model and agent breakdowns are off by default and only used in aggregate charts. Daily sharing is a separate unchecked option for each score. It publishes up to the last 31 recorded UTC dates with at least 1,000 tokens, rounded down to thousands, under the alias to the same audience as the score. This can reveal work patterns. Replacing a score without this option removes prior daily details. Small groups and differences between snapshots can identify people. These are voluntary, self-reported figures. There is no global population estimate.
 4. A challenge card contains rank and installation QR, not an invitation. Withdraw one score, or leave to remove all results in that room. Owners can dissolve instead. Membership remains until removal, departure or dissolution. Scores expire after 90 days. The separate distribution service retains its original policy.
 
+## Local reconciliation
+
+Open **Token usage → Reconcile** in League. The built-in Codex check compares two counters on the same positive, deduplicated events. The main value uses cumulative deltas. The cross-check sums reported last turns, including cache and reasoning only once. Missing turn data stays outside both comparable totals. Coverage is the fraction of observed Codex tokens included. A net zero can still hide offsetting differences, so inspect individual dates and event counts. Shared source omissions can affect both counters.
+
+League includes archived Codex rollouts. If a rollout appears twice, the newest file wins, with active sessions preferred on a tie. This does not change the separate quota estimator. The Antigravity CLI reader separates reported thinking only when consistent with output. A counter reset, missing event or moved session can change a fresh scan. A difference is a diagnostic, never an adjustment to a score.
+
+### Optional second engine
+
+Dashboard is independent from [Tokscale](https://github.com/junhoyeo/tokscale). It neither bundles nor launches Tokscale. If you already use the official CLI, its [offline graph](https://github.com/junhoyeo/tokscale/blob/v4.26.1/docs/offline.md) is an optional independent comparison. An example for macOS with Codex only, tested using v4.26.1 and synthetic sessions, is below. Choose a new local output path.
+
+```sh
+TZ=UTC tokscale graph --offline --client codex --output report.json
+```
+
+Choose **Open graph JSON**. Keep the source file private as it may include metadata such as MCP server names. The reader checks v4 daily and overall totals against five exclusive token categories, then retains only dates, supported clients and counts in memory. Compare the same devices and UTC days. Local-calendar exports are compared by their recorded date. The supported IDs are `codex`, `claude`, `kimi` and `antigravity-cli`. Other sources are excluded. The report is limited to 20 MB and never merged into the dashboard, device exports, posts or cards. Clear it or close the view to discard it.
+
 ## Public data and local visualization
 
 - **Model trends** counts distinct active accounts per model across public profiles explicitly opened or selected during this session. Change compares the preceding equal-length UTC interval when available. Removing a profile changes the sample locally. The sample excludes local reports and cannot stand in for site-wide adoption. No background profile crawl.

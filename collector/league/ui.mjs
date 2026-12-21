@@ -352,7 +352,7 @@ function download(blob, name) {
 }
 $('export').onclick = () =>
   download(
-    new Blob([JSON.stringify(local)], { type: 'application/json' }),
+    new Blob([JSON.stringify(local,(k,v)=>k==='check'?undefined:v)], { type: 'application/json' }),
     'private-league.json',
   );
 $('import').onchange = async (e) => {
@@ -659,7 +659,7 @@ window.addEventListener('message', e=>{
   const imports=new Map(imported.rows.map(x=>[id(x),originOf.get(x)]));
   const rows=result.rows.map(x=>{
     const {date,total,source,model,cache,write,output,reasoning}=x;
-    return {date,total,source,model,cache,write,output,reasoning,
+    return {date,total,source,model,cache,write,output,reasoning,check:x.check,
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
   e.source.atlasReceive({rows,partial:result.partial});

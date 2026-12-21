@@ -52,7 +52,7 @@ export function merge(files, now = Date.now()) {
       total,
       cache,
       output,
-      write, reasoning,
+      write, reasoning, check,
     } of file.rows) {
       if (
         !/^\d{4}-\d\d-\d\d$/.test(date) ||
@@ -71,6 +71,10 @@ export function merge(files, now = Date.now()) {
         (cache ?? 0) + (output ?? 0) + write > total
       )
         throw Error('Invalid League row');
+      const fields=['base','turns','compared','missing','different','resets'];
+      if (check !== undefined && (source !== 'codex' || !check ||
+          !fields.every(k=>valid(check[k])) || check.base>total || check.different>check.compared ||
+          check.resets>check.compared+check.missing)) throw Error('Invalid counter check');
       const id = [source, key, date, model].join('/');
       // A mirrored session is one cumulative daily reading, not two.
       if ((sessions.get(id)?.total ?? 0) < total)
@@ -83,6 +87,7 @@ export function merge(files, now = Date.now()) {
           cache,
           output,
           write,
+          ...(check ? {check:Object.fromEntries(fields.map(k=>[k,check[k]]))} : {}),
           ...(reasoning===undefined?{}:{reasoning}),
         });
     }

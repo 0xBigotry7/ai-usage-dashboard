@@ -282,6 +282,7 @@ test('Kimi and Antigravity count real components once and keep local labels off 
   assert.deepEqual(await readFile(join(agy,'private.db')),before);
   assert(!JSON.stringify(file).includes('private'));
   assert.equal(file.partial,false);
+  assert.equal(file.rows[0].reasoning,100);
   const combined = summarize(merge([file,kimi,file,kimi],now),month);
   assert.deepEqual(combined.byModel,{'gemini-3.5-flash':1460,'kimi-k3.1-pro':750,other:750});
   assert.equal(combined.total,2960);
@@ -459,4 +460,62 @@ test('Snapshot keeps only numeric GitHub avatar references, never remote URLs',a
   assert.equal(board.avatars.u0,'77');
   assert.equal(board.avatars.u1,undefined);
   assert.ok(!JSON.stringify(board).includes('https://'));
+});
+
+test('Offline graph audit validates sums and never merges metadata or missing dates', async () => {
+  const {parseAuditGraph,auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  const graph={
+    meta:{version:'4.26.1'},summary:{totalTokens:360},mcpServers:['private'],
+    contributions:[{date:today,totals:{tokens:360},clients:[{
+      client:'codex',modelId:'private',
+      tokens:{input:90,output:30,cacheRead:210,cacheWrite:0,reasoning:30}
+    }]}],
+  };
+  const parsed=parseAuditGraph(graph);
+  assert.deepEqual(parsed,{rows:[{source:'codex',date:today,total:360}],ignored:0});
+  const bounds={start:today,end:today};
+  const rows=[{date:today,source:'codex',total:600},{date:today,source:'kimi',total:200}];
+  const result=auditRows(rows,parsed,bounds);
+  assert.deepEqual([result.left,result.right,result.changed,result.matched,result.observed],[600,360,1,1,800]);
+  assert.equal(result.list.find(x=>x.source==='kimi').delta,null);
+  assert.equal(auditRows([],parsed,bounds).list[0].delta,null);
+  assert.throws(()=>parseAuditGraph({...graph,contributions:[...graph.contributions,...graph.contributions]}));
+  graph.contributions[0].clients[0].tokens.reasoning=-1;
+  assert.throws(()=>parseAuditGraph(graph));
+  graph.contributions[0].clients[0].tokens.reasoning=1;
+  assert.throws(()=>parseAuditGraph(graph));
+  assert.equal(rows[0].total,600);
+});
+
+test('Codex League scans archived rollouts once and compares last-turn counters without changing the score', async t=>{
+  const home=await mkdtemp(join(tmpdir(),'audit-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  for(const dir of ['sessions','archived_sessions'])await mkdir(join(home,dir));
+  const fields=n=>({input_tokens:n*10,cached_input_tokens:n*7,output_tokens:n*2,reasoning_output_tokens:n,total_tokens:n*12});
+  const events=[10,20,20,50].map((n,i)=>JSON.stringify({
+    timestamp:new Date(now-10000+i).toISOString(),type:'event_msg',
+    payload:{type:'token_count',info:{total_token_usage:fields(n),last_token_usage:fields(10)}}
+  })).join('\n');
+  const path='rollout-00000000-1111-4222-8333-000000000000.jsonl';
+  await writeFile(join(home,'archived_sessions',path),events);
+  const first=await scan('codex',{CODEX_HOME:home},now,true);
+  await writeFile(join(home,'sessions',path),events);
+  const next=await scan('codex',{CODEX_HOME:home},now,true);
+  assert.deepEqual(next,first);
+  assert.equal(next.rows[0].total,600);
+  assert.deepEqual(next.rows[0].check,{base:600,turns:360,compared:3,different:1,missing:0,resets:0});
+  const {auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  const result=auditRows(next.rows,null,{start:'1970-01-01',end:today});
+  assert.equal(result.list[0].delta,240);
+  assert.throws(()=>merge([{version:1,rows:[{...next.rows[0],check:{...next.rows[0].check,base:999}}]}]));
+});
+
+test('A missing last count is uncovered and offsetting turn gaps stay visible',async()=>{
+  const {recordTurnCheck}=await import('../collector/session-log-estimate.mjs');
+  const {auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  let check=recordTurnCheck(null,100,90,false);
+  check=recordTurnCheck(check,50,60,true);
+  check=recordTurnCheck(check,30,null,false);
+  const result=auditRows([{date:today,source:'Codex',total:180,check}],null,{start:today,end:today});
+  assert.deepEqual([result.left,result.right,result.changed,result.list[0].missing,result.list[0].resets],[150,150,1,30,1]);
 });

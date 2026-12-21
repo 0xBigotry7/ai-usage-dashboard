@@ -13,6 +13,7 @@ struct LeagueExplorer: NSViewRepresentable {
         config.userContentController.add(context.coordinator,name:"atlas")
         let view=WKWebView(frame:.zero,configuration:config)
         view.navigationDelegate=context.coordinator
+        view.uiDelegate=context.coordinator
         view.load(URLRequest(url:Coordinator.home,cachePolicy:.reloadIgnoringLocalCacheData))
         return view
     }
@@ -22,7 +23,7 @@ struct LeagueExplorer: NSViewRepresentable {
         view.configuration.userContentController.removeScriptMessageHandler(forName:"atlas")
     }
 
-    @MainActor final class Coordinator:NSObject,WKScriptMessageHandler,WKNavigationDelegate {
+    @MainActor final class Coordinator:NSObject,WKScriptMessageHandler,WKNavigationDelegate,WKUIDelegate {
         static let home=URL(string:"http://127.0.0.1:4317/league/atlas/index.html")!
         let report:LeagueReport
         let chinese:Bool
@@ -30,6 +31,14 @@ struct LeagueExplorer: NSViewRepresentable {
         init(report:LeagueReport,chinese:Bool,tab:String) { self.tab=tab; self.report=report; self.chinese=chinese }
         func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction) async -> WKNavigationActionPolicy {
             navigationAction.request.url == Self.home ? .allow : .cancel
+        }
+        func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+            guard frame.isMainFrame else { completionHandler(nil); return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.allowsMultipleSelection = false
+            completionHandler(panel.runModal() == .OK ? panel.urls : nil)
         }
         func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
             guard message.frameInfo.isMainFrame,let view=message.webView,view.url==Self.home,
@@ -46,7 +55,7 @@ struct LeagueExplorer: NSViewRepresentable {
                 return
             }
             guard body=="ready" else { return }
-            let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
+            let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"check":($0.check as Any?) ?? NSNull(),"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
             let input:[String:Any]=["native":true,"initialTab":tab,"rows":rows,"partial":report.partial,"zh":chinese]
             view.callAsyncJavaScript("window.atlasReceive(input)",arguments:["input":input],in:nil,in:.page,completionHandler:nil)
         }

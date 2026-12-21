@@ -6,7 +6,7 @@ import {
   sourceConfiguration,
 } from '../desktop-preferences.mjs';
 import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mjs';
-import { estimateCodexSessionLogTokenEstimates } from '../session-log-estimate.mjs';
+import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
 import { antigravity, kimi } from './local-logs.mjs';
 import { sources, modelBucket, day, periods, merge } from './stats.mjs';
 
@@ -15,7 +15,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
   const league = {
     since: history ? 0 : Date.parse(periods(now)[2] + '-01'),
     partial: false,
-    add(session, ms, raw, total, cache, output, write, reasoning) {
+    add(session, ms, raw, total, cache, output, write, reasoning, last, reset) {
       const date = day(ms);
       const modelId = raw
         .toLowerCase()
@@ -38,6 +38,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
       };
       if (Number.isSafeInteger(reasoning) && reasoning>=0 && reasoning<=output)
         row.reasoning=(row.reasoning??0)+reasoning;
+      if (source === 'codex') row.check = recordTurnCheck(row.check, total, last, reset);
       row.total += total;
       row.cache =
         cache === null || row.cache === null ? null : row.cache + cache;

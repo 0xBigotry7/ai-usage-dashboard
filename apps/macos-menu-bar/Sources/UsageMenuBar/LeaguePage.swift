@@ -6,6 +6,7 @@ struct LeagueRow: Decodable {
     let total: Int
     let cache: Int?
     var reasoning: Int?
+    var check: [String:Int]?
     var device: String?
     var observed: Double?
     var output, write: Int?
@@ -261,6 +262,7 @@ struct LeaguePage: View {
                 else {throw URLError(.cannotDecodeContentData)}
                 x.device=leagueText("Import ","导入设备 ")+String(index)
                 x.observed=nil
+                x.check=nil
                 let id=identity(x)
                 if let pos=known[id] {
                     if merged[pos].total<x.total {merged[pos]=x}

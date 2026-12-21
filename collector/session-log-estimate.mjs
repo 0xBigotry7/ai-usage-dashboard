@@ -398,6 +398,22 @@ function removeAncestorReplayRecords(records) {
     .map((record) => recordOverrides.get(record) || record);
 }
 
+// Audit only turns that also contributed to the primary total. Share replay
+// filtering, but never synthesize missing last-turn values from the primary.
+export function recordTurnCheck(check, increment, last, reset) {
+  check ??= { base: 0, turns: 0, compared: 0, missing: 0, different: 0, resets: 0 };
+  if (reset) check.resets++;
+  if (!Number.isSafeInteger(last) || last < 0 || !Number.isSafeInteger(check.turns + last)) {
+    check.missing++;
+  } else {
+    check.base += increment;
+    check.turns += last;
+    check.compared++;
+    if (increment !== last) check.different++;
+  }
+  return check;
+}
+
 export function summarizeTokenCountRecords(
   records,
   sinceMs,
@@ -437,6 +453,7 @@ export function summarizeTokenCountRecords(
       if (currentTotal === null) continue;
       const lastTokens = finiteTokenCount(record.lastTokens);
 
+      const reset = previousTotal !== null && currentTotal < previousTotal;
       let increment;
       let inheritedCounter = false;
       if (previousTotal === null) {
@@ -545,7 +562,7 @@ export function summarizeTokenCountRecords(
       const model = record.model || "Codex";
       if (onDelta && increment > 0) {
         onDelta(sessionId, record.timestamp, model, increment, hasCachedInput ? cachedCounter.increment : null,
-          hasOutput ? outputCounter.increment : null, writeCounter.increment, hasReasoningOutput ? reasoningCounter.increment : null);
+          hasOutput ? outputCounter.increment : null, writeCounter.increment, hasReasoningOutput ? reasoningCounter.increment : null, lastTokens, reset);
       }
       const entry = modelTotals.get(model) || {
         totalTokens: 0,
@@ -673,10 +690,16 @@ export async function estimateCodexSessionLogTokenEstimates(
   let coverageIncomplete = false;
   let oversizedLineCount = 0;
 
-  for await (const path of jsonlFiles(join(codexHome, "sessions"))) {
+  // The ordinary quota estimator keeps its original scope. League includes
+  // archives. Prefer the newest copy of a moved rollout, active on a tie.
+  const folders = league ? ["sessions", "archived_sessions"] : ["sessions"];
+  for (const folder of folders) for await (const path of jsonlFiles(join(codexHome, folder))) {
     try {
       const metadata = await stat(path);
-      pathsByRollout.set(rolloutIdForPath(path), path);
+      const id = rolloutIdForPath(path);
+      const existing = pathsByRollout.get(id);
+      if (league && existing && statByPath.get(existing).mtimeMs >= metadata.mtimeMs) continue;
+      pathsByRollout.set(id, path);
       statByPath.set(path, { size: metadata.size, mtimeMs: metadata.mtimeMs });
       if (metadata.mtimeMs >= fallbackSinceMs) recentPaths.push(path);
     } catch (error) {
@@ -695,7 +718,9 @@ export async function estimateCodexSessionLogTokenEstimates(
   // weekly aggregation.
   lastScanHits = 0;
   lastScanMisses = 0;
-  const pendingPaths = [...recentPaths];
+  const pendingPaths = league
+    ? recentPaths.filter(path => pathsByRollout.get(rolloutIdForPath(path)) === path)
+    : [...recentPaths];
   const readRollouts = new Set();
   const visitedPaths = new Set();
   while (pendingPaths.length) {

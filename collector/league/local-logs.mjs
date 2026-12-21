@@ -22,7 +22,7 @@ async function* files(root, league, recursive = false, depth = 0) {
   }
 }
 
-function record(league, now, key, ms, model, counts) {
+function record(league, now, key, ms, model, counts, reasoning) {
   if (!Number.isSafeInteger(ms) || ms < 1e12 ||
       counts.some(n => !Number.isSafeInteger(n) || n < 0 || n > 1e9)) {
     league.partial = true;
@@ -31,7 +31,7 @@ function record(league, now, key, ms, model, counts) {
   const total = counts.reduce((a,b) => a+b, 0);
   if (!total || ms < league.since || ms > now) return;
   const [, cache, write, output] = counts;
-  league.add(key, ms, typeof model === 'string' ? model : '', total, cache, output, write);
+  league.add(key, ms, typeof model === 'string' ? model : '', total, cache, output, write, reasoning);
 }
 
 export async function kimi(env, now, league) {
@@ -141,9 +141,16 @@ export async function antigravity(env, now, league) {
           const at = fields(fields(chat[9])[4])[1] || times.get(id) || indices.get(idx);
           const output = u[3] || ((u[9] ?? 0) + (u[10] ?? 0));
           if (!u[2] && !u[5] && !u[4] && !output) continue;
+          // Thinking is a subset of output. Only split it when all
+          // available component counters agree with the inclusive total.
+          let reasoning;
+          if (u[9] != null) {
+            if (u[9] <= output && (u[10] == null || u[9] + u[10] === output)) reasoning=u[9];
+            else league.partial=true;
+          }
           const model = new TextDecoder().decode(chat[19]);
           record(league, now, id || path.split(/[\\/]/).pop() + '/' + idx, at*1000,
-            model, [u[2] ?? 0, u[5] ?? 0, u[4] ?? 0, output]);
+            model, [u[2] ?? 0, u[5] ?? 0, u[4] ?? 0, output], reasoning);
           if (id && at) seen.add(id);
         } catch { league.partial = true; }
       }

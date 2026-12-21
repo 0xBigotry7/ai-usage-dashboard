@@ -1157,17 +1157,189 @@ function devices(root,rows,r,t){
   if(rows.length)trend(root,rows.map(x=>({...x,model:x.device==='local'?t('Local','本机'):x.device??t('Local','本机')})),t);
   if(ids.length<=1)el(root,'p',t('One observed device. Use a League export per additional device where import is available.','本期识别到一台设备。支持导入时，每台设备使用一份 League 报告。'));
 }
+// Tokscale graph v4 uses five disjoint counters. Keep only date, client and
+// total. Never add imported counters to Dashboard rows or pass them to ranks.
+const auditNames={codex:'Codex',claude:'Claude Code',kimi:'Kimi','antigravity-cli':'Antigravity CLI'};
+const auditSource=source=>({
+  'Codex':'codex','Claude Code':'claude','Kimi':'kimi','Kimi Code':'kimi',
+  antigravity:'antigravity-cli'
+})[source]??source;
+export function parseAuditGraph(data){
+  if(!Array.isArray(data?.contributions)||data.contributions.length>20000||
+     !data.meta||!data.summary)throw Error('graph');
+  const rows=[],dates=new Set();
+  let total=0,ignored=0;
+  const count=n=>{
+    if(!Number.isSafeInteger(n)||n<0)throw Error('counter');
+    return n;
+  };
+  for(const d of data.contributions){
+    if(typeof d.date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(d.date)||
+       day(Date.parse(d.date))!==d.date||dates.has(d.date)||!Array.isArray(d.clients))throw Error('date');
+    dates.add(d.date);
+    const daily=new Map();
+    let subtotal=0;
+    for(const x of d.clients){
+      if(typeof x.client!=='string'||!x.client)throw Error('client');
+      const n=['input','output','cacheRead','cacheWrite','reasoning'].reduce((v,k)=>v+count(x.tokens[k]),0);
+      subtotal=count(subtotal+n);
+      if(!Object.hasOwn(auditNames,x.client)){ignored+=n;continue;}
+      daily.set(x.client,(daily.get(x.client)??0)+n);
+    }
+    if(subtotal!==count(d.totals.tokens))throw Error('day total');
+    total=count(total+subtotal);
+    for(const [source,value] of daily)if(value)rows.push({source,date:d.date,total:value});
+  }
+  if(!rows.length||total!==count(data.summary.totalTokens))throw Error('total');
+  return {rows,ignored};
+}
+
+export function auditRows(rows,graph,r,filter=''){
+  const groups=new Map();
+  const get=(date,source)=>{
+    const key=date+'/'+source;
+    if(!groups.has(key))groups.set(key,{date,source,observed:0,left:null,right:null,missing:0,different:0,resets:0,compared:0});
+    return groups.get(key);
+  };
+  const accept=(d,s)=>d>=r.start&&d<=r.end&&(filter?filter===s:graph?Object.hasOwn(auditNames,s):s==='codex');
+  for(const row of rows){
+    const source=auditSource(row.auditSource??row.source);
+    if(!accept(row.date,source))continue;
+    const x=get(row.date,source);
+    x.observed+=row.total;
+    if(graph){x.left=x.observed;continue;}
+    const a=row.check;
+    if(!a){x.missing+=row.total;continue;}
+    x.missing+=row.total-a.base;
+    if(a.compared){
+      x.left=(x.left??0)+a.base;
+      x.right=(x.right??0)+a.turns;
+    }
+    for(const k of ['compared','different','resets'])x[k]+=a[k];
+  }
+  if(graph)for(const row of graph.rows){
+    if(accept(row.date,row.source))get(row.date,row.source).right=row.total;
+  }
+  const list=[...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||a.source.localeCompare(b.source));
+  let left=0,right=0,observed=0,compared=0,matched=0,changed=0;
+  for(const x of list){
+    x.delta=x.left==null||x.right==null?null:x.left-x.right;
+    if(x.delta!=null){
+      left+=x.left;right+=x.right;matched++;compared+=x.compared;
+      if(x.delta||x.different)changed++;
+    }
+    observed+=x.observed;
+  }
+  return {list,left,right,observed,matched,compared,changed};
+}
+
+function auditPanel(root,input,r,t,state){
+  const box=div(root,'block audit'),top=div(box,'line'),title=div(top);
+  el(title,'small','LOCAL   /   RECONCILIATION','eyebrow');
+  el(title,'h3',t('Check token counts','用量对账'));
+  const tools=div(top,'tools'),error=el(box,'small');
+  error.setAttribute('role','status');error.hidden=true;
+  const file=el(box,'input');file.type='file';file.accept='.json,application/json';file.hidden=true;
+  const body=div(box,'auditBody');
+  file.onchange=async()=>{
+    const selected=file.files[0];file.value='';
+    if(!selected)return;
+    try{
+      if(selected.size>20000000)throw Error('size');
+      const graph=parseAuditGraph(JSON.parse(await selected.text()));
+      if(!box.isConnected)return;
+      state.graph=graph;state.external=true;state.filter='';error.hidden=true;draw();
+    }catch{
+      error.hidden=false;
+      error.textContent=t('Use a Tokscale graph JSON under 20 MB with valid daily totals and supported tools. Previous results retained.','请选择 20 MB 以内、日汇总一致且包含已支持工具的 Tokscale graph JSON。原结果已保留。');
+    }
+  };
+  const number=n=>n==null?'—':num(n);
+  const signed=n=>n>0?'+'+num(n):number(n);
+  function draw(){
+    tools.replaceChildren();body.replaceChildren();
+    const graph=state.external?state.graph:null;
+    btn(tools,t('Codex counters','Codex 双计数'),()=>{state.external=false;state.filter='';draw();}).setAttribute('aria-pressed',!graph);
+    if(state.graph)btn(tools,t('Tokscale report','Tokscale 报告'),()=>{state.external=true;draw();}).setAttribute('aria-pressed',!!graph);
+    btn(tools,t('Open graph JSON','打开离线报告'),()=>file.click(),'primary');
+    if(state.graph)btn(tools,t('Clear report','移除报告'),()=>{state.graph=null;state.filter='';state.external=false;draw();});
+    if(graph){
+      const panel=div(body,'tools');
+      select(panel,[['',t('All supported tools','全部已支持工具')],...Object.entries(auditNames)],state.filter,v=>{state.filter=v;draw();});
+      el(panel,'small',t('Compare dates as recorded. Check timezone, devices and tools before interpreting differences.','按报告原日期匹配。请核对时区、设备范围和工具。'));
+      if(graph.ignored)el(panel,'small',t('Excluded unsupported tokens in file · ','文件中未支持工具的用量已排除 · ')+num(graph.ignored));
+    }
+    const {list,left,right,observed,matched,compared,changed}=auditRows(input.rows,graph,r,state.filter);
+    const leftName=graph?'Dashboard':t('Cumulative deltas','累计增量');
+    const rightName=graph?'Tokscale':t('Per-turn counts','逐次用量');
+    const summary=div(body,'auditStats');
+    const metrics=[[leftName,matched?short(left):'—',matched?num(left):null],[rightName,matched?short(right):'—',matched?num(right):null],
+      [t('Net difference','净差额'),matched?signed(left-right):'—',null],[graph?t('Local coverage','本机用量覆盖率'):t('Codex coverage','Codex 覆盖率'),rate(left,observed),null]];
+    for(const [label,value,exact] of metrics){
+      const metric=div(summary);el(metric,'small',label);el(metric,'strong',value);
+      if(exact)el(metric,'small',exact);
+    }
+    const strip=div(body,'line');
+    const label=graph?t(' day/tool pairs',' 组日期与工具'):t(' events',' 条事件');
+    el(strip,'strong',num(graph?matched:compared)+label+'   ·   '+changed+t(' differing groups',' 组有差异'));
+    if(observed>left)el(strip,'small',num(observed-left)+t(' local tokens not compared',' 本机 Token 未覆盖'),'auditGap');
+    if(graph&&!matched)el(body,'strong',t('No matching dates and tools. Check the range above.','没有可比的日期和工具，请检查上方统计区间。'),'auditGap');
+    el(body,'p',graph?t('Only matching dates and tools enter totals. This file stays in this view and cannot affect your score.','仅合计日期与工具均匹配的记录。报告只留在本窗口，不写入成绩。'):
+      t('Two readings of the same Codex events. Both exclude replay. The turn check is independent of the official Tokscale report.','同一批 Codex 日志，去重后分别汇总累计增量和逐次用量。此项不运行 Tokscale。'));
+    if(!list.length)el(body,'p',t('No matching records in this range. Try another period.','所选时段暂无对应记录，可切换周期。'));
+    const details=el(body,'details',undefined,'details');
+    el(details,'summary',t('How to compare with Tokscale offline','如何使用 Tokscale 离线复核'));
+    el(details,'p',t('Optional · If you already use Tokscale, select its graph JSON. For Codex on macOS, the following uses UTC and reads local files only. Dashboard never runs this command.','可选 · 选择已有的 Tokscale graph JSON。以下示例只读本地 Codex 日志，按 UTC 生成报告。Dashboard 不会执行这条命令。'));
+    el(details,'pre','TZ=UTC tokscale graph --offline --client codex --output report.json');
+    el(details,'small',t('Reports can contain private metadata. Keep them local. Only dates, supported tools and counts are used.','报告可能包含私人元数据，请保存在本机。核对只取日期、已支持工具及用量。'));
+    if(!list.length)return;
+    const only=btn(strip,t('Differences & gaps','只看差异与缺口'),()=>{state.only=!state.only;draw();});
+    only.setAttribute('aria-pressed',!!state.only);
+    const table=div(body,'auditTable'),head=div(table,'auditLine');
+    for(const label of [t('Date / tool','日期 / 工具'),leftName,rightName,t('Difference','差额')])el(head,'small',label);
+    const peak=list.reduce((n,x)=>Math.max(n,x.left??0,x.right??0),1);
+    const visible=list.filter(x=>!state.only||x.different||x.missing||x.delta!==0||x.resets);
+    if(!visible.length)el(table,'p',t('No differences or gaps in this sample.','可比样本中没有差异或缺口。'));
+    function page(start){
+      for(const x of visible.slice(start,start+31)){
+        const d=el(table,'details'),line=el(d,'summary',undefined,'auditLine');
+        const key=div(line);
+        el(key,'b',x.date);
+        el(key,'small',auditNames[x.source]+(x.missing?t(' · partial',' · 部分'):x.different?t(' · inspect',' · 查看差异'):''));
+
+        for(const n of [x.left,x.right]){
+          const cell=div(line);
+          el(cell,'span',n==null?'—':short(n)).title=number(n);
+          if(n!=null){const bar=el(cell,'meter');bar.max=peak;bar.value=n;}
+        }
+        el(line,'strong',x.delta==null?'—':signed(x.delta),x.delta||x.different||x.missing?'drift':'');
+        el(d,'p',leftName+' '+number(x.left)+'   /   '+rightName+' '+number(x.right));
+        if(x.delta==null)el(d,'p',t('A side has no comparable data. Excluded from the difference.','缺少一侧可比记录，未计入差额。'));
+        if(!graph){
+          if(x.missing)el(d,'p',t('Missing turn counts or snapshot rows that could not be verified. The original total is unchanged.','缺少逐次计数，或原快照对应的记录无法复核。保留原成绩。'));
+          el(d,'p',x.compared+t(' checked · ',' 条已核对 · ')+x.different+t(' different · ',' 条增量不一致 · ')+x.resets+t(' counter drops · ',' 次计数回退 · ')+num(x.missing)+t(' tokens unverified',' Token 未复核'));
+          if(x.different)el(d,'p',t('Missed events or revised cumulative counters can explain a gap. Neither value replaces your score.','日志缺行或累计值重写都可能导致差异。对账不会改写原成绩。'));
+        }
+      }
+      if(start+31<visible.length){const next=btn(table,t('More','更多'),()=>{next.remove();page(start+31);});}
+    }
+    page(0);
+  }
+  draw();
+}
+
 function profileView(root,input,r,t,mode,s,ctx){
   const rows=input.rows.filter(x=>x.date>=r.start&&x.date<=r.end&&x.total>0);
   if(mode==='compare')return compare(root,input,s,r,t,ctx);
   identity(input,s,r,t,ctx);
   if(ctx.compare||ctx.self){
     const tools=div(root,'tools subtabs');
-    for(const [key,title] of [['usage',t('Overview','概览')],['models',t('Model details','模型明细')],['awards',t('Achievements','成就')],...(ctx.self?[['devices',t('Devices','设备')]]:[])]){
+    for(const [key,title] of [['usage',t('Overview','概览')],['models',t('Model details','模型明细')],['awards',t('Achievements','成就')],...(ctx.self?[['devices',t('Devices','设备')],['audit',t('Reconcile','用量对账')]]:[])]){
       btn(tools,title,()=>ctx.switch(key)).setAttribute('aria-pressed',mode===key);
     }
   }
 
+  if(mode==='audit'&&ctx.self)return auditPanel(root,input,r,t,ctx.audit);
   if(!s.days.length){el(root,'p',t('No daily records for this selection.','当前选择没有每日明细。'));return;}
   if(mode==='devices')return devices(root,rows,r,t);
   if(mode==='awards')return medals(root,s,t,true);
@@ -1244,8 +1416,17 @@ export function mount(data,db,service) {
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
   by('lang').onclick=()=>{zh=!zh;render();};
-  by('credits').onclick=()=>el(modal(t('Sources and notices','来源与许可')),'pre',db.credits);
+  by('credits').onclick=()=>{
+    const panel=modal(t('Open source & data','开源与数据来源'));
+    el(panel,'h2','AI Usage Dashboard  ·  MIT');
+    el(panel,'p','github.com/0xBigotry7/ai-usage-dashboard');
+    el(panel,'h3','Tokscale  /  Junho Yeo & contributors');
+    el(panel,'p',t('Public standings and profiles via tokscale.ai. Independent local comparison. Optional graph import tested with CLI 4.26.1. No bundled Tokscale runtime.','公开榜单和个人资料来自 tokscale.ai。试排在本机完成。离线报告已用 CLI 4.26.1 验证，本应用独立开发，未打包 Tokscale 运行时。'));
+    el(panel,'p','github.com/junhoyeo/tokscale   ·   CLI / Core MIT   ·   Web AGPL-3.0');
+    el(panel,'pre',db.credits);
+  };
   document.body.classList.toggle('native',!!data.native);
+  const audit={filter:''};
   const portraitsUI=portraits(service),profiles=new Map();
   let person=null,mode=tab==='history'?'history':'usage',live=null;
   function switchMode(next){
@@ -1270,7 +1451,7 @@ export function mount(data,db,service) {
     document.documentElement.lang=zh?'zh-CN':'en';
     by('lang').textContent=zh?'English':'中文';
     by('mode').textContent=data.readOnly?t('Read only · no submissions','只读对比 · 无投稿'):t('No automatic submissions','不自动投稿');
-    by('credits').textContent=t('Sources & licenses','数据来源与许可')+' · '+db.rev.slice(0,8);
+    by('credits').textContent=t('Open source & data','开源与数据来源')+' · '+db.rev.slice(0,8);
     nav.replaceChildren();scope.replaceChildren();root.replaceChildren();by('hero').replaceChildren();by('hero').className='';
     const tabs=[['tracker',t('Token usage','用量趋势')],['history',t('History','历史')],['boards',t('Leaderboards','排行榜')],['community',t('Model trends','社区趋势')],['library',t('Models','模型库')],['circles',t('Circles','我的圈子')]];
     if(person){
@@ -1306,7 +1487,7 @@ export function mount(data,db,service) {
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
     const note=(data.partial?t('Partial logs · ','部分记录 · '):'')+t('Observed dates ','实际记录 ')+coverage;
 
-    const own={self:true,local:data,switch:switchMode,note};
+    const own={audit,self:true,local:data,switch:switchMode,note};
     if(person){
       const p=person;
       if(!p.input){
