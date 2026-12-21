@@ -500,3 +500,4 @@ pre {
 #awards .earned{color:var(--tone);background:color-mix(in srgb,var(--tone) 7%, transparent)}
 #awards .locked{color:#a5abb5}
 #awards div small{font-weight:400}
+#remote{border:0;margin:0;padding:0;min-width:0} #remote[hidden],#remote button[hidden]{display:none}

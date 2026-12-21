@@ -1,3 +1,4 @@
+import { notice } from './privacy.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
 const minimum = 20;
@@ -26,12 +27,29 @@ async function ownerOf(auth) {
     x.toString(16).padStart(2, '0'),
   ).join('');
 }
+// Publish coarse cumulative thresholds only. Each visible interval has >= 5
+// submissions. The client never supplies its score for a read-only comparison.
+const boundaries = Array.from({length:10}, (_,i) => [2,5,10].map(n => n*10**i)).flat();
+export function distribution(size, groups) {
+  const cuts = [];
+  let below = 0, previous = 0;
+  for (const { bucket, n } of groups) {
+    below += n;
+    if (below - previous >= 5 && size - below >= 5 && bucket < boundaries.length) {
+      cuts.push({ lessThan: boundaries[bucket], below });
+      previous = below;
+    }
+  }
+  return cuts;
+}
+const bucketSQL = 'CASE ' + boundaries.map((n,i) =>
+  'WHEN thousands < ' + n + ' THEN ' + i).join(' ') + ' ELSE ' + boundaries.length + ' END';
 async function standings(db, period, tier, owner) {
   const scoped = tier !== 'Private';
   const where = 'period=?' + (scoped ? ' AND tier=?' : '');
   const args = scoped ? [period, tier] : [period];
   const sql = ' FROM standings WHERE ' + where;
-  const [count, mine, leaders] = await db.batch([
+  const [count, mine, histogram] = await db.batch([
     db.prepare('SELECT COUNT(*) AS n' + sql).bind(...args),
     db
       .prepare(
@@ -42,9 +60,8 @@ async function standings(db, period, tier, owner) {
       .bind(...args, owner),
     db
       .prepare(
-        'SELECT thousands, RANK() OVER (ORDER BY thousands DESC) AS place' +
-          sql +
-          ' ORDER BY thousands DESC LIMIT 5',
+        'SELECT ' + bucketSQL + ' AS bucket, COUNT(*) AS n' + sql +
+          ' GROUP BY bucket ORDER BY bucket',
       )
       .bind(...args),
   ]);
@@ -54,7 +71,7 @@ async function standings(db, period, tier, owner) {
   const personal = own
     ? { ...own, top: Math.ceil((100 * (own.place + own.tied - 1)) / size) }
     : null;
-  return { size, personal, leaders: leaders.results };
+  return { size, personal, cuts: distribution(size, histogram.results) };
 }
 const leagueWorker = {
   async scheduled(_, env) {
@@ -63,6 +80,7 @@ const leagueWorker = {
       .run();
   },
   async fetch(req, env) {
+    if (req.method === 'GET' && new URL(req.url).pathname === '/') return notice();
     const origin = req.headers.get('Origin');
     const headers = {
       'Cache-Control': 'no-store',

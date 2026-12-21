@@ -231,7 +231,11 @@ test('League SQL enforces self-only replacement, ties, minimum population, group
     tied: 2,
     top: 10,
   });
-  assert.equal(board.leaders[2].place, 3);
+  assert.equal(board.leaders, undefined);
+  assert.deepEqual(board.cuts, []);
+  for (let i=2;i<=11;i++) await call(i, 'PUT', {...score,thousands:10});
+  const view = await (await call(0,'GET')).json();
+  assert.deepEqual(view, {size:20,personal:null,cuts:[{lessThan:20,below:10}]});
   assert(!JSON.stringify(board).includes('owner'));
   assert.deepEqual(await (await call(1, 'GET', null, 'Power')).json(), {
     limited: true,
@@ -301,4 +305,16 @@ test('League levels use raw period tokens, badges require distinct sources, days
   assert.equal(awards(rows,'2026-02').level,0);
   assert.equal(awards(rows,'2026-01-01').badges.filter(b=>b[3]).length,2);
   assert.deepEqual(submission({...summarize(snapshot,month),awards:all},'Private'),{period:month,thousands:1234,tier:'Private'});
+});
+
+test('Aggregate cuts never expose groups of fewer than five entries', async () => {
+  const { distribution } = await import('../league/worker.mjs');
+  assert.deepEqual(distribution(21, [
+    {bucket:0,n:1}, {bucket:1,n:3}, {bucket:2,n:1}, {bucket:3,n:11}, {bucket:4,n:4}, {bucket:5,n:1}
+  ]), [{lessThan:10,below:5},{lessThan:20,below:16}]);
+  const notice = await worker.fetch(new Request('https://example.org/'), {});
+  assert.equal(notice.status,200);
+  assert.match(await notice.text(), /Withdraw/);
+  const blocked = await worker.fetch(new Request('https://example.org/v1/league',{headers:{Origin:'https://example.net'}}), {});
+  assert.equal(blocked.status,403);
 });

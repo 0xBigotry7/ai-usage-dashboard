@@ -93,16 +93,23 @@
           <section id="standings" hidden>
             <h3>Community standings</h3>
             <p>
-              Self-reported raw tokens, UTC. One entry per browser identity per
+              Self-reported raw tokens, UTC. One entry per random credential per
               period. Submit from just one browser. A board shows results at 20
               entries. No population estimates. Viewing sends a request to the
-              server below.
+              server below, which sees your IP. Read only sends the period and selected group without scores or credentials.
+              Turning off stops requests. Withdraw before turning off to delete prior entries.
             </p>
+            <label>Community mode<select id="mode" autocomplete="off">
+              <option value="off">Local only · no network</option>
+              <option value="read">Read only · compare on this device</option>
+              <option value="join">Participate · confirm each submission</option>
+            </select></label>
+            <fieldset id="remote" hidden disabled>
             <label
               >League server · use a trusted operator<input
                 id="server"
                 type="url"
-                placeholder="https://your-league.workers.dev"
+                placeholder="https://league.example.org"
                 autocomplete="off"
             /></label>
             <label
@@ -125,7 +132,7 @@
               ><button id="delete">Withdraw</button>
             </div>
             <p id="network" role="status"></p>
-            <div id="board"></div>
+            <div id="board"></div></fieldset>
           </section>
           <section id="method" hidden>
             <h3>How to read this card</h3>
@@ -239,7 +246,7 @@
           Only the system share sheet can send it to a recipient you choose.
         </p>
         <p>
-          League participation is off. Each submission requires confirmation.
+          League participation starts off. Each submission requires confirmation.
           The server receives a random browser credential, UTC period, token
           count rounded down to thousands and optional tier. No prompts, logs,
           account names, prices, models, hostnames or location are included.
@@ -255,7 +262,7 @@
         <h3>Submit once?</h3>
         <p id="review"></p>
         <p>
-          Top scores may appear publicly. The operator receives your IP and a
+          Scores contribute to public aggregate distributions. The operator receives your IP and a
           random credential. Your browser stores the credential for updates and
           withdrawal. No background uploads. Submit again to replace this
           period.

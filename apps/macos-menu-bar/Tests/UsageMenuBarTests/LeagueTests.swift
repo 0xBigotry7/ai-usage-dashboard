@@ -13,6 +13,17 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(image.height, 1500)
     }
 
+    func testReadOnlyComparisonUsesHalfOpenBuckets() {
+        let result = LeagueDistribution(limited: false, size: 20, cuts: [
+            .init(lessThan: 10, below: 5), .init(lessThan: 20, below: 15)
+        ], personal: nil)
+        XCTAssertEqual(result.interval(for: 9_999), 0...25)
+        XCTAssertEqual(result.interval(for: 10_000), 25...75)
+        XCTAssertEqual(result.interval(for: 20_000), 75...100)
+        XCTAssertNil(result.interval(for: 0))
+        XCTAssertNil(LeagueDistribution(limited: true, size: nil, cuts: nil, personal: nil).interval(for: 2000))
+    }
+
     func testLevelsAndConsecutiveDays() {
         func row(_ total: Int, _ day: Int = 1) -> LeagueRow {
             LeagueRow(date: "2026-01-0" + String(day), source: "codex", model: "other", total: total, cache: 0)

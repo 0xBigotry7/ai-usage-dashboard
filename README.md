@@ -8,7 +8,7 @@
 **One glance at every AI subscription you burn: quota windows, reset timers,
 balances, and real token counts — collected locally, shown your way.**
 
-**[AI Usage League](docs/league.md)** · Read Codex, Claude Code, Kimi Code and Antigravity CLI counters locally. The native Mac page shows token totals by source or model and saves PNG cards. The web view also includes industry comparisons. Community standings require a separate server and explicit consent.
+**[AI Usage League](docs/league.md)** · Read Codex, Claude Code, Kimi Code and Antigravity CLI counters locally. The native Mac page shows token totals by source or model and saves PNG cards. Industry references work offline. [Community standings](https://league-api.sailinglabs.ai/) start off. Compare locally without submitting or explicitly review each pseudonymous submission.
 
 <img src="docs/images/menu-bar-overview.png" alt="Native six-card overview with quota, token and balance examples" width="640">
 

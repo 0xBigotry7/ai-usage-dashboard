@@ -153,6 +153,7 @@ struct LeaguePage: View {
                 Text(leagueText("This month","本月")).tag(1)
                 Text(leagueText("Last month","上月")).tag(2)
             }.labelsHidden().pickerStyle(.segmented)
+            LeagueCommunity(period:period,tokens:total,partial:report.partial)
             if total > 0 {
                 let awards = LeagueAwards(rows: rows)
                 let card = LeagueCard(total: total, cache: split ? cached : nil, period: period + "  " + LeagueReader.zone,
@@ -174,7 +175,7 @@ struct LeaguePage: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(leagueText("Local only · No uploads", "仅在本机统计 · 不上传"), systemImage: "lock.fill")
+            Label(leagueText("Local scan · No automatic uploads", "本地统计 · 不自动上传"), systemImage: "lock.fill")
                 .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
                 ForEach(LeagueReader.labels.keys.sorted(), id: \.self) { id in

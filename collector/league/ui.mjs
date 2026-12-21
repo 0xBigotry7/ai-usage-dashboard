@@ -23,6 +23,19 @@ let local = empty(),
   revision = 0;
 let current = periods(Date.now());
 let pending = null;
+const mode = () => $('mode').value;
+$('mode').value = 'off';
+const community = new Set();
+function changeMode() {
+  for (const c of community) c.abort();
+  pending = null;
+  $('remote').hidden = $('remote').disabled = mode() === 'off';
+  $('payload').hidden = mode() !== 'join';
+  $('submit').hidden = $('delete').hidden = mode() !== 'join';
+  resetBoard();
+  paint();
+}
+$('mode').onchange = changeMode;
 function example() {
   const rows = [];
   const split = (n, count, i) => Math.floor(n / count) + Number(i < n % count);
@@ -402,13 +415,17 @@ function credential(server, create = false) {
   return token;
 }
 async function request(server, method, body, tier) {
-  const token = credential(server, method === 'PUT');
+  if (mode() === 'off' || (mode() !== 'join' && method !== 'GET')) throw Error();
+  const token = mode() === 'join' ? credential(server, method === 'PUT') : null;
   if (method === 'DELETE' && !token) throw Error();
   const headers = token ? { Authorization: 'Bearer ' + token } : {};
   if (body) headers['Content-Type'] = 'application/json';
   const query = tier
     ? '?' + new URLSearchParams({ period: report.period, tier })
     : '';
+  const controller = new AbortController();
+  community.add(controller);
+  try {
   const res = await fetch(server + '/v1/league' + query, {
     method,
     headers,
@@ -417,10 +434,11 @@ async function request(server, method, body, tier) {
     redirect: 'error',
     cache: 'no-store',
     referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
   });
   if (!res.ok) throw Error();
-  return res.json();
+  return await res.json();
+  } finally { community.delete(controller); }
 }
 function showBoard(result, tier) {
   const heading = document.createElement('h3');
@@ -466,16 +484,17 @@ function showBoard(result, tier) {
         ' entries' +
         (p ? ' · Submitted score differs from this preview.' : ''),
     );
-  for (const row of result.leaders.slice(0, 5)) {
-    const item = document.createElement('div');
-    item.className = 'leader';
-    item.textContent =
-      '#' +
-      row.place +
-      '   ·   ' +
-      format(row.thousands * 1000) +
-      ' raw tokens';
-    $('board').append(item);
+  if (!p && report.total && Array.isArray(result.cuts)) {
+    const score = Math.floor(report.total / 1000);
+    let lo = 0, hi = result.size;
+    for (const {lessThan, below} of result.cuts) {
+      if (score >= lessThan) lo = below;
+      else { hi = below; break; }
+    }
+    line(lo === 0 && hi === result.size
+      ? 'Not enough separation to estimate a range.'
+      : 'Local comparison · about ' + Math.floor(100*lo/result.size) + '–' +
+        Math.ceil(100*hi/result.size) + '% of entries below this score. No exact rank.');
   }
 }
 async function browse() {
@@ -487,6 +506,7 @@ async function browse() {
     const server = endpoint();
     const tier = $('tier').value;
     for (const t of new Set(['Private', tier])) {
+      if (seq !== revision || mode() === 'off') return;
       const data = await request(server, 'GET', undefined, t);
       if (seq !== revision) return;
       showBoard(data, t);
@@ -509,7 +529,7 @@ for (const id of ['server', 'tier'])
   };
 $('submit').onclick = () => {
   try {
-    if (sample || periods(Date.now())[index] !== report.period) throw Error();
+    if (mode() !== 'join' || sample || periods(Date.now())[index] !== report.period) throw Error();
     const server = endpoint(),
       body = submission(report, $('tier').value);
     pending = { server, body, revision };
@@ -530,7 +550,7 @@ $('submit').onclick = () => {
 };
 $('send').onclick = async () => {
   if (
-    !pending ||
+    mode() !== 'join' || !pending ||
     pending.revision !== revision ||
     sample ||
     pending.body?.period !== periods(Date.now())[index]
@@ -568,7 +588,7 @@ $('delete').onclick = () => {
   }
 };
 $('erase').onclick = async () => {
-  if (!pending?.remove) return;
+  if (mode() !== 'join' || !pending?.remove) return;
   const { server } = pending;
   pending = null;
   $('sheet').close();
@@ -594,9 +614,10 @@ put(
   ].join('\n'),
 );
 try {
-  $('server').value = localStorage.getItem('league/last') || '';
+  $('server').value = localStorage.getItem('league/last') || 'https://league-api.sailinglabs.ai';
 } catch {
   /* private browsing */
 }
 tab(0);
 render();
+changeMode();
