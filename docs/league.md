@@ -6,6 +6,24 @@ Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar
 
 *Watermarked synthetic reports. These scores cannot enter standings.*
 
+## Explore League
+
+Open **Explore League** after reading the desired sources. On Mac it stays in an embedded WebKit sheet. On the web it opens a local dialog. Only date, model bucket, source and totals enter the view. Samples and session keys stay out. The default scan covers this and last month. **Include all retained logs** removes the time cutoff for a manual local scan, subject to existing parser and report size limits. Imports now retain older rows. An observed first date does not prove full historical coverage.
+
+- **Tracker** uses UTC days with inclusive bounds. Calendar weeks start Monday. Rolling windows include today. All time means available history. Empty dates are not counted as zero. Hover over the chart for individual dates.
+- **Leaderboards** separates cached Tokscale human standings, personal model and agent totals, and Open League submissions. Only the existing three public snapshots are used, with no scraping, user-profile requests or reconstruction from unrelated ranks. A snapshot is required for a Tokscale comparison. Open League works for exact periods. One day uses YYYY-MM-DD, a calendar month uses YYYY-MM, other ranges use both dates and all time uses all. A custom span is a separate competition from the monthly preset. Entries for different windows are never summed. Local trial ranks add a hypothetical extra entry, even for participants.
+- **Models** compares up to three models. Prices are provider list prices per million tokens, not bills. Null prices are unknown. Benchmark variants, dates and sources remain separate. Select a model and choose Add to comparison. **Capital** separates deals, organizations, reported financial figures and SEC expenditure periods. Do not sum commitments, securities and actual spending as a single total.
+- **Sources & licenses** shows the revision, source terms and changes. The catalog is a static, normalized snapshot from [Tokscale](https://github.com/junhoyeo/tokscale/tree/fa4556adde26cad9631d6f888556d4ff27306977/packages/frontend/src/content), Epoch AI and LMArena under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), plus models.dev under MIT. See [data notices](../collector/league/atlas/DATA-NOTICES.txt) and the [QR generator notice](../collector/league/atlas/QR-NOTICE.txt). No Tokscale frontend code, Terminal-Bench dataset, upstream accounts or submissions are bundled. Weekly CI builds a review artifact only, never publishes it or pushes to main. To update a release, review the data terms and run `node scripts/league-data.mjs /path/to/tokscale/packages/frontend/src/content FULL_COMMIT_SHA` and review the diff. Changed notice text stops the importer.
+
+### Circles and Open League
+
+These optional pseudonymous boards use the reference service and a key per board in local storage. They do not enroll users in the existing anonymous service. Avoid real names. Sharing a device or browser profile shares credentials. Keys cannot be recovered. Keep the same client and origin until leaving. Visiting the catalog does not query the service. An explicit public read sends only the period and normal connection metadata, including IP.
+
+1. Create a circle, choose a nickname and leave public listing off for a private board. If enabled at creation, Groups shows the circle name and combined score at three contributors. The owner can list members, remove them, rotate or revoke invitations, or dissolve the circle. Invitations have a maximum lifetime of 30 days and a use limit. Links use fragments, which browsers do not send to the landing page. The code is a bearer secret. Only send it to invitees. Revoking a link does not remove existing members.
+2. Open an invite, install the app, and paste the code in **Circles → Join by invitation**. Preview the listing policy before joining. The service stores aliases and digests of keys. No token total is sent by joining. Open League membership is separate from every private circle.
+3. Choose the same UTC window. Review exactly one report and confirm its destination. Each client can replace one rounded score per board and window. Three scores unlock circle ranks for members. Twenty unlock public aliases and totals on Open League. Model and agent breakdowns are off by default and only used in aggregate charts. Small groups and differences between snapshots can identify people. These are voluntary, self-reported figures. There is no global population estimate.
+4. A challenge card contains rank and installation QR, not an invitation. Withdraw one score, or leave to remove all results in that room. Owners can dissolve instead. Membership remains until removal, departure or dissolution. Scores expire after 90 days. The separate distribution service retains its original policy.
+
 ## Tokscale public standings
 
 Opening League on Mac or the Tokscale tab on the web starts daily public downloads. The collector does not start them on a fresh install until this first view. Use **Download settings** to pause or resume for all clients using this collector. An existing pause is respected across launches. Community participation and provider settings are independent.
@@ -69,13 +87,14 @@ API equivalent = (new input × input rate + cache reads × read rate + cache wri
 
 ## Optional community service
 
-The reference Worker in `league/` is deployed separately with its own empty D1 database. Running or deploying Dashboard does not provision a public leaderboard. For a new operator, copy the example config into a private file beside it, use a **dedicated** database binding and rate-limit namespace, and keep IDs out of version control. The following commands are for operators choosing to publish their own server.
+The reference Worker in `league/` is deployed separately with its own dedicated D1 database. Running or deploying Dashboard does not provision a public leaderboard. For a new operator, copy the example config into a private file beside it, use a **dedicated** database binding and rate-limit namespace, and keep IDs out of version control. The following commands are for operators choosing to publish their own server.
 
 ```sh
 cp league/wrangler.example.jsonc league/wrangler.local.jsonc
 npx wrangler d1 create ai-usage-league
 # Fill the private config with the returned database ID.
 npx wrangler d1 execute LEAGUE --config league/wrangler.local.jsonc --remote --file=league/schema.sql
+npx wrangler d1 execute LEAGUE --config league/wrangler.local.jsonc --remote --file=league/circles.sql
 npx wrangler deploy --config league/wrangler.local.jsonc
 ```
 

@@ -12,6 +12,8 @@ balances, and real token counts — collected locally, shown your way.**
 
 Opening League on Mac or the **Tokscale** tab on web starts daily public downloads for local comparison. Tokscale sees your IP and receives no usage. Pause under **Download settings**. Daily and monthly seasons keep local rank history and Top 1%, 5% and 10% badges. Challenge cards invite friends to install the dashboard without sending a score.
 
+Open **League → Explore League** on the web or in the Mac app to compare UTC ranges, browse the offline model and capital catalogs, or create an invitation-only circle. Public aliases, circle membership and score submissions require separate choices. [Data credits and visibility](docs/league.md#explore-league).
+
 <img src="docs/images/menu-bar-overview.png" alt="Native six-card overview with quota, token and balance examples" width="640">
 
 *Native macOS preview with synthetic demo data. Available metrics depend on each adapter.*

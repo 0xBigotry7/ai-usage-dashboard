@@ -550,3 +550,11 @@ pre {
 .challenge canvas[hidden] { display: none }
 .challenge .row { flex-wrap: wrap }
 .challenge details[open] { max-height: 300px; overflow-y: auto }
+#explorer {
+  width: min(1280px,98vw); max-width:98vw; height:95vh; max-height:95vh; padding:0;
+  border-radius:16px; background:#090d17;
+}
+#explorer[open] { display:flex;flex-direction:column }
+#backToReport { margin:8px 16px; align-self:flex-start; padding:5px 12px; min-height:34px }
+#leagueView { flex:1; width:100%; border:0; min-height:0 }
+#explore { margin: 6px 0 15px }

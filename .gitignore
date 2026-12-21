@@ -53,3 +53,4 @@ next-env.d.ts
 
 # Local League operator binding
 /league/wrangler.local.jsonc
+/league/.wrangler/

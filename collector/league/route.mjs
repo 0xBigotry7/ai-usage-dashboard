@@ -10,10 +10,10 @@ import { estimateCodexSessionLogTokenEstimates } from '../session-log-estimate.m
 import { antigravity, kimi } from './local-logs.mjs';
 import { sources, modelBucket, day, periods, merge } from './stats.mjs';
 
-export async function scan(source, env, now = Date.now()) {
+export async function scan(source, env, now = Date.now(), history = false) {
   const rows = new Map();
   const league = {
-    since: Date.parse(periods(now)[2] + '-01'),
+    since: history ? 0 : Date.parse(periods(now)[2] + '-01'),
     partial: false,
     add(session, ms, raw, total, cache, output, write) {
       const date = day(ms);
@@ -66,6 +66,8 @@ export async function scan(source, env, now = Date.now()) {
 }
 
 const assets = new Map([
+  ...['index.html','start.mjs','atlas.mjs','circles.mjs','atlas.css','qr.vendor','catalog.json','DATA-NOTICES.txt','QR-NOTICE.txt']
+    .map(file=>['atlas/'+file,'atlas/'+file]),
   ['', 'index.html'],
   ['awards.mjs', 'awards.mjs'],
   ['install-qr.png','install-qr.png'],
@@ -84,7 +86,9 @@ export async function serveLeague(req, res, url) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    url.pathname === '/league/atlas/index.html'
+      ? "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+      : "frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   );
   const fail = (status) => {
     res.writeHead(status);
@@ -98,9 +102,11 @@ export async function serveLeague(req, res, url) {
   const path = url.pathname.slice(8);
   if (req.method === 'GET' && assets.has(path)) {
     const type =
-      path === ''
+      path === 'atlas/catalog.json' ? 'application/json' :
+      path.endsWith('.txt') ? 'text/plain' :
+      path === '' || path === 'atlas/index.html'
         ? 'text/html'
-        : path === 'style.css'
+        : path.endsWith('.css')
           ? 'text/css'
           : 'text/javascript';
     const file = await readFile(new URL(assets.get(path), import.meta.url));
@@ -141,7 +147,7 @@ export async function serveLeague(req, res, url) {
         .some((id) => id.trim().toLowerCase() === source)
     )
       return fail(403);
-    const data = await scan(source, settings.env);
+    const data = await scan(source, settings.env, Date.now(), req.headers['x-league-history'] === 'all');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
   } catch {

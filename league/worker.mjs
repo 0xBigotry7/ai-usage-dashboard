@@ -1,4 +1,5 @@
-import { notice } from './privacy.mjs';
+import { circles } from './circles.mjs';
+import { notice, invitationPage } from './privacy.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
 const minimum = 20;
@@ -75,12 +76,14 @@ async function standings(db, period, tier, owner) {
 }
 const leagueWorker = {
   async scheduled(_, env) {
+    await env.LEAGUE.prepare('DELETE FROM league_results WHERE updated < ?').bind(Date.now()-90*86400000).run();
     await env.LEAGUE.prepare('DELETE FROM standings WHERE period < ?')
       .bind(cutoff(Date.now()))
       .run();
   },
   async fetch(req, env) {
     if (req.method === 'GET' && new URL(req.url).pathname === '/') return notice();
+    if (req.method === 'GET' && new URL(req.url).pathname === '/join') return invitationPage();
     const origin = req.headers.get('Origin');
     const headers = {
       'Cache-Control': 'no-store',
@@ -101,7 +104,8 @@ const leagueWorker = {
     if (req.method === 'OPTIONS')
       return new Response(null, { status: 204, headers });
     const url = new URL(req.url);
-    if (url.pathname !== '/v1/league') return reply({}, 404);
+    const circle = url.pathname.startsWith('/v1/circles/');
+    if (!circle && url.pathname !== '/v1/league') return reply({}, 404);
     if (!env.LEAGUE || !env.LIMIT) return reply({}, 503);
     const { success } = await env.LIMIT.limit({
       key: req.headers.get('CF-Connecting-IP') || 'unknown',
@@ -113,6 +117,14 @@ const leagueWorker = {
     const db = env.LEAGUE;
     const now = Date.now();
     try {
+      if (circle) {
+        try { return await circles({req,url,db,owner,hash:ownerOf,now,reply}); }
+        catch (error) {
+          if (String(error).includes('UNIQUE constraint')) return reply({error:'Alias or membership already in use'},409);
+          if (error instanceof SyntaxError) return reply({},400);
+          return reply({error:'Circle unavailable'},503);
+        }
+      }
       if (req.method === 'GET') {
         const period = url.searchParams.get('period');
         const tier = url.searchParams.get('tier');

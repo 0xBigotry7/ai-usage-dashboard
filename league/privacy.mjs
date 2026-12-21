@@ -13,8 +13,39 @@ b,a{color:#afffe1}small{letter-spacing:.1em;color:#afffe1}
 <p>Self-reported, cache-inclusive coding tokens. This community does not represent all AI users. One random client credential can submit one score per UTC day or month. Resubmission replaces that score.</p>
 <h2>Local by default</h2><p>Open League in AI Usage Dashboard. Local mode makes no community requests. Read only downloads a distribution for the chosen period and group. Scores stay on your device. Results require at least 20 entries. Each published interval contains at least five entries.</p>
 <h2>What participation sends</h2><p>After each confirmation the service receives a UTC period, tokens rounded down to thousands, optional budget group and random credential. It stores a digest of that credential with the score. No model names, account details, logs or prompts are required. The network processes IP addresses for delivery and rate limiting. Scores are pseudonymous and may be linkable.</p>
+<h2>Open League and circles</h2><p>These separate boards never import anonymous submissions. Joining sends your chosen alias and a random board key. The service stores its digest. Circle owners can see member aliases and remove members. Invitations expire in up to 30 days and can be revoked. Servers see IP addresses. Membership persists until you leave, are removed, or the owner dissolves the circle.</p>
+<p>Confirm each score to send the selected UTC period and thousands of tokens, optionally including model and agent totals. Public aliases and rounded totals are visible at 20 entries. Circle members see them at three. Listed circles also show their name and combined total publicly at three entries. Classifications are aggregated and small groups may reveal individual usage. Withdraw a period, or leave to delete all your circle results. Results expire after 90 days. Keep the client key until withdrawal.</p>
 <h2>Leaving the board</h2><p>Use <b>Withdraw</b> in the same client before clearing local data. Switching off stops future requests but retains existing entries. Daily cleanup removes live records after roughly 62–93 days. Provider backups may persist longer.</p>
 <p><a href="https://github.com/0xBigotry7/ai-usage-dashboard/issues">Report a problem</a> · Never post credentials, logs or personal data.</p></main></html>`,
     {headers:{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}});
+}
+
+// The invitation lives after # so the browser never sends it with the page request.
+export function invitationPage(){
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Join a circle · AI Usage League</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#eef4ff;font:16px/1.6 system-ui;background:radial-gradient(ellipse at 75% 10%,#243361,#0b111f 55%);min-height:100vh}
+main{max-width:640px;margin:auto;padding:8vh 24px}small,b,a{color:#a4eedb}small{font:14px monospace;letter-spacing:2px}h1{font-size:clamp(32px,7vw,60px);line-height:1.1;letter-spacing:-.04em}p{color:#b8c7df}
+button,code{display:inline-block;padding:10px 16px;background:#172746;border-radius:10px;color:white}
+button{background:#a4eedb;color:#102036;border:none;font:600 16px system-ui;cursor:pointer}
+textarea{width:100%;background:transparent;color:#e6efff;border:1px solid #495878;border-radius:10px;padding:12px;margin-bottom:12px}
+svg{display:block;margin-bottom:20px}
+</style>
+<main><svg viewBox="-90 -90 180 180" width="145" height="145" fill="none" stroke="#abbbff">
+${Array.from({length:44},(_,i)=>'<ellipse rx="82" ry="40" transform="rotate('+i*180/44+')" opacity=".62"/>').join('')}</svg>
+<small>AI USAGE LEAGUE / CIRCLES</small>
+<h1>Join a private circle</h1><p>Install AI Usage Dashboard, then open League → Explore League → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
+<p><code>npx ai-usage-hub</code> · <a href="https://github.com/0xBigotry7/ai-usage-dashboard#quick-start" rel="noreferrer">Installation guide</a></p>
+<textarea rows="3" readonly aria-label="Invitation code"></textarea><button disabled>Copy invitation code</button>
+<p>请使用支持圈子的 Dashboard 版本。打开「探索联赛 → 我的圈子 → 通过邀请加入」，粘贴邀请码并预览。加入不等于投稿。</p>
+<p>Keep this code private. Joining sends a pseudonym. Scores require another confirmation. <a href="/">Privacy</a></p></main>
+<script>
+const code=location.hash.slice(1),box=document.querySelector('textarea'),button=document.querySelector('button');
+if(/^[a-f0-9]{32}[.][a-f0-9]{64}$/.test(code)){
+ box.value=code;button.disabled=false;button.onclick=async()=>{try{await navigator.clipboard.writeText(code);button.textContent='Copied'}catch{box.select()}};
+}else box.value='Missing or invalid invitation. Request a fresh link.';
+</script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+    'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
 }

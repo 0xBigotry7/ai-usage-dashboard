@@ -310,7 +310,7 @@ $('read').onclick = async () => {
     for (const source of sources) {
       const res = await fetch('./scan/' + source, {
         method: 'POST',
-        headers: { 'X-League-Local': 'scan' },
+        headers: { 'X-League-Local': 'scan', ...($('fullHistory').checked ? {'X-League-History':'all'} : {}) },
         credentials: 'omit',
         redirect: 'error',
       });
@@ -629,6 +629,20 @@ try {
 } catch {
   /* private browsing */
 }
+$('explore').onclick = () => {
+  $('explorer').showModal();
+  $('leagueView').src = './atlas/index.html';
+};
+$('backToReport').onclick = () => $('explorer').close();
+$('explorer').onclose = () => $('leagueView').removeAttribute('src');
+window.addEventListener('message', e=>{
+  if (e.origin!==location.origin || e.source!==$('leagueView').contentWindow ||
+      e.data!=='league-ready' || !$('explorer').open) return;
+  const result=merge([local,imported]);
+  // Exclude demo records and session keys from the embedded dashboard.
+  e.source.atlasReceive({rows:result.rows.map(({date,total,source,model})=>({date,total,source,model})),
+    partial:result.partial});
+});
 tab(0);
 render();
 changeMode();

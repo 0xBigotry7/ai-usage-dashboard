@@ -34,7 +34,7 @@ export const tiers = [
 const valid = (n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e13;
 export function merge(files, now = Date.now()) {
   const sessions = new Map();
-  const [today, , previous] = periods(now);
+  const [today] = periods(now);
   let partial = false;
   for (const file of files) {
     if (
@@ -70,7 +70,6 @@ export function merge(files, now = Date.now()) {
         (cache ?? 0) + (output ?? 0) + write > total
       )
         throw Error('Invalid League row');
-      if (date < previous) continue;
       const id = [source, key, date, model].join('/');
       // A mirrored session is one cumulative daily reading, not two.
       if ((sessions.get(id)?.total ?? 0) < total)

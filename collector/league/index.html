@@ -19,6 +19,7 @@
       <section class="intro">
         <small>AI USAGE DASHBOARD &nbsp; / &nbsp; LEAGUE</small>
         <h1>Your token report</h1>
+        <button class="primary" id="explore">✳ Explore league · Models &amp; Circles</button>
         <nav id="periods" aria-label="Reporting period">
           <button>Today</button><button>This month</button
           ><button>Last month</button>
@@ -220,19 +221,23 @@
         </p>
       </aside>
     </main>
+    <dialog id="explorer">
+      <button id="backToReport">← Report</button>
+      <iframe title="AI Usage League" id="leagueView"></iframe>
+    </dialog>
     <dialog id="sheet">
       <button id="close" aria-label="Close">×</button>
       <section id="choose">
         <h3>Read on this device</h3>
         <p>
-          Read usage counters from this and last month’s local session logs. No
+          Read this and last month by default. Full history can take longer. No
           provider requests. Selection replaces the last local scan. Imported
           files stay in this tab.
         </p>
         <label><input type="checkbox" id="codex" /> Codex sessions</label
         ><label
           ><input type="checkbox" id="claude" /> Claude Code sessions</label
-        ><label><input type="checkbox" id="kimi" /> Kimi Code sessions</label><label><input type="checkbox" id="antigravity" /> Antigravity CLI sessions</label><button id="read" class="primary">Read selected logs</button>
+        ><label><input type="checkbox" id="kimi" /> Kimi Code sessions</label><label><input type="checkbox" id="antigravity" /> Antigravity CLI sessions</label><label><input type="checkbox" id="fullHistory" /> Include all retained logs</label><button id="read" class="primary">Read selected logs</button>
       </section>
       <section id="transfer">
         <h3>Combine devices</h3>

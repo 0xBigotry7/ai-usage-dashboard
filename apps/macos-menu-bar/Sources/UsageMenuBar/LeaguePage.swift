@@ -17,7 +17,7 @@ private enum LeagueReader {
     static let offset = 0
     static let zone = "UTC"
 
-    static func read(_ selected: Set<String>) async throws -> LeagueReport {
+    static func read(_ selected: Set<String>, history: Bool) async throws -> LeagueReport {
         let origin = "http://127.0.0.1:4317"
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
@@ -26,6 +26,7 @@ private enum LeagueReader {
             try Task.checkCancellation()
             var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
             request.httpMethod = "POST"
+            if history { request.setValue("all",forHTTPHeaderField:"X-League-History") }
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue("scan", forHTTPHeaderField: "X-League-Local")
             let (data, response) = try await session.data(for: request)
@@ -119,6 +120,7 @@ private struct LeagueBadges: View {
 }
 
 struct LeaguePage: View {
+    @State private var fullHistory = false
     @State private var selected = Set<String>()
     @State private var report = LeagueReport()
     @State private var busy = false
@@ -144,6 +146,7 @@ struct LeaguePage: View {
             .mapValues { $0.reduce(0) { $0 + $1.total } }
         VStack(alignment: .leading, spacing: 16) {
             controls
+            LeagueExplorerButton(report:report)
             if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             if report.partial {
                 Label(leagueText("Partial logs · observed tokens only", "记录不完整 · 仅统计已读到的用量"), systemImage: "info.circle")
@@ -185,6 +188,7 @@ struct LeaguePage: View {
                     })).toggleStyle(.checkbox)
                 }
             }.disabled(busy)
+            Toggle(leagueText("Include all retained logs","读取全部留存日志"),isOn:$fullHistory).toggleStyle(.checkbox).disabled(busy)
             HStack {
                 Button(leagueText("Read selected logs", "读取所选记录")) { Task { await load() } }
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
@@ -200,7 +204,7 @@ struct LeaguePage: View {
         busy = true
         defer { busy = false }
         do {
-            report = try await LeagueReader.read(selected)
+            report = try await LeagueReader.read(selected,history:fullHistory)
             date = Date()
             message = leagueText("Last read ", "上次读取 ") + date.formatted()
         } catch {

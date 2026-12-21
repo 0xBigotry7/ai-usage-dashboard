@@ -13,6 +13,8 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, capital sources and private circles. Circle entries are never copied from existing standings.
+
 - League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
 
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
