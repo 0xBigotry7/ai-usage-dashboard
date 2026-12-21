@@ -1455,6 +1455,7 @@ struct GaugeCard: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.cardHeld) private var cardHeld
 
     private var arrangedGauge: (gauge: UsageGauge, rows: [GaugeRow])? { keptGauge(provider, order: storedOrder) }
     private var gauge: UsageGauge? { arrangedGauge?.gauge }
@@ -1645,6 +1646,12 @@ struct GaugeCard: View {
     private func rowDrag(_ row: GaugeRow, in rows: [GaugeRow], shown: Int) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named(readoutSpace))
             .onChanged { value in
+                // The whole card is being moved; the line stays where it is.
+                guard !cardHeld else {
+                    draggedRow = nil
+                    dropIndex = nil
+                    return
+                }
                 draggedRow = row.key
                 highlighted = nil
                 let target = rowIndex(at: value.location.y, firstHeight: readoutHeroHeight, rowHeight: readoutRowHeight, count: shown)

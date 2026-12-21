@@ -15,6 +15,17 @@ final class Pickup {
     // Set for right-to-left layouts. The screen doesn't flip, but the row of
     // cards does, so "one card further along" is to the left.
     var mirrored = false
+    // Whether a card is held now, and when the last one was let go. The
+    // press that held a card ends in a click as well, which must not count.
+    var holding = false
+    var releasedAt = Date.distantPast
+
+    var justHeld: Bool { holding || Date.now.timeIntervalSince(releasedAt) < 0.3 }
+
+    func release() {
+        holding = false
+        releasedAt = .now
+    }
 
     // How far the pointer has gone since, in the layout's own terms: y runs
     // down the screen, x runs the way the row reads.
@@ -31,6 +42,11 @@ final class Pickup {
 // line's own drag. The card follows the pointer itself, measured from where
 // it was picked up: the drag that follows the hold only starts with the
 // first movement, and would leave the card that far behind.
+//
+// It runs alongside the card's other gestures rather than ahead of them. Ahead
+// of them, it kept every press for itself until the hold failed, so a quick
+// click never reached the buttons on the card, such as the dots that switch
+// its dial.
 @MainActor
 func holdThenDrag(_ shift: GestureState<CGSize?>, from pickup: Pickup,
                   dropped: @escaping (CGSize) -> Void) -> some Gesture {
@@ -40,12 +56,14 @@ func holdThenDrag(_ shift: GestureState<CGSize?>, from pickup: Pickup,
             guard case .second(true, _) = value else { return }
             if shift == nil {
                 pickup.anchor = NSEvent.mouseLocation
+                pickup.holding = true
                 shift = .zero
             } else {
                 shift = pickup.shift
             }
         }
         .onEnded { value in
+            pickup.release()
             if case .second(true, _) = value { dropped(pickup.shift) }
         }
 }
@@ -132,7 +150,8 @@ struct CardMove: ViewModifier {
             // The light goes on the card's plate, under what the card shows.
             .environment(\.cardLight, CardLight(strength: look.sheen, edge: look.glint, follows: !reduceMotion, pointer: pointer))
             .environment(\.markPlaying, pointed == id && shift == nil)
-            .onTapGesture(perform: open)
+            .environment(\.cardHeld, shift != nil)
+            .onTapGesture { if !pickup.justHeld { open() } }
             .overlay {
                 shape.strokeBorder(colorScheme == .dark ? Color.white.opacity(look.rim) : Color.black.opacity(look.rim * 0.4),
                                    lineWidth: shift == nil ? 1 : 1.5)
@@ -160,6 +179,8 @@ struct CardMove: ViewModifier {
             }
             .onChange(of: shift) { was, shift in
                 if was == nil, shift != nil { dragLog.notice("picked up card \(id, privacy: .public)") }
+                // A hold the system cancelled ends without onEnded.
+                if was != nil, shift == nil, pickup.holding { pickup.release() }
                 if let shift, let to = landingPlace(shift) {
                     let next = Landing(id: id, to: to)
                     if landing != next { landing = next }
@@ -169,7 +190,7 @@ struct CardMove: ViewModifier {
             }
             .onAppear { pickup.mirrored = layoutDirection == .rightToLeft }
             .onChange(of: layoutDirection) { _, direction in pickup.mirrored = direction == .rightToLeft }
-            .highPriorityGesture(holdThenDrag($shift, from: pickup) { translation in
+            .simultaneousGesture(holdThenDrag($shift, from: pickup) { translation in
                 guard let from = order.firstIndex(of: id), let to = landingPlace(translation) else { return }
                 dragLog.notice("dropped card \(id, privacy: .public) from \(from) at \(to)")
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -259,6 +280,19 @@ struct CardWrap: Layout {
             subview.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
                           proposal: ProposedViewSize(width: gaugeCardWidth, height: gaugeCardHeight))
         }
+    }
+}
+
+// Whether the card around a view is held, so the card's own line drag can
+// stand aside while the whole card moves.
+private struct CardHeldKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    var cardHeld: Bool {
+        get { self[CardHeldKey.self] }
+        set { self[CardHeldKey.self] = newValue }
     }
 }
 
