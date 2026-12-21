@@ -61,16 +61,13 @@ struct LeagueTokscale: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Toggle(isOn:Binding(get:{ state?.enabled == true },set:{ flag in
-                Task { await command(flag ? "on" : "off") }
-            })) {
-                Text(tokText("Tokscale · Daily public boards","Tokscale · 每日公开榜")).font(.headline)
-            }.toggleStyle(.switch).disabled(changing || state == nil)
-            Text(tokText("Independent of League submissions. Download public UTC scores now and every 24 hours while the collector runs. Tokscale sees your IP. Your usage stays local. Turning off clears this cache.",
-                         "独立开关。开启后立即下载 UTC 公开榜，采集器运行期间每 24 小时更新。Tokscale 可见 IP，不会收到用量。关闭即清除榜单缓存。"))
-                .font(.caption).foregroundStyle(.secondary)
+            Text(tokText("Tokscale · Local comparison","Tokscale · 本地试排")).font(.headline)
+            Text(tokText("Daily public scores. Your usage stays on this device.","公开榜每日更新，你的用量仅在本机参与试排。")).font(.caption).foregroundStyle(.secondary)
+            if state?.enabled == false {
+                Text(tokText("Downloads paused. Resume in Download settings.","下载已暂停，可在下载设置中恢复。"))
+            }
             if problem {
-                Button(tokText("Collector unavailable · Retry","本机采集器不可用 · 重试")) { Task { await command("status") } }
+                Button(tokText("Collector unavailable · Retry","本机采集器不可用 · 重试")) { Task { await command("open") } }
             }
             if let state, state.enabled {
                 if state.busy {
@@ -95,11 +92,17 @@ struct LeagueTokscale: View {
                         .disabled(changing || state.busy || tick.date.timeIntervalSince1970*1000 < Double(state.last)+120000)
                 }
             }
+            DisclosureGroup(tokText("Download settings","下载设置")) {
+                Text(tokText("Tokscale sees your IP. Pausing clears the cache.","Tokscale 可见 IP。暂停下载会清除榜单缓存。")).font(.caption)
+                Button(state?.enabled == true ? tokText("Pause downloads","暂停下载") : tokText("Resume daily downloads","恢复每日下载")) {
+                    Task { await command(state?.enabled == true ? "off" : "on") }
+                }.disabled(changing || state == nil)
+            }
         }.padding(13).background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
         .alert(tokText("Could not save PNG","无法保存图片"),isPresented:$saveError) { Button("OK") {} }
         .task {
             while !Task.isCancelled {
-                if !changing { await command("status") }
+                if !changing { await command(state == nil ? "open" : "status") }
                 try? await Task.sleep(for:.seconds(state?.busy == true ? 2 : 15))
             }
         }

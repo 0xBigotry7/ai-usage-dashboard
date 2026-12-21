@@ -156,7 +156,7 @@ test('League scans synthetic deltas, cache creation and replay without disclosin
 });
 
 test('League scanner rejects ambient requests and foreign origins before file access', async () => {
-  for (const path of ['scan/codex', 'tokscale/on']) {
+  for (const path of ['scan/codex', 'tokscale/on', 'tokscale/open']) {
     const url = new URL('http://127.0.0.1:4317/league/' + path);
     for (const headers of [
       {},
@@ -374,7 +374,7 @@ test('Tokscale reads every public page independently of local rank and preserves
   }
 });
 
-test('Tokscale requires opt-in, persists daily schedule, aborts and forgets on disable',async t=>{
+test('Tokscale starts on first view, persists daily schedule, aborts and forgets on disable',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'tokscale-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   let time=clock, calls=0, hold=false, signal;
@@ -390,7 +390,8 @@ test('Tokscale requires opt-in, persists daily schedule, aborts and forgets on d
   assert.equal((await client.command('tick')).enabled,false);
   await client.command('refresh');
   assert.equal(calls,0);
-  await client.command('on');
+  await client.command('open');
+  await client.command('open');
   for(let i=0;i<100 && (await client.command('status')).busy;i++)
     await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await client.command('status')).boards.length,3);
@@ -408,5 +409,6 @@ test('Tokscale requires opt-in, persists daily schedule, aborts and forgets on d
   assert.equal(signal.aborted,true);
   client=createTokscale(options);
   assert.deepEqual((await client.command('tick')).boards,[]);
+  assert.equal((await client.command('open')).enabled,false);
   assert.equal(calls,7);
 });

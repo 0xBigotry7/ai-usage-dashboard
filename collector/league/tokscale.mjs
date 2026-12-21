@@ -65,6 +65,7 @@ export function createTokscale(options = {}) {
   const { dir = join(homedir(),'.usage-hub'), now = Date.now, pause = wait } = options;
   const file = join(dir,'league-tokscale.json');
   let state = { enabled:false, boards:[], next:0, last:0, failed:false };
+  let firstVisit = false;
   let controller, timer, pending = Promise.resolve();
   function serial(action) {
     const current = pending.then(action);
@@ -77,7 +78,10 @@ export function createTokscale(options = {}) {
       if (stored.enabled === true && validScore(stored.next) && validScore(stored.last) && Array.isArray(stored.boards))
         state = { enabled:true, next:stored.next, last:stored.last, failed:stored.failed === true,
           boards:stored.boards.filter(b => validBoard(b) && periods(now()).includes(b.period)) };
-    } catch { /* No file or invalid preferences: remain offline. */ }
+    } catch (error) {
+      // Never override a saved pause or an unreadable preference.
+      firstVisit = error.code === 'ENOENT';
+    }
   });
   async function persist(next) {
     await mkdir(dir,{recursive:true,mode:0o700});
@@ -130,12 +134,14 @@ export function createTokscale(options = {}) {
     await ready;
     return serial(async () => {
       if (action === 'off') {
+        firstVisit = false;
         controller?.abort();
         controller = undefined;
         state = { enabled:false,boards:[],next:0,last:0,failed:false };
         await persist(state);
-      } else if (action === 'on' && !state.enabled) {
+      } else if ((action === 'on' || (action === 'open' && firstVisit)) && !state.enabled) {
         await persist({...state,enabled:true});
+        firstVisit = false;
         start(true);
       } else if (action === 'refresh') {
         if (now()-state.last >= 120000) start(true);

@@ -49,7 +49,7 @@ struct LeagueCommunity: View {
     let period: String
     let tokens: Int?
     let partial: Bool
-    @State private var mode = 0
+    @State private var participating = false
     @State private var board: LeagueDistribution?
     @State private var status = ""
     @State private var job: Task<Void,Never>?
@@ -67,15 +67,11 @@ struct LeagueCommunity: View {
                 Spacer()
                 Text(period + " UTC").monospacedDigit().foregroundStyle(.secondary)
             }
-            Picker("",selection:$mode) {
-                Text(copy("Local only","仅本机")).tag(0)
-                Text(copy("Read only","只读对比")).tag(1)
-                Text(copy("Participate","脱敏参与")).tag(2)
-            }.labelsHidden().pickerStyle(.segmented)
-            if mode == 0 {
-                Text(copy("Community requests off. Choose read only to compare locally.","社区联网已关闭。只读模式可下载分布，在本机计算区间。"))
-            } else {
-                Text(copy("Self-reported entries, not a global sample. The service sees your IP. Read only sends the UTC period without a score or identifier.","社区自愿提交，无法代表全球。服务可见 IP。只读查询仅按 UTC 周期下载分布，不发成绩或身份标识。"))
+            Toggle(copy("Join the community ranking","参与社区排名"),isOn:$participating).toggleStyle(.switch)
+            Group {
+                Text(participating
+                    ? copy("Self-reported scores. The service sees your IP. Use one client only.","社区自报成绩。服务可见 IP，请仅用一个客户端参与。")
+                    : copy("Read only. Check the distribution without sending a score or credential. The service sees your IP.","只读查询仅下载分布，不发成绩或身份标识。服务可见 IP。"))
                 if let tokens, tokens > 0 {
                     Text(copy("Observed UTC tokens · ","UTC 周期已记录 · ") + tokens.formatted() + (partial ? copy(" · partial"," · 部分记录") : ""))
                 } else { Text(copy("Waiting for UTC counters.","等待 UTC 统计，请刷新已有记录。")) }
@@ -85,14 +81,14 @@ struct LeagueCommunity: View {
                     Button(copy("Check standings","查询社区榜")) { run() }.disabled(job != nil)
                     if job != nil { ProgressView().controlSize(.small) }
                 }
-                if mode == 2 { participation }
+                if participating { participation }
             }
             Divider()
             benchmark
         }
         .font(.callout).padding(13)
         .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
-        .onChange(of: mode) { reset() }
+        .onChange(of: participating) { reset() }
         .onChange(of: period) { reset() }
         .onChange(of: tokens) { reset() }
         .onChange(of: partial) { reset() }
@@ -119,7 +115,11 @@ struct LeagueCommunity: View {
             Text(copy("Fewer than 20 entries. Waiting for more participants.","本期不足 20 份提交，暂不公布排名。"))
         } else if let n = result.size, n >= 20 {
             if let p = result.personal, p.thousands == (tokens ?? 0)/1000, !partial {
-                Text(copy("Community rank ","社区排名 ") + "#\(p.place) / \(n)" + (p.tied > 1 ? copy(" · tied"," · 并列") : "")).bold()
+                let place = copy("Community rank ","社区排名 ") + "#\(p.place) / \(n)" + (p.tied > 1 ? copy(" · tied"," · 并列") : "")
+                Text(place).font(.title2.bold()).monospacedDigit()
+                ShareLink(item:"AI Usage League · " + period + " UTC · " + place) {
+                    Label(copy("Share rank","分享名次"),systemImage:"square.and.arrow.up")
+                }
             } else if let band = result.interval(for: tokens ?? 0) {
                 Text(copy("Local estimate · above ","本机估算 · 超过约 ") + "\(band.lowerBound)–\(band.upperBound)%" + copy(" of \(n) entries"," 的社区记录（共 \(n) 份）")).bold()
             } else {
@@ -137,7 +137,7 @@ struct LeagueCommunity: View {
     }
 
     private func run(_ action: Int = 0) {
-        guard mode > 0, job == nil, action == 0 || mode == 2 else { return }
+        guard job == nil, action == 0 || participating else { return }
         status = ""
         board = nil
         job = Task {
@@ -152,7 +152,7 @@ struct LeagueCommunity: View {
                 try Task.checkCancellation()
                 var request = URLRequest(url:URL(string:endpoint + "?period=" + period + "&tier=Private")!)
                 request.setValue("http://127.0.0.1:4317",forHTTPHeaderField:"Origin")
-                if mode == 2, let key = credential { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
+                if participating, let key = credential { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
                 let data = try await LeagueTransport.send(request)
                 try Task.checkCancellation()
                 board = try JSONDecoder().decode(LeagueDistribution.self,from:data)
@@ -186,7 +186,7 @@ struct LeagueCommunity: View {
     }
 
     private func update(_ action: Int) async throws {
-        guard mode == 2, action == 2 || (action == 1 && eligible) else { throw URLError(.badURL) }
+        guard participating, action == 2 || (action == 1 && eligible) else { throw URLError(.badURL) }
         var request = URLRequest(url:URL(string:endpoint)!)
         request.setValue("http://127.0.0.1:4317",forHTTPHeaderField:"Origin")
         var key = credential

@@ -106,7 +106,7 @@ export async function serveLeague(req, res, url) {
     res.end(file);
     return;
   }
-  const tok = /^tokscale\/(status|on|off|refresh)$/.exec(path);
+  const tok = /^tokscale\/(open|status|on|off|refresh)$/.exec(path);
   if (req.method !== 'POST' || (!tok && !Object.keys(sources).some(id => path === 'scan/' + id)))
     return fail(404);
   if (

@@ -506,3 +506,34 @@ pre {
 #awards .locked{color:#a5abb5}
 #awards div small{font-weight:400}
 #remote{border:0;margin:0;padding:0;min-width:0} #remote[hidden],#remote button[hidden]{display:none}
+.joinLeague {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+#mode {
+  min-height: 24px;
+  order: 1;
+  appearance: none;
+  background: #465161;
+  border: 0;
+  border-radius: 14px;
+  padding: 3px;
+  width: 42px;
+  height: 24px;
+  cursor: pointer;
+}
+#mode::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+}
+#mode:checked { background: var(--mint) }
+#mode:checked::before { transform: translateX(18px); background: #112022 }
+#tokscale details { margin-top: 16px }

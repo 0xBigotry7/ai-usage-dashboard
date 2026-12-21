@@ -54,7 +54,7 @@
         </div>
         <div class="details">
           <div class="tabs" id="tabs">
-            <button>Insights</button><button>Standings</button
+            <button>Insights</button><button>Community</button
             ><button>Method</button><button>Tokscale</button>
           </div>
           <section id="insights">
@@ -92,18 +92,9 @@
           </section>
           <section id="standings" hidden>
             <h3>Community standings</h3>
-            <p>
-              Self-reported raw tokens, UTC. One entry per random credential per
-              period. Submit from just one browser. A board shows results at 20
-              entries. No population estimates. Viewing sends a request to the
-              server below, which sees your IP. Read only sends the period and selected group without scores or credentials.
-              Turning off stops requests. Withdraw before turning off to delete prior entries.
-            </p>
-            <label>Community mode<select id="mode" autocomplete="off">
-              <option value="off">Community off</option>
-              <option value="read">Read only · compare on this device</option>
-              <option value="join">Participate · confirm each submission</option>
-            </select></label>
+            <label class="joinLeague"><input type="checkbox" role="switch" id="mode" autocomplete="off" /> Join the community ranking</label>
+            <p id="joinNote"></p>
+            <p>Self-reported UTC scores. Ranks appear at 20 entries. Use one client per person. The server sees your IP.</p>
             <fieldset id="remote" hidden disabled>
             <label
               >League server · use a trusted operator<input
@@ -135,8 +126,8 @@
             <div id="board"></div></fieldset>
           </section>
           <section id="tokscale" hidden>
-            <button id="publicSwitch" disabled aria-pressed="false">Checking settings…</button>
-            <p>Download public UTC scores now and every 24 hours while the collector runs. Tokscale sees your IP. Your usage stays local. Turn off to clear the cache.</p>
+            <h3>Tokscale · Local comparison</h3>
+            <p>Updated daily from public scores. Your usage stays on this device.</p>
             <p id="publicStatus" role="status"></p>
             <div id="publicBoard" hidden>
               <label id="includeLocal"><input type="checkbox" checked id="insertMe" /> Insert my total locally</label>
@@ -144,6 +135,11 @@
               <button id="publicSave" class="primary">Save standings PNG</button>
             </div>
             <button id="publicRefresh" hidden>Refresh public boards</button>
+            <details>
+              <summary>Download settings</summary>
+              <p>Opening this tab starts daily public downloads. Tokscale sees your IP. Pausing also clears saved standings.</p>
+              <button id="publicSwitch" disabled aria-pressed="false">Checking settings…</button>
+            </details>
           </section>
           <section id="method" hidden>
             <h3>How to read this card</h3>
@@ -257,9 +253,9 @@
           Only the system share sheet can send it to a recipient you choose.
         </p>
         <p>
-          Tokscale downloads start off. Enabling them shares a daily public
+          Opening Tokscale starts daily public downloads and shares a
           leaderboard cache across local clients. No usage is sent to Tokscale.
-          Turning off clears cached scores and handles.
+          Pausing downloads clears cached scores and handles.
         </p>
         <p>
           League participation starts off. Each submission requires confirmation.

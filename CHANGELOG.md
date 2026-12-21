@@ -13,7 +13,7 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
-- Optional daily Tokscale snapshots on macOS and web, with local rank estimates and downloadable PNG standings. Disabled by default.
+- Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
 
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.
 

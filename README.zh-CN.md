@@ -8,9 +8,9 @@
 **一眼看清你烧掉的每个 AI 订阅：配额窗口、重置倒计时、余额、真实 token
 用量 —— 全部在本机采集，按你的方式呈现。**
 
-**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，网页版支持多设备导入。[社区榜](https://league-api.sailinglabs.ai/)默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
+**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，网页版支持多设备导入。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
 
-Mac 和网页可选开启 **Tokscale** 公开榜，默认关闭。开启后每日下载公开成绩，在本地试排，不向 Tokscale 发送用量。
+首次打开 Mac 的 League 或网页的 **Tokscale** 标签后，自动每日下载公开榜，在本地试排。Tokscale 可见 IP，不接收个人用量。可在下载设置里暂停。
 
 <img src="docs/images/menu-bar-overview.png" alt="原生六宫格用量面板：配额、Token 与余额示例" width="640">
 

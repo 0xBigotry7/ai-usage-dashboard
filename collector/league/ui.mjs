@@ -25,13 +25,16 @@ let local = empty(),
   revision = 0;
 let current = periods(Date.now());
 let pending = null;
-const mode = () => $('mode').value;
-$('mode').value = 'off';
+const mode = () => $('mode').checked ? 'join' : 'read';
+$('mode').checked = false;
 const community = new Set();
 function changeMode() {
   for (const c of community) c.abort();
   pending = null;
-  $('remote').hidden = $('remote').disabled = mode() === 'off';
+  $('remote').hidden = $('remote').disabled = false;
+  put('joinNote', mode() === 'join'
+    ? 'Review and confirm each score. No automatic uploads. Withdraw before leaving to delete past entries.'
+    : 'Read only. View the distribution without sending a score or credential.');
   $('payload').hidden = mode() !== 'join';
   $('submit').hidden = $('delete').hidden = mode() !== 'join';
   resetBoard();
@@ -290,7 +293,7 @@ $('clear').onclick = () => {
   $('sheet').close();
   put(
     'notice',
-    'Local reports cleared. Published scores are managed under Standings.',
+    'Local reports cleared. Published scores are managed under Community.',
   );
   render();
 };
@@ -419,7 +422,7 @@ function credential(server, create = false) {
   return token;
 }
 async function request(server, method, body, tier) {
-  if (mode() === 'off' || (mode() !== 'join' && method !== 'GET')) throw Error();
+  if (mode() !== 'join' && method !== 'GET') throw Error();
   const token = mode() === 'join' ? credential(server, method === 'PUT') : null;
   if (method === 'DELETE' && !token) throw Error();
   const headers = token ? { Authorization: 'Bearer ' + token } : {};
@@ -510,7 +513,7 @@ async function browse() {
     const server = endpoint();
     const tier = $('tier').value;
     for (const t of new Set(['Private', tier])) {
-      if (seq !== revision || mode() === 'off') return;
+      if (seq !== revision) return;
       const data = await request(server, 'GET', undefined, t);
       if (seq !== revision) return;
       showBoard(data, t);

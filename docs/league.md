@@ -1,6 +1,6 @@
 # AI Usage League
 
-Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar. The Mac sidebar opens a native SwiftUI page. Choose sources and click **Read selected logs** to see local totals, switch between source and model rankings, and save a 1200 × 1500 PNG. Mac and web start in local-only mode. Mac offers read-only comparisons or one-at-a-time pseudonymous submissions to the overall community board. Scan commands go only to the local collector. The web interface at `http://127.0.0.1:4317/league/` also offers multi-device import, references and opt-in community standings. A remote dashboard does not provide access to the remote host’s logs.
+Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar. The Mac sidebar opens a native SwiftUI page. Choose sources and click **Read selected logs** to see local totals, switch between source and model rankings, and save a 1200 × 1500 PNG. Community submissions start off on both clients. Mac offers read-only comparisons or one-at-a-time pseudonymous submissions to the overall community board. Scan commands go only to the local collector. The web interface at `http://127.0.0.1:4317/league/` also offers multi-device import, references and opt-in community standings. A remote dashboard does not provide access to the remote host’s logs.
 
 ![Three sample cards for raw tokens, API value and industry reference](images/league-cards.png)
 
@@ -8,11 +8,11 @@ Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar
 
 ## Tokscale public standings
 
-On Mac, switch on **Tokscale · Daily public boards**. On the web, choose **Tokscale → Enable daily boards**. This setting starts off and is shared by clients using the same local collector. Community participation and provider settings are independent.
+Opening League on Mac or the Tokscale tab on the web starts daily public downloads. The collector does not start them on a fresh install until this first view. Use **Download settings** to pause or resume for all clients using this collector. An existing pause is respected across launches. Community participation and provider settings are independent.
 
 - The collector fetches [public Tokscale scores](https://tokscale.ai/leaderboard) on activation and every 24 hours while running. Missed updates run on startup. Manual refresh has a two-minute cooldown. Failed updates retry after an hour. A previous verified snapshot may remain visible with its timestamp. After a UTC rollover, a new day can be empty until the next refresh.
 - The collector pages through the [leaderboard endpoint](https://github.com/junhoyeo/tokscale/blob/main/packages/frontend/src/app/api/leaderboard/route.ts) for today (UTC date range), this month and last month, sorted by tokens. Requests send only public filters and pagination. Tokscale sees the connection IP. No cookies, account identifiers, scores or logs are sent. The downloader rejects incomplete or inconsistent pages and boards over 20,000 entries.
-- The local cache at `~/.usage-hub/league-tokscale.json` stores the switch, timestamps, public scores and first ten public handles. Turning off cancels downloads and clears the scores and handles. No automatic log scan or submission occurs. Refresh selected logs separately.
+- The local cache at `~/.usage-hub/league-tokscale.json` stores the switch, timestamps, public scores and first ten public handles. Pausing cancels downloads and clears the scores and handles. No automatic log scan or submission occurs. Refresh selected logs separately.
 - **Insert my total locally** compares observed tokens including cache against the selected snapshot. Rank is one plus the number of higher scores. Ties share a place. The denominator includes the local entry. This is a hypothetical extra entry even if you already participate on Tokscale. Coverage and reporting times vary. It is neither a global rank nor an official submission.
 - With no positive local count or a sample selected, only public scores appear. The exported PNG includes public handles and, if inserted, your local result. Review it before sharing.
 
@@ -22,7 +22,7 @@ On Mac, switch on **Tokscale · Daily public boards**. On the web, choose **Toks
 2. Choose today, month to date or the last calendar month, in UTC. Re-scan to pick up new activity. A date without observations has no score. Tokens reflect the selected logs, which may not cover all activity.
 3. For multiple devices, export **Devices → Export this device** on each secondary device and import those files on one primary device. Only the local scan is exported. Imported reports stay in the current tab. Keep these private files off public channels.
 4. Choose card detail. Colors follow the selected period automatically. The artwork varies with token mix and volume. Ice starts at one observed token, Aurora at 100 million and Solar at one billion, including cache. Six badges recognize a million tokens, three named models, three sources, a hundred million in one day, seven consecutive active days and ten billion tokens. Levels and badges are calculated within the selected period from observed records. They are local achievements, independent of the community budget band. The 1200 × 1500 PNG is generated on the device. The share button uses the OS share sheet, clipboard or download. Only share a preview you are comfortable making public. The optional value card may reveal a fee through its ratio.
-5. Participation is optional. The default service is [AI Usage League](https://league-api.sailinglabs.ai/) at `https://league-api.sailinglabs.ai`. No automatic submission, tracking pixel or external font is used. On the web you can also choose a trusted operator’s HTTPS origin. Use **Standings** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
+5. Participation is optional. The default service is [AI Usage League](https://league-api.sailinglabs.ai/) at `https://league-api.sailinglabs.ai`. No automatic submission, tracking pixel or external font is used. On the web you can also choose a trusted operator’s HTTPS origin. Use **Community** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
 
 ## What is counted
 
@@ -53,9 +53,9 @@ API equivalent = (new input × input rate + cache reads × read rate + cache wri
 
 ## Three modes
 
-- **Local only** is the default. No community requests are made. Dashboard provider settings are independent.
+- **Join the community ranking** starts off. Opening the community panel makes no requests to the League service. Dashboard provider settings are independent.
 - **Read only** requires an explicit lookup. Only the UTC period and group are queried, without a score, cookie or participation credential. The service returns cumulative counts at coarse 1/2/5 thresholds. Adjacent intervals are combined until each contains at least five entries. The client compares its rounded score locally and displays a range of entries strictly below it. Broad or suppressed ranges never become point estimates or global ranks.
-- **Participate** requires a separate preview and confirmation for every submission. A pseudonymous credential is stored per web origin or in local Mac preferences. Use only one client. Switching to local stops requests. Use Withdraw first to remove existing submissions. The server cannot verify one person per credential or prove the reported usage. Groups and changing distributions can still reveal information.
+- **Join the community ranking** requires a separate preview and confirmation for every submission. A pseudonymous credential is stored per web origin or in local Mac preferences. Use only one client. Switching off cancels pending requests and returns to read-only lookups. Mac users can share a confirmed rank, period and board size via the system share sheet without sharing token totals. Use Withdraw first to remove existing submissions. The server cannot verify one person per credential or prove the reported usage. Groups and changing distributions can still reveal information.
 
 ## Optional community service
 

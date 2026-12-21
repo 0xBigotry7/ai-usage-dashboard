@@ -59,11 +59,12 @@ export function setupTokscale() {
     const board=state?.boards.find(b=>b.period===report.period && b.scores.length);
     const enabled=!!state?.enabled;
     toggle.disabled=pending || !state;
-    toggle.textContent=enabled?'Daily boards on · Turn off':'Enable daily boards';
+    toggle.textContent=enabled?'Pause downloads and clear cache':'Resume daily downloads';
     toggle.setAttribute('aria-pressed',String(enabled));
     refresh.hidden=!enabled;
     refresh.disabled=pending || state?.busy || Date.now()-state?.last<120000;
     el('publicStatus').textContent=error?'Collector unavailable. Check settings again.':
+      state && !enabled?'Downloads paused. Resume in Download settings.':
       state?.busy?'Downloading public scores…':state?.failed?'Incomplete refresh. Saved snapshots retained.':
       enabled && !board?'No verified scores for this period.':
       enabled && (sample || !report.total)?'Public scores only. Read local logs to compare.':'';
@@ -99,6 +100,6 @@ export function setupTokscale() {
   };
   return {
     update(r,demo) {report=r;sample=demo;if(state) render();},
-    activate(value) {active=value;clearTimeout(timer);if(active) request('status');},
+    activate(value) {active=value;clearTimeout(timer);if(active) request('open');},
   };
 }
