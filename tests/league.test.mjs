@@ -1,3 +1,5 @@
+import { createTokscale, downloadBoard } from '../collector/league/tokscale.mjs';
+import { standings } from '../collector/league/tokscale-view.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
@@ -154,24 +156,26 @@ test('League scans synthetic deltas, cache creation and replay without disclosin
 });
 
 test('League scanner rejects ambient requests and foreign origins before file access', async () => {
-  const url = new URL('http://127.0.0.1:4317/league/scan/codex');
-  for (const headers of [
-    {},
-    { origin: 'https://elsewhere.example', 'x-league-local': 'scan' },
-    { origin: url.origin },
-  ]) {
-    const res = {
-      setHeader() {},
-      writeHead(status) {
-        assert.equal(status, 403);
-      },
-      end() {},
-    };
-    await serveLeague(
-      { headers, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
-      res,
-      url,
-    );
+  for (const path of ['scan/codex', 'tokscale/on']) {
+    const url = new URL('http://127.0.0.1:4317/league/' + path);
+    for (const headers of [
+      {},
+      { origin: 'https://elsewhere.example', 'x-league-local': 'scan' },
+      { origin: url.origin },
+    ]) {
+      const res = {
+        setHeader() {},
+        writeHead(status) {
+          assert.equal(status, 403);
+        },
+        end() {},
+      };
+      await serveLeague(
+        { headers, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
+        res,
+        url,
+      );
+    }
   }
 });
 
@@ -319,4 +323,90 @@ test('Aggregate cuts never expose groups of fewer than five entries', async () =
   assert.match(await notice.text(), /Withdraw/);
   const blocked = await worker.fetch(new Request('https://example.org/v1/league',{headers:{Origin:'https://example.net'}}), {});
   assert.equal(blocked.status,403);
+});
+
+const clock = Date.parse('2026-03-10T11:00Z');
+function publicPage(url) {
+  const params = new URL(url).searchParams;
+  const page = Number(params.get('page'));
+  const users = Array.from({length:page === 1 ? 100 : 1}, (_,i) => {
+    const n = (page-1)*100+i;
+    return {username:'u'+n,totalTokens:1000-n};
+  });
+  return {period:params.get('period'),sortBy:'tokens',users,
+    pagination:{page,limit:100,totalPages:2,totalUsers:101}};
+}
+
+test('Tokscale reads every public page independently of local rank and preserves ties', async () => {
+  const calls = [];
+  const get = async (url,opts) => {
+    calls.push([url,opts]);
+    return {ok:true,json:async()=>publicPage(url)};
+  };
+  const board = await downloadBoard(0,new AbortController().signal,{get,now:()=>clock,pause:async()=>{}});
+  assert.equal(board.scores.length,101);
+  assert.equal(board.names.length,10);
+  assert.equal(standings(board,899).position,102);
+  assert.equal(standings(board,1001).position,1);
+  assert.equal(standings(board,0).position,null);
+  assert.deepEqual(standings(board,999).rows.slice(0,4).map(row=>row.rank),[1,2,2,4]);
+  assert.equal(calls.length,2);
+  for (const [i,[url,opts]] of calls.entries()) {
+    assert.equal(url,'https://tokscale.ai/api/leaderboard?period=custom&from=2026-03-10&to=2026-03-10&sortBy=tokens&page='+(i+1)+'&limit=100');
+    assert.equal(opts.method,'GET');
+    assert.equal(opts.credentials,'omit');
+    assert.equal(opts.redirect,'error');
+    assert.equal(opts.headers,undefined);
+    assert.equal(opts.body,undefined);
+  }
+  for (const corrupt of [
+    b=>b.users[0].username='u1',
+    b=>b.users[0].totalTokens=2000,
+    b=>b.pagination.totalUsers++,
+  ]) {
+    await assert.rejects(downloadBoard(1,new AbortController().signal,{
+      pause:async()=>{},get:async url=>{
+        const page=publicPage(url);
+        if(page.pagination.page===2) corrupt(page);
+        return {ok:true,json:async()=>page};
+      },
+    }),/Invalid ranking|Inconsistent pages/);
+  }
+});
+
+test('Tokscale requires opt-in, persists daily schedule, aborts and forgets on disable',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tokscale-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  let time=clock, calls=0, hold=false, signal;
+  const options={dir,now:()=>time,pause:async()=>{},get:async(url,opts)=>{
+    calls++;
+    if(hold) {
+      signal=opts.signal;
+      return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('cancel'))));
+    }
+    return {ok:true,json:async()=>publicPage(url)};
+  }};
+  let client=createTokscale(options);
+  assert.equal((await client.command('tick')).enabled,false);
+  await client.command('refresh');
+  assert.equal(calls,0);
+  await client.command('on');
+  for(let i=0;i<100 && (await client.command('status')).busy;i++)
+    await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await client.command('status')).boards.length,3);
+  assert.equal(calls,6);
+  client.stop();
+  client=createTokscale(options);
+  time+=86400000-1;
+  assert.equal((await client.command('tick')).boards.length,2);
+  assert.equal(calls,6);
+  time++;
+  hold=true;
+  assert.equal((await client.command('tick')).busy,true);
+  assert.equal(calls,7);
+  await client.command('off');
+  assert.equal(signal.aborted,true);
+  client=createTokscale(options);
+  assert.deepEqual((await client.command('tick')).boards,[]);
+  assert.equal(calls,7);
 });

@@ -10,6 +10,8 @@ balances, and real token counts — collected locally, shown your way.**
 
 **[AI Usage League](docs/league.md)** · Read Codex, Claude Code, Kimi Code and Antigravity CLI counters locally. The native Mac page shows token totals by source or model and saves PNG cards. Industry references work offline. [Community standings](https://league-api.sailinglabs.ai/) start off. Compare locally without submitting or explicitly review each pseudonymous submission.
 
+Optional **Tokscale** standings download public scores daily for local comparison on Mac and web. Off by default. No user usage is sent to Tokscale.
+
 <img src="docs/images/menu-bar-overview.png" alt="Native six-card overview with quota, token and balance examples" width="640">
 
 *Native macOS preview with synthetic demo data. Available metrics depend on each adapter.*

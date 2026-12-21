@@ -1,3 +1,4 @@
+import { setupTokscale } from './tokscale-view.mjs';
 import {awards, showAwards} from './awards.mjs';
 import { sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
 import { compact, draw } from './poster.mjs';
@@ -12,7 +13,8 @@ const group = (id, n) =>
   Array.from($(id).querySelectorAll('button')).forEach((b, i) =>
     b.setAttribute('aria-pressed', String(i === n)),
   );
-const tabs = ['insights', 'standings', 'method'];
+const tok = setupTokscale();
+const tabs = ['insights', 'standings', 'method', 'tokscale'];
 const empty = () => ({ version: 1, rows: [] });
 let local = empty(),
   imported = empty(),
@@ -252,11 +254,13 @@ function render() {
   $('submit').disabled = sample || partial || total < 1000 || total > 1e13;
   $('export').disabled = !local.rows.length;
   $('browse').disabled = sample;
+  tok.update(report, sample);
   paint();
 }
 function tab(i) {
   tabs.forEach((id, j) => ($(id).hidden = i !== j));
   group('tabs', i);
+  tok.activate(tabs[i] === 'tokscale');
 }
 function buttons(id, fn) {
   $(id)

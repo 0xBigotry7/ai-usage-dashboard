@@ -153,6 +153,7 @@ struct LeaguePage: View {
                 Text(leagueText("This month","本月")).tag(1)
                 Text(leagueText("Last month","上月")).tag(2)
             }.labelsHidden().pickerStyle(.segmented)
+            LeagueTokscale(period:period,total:total,partial:report.partial)
             LeagueCommunity(period:period,tokens:total,partial:report.partial)
             if total > 0 {
                 let awards = LeagueAwards(rows: rows)

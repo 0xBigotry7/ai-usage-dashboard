@@ -3,6 +3,16 @@ import XCTest
 @testable import UsageMenuBar
 
 final class LeagueTests: XCTestCase {
+    func testTokscaleLocalInsertion() {
+        let board = TokscaleBoard(period:"2026-01", fetched:0, names:["alpha","beta","gamma"], scores:[900,700,700])
+        XCTAssertNil(board.position(0))
+        XCTAssertEqual(board.position(10), 4)
+        XCTAssertEqual(board.rows(700).map { $0.rank }, [1,2,2,2])
+        XCTAssertEqual(board.rows(800).map { $0.rank }, [1,2,3,3])
+        XCTAssertEqual(board.rows(950).first?.local, true)
+        XCTAssertEqual(board.rows(0).count, 3)
+    }
+
     @MainActor
     func testCardRendersAtExportResolution() throws {
         let card = LeagueCard(total: 1_234_567_890, cache: 900_000_000, period: "2026-01  UTC", awards: LeagueAwards(rows: [LeagueRow(date:"2026-01-01",source:"codex",model:"other",total:1_234_567_890,cache:900_000_000)]), partial: false)

@@ -1,3 +1,4 @@
+import { tokScale } from './tokscale.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
@@ -67,6 +68,7 @@ export async function scan(source, env, now = Date.now()) {
 const assets = new Map([
   ['', 'index.html'],
   ['awards.mjs', 'awards.mjs'],
+  ['tokscale-view.mjs', 'tokscale-view.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
   ['poster.mjs', 'poster.mjs'],
@@ -104,7 +106,8 @@ export async function serveLeague(req, res, url) {
     res.end(file);
     return;
   }
-  if (req.method !== 'POST' || !Object.keys(sources).some(id => path === 'scan/' + id))
+  const tok = /^tokscale\/(status|on|off|refresh)$/.exec(path);
+  if (req.method !== 'POST' || (!tok && !Object.keys(sources).some(id => path === 'scan/' + id)))
     return fail(404);
   if (
     req.headers.origin !== url.origin ||
@@ -112,6 +115,14 @@ export async function serveLeague(req, res, url) {
     !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
   )
     return fail(403);
+  if (tok) {
+    try {
+      const state = await tokScale.command(tok[1]);
+      res.writeHead(200, { 'Content-Type':'application/json' });
+      res.end(JSON.stringify(state));
+    } catch { fail(500); }
+    return;
+  }
   if (busy) return fail(429);
   busy = true;
   try {

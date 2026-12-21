@@ -1,3 +1,4 @@
+import { tokScale } from './league/tokscale.mjs';
 import { serveLeague } from "./league/route.mjs";
 import { accountCards, canPublish, separates } from "./account-cards.mjs";
 import { createServer } from "node:http";
@@ -303,6 +304,7 @@ server.on("error", (error) => {
   throw error;
 });
 server.listen(PORT, HOST, () => {
+  tokScale.start();
   console.log(`AI Usage Dashboard collector: http://${HOST}:${PORT}`);
 });
 void refresh().catch((error) => {
@@ -321,6 +323,7 @@ const interval = setInterval(() => {
 interval.unref();
 
 function shutdown() {
+  tokScale.stop();
   clearInterval(interval);
   server.close(() => {
     history.close();

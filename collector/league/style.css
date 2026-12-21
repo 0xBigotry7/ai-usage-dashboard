@@ -242,6 +242,11 @@ p:empty {
   flex-wrap: wrap;
   gap: 8px;
 }
+#tokscale [hidden] { display:none }
+#publicCard { margin: 14px 0 }
+#publicSwitch[aria-pressed="true"] { color:var(--mint) }
+#publicRefresh { margin-top:10px }
+#tabs { gap:clamp(8px, 3vw, 20px); flex-wrap:wrap }
 .tabs {
   margin: 25px 0 20px;
   gap: 22px;

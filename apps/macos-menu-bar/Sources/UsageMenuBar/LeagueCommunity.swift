@@ -73,7 +73,7 @@ struct LeagueCommunity: View {
                 Text(copy("Participate","脱敏参与")).tag(2)
             }.labelsHidden().pickerStyle(.segmented)
             if mode == 0 {
-                Text(copy("No League network requests. Choose read only to compare locally.","社区联网已关闭。只读模式可下载分布，在本机计算区间。"))
+                Text(copy("Community requests off. Choose read only to compare locally.","社区联网已关闭。只读模式可下载分布，在本机计算区间。"))
             } else {
                 Text(copy("Self-reported entries, not a global sample. The service sees your IP. Read only sends the UTC period without a score or identifier.","社区自愿提交，无法代表全球。服务可见 IP。只读查询仅按 UTC 周期下载分布，不发成绩或身份标识。"))
                 if let tokens, tokens > 0 {

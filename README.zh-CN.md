@@ -10,6 +10,8 @@
 
 **[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，网页版支持多设备导入。[社区榜](https://league-api.sailinglabs.ai/)默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
 
+Mac 和网页可选开启 **Tokscale** 公开榜，默认关闭。开启后每日下载公开成绩，在本地试排，不向 Tokscale 发送用量。
+
 <img src="docs/images/menu-bar-overview.png" alt="原生六宫格用量面板：配额、Token 与余额示例" width="640">
 
 *截图使用离线合成演示数据；实际可用指标取决于各平台适配器。*

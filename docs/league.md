@@ -6,6 +6,16 @@ Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar
 
 *Watermarked synthetic reports. These scores cannot enter standings.*
 
+## Tokscale public standings
+
+On Mac, switch on **Tokscale · Daily public boards**. On the web, choose **Tokscale → Enable daily boards**. This setting starts off and is shared by clients using the same local collector. Community participation and provider settings are independent.
+
+- The collector fetches [public Tokscale scores](https://tokscale.ai/leaderboard) on activation and every 24 hours while running. Missed updates run on startup. Manual refresh has a two-minute cooldown. Failed updates retry after an hour. A previous verified snapshot may remain visible with its timestamp. After a UTC rollover, a new day can be empty until the next refresh.
+- The collector pages through the [leaderboard endpoint](https://github.com/junhoyeo/tokscale/blob/main/packages/frontend/src/app/api/leaderboard/route.ts) for today (UTC date range), this month and last month, sorted by tokens. Requests send only public filters and pagination. Tokscale sees the connection IP. No cookies, account identifiers, scores or logs are sent. The downloader rejects incomplete or inconsistent pages and boards over 20,000 entries.
+- The local cache at `~/.usage-hub/league-tokscale.json` stores the switch, timestamps, public scores and first ten public handles. Turning off cancels downloads and clears the scores and handles. No automatic log scan or submission occurs. Refresh selected logs separately.
+- **Insert my total locally** compares observed tokens including cache against the selected snapshot. Rank is one plus the number of higher scores. Ties share a place. The denominator includes the local entry. This is a hypothetical extra entry even if you already participate on Tokscale. Coverage and reporting times vary. It is neither a global rank nor an official submission.
+- With no positive local count or a sample selected, only public scores appear. The exported PNG includes public handles and, if inserted, your local result. Review it before sharing.
+
 ## Web controls
 
 1. Try a watermarked sample, or click **Read local logs** and select any combination of Codex, Claude Code, Kimi Code and Antigravity CLI. All four start unchecked. League never runs a model CLI, invokes a provider, reads OAuth credentials or starts the normal refresh pipeline. The existing Dashboard collectors have their own independent settings.

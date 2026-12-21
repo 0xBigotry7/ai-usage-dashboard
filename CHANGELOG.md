@@ -13,6 +13,8 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- Optional daily Tokscale snapshots on macOS and web, with local rank estimates and downloadable PNG standings. Disabled by default.
+
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.
 
 - macOS Sources now supports passive, hybrid and active quota collection for Codex, Claude Code, Grok Build, Antigravity and Kimi Code. Existing settings keep their previous behavior.

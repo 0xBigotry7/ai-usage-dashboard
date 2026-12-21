@@ -55,7 +55,7 @@
         <div class="details">
           <div class="tabs" id="tabs">
             <button>Insights</button><button>Standings</button
-            ><button>Method</button>
+            ><button>Method</button><button>Tokscale</button>
           </div>
           <section id="insights">
             <div class="line">
@@ -100,7 +100,7 @@
               Turning off stops requests. Withdraw before turning off to delete prior entries.
             </p>
             <label>Community mode<select id="mode" autocomplete="off">
-              <option value="off">Local only · no network</option>
+              <option value="off">Community off</option>
               <option value="read">Read only · compare on this device</option>
               <option value="join">Participate · confirm each submission</option>
             </select></label>
@@ -133,6 +133,17 @@
             </div>
             <p id="network" role="status"></p>
             <div id="board"></div></fieldset>
+          </section>
+          <section id="tokscale" hidden>
+            <button id="publicSwitch" disabled aria-pressed="false">Checking settings…</button>
+            <p>Download public UTC scores now and every 24 hours while the collector runs. Tokscale sees your IP. Your usage stays local. Turn off to clear the cache.</p>
+            <p id="publicStatus" role="status"></p>
+            <div id="publicBoard" hidden>
+              <label id="includeLocal"><input type="checkbox" checked id="insertMe" /> Insert my total locally</label>
+              <canvas width="1200" height="1500" id="publicCard" role="img"></canvas>
+              <button id="publicSave" class="primary">Save standings PNG</button>
+            </div>
+            <button id="publicRefresh" hidden>Refresh public boards</button>
           </section>
           <section id="method" hidden>
             <h3>How to read this card</h3>
@@ -244,6 +255,11 @@
         <p>
           Local reports live in this tab. Saving a card creates a local PNG.
           Only the system share sheet can send it to a recipient you choose.
+        </p>
+        <p>
+          Tokscale downloads start off. Enabling them shares a daily public
+          leaderboard cache across local clients. No usage is sent to Tokscale.
+          Turning off clears cached scores and handles.
         </p>
         <p>
           League participation starts off. Each submission requires confirmation.
