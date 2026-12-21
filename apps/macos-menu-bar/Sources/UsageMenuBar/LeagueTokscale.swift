@@ -21,7 +21,7 @@ struct TokscaleBoard: Decodable {
     }
 
     func rows(_ total: Int) -> [Row] {
-        var rows = zip(names,scores).enumerated().map { index, item in
+        var rows = zip(names.prefix(10),scores).enumerated().map { index, item in
             let (name, score) = item
             let ahead = scores.prefix { $0 > score }.count
             return Row(id:index, rank:ahead + 1 + (total > score ? 1 : 0), name:"@" + name, tokens:score)

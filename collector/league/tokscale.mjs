@@ -13,13 +13,13 @@ const validScore = n => Number.isSafeInteger(n) && n >= 0;
 function validBoard(b) {
   return b && validScore(b.fetched) && Array.isArray(b.scores) &&
     b.scores.length <= 20000 && b.scores.every((n,i) => validScore(n) && (!i || b.scores[i-1] >= n)) &&
-    Array.isArray(b.names) && b.names.length === Math.min(b.scores.length,10) && b.names.every(validName);
+    Array.isArray(b.names) && [b.scores.length,Math.min(b.scores.length,10)].includes(b.names.length) && b.names.every(validName);
 }
 
 export async function downloadBoard(slot, signal, { get = fetch, now = Date.now, pause = wait } = {}) {
   const period = periods(now())[slot];
   const kind = kinds[slot];
-  const scores = [], names = [], seen = new Set();
+  const scores = [], names = [], avatars = Object.create(null), seen = new Set();
   let pages = 1, count;
   for (let page = 1; page <= pages; page++) {
     signal.throwIfAborted();
@@ -47,18 +47,20 @@ export async function downloadBoard(slot, signal, { get = fetch, now = Date.now,
         info.totalUsers !== count || info.totalPages !== pages || pages !== Math.ceil(count/pageSize) ||
         !Array.isArray(batch.users) || batch.users.length !== Math.min(pageSize,count-scores.length))
       throw Error('Inconsistent pages');
-    for (const {username,totalTokens} of batch.users) {
+    for (const {username,totalTokens,avatarUrl} of batch.users) {
       if (!validName(username) || seen.has(username.toLowerCase()) || !validScore(totalTokens) ||
           totalTokens > (scores.at(-1) ?? Infinity)) throw Error('Invalid ranking');
       seen.add(username.toLowerCase());
-      if (names.length < 10) names.push(username);
+      names.push(username);
+      const id = /^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(avatarUrl)?.[1];
+      if (id) avatars[username]=id;
       scores.push(totalTokens);
     }
     if (page < pages) await pause(750,undefined,{signal});
   }
   signal.throwIfAborted();
   if (periods(now())[slot] !== period) throw Error('Period changed');
-  return {period, scores, names, fetched:now()};
+  return {period, scores, names, avatars, fetched:now()};
 }
 
 export function createTokscale(options = {}) {

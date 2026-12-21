@@ -119,9 +119,10 @@ export async function serveLeague(req, res, url) {
     return;
   }
   const page = /^page\/(all|\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d)\/([1-9]\d{0,2})$/.exec(path);
+  const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(open|status|on|off|refresh)$/.exec(path);
-  if (req.method !== 'POST' || (!tok && !page && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)))
+  if (req.method !== 'POST' || (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)))
     return fail(404);
   if (
     req.headers.origin !== url.origin ||
@@ -129,6 +130,27 @@ export async function serveLeague(req, res, url) {
     !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
   )
     return fail(403);
+  if (avatar) {
+    try {
+      const state=await tokScale.command('status');
+      if (!state.enabled || !state.boards.some(b=>Object.values(b.avatars??{}).includes(avatar[1]))) return fail(403);
+      const response=await fetch('https://avatars.githubusercontent.com/u/'+avatar[1]+'?s=80',{
+        credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000),
+      });
+      const type=response.headers.get('content-type');
+      if(!response.ok||!['image/png','image/jpeg','image/webp'].includes(type))return fail(502);
+      const chunks=[];
+      let size=0;
+      for await(const chunk of response.body){
+        size+=chunk.length;
+        if(size>300000)return fail(502);
+        chunks.push(chunk);
+      }
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify('data:'+type+';base64,'+Buffer.concat(chunks).toString('base64')));
+    } catch {fail(502);}
+    return;
+  }
   if (page) {
     try {
       if (!(await tokScale.command('status')).enabled) return fail(403);

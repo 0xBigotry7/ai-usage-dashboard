@@ -188,10 +188,6 @@ h2,.item b,.metric b,.series,.record,.versus,.modelRow,.tools button{overflow-wr
 .calendar .cell[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px;color:#fff}
 .calendar[data-palette=ice]{filter:hue-rotate(-26deg)}
 .calendar[data-palette=jade]{filter:hue-rotate(-80deg)}
-.depth{padding-top:45px;padding-bottom:9px}
-.depth .calendar{transform:skewX(-14deg) scale(.94,.83);grid-row-gap:10px}
-.depth .cell:enabled{transform:translateY(calc(-1 * var(--rise)));box-shadow:inset 0 0 0 1px #fff3}
-.depth .cell:enabled:after{content:"";position:absolute;inset:100% 0 auto 0;height:var(--rise);background:inherit;filter:brightness(.54);border-right:3px solid #0004}
 .medals{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px}
 .medal{background:linear-gradient(#1b1e29,#14161d);display:grid;align-content:start;gap:5px;justify-items:center;padding:12px 4px}
 .medal:hover{background:#222838;border-color:#535f87}
@@ -279,4 +275,39 @@ article:has(canvas[width="1200"]) canvas{max-height:57vh;width:auto;justify-self
  .side small,.reading small{font-size:11px}
  .race .line{font-size:11px}
  .reading{padding:8px;font-size:12px}
+}
+
+[hidden]{display:none!important}
+.scene canvas{display:block;width:100%;height:clamp(225px,28vw,335px);touch-action:none;cursor:grab;background:radial-gradient(ellipse at 50% 55%,#23283a,transparent 70%)}
+.scene canvas:active{cursor:grabbing}
+.handle{display:grid;grid-template-columns:34px minmax(0,1fr);gap:0 10px;align-items:center}
+.handle .portrait{grid-row:1/3;position:relative;overflow:hidden;width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,hsl(var(--h) 49% 34%),#111423);border:1px solid hsl(var(--h) 35% 47%);color:hsl(var(--h) 80% 88%);font:600 11px/32px ui-monospace,monospace;text-align:center}
+.portrait img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.handle .person{min-height:20px;padding:0;line-height:1.5}
+.matrix{overflow:auto;max-height:62vh;min-width:0;border-radius:9px;margin-top:10px}
+.matrix table{border-spacing:0;min-width:100%;text-align:right;white-space:nowrap;font-size:13px}
+.matrix th,.matrix td{padding:6px 10px;border-bottom:1px solid var(--edge)}
+.matrix th{position:sticky;top:0;z-index:2;background:#1b1e29}
+.matrix th button{padding:3px 0;background:none;border:0;font-size:12px;color:var(--low)}
+.matrix th:not([aria-sort=none]) button{color:var(--mint)}
+.matrix tr>:first-child{position:sticky;left:0;text-align:left;background:#171a23;z-index:1}
+.matrix th:first-child{z-index:3}
+.matrix td .person{max-width:min(32vw,260px);white-space:normal;line-height:1.35;font-size:13px}
+.matrix tr:hover td{background:#202534}
+.block:has(.matrix)>div{min-width:0}
+.block:has(.matrix) .tools{margin-top:10px}
+@media(max-width:620px){
+ .row:has(.handle){grid-template-columns:43px minmax(0,1fr) auto}
+ .row:has(.handle) meter{display:none}
+ .handle{gap:0 7px}
+}
+.matrix td:first-child,.matrix th:first-child{min-width:clamp(116px,21vw,192px)}
+.matrix td:first-child .person{width:100%;max-width:clamp(95px,19vw,170px)}
+.crest .portrait{display:grid;place-items:center;position:relative;border-radius:50%;overflow:hidden;width:64px;height:64px;color:var(--mint);font-size:21px;background:#202a42}
+.crest:has(.portrait){margin:7px}
+@media(max-width:620px){
+ .row.mine{grid-template-columns:43px minmax(0,1fr) auto}
+ .row.mine meter{display:none}
+ .matrix td:first-child,.matrix th:first-child{width:116px}
+ nav{flex-wrap:wrap;row-gap:2px}
 }

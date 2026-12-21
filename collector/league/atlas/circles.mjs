@@ -244,6 +244,7 @@ export function manage(api){
 }
 
 // Only a deliberate selection of a cached public name can request a profile.
+export const avatar=id=>local("avatar/"+id);
 export const profile=name=>local('profile/'+encodeURIComponent(name));
 export const page=(range,n)=>local('page/'+range+'/'+n);
 async function local(path){

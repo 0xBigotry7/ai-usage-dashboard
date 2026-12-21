@@ -2,7 +2,7 @@ import { challenge } from './challenge.mjs';
 
 export function standings(board, total) {
   const rank = n => 1 + board.scores.filter(score => score > n).length;
-  const rows = board.names.map((name,i) => {
+  const rows = board.names.slice(0,10).map((name,i) => {
     const score = board.scores[i];
     return {name:'@'+name, score, rank:rank(score) + Number(total > score)};
   });

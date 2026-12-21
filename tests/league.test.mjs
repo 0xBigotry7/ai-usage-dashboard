@@ -346,7 +346,8 @@ test('Tokscale reads every public page independently of local rank and preserves
   };
   const board = await downloadBoard(0,new AbortController().signal,{get,now:()=>clock,pause:async()=>{}});
   assert.equal(board.scores.length,101);
-  assert.equal(board.names.length,10);
+  assert.equal(board.names.length,101);
+  assert.equal(board.names.at(-1),"u100");
   assert.equal(standings(board,899).position,102);
   assert.equal(standings(board,1001).position,1);
   assert.equal(standings(board,0).position,null);
@@ -445,4 +446,17 @@ test('Local season history keeps peak badges and distinct places, isolated by sc
   for(let day=0;day<100;day++) visit(3,{period:new Date(Date.UTC(2026,5,day+1)).toISOString().slice(0,10)});
   assert.equal(Object.keys(visit(3,{period:'2026-12-31'})).length,90);
   assert.doesNotMatch(JSON.stringify([...map]),/token|credential|username|authorization/i);
+});
+
+test('Snapshot keeps only numeric GitHub avatar references, never remote URLs',async()=>{
+  const get=async url=>{
+    const page=publicPage(url);
+    page.users[0].avatarUrl='https://avatars.githubusercontent.com/u/77?v=4';
+    if(page.users[1])page.users[1].avatarUrl='https://avatars.githubusercontent.com.example.org/u/88';
+    return {ok:true,json:async()=>page};
+  };
+  const board=await downloadBoard(1,new AbortController().signal,{get,now:()=>clock,pause:async()=>{}});
+  assert.equal(board.avatars.u0,'77');
+  assert.equal(board.avatars.u1,undefined);
+  assert.ok(!JSON.stringify(board).includes('https://'));
 });
