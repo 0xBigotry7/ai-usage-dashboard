@@ -68,6 +68,8 @@ export async function scan(source, env, now = Date.now()) {
 const assets = new Map([
   ['', 'index.html'],
   ['awards.mjs', 'awards.mjs'],
+  ['install-qr.png','install-qr.png'],
+  ['challenge.mjs','challenge.mjs'],
   ['tokscale-view.mjs', 'tokscale-view.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
@@ -102,7 +104,7 @@ export async function serveLeague(req, res, url) {
           ? 'text/css'
           : 'text/javascript';
     const file = await readFile(new URL(assets.get(path), import.meta.url));
-    res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': path === 'install-qr.png' ? 'image/png' : type + '; charset=utf-8' });
     res.end(file);
     return;
   }

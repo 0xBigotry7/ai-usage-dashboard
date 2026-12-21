@@ -81,6 +81,11 @@ struct LeagueTokscale: View {
                         Toggle(tokText("Insert my observed total locally","在本机插入我的用量"),isOn:$includeMe).toggleStyle(.checkbox)
                     }
                     TokscalePanel(board:board,total:tokens,partial:partial)
+                    if let rank = board.position(tokens),
+                       let season = LeagueSeason(period:board.period,rank:rank,size:board.scores.count+1,
+                           tied:1+board.scores.filter { $0 == tokens }.count,local:true,partial:partial) {
+                        LeagueChallenge(season:season)
+                    }
                     Button(tokText("Save leaderboard PNG…","保存榜单 PNG…")) {
                         save(board,tokens)
                     }

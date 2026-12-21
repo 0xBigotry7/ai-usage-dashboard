@@ -3,6 +3,30 @@ import XCTest
 @testable import UsageMenuBar
 
 final class LeagueTests: XCTestCase {
+    @MainActor
+    func testChallengeSeasonTiesAndHistory() throws {
+        let name = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { store.removePersistentDomain(forName:name) }
+        let month = "2026-04"
+        let first = try XCTUnwrap(LeagueSeason(period:month,rank:1,size:100,tied:1,local:true))
+        XCTAssertEqual(first.medal,1)
+        XCTAssertNil(first.record(in:store)[month]?.previous)
+        let next = try XCTUnwrap(LeagueSeason(period:month,rank:5,size:100,tied:2,local:true))
+        XCTAssertEqual(next.medal,10)
+        XCTAssertEqual(next.record(in:store)[month]?.earned,1)
+        XCTAssertEqual(next.record(in:store)[month]?.previous,1)
+        XCTAssertNil(LeagueSeason(period:month,rank:1,size:19,tied:1,local:false))
+        let official = try XCTUnwrap(LeagueSeason(period:month,rank:2,size:100,tied:1,local:false))
+        XCTAssertEqual(official.record(in:store)[month]?.best,2)
+        XCTAssertNotEqual(official.key,first.key)
+        let renderer = ImageRenderer(content:LeagueChallengeCard(season:official))
+        renderer.scale = 2.5
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width,1200)
+        XCTAssertEqual(image.height,1500)
+    }
+
     func testTokscaleLocalInsertion() {
         let board = TokscaleBoard(period:"2026-01", fetched:0, names:["alpha","beta","gamma"], scores:[900,700,700])
         XCTAssertNil(board.position(0))

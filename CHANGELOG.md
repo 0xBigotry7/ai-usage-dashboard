@@ -13,6 +13,8 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
+
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
 
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.

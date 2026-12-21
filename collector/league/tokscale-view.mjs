@@ -1,3 +1,5 @@
+import { challenge } from './challenge.mjs';
+
 export function standings(board, total) {
   const rank = n => 1 + board.scores.filter(score => score > n).length;
   const rows = board.names.map((name,i) => {
@@ -55,6 +57,7 @@ export function setupTokscale() {
   const el = id=>document.getElementById(id);
   const toggle=el('publicSwitch'),refresh=el('publicRefresh'),canvas=el('publicCard');
   let state,report,sample,active,timer,pending=false,error=false;
+  let lastResult;
   function render() {
     const board=state?.boards.find(b=>b.period===report.period && b.scores.length);
     const enabled=!!state?.enabled;
@@ -70,7 +73,17 @@ export function setupTokscale() {
       enabled && (sample || !report.total)?'Public scores only. Read local logs to compare.':'';
     el('publicBoard').hidden=!enabled || !board;
     el('includeLocal').hidden=sample || !report.total;
-    if(enabled && board) draw(canvas,board,!sample && el('insertMe').checked?report.total:0,report.partial);
+    const total = enabled && board && !sample && el('insertMe').checked ? report.total : 0;
+    const result = total ? {period:board.period,rank:standings(board,total).position,size:board.scores.length+1,
+      tied:1+board.scores.filter(score=>score===total).length,local:true,partial:report.partial} : null;
+    const id = JSON.stringify(result);
+    if (id !== lastResult) {
+      lastResult=id;
+      const root = el('localChallenge');
+      root.replaceChildren();
+      if (result) challenge(root,result);
+    }
+    if(enabled && board) draw(canvas,board,total,report.partial);
     else canvas.getContext('2d').clearRect(0,0,1200,1500);
   }
   async function request(action) {

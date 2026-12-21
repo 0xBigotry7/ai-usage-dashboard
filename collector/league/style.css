@@ -537,3 +537,16 @@ pre {
 #mode:checked { background: var(--mint) }
 #mode:checked::before { transform: translateX(18px); background: #112022 }
 #tokscale details { margin-top: 16px }
+.challenge {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.challenge h3 { margin: 0 0 8px }
+.challenge summary { cursor: pointer; color: var(--mint) }
+.challenge canvas { margin: 16px 0 }
+.challenge canvas[hidden] { display: none }
+.challenge .row { flex-wrap: wrap }
+.challenge details[open] { max-height: 300px; overflow-y: auto }

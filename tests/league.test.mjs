@@ -1,3 +1,4 @@
+import { seasonResult, recordSeason } from '../collector/league/challenge.mjs';
 import { createTokscale, downloadBoard } from '../collector/league/tokscale.mjs';
 import { standings } from '../collector/league/tokscale-view.mjs';
 import assert from 'node:assert/strict';
@@ -411,4 +412,37 @@ test('Tokscale starts on first view, persists daily schedule, aborts and forgets
   assert.deepEqual((await client.command('tick')).boards,[]);
   assert.equal((await client.command('open')).enabled,false);
   assert.equal(calls,7);
+});
+
+test('Season medals include all tied places and reject unpublishable community results', () => {
+  const result = {period:'2026-05',rank:1,size:100,tied:1,local:false};
+  assert.equal(seasonResult(result).medal,1);
+  assert.equal(seasonResult({...result,tied:2}).medal,5);
+  assert.equal(seasonResult({...result,rank:5,tied:2}).medal,10);
+  assert.equal(seasonResult({...result,rank:10,tied:2}).medal,undefined);
+  assert.equal(seasonResult({...result,rank:100,tied:2}),null);
+  assert.equal(seasonResult({...result,size:19}),null);
+  assert.equal(seasonResult({...result,partial:true}),null);
+  assert.equal(seasonResult({...result,local:true,partial:true}).medal,1);
+});
+
+test('Local season history keeps peak badges and distinct places, isolated by scope and interval', () => {
+  const map = new Map();
+  const storage = {getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)};
+  const period='2026-05-01';
+  const visit = (rank,extra={})=>recordSeason(storage,seasonResult({
+    period,rank,size:100,tied:1,local:true,...extra,
+  }));
+  assert.equal(visit(1)[period].previous,undefined);
+  visit(7);
+  assert.deepEqual(visit(7)[period],{rank:7,previous:1,size:100,best:1,earned:1});
+  assert.equal(visit(20,{local:false})[period].best,20);
+  assert.equal(visit(12,{period:'2026-05'})['2026-05'].best,12);
+  assert.equal(map.size,3);
+  const entries=visit(3,{period:'2026-05-02'});
+  assert.equal(entries[period].rank,7);
+  assert.equal(entries['2026-05-02'].previous,undefined);
+  for(let day=0;day<100;day++) visit(3,{period:new Date(Date.UTC(2026,5,day+1)).toISOString().slice(0,10)});
+  assert.equal(Object.keys(visit(3,{period:'2026-12-31'})).length,90);
+  assert.doesNotMatch(JSON.stringify([...map]),/token|credential|username|authorization/i);
 });

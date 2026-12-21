@@ -16,6 +16,16 @@ Opening League on Mac or the Tokscale tab on the web starts daily public downloa
 - **Insert my total locally** compares observed tokens including cache against the selected snapshot. Rank is one plus the number of higher scores. Ties share a place. The denominator includes the local entry. This is a hypothetical extra entry even if you already participate on Tokscale. Coverage and reporting times vary. It is neither a global rank nor an official submission.
 - With no positive local count or a sample selected, only public scores appear. The exported PNG includes public handles and, if inserted, your local result. Review it before sharing.
 
+## Seasons, badges and invitations
+
+Use the Tokscale comparison with a positive local report, or review and confirm an entry on the default **Community** overall board. After 20 entries, a matching personal community result unlocks a community challenge card. Distribution-only estimates, sample reports, custom operators and budget groups do not issue official League badges.
+
+- Daily and monthly UTC periods are separate seasons. Each client records only the observed place, field size, previous distinct place, best place and highest medal per season. The change compares distinct places within the same season. Best is the lowest observed rank number up to the displayed season, even if field sizes differ. These are snapshots, not final results.
+- Shared places use the last position in the tie for eligibility. A tie across positions five and six in a field of 100 earns Top 10%, not Top 5%. The card shows the current tier. History keeps the best observed badge, even if the field changes.
+- Local trial standings and confirmed community standings have separate history. Records stay in browser storage or Mac preferences for up to 90 daily and 24 monthly seasons per board. Expand History and clear the selected series to remove it. Removing a public entry and clearing a local history are independent.
+- On Mac choose **Preview challenge card**. On the web the preview appears under the corresponding rank. Export a 1200 × 1500 PNG or share the invitation text. Both show the period, rank and field size. No token count, device, account, username or referral code is embedded. Rank and period may still be recognizable.
+- The QR and invitation link point to the [installation guide](https://github.com/0xBigotry7/ai-usage-dashboard#quick-start). Friends install AI Usage Dashboard, choose log sources and read local counters. Installation never enrolls them. They can compare locally or separately confirm a community entry for the same period. The QR is not a private room, a score receipt or an automatic submission.
+
 ## Web controls
 
 1. Try a watermarked sample, or click **Read local logs** and select any combination of Codex, Claude Code, Kimi Code and Antigravity CLI. All four start unchecked. League never runs a model CLI, invokes a provider, reads OAuth credentials or starts the normal refresh pipeline. The existing Dashboard collectors have their own independent settings.

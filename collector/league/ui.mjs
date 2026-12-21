@@ -1,3 +1,4 @@
+import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import {awards, showAwards} from './awards.mjs';
 import { sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
@@ -464,7 +465,7 @@ function showBoard(result, tier) {
   if (!Number.isSafeInteger(result.size) || result.size < 20) throw Error();
   const p = result.personal;
   if (
-    p &&
+    p && mode() === 'join' && credential(endpoint(),false) &&
     p.thousands === Math.floor(report.total / 1000) &&
     Number.isSafeInteger(p.place) &&
     p.place > 0 &&
@@ -485,6 +486,9 @@ function showBoard(result, tier) {
       p.top +
       '% · Community';
     line(rank + (p.tied > 1 ? ' · tied with ' + (p.tied - 1) : ''));
+    if (tier === 'Private' && endpoint() === 'https://league-api.sailinglabs.ai') {
+      challenge($('board'),{period:report.period,rank:p.place,size:result.size,tied:p.tied,local:false});
+    }
   } else
     line(
       format(result.size) +

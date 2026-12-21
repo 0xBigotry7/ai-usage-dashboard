@@ -114,12 +114,11 @@ struct LeagueCommunity: View {
         if result.limited == true {
             Text(copy("Fewer than 20 entries. Waiting for more participants.","本期不足 20 份提交，暂不公布排名。"))
         } else if let n = result.size, n >= 20 {
-            if let p = result.personal, p.thousands == (tokens ?? 0)/1000, !partial {
+            if participating, let p = result.personal, p.thousands == (tokens ?? 0)/1000, !partial,
+               let season = LeagueSeason(period:period,rank:p.place,size:n,tied:p.tied,local:false) {
                 let place = copy("Community rank ","社区排名 ") + "#\(p.place) / \(n)" + (p.tied > 1 ? copy(" · tied"," · 并列") : "")
                 Text(place).font(.title2.bold()).monospacedDigit()
-                ShareLink(item:"AI Usage League · " + period + " UTC · " + place) {
-                    Label(copy("Share rank","分享名次"),systemImage:"square.and.arrow.up")
-                }
+                LeagueChallenge(season:season)
             } else if let band = result.interval(for: tokens ?? 0) {
                 Text(copy("Local estimate · above ","本机估算 · 超过约 ") + "\(band.lowerBound)–\(band.upperBound)%" + copy(" of \(n) entries"," 的社区记录（共 \(n) 份）")).bold()
             } else {
