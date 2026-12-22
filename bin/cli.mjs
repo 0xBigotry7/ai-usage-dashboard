@@ -64,8 +64,8 @@ Commands:
   configure    Save optional provider credentials to ~/.usage-hub/env
                (mode 0600, secrets prompted without echo):
                  ai-usage-hub configure kimi
-                 ai-usage-hub configure openai-api   (or openrouter,
-                                                     deepseek, github-copilot)
+                 ai-usage-hub configure openai-api   (or openrouter, deepseek,
+                                             opencode-go, github-copilot)
                  ai-usage-hub configure capacity <codex|kimi> <tokens|clear>
 
 Options:
@@ -73,11 +73,11 @@ Options:
   -v, --version    Print the package version.
 
 Environment:
-  PORT                    Dashboard HTTP port (default 3000). The browser
-                          client expects the collector CORS allowlist, which
-                          covers port 3000; prefer the default.
+  PORT                    Dashboard HTTP port (default 3000).
   HOST                    Dashboard bind address (default 127.0.0.1).
-  USAGE_HUB_PORT          Collector HTTP port (default 4317).
+  USAGE_HUB_PORT          Collector HTTP port (default 4317). The dashboard
+                          and the macOS app look for it on 4317; change it
+                          only for a client of your own.
   USAGE_HUB_HOST          Collector bind address (default 127.0.0.1).
 
 Credentials never leave this machine; the collector and dashboard bind to
@@ -160,7 +160,8 @@ async function runStart() {
   // Probe the concrete bind address, not `localhost`: on dual-stack hosts
   // another process on [::1] must not satisfy our readiness check.
   const probeHost = process.env.HOST || "127.0.0.1";
-  const ready = await waitForHttp(`http://${probeHost}:${dashboardPort}`, 30_000);
+  const probeName = probeHost.includes(":") ? `[${probeHost}]` : probeHost;
+  const ready = await waitForHttp(`http://${probeName}:${dashboardPort}`, 30_000);
   if (state.stopping) return;
   if (ready) {
     console.log(`\n  AI Usage Dashboard: ${url}`);
@@ -188,7 +189,7 @@ function runCollectorOnly() {
   process.on("SIGTERM", () => child.kill("SIGTERM"));
   // Mirror the child's exit so scripted callers observe its status.
   child.on("exit", (code, signal) => {
-    process.exit(signal ? 0 : (code ?? 0));
+    process.exit(signal ? Number(signal !== "SIGINT" && signal !== "SIGTERM") : (code ?? 0));
   });
 }
 
@@ -207,11 +208,32 @@ function readInstalledAppVersion(appPath) {
   }
 }
 
+// An Intel build of Node runs on Apple silicon too, under Rosetta, and then
+// calls itself x64; the system still knows.
+function onAppleSilicon() {
+  if (process.arch === "arm64") return true;
+  try {
+    return execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim() === "1";
+  } catch {
+    return false;
+  }
+}
+
 function runMenubar() {
   if (process.platform !== "darwin") {
     console.error(
       "The menu bar app is macOS-only (prebuilt for Apple Silicon).\n" +
         'On this platform, run "ai-usage-hub" to use the web dashboard.',
+    );
+    process.exit(1);
+  }
+  if (!onAppleSilicon()) {
+    console.error(
+      "The bundled menu bar app is built for Apple Silicon and does not run on an Intel Mac.\n" +
+        "From a source checkout, build one for this Mac with: npm run build:menubar",
     );
     process.exit(1);
   }

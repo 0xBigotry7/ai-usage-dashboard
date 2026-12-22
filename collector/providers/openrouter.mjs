@@ -22,6 +22,15 @@ const DEFAULT_USAGE_URL = "https://openrouter.ai/api/v1/key";
 // jump back among the plans.
 const BILLING = "prepaid";
 
+const PERIODS = {
+  daily: { field: "usage_daily", label: "Daily", durationSeconds: 86_400 },
+  weekly: { field: "usage_weekly", label: "Weekly", durationSeconds: 604_800 },
+  monthly: { field: "usage_monthly", label: "Monthly", durationSeconds: 2_592_000 },
+  lifetime: { field: "usage", label: "Total", durationSeconds: null },
+};
+
+// OpenRouter's days, weeks (Monday to Sunday) and months are UTC. The endpoint
+// names the period but gives no time for the reset, so it is worked out here.
 function nextBoundary(reset) {
   const now = new Date();
   if (reset === "daily") {
@@ -56,31 +65,15 @@ export function normalizeOpenRouterUsage(
   updatedAt = new Date().toISOString(),
 ) {
   const data = payload?.data || {};
-  const reset = ["daily", "weekly", "monthly"].includes(data.limit_reset)
-    ? data.limit_reset
-    : "monthly";
-  const usedByReset = {
-    daily: numberOrNull(data.usage_daily),
-    weekly: numberOrNull(data.usage_weekly),
-    monthly: numberOrNull(data.usage_monthly),
-  };
-  const durationByReset = {
-    daily: 86_400,
-    weekly: 604_800,
-    monthly: 2_592_000,
-  };
-  const labelByReset = {
-    daily: "Daily",
-    weekly: "Weekly",
-    monthly: "Monthly",
-  };
-  const idByReset = {
-    daily: "daily",
-    weekly: "weekly",
-    monthly: "monthly",
-  };
-  const used = usedByReset[reset] ?? numberOrNull(data.usage);
   const limit = numberOrNull(data.limit);
+  // A limit with no reset lasts as long as the key does, so it is measured
+  // against everything the key has spent. Without a limit there is nothing to
+  // measure; the card then shows this month's spend.
+  const reset = PERIODS[data.limit_reset]
+    ? data.limit_reset
+    : limit !== null ? "lifetime" : "monthly";
+  const period = PERIODS[reset];
+  const used = numberOrNull(data[period.field]) ?? numberOrNull(data.usage);
   const remaining =
     numberOrNull(data.limit_remaining) ??
     (limit !== null && used !== null ? Math.max(0, limit - used) : null);
@@ -99,9 +92,9 @@ export function normalizeOpenRouterUsage(
     updatedAt,
     windows: [
       {
-        id: idByReset[reset],
-        label: labelByReset[reset],
-        durationSeconds: durationByReset[reset],
+        id: reset,
+        label: period.label,
+        durationSeconds: period.durationSeconds,
         usedPercent: usagePercent({ used, limit, remaining }),
         used,
         limit,
@@ -116,7 +109,9 @@ export function normalizeOpenRouterUsage(
     message:
       limit === null
         ? "This key has no spending limit; showing actual spend reported by the platform."
-        : "Shown against this API key's spending limit and reset cycle.",
+        : reset === "lifetime"
+          ? "Shown against this API key's total spending limit, which does not reset."
+          : "Shown against this API key's spending limit and reset cycle.",
     tokenUsage: null,
     tokenEstimates: [],
   };

@@ -16,14 +16,17 @@ const MAX_LINE_LENGTH = 4 * 1024 * 1024;
 // and mtime both match the previous scan yields exactly the records it
 // yielded last time; re-reading it is pure waste. Entries for files the
 // latest scan did not visit (outside the mtime window and not referenced as
-// an ancestor, or deleted) are evicted so the cache stays bounded.
-const fileCache = new Map();
+// an ancestor, or deleted) are evicted so the cache stays bounded. One cache
+// per folder: accounts are scanned side by side, and in a shared one each would
+// evict the others' files as not visited.
+const fileCaches = new Map();
+let lastScanFiles = 0;
 let lastScanHits = 0;
 let lastScanMisses = 0;
 
 // Test hook: cache occupancy plus hit/miss counters for the most recent scan.
 export function _cacheStats() {
-  return { files: fileCache.size, hits: lastScanHits, misses: lastScanMisses };
+  return { files: lastScanFiles, hits: lastScanHits, misses: lastScanMisses };
 }
 
 // Cheap pre-filter before JSON.parse; JSON allows whitespace around the
@@ -703,6 +706,12 @@ export async function estimateCodexSessionLogTokenEstimates(
   let coverageIncomplete = false;
   let oversizedLineCount = 0;
 
+  // Keep League's multi-folder / wider-history scan in its own cache namespace
+  // so it never collides with or gets evicted by the normal 7-day sessions scan.
+  const cacheKey = league ? `${codexHome}\0league` : join(codexHome, "sessions");
+  const fileCache = fileCaches.get(cacheKey) ?? new Map();
+  fileCaches.set(cacheKey, fileCache);
+
   // The ordinary quota estimator keeps its original scope. League includes
   // archives. Prefer the newest copy of a moved rollout, active on a tie.
   const folders = league ? ["sessions", "archived_sessions"] : ["sessions"];
@@ -803,6 +812,7 @@ export async function estimateCodexSessionLogTokenEstimates(
   for (const path of fileCache.keys()) {
     if (!visitedPaths.has(path)) fileCache.delete(path);
   }
+  lastScanFiles = fileCache.size;
   if (skipEstimates) return [];
   const firstRecordByRollout = new Map();
   for (const record of records) {

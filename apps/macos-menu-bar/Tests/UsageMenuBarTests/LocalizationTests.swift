@@ -46,6 +46,55 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    // The widget is built by a script, outside this package, so nothing else
+    // here would notice a wording of its own that nobody translated.
+    func testTheWidgetsWordsAreTranslated() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("macos-widget/UsageWidget.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let words = text.matches(of: /tr\("([^"]+)"/).map { String($0.output.1) }
+        XCTAssertGreaterThan(words.count, 5)
+        for word in words { XCTAssertNotNil(simplifiedChineseWords[word], word) }
+    }
+
+    func testTheWidgetIsToldOnlyAChosenLanguage() throws {
+        func choices(_ json: String) throws -> DesktopChoices {
+            try JSONDecoder().decode(DesktopChoices.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try choices(#"{"version":1,"language":"ar"}"#).language, "ar")
+        XCTAssertNil(try choices(#"{"version":1}"#).language)
+        // A value it can't read must not lock the app out of its settings.
+        XCTAssertNil(try choices(#"{"version":1,"language":7}"#).language)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(DesktopChoices()), as: UTF8.self).contains("language"))
+
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("system", forKey: AppLanguage.preferenceKey)
+        XCTAssertNil(AppLanguage.chosen)
+        defaults.set("ar", forKey: AppLanguage.preferenceKey)
+        XCTAssertEqual(AppLanguage.chosen, .arabic)
+    }
+
+    func testDatesFollowTheMacWhenItSpeaksTheSameLanguage() {
+        let britain = Locale(identifier: "en_GB"), germany = Locale(identifier: "de_DE")
+        XCTAssertEqual(AppLanguage.english.locale(mac: britain).identifier, "en_GB")
+        XCTAssertEqual(AppLanguage.japanese.locale(mac: britain).identifier, "ja")
+        // The app speaks no German and falls back to English: so do its dates.
+        XCTAssertEqual(AppLanguage.english.locale(mac: germany).identifier, "en")
+        XCTAssertEqual(AppLanguage.traditionalChinese.locale(mac: Locale(identifier: "zh_TW")).identifier, "zh_TW")
+        XCTAssertEqual(AppLanguage.traditionalChinese.locale(mac: Locale(identifier: "zh-Hans_CN")).identifier, "zh-Hant")
+
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("zh-Hans", forKey: AppLanguage.preferenceKey)
+        let christmas = Date(timeIntervalSince1970: 1_798_200_000)
+        XCTAssertTrue(localDateTime(christmas).contains("12月"), localDateTime(christmas))
+        XCTAssertTrue(shortDateTime(christmas).contains("12月"), shortDateTime(christmas))
+    }
+
     func testALimitKeepsTheNameOfItsAllowance() {
         let defaults = UserDefaults.standard
         let before = defaults.string(forKey: AppLanguage.preferenceKey)

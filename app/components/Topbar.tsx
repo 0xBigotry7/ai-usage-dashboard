@@ -115,6 +115,8 @@ export const Topbar = memo(function Topbar({
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
+          // The visible text is a countdown, which says nothing on its own.
+          aria-label={refreshing ? "Refreshing" : "Refresh now"}
         >
           <span aria-hidden="true">{refreshing ? "···" : "↻"}</span>
           {refreshing ? (

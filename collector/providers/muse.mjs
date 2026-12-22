@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { hostname } from "node:os";
 import { readJson } from "../shared.mjs";
 
@@ -54,6 +55,7 @@ export function normalizeMuseUsage(input, now = Date.now(), requireActive = true
 export async function saveMuseUsage(path, input) {
   const data = normalizeMuseUsage(input);
   const staging = `${path}.${randomUUID()}.tmp`;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   try {
     await writeFile(staging, JSON.stringify(data) + "\n", { mode: 0o600, flag: "wx" });
     await rename(staging, path);

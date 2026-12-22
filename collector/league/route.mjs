@@ -90,11 +90,15 @@ export async function serveLeague(req, res, url) {
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  const framePorts = [...new Set([3000, Number(process.env.PORT) || 3000])];
+  const frameOrigins = framePorts
+    .flatMap((port) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`])
+    .join(' ');
   res.setHeader(
     'Content-Security-Policy',
     url.pathname === '/league/atlas/index.html'
-      ? "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'"
-      : "frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000; base-uri 'none'; form-action 'none'",
+      ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
+      : `frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`,
   );
   const fail = (status) => {
     res.writeHead(status);

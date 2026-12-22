@@ -87,6 +87,6 @@ ${notice ? `<p class="notice" role="${error ? "alert" : "status"}">${notice}</p>
 <label>Referral token balance<input required name="bonusTokens" type="number" min="0" max="9007199254740991" step="1" value="${current?.bonusTokens ?? ""}"></label>
 <label class="check"><input type="checkbox" name="bonusApproximate" ${current?.bonusApproximate ? "checked" : ""}>Balance shown rounded by Muse</label>
 <p>Enter 1000000000 for 1 billion tokens.</p>
-<div class="actions"><button type="submit">Save snapshot</button><a href="http://localhost:3000/">Back to Dashboard</a></div>
+<div class="actions"><button type="submit">Save snapshot</button><a href="http://localhost:${Number(process.env.PORT) || 3000}/">Back to Dashboard</a></div>
 </form><p>${updated}</p></main></html>`);
 }

@@ -296,14 +296,6 @@ func resetClock(resetsAt: Date?, windowSeconds: Double?, now: Date = Date(),
     return ResetClock(share: share, countdown: format(left))
 }
 
-// "4d 6h" / "3h 12m" / "9m": two units max, never "0m".
-func shortDuration(_ seconds: Double) -> String {
-    let minutes = Int((seconds / 60).rounded())
-    if minutes >= 1440 { return "\(minutes / 1440)d \(minutes % 1440 / 60)h" }
-    if minutes >= 60 { return "\(minutes / 60)h \(minutes % 60)m" }
-    return "\(max(1, minutes))m"
-}
-
 // The ring under a point of the design box. Inner rings win over the rings
 // that enclose them.
 func ringHit(_ layout: DialLayout, at point: CGPoint) -> String? {
@@ -359,9 +351,9 @@ func gaugeShortName(_ name: String) -> String {
     return first
 }
 
+// The source a card belongs to: `grok--local`, `grok--remote` and an extra
+// account's `grok--k3f9` are all Grok's.
 func accountBaseID(_ id: String) -> String {
-    for suffix in ["--local", "--remote"] where id.hasSuffix(suffix) {
-        return String(id.dropLast(suffix.count))
-    }
-    return id
+    guard let mark = id.range(of: "--") else { return id }
+    return String(id[..<mark.lowerBound])
 }

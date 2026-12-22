@@ -2,8 +2,8 @@ import { memo } from "react";
 import {
   clamp,
   formatAge,
-  formatBalance,
   formatPercent,
+  formatProviderBalance,
   formatQuotaReset,
   formatResetDate,
   formatTokens,
@@ -11,6 +11,7 @@ import {
 import {
   getPeakWindow,
   getPreferredTokenUsage,
+  getTightestWindows,
   isWindowExpired,
   lookupReset,
   providerHealth,
@@ -21,6 +22,10 @@ import {
 import type { Provider } from "../../lib/usage-types";
 import { ProviderLogo, brandAccent } from "../provider-logo";
 
+// As many meters as fit a tile on a 480×320 screen.
+const TILE_WINDOWS = 3;
+
+/** One provider on the always-on display, sized to be read across a desk. */
 export const DisplayProviderTile = memo(function DisplayProviderTile({
   provider,
   resets,
@@ -33,9 +38,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
 }) {
-  const windows = provider.windows
-    .filter((window) => window.usedPercent !== null)
-    .slice(0, 3);
+  const windows = getTightestWindows(provider, TILE_WINDOWS);
   const usage = getPreferredTokenUsage(provider);
   const models = usage?.models.slice(0, 2) || [];
   const risk = providerRisk(provider, warningThreshold);
@@ -99,9 +102,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
       ) : provider.balance ? (
         <div className="display-balance">
           <span>{provider.balance.label}</span>
-          <strong>
-            {formatBalance(provider.balance.value, provider.balance.unit)}
-          </strong>
+          <strong>{formatProviderBalance(provider.balance)}</strong>
         </div>
       ) : (
         <div className="display-no-metric">

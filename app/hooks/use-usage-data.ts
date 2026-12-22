@@ -4,6 +4,11 @@ import type { HistoryPoint, UsagePayload } from "../../lib/usage-types";
 export const REFRESH_SECONDS = 60;
 // How often ages and staleness are re-evaluated between loads.
 const CLOCK_TICK_MS = 30_000;
+// The collector may not be up yet when the page opens, and it answers before
+// its first round of reads is done, with an empty list. Look again soon rather
+// than leave the page blank until the next poll, but not for ever.
+const STARTING_RETRY_MS = 2_000;
+const STARTING_RETRIES = 30;
 
 function getApiBase() {
   if (typeof window === "undefined") return "";
@@ -30,6 +35,8 @@ export function useUsageData() {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [locked, setLocked] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  // Loads in a row that brought no readings.
+  const [emptyLoads, setEmptyLoads] = useState(0);
   const manualLoadRef = useRef(false);
   const loadSequenceRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -87,6 +94,7 @@ export function useUsageData() {
       ]);
       if (sequence !== loadSequenceRef.current) return;
       setData(usagePayload);
+      setEmptyLoads((value) => (usagePayload.generatedAt ? 0 : value + 1));
       if (historyPayload) {
         setHistory(historyPayload.points || []);
         setHistoryTruncated(historyPayload.truncated === true);
@@ -99,6 +107,7 @@ export function useUsageData() {
     } catch {
       if (sequence !== loadSequenceRef.current) return;
       setError("Cannot reach the usage collector right now. Try again shortly.");
+      setEmptyLoads((value) => value + 1);
     } finally {
       if (sequence === loadSequenceRef.current) {
         manualLoadRef.current = false;
@@ -110,8 +119,8 @@ export function useUsageData() {
   useEffect(() => {
     const initialTimer = window.setTimeout(() => void load(), 0);
     const refreshTimer = window.setInterval(() => {
-      // A manual refresh can take a while on the collector; the poll must
-      // not abort it and hand back the data from before the refresh.
+      // A manual refresh can take a while on the collector. Nothing automatic
+      // may cut it short and hand back the data from before it.
       if (!manualLoadRef.current) void load();
     }, REFRESH_SECONDS * 1000);
     const clockTimer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
@@ -123,10 +132,20 @@ export function useUsageData() {
   }, [load]);
 
   useEffect(() => {
-    // A wall display or restored tab should show fresh data promptly.
+    if (data?.generatedAt || !emptyLoads || emptyLoads > STARTING_RETRIES || !getApiBase()) return;
+    const timer = window.setTimeout(() => {
+      if (!manualLoadRef.current) void load();
+    }, STARTING_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [data, emptyLoads, load]);
+
+  useEffect(() => {
+    // A wall display or restored tab should show fresh data promptly, but not
+    // by cutting off a refresh the user just asked for.
     const handleVisibility = () => {
       if (
         document.visibilityState === "visible" &&
+        !manualLoadRef.current &&
         Date.now() - lastLoadedAtRef.current > 30_000
       ) {
         void load();

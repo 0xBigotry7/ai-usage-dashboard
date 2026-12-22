@@ -9,7 +9,11 @@ type DashboardPreferences = {
 };
 
 function savePreferences(next: DashboardPreferences) {
-  window.localStorage.setItem(PREFERENCE_KEY, JSON.stringify(next));
+  try {
+    window.localStorage.setItem(PREFERENCE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage is full or blocked: the choice still holds until the page closes.
+  }
 }
 
 /** Browser-local display preferences, persisted in localStorage. */

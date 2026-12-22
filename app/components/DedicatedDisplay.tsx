@@ -118,6 +118,7 @@ export function DedicatedDisplay({
             type="button"
             className={wakeLockActive ? "is-active" : ""}
             onClick={() => void toggleWakeLock()}
+            aria-pressed={wakeLockActive}
             title="Keep the screen awake"
           >
             Awake
@@ -132,9 +133,10 @@ export function DedicatedDisplay({
         </nav>
       </header>
 
+      {/* Not a live region: the pages turn every eight seconds, and a screen
+          reader would read every tile out again each time. */}
       <div
         className="display-grid"
-        aria-live="polite"
         style={
           {
             "--display-columns": Math.max(1, visible.length),

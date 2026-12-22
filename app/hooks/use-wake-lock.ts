@@ -9,6 +9,10 @@ type WakeLockSentinelLike = {
 /**
  * Screen wake lock for the dedicated display: user-toggled, re-acquired when
  * the tab becomes visible again, and released on unmount.
+ *
+ * Two facts are kept apart: whether the user wants the screen on, and whether
+ * a lock is held right now. The browser drops the lock whenever it likes, and
+ * only the first fact survives that.
  */
 export function useWakeLock() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -24,6 +28,12 @@ export function useWakeLock() {
     if (!navigatorWithWakeLock.wakeLock) return false;
     try {
       const sentinel = await navigatorWithWakeLock.wakeLock.request("screen");
+      if (wakeLockRef.current) {
+        // Two requests crossed. Keep one: a lock nobody holds a reference to
+        // could never be switched off.
+        void sentinel.release();
+        return true;
+      }
       wakeLockRef.current = sentinel;
       setWakeLockActive(true);
       // The browser can release the lock on its own (tab hidden, battery);
@@ -36,9 +46,8 @@ export function useWakeLock() {
       });
       return true;
     } catch {
-      wakeLockRef.current = null;
-      setWakeLockActive(false);
-      return false;
+      // A crossing request may have been granted, and that lock is still on.
+      return wakeLockRef.current !== null;
     }
   }, []);
 
@@ -67,7 +76,9 @@ export function useWakeLock() {
   );
 
   async function toggleWakeLock() {
-    if (wakeLockWantedRef.current) {
+    // Go by the lock itself, which is what the button shows. After the browser
+    // dropped it, a click means "on again", not "off".
+    if (wakeLockRef.current) {
       wakeLockWantedRef.current = false;
       const sentinel = wakeLockRef.current;
       wakeLockRef.current = null;

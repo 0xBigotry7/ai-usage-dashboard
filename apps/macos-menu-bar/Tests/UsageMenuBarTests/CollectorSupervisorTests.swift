@@ -60,6 +60,49 @@ final class CollectorSupervisorTests: XCTestCase {
         XCTAssertEqual(harness.launches.count, 0)
     }
 
+    func testStopWhilePreparingPreventsLaunch() async {
+        let harness = CollectorHarness(healthResults: [false])
+        let preparation = HeldPreparation()
+        let supervisor = makeSupervisor(harness: harness, prepare: preparation.wait)
+
+        let start = Task { await supervisor.start() }
+        await waitUntil { preparation.count == 1 }
+        supervisor.stop()
+        preparation.finish()
+        await start.value
+
+        XCTAssertEqual(harness.launches.count, 0)
+    }
+
+    func testChecksWhilePreparingAreNotFailures() async {
+        let harness = CollectorHarness(healthResults: [])
+        let preparation = HeldPreparation()
+        var failures: [String] = []
+        let supervisor = makeSupervisor(
+            harness: harness,
+            prepare: preparation.wait,
+            onFailure: { failures.append($0) }
+        )
+
+        let start = Task { await supervisor.start() }
+        await waitUntil { preparation.count == 1 }
+        for _ in 0..<4 { await supervisor.checkHealth() }
+        await drainTasks()
+        XCTAssertEqual(failures, [])
+        XCTAssertEqual(preparation.count, 1)
+        XCTAssertEqual(harness.launches.count, 0)
+
+        preparation.finish()
+        await start.value
+        XCTAssertEqual(harness.launches.count, 1)
+
+        // The new child still gets all its chances to answer.
+        await supervisor.checkHealth()
+        await supervisor.checkHealth()
+        XCTAssertEqual(harness.launches[0].process.terminateCount, 0)
+        supervisor.stop()
+    }
+
     func testHealthyExistingCollectorIsNotDuplicated() async {
         let harness = CollectorHarness(healthResults: [true, true, true])
         let supervisor = makeSupervisor(harness: harness)
@@ -168,26 +211,34 @@ final class CollectorSupervisorTests: XCTestCase {
     private func makeSupervisor(
         harness: CollectorHarness,
         restartDelays: [TimeInterval] = [0],
-        restartSleep: CollectorRestartSleep? = nil
+        restartSleep: CollectorRestartSleep? = nil,
+        prepare: @escaping @MainActor () async -> Void = {},
+        onFailure: @escaping (String) -> Void = { _ in }
     ) -> CollectorSupervisor {
         let healthCheck = { await harness.nextHealthResult() }
         let launch: CollectorSupervisor.Launcher = { id, onExit in
             harness.launch(id: id, onExit: onExit)
         }
+        let prepareLaunch: CollectorSupervisor.LaunchPreparation = {
+            await prepare()
+            return launch
+        }
         if let restartSleep {
             return CollectorSupervisor(
                 healthCheck: healthCheck,
-                launch: launch,
+                prepareLaunch: prepareLaunch,
                 restartDelays: restartDelays,
                 restartSleep: restartSleep,
-                healthFailureThreshold: 3
+                healthFailureThreshold: 3,
+                onFailure: onFailure
             )
         }
         return CollectorSupervisor(
             healthCheck: healthCheck,
-            launch: launch,
+            prepareLaunch: prepareLaunch,
             restartDelays: restartDelays,
-            healthFailureThreshold: 3
+            healthFailureThreshold: 3,
+            onFailure: onFailure
         )
     }
 
@@ -233,6 +284,23 @@ private actor CancellationAwareRestartSleep {
             wasCancelled = true
             throw error
         }
+    }
+}
+
+// Preparation that takes as long as a test needs it to.
+@MainActor
+private final class HeldPreparation {
+    private(set) var count = 0
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        count += 1
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func finish() {
+        continuation?.resume()
+        continuation = nil
     }
 }
 

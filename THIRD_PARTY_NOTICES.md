@@ -12,7 +12,7 @@ which is published by the
 [Lobe Icons project](https://github.com/lobehub/lobe-icons).
 
 Bundled provider marks include Claude, Codex, OpenAI, Kimi, DeepSeek,
-OpenRouter, GitHub Copilot, Antigravity, Gemini, Grok, Cursor, and OpenCode. The
+OpenRouter, GitHub Copilot, Antigravity, Gemini, Cursor, OpenCode, and GitHub. The
 Codex path is normalized for the native renderer. They are used only
 to identify compatible services. These product names, logos, and trademarks
 belong to their respective owners. Inclusion does not imply affiliation,

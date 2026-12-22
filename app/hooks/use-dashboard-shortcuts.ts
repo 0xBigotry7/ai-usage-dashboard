@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 
 /**
- * Global keyboard shortcuts for the dashboard: R refreshes, D switches
- * between the main and display views, and "," toggles the manage controls.
- * Ignored while typing or when a modifier key is held.
+ * Global keyboard shortcuts: R refreshes, D goes to the other view, and ","
+ * toggles the Manage panel, which only the main view has. Ignored while typing
+ * or when a modifier key is held.
  */
 export function useDashboardShortcuts({
   displayMode,
@@ -28,7 +28,7 @@ export function useDashboardShortcuts({
       if (event.key.toLowerCase() === "d") {
         window.location.href = displayMode ? "/" : "/display";
       }
-      if (event.key === ",") {
+      if (event.key === "," && !displayMode) {
         onToggleControls();
       }
     }

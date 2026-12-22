@@ -1,6 +1,6 @@
-import { tokScale } from './league/tokscale.mjs';
+import { tokScale } from "./league/tokscale.mjs";
 import { serveLeague } from "./league/route.mjs";
-import { accountCards, canPublish, separates } from "./account-cards.mjs";
+import { accountCards, separates } from "./account-cards.mjs";
 import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { collectLocalProviders } from "./providers/index.mjs";
@@ -9,6 +9,7 @@ import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
+import { outboundSnapshot } from "./outbound-snapshot.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 import { HUB_VERSION, resolvePollIntervalMs } from "./shared.mjs";
@@ -19,10 +20,12 @@ const POLL_INTERVAL_MS = resolvePollIntervalMs(
   process.env.USAGE_HUB_POLL_INTERVAL_MS,
 );
 const STARTED_AT = new Date().toISOString();
-const ALLOWED_BROWSER_ORIGINS = new Set([
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
-]);
+// The dashboard's own page, on its usual port and on the one PORT moves it to:
+// `ai-usage-hub` hands both processes the same environment.
+const ALLOWED_BROWSER_ORIGINS = new Set([3000, Number(process.env.PORT) || 3000].flatMap((port) => [
+  `http://localhost:${port}`,
+  `http://127.0.0.1:${port}`,
+]));
 
 await loadPrivateEnvironment();
 
@@ -39,39 +42,6 @@ let latest = {
 };
 let refreshPromise = null;
 let refreshIsForced = false;
-
-function outboundSnapshot(snapshot) {
-  return {
-    generatedAt: snapshot.generatedAt,
-    collector: {
-      version: snapshot.collector.version,
-      state: snapshot.collector.state,
-      startedAt: snapshot.collector.startedAt,
-    },
-    providers: snapshot.providers
-      .filter(canPublish)
-      .map((provider) => ({
-        id: provider.id,
-        name: provider.name,
-        shortName: provider.shortName,
-        accent: provider.accent,
-        state: provider.state,
-        plan: provider.plan,
-        source: provider.source,
-        sourceKind: provider.sourceKind,
-        updatedAt: provider.updatedAt,
-        billing: provider.billing,
-        windows: provider.windows,
-        balance: provider.balance,
-        spend: provider.spend,
-        usageDetails: provider.usageDetails,
-        readings: provider.readings,
-        message: provider.message,
-        tokenUsage: provider.tokenUsage,
-        tokenEstimates: provider.tokenEstimates,
-      })),
-  };
-}
 
 async function pushRemoteSnapshot(snapshot, { url, token }) {
   const endpoint = new URL(url);
@@ -231,9 +201,9 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, {error: "origin_not_allowed"}, origin);
         return;
       }
-      const {widgetEnabled, sources} = await readDesktopPreferences();
-      const visible = latest.providers.filter(p => sources[p.id.replace(/--(local|remote)$/, "")]?.mode !== "off");
-      sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled), origin);
+      const {widgetEnabled, language, sources} = await readDesktopPreferences();
+      const visible = latest.providers.filter(p => sources[p.id.replace(/--.*$/, "")]?.mode !== "off");
+      sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled, Date.now(), language), origin);
       return;
     }
     if (request.method === "GET" && url.pathname === "/healthz") {

@@ -100,6 +100,23 @@ export function getPeakWindow(provider: Provider) {
     .sort((left, right) => right.usedPercent - left.usedPercent)[0] || null;
 }
 
+/**
+ * The windows a small tile has room for: the ones closest to running out, in
+ * the source's own order. Taking the first few instead could leave out the
+ * very limit that is about to stop the user.
+ */
+export function getTightestWindows(provider: Provider, count: number) {
+  const withReading = provider.windows.filter(
+    (window) => window.usedPercent !== null,
+  );
+  const kept = new Set(
+    [...withReading]
+      .sort((left, right) => (right.usedPercent ?? 0) - (left.usedPercent ?? 0))
+      .slice(0, count),
+  );
+  return withReading.filter((window) => kept.has(window));
+}
+
 export function getTokenEstimates(provider: Provider) {
   if (provider.tokenEstimates?.length) return provider.tokenEstimates;
   return provider.tokenUsage ? [provider.tokenUsage] : [];
@@ -201,6 +218,11 @@ export type ResetLookup = ReadonlyMap<string, ResolvedReset>;
 
 const NO_RESET: ResolvedReset = { resetsAt: null, estimated: false };
 
+/** The source a card belongs to: `grok--k3f9` is one of Grok's accounts. */
+export function sourceOf(providerId: Provider["id"]): string {
+  return providerId.split("--")[0];
+}
+
 function resolveReset(
   providerId: Provider["id"],
   window: WindowUsage | undefined | null,
@@ -210,7 +232,7 @@ function resolveReset(
   if (window.resetsAt) {
     return { resetsAt: window.resetsAt, estimated: false };
   }
-  if (providerId === "antigravity" || window.resetDate || window.durationSeconds === null) {
+  if (sourceOf(providerId) === "antigravity" || window.resetDate || window.durationSeconds === null) {
     return NO_RESET;
   }
   const resetsAt = estimateNextResetAt({

@@ -3,11 +3,13 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
-import { collectCodexUsage } from "../collector/providers/codex.mjs";
+import { collectAntigravityUsage, normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
+import { usagePayloadFromRateLimits } from "../collector/codex-app-server.mjs";
+import { collectCodexUsage, normalizeCodexUsage } from "../collector/providers/codex.mjs";
+import { collectRemoteSnapshotProviders } from "../collector/providers/remote-snapshot.mjs";
 import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
 import { collectGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
-import { normalizeGrokBilling } from "../collector/providers/grok.mjs";
+import { collectGrokUsage, normalizeGrokBilling } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
 import { collectOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
 import { collectOpenRouterUsage } from "../collector/providers/openrouter.mjs";
@@ -116,6 +118,48 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   const fallback = await collectCodexUsage({ ...env, USAGE_HUB_CODEX_BIN: join(dir, "missing") });
   assert.equal(fallback.source, "Local Codex OAuth");
   assert.equal(fallback.state, "auth_error");
+});
+
+test("Codex leaves out what the CLI did not report instead of showing zero", () => {
+  const read = (rateLimits) => normalizeCodexUsage(usagePayloadFromRateLimits({ rateLimits }));
+  const week = { windowDurationMins: 10080, resetsAt: 1893974400 };
+  const silent = read({ planType: "plus", primary: { ...week, usedPercent: null } });
+  assert.equal(silent.balance, null);
+  assert.deepEqual(silent.windows.map(({ usedPercent }) => usedPercent), [null]);
+  // A reported zero is a reading.
+  const spent = read({ primary: { ...week, usedPercent: 0 }, credits: { balance: "0" } });
+  assert.equal(spent.balance.value, 0);
+  assert.equal(spent.windows[0].usedPercent, 0);
+});
+
+test("a hosted dashboard that stops halfway through its answer does not hold up the refresh", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-view-code-"));
+  const viewCode = join(home, "view-code");
+  await writeFile(viewCode, "synthetic-code");
+  t.mock.method(console, "warn", () => {});
+  // The limit itself, without waiting the full fifteen seconds for it.
+  t.mock.method(AbortSignal, "timeout", () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("too slow")), 50);
+    return controller.signal;
+  });
+  const mock = mockFetch((url, { signal }) => String(url).endsWith("/api/session")
+    ? new Response("{}", { headers: { "Set-Cookie": "viewer=1; Path=/" } })
+    : new Response(new ReadableStream({
+      start(body) {
+        body.enqueue(new TextEncoder().encode('{"providers":['));
+        signal.addEventListener("abort", () => body.error(signal.reason));
+      },
+    })));
+  let deadline;
+  try {
+    const answer = collectRemoteSnapshotProviders({ USAGE_HUB_CLOUD_URL: "https://dashboard.example/", USAGE_HUB_VIEW_CODE_FILE: viewCode });
+    const late = new Promise((resolve) => { deadline = setTimeout(resolve, 2_000, "still waiting"); });
+    assert.deepEqual(await Promise.race([answer, late]), []);
+  } finally {
+    clearTimeout(deadline);
+    mock.restore();
+  }
 });
 
 test("github copilot adapter sends a real published GitHub API version", async () => {
@@ -338,6 +382,20 @@ test("providers report needs_configuration when their keys are absent", async ()
     assert.equal(mock.calls.length, 0);
   } finally {
     mock.restore();
+  }
+});
+
+test("CLI sources report needs_configuration until an executable is chosen", async () => {
+  for (const [collect, key, message] of [
+    [collectAntigravityUsage, "USAGE_HUB_AGY_BIN", "Antigravity is not configured."],
+    [collectGrokUsage, "USAGE_HUB_GROK_BIN", "Grok Build is not configured."],
+  ]) {
+    for (const env of [{}, { [key]: "  " }]) {
+      const result = await collect(env);
+      assert.equal(result.state, "needs_configuration");
+      assert.equal(result.message, message);
+      assert.equal(result.retryable, false);
+    }
   }
 });
 

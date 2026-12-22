@@ -20,6 +20,11 @@ private struct Pool: Decodable, Identifiable {
         }
         return parseTimestamp(reset)
     }
+    // When the limit is renewed and the reading stops counting. One that only
+    // knows the day holds until that day is over, as in the collector.
+    var expiry: Date? {
+        dayOnly ? resetDate.flatMap { Calendar.current.date(byAdding: .day, value: 1, to: $0) } : resetDate
+    }
     var staleDate: Date? { staleAt.flatMap(parseTimestamp) }
     var destination: URL { URL(string: "aiusage-dashboard://pool/")!.appendingPathComponent(id) }
 }
@@ -30,6 +35,7 @@ private func parseTimestamp(_ value: String) -> Date? {
 }
 private struct Snapshot: Decodable {
     let enabled: Bool
+    let language: String?
     let pools: [Pool]
 }
 private struct Entry: TimelineEntry {
@@ -38,10 +44,11 @@ private struct Entry: TimelineEntry {
     var pools: [Pool] = []
     var offline = false
 }
+private let lastAnswerKey = "lastAnswer"
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry {
         let start = Date()
-        let examples = [("codex", "Codex", 42, 1), ("claude", "Claude weekly", 68, 2), ("grok", "Grok", 86, 4)]
+        let examples = [("codex", "OpenAI Codex", 42, 1), ("claude", "Claude Code", 68, 2), ("grok", "Grok Build", 86, 4)]
         return Entry(pools: examples.map { id, name, remaining, days in
             Pool(id: id, name: name, remaining: remaining,
                  reset: start.addingTimeInterval(Double(days) * 86_400).formatted(.iso8601),
@@ -60,24 +67,20 @@ private struct Provider: TimelineProvider {
                 completion(Timeline(entries: [entry], policy: .never))
                 return
             }
-            guard !entry.offline else {
-                // One missed answer should not blank the widget for 15 minutes.
-                completion(Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(2 * 60))))
-                return
-            }
             var entries = [entry]
-            let next = entry.date.addingTimeInterval(15 * 60)
+            // Ask again sooner after a missed answer.
+            let next = entry.date.addingTimeInterval((entry.offline ? 2 : 15) * 60)
             // WidgetKit may delay the next fetch for hours, so schedule the
-            // changes already known: timed pools disappear at reset, and
+            // changes already known: pools disappear once they reset, and
             // readings become stale at their scheduled staleness time.
             let changes = Set(entry.pools.flatMap { pool in
-                [pool.dayOnly ? nil : pool.resetDate, pool.stale ? nil : pool.staleDate].compactMap { $0 }
+                [pool.expiry, pool.stale ? nil : pool.staleDate].compactMap { $0 }
             })
             for date in changes.sorted() where date > entry.date {
                 var updated = entry
                 updated.date = date
                 updated.pools = entry.pools.compactMap { pool in
-                    if !pool.dayOnly, let reset = pool.resetDate, reset <= date { return nil }
+                    if let expiry = pool.expiry, expiry <= date { return nil }
                     var pool = pool
                     if let staleDate = pool.staleDate, staleDate <= date { pool.stale = true }
                     return pool
@@ -95,10 +98,29 @@ private struct Provider: TimelineProvider {
         URLSession.shared.dataTask(with: request) { data, response, _ in
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
                   let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else {
-                completion(Entry(offline: true)); return
+                completion(lastAnswer(now: Date())); return
             }
+            // These are the widget's own defaults, not the app's: the two share
+            // no app group. The answer is kept for when the collector is away,
+            // and the language where `tr` looks for it.
+            UserDefaults.standard.set(data, forKey: lastAnswerKey)
+            UserDefaults.standard.set(snapshot.language, forKey: AppLanguage.preferenceKey)
             completion(Entry(enabled: snapshot.enabled, pools: snapshot.pools))
         }.resume()
+    }
+
+    // With the collector stopped the cards keep their last reading, marked as
+    // such, and so does the widget; a limit that has reset since is left out.
+    private func lastAnswer(now: Date) -> Entry {
+        guard let data = UserDefaults.standard.data(forKey: lastAnswerKey),
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else { return Entry(offline: true) }
+        let pools = snapshot.pools.compactMap { pool -> Pool? in
+            if let expiry = pool.expiry, expiry <= now { return nil }
+            var pool = pool
+            pool.stale = true
+            return pool
+        }
+        return Entry(date: now, enabled: snapshot.enabled, pools: pools, offline: true)
     }
 }
 private struct WidgetView: View {
@@ -111,11 +133,11 @@ private struct WidgetView: View {
                 if family == .systemSmall {
                     Text(first.name).font(.headline).lineLimit(2)
                     Spacer(minLength: 2)
-                    Text("\(first.remaining)%").font(.system(size: 34, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7)
-                    Text(first.stale ? "Remaining · last reading" : "Remaining").font(.caption)
+                    Text(verbatim: "\(first.remaining)%").font(.system(size: 34, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7)
+                    Text(first.stale ? tr("Remaining · last reading") : tr("Remaining")).font(.caption)
                     reset(first)
                 } else {
-                    Text("Quota remaining").font(.headline)
+                    Text(tr("Quota remaining")).font(.headline)
                     ForEach(entry.pools.prefix(family == .systemMedium ? 3 : 6)) { pool in
                         Link(destination: pool.destination) {
                             HStack {
@@ -124,28 +146,29 @@ private struct WidgetView: View {
                                     reset(pool)
                                 }
                                 Spacer()
-                                if pool.stale { Image(systemName: "clock").accessibilityLabel("Last reading") }
-                                Text("\(pool.remaining)%").monospacedDigit()
+                                if pool.stale { Image(systemName: "clock").accessibilityLabel(tr("Last reading")) }
+                                Text(verbatim: "\(pool.remaining)%").monospacedDigit()
                             }
                         }
                     }
                 }
             } else {
                 Text("AI Usage").font(.headline)
-                Text(!entry.enabled ? "Widget updates are off" : entry.offline ? "Open the dashboard to reconnect" : "No quota window available")
+                Text(!entry.enabled ? tr("Widget updates are off") : entry.offline ? tr("Open the dashboard to reconnect") : tr("No quota window available"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .containerBackground(.background, for: .widget)
+        .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         .widgetURL(entry.enabled ? (entry.pools.first?.destination ?? settings) : settings)
     }
     @ViewBuilder private func reset(_ pool: Pool) -> some View {
         if let date = pool.resetDate {
-            Text("Resets \(date.formatted(date: .abbreviated, time: pool.dayOnly ? .omitted : .shortened))")
+            Text(tr("Resets %@", date.formatted(Date.FormatStyle(date: .abbreviated, time: pool.dayOnly ? .omitted : .shortened, locale: AppLanguage.current.locale))))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
         } else {
-            Text("Reset time unavailable").font(.caption2).foregroundStyle(.secondary)
+            Text(tr("Reset time unavailable")).font(.caption2).foregroundStyle(.secondary)
         }
     }
 }
@@ -154,7 +177,7 @@ struct UsageWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "AIUsageQuotaPools", provider: Provider()) { WidgetView(entry: $0) }
             .configurationDisplayName("AI Usage Dashboard")
-            .description("Remaining allowance and reset times for your connected quota pools.")
+            .description(tr("Remaining allowance and reset times for your connected quota pools."))
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

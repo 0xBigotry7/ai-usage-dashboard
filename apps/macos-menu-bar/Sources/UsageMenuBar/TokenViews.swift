@@ -238,7 +238,7 @@ struct TokenUsagePage: View {
                     GridRow {
                         HStack(spacing: 6) {
                             ProviderLogo(provider: provider, size: 16)
-                            Text(provider.name).lineLimit(1)
+                            Text(provider.nameBesideMark).lineLimit(1)
                         }
                         .fixedSize()
                         Text(tokenPeriodLabel(layer)).lineLimit(1)

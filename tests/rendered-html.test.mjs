@@ -78,21 +78,9 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.doesNotMatch(dashboard, /setCompact|dashboard--compact/);
   assert.doesNotMatch(dashboard, /missing-window/);
   assert.match(providerLogo, /BRAND_ASSETS/);
-  assert.ok(
-    [
-      "claude.svg",
-      "claude-color.svg",
-      "codex.svg",
-      "codex-color.svg",
-      "openai.svg",
-      "kimi.svg",
-      "kimi-color.svg",
-      "deepseek.svg",
-      "openrouter.svg",
-      "githubcopilot.svg",
-    ]
-      .every((file) => brandAssets.includes(file)),
-  );
+  const marks = [...providerLogo.matchAll(/"\/brands\/([\w-]+\.svg)"/g)].map((match) => match[1]);
+  assert.ok(marks.length > 0);
+  for (const file of marks) assert.ok(brandAssets.includes(file), `${file} is missing from public/brands`);
   assert.ok(routes.every((route) => /is(Viewer|Ingest)Authorized/.test(route)));
   // Current vinext uses hash-only filenames. Verify the source-to-chunk
   // mapping and actual bundle content, not a cosmetic filename convention.

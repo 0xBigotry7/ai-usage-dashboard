@@ -13,6 +13,31 @@ struct SourceSetup: Decodable, Identifiable {
     let fields: [SourceField]
     var supportsMethods: Bool { ["codex", "claude", "grok", "kimi", "antigravity"].contains(id) }
 }
+// One more account of a source on this Mac (see collector/accounts.mjs).
+// Read leniently and written back in full, so that saving any other setting
+// leaves the account alone. A field the collector learns has to be added
+// here as well, or the next save drops it.
+struct SourceAccount: Codable, Equatable {
+    var key = ""
+    var alias = ""
+    var method: String?
+    var values: [String: String] = [:]
+    var publish: Bool?
+    var from: String?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = (try? container.decodeIfPresent(String.self, forKey: .key)) ?? ""
+        alias = (try? container.decodeIfPresent(String.self, forKey: .alias)) ?? ""
+        method = try? container.decodeIfPresent(String.self, forKey: .method)
+        values = (try? container.decodeIfPresent([String: String].self, forKey: .values)) ?? [:]
+        publish = try? container.decodeIfPresent(Bool.self, forKey: .publish)
+        from = try? container.decodeIfPresent(String.self, forKey: .from)
+    }
+}
+
 // Both types read as leniently as collector/desktop-preferences.mjs does: a
 // file the collector accepts must not lock the app out of saving settings.
 struct ConnectionChoice: Codable {
@@ -22,6 +47,9 @@ struct ConnectionChoice: Codable {
     var localAlias = ""
     var remoteAlias = ""
     var values: [String: String] = [:]
+    // What the default account is called once there are others, and the others.
+    var alias = ""
+    var accounts: [SourceAccount] = []
 
     init() {}
 
@@ -33,11 +61,16 @@ struct ConnectionChoice: Codable {
         method = try container.decodeIfPresent(String.self, forKey: .method) ?? "default"
         mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "auto"
         values = try container.decodeIfPresent([String: String].self, forKey: .values) ?? [:]
+        alias = (try? container.decodeIfPresent(String.self, forKey: .alias)) ?? ""
+        accounts = (try? container.decodeIfPresent([SourceAccount].self, forKey: .accounts)) ?? []
     }
 }
 struct DesktopChoices: Codable {
     var version = 1
     var widgetEnabled = true
+    // The language picked in the app, for the widget; nil while it follows
+    // the system.
+    var language: String?
     var shortcuts: [String: Bool] = [:]
     var sources: [String: ConnectionChoice] = [:]
 
@@ -47,6 +80,7 @@ struct DesktopChoices: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
         widgetEnabled = try container.decodeIfPresent(Bool.self, forKey: .widgetEnabled) ?? true
+        language = try? container.decodeIfPresent(String.self, forKey: .language)
         shortcuts = try container.decodeIfPresent([String: Bool].self, forKey: .shortcuts) ?? [:]
         sources = try container.decodeIfPresent([String: ConnectionChoice].self, forKey: .sources) ?? [:]
     }
@@ -72,9 +106,17 @@ final class DesktopPreferences: ObservableObject {
                 if choices.version != 1 { throw CocoaError(.fileReadUnknown) }
             } catch {
                 unreadable = true
-                issue = tr("The existing connection settings could not be read. They have been preserved.")
+                issue = tr("The settings in %@ could not be read. The file is left as it is, and nothing more is saved until it is repaired or removed.",
+                           "~/.usage-hub/desktop-connections.json")
             }
         }
+    }
+
+    // The widget is sandboxed and can't read the app's own settings. Saving
+    // also asks it to redraw.
+    func shareLanguageWithWidget() {
+        let chosen = AppLanguage.chosen?.rawValue
+        if choices.language != chosen { save { $0.language = chosen } }
     }
 
     @discardableResult func save(_ change: (inout DesktopChoices) -> Void) -> Bool {

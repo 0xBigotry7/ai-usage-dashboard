@@ -40,16 +40,18 @@ register(`data:text/javascript,${encodeURIComponent(`
 
 const { buildCopySummary } = await import("../lib/copy-summary.ts");
 const {
-  formatAge, formatQuotaReset, formatRunway, formatSpend, formatUpdated,
+  formatAge, formatProviderBalance, formatQuotaReset, formatRunway, formatSpend, formatUpdated,
 } = await import("../lib/format.ts");
 const {
   getPrimaryWindow,
+  getTightestWindows,
   healthSummary,
   isProviderStale,
   isWindowExpired,
   pickNextReset,
   providerHealth,
   providerStateLabel,
+  sourceOf,
 } = await import("../lib/provider-selectors.ts");
 const { sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 
@@ -62,6 +64,11 @@ const weekly = (extra = {}) => ({
 const provider = (id, extra = {}) => ({
   id, name: id, shortName: "XX", accent: "#fff", state: "ready", plan: null, source: "test",
   updatedAt: minutesAgo(1), windows: [weekly()], balance: null, message: null, tokenUsage: null, ...extra,
+});
+
+test("an account's card is looked up under its source", () => {
+  assert.equal(sourceOf("grok--k3f9"), "grok");
+  assert.equal(sourceOf("claude-fable"), "claude-fable");
 });
 
 test("next reset advances as the overview clock ticks with the same readings", async (t) => {
@@ -132,6 +139,41 @@ test("the copied summary reports what is left and flags readings that are not cu
   assert.match(text, /Claude: Weekly 80% remaining · stale, read 2d ago$/m);
 });
 
+test("the copied summary keeps the marks that say a figure is an estimate", () => {
+  const at = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  const text = buildCopySummary({
+    generatedAt: minutesAgo(0),
+    resets: new Map([["Codex:weekly", { resetsAt: at, estimated: true }]]),
+    providers: [
+      provider("Codex", { updatedAt: new Date().toISOString() }),
+      provider("Kimi", {
+        windows: [], updatedAt: new Date().toISOString(),
+        balance: { label: "Left", value: 1_250_000, unit: "tokens", approximate: true },
+      }),
+    ],
+  });
+  assert.match(text, /Codex: .* · resets ≈ /);
+  assert.match(text, /Kimi: Left ≈1\.25M tokens/);
+});
+
+test("a balance reads the same in every view", () => {
+  assert.equal(formatProviderBalance({ label: "", value: 12.5, unit: "USD" }), "$12.5");
+  assert.equal(formatProviderBalance({ label: "", value: 12.346, unit: "USD", approximate: true }, 2), "≈$12.35");
+  assert.equal(formatProviderBalance({ label: "", value: 40_000, unit: "tokens" }), "40K tokens");
+});
+
+test("a small tile keeps the limits closest to running out, in the source's order", () => {
+  const windows = [
+    weekly({ id: "a", usedPercent: 5 }),
+    weekly({ id: "b", usedPercent: null }),
+    weekly({ id: "c", usedPercent: 40 }),
+    weekly({ id: "d", usedPercent: 10 }),
+    weekly({ id: "e", usedPercent: 96 }),
+  ];
+  assert.deepEqual(getTightestWindows(provider("x", { windows }), 3).map((window) => window.id), ["c", "d", "e"]);
+  assert.deepEqual(getTightestWindows(provider("x", { windows: [] }), 3), []);
+});
+
 test("formatters survive a timestamp they cannot parse", () => {
   assert.equal(formatUpdated("garbage"), "—");
   assert.equal(formatQuotaReset("garbage"), "—");
@@ -153,6 +195,31 @@ test("the cloud validator never turns a missing reading or time into a real-look
   assert.equal(providers[0].updatedAt, "");
   assert.deepEqual(providers[0].windows.map((w) => [w.id, w.usedPercent]), [["weekly", null], ["five_hour", 37.5]]);
   assert.equal(isProviderStale(providers[0]), true);
+});
+
+test("the cloud validator drops a token estimate that lacks the numbers it is made of", () => {
+  const model = { id: "m", label: "M", windowId: "weekly", usedPercent: 25, capacityTokens: 1000, estimatedTokens: 250 };
+  const quota = { basis: "quota_percentage", totalTokens: 250, capacityTokens: 1000, usedPercent: 25, models: [model] };
+  const logs = { basis: "session_logs", totalTokens: 90, models: [{ id: "m", label: "M", estimatedTokens: 90 }] };
+  const estimates = (tokenEstimates) => sanitizeRemoteSnapshot({
+    providers: [provider("codex", { tokenEstimates })],
+  }).providers[0].tokenEstimates;
+
+  assert.equal(estimates([quota])[0].usedPercent, 25);
+  for (const missing of ["usedPercent", "capacityTokens", "totalTokens"]) {
+    assert.deepEqual(estimates([{ ...quota, [missing]: null }]), [], missing);
+  }
+  assert.deepEqual(estimates([{ ...logs, models: [{ id: "m", label: "M" }] }]), []);
+  // Counts nobody sent are left out rather than shown as "0 sessions".
+  assert.equal("sessionCount" in estimates([logs])[0], false);
+  assert.equal(estimates([{ ...logs, sessionCount: 4 }])[0].sessionCount, 4);
+});
+
+test("a refused entry does not push a good one off the end of an upload", () => {
+  const many = Array.from({ length: 20 }, (_, index) => provider(`source-${index}`));
+  const { providers } = sanitizeRemoteSnapshot({ providers: [{ id: "Not An Id" }, ...many] });
+  assert.equal(providers.length, 20);
+  assert.equal(providers.at(-1).id, "source-19");
 });
 
 const spendFixture = (extra = {}) => ({

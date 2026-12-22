@@ -18,6 +18,10 @@ final class CollectorSupervisor {
         _ id: UUID,
         _ onExit: @escaping CollectorExitHandler
     ) throws -> any CollectorProcessHandle
+    // Whatever has to be looked up before a launch, such as which Node.js to
+    // use. It may take seconds, so it runs before the launch, not as part of
+    // it: once the launcher is in hand, starting the child is synchronous.
+    typealias LaunchPreparation = @MainActor () async -> Launcher
 
     private struct Child {
         let id: UUID
@@ -30,7 +34,7 @@ final class CollectorSupervisor {
     }
 
     private let healthCheck: HealthCheck
-    private let launch: Launcher
+    private let prepareLaunch: LaunchPreparation
     private let restartDelays: [TimeInterval]
     private let restartSleep: CollectorRestartSleep
     private let healthFailureThreshold: Int
@@ -43,13 +47,14 @@ final class CollectorSupervisor {
     private var consecutiveHealthFailures = 0
     private var restartAttempt = 0
     private var healthCheckInFlight = false
+    private var isPreparingLaunch = false
     private var hasReportedFailure = false
     private var hasStarted = false
     private var isStopping = false
 
     init(
         healthCheck: @escaping HealthCheck,
-        launch: @escaping Launcher,
+        prepareLaunch: @escaping LaunchPreparation,
         restartDelays: [TimeInterval] = [2, 5, 15, 30, 60],
         restartSleep: @escaping CollectorRestartSleep = { delay in
             guard delay > 0 else { return }
@@ -62,7 +67,7 @@ final class CollectorSupervisor {
         onRecovery: @escaping () -> Void = {}
     ) {
         self.healthCheck = healthCheck
-        self.launch = launch
+        self.prepareLaunch = prepareLaunch
         self.restartDelays = restartDelays.isEmpty ? [60] : restartDelays
         self.restartSleep = restartSleep
         self.healthFailureThreshold = max(1, healthFailureThreshold)
@@ -80,15 +85,17 @@ final class CollectorSupervisor {
             noteHealthy()
             return
         }
-        launchNow()
+        await launchNow()
     }
 
     func checkHealth() async {
-        guard hasStarted, !isStopping, !healthCheckInFlight else { return }
+        // Nothing can answer until the launch being prepared has happened,
+        // so a check in the meantime doesn't count as a failure.
+        guard hasStarted, !isStopping, !isPreparingLaunch, !healthCheckInFlight else { return }
         healthCheckInFlight = true
         let healthy = await probeHealth()
         healthCheckInFlight = false
-        guard !isStopping else { return }
+        guard !isStopping, !isPreparingLaunch else { return }
 
         if healthy {
             noteHealthy()
@@ -128,8 +135,14 @@ final class CollectorSupervisor {
         }
     }
 
-    private func launchNow() {
-        guard hasStarted, !isStopping, child == nil else { return }
+    private func launchNow() async {
+        guard hasStarted, !isStopping, child == nil, !isPreparingLaunch else { return }
+        isPreparingLaunch = true
+        let launch = await prepareLaunch()
+        isPreparingLaunch = false
+        // It may have been stopped in the meantime.
+        guard hasStarted, !isStopping else { return }
+
         let id = UUID()
         let onExit: CollectorExitHandler = { [weak self] id, status in
             Task { @MainActor in
@@ -197,7 +210,7 @@ final class CollectorSupervisor {
             noteHealthy()
             return
         }
-        launchNow()
+        await launchNow()
     }
 
     private func probeHealth() async -> Bool {

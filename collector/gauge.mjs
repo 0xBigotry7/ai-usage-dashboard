@@ -6,6 +6,8 @@
 // dial. A split of one allowance by app or by model is not a limit and gets
 // no ring.
 
+import { splitAccountId } from "./accounts.mjs";
+
 const DAY = 86_400;
 const MAX_RINGS_PER_POOL = 3;
 
@@ -87,7 +89,7 @@ export function buildGauge(provider, scopedRings = []) {
   let views = ["concentric"];
   if (ordered.length > 1) views = ["inside", "beside"];
   else if (ordered[0].rings.length > 1) views = ["concentric", "inside"];
-  const preferred = DEFAULT_VIEW[provider.id];
+  const preferred = DEFAULT_VIEW[splitAccountId(provider.id).base];
   const defaultView = views.includes(preferred) ? preferred : views[views.length > 1 && ordered.length > 1 ? 1 : 0];
   return { pools: ordered, views, defaultView };
 }
@@ -98,8 +100,13 @@ export function withGauges(providers) {
   const byId = new Map(providers.map((provider) => [provider.id, provider]));
   const scoped = new Map();
   const merged = new Map();
-  for (const [sourceId, { into, scope }] of Object.entries(SCOPED_SOURCES)) {
-    const source = byId.get(sourceId);
+  // Each account's Fable joins the card of the same account.
+  for (const source of providers) {
+    const { base, key } = splitAccountId(source.id);
+    if (!SCOPED_SOURCES[base]) continue;
+    const sourceId = source.id;
+    const { scope } = SCOPED_SOURCES[base];
+    const into = key ? `${SCOPED_SOURCES[base].into}--${key}` : SCOPED_SOURCES[base].into;
     const target = byId.get(into);
     const window = source?.state === "ready" ? (source.windows ?? []).find(usable) : null;
     // Only a target that draws rings itself can take the extra one.

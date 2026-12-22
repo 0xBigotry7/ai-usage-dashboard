@@ -1,5 +1,6 @@
 import palette from "../public/brands/palette.json";
 import type { CSSProperties } from "react";
+import { sourceOf } from "../lib/provider-selectors";
 
 type ProviderIdentity = {
   id: string;
@@ -25,7 +26,7 @@ const BRAND_ASSETS: Record<string, string> = {
 };
 
 export function brandAccent(provider: Pick<ProviderIdentity, "id" | "accent">) {
-  return (palette as Record<string, string[]>)[provider.id]?.[0] ?? provider.accent;
+  return (palette as Record<string, string[]>)[sourceOf(provider.id)]?.[0] ?? provider.accent;
 }
 
 export function ProviderLogo({
@@ -35,7 +36,7 @@ export function ProviderLogo({
   provider: ProviderIdentity;
   className?: string;
 }) {
-  const asset = BRAND_ASSETS[provider.id];
+  const asset = BRAND_ASSETS[sourceOf(provider.id)];
   const style = {
     "--provider-accent": brandAccent(provider),
     ...(asset ? { "--provider-logo": `url("${asset}")` } : {}),

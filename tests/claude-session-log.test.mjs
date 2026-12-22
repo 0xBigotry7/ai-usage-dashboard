@@ -525,3 +525,16 @@ test("stays ready with an explanatory message when no recent usage exists", asyn
   assert.equal(provider.tokenUsage, null);
   assert.deepEqual(provider.tokenEstimates, []);
 });
+
+test("two accounts read in turn keep a parse cache each", async () => {
+  const now = fixedNoon();
+  const line = (id) => assistantLine(now - HOUR_MS, { messageId: id, input: 100, output: 10 });
+  await withClaudeConfigDir({ "one.jsonl": [line("a")] }, (first) =>
+    withClaudeConfigDir({ "two.jsonl": [line("b")] }, async (second) => {
+      const scan = (directory) => estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: directory }, now);
+      await scan(first);
+      await scan(second);
+      await scan(first);
+      assert.deepEqual(_cacheStats(), { files: 1, hits: 1, misses: 0 });
+    }));
+});

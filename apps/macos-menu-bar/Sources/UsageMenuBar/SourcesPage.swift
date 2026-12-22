@@ -47,12 +47,14 @@ final class SourcesModel: ObservableObject {
     // The collector didn't answer, or is a version without /api/sources.
     @Published private(set) var unreported = false
 
-    func check() async {
+    func check(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) async {
         checking = true
         defer { checking = false }
-        if ProcessInfo.processInfo.arguments.contains("--demo") {
+        if demo {
             statuses = demoStatuses()
-            collectorVersion = "0.10.2"
+            // The app ships with its collector, so they share a version. A
+            // `swift run` build has none, and the line leaves it out.
+            collectorVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             return
         }
         do {
@@ -140,10 +142,15 @@ func parseSourceEvents(_ log: String, keeping limit: Int = 6) -> [String: [Sourc
 }
 
 // A path as it is typed in Terminal: home as $HOME, quoted when needed.
-private func shellPath(_ path: String) -> String {
+func shellPath(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
-    let shown = path.hasPrefix(home + "/") ? "$HOME" + path.dropFirst(home.count) : path
-    return shown.contains("$") || shown.contains(" ") ? "\"\(shown)\"" : shown
+    let inHome = path.hasPrefix(home + "/")
+    let rest = inHome ? String(path.dropFirst(home.count)) : path
+    guard inHome || rest.contains(where: { !$0.isLetter && !$0.isNumber && !"/._-+@".contains($0) }) else { return rest }
+    // What the shell would still act on inside double quotes. A backslash
+    // doesn't keep "!" from recalling an earlier command; single quotes do.
+    let quoted = rest.replacing(/[\\"$`]/) { "\\" + $0.output }.replacing("!", with: "\"'!'\"")
+    return "\"" + (inHome ? "$HOME" : "") + quoted + "\""
 }
 
 private func homeAbbreviated(_ path: String) -> String {
@@ -206,8 +213,10 @@ struct SourcesPage: View {
         return model.statuses[source.id]?.fields.contains { $0.set } ?? false
     }
 
+    // Fable is read with Claude's account query, so it can't be on without it.
     private func blockedByClaude(_ id: String) -> Bool {
-        id == "claude-fable" && ["passive", "hybrid"].contains(preferences.choices.sources["claude"]?.method ?? "default")
+        guard id == "claude-fable", let claude = preferences.choices.sources["claude"] else { return false }
+        return claude.mode == "off" || ["passive", "hybrid"].contains(claude.method)
     }
 
     private func mode(_ id: String) -> String {
@@ -265,10 +274,11 @@ struct SourcesPage: View {
 
     private var collector: some View {
         let health = CollectorHealth(store: store)
+        // Stopped, it reads nothing until it is switched on again.
         let details = [
             model.collectorVersion.map { tr("Version %@", $0) },
-            store.lastUpdated.map { tr("round done at %@", $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale))) },
-            tr("every 60 seconds"),
+            health.stopped ? nil : store.lastUpdated.map { tr("round done at %@", $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale))) },
+            health.stopped ? nil : tr("every 60 seconds"),
             tr("history kept 31 days"),
         ].compactMap { $0 }
         return HStack(spacing: 10) {
@@ -279,10 +289,14 @@ struct SourcesPage: View {
                 Text(details.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button(tr("Check again")) { Task { await model.check() } }
-                .disabled(model.checking)
-            Button(tr("Refresh now")) { Task { await store.refresh(collect: true); await model.check() } }
-                .disabled(store.isRefreshing)
+            if health.stopped {
+                Button(tr("Start collecting")) { store.setCollecting(true) }
+            } else {
+                Button(tr("Check again")) { Task { await model.check() } }
+                    .disabled(model.checking)
+                Button(tr("Refresh now")) { Task { await store.refresh(collect: true); await model.check() } }
+                    .disabled(store.isRefreshing)
+            }
             Button {
                 NSWorkspace.shared.open(collectorLogURL)
             } label: {
@@ -333,11 +347,33 @@ struct SourcesPage: View {
 
     private enum Fix { case signIn, setUp, checkAgain }
 
+    // How the source is doing, going by all of its accounts on this Mac. An
+    // extra account that needs attention is named; signing in from here would
+    // sign in the default one, so it only offers to check again.
+    private func condition(_ source: SourceSetup) -> Condition {
+        let own = condition(source, provider(source))
+        guard !own.attention, mode(source.id) != "off" else { return own }
+        for account in store.providers where account.accountNumber != nil && accountBaseID(account.id) == source.id {
+            var state = condition(source, account)
+            guard state.attention else { continue }
+            state.text = (account.accountAlias ?? "#\(account.accountNumber ?? 0)") + ": " + state.text
+            state.fix = .checkAgain
+            return state
+        }
+        return own
+    }
+
+    private func provider(_ source: SourceSetup) -> UsageProvider? {
+        store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
+    }
+
     private func condition(_ source: SourceSetup, _ provider: UsageProvider?) -> Condition {
         if mode(source.id) == "off" { return Condition(color: Color.secondary.opacity(0.4), text: tr("Off")) }
         let isCommandLine = source.fields.contains { $0.kind == "executable" } && preferences.choices.sources[source.id]?.method != "passive"
         guard let provider else {
-            if store.lastUpdated == nil { return Condition(color: .secondary, text: tr("Waiting for the collector")) }
+            if store.lastUpdated == nil {
+                return Condition(color: .secondary, text: tr(store.collectionStopped ? "Collection stopped" : "Waiting for the collector"))
+            }
             return Condition(color: Color.secondary.opacity(0.4), text: tr("Not set up"), fix: .setUp)
         }
         let message = provider.message.map { tr($0) }
@@ -361,13 +397,13 @@ struct SourcesPage: View {
     }
 
     private func line(_ source: SourceSetup) -> some View {
-        let provider = store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
+        let provider = provider(source)
         let status = model.statuses[source.id]
         let isOpen = expanded == source.id
         let isKeyed = source.fields.contains { $0.kind == "secret" }
         let state = model.checking && status == nil
             ? Condition(color: .secondary, text: tr("Checking…"))
-            : condition(source, provider)
+            : condition(source)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Circle().fill(state.color).frame(width: 7, height: 7)
@@ -389,7 +425,7 @@ struct SourcesPage: View {
                 Toggle(source.name, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .disabled(blockedByClaude(source.id))
-                    .help(blockedByClaude(source.id) ? tr("Fable follows Claude’s account access.") : tr("Collect and show %@", source.name))
+                    .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", source.name))
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
                 } label: {
@@ -725,7 +761,7 @@ struct SourceEditor: View {
         case "grok": local = "Grok Bot · weekly-usage.cache"
         default: local = source.name + " · JSON"
         }
-        let note = source.id == "claude" ? " " + tr("Fable follows Claude’s account access.") : ""
+        let note = source.id == "claude" ? " " + tr("Fable is read with Claude’s account query, so it stops when that does.") : ""
         switch draft.method {
         case "passive": return local + " — " + tr("Read local data only, even on refresh.") + note
         case "hybrid": return local + " — " + tr("Query the account only if local data is missing or stale.") + note

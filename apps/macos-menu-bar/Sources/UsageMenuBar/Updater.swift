@@ -1,0 +1,545 @@
+import AppKit
+import CryptoKit
+import Security
+import SwiftUI
+import UserNotifications
+
+// Checking for a newer release, and installing it. A release is the zip the
+// release workflow attaches to each GitHub release, with a .sha256 file
+// beside it. The check asks GitHub's API for the latest release: no sign-in,
+// nothing about this Mac beyond the request itself.
+//
+// A copy built on someone's Mac rather than by the release workflow only
+// ever offers an update. It may carry changes that were never released, and
+// installing a release over it by itself would quietly drop them.
+
+enum UpdateMode: String, CaseIterable, Identifiable {
+    // Look once a day and say when there is something new.
+    case remind
+    // Look once a day and install what is found, then reopen.
+    case install
+    // Look only when asked.
+    case manual
+
+    static let preferenceKey = "updates.mode"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .remind: return tr("Remind me")
+        case .install: return tr("Install")
+        case .manual: return tr("Only on request")
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .remind: return tr("Look once a day and tell me when there is a new version")
+        case .install: return tr("Look once a day and install new versions by itself")
+        case .manual: return tr("Look only when I click Check for updates")
+        }
+    }
+}
+
+// The latest release, as far as updating cares.
+struct UpdateOffer: Equatable, Sendable {
+    let version: String
+    let publishedAt: Date?
+    let notes: [String]
+    let page: URL
+    let archive: URL
+    let checksum: URL?
+}
+
+// Reading GitHub's answer and comparing versions; no state, so it can be
+// tested on its own.
+enum UpdateCheck {
+    // "v0.10.3" against "0.10.2", one number at a time, so 0.10 is newer
+    // than 0.9. Anything after a hyphen is ignored. Unreadable is never newer.
+    static func isNewer(_ candidate: String, than current: String) -> Bool {
+        let new = numbers(candidate), old = numbers(current)
+        guard !new.isEmpty else { return false }
+        for index in 0..<max(new.count, old.count) {
+            let a = index < new.count ? new[index] : 0
+            let b = index < old.count ? old[index] : 0
+            if a != b { return a > b }
+        }
+        return false
+    }
+
+    static func numbers(_ version: String) -> [Int] {
+        let bare = version.hasPrefix("v") ? version.dropFirst() : Substring(version)
+        let core = bare.split(separator: "-", maxSplits: 1).first ?? bare
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        return parts.contains(nil) ? [] : parts.compactMap { $0 }
+    }
+
+    // GitHub's `releases/latest`, or nil when that release has no app zip.
+    static func offer(from data: Data) throws -> UpdateOffer? {
+        struct Release: Decodable {
+            struct Asset: Decodable {
+                let name: String
+                let browser_download_url: URL
+            }
+            let tag_name: String
+            let html_url: URL
+            let body: String?
+            let published_at: String?
+            let draft: Bool?
+            let prerelease: Bool?
+            let assets: [Asset]
+        }
+        let release = try JSONDecoder().decode(Release.self, from: data)
+        let version = release.tag_name.hasPrefix("v") ? String(release.tag_name.dropFirst()) : release.tag_name
+        guard release.draft != true, release.prerelease != true, !numbers(version).isEmpty,
+              let archive = release.assets.first(where: { $0.name.hasPrefix("AI-Usage-Dashboard-Menu-Bar-") && $0.name.hasSuffix(".zip") })
+        else { return nil }
+        let checksum = release.assets.first { $0.name == archive.name + ".sha256" }
+        return UpdateOffer(
+            version: version,
+            publishedAt: release.published_at.flatMap { ISO8601DateFormatter().date(from: $0) },
+            notes: notes(release.body ?? ""),
+            page: release.html_url,
+            archive: archive.browser_download_url,
+            checksum: checksum?.browser_download_url
+        )
+    }
+
+    // GitHub's generated notes list each change as "* Title by @someone in
+    // https://…" under a heading. Keep the titles; for notes written by hand,
+    // keep the first lines that aren't headings.
+    static func notes(_ body: String) -> [String] {
+        let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let items = lines.filter { ($0.hasPrefix("* ") || $0.hasPrefix("- ")) && !$0.contains("made their first contribution") }
+            .map { line -> String in
+                let text = line.dropFirst(2)
+                guard let credit = text.range(of: " by @", options: .backwards) else { return String(text) }
+                return String(text[..<credit.lowerBound])
+            }
+        let kept = items.isEmpty
+            ? lines.filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.lowercased().contains("full changelog") }
+            : items
+        return Array(kept.prefix(6))
+    }
+
+    // A .sha256 file reads "<64 hex digits>  <file name>".
+    static func digest(in text: String) -> String? {
+        guard let first = text.split(whereSeparator: \.isWhitespace).first, first.count == 64,
+              first.allSatisfy(\.isHexDigit) else { return nil }
+        return first.lowercased()
+    }
+
+    static func sha256(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+enum UpdateFailure: Error, Equatable {
+    case noChecksum, mismatch, wrongApp, unsigned
+    case readOnly(String)
+
+    var message: String {
+        switch self {
+        case .noChecksum: return tr("This release has no checksum, so it can't be installed from here. Download it from the release page.")
+        case .mismatch: return tr("The download didn't match its checksum, so it wasn't installed.")
+        case .wrongApp: return tr("The download isn't this app, or isn't the version announced, so it wasn't installed.")
+        case .unsigned: return tr("The downloaded app failed its signature check, so it wasn't installed.")
+        case .readOnly(let folder): return tr("Can't replace the app in %@. Download the new version from the release page.", folder)
+        }
+    }
+}
+
+@MainActor
+final class Updater: ObservableObject {
+    static let shared = Updater()
+
+    enum Phase { case idle, checking, downloading, installing }
+
+    @Published private(set) var phase = Phase.idle
+    // A newer release that hasn't been skipped.
+    @Published private(set) var offer: UpdateOffer?
+    // The latest release as of a check since launch, newer or not.
+    @Published private(set) var latest: UpdateOffer?
+    @Published private(set) var lastChecked: Date?
+    @Published private(set) var problem: String?
+
+    let current: String
+    // "owner/name" on GitHub, set when the app is built.
+    let repository: String
+    // Built by the release workflow, not on someone's Mac.
+    let released: Bool
+    // This launch ends an update the app installed by itself. Whoever is at
+    // the Mac is busy with something else, so no window opens.
+    let reopenedByItself: Bool
+
+    private var timer: Timer?
+    private let defaults = UserDefaults.standard
+    private static let checkedKey = "updates.lastChecked"
+    private static let skippedKey = "updates.skippedVersion"
+    private static let remindedKey = "updates.remindedVersion"
+    private static let installingKey = "updates.installingVersion"
+    private static let byItselfKey = "updates.installedByItself"
+    // The collector the app runs; a new copy can't start its own until it's gone.
+    private static let collectorPort = "4317"
+
+    private init() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        current = info["CFBundleShortVersionString"] as? String ?? "0"
+        repository = info["UsageHubUpdateRepository"] as? String ?? "0xBigotry7/ai-usage-dashboard"
+        released = info["UsageHubBuildOrigin"] as? String == "release"
+        lastChecked = defaults.object(forKey: Self.checkedKey) as? Date
+        reopenedByItself = defaults.bool(forKey: Self.byItselfKey)
+        defaults.removeObject(forKey: Self.byItselfKey)
+        // Screenshots of the demo can show an update on offer.
+        if CommandLine.arguments.contains("--demo"),
+           let version = ProcessInfo.processInfo.environment["USAGE_HUB_DEMO_UPDATE"],
+           let page = URL(string: "https://github.com/\(repository)/releases") {
+            offer = UpdateOffer(version: version, publishedAt: nil, notes: [], page: page, archive: page, checksum: nil)
+        }
+    }
+
+    var mode: UpdateMode {
+        let stored = UpdateMode(rawValue: defaults.string(forKey: UpdateMode.preferenceKey) ?? "") ?? .remind
+        return stored == .install && !released ? .remind : stored
+    }
+
+    // The choices this copy offers: no installing by itself unless released.
+    var modes: [UpdateMode] { released ? UpdateMode.allCases : [.remind, .manual] }
+
+    func start() {
+        guard timer == nil else { return }
+        reportLastInstall()
+        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
+            Task { @MainActor in await Updater.shared.checkIfDue() }
+        }
+        Task { await checkIfDue() }
+    }
+
+    // Once a day, unless checking is left to the user. An update found while
+    // set to install waits until the app isn't in use, and gives way to a
+    // newer one that comes out meanwhile.
+    func checkIfDue() async {
+        guard phase == .idle, mode != .manual else { return }
+        if let lastChecked, Date.now.timeIntervalSince(lastChecked) < 24 * 3600 {
+            if let offer { await installUnasked(offer) }
+        } else {
+            await check(asked: false)
+        }
+    }
+
+    private func installUnasked(_ offer: UpdateOffer) async {
+        guard mode == .install, !NSApp.isActive else { return }
+        await install(offer, byItself: true)
+    }
+
+    // `asked` is a click on Check for updates: it shows a skipped version
+    // again and doesn't send a notification, since the page already shows it.
+    func check(asked: Bool) async {
+        guard phase == .idle,
+              let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else { return }
+        phase = .checking
+        problem = nil
+        do {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // 404: the repository has no releases yet.
+            guard (200..<300).contains(status) || status == 404 else { throw URLError(.badServerResponse) }
+            let found = status == 404 ? nil : try UpdateCheck.offer(from: data)
+            latest = found
+            let newer = found.flatMap { UpdateCheck.isNewer($0.version, than: current) ? $0 : nil }
+            lastChecked = .now
+            defaults.set(lastChecked, forKey: Self.checkedKey)
+            phase = .idle
+            if asked, newer != nil { defaults.removeObject(forKey: Self.skippedKey) }
+            offer = newer?.version == defaults.string(forKey: Self.skippedKey) ? nil : newer
+            if let offer, !asked {
+                remind(offer)
+                await installUnasked(offer)
+            }
+        } catch {
+            phase = .idle
+            problem = tr("Couldn't check for updates: %@", error.localizedDescription)
+        }
+    }
+
+    func skip() {
+        guard let offer else { return }
+        defaults.set(offer.version, forKey: Self.skippedKey)
+        self.offer = nil
+    }
+
+    // Download, check, then hand over to a small script that waits for this
+    // copy to quit, puts the new one in its place and opens it.
+    func install(_ offer: UpdateOffer, byItself: Bool = false) async {
+        guard phase == .idle else { return }
+        problem = nil
+        phase = .downloading
+        var staged: URL?
+        do {
+            let app = try await Self.stage(offer, bundleID: Bundle.main.bundleIdentifier ?? "",
+                                           team: Self.signingTeam(of: Bundle.main.bundleURL))
+            staged = app
+            phase = .installing
+            try handOver(to: app, version: offer.version, byItself: byItself)
+        } catch {
+            if let staged { Self.discard(staged) }
+            phase = .idle
+            problem = (error as? UpdateFailure)?.message ?? error.localizedDescription
+        }
+    }
+
+    // The new app, unpacked into a folder of its own once it has passed every
+    // check: the checksum, its bundle identifier and version, its signature.
+    //
+    // The checksum and an ad-hoc signature only show that the download is
+    // whole; that it is ours rests on the GitHub release it came from. A copy
+    // signed by a developer team asks for more: the same team's signature.
+    nonisolated static func stage(_ offer: UpdateOffer, bundleID: String, team: String?) async throws -> URL {
+        guard let checksumURL = offer.checksum else { throw UpdateFailure.noChecksum }
+        let (sum, _) = try await URLSession.shared.data(from: checksumURL)
+        guard let expected = UpdateCheck.digest(in: String(decoding: sum, as: UTF8.self)) else { throw UpdateFailure.noChecksum }
+        let (downloaded, response) = try await URLSession.shared.download(from: offer.archive)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("ai-usage-update-\(UUID().uuidString)", isDirectory: true)
+        let unpacked = folder.appendingPathComponent("app", isDirectory: true)
+        var passed = false
+        defer { if !passed { try? files.removeItem(at: folder) } }
+        try files.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        let zip = folder.appendingPathComponent("update.zip")
+        try files.moveItem(at: downloaded, to: zip)
+        guard try UpdateCheck.sha256(of: zip) == expected else { throw UpdateFailure.mismatch }
+        try run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path])
+        let apps = try files.contentsOfDirectory(at: unpacked, includingPropertiesForKeys: nil).filter { $0.pathExtension == "app" }
+        guard apps.count == 1, let app = apps.first,
+              let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+              info["CFBundleIdentifier"] as? String == bundleID,
+              info["CFBundleShortVersionString"] as? String == offer.version
+        else { throw UpdateFailure.wrongApp }
+        let signer = team.map { ["-R", "=anchor apple generic and certificate leaf[subject.OU] = \"\($0)\""] } ?? []
+        do {
+            try run("/usr/bin/codesign", ["--verify", "--deep", "--strict"] + signer + [app.path])
+        } catch {
+            throw UpdateFailure.unsigned
+        }
+        passed = true
+        return app
+    }
+
+    // Removes what `stage` unpacked and downloaded.
+    nonisolated static func discard(_ staged: URL) {
+        try? FileManager.default.removeItem(at: staged.deletingLastPathComponent().deletingLastPathComponent())
+    }
+
+    // The developer team that signed an app; nil when it was signed ad hoc.
+    nonisolated static func signingTeam(of app: URL) -> String? {
+        var code: SecStaticCode?
+        var details: CFDictionary?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &details) == errSecSuccess
+        else { return nil }
+        return (details as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    nonisolated private static func run(_ tool: String, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
+    }
+
+    // Waits for the app to quit and its collector to let go of the port, then
+    // moves the old copy aside and puts the new one in its place. The old copy
+    // is deleted once the new one has opened, and put back if it can't be
+    // copied or won't open. The arguments after the port are the command that
+    // opens an app.
+    nonisolated static let handOverScript = """
+        pid="$1"; new="$2"; target="$3"; port="$4"; shift 4
+        while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+        n=0
+        while [ "$n" -lt 75 ] && /usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do sleep 0.2; n=$((n+1)); done
+        old="$target.previous"
+        rm -rf "$old"
+        if mv "$target" "$old"; then
+          if /usr/bin/ditto "$new" "$target" && "$@" "$target"; then
+            rm -rf "$old"
+          else
+            rm -rf "$target"
+            mv "$old" "$target" && "$@" "$target"
+          fi
+        else
+          "$@" "$target"
+        fi
+        rm -rf "$(dirname "$(dirname "$new")")"
+        """
+
+    private func handOver(to staged: URL, version: String, byItself: Bool) throws {
+        let target = Bundle.main.bundleURL
+        let folder = target.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: folder.path) else { throw UpdateFailure.readOnly(folder.path) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // `-g` leaves the app in the background.
+        process.arguments = ["-c", Self.handOverScript, "update", String(ProcessInfo.processInfo.processIdentifier),
+                             staged.path, target.path, Self.collectorPort, "/usr/bin/open"] + (byItself ? ["-g"] : [])
+        try process.run()
+        defaults.set(version, forKey: Self.installingKey)
+        defaults.set(byItself, forKey: Self.byItselfKey)
+        NSApp.terminate(nil)
+    }
+
+    // After an update the new copy says so; if the version didn't change,
+    // the update didn't take.
+    private func reportLastInstall() {
+        guard let version = defaults.string(forKey: Self.installingKey) else { return }
+        defaults.removeObject(forKey: Self.installingKey)
+        if version == current {
+            notify(id: "update-installed-\(version)", title: tr("Updated to %@", version), body: nil)
+        } else {
+            problem = tr("Couldn't install version %@. Try again, or download it from the release page.", version)
+        }
+    }
+
+    // One notification per version, and only where notifications are allowed.
+    private func remind(_ offer: UpdateOffer) {
+        guard defaults.string(forKey: Self.remindedKey) != offer.version else { return }
+        defaults.set(offer.version, forKey: Self.remindedKey)
+        notify(id: "update-\(offer.version)", title: tr("Version %@ is available", offer.version),
+               body: tr("Open General in Settings to update."))
+    }
+
+    private func notify(id: String, title: String, body: String?) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            if let body { content.body = body }
+            try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }
+    }
+}
+
+// The Updates group under General.
+struct UpdateSettings: View {
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage(UpdateMode.preferenceKey) private var storedMode = UpdateMode.remind.rawValue
+    @State private var pointing = false
+    // A check started here: running, then done until the page is left.
+    @State private var asked = false
+    @State private var answered = false
+
+    var body: some View {
+        let mode = updater.mode
+        SettingsRow(tr("Version %@", updater.current)) {
+            HStack(spacing: 8) {
+                // A check asked for here always ends in something to read:
+                // this, the new version below, or why it failed.
+                if answered, updater.offer == nil, updater.problem == nil {
+                    Label(tr("Up to date"), systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                checkButton
+            }
+        }
+        Text(checkedText).font(.system(size: 11)).foregroundStyle(.secondary)
+        SettingsRow(tr("When a new version is out")) {
+            ChoiceStrip(options: updater.modes, selected: mode, title: \.title, help: \.help) { storedMode = $0.rawValue }
+        }
+        Text(updater.released ? mode.help : tr("This copy was built on this Mac, so new versions are never installed by themselves; you're only reminded."))
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        if let offer = updater.offer { offerView(offer) }
+        if let problem = updater.problem { SettingsIssue(problem) }
+    }
+
+    // Takes the accent colour under the pointer and while the check it
+    // started runs.
+    @ViewBuilder private var checkButton: some View {
+        let checking = updater.phase == .checking
+        let lit = (pointing && updater.phase == .idle) || (asked && checking)
+        let button = Button(checking ? tr("Checking…") : tr("Check for updates")) {
+            guard updater.phase == .idle else { return }
+            asked = true
+            answered = false
+            Task {
+                await updater.check(asked: true)
+                asked = false
+                answered = true
+            }
+        }
+        .disabled(updater.phase == .downloading || updater.phase == .installing)
+        Group {
+            if lit {
+                button.buttonStyle(.borderedProminent)
+            } else {
+                button.buttonStyle(.bordered)
+            }
+        }
+        .onHover { pointing = $0 }
+    }
+
+    private var checkedText: String {
+        guard let date = updater.lastChecked else { return tr("Not checked yet") }
+        let locale = AppLanguage.current.locale
+        let when = date.formatted(.dateTime.month().day().hour().minute().locale(locale))
+        guard updater.offer == nil else { return tr("Checked %@", when) }
+        // Its date shows why there is nothing newer: work that has not been
+        // released yet is not an update.
+        guard let latest = updater.latest, let released = latest.publishedAt else { return tr("Checked %@ · up to date", when) }
+        return tr("Checked %@ · the latest release is %@, from %@", when, latest.version,
+                  released.formatted(.dateTime.month().day().locale(locale)))
+    }
+
+    private func offerView(_ offer: UpdateOffer) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider().padding(.vertical, 2)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Version %@ is available", offer.version)).font(.system(size: 13, weight: .semibold))
+                    if let date = offer.publishedAt {
+                        Text(tr("Released %@", date.formatted(.dateTime.month().day().locale(AppLanguage.current.locale))))
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 12)
+                Button(installTitle) { Task { await updater.install(offer) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(updater.phase != .idle)
+            }
+            ForEach(offer.notes, id: \.self) { note in
+                Text("• " + note).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                Text(tr("Updating quits the app, replaces it and opens it again. Your settings stay."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(tr("Skip this version")) { updater.skip() }.disabled(updater.phase != .idle)
+                Link(tr("Release page"), destination: offer.page).font(.system(size: 12))
+            }
+        }
+    }
+
+    private var installTitle: String {
+        switch updater.phase {
+        case .downloading: return tr("Downloading…")
+        case .installing: return tr("Installing…")
+        default: return tr("Update now")
+        }
+    }
+}

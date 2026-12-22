@@ -7,7 +7,8 @@ designed to fit without scrolling at 480×320 and 800×480.
 ## What it shows
 
 - three providers per page below 680 pixels, or four at larger widths;
-- every available quota window, percentage, and reset time;
+- up to three quota windows per provider, the ones closest to running out, with
+  what is left and when they reset;
 - balance or model-token information when a provider supplies it;
 - provider freshness and collector connectivity;
 - automatic page changes every eight seconds when more providers are present.

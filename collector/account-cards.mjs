@@ -30,6 +30,14 @@ export function accountCards(local, remote, desktop) {
   return [...cards.values()];
 }
 
+// An extra account stays on this Mac unless it was set to publish.
 export function canPublish(provider) {
-  return !provider.accountSlot && provider.sourceKind !== "remote_snapshot" && provider.sourceKind !== "manual";
+  return !provider.accountSlot && (!provider.accountKey || provider.accountPublish === true) &&
+    provider.sourceKind !== "remote_snapshot" && provider.sourceKind !== "manual";
+}
+
+// The default account is published under the source's plain name: the hosted
+// dashboard may well show no other, and an alias is for this Mac.
+export function publishedName(provider) {
+  return provider.accountKey ? provider.name : provider.sourceName ?? provider.name;
 }

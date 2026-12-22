@@ -22,14 +22,16 @@ const MAX_LINE_LENGTH = 4 * 1024 * 1024;
 // yielded last time; re-reading it is pure waste. Entries for files the
 // latest scan did not visit (outside the mtime window, or deleted) are
 // evicted so the cache tracks the reporting window instead of growing
-// forever.
-const fileCache = new Map();
+// forever. One cache per folder: accounts are scanned side by side, and in a
+// shared one each would evict the others' files as not visited.
+const fileCaches = new Map();
+let lastScanFiles = 0;
 let lastScanHits = 0;
 let lastScanMisses = 0;
 
 // Test hook: cache occupancy plus hit/miss counters for the most recent scan.
 export function _cacheStats() {
-  return { files: fileCache.size, hits: lastScanHits, misses: lastScanMisses };
+  return { files: lastScanFiles, hits: lastScanHits, misses: lastScanMisses };
 }
 
 export function claudeProjectsDir(env = process.env) {
@@ -284,8 +286,14 @@ export async function estimateClaudeSessionLogTokenEstimates(
     unreadableEntries += 1;
   };
   const mtimeCutoffMs = league?.since ?? now - FILE_MTIME_WINDOW_MS;
+  const folder = claudeProjectsDir(env);
+  // Keep League's wider history window in its own cache namespace so it never
+  // bloats or gets evicted by the normal 7-day quota scan.
+  const cacheKey = league ? `${folder}\0league` : folder;
+  const fileCache = fileCaches.get(cacheKey) ?? new Map();
+  fileCaches.set(cacheKey, fileCache);
 
-  for await (const path of jsonlFiles(claudeProjectsDir(env), countUnreadable)) {
+  for await (const path of jsonlFiles(folder, countUnreadable)) {
     try {
       const metadata = await stat(path);
       if (metadata.mtimeMs >= mtimeCutoffMs) {
@@ -342,6 +350,7 @@ export async function estimateClaudeSessionLogTokenEstimates(
   for (const path of fileCache.keys()) {
     if (!visitedPaths.has(path)) fileCache.delete(path);
   }
+  lastScanFiles = fileCache.size;
 
   const coverageNote =
     [

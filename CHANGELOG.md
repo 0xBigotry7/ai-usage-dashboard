@@ -15,13 +15,29 @@ the version links below resolve once their tags are pushed.
 
 - League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
 - Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
-
 - League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
-
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
-
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.
-
+- Several accounts of one source on one Mac, each read through its own sign-in
+  folder or key. They share a stack of cards, one in front and the others'
+  edges behind it, and a number on the source's mark tells them apart. Extra
+  accounts stay on this Mac unless they are set to publish. See
+  [configuration](docs/configuration.md#several-accounts-of-one-source).
+- macOS: the app looks for a new release once a day and says so under
+  General. It can install one after checking its checksum, version and
+  signature. A copy built on your own Mac only ever reminds you.
+- macOS: the notch panel has a setting for screens with a notch and one for
+  screens without: always there, on hover, or off. A setting made before
+  carries over, and a screen without a notch then shows the panel on hover.
+- macOS: the sidebar can be dragged wider, or down to a strip of icons, and
+  starts out wide enough for every name.
+- macOS: the desktop widget speaks the language chosen in the app, right to
+  left in Arabic. It used to be in English only.
+- macOS: a switch at the foot of the sidebar stops the collector and starts
+  it again.
+- macOS: General ends in the version, the user guide and **Report a
+  problem…**, which opens a GitHub issue with the versions and each source's
+  state filled in. Nothing is sent until you submit it.
 - macOS Sources now supports passive, hybrid and active quota collection for Codex, Claude Code, Grok Build, Antigravity and Kimi Code. Existing settings keep their previous behavior.
 
 - macOS: cards can be put in any order. Hold a card and drag it; the
@@ -98,7 +114,64 @@ the version links below resolve once their tags are pushed.
   it keeps in local history: a top-up is not counted as spend, and no pace is
   shown until the readings span a full day.
 
+### Changed
+
+- macOS: the cards in the window stay in one row that slides sideways, as in
+  the notch panel, and come to rest on a whole card. They used to wrap onto a
+  second row.
+
 ### Fixed
+
+- macOS: dates follow the language chosen in the app, and the Mac's own format
+  when it speaks that language.
+- macOS: right to left, rings start at the top and the dial under the pointer is
+  the one that answers. Arrows point the way they lead.
+- macOS: a reset known only by its day holds until that day is over, on the
+  cards as in the collector. Limits turn red at your alert threshold on a plan's
+  page too.
+- macOS: moving a line on a card no longer forgets the place of a limit that is
+  missing from the current reading, and switching the history range quickly no
+  longer shows the range before.
+- macOS: cards read their resets to VoiceOver and offer their arrangements as
+  actions. The notch panel keeps still when Reduce Motion is on.
+- The desktop widget keeps the last reading, marked as such, while the collector
+  is away.
+- The hosted dashboard no longer turns a token estimate without its figures into
+  "0%", takes up to 32 sources per upload instead of 16, and an entry it refuses
+  no longer takes the place of a good one.
+- `/display` shows the limits closest to running out when a source has more than
+  three, not the first three it lists.
+- The local web page shows its first readings within seconds of a cold start
+  instead of up to a minute later.
+- Estimated balances keep their "≈" on `/display` and in the copied summary,
+  which marks estimated resets too. After the browser drops a wake lock, one
+  click turns it on again.
+- Missing numbers stay missing. A Codex answer without a credit balance or a
+  percentage showed 0, and a Codex log without a last-turn count dropped the
+  session's first reading.
+- OpenRouter: a key limit that never resets is measured against everything the
+  key has spent, not against this month.
+- Signing out of a source sticks. A timeout right after it no longer brings the
+  previous account's reading back.
+- Turning Claude Code off, or reading it passively, stops the Fable query too.
+- Several accounts of one source no longer push each other's session logs out of
+  the cache, which made every cycle read them all again.
+- A cloud snapshot whose body stalls is given up after 15 seconds instead of
+  holding up every later refresh.
+- `configure` and the cloud scripts keep the comments and other lines of
+  `~/.usage-hub/env`, write it atomically, and honour `USAGE_HUB_ENV_FILE`.
+  `KIMI_CODE_HOME` and `USAGE_HUB_DB` can be set in that file, and a path there
+  may start with `~/`.
+- The local web page works when `PORT` moves it off 3000.
+- The desktop widget leaves pay-as-you-go balances out instead of drawing them
+  as a percentage.
+- `ai-usage-hub menubar` says that the prebuilt app needs Apple silicon instead
+  of installing one that can't start on an Intel Mac.
+- macOS: starting the collector no longer freezes the app while it looks for
+  Node.js. The search runs in the background and gives up on any one
+  candidate, the login shell included, after 10 seconds.
+- An Antigravity source that is on but has no `agy` executable now says it is
+  not configured, instead of showing an internal error.
 
 - macOS: the app has an icon. Finder, Stage Manager, Mission Control,
   Spotlight and notifications showed a blank placeholder, because only the
@@ -193,6 +266,13 @@ the version links below resolve once their tags are pushed.
   the sign-in they depended on.
 - Every change in a source's state is written to the collector log with the
   reason the source gave.
+
+### Security
+
+- Asking a vendor's command line for its version no longer hands it the
+  collector's environment, with every other provider's keys in it.
+- Local paths and email addresses are taken out of error messages before a
+  snapshot is pushed to a hosted dashboard.
 
 ## [0.10.2] - 2026-08-04
 

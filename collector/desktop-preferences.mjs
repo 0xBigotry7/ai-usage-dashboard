@@ -5,13 +5,18 @@ import { createHash } from "node:crypto";
 import sources from "./desktop-sources.json" with { type: "json" };
 
 const catalog = new Map(sources.map(source => [source.id, source]));
-const defaults = { widgetEnabled: true, shortcuts: {}, sources: {} };
+const defaults = { widgetEnabled: true, language: null, shortcuts: {}, sources: {} };
 
 export async function readDesktopPreferences(path = join(homedir(), ".usage-hub", "desktop-connections.json")) {
   try {
     const data = JSON.parse(await readFile(path, "utf8"));
     if (data.version !== 1) throw new Error("Unsupported desktop configuration version");
-    return { widgetEnabled: data.widgetEnabled !== false, shortcuts: data.shortcuts ?? {}, sources: data.sources ?? {} };
+    return {
+      widgetEnabled: data.widgetEnabled !== false,
+      // The language picked in the macOS app; null while it follows the system.
+      language: typeof data.language === "string" ? data.language : null,
+      shortcuts: data.shortcuts ?? {}, sources: data.sources ?? {},
+    };
   } catch (error) {
     if (error.code === "ENOENT") return defaults;
     // A broken file must not silently resume account access.
@@ -36,10 +41,11 @@ export function sourceConfiguration(id, desktop, base) {
     }
     if (id === "claude-fable") overrides.USAGE_HUB_CLAUDE_OAUTH_USAGE = "1";
   }
-  // Fable uses the same account query. It cannot bypass the parent policy.
-  const parent = desktop?.sources?.claude?.method;
-  const blocked = id === "claude-fable" && parent !== undefined &&
-    !["default", "active"].includes(parent);
+  // Fable is read with Claude's own account query, so it follows Claude: not
+  // asked while Claude is off, or is read without asking.
+  const parent = desktop?.sources?.claude;
+  const blocked = id === "claude-fable" && (parent?.mode === "off" ||
+    (parent?.method !== undefined && !["default", "active"].includes(parent.method)));
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
@@ -62,11 +68,16 @@ function windowExpiry(window) {
 // Same staleness rule as the menu bar and the web dashboard: a manual
 // snapshot stays valid until its window ends; every other reading goes stale
 // with age.
-export function widgetSnapshot(snapshot, enabled, now = Date.now()) {
-  if (!enabled) return {enabled: false, pools: []};
+//
+// The sandboxed widget can't read the app's settings, so the language comes
+// along with the reading, also when readings are off: it still says so.
+export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = null) {
+  if (!enabled) return {enabled: false, language, pools: []};
   const pools = [];
   for (const provider of snapshot.providers) {
-    if (provider.state !== "ready") continue;
+    // A prepaid source has no share left to show; a cap set on an OpenRouter key
+    // is not what remains of the money.
+    if (provider.state !== "ready" || provider.billing === "prepaid") continue;
     const withQuota = provider.windows.filter(w => Number.isFinite(w.usedPercent));
     const window = withQuota.find(w => w.id === "weekly") ?? withQuota.at(-1);
     if (!window) continue;
@@ -90,5 +101,5 @@ export function widgetSnapshot(snapshot, enabled, now = Date.now()) {
     });
   }
   pools.sort((a,b) => Number(a.stale) - Number(b.stale) || a.remaining - b.remaining || a.id.localeCompare(b.id));
-  return {enabled: true, pools};
+  return {enabled: true, language, pools};
 }

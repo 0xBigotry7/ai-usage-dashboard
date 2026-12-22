@@ -53,6 +53,8 @@ final class NotchState: ObservableObject {
     @Published var notchHeight: CGFloat = 33
     @Published var panelWidth: CGFloat = NotchMetrics.openWidth
     @Published var scale: CGFloat = 1
+    // Whether the closed panel is drawn, or waits unseen for the pointer.
+    @Published var drawnClosed = true
 }
 
 // What grows out of the notch. Collapsed, it shows one source at a time on
@@ -68,12 +70,15 @@ struct NotchIsland: View {
     @State private var railMax: CGFloat = 0
     @State private var pointedCard: String?
     @State private var cardLanding: Landing?
+    @State private var movingStack: String?
     @State private var pointedBalance: String?
     // The system's light or dark; the panel's window follows it.
     @Environment(\.colorScheme) private var systemScheme
+    // With Reduce Motion on, the panel and its ears fade instead of moving.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
-    private var plans: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder) }
+    private var plans: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
     private var tickerPlans: [UsageProvider] {
         plans.filter { $0.state == "ready" && $0.gauge?.value != nil }
     }
@@ -82,7 +87,7 @@ struct NotchIsland: View {
     private var alertAtUsed: Double { Double(store.notificationThreshold) }
 
     var body: some View {
-        let showEars = !state.isOpen && !state.yielding && !tickerPlans.isEmpty
+        let showEars = !state.isOpen && !state.yielding && state.drawnClosed && (store.collectionStopped || !tickerPlans.isEmpty)
         let byDay = state.isOpen && systemScheme == .light
         let width = state.isOpen ? state.panelWidth : state.notchWidth + 2 * NotchMetrics.earWidth
         let height = state.isOpen ? openHeight : state.notchHeight
@@ -101,6 +106,8 @@ struct NotchIsland: View {
                 UnevenRoundedRectangle(bottomLeadingRadius: byDay ? 0 : radius, bottomTrailingRadius: byDay ? 0 : radius, style: .continuous)
                     .fill(Color.black)
                     .frame(width: width, height: byDay ? state.notchHeight : height)
+                    // A panel not drawn while closed comes out of the notch.
+                    .transition(state.drawnClosed || reduceMotion ? .opacity : .scale(scale: 0.16, anchor: .top).combined(with: .opacity))
             }
             if state.isOpen {
                 sheet(byDay: byDay)
@@ -114,14 +121,55 @@ struct NotchIsland: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: state.isOpen)
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: state.isOpen)
         .animation(.easeOut(duration: 0.2), value: showEars)
+    }
+
+    // One plan at a time beside the notch. With collecting switched off,
+    // the turn also comes to a line saying so, and the plans' last
+    // readings are dimmed.
+    @ViewBuilder private var ears: some View {
+        let turn = state.tick % (tickerPlans.count + (store.collectionStopped ? 1 : 0))
+        if turn == tickerPlans.count {
+            stoppedEars
+        } else {
+            planEars(tickerPlans[turn]).opacity(store.collectionStopped ? 0.55 : 1)
+        }
+    }
+
+    private var turnTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity)
+    }
+
+    private var stoppedEars: some View {
+        let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
+        return HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "pause.circle").frame(width: 15, height: 15)
+                // Short: the ear is narrow, and the pause sign says the rest.
+                Text(tr("Stopped")).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(width: NotchMetrics.earWidth - 14, alignment: .leading)
+            .padding(.leading, 14)
+
+            Color.clear.frame(width: state.notchWidth)
+
+            Text(time.map { tr("Data from %@", $0) } ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
+                .padding(.trailing, 14)
+        }
+        .foregroundStyle(.secondary)
+        .font(.system(size: 12.5, weight: .semibold))
+        .id("collection-stopped")
+        .transition(turnTransition)
+        .animation(.easeOut(duration: 0.25), value: state.tick)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(CollectorHealth(store: store).long)
     }
 
     // Left of the notch the source's mark and name, right of it the limit
     // that heads its card.
-    private var ears: some View {
-        let provider = tickerPlans[state.tick % tickerPlans.count]
+    private func planEars(_ provider: UsageProvider) -> some View {
         let tint = BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: true)
         // The limit on the first line of the card, in the order the user keeps.
         let order = KeptOrder.decode(UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
@@ -131,8 +179,9 @@ struct NotchIsland: View {
             HStack(spacing: 6) {
                 if let image = BrandAssets.image(for: provider.id) {
                     Image(nsImage: image).resizable().renderingMode(.template).scaledToFit().frame(width: 15, height: 15)
+                        .accountBadge(provider.accountNumber, size: 9, fill: tint, overhang: 2)
                 }
-                Text(accountBaseID(provider.id) == provider.id ? gaugeShortName(provider.name) : provider.shortName + "·" + (provider.name.components(separatedBy: " · ").last ?? "")).lineLimit(1).minimumScaleFactor(0.8)
+                Text(earName(provider)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(tint)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .leading)
@@ -150,10 +199,17 @@ struct NotchIsland: View {
         }
         .font(.system(size: 12.5, weight: .semibold))
         .id(provider.id)
-        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+        .transition(turnTransition)
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(provider.name + ", " + tr("%@ remaining", formatPercent(ring?.remainingPercent)))
+    }
+
+    // The source's short name, whose mark carries the account's number; for a
+    // local or remote slot the source's initials and the slot's name.
+    private func earName(_ provider: UsageProvider) -> String {
+        accountBaseID(provider.id) == provider.id || provider.accountNumber != nil ? gaugeShortName(provider.plainName)
+            : provider.shortName + "·" + (provider.name.components(separatedBy: " · ").last ?? "")
     }
 
     private func sheet(byDay: Bool) -> some View {
@@ -185,18 +241,22 @@ struct NotchIsland: View {
                 .frame(maxWidth: .infinity).frame(height: gaugeCardHeight * state.scale)
                 .padding(.top, 8)
         } else {
-            CardRail(count: plans.count, scale: state.scale, offset: $railOffset, maxOffset: $railMax) {
-                ForEach(plans) { provider in
-                    GaugeCard(
-                        provider: provider,
-                        merged: store.mergedSources(into: provider.id),
-                        alertAtUsed: alertAtUsed,
-                        openDetails: openDashboard
-                    )
-                    .cardScaled(state.scale)
-                    .modifier(CardMove(id: provider.id, order: plans.map(\.id), scale: state.scale, pointed: $pointedCard,
-                                       landing: $cardLanding, open: openDashboard) {
-                        cardOrder = KeptOrder.encode($0)
+            let stacks = cardStacks(plans)
+            CardRail(count: stacks.count, scale: state.scale, headroom: StackFront.headroom * state.scale,
+                     offset: $railOffset, maxOffset: $railMax) {
+                ForEach(stacks) { group in
+                    CardStack(group: group, motion: .pocket, scale: state.scale, moving: $movingStack) { provider in
+                        GaugeCard(
+                            provider: provider,
+                            merged: store.mergedSources(into: provider.id),
+                            alertAtUsed: alertAtUsed,
+                            openDetails: openDashboard
+                        )
+                        .cardScaled(state.scale)
+                    }
+                    .modifier(CardMove(id: group.id, order: stacks.map(\.id), scale: state.scale, pointed: $pointedCard,
+                                       landing: $cardLanding, above: movingStack == group.id, open: openDashboard) {
+                        cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
                     })
                 }
             }
@@ -233,6 +293,7 @@ struct NotchIsland: View {
     }
 
     private var updatedText: String {
+        if store.collectionStopped { return CollectorHealth(store: store).long }
         guard let date = store.lastUpdated else { return tr("Collector is starting…") }
         let text = freshnessText(date)
         return text.prefix(1).uppercased() + text.dropFirst()
@@ -288,7 +349,10 @@ final class NotchPanelController {
     private var hoverSince: Date?
     private var awaySince: Date?
     private var pollCount = 0
-    private var notchMidX: CGFloat = 0
+    // Where the panel is now, and on which screen.
+    private var place = NotchPlace(frame: .zero, visibleFrame: .zero, safeTop: 0, left: nil, right: nil)
+    private var placedOn: CGDirectDisplayID?
+    private var closedAt = Date.distantPast
     private var otherIslandRunning = false
     private var otherIslandPID: pid_t?
     private var otherIslandDropping = false
@@ -306,18 +370,26 @@ final class NotchPanelController {
 
     var isRunning: Bool { panel != nil }
 
-    // The built-in display, if it has a notch. Both auxiliary areas are only
-    // there when there's a camera housing to put stuff around.
-    private func notchScreen() -> NSScreen? {
-        NSScreen.screens.first {
-            $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
-        }
+    // The screen the closed panel lives on: the one with a notch, or else the
+    // first without, which is the one with the menu bar. A kind of screen
+    // that is switched off is passed over.
+    private func homeScreen() -> NSScreen? {
+        let screens = NSScreen.screens.filter { NotchMode.on($0) != .off }
+        return screens.first(where: NotchPlace.hasNotch) ?? screens.first
     }
 
-    // Puts the panel up and starts the 20 Hz pointer poll. A no-op on a Mac
-    // without a notch, or if it's already running.
+    // Puts the panel up and starts the 20 Hz pointer poll. A no-op if it's
+    // already running. Where no connected screen is to have it, it waits for
+    // one that is.
     func start() {
-        guard panel == nil, let screen = notchScreen() else { return }
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.screensChanged() }
+            }
+        }
+        guard panel == nil, let screen = homeScreen() else { return }
         let panel = NSPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -347,7 +419,8 @@ final class NotchPanelController {
         panel.orderFrontRegardless()
 
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            // On the main run loop, so on the main actor: no task for each turn.
+            MainActor.assumeIsolated { self?.poll() }
         }
         tickTimer = Timer.scheduledTimer(withTimeInterval: NotchMetrics.tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -355,57 +428,65 @@ final class NotchPanelController {
                 self.state.tick += 1
             }
         }
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.screensChanged() }
-        }
     }
 
     // Tears it all down; safe to call more than once.
     func stop() {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        takeDown()
+    }
+
+    private func takeDown() {
         pollTimer?.invalidate()
         tickTimer?.invalidate()
         pollTimer = nil
         tickTimer = nil
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        screenObserver = nil
         panel?.orderOut(nil)
         panel = nil
         state.isOpen = false
     }
 
-    // Lid closed, display unplugged, resolution changed: re-fit, or bail if
-    // the notched screen went away.
+    // Lid closed, display plugged in or out, resolution changed: re-fit, or
+    // take the panel down until a screen that is to have it is there.
     private func screensChanged() {
-        guard let screen = notchScreen() else { stop(); return }
-        layout(on: screen)
+        guard let screen = homeScreen() else { takeDown(); return }
+        if panel == nil { start() } else { layout(on: screen) }
     }
 
-    // The card size is a preference; follow it when it changes.
+    // The card size, and when the panel shows, are preferences; follow them
+    // when they change.
     func applyPreferences() {
-        guard panel != nil, let screen = notchScreen() else { return }
+        guard panel != nil else { return }
+        guard let screen = homeScreen() else { takeDown(); return }
         let scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
-        if scale != state.scale { layout(on: screen) }
+        let drawn = NotchMode.on(screen) == .always
+        if scale != state.scale || (!state.isOpen && (screen.displayID != placedOn || drawn != state.drawnClosed)) {
+            layout(on: screen)
+        } else if state.isOpen, let here = NSScreen.screens.first(where: { $0.displayID == placedOn }) {
+            // Not laid out again under the pointer; this is for when it closes.
+            state.drawnClosed = NotchMode.on(here) == .always
+        }
     }
 
     // Sizes the window for the *open* panel and centres it on the notch. The
     // window never resizes on open/close; SwiftUI animates inside it, and
     // `ignoresMouseEvents` keeps the closed state from eating clicks.
     private func layout(on screen: NSScreen) {
-        guard let panel, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return }
-        let notchWidth = max(120, screen.frame.width - left.width - right.width)
-        state.notchWidth = notchWidth
-        state.notchHeight = screen.safeAreaInsets.top
+        guard let panel else { return }
+        place = NotchPlace(screen)
+        placedOn = screen.displayID
+        state.notchWidth = place.notchWidth
+        state.notchHeight = place.notchHeight
+        state.drawnClosed = NotchMode.on(screen) == .always
         state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
         state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: screen.frame.width)
-        notchMidX = left.maxX + notchWidth / 2
         let size = NSSize(
             width: state.panelWidth + 2 * NotchMetrics.margin,
             height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) + NotchMetrics.margin
         )
         panel.setFrame(
-            NSRect(x: notchMidX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height),
+            NSRect(x: place.midX - size.width / 2, y: place.top - size.height, width: size.width, height: size.height),
             display: true
         )
     }
@@ -416,6 +497,7 @@ final class NotchPanelController {
         panel?.ignoresMouseEvents = !open
         guard state.isOpen != open else { return }
         state.isOpen = open
+        if !open { closedAt = Date() }
         panelLog.notice("notch panel \(open ? "opened" : "closed", privacy: .public)")
         hoverSince = nil
         awaySince = nil
@@ -433,18 +515,17 @@ final class NotchPanelController {
     // area because the window ignores mouse events while closed, so it'd
     // never get the enter event in the first place.
     private func poll() {
-        guard let screen = notchScreen() else { return }
+        guard let home = homeScreen() else { return }
         pollCount += 1
         if pollCount % 10 == 0 { findOtherIsland() }
         if pollCount % 4 == 0 { refreshYielding() }
         let point = NSEvent.mouseLocation
         let now = Date()
-        let top = screen.frame.maxY
-        let notchHeight = state.notchHeight
+        if !state.isOpen { followPointer(point, home: home, now: now) }
 
         if state.isOpen {
-            let height = NotchMetrics.openHeight(notchHeight: notchHeight, scale: state.scale)
-            let body = NSRect(x: notchMidX - state.panelWidth / 2, y: top - height, width: state.panelWidth, height: height + 2)
+            let height = NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale)
+            let body = NSRect(x: place.midX - state.panelWidth / 2, y: place.top - height, width: state.panelWidth, height: height + 2)
                 .insetBy(dx: -8, dy: -8)
             // A drag that leaves the panel is still a drag on the panel.
             if body.contains(point) || NSEvent.pressedMouseButtons != 0 || now < holdUntil {
@@ -458,18 +539,28 @@ final class NotchPanelController {
         }
 
         guard !state.yielding else { hoverSince = nil; return }
-        let band = NSRect(x: 0, y: top - notchHeight - 3, width: 0, height: notchHeight + 5)
-        let leftEar = NSRect(x: notchMidX - state.notchWidth / 2 - NotchMetrics.earWidth, y: band.minY, width: NotchMetrics.earWidth, height: band.height)
-        let rightEar = NSRect(x: notchMidX + state.notchWidth / 2, y: band.minY, width: NotchMetrics.earWidth, height: band.height)
-        let notch = NSRect(x: notchMidX - state.notchWidth / 2, y: band.minY, width: state.notchWidth, height: band.height)
-        // The notch itself belongs to the other island while that app runs.
-        let mine = leftEar.contains(point) || rightEar.contains(point) || (!otherIslandRunning && notch.contains(point))
-        guard mine else { hoverSince = nil; return }
+        guard place.opens(at: point, drawn: state.drawnClosed, notchTaken: otherIslandRunning) else { hoverSince = nil; return }
         if let since = hoverSince {
             if now.timeIntervalSince(since) >= NotchMetrics.dwell { setOpen(true) }
         } else {
             hoverSince = now
         }
+    }
+
+    // The closed panel waits on its home screen. The pointer pushed against
+    // the middle of another screen's top edge takes it there, and it goes
+    // home again once it has closed.
+    private func followPointer(_ point: CGPoint, home: NSScreen, now: Date) {
+        var wanted = home
+        if let under = NSScreen.at(point), under.displayID != home.displayID, NotchMode.on(under) != .off,
+           NotchPlace(under).edge.contains(point) {
+            wanted = under
+        }
+        guard wanted.displayID != placedOn else { return }
+        // Not before the panel has finished closing where it is.
+        if wanted.displayID == home.displayID, now.timeIntervalSince(closedAt) < 0.6 { return }
+        hoverSince = nil
+        layout(on: wanted)
     }
 
     // Whether the other island runs, and whether something is being dragged
@@ -480,7 +571,8 @@ final class NotchPanelController {
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: Self.otherIslandBundle).first
         otherIslandRunning = app != nil
         otherIslandPID = app?.processIdentifier
-        guard let pid = otherIslandPID else {
+        // Listing the windows is not free, and only a held button can drag.
+        guard let pid = otherIslandPID, NSEvent.pressedMouseButtons != 0 else {
             otherIslandDropping = false
             return
         }
@@ -507,13 +599,23 @@ final class NotchPanelController {
     }
 
     // For the demo export: the open panel in a window of its own, drawn the
-    // way the screen draws it.
+    // way the screen draws it. `--demo-notch-ears` draws the closed panel
+    // instead, at the turn of the line that says collecting is off when it is.
     static func demoBitmap(store: UsageStore) -> NSBitmapImageRep? {
         let state = NotchState()
-        state.isOpen = true
+        let ears = ProcessInfo.processInfo.arguments.contains("--demo-notch-ears")
+        // `--demo-plain-screen` draws it as on a screen without a notch.
+        if ProcessInfo.processInfo.arguments.contains("--demo-plain-screen") {
+            state.notchWidth = NotchPlace.standInWidth
+            state.notchHeight = NotchPlace.standInHeight
+        }
+        state.isOpen = !ears
+        state.tick = store.cardProviders.filter { $0.state == "ready" && $0.gauge?.value != nil }.count
         state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
         state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: 1470)
-        let size = NSSize(width: state.panelWidth, height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale))
+        let size = ears
+            ? NSSize(width: state.notchWidth + 2 * NotchMetrics.earWidth, height: state.notchHeight)
+            : NSSize(width: state.panelWidth, height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openDashboard: {}).modifier(SpeaksChosenLanguage()))

@@ -13,6 +13,10 @@ const PROVIDER_ORDER = [
   "grok",
   "antigravity",
 ];
+// Room for every built-in source with a few accounts each. The ingest route's
+// body limit is what really bounds an upload; this only stops a flood of
+// tiny entries.
+const MAX_PROVIDERS = 32;
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const PROVIDER_STATES = new Set([
   "ready",
@@ -43,18 +47,23 @@ function boundedNumber(value: unknown, minimum: number, maximum: number) {
   return Math.max(minimum, Math.min(maximum, value));
 }
 
+// An id is a key, so it is taken whole or refused. Cutting a long one short
+// could merge two providers into one card.
+function providerId(value: unknown) {
+  return typeof value === "string" && PROVIDER_ID_PATTERN.test(value)
+    ? value
+    : null;
+}
+
 function safeIso(value: unknown) {
   if (typeof value !== "string") return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+// null when the sender gave no count. Callers leave the field out or drop the
+// whole estimate; a made-up 0 would read as "nothing used".
 function boundedToken(value: unknown) {
-  const number = boundedNumber(value, 0, Number.MAX_SAFE_INTEGER);
-  return number === null ? 0 : Math.floor(number);
-}
-
-function optionalBoundedToken(value: unknown) {
   const number = boundedNumber(value, 0, Number.MAX_SAFE_INTEGER);
   return number === null ? null : Math.floor(number);
 }
@@ -65,18 +74,24 @@ function sanitizeTokenModel(value: unknown, basis: string) {
   const id = boundedString(input.id, 80);
   const label = boundedString(input.label, 60);
   const windowId = boundedString(input.windowId, 40);
-  const inputTokens = optionalBoundedToken(input.inputTokens);
-  const outputTokens = optionalBoundedToken(input.outputTokens);
-  const reasoningOutputTokens = optionalBoundedToken(
-    input.reasoningOutputTokens,
-  );
-  const cachedInputTokens = optionalBoundedToken(input.cachedInputTokens);
+  const estimatedTokens = boundedToken(input.estimatedTokens);
+  const inputTokens = boundedToken(input.inputTokens);
+  const outputTokens = boundedToken(input.outputTokens);
+  const reasoningOutputTokens = boundedToken(input.reasoningOutputTokens);
+  const cachedInputTokens = boundedToken(input.cachedInputTokens);
+  const requestCount = boundedToken(input.requestCount);
+  const usedPercent = boundedNumber(input.usedPercent, 0, 100);
+  const capacityTokens = boundedToken(input.capacityTokens);
   if (
     !id ||
     !label ||
+    estimatedTokens === null ||
     !/^[a-zA-Z0-9._:/-]+$/.test(id) ||
     (basis === "quota_percentage" &&
-      (!windowId || !/^[a-z0-9_]+$/.test(windowId))) ||
+      (!windowId ||
+        !/^[a-z0-9_]+$/.test(windowId) ||
+        usedPercent === null ||
+        capacityTokens === null)) ||
     /[\u0000-\u001f\u007f]/.test(label)
   ) {
     return null;
@@ -85,13 +100,12 @@ function sanitizeTokenModel(value: unknown, basis: string) {
     id,
     label,
     ...(windowId ? { windowId } : {}),
-    ...(basis === "quota_percentage"
-      ? {
-          usedPercent: boundedNumber(input.usedPercent, 0, 100) || 0,
-          capacityTokens: boundedToken(input.capacityTokens),
-        }
+    ...(basis === "quota_percentage" &&
+    usedPercent !== null &&
+    capacityTokens !== null
+      ? { usedPercent, capacityTokens }
       : {}),
-    estimatedTokens: boundedToken(input.estimatedTokens),
+    estimatedTokens,
     ...(basis === "session_logs" || basis === "api_usage"
       ? {
           ...(inputTokens !== null ? { inputTokens } : {}),
@@ -101,8 +115,8 @@ function sanitizeTokenModel(value: unknown, basis: string) {
             : {}),
         }
       : {}),
-    ...(basis === "api_usage"
-      ? { requestCount: boundedToken(input.requestCount) }
+    ...(basis === "api_usage" && requestCount !== null
+      ? { requestCount }
       : {}),
     ...(basis === "session_logs"
       ? {
@@ -119,12 +133,13 @@ function sanitizeTokenUsage(value: unknown) {
   const basis = boundedString(input.basis, 40);
   const rawPeriodId = boundedString(input.periodId, 40);
   const rawScope = boundedString(input.scope, 40);
-  const inputTokens = optionalBoundedToken(input.inputTokens);
-  const outputTokens = optionalBoundedToken(input.outputTokens);
-  const reasoningOutputTokens = optionalBoundedToken(
-    input.reasoningOutputTokens,
-  );
-  const cachedInputTokens = optionalBoundedToken(input.cachedInputTokens);
+  const totalTokens = boundedToken(input.totalTokens);
+  const inputTokens = boundedToken(input.inputTokens);
+  const outputTokens = boundedToken(input.outputTokens);
+  const reasoningOutputTokens = boundedToken(input.reasoningOutputTokens);
+  const cachedInputTokens = boundedToken(input.cachedInputTokens);
+  // The total is the estimate; without it there is nothing to show.
+  if (totalTokens === null) return null;
   if (
     basis !== "quota_percentage" &&
     basis !== "session_logs" &&
@@ -139,6 +154,10 @@ function sanitizeTokenUsage(value: unknown) {
     .sort((left, right) => right.estimatedTokens - left.estimatedTokens);
   if (models.length === 0) return null;
   if (basis === "quota_percentage") {
+    const usedPercent = boundedNumber(input.usedPercent, 0, 100);
+    const capacityTokens = boundedToken(input.capacityTokens);
+    // This kind is percentage × capacity, so it needs both.
+    if (usedPercent === null || capacityTokens === null) return null;
     return {
       basis,
       periodId:
@@ -150,9 +169,9 @@ function sanitizeTokenUsage(value: unknown) {
           ? rawScope
           : "calibrated_quota",
       estimated: true,
-      totalTokens: boundedToken(input.totalTokens),
-      capacityTokens: boundedToken(input.capacityTokens),
-      usedPercent: boundedNumber(input.usedPercent, 0, 100) || 0,
+      totalTokens,
+      capacityTokens,
+      usedPercent,
       windowId: boundedString(input.windowId, 40) || "weekly",
       models,
       assumption:
@@ -161,6 +180,7 @@ function sanitizeTokenUsage(value: unknown) {
     };
   }
   if (basis === "api_usage") {
+    const requestCount = boundedNumber(input.requestCount, 0, 1_000_000_000);
     return {
       basis,
       periodId:
@@ -170,19 +190,20 @@ function sanitizeTokenUsage(value: unknown) {
       scope:
         rawScope && TOKEN_SCOPES.has(rawScope) ? rawScope : "account",
       estimated: false,
-      totalTokens: boundedToken(input.totalTokens),
+      totalTokens,
       ...(inputTokens !== null ? { inputTokens } : {}),
       ...(outputTokens !== null ? { outputTokens } : {}),
       ...(reasoningOutputTokens !== null ? { reasoningOutputTokens } : {}),
       periodSeconds:
         boundedNumber(input.periodSeconds, 60, 31_536_000) || 604_800,
-      requestCount: boundedNumber(input.requestCount, 0, 1_000_000_000) || 0,
+      ...(requestCount !== null ? { requestCount } : {}),
       models,
       assumption:
         boundedString(input.assumption, 240) ||
         "Per-model usage from the provider's official usage API.",
     };
   }
+  const sessionCount = boundedNumber(input.sessionCount, 0, 1_000_000);
   return {
     basis,
     periodId:
@@ -192,14 +213,14 @@ function sanitizeTokenUsage(value: unknown) {
     scope:
       rawScope && TOKEN_SCOPES.has(rawScope) ? rawScope : "local_device",
     estimated: input.estimated === true,
-    totalTokens: boundedToken(input.totalTokens),
+    totalTokens,
     ...(inputTokens !== null ? { inputTokens } : {}),
     ...(cachedInputTokens !== null ? { cachedInputTokens } : {}),
     ...(outputTokens !== null ? { outputTokens } : {}),
     ...(reasoningOutputTokens !== null ? { reasoningOutputTokens } : {}),
     periodSeconds: boundedNumber(input.periodSeconds, 60, 31_536_000) || 604_800,
     periodStartAt: safeIso(input.periodStartAt),
-    sessionCount: boundedNumber(input.sessionCount, 0, 1_000_000) || 0,
+    ...(sessionCount !== null ? { sessionCount } : {}),
     models,
     assumption:
       boundedString(input.assumption, 240) ||
@@ -237,10 +258,10 @@ function sanitizeUsageDetails(value: unknown) {
 
 function sanitizeReadings(value: unknown) {
   return (Array.isArray(value) ? value : []).slice(0, 3).flatMap((reading) => {
-    const id = boundedString(reading?.id, 20);
+    const id = providerId(reading?.id);
     const name = boundedString(reading?.name, 40);
     const scope = boundedString(reading?.scope, 55);
-    if (!id || !PROVIDER_ID_PATTERN.test(id) || !name || !scope) return [];
+    if (!id || !name || !scope) return [];
     const rawWindows: unknown[] = Array.isArray(reading.windows) ? reading.windows : [];
     const windows = rawWindows.slice(0, 8)
       .map(sanitizeWindow)
@@ -296,11 +317,10 @@ function sanitizeSpend(value: unknown) {
 function sanitizeProvider(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
-  const id = boundedString(input.id, 20);
+  const id = providerId(input.id);
   const state = boundedString(input.state, 40);
   if (
     !id ||
-    !PROVIDER_ID_PATTERN.test(id) ||
     !state ||
     !PROVIDER_STATES.has(state)
   ) {
@@ -372,12 +392,14 @@ export function sanitizeRemoteSnapshot(value: unknown) {
     throw new Error("Snapshot must be an object");
   }
   const input = value as Record<string, unknown>;
+  // Validate first, cut after: an entry that is refused must not take the
+  // place of a good one further down the list.
   const providers = (Array.isArray(input.providers) ? input.providers : [])
-    .slice(0, 16)
     .map(sanitizeProvider)
     .filter(
       (provider): provider is NonNullable<typeof provider> => Boolean(provider),
-    );
+    )
+    .slice(0, MAX_PROVIDERS);
   if (providers.length === 0) {
     throw new Error("Snapshot has no valid providers");
   }
