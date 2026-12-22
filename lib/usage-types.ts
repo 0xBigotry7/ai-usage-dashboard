@@ -121,7 +121,8 @@ export type ProviderReading = {
 
 export type UsagePayload = {
   desktopShortcuts?: { gemini?: boolean; muse?: boolean };
-  generatedAt: string;
+  /** Null while the collector is still on its first round after starting. */
+  generatedAt: string | null;
   collector: {
     host?: string;
     version: string;

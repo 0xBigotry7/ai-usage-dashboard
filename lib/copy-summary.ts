@@ -2,9 +2,9 @@
 import {
   clamp,
   formatAge,
-  formatBalance,
   formatCountdown,
   formatPercent,
+  formatProviderBalance,
   formatUpdated,
 } from "./format";
 import {
@@ -17,7 +17,7 @@ import {
 import type { Provider } from "./usage-types";
 
 export type CopySummaryInput = {
-  generatedAt: string;
+  generatedAt: string | null;
   /** Providers currently visible on the dashboard. */
   providers: Provider[];
   resets: ResetLookup;
@@ -37,10 +37,7 @@ export function buildCopySummary({
       const usage = primary?.usedPercent != null
         ? `${primary.label} ${formatPercent(clamp(100 - primary.usedPercent))} remaining`
         : provider.balance
-          ? `${provider.balance.label} ${formatBalance(
-              provider.balance.value,
-              provider.balance.unit,
-            )}`
+          ? `${provider.balance.label} ${formatProviderBalance(provider.balance)}`
           : providerStateLabel(provider);
       const health = providerHealth(provider);
       const caveat =
@@ -50,7 +47,10 @@ export function buildCopySummary({
             ? ` · ${providerStateLabel(provider)}`
             : "";
       return `${provider.name}: ${usage}${
-        reset.resetsAt ? ` · resets ${formatCountdown(reset.resetsAt)}` : ""
+        // Same mark as on the card when the time is inferred from history.
+        reset.resetsAt
+          ? ` · resets ${reset.estimated ? "≈ " : ""}${formatCountdown(reset.resetsAt)}`
+          : ""
       }${caveat}`;
     }),
   ];

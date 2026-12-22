@@ -35,11 +35,12 @@ function tokenUsageContext(usage: TokenUsage) {
       ? ` (since ${formatShortDate(usage.periodStartAt)})`
       : ""
   }`;
-  const activity =
+  const [count, noun] =
     usage.basis === "api_usage"
-      ? `${formatNumber(usage.requestCount ?? 0)} requests`
-      : `${formatNumber(usage.sessionCount ?? 0)} sessions`;
-  return `${period} · ${tokenScopeLabel(usage)} · ${activity}`;
+      ? [usage.requestCount, "requests"]
+      : [usage.sessionCount, "sessions"];
+  const activity = count === undefined ? "" : ` · ${formatNumber(count)} ${noun}`;
+  return `${period} · ${tokenScopeLabel(usage)}${activity}`;
 }
 
 function tokenUsageOrder(usage: TokenUsage) {
@@ -120,9 +121,9 @@ export function ProviderTokenPanel({
                             model.capacityTokens ?? null,
                           )} weekly capacity`
                         : usage.basis === "api_usage"
-                          ? `${formatNumber(
-                              model.requestCount ?? 0,
-                            )} official API requests`
+                          ? model.requestCount === undefined
+                            ? "official usage API"
+                            : `${formatNumber(model.requestCount)} official API requests`
                           : "token_count deltas"}
                       {model.countedInTotal
                         ? ""

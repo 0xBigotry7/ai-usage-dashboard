@@ -117,6 +117,16 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- The hosted dashboard no longer turns a token estimate without its figures into
+  "0%", takes up to 32 sources per upload instead of 16, and an entry it refuses
+  no longer takes the place of a good one.
+- `/display` shows the limits closest to running out when a source has more than
+  three, not the first three it lists.
+- The local web page shows its first readings within seconds of a cold start
+  instead of up to a minute later.
+- Estimated balances keep their "≈" on `/display` and in the copied summary,
+  which marks estimated resets too. After the browser drops a wake lock, one
+  click turns it on again.
 - Missing numbers stay missing. A Codex answer without a credit balance or a
   percentage showed 0, and a Codex log without a last-turn count dropped the
   session's first reading.

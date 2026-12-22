@@ -2,12 +2,11 @@ import { memo } from "react";
 import {
   clamp,
   formatAge,
-  formatBalance,
   formatCountdown,
   formatPercent,
+  formatProviderBalance,
   formatQuotaReset,
   formatResetDate,
-  formatTokens,
   formatUpdated,
 } from "../../lib/format";
 import {
@@ -43,7 +42,11 @@ export const ProviderCard = memo(function ProviderCard({
   now: number;
 }) {
   const primary = getPrimaryWindow(provider);
-  const fiveHour = provider.windows.find((window) => window.id === "five_hour");
+  // The short window's reset is the one a user waits for, so it gets the hero
+  // slot, unless the source listed the window without a reading.
+  const fiveHour = provider.windows.find(
+    (window) => window.id === "five_hour" && window.usedPercent !== null,
+  );
   const resetWindow = fiveHour ?? primary;
   const keyReset = lookupReset(resets, provider.id, resetWindow);
   const bars = normalizeBars(history, provider);
@@ -157,9 +160,7 @@ export const ProviderCard = memo(function ProviderCard({
       {provider.balance ? (
         <div className="balance-chip">
           <span>{provider.balance.label}</span>
-          <b>{provider.balance.unit === "tokens"
-            ? `${provider.balance.approximate ? "≈" : ""}${formatTokens(provider.balance.value)} tokens`
-            : formatBalance(provider.balance.value, provider.balance.unit)}</b>
+          <b>{formatProviderBalance(provider.balance)}</b>
         </div>
       ) : null}
 

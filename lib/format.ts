@@ -1,5 +1,5 @@
 /** Pure display formatters shared by the dashboard client components. */
-import type { BalanceSpend } from "./usage-types";
+import type { BalanceSpend, Provider } from "./usage-types";
 
 export function clamp(value: number) {
   return Math.max(0, Math.min(100, value));
@@ -51,6 +51,21 @@ export function formatBalance(
       ? formatNumber(value)
       : new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value);
   return `${prefix}${amount}${suffix}`;
+}
+
+/**
+ * A provider's balance as every view shows it: tokens in short form, money
+ * and credits in full, "≈" in front of a figure the source only estimates.
+ */
+export function formatProviderBalance(
+  balance: NonNullable<Provider["balance"]>,
+  maximumFractionDigits?: number,
+) {
+  const amount =
+    balance.unit === "tokens"
+      ? `${formatTokens(balance.value)} tokens`
+      : formatBalance(balance.value, balance.unit, maximumFractionDigits);
+  return `${balance.approximate ? "≈" : ""}${amount}`;
 }
 
 // The collector sums a seven-day window, but readings land on five-minute
