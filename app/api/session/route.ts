@@ -5,6 +5,7 @@ import {
   viewerCookie,
 } from "../../../lib/remote-auth";
 
+/** Tells the page whether this browser already holds a valid session. */
 export async function GET(request: Request) {
   return Response.json(
     { authenticated: await isViewerAuthorized(request) },
@@ -12,6 +13,7 @@ export async function GET(request: Request) {
   );
 }
 
+/** Trades the view code for a session cookie. */
 export async function POST(request: Request) {
   let payload: unknown;
   try {
@@ -42,6 +44,10 @@ export async function POST(request: Request) {
   );
 }
 
+/**
+ * Signs this browser out by clearing its cookie. A cookie copied elsewhere
+ * stays valid until VIEW_TOKEN is changed; see lib/remote-auth.ts.
+ */
 export async function DELETE() {
   return Response.json(
     { authenticated: false },

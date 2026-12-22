@@ -16,6 +16,7 @@ const GITHUB_COPILOT = {
     "GitHub token is not usable; a fine-grained token with Plan: read permission is required.",
 };
 
+// The report covers a UTC calendar month, so the count starts over with the next.
 function nextMonthUtc() {
   const now = new Date();
   return new Date(

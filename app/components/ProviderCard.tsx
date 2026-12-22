@@ -27,6 +27,11 @@ import { ProviderLogo, brandAccent } from "../provider-logo";
 import { ProviderTokenPanel } from "./ProviderTokenPanel";
 import { WindowRow } from "./WindowRow";
 
+/**
+ * One subscription. The hero shows the primary window; below it come every
+ * window, the balance, the source's own details and, folded away, the token
+ * estimates. A source that is not ready shows what went wrong instead.
+ */
 export const ProviderCard = memo(function ProviderCard({
   provider,
   history,

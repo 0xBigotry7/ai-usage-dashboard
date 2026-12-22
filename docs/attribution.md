@@ -61,11 +61,19 @@ part of [Lobe Icons](https://github.com/lobehub/lobe-icons), under the MIT
 license. They are copied into this repository and application bundles so the
 clients do not make third-party icon requests.
 
-The current local asset set contains seven icons: Claude, Codex, OpenAI, Kimi,
-DeepSeek, OpenRouter, and GitHub Copilot. Lobe Icons supplies the artwork but
-does not grant rights to the represented product names or trademarks. Those
-remain the property of their respective owners. See
+The set holds twelve marks: Antigravity, Claude, Codex, Cursor (worn by the Grok
+Build card), DeepSeek, Gemini, GitHub, GitHub Copilot, Kimi, OpenAI, OpenCode,
+and OpenRouter. `palette.json` holds the colors; a source without one there, such
+as OpenRouter, keeps the color its adapter sends. Lobe Icons supplies the artwork but does not grant rights to the represented product names
+or trademarks. Those remain the property of their respective owners. See
 [Third-party notices](../THIRD_PARTY_NOTICES.md).
+
+In the macOS app some marks move while the pointer rests on their card. The
+motion is drawn in code for this project (`MarkMotion.swift`), modeled on what
+each product shows in its own interface; only DeepSeek's swimming whale is an
+invention of this project. No animation file, sprite, or code of
+theirs is included. The app's own icon is drawn in code as well
+(`AppIcon.swift`).
 
 ## Direct dependencies
 
@@ -73,12 +81,12 @@ The lockfile is the authoritative version record.
 
 | Package | Role | License |
 | --- | --- | --- |
+| [vinext](https://github.com/cloudflare/vinext) | Runs the Next.js app; the npm package's only runtime dependency | MIT |
 | [Next.js](https://github.com/vercel/next.js) | Application framework | MIT |
 | [React](https://github.com/facebook/react) | UI runtime | MIT |
 | [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) | D1 schema and queries | Apache-2.0 |
 | [Cloudflare Workers SDK](https://github.com/cloudflare/workers-sdk) | Runtime plugin and deployment tooling | MIT OR Apache-2.0 |
 | [Vite](https://github.com/vitejs/vite) | Build tool | MIT |
-| [Lobe Icons](https://github.com/lobehub/lobe-icons) | Source of bundled provider SVG artwork | MIT |
 
 ## Provider references
 
@@ -87,15 +95,19 @@ The lockfile is the authoritative version record.
 - [OpenAI Organization Usage API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage)
 - [OpenRouter current API key usage](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key)
 - [DeepSeek user balance API](https://api-docs.deepseek.com/api/get-user-balance/)
+- [OpenCode Go](https://opencode.ai/docs/go/)
+- [Claude Code status line](https://code.claude.com/docs/en/statusline)
 - [GitHub billing AI credit usage](https://docs.github.com/en/rest/billing/usage)
 - [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/)
 
 ## Trademark and affiliation
 
-AI Usage Dashboard is not affiliated with, endorsed by, or sponsored by OpenAI,
-Moonshot AI, Cloudflare, CodexBar, Lobe Icons, or ccusage. Product names, model
-names, logos, and trademarks belong to their respective owners. Their inclusion
-identifies compatible services and does not imply endorsement.
+AI Usage Dashboard is not affiliated with, endorsed by, or sponsored by any of
+the companies or projects named here, including Anthropic, Apple, Cloudflare,
+DeepSeek, GitHub, Google, Meta, Moonshot AI, OpenAI, OpenCode, OpenRouter, xAI,
+CodexBar, Lobe Icons, and ccusage. Product names, model names, logos, and
+trademarks belong to their respective owners. Their inclusion identifies
+compatible services and does not imply endorsement.
 
 ## Quota collection choices
 

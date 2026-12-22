@@ -8,6 +8,11 @@ type EstimateResetInput = {
   now?: number;
 };
 
+/**
+ * For sources that report a percentage but not when it resets. Usage only ever
+ * climbs within a cycle, so a drop marks a reset; the next one is that moment
+ * plus whole cycles. Returns null until a drop has been seen.
+ */
 export function estimateNextResetAt({
   providerId,
   windowId,
@@ -32,6 +37,7 @@ export function estimateNextResetAt({
         new Date(right.capturedAt).getTime(),
     );
 
+  // The latest drop wins: an old anchor drifts further with every cycle.
   let resetAnchor: number | null = null;
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1];
@@ -39,6 +45,7 @@ export function estimateNextResetAt({
     if (
       previous.usedPercent === null ||
       current.usedPercent === null ||
+      // Less than a point down is rounding on the provider's side.
       previous.usedPercent - current.usedPercent < 1
     ) {
       continue;

@@ -2,12 +2,22 @@ import AppKit
 import SwiftUI
 import WidgetKit
 
+// The settings the app shares with the collector, in
+// ~/.usage-hub/desktop-connections.json: which sources are on, how each is
+// read, and the keys and paths typed into the Sources page. It holds keys in
+// plain text, so it is written readable by its owner only.
+
+// One setting of a source, from collector/desktop-sources.json. The collector
+// reads the same file, so both know the same fields.
 struct SourceField: Decodable, Identifiable {
     let key: String
     let label: String
     let kind: String
     var id: String { key }
 }
+
+// A source as that file describes it. `supportsMethods` is a list of its own:
+// only these can be read from local files as well as by asking.
 struct SourceSetup: Decodable, Identifiable {
     let id, name, method, help: String
     let fields: [SourceField]
@@ -65,6 +75,7 @@ struct ConnectionChoice: Codable {
         accounts = (try? container.decodeIfPresent([SourceAccount].self, forKey: .accounts)) ?? []
     }
 }
+
 struct DesktopChoices: Codable {
     var version = 1
     var widgetEnabled = true
@@ -85,6 +96,7 @@ struct DesktopChoices: Codable {
         sources = try container.decodeIfPresent([String: ConnectionChoice].self, forKey: .sources) ?? [:]
     }
 }
+
 @MainActor
 final class DesktopPreferences: ObservableObject {
     static let shared = DesktopPreferences()
@@ -92,6 +104,8 @@ final class DesktopPreferences: ObservableObject {
     @Published var issue: String?
     let catalog: [SourceSetup]
     private let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".usage-hub/desktop-connections.json")
+    // Set when the file is there but can't be read. Saving is refused from then
+    // on: writing the defaults over it would wipe the user's keys.
     private var unreadable = false
 
     init() {
@@ -119,6 +133,8 @@ final class DesktopPreferences: ObservableObject {
         if choices.language != chosen { save { $0.language = chosen } }
     }
 
+    // Writes a new file beside the old one and renames it into place, so the
+    // collector never reads half a file and a failed save leaves the old one.
     @discardableResult func save(_ change: (inout DesktopChoices) -> Void) -> Bool {
         guard !unreadable else { return false }
         var updated = choices

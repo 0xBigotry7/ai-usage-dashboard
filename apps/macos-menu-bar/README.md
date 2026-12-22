@@ -1,22 +1,72 @@
 # macOS dashboard and desktop widgets
 
+[中文版](README.zh-CN.md)
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/overview-light.png">
+  <img src="../../docs/images/menu-bar-overview.png" alt="The overview in the app window, with made-up readings" width="880">
+</picture>
+
+- [Cards](#cards) · [Notch panel](#notch-panel) ·
+  [Menu bar](#menu-bar) · [Desktop widget](#add-a-desktop-widget)
+- [Sources](#choose-data-sources) · [Quota methods](#choose-a-quota-method) ·
+  [Several accounts](#several-accounts-of-one-source)
+- [Settings](#settings-in-the-app) · [Updates](#updates) ·
+  [Language](#language)
+- [Build and run](#build-and-run) ·
+  [Demo and screenshots](#offline-demo-and-documentation-screenshots)
+
 Open the app from Applications. The window lists its pages down the side: the
-overview, each source, token usage and history, and the settings, which are
-grouped into **General**, **Appearance**, **Other places** and **Sources**.
+overview, each source, pay-as-you-go balances, token usage and history, and the
+settings, which are grouped into **General**, **Appearance**, **Other places** and **Sources**.
 Drag the sidebar's edge to change its width, down to a strip of icons, and
 double-click the edge to fit the names again. In the menu bar popover the
 settings groups are tabs.
 
 Under **Other places**, **Menu bar icons** is off by default, and **Desktop
 widget readings** separately controls whether a placed widget can show quota
-readings. The app creates no floating windows other than the notch panel.
+readings. Only the notch panel floats above other windows.
 
 The switch at the foot of the sidebar stops the collector and starts it
 again. While it is stopped, nothing is read and the cards keep their last
 readings. A collector you started yourself, with `npm run collector` for
 example, is not the app's to stop: the app only stops reading it.
 
+## Cards
+
+A card draws every limit that can stop your work as a ring, filled by what is
+left. Limits on one allowance sit inside each other, the longest outermost. A
+second allowance in the same plan, such as Claude models in Antigravity, gets
+a smaller dial. Rings keep the source's colour until a limit reaches the
+**Alert at** line, then turn red.
+
+| To | Do this |
+| --- | --- |
+| Choose which limit the reset bar counts down | Click its ring or its line. The bar moves on by itself after 5 seconds and holds still under the pointer. |
+| Change the big number and the main dial | Drag its lines into another order; the first one leads. |
+| Move a card | Hold it for a moment, then drag. The others make room. |
+| Switch the dial's arrangement | Click the dots at the foot of the card. A card with only one arrangement has none. |
+| See everything about a source | Click the card. |
+
+A source without a limit shows its token count instead. Balances you top up,
+such as DeepSeek and OpenRouter, are listed under the cards with what was
+spent over seven days and, once the readings span a day, roughly how many days
+are left.
+
+Some marks move while the pointer rests on the card: those of Claude, Codex,
+Grok Build, Antigravity and OpenCode the way they do in their own products, and
+DeepSeek's whale with a swim of ours. **Reduce motion** in System Settings keeps
+every mark still.
+
+<img src="../../docs/images/source-detail.png" alt="A source's page: rings, limits and reset times, a seven-day trend and today's tokens" width="880">
+
+A source's page adds the pace you are on, its trend over 24 hours, 7 days or
+30 days, and the tokens recorded on this Mac. **Token usage** and **History**
+in the sidebar put all sources side by side.
+
 ## Notch panel
+
+<img src="../../docs/images/notch-panel.png" alt="The open notch panel: a row of cards on black" width="880">
 
 The panel has one setting for screens with a notch and one for screens
 without, under **Other places**. Both are off to begin with.
@@ -31,6 +81,20 @@ With several screens connected, the panel stays on the one with the notch and
 opens on another when the pointer is pushed against the middle of its top
 edge.
 
+**Size** scales the panel; the window always keeps its own size. In light mode
+the open panel keeps only a strip as high as the notch black and lays the
+cards on glass below it. While the dictation app Blurt is listening, the
+readings beside the notch fade out to leave it the room.
+
+## Menu bar
+
+**Menu bar icons** puts up to six plans in the menu bar, each with its mark
+and the share left. `*` marks an old reading and `—` a plan with none. Beside
+a notch there is little room, and macOS hides an item that doesn't fit, so
+there it shows only the plan with the least left. Click it for the same cards,
+source pages and settings as in the window. Pay-as-you-go balances, token usage
+and history have pages of their own only in the window.
+
 ## Several accounts of one source
 
 A source's accounts share one place in the row. The card in front is read as
@@ -39,6 +103,19 @@ which account it is, and click to bring it to the front. A number on the
 source's mark tells the accounts apart. See
 [configuration](../../docs/configuration.md#several-accounts-of-one-source)
 for how to add one.
+
+## Settings in the app
+
+| Page | What it sets |
+| --- | --- |
+| General | Notifications and the **Alert at** line (50% to 95% used), **Launch at login**, updates, and at the foot the version, the **User guide** and **Report a problem…** |
+| Appearance | How opaque the glass is, how fast the reset bar moves on, how far a card rises under the pointer, the language, the order of the cards, and whether [AI Usage League](../../docs/league.md) is shown |
+| Other places | The notch panel, the menu bar icons and the desktop widget |
+| Sources | What each source reads, how, and whether it is working |
+
+An alert fires once per limit and cycle, and only after you allow
+notifications. **Report a problem…** opens a GitHub issue with the versions
+and each source's state filled in; nothing is sent until you submit it.
 
 ## Updates
 
@@ -60,7 +137,10 @@ show up as updates.
 The app follows the system language when it speaks it: English, Simplified
 and Traditional Chinese, Japanese, Korean, Arabic (right to left), Spanish and
 French. Pick one under **Appearance › Language** to override; it switches in
-place. The English wording is the lookup key (`tr()` in `Localization.swift`,
+place. Dates follow the language too, in the Mac's own format, such as a 24-hour
+clock, when the Mac speaks the same one.
+
+The English wording is the lookup key (`tr()` in `Localization.swift`,
 tables in `Translations.swift`), so a string with no entry, such as a note the
 collector sends, shows up in English rather than blank. Adding a string to the
 UI means adding its translations too; `LocalizationTests` fails if one
@@ -76,17 +156,19 @@ language has an entry the others don't.
 
 Small shows the connected quota pool with the least remaining allowance,
 prioritizing fresh readings, and its reset time when available. Medium and
-large show up to three and six pools. Click a pool to open the native details,
-including its product readings where available. WidgetKit schedules updates
-and may defer the requested 15-minute refresh. A stopped collector produces
-an offline state. Switching **Widget updates** off hides readings on the
+large show up to three and six pools. Click a pool to open its details in a
+small window of its own, with its product readings where available. WidgetKit schedules updates
+and may defer the requested 15-minute refresh. While the collector is stopped
+the widget keeps its last reading, marked with a clock, and leaves out limits
+that have been renewed since. Pay-as-you-go balances have no percentage and are
+not shown. Switching **Desktop widget readings** off hides readings on the
 next system reload. Placement and removal belong to macOS.
 
 The widget speaks the language chosen in the app, or the system's while the
 app follows it. Its description in the widget gallery is shown by macOS, which
 may keep the language the widget was first registered in.
 
-The order of the cards (drag them in the app, or under **Settings › Cards**)
+The order of the cards (drag them in the app, or use **Settings › Appearance**)
 is the app's own and isn't shared with the widget.
 
 ## Choose data sources
@@ -112,41 +194,7 @@ in that file in plaintext. There is no web API for writing connection
 settings. The sandboxed widget reads only a minimal local quota summary
 from `http://127.0.0.1:4317/api/widget` and receives no credentials.
 
-Run from source:
-
-```bash
-npm run local
-npm run menubar
-```
-
-Build a standalone `.app`:
-
-```bash
-npm run build:menubar
-open "dist/AI Usage Dashboard Menu Bar.app"
-```
-
-The build reads its version from the root `package.json`, bundles the loopback
-collector and SVG provider logos, and applies an ad-hoc signature so native
-login-item registration can work for local builds. The packaged app bundles the
-collector's JavaScript but not a Node.js runtime: it starts the collector with
-your installed Node.js 22.13 or newer, searched in `USAGE_HUB_NODE` (if set),
-the Homebrew and `/usr/local` paths, nvm, mise, and asdf installs, and finally
-the login shell's `PATH`. If none qualifies, the menu bar item shows `AI ⚠` and
-the popover explains what to install; collector output is logged to
-`~/Library/Logs/AIUsageDashboard/collector.log`. `npm run menubar` development
-still needs `npm run collector` in another terminal. Keep the app in
-`/Applications` before enabling **Launch at Login**. macOS may ask you to confirm
-it under **System Settings › General › Login Items**.
-
-The packaged app probes only its loopback `/healthz` endpoint every 15 seconds.
-If its owned collector exits, it restarts it with bounded backoff; a healthy
-collector already listening on port 4317 is adopted instead of duplicated.
-Provider request cadence and backoff remain controlled by the collector itself.
-
-The application requires macOS 14 or newer.
-
-### Choose a quota method
+## Choose a quota method
 
 Open **Sources → Edit** for Codex, Claude Code, Grok Build, Antigravity or
 Kimi Code. **Collect** controls whether a source runs. **Quota** controls how
@@ -188,6 +236,44 @@ For example, a Kimi snapshot with synthetic data looks like this.
 {"capturedAt":"2026-01-01T00:00:00Z","report":{"usage":{"used":2,"limit":10}}}
 ```
 
+## Build and run
+
+Run from source, in two terminals:
+
+```bash
+npm run local       # the collector and the web dashboard
+npm run menubar     # the app
+```
+
+The app run this way has no collector of its own. `npm run collector` starts
+one without the web dashboard.
+
+Build a standalone `.app`:
+
+```bash
+npm run build:menubar
+open "dist/AI Usage Dashboard Menu Bar.app"
+```
+
+The build reads its version from the root `package.json`, bundles the loopback
+collector and SVG provider logos, and applies an ad-hoc signature so native
+login-item registration can work for local builds. The packaged app bundles the
+collector's JavaScript but not a Node.js runtime: it starts the collector with
+your installed Node.js 22.13 or newer, searched in `USAGE_HUB_NODE` (if set),
+the Homebrew and `/usr/local` paths, nvm, mise, asdf, and fnm installs, and
+finally the login shell's `PATH`. If none qualifies, the window and the popover
+explain what to install, and the menu bar item shows only `AI`; collector output
+is logged to `~/Library/Logs/AIUsageDashboard/collector.log`. Keep the app in
+`/Applications` before enabling **Launch at Login**. macOS may ask you to confirm
+it under **System Settings › General › Login Items**.
+
+The packaged app probes only its loopback `/healthz` endpoint every 15 seconds.
+If its owned collector exits, it restarts it with bounded backoff; a healthy
+collector already listening on port 4317 is adopted instead of duplicated.
+Provider request cadence and backoff remain controlled by the collector itself.
+
+The application requires macOS 14 or newer.
+
 ## Offline demo and documentation screenshots
 
 ```bash
@@ -196,11 +282,17 @@ node scripts/capture-menu-bar-preview.mjs
 ```
 
 `--demo` is handled before collector startup and before session or API access.
-It displays six synthetic providers in a dedicated preview window and disables
-account settings. `--demo-page settings` (or a provider id) opens it on that
-page, `--demo-width 640` sets the window width in points, and
-`--demo-export /tmp/shot.png` writes a PNG and quits without showing anything,
-which is handy for checking a layout in every language:
+It shows made-up cards of every shape in a window of its own and disables
+account settings. More flags help when checking a layout:
+
+| Flag | Effect |
+| --- | --- |
+| `--demo-page settings` | Opens a page: `overview`, `tokens`, `history`, `prepaid`, `settings`, `general`, `appearance`, `otherPlaces`, `sources`, or a source's id |
+| `--demo-width 640` | Sets the window's width in points |
+| `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
+| `--demo-export /tmp/shot.png` | Writes the window to a PNG and quits |
+| `--demo-export-notch /tmp/notch.png` | Writes the open notch panel to a PNG and quits; add `--demo-notch-ears` for the closed one |
+| `-appLanguage ar` | Uses that language |
 
 ```bash
 for lang in en zh-Hans ar; do
@@ -209,9 +301,9 @@ for lang in en zh-Hans ar; do
 done
 ```
 
-The capture script renders only the app's own demo content
-to `docs/images/menu-bar-overview.png`; it does not capture the desktop.
-The demo uses illustrative values.
+The capture script draws every picture in `docs/images`, in English and
+Simplified Chinese, from the app's own demo. It never captures the desktop.
+Run it again after changing the interface.
 
 The public build contains no preconfigured remote host, SSH command, private
 snapshot path, account cookie, or credential. Custom snapshot integration stays

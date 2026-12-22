@@ -69,6 +69,7 @@ final class UsageHistory: ObservableObject {
 
     nonisolated static func key(_ provider: String, _ window: String) -> String { "\(provider)/\(window)" }
 
+    // As held, whatever the range; `isReading` says whether that is the one wanted.
     func points(_ provider: String, _ window: String) -> [HistoryPoint] {
         series[Self.key(provider, window)] ?? []
     }
@@ -354,12 +355,15 @@ struct HistoryChart: View {
         }
     }
 
+    // A line's reading by the pointer, unless the closest one is too far off to
+    // speak for that moment.
     private func nearest(_ line: HistorySeries, to date: Date) -> HistoryPoint? {
         let closest = line.points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
         guard let closest, abs(closest.date.timeIntervalSince(date)) <= range.reach else { return nil }
         return closest
     }
 
+    // The little table that follows the pointer.
     private func readings(at date: Date) -> some View {
         let found = series.compactMap { line in nearest(line, to: date).map { (line, $0) } }
         return VStack(alignment: .leading, spacing: 2) {
@@ -400,6 +404,7 @@ struct HistoryChart: View {
     }
 }
 
+// A short sample of a line, dashed the way it is drawn.
 private struct LegendStroke: View {
     let color: Color
     let dash: [CGFloat]

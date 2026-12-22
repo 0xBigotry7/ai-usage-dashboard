@@ -8,8 +8,10 @@ struct MenuPresentationCheck {
         assert(menuTokenCaption(basis: "api_usage", period: "weekly_cycle") == "Cycle · ")
         let json = try! JSONSerialization.jsonObject(with: menuBarDemoData()) as! [String: Any]
         let providers = json["providers"] as! [[String: Any]]
-        assert(providers.count == 7)
-        assert(Set(providers.compactMap { $0["id"] as? String }).count == 7)
+        assert(providers.count == 8)
+        assert(Set(providers.compactMap { $0["id"] as? String }).count == 8)
+        // Two accounts of one source, so the demo shows a stack.
+        assert(providers.compactMap { $0["accountNumber"] as? Int } == [1, 2])
         // One card for each shape a gauge takes: a single limit, limits on one
         // allowance, and two allowances in one plan.
         let gauges = providers.compactMap { $0["gauge"] as? [String: Any] }

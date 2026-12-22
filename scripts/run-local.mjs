@@ -1,3 +1,5 @@
+// `npm run local`: the collector and the web dashboard in one terminal. If either
+// dies, both stop, so a half-running setup never looks fine.
 import { spawn } from "node:child_process";
 
 const commands = [
@@ -29,6 +31,7 @@ function stop(exitCode = 0) {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill("SIGTERM");
+  // Half a second for the collector to close its database.
   setTimeout(() => process.exit(exitCode), 500).unref();
 }
 

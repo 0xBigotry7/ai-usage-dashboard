@@ -16,6 +16,11 @@ import { useDashboardShortcuts } from "./hooks/use-dashboard-shortcuts";
 import { usePreferences } from "./hooks/use-preferences";
 import { useUsageData } from "./hooks/use-usage-data";
 
+/**
+ * The whole web dashboard. It owns the data and the preferences and picks the
+ * view; the components below only draw. `/` and `/display` both render it, so
+ * the two views never disagree.
+ */
 export function UsageDashboard({
   displayMode = false,
 }: {

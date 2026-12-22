@@ -8,6 +8,10 @@ import { useWakeLock } from "../hooks/use-wake-lock";
 import { DisplayProviderTile } from "./DisplayProviderTile";
 import { RefreshCountdown } from "./RefreshCountdown";
 
+/**
+ * The /display view for a small always-on screen. Nothing scrolls: providers
+ * are dealt into pages that turn by themselves.
+ */
 export function DedicatedDisplay({
   data,
   providers,
@@ -35,6 +39,7 @@ export function DedicatedDisplay({
   const [clock, setClock] = useState("--:--");
 
   useEffect(() => {
+    // Three tiles fit a 480px panel, four an 800px one.
     const updatePageSize = () => setPageSize(window.innerWidth >= 680 ? 4 : 3);
     updatePageSize();
     window.addEventListener("resize", updatePageSize);

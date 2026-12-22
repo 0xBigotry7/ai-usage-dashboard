@@ -1,3 +1,6 @@
+// `npm run generate:cloud-secrets`: one secret for writing to the hosted
+// dashboard, one code for reading it. Running it again replaces both, so deploy
+// and run `configure:cloud` again afterwards.
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,6 +13,7 @@ await writeFile(
   path,
   `${JSON.stringify({
     INGEST_TOKEN: randomBytes(32).toString("hex"),
+    // Shorter, since a person may have to type it.
     VIEW_TOKEN: randomBytes(18).toString("base64url"),
   })}\n`,
   { encoding: "utf8", mode: 0o600 },

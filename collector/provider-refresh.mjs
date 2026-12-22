@@ -1,6 +1,16 @@
+// When each source is asked again. The collector ticks every minute; a source
+// is only contacted when its own clock says so, however often a client polls
+// or the user presses refresh. That keeps a busy screen from turning into
+// traffic at the vendor.
+//
+//   answer        -> next attempt after the poll interval
+//   brief failure -> one retry after 3 s, then 2, 5, 10, 30 min apart
+//   not signed in -> no quick retry: only the user can fix it
+
 const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_RETRY_DELAY_MS = 3_000;
 const DEFAULT_BACKOFF_MS = [2 * 60_000, 5 * 60_000, 10 * 60_000, 30 * 60_000];
+// Failed rounds before the last good reading gives way to the error.
 const DEFAULT_FAILURE_THRESHOLD = 3;
 
 function waitFor(milliseconds) {
@@ -11,6 +21,8 @@ function isTransientError(result) {
   return result?.state === "error" && result?.retryable !== false;
 }
 
+// For an adapter that throws. They are meant to return their own error card, so
+// this is a bug in one of them; it still must not take the others down.
 function unexpectedProviderError(adapter, error, updatedAt) {
   const status = Number(error?.status);
   const authError = status === 401 || status === 403;
@@ -30,6 +42,8 @@ function unexpectedProviderError(adapter, error, updatedAt) {
   };
 }
 
+// The last good reading, with its own `updatedAt`: clients work out from that
+// how old it is.
 function staleResult(lastReady, failedResult, failureCount, failureThreshold) {
   const retryMessage = `Stale data · retrying (${failureCount}/${failureThreshold}): ${
     failedResult.message || "Temporarily unable to fetch quota data"
@@ -92,6 +106,9 @@ export function createProviderRefreshCoordinator({
 
     const intervalMs = adapter.pollIntervalMs || pollIntervalMs;
     const nowMs = currentTime();
+    // A manual refresh skips the wait only when the last answer was "not set up"
+    // or "not signed in": the user has probably just fixed it. Even then it
+    // counts once per interval.
     const configurationFailure =
       state.lastResult?.state === "auth_error" ||
       state.lastResult?.state === "needs_configuration";

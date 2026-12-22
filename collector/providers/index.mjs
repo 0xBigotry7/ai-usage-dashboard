@@ -22,6 +22,9 @@ import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, extraAccounts, withAccount,
 } from "../accounts.mjs";
 
+// One refresh clock per source and per extra account: when to ask next, how long
+// to back off, the last good reading. New settings replace it, so a corrected
+// key or path is tried at once instead of waiting out the old one's back-off.
 const coordinators = new Map();
 
 // What each source looked like on the previous cycle. A change is written to

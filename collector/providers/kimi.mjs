@@ -93,6 +93,8 @@ export function normalizeKimiUsage(
     );
   }
 
+  // The account total and a limit can describe the same window. The limit is
+  // added later, so it wins.
   const uniqueWindows = [
     ...new Map(windows.map((window) => [window.id, window])).values(),
   ].sort((a, b) => a.durationSeconds - b.durationSeconds);
@@ -117,6 +119,9 @@ export function normalizeKimiUsage(
   };
 }
 
+// Used only while the CLI's own token is still good, with a minute to spare.
+// The CLI renews it; the collector never does, or the two would end each
+// other's session.
 async function readCliCredential(env) {
   const kimiHome = env.KIMI_CODE_HOME || join(homedir(), ".kimi-code");
   try {

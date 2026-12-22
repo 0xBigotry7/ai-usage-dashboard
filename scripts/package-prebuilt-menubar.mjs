@@ -1,6 +1,6 @@
 /**
  * Build the macOS menu bar app and bundle it as prebuilt/menubar.zip, the
- * path shipped inside the npm package (`ai-usage-dashboard menubar` unzips
+ * path shipped inside the npm package (`ai-usage-hub menubar` unzips
  * it into ~/Applications).
  *
  * macOS + Xcode toolchain required (swift build). The GitHub release

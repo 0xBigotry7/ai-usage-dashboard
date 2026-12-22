@@ -13,8 +13,8 @@ designed to fit without scrolling at 480×320 and 800×480.
 - provider freshness and collector connectivity;
 - automatic page changes every eight seconds when more providers are present.
 
-The header offers **Always on**, **Fullscreen**, **Refresh**, and **Dashboard**
-controls. “Always on” requests the browser
+The header offers **Awake**, **Full screen**, **Refresh**, and **Dashboard**
+controls. “Awake” requests the browser
 [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API).
 Browsers can release a wake lock when the tab is hidden, the battery is low, or
 the operating system overrides it. Kiosk mode alone does not disable operating
@@ -86,5 +86,7 @@ network proxy instead.
 - Never add provider API keys, ingest secrets, or viewer codes to kiosk URLs.
 - Use a dedicated browser profile for a permanently mounted display.
 - Position the screen so guests or cameras cannot read account information.
-- If the device is lost, revoke its hosted viewer session and any reverse-proxy
-  access; provider credentials should never have been present on the device.
+- If the device is lost, change `VIEW_TOKEN` on the hosted Worker and close any
+  reverse-proxy access. That signs out every browser, so enter the new code on
+  the ones you keep. Provider credentials should never have been present on the
+  device.

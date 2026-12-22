@@ -187,7 +187,8 @@ function runCollectorOnly() {
   // shared process group).
   process.on("SIGINT", () => child.kill("SIGINT"));
   process.on("SIGTERM", () => child.kill("SIGTERM"));
-  // Mirror the child's exit so scripted callers observe its status.
+  // Mirror the child's exit so scripted callers observe its status. Being
+  // asked to stop is a clean end; killed by anything else is not.
   child.on("exit", (code, signal) => {
     process.exit(signal ? Number(signal !== "SIGINT" && signal !== "SIGTERM") : (code ?? 0));
   });

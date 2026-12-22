@@ -56,6 +56,10 @@ const updateRepository =
 if (!/^[\w.-]+\/[\w.-]+$/.test(updateRepository)) {
   throw new Error("USAGE_HUB_UPDATE_REPO must look like owner/name");
 }
+//
+// GITHUB_WORKFLOW is the workflow's display name. Renaming "Release" in
+// .github/workflows/release.yml means renaming it here too, or released builds
+// stop updating themselves.
 const buildOrigin = process.env.GITHUB_WORKFLOW === "Release" ? "release" : "local";
 
 execFileSync(
@@ -193,6 +197,8 @@ execFileSync("xattr", ["-cr", appPath], {
   cwd: root,
   stdio: "inherit",
 });
+// The widget is signed first, on its own, and the app without --deep: that flag
+// would sign the widget again and drop its entitlements.
 execFileSync(
   "codesign",
   ["--force", "--sign", signingIdentity, appPath],

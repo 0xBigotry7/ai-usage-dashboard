@@ -14,7 +14,9 @@ These goals depend on keeping real values outside source-controlled files.
 
 ## Credential handling
 
-- Codex credentials are read from the existing CLI file and never modified.
+- Codex: with `USAGE_HUB_CODEX_BIN` set, Codex reports its own rate limits.
+  Otherwise, or when it doesn't answer, credentials are read from the existing
+  CLI file and never modified.
   The collector decodes the access token's JWT `exp` claim locally to report
   a precise "login expired" message; it never calls the OAuth refresh
   endpoint. This is deliberate: the codex CLI's refresh tokens are single-use
@@ -42,9 +44,15 @@ These goals depend on keeping real values outside source-controlled files.
 - The readers that took a token from the Cursor desktop app were removed.
   Cursor stores that token encrypted, and the collector does not undo
   another product's protection.
-- Optional provider keys (Kimi, OpenAI Admin, OpenRouter, DeepSeek, GitHub
-  Copilot) are entered through a non-echoing prompt and stored in
+- Optional provider keys (Kimi, OpenAI Admin, OpenRouter, DeepSeek, OpenCode
+  Go, GitHub Copilot) are entered through a non-echoing prompt and stored in
   `~/.usage-hub/env` with mode `0600`, written via an atomic rename.
+- Keys entered in the macOS app go to `~/.usage-hub/desktop-connections.json`,
+  also with mode `0600`. **They are in plain text there**, as they are in the
+  env file: the file mode keeps other users out, not other programs running as
+  you. The app never shows a saved key again.
+- The app itself handles no provider sign-in. It shows the vendor's own login
+  command, and the sign-in happens in the vendor's tool.
 - Hosted ingest and viewer credentials are separate.
 - `.env*`, `.openai/hosting.json`, private overlays, local databases, logs, and
   generated secret files are ignored by Git.
@@ -70,12 +78,25 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 
 ## Network boundaries
 
-- The local collector listens only on loopback and rejects requests whose
-  `Host` header is not `127.0.0.1`, `localhost`, or `[::1]` on its port.
+- The local collector listens on loopback unless `USAGE_HUB_HOST` says otherwise,
+  and always rejects requests whose `Host` header is not `127.0.0.1`,
+  `localhost`, or `[::1]` on its port.
 - Provider overrides and cloud URLs must be credential-free HTTPS URLs.
+- Requests that name another web origin are refused where it matters:
+  `/api/refresh` and `/api/widget` accept only the local dashboard, a reading is
+  saved on `/muse` only from that page's own form, and `/api/sources`, which
+  names local paths, accepts no web page at all.
+- The desktop widget runs in the App Sandbox. It reads only `/api/widget`, which
+  carries names, percentages, reset times, and the display language.
 - The macOS app asks `api.github.com` for the project's latest release once a
   day, unless updates are set to **Only on request**. The request carries the
   app's version and nothing else about the Mac or its accounts.
+- AI Usage League is off until it is turned on. The first time it is opened, the
+  collector starts downloading public standings from `tokscale.ai` once a day.
+  It goes on until the downloads are paused under **Download settings**; hiding
+  the League doesn't stop them. The requests carry no usage, but Tokscale sees
+  the IP address. The community service at `league-api.sailinglabs.ai` receives
+  a score only when one is submitted. See [AI Usage League](league.md).
 - An update is downloaded from that GitHub release. Its checksum comes from
   the same place, so it shows that the download is whole, not who made it. A
   copy signed with a Developer ID also refuses an update that its own team did
@@ -111,14 +132,23 @@ replaces local paths with `[path]` and email addresses with `[account]`.
 
 ## Provider endpoint risk
 
-The included quota adapters use endpoints observed in official clients:
+Three adapters can call endpoints observed in official clients:
 
-- Codex: `https://chatgpt.com/backend-api/wham/usage`
+- Codex, without `USAGE_HUB_CODEX_BIN`:
+  `https://chatgpt.com/backend-api/wham/usage`
 - Kimi Code: `https://api.kimi.com/coding/v1/usages`
+- Claude Code, only with `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` and no executable:
+  `https://api.anthropic.com/api/oauth/usage`
 
-They are not documented as stable third-party APIs. Authentication, response
-shapes, rate limits, or availability can change without notice. A provider
-error is a compatibility signal, not proof that an account has no quota.
+They are not documented as stable third-party APIs, and neither are the CLI
+requests behind Claude Code (`get_usage`, marked experimental) and Grok Build.
+Authentication, response shapes, rate limits, or availability can change
+without notice. A provider error is a compatibility signal, not proof that an
+account has no quota.
+
+To keep a source from being contacted at all, set it to **Off**, or, for the five
+sources that support it, to the **Passive** method. A source with several
+accounts follows the same setting unless an account sets its own.
 
 Use of provider accounts remains subject to the provider's current terms and
 regional availability. This project does not bypass regional restrictions.

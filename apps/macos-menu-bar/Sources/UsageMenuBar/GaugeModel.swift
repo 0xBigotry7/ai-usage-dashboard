@@ -20,6 +20,8 @@ struct GaugeRing: Decodable, Identifiable, Equatable {
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 }
 
+// One allowance and the limits on it. Most plans have a single pool; a second one
+// is a separate allowance in the same plan.
 struct GaugePool: Decodable, Identifiable, Equatable {
     let id: String
     let name: String?
@@ -28,12 +30,15 @@ struct GaugePool: Decodable, Identifiable, Equatable {
     let rings: [GaugeRing]
 }
 
+// Everything needed to draw a card's dial. `views` lists the arrangements that
+// suit it, and `defaultView` is the one used until the user picks another.
 struct UsageGauge: Decodable, Equatable {
     let pools: [GaugePool]
     let views: [String]
     let defaultView: String
 }
 
+// How a dial puts its rings together. The raw values are the collector's names.
 enum GaugeArrangement: String, CaseIterable {
     // Limits on one allowance, one inside the next.
     case concentric
@@ -51,6 +56,8 @@ enum GaugeArrangement: String, CaseIterable {
     }
 }
 
+// Where one ring goes, in the design box. Plain geometry, so that drawing a dial
+// and working out which ring was clicked go by the same numbers.
 struct RingSlot: Identifiable, Equatable {
     let pool: Int
     let index: Int
@@ -85,6 +92,8 @@ func gaugeArrangement(_ gauge: UsageGauge, stored: String?) -> GaugeArrangement 
     return offered.first ?? .concentric
 }
 
+// The numbers below were set by eye at the design size: each ring as thick as the
+// room allows, with a clear gap to the next.
 func dialLayout(_ gauge: UsageGauge, _ arrangement: GaugeArrangement) -> DialLayout {
     guard let main = gauge.pools.first, !main.rings.isEmpty else { return DialLayout(rings: [], labels: []) }
     let second = gauge.pools.count > 1 ? gauge.pools[1] : nil
@@ -121,6 +130,7 @@ func dialLayout(_ gauge: UsageGauge, _ arrangement: GaugeArrangement) -> DialLay
             }
         }
     default:
+        // The collector sends three at most; a fourth would have no room.
         let count = min(main.rings.count, 3)
         let (radius, width, step): (CGFloat, CGFloat, CGFloat) = count == 1 ? (50, 11, 0) : count == 2 ? (50, 10, 14) : (51, 9.5, 12.5)
         for index in 0..<count {
@@ -305,6 +315,9 @@ func ringHit(_ layout: DialLayout, at point: CGPoint) -> String? {
     }?.id
 }
 
+// A limit is named four ways, by the room there is: on a row, under the big
+// number, in full for VoiceOver, and by its short tag on the dial. Each names
+// its allowance too when the plan has more than one.
 private func poolPrefix(_ gauge: UsageGauge, _ pool: Int) -> String {
     guard gauge.pools.count > 1, gauge.pools.indices.contains(pool), let name = gauge.pools[pool].name else { return "" }
     return name + " "

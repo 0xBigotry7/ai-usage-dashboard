@@ -12,6 +12,21 @@ An ad-hoc signature proves bundle integrity after the local build. It does not
 establish a publisher identity, satisfy Gatekeeper for public downloads, or
 replace notarization.
 
+## What a tagged release does today
+
+Pushing a `v*` tag starts `.github/workflows/release.yml`, which runs the checks
+and the Swift tests, builds the app ad-hoc signed for Apple silicon, attaches
+`AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip` and its `.sha256` to the
+GitHub release, and publishes the npm package when a token is configured.
+
+Installed copies of the app look for exactly that: the latest published
+release, its app zip, and the checksum beside it. Keep both names in that shape,
+or existing installs stop finding updates. Drafts and pre-releases are not
+offered. The version comes from `package.json`, so raise it before tagging.
+
+Until the Developer ID gate below is in place, first-time users have to allow
+the app in **System Settings › Privacy & Security**.
+
 ## Credential-free packaging proof
 
 The manual **macOS package proof** workflow in
@@ -46,8 +61,10 @@ build. Clearing non-code extended attributes before verification prevents that
 metadata from being mistaken for signed bundle content. If verification still
 fails after the cleanup, rebuild the app; do not ignore or suppress the result.
 
-Run the collector, launch the built app, and verify the menu label, provider
-popover, manual refresh, and launch-at-login control before preparing a release.
+Launch the built app, and before preparing a release go through the window's
+pages, the menu bar item and its popover, the notch panel on a screen with a
+notch and on one without, manual refresh, the desktop widget, and launch at
+login. Then switch the language once, to Arabic for the right-to-left layout.
 
 ## Developer ID release gate
 
@@ -106,6 +123,9 @@ names, checksums, and Homebrew cask must select the correct archive explicitly.
 ## Release checklist
 
 - [ ] `package.json` and `Info.plist` show the intended version.
+- [ ] `CHANGELOG.md` has a section for that version.
+- [ ] The pictures in `docs/images` match the app
+      (`node scripts/capture-menu-bar-preview.mjs`).
 - [ ] CI and the macOS package proof pass from a clean checkout.
 - [ ] The application is built for every architecture named in the asset.
 - [ ] Developer ID signing uses hardened runtime and a secure timestamp.
@@ -148,6 +168,7 @@ The release ordering above was informed by CodexBar's MIT-licensed
 [`sign-and-notarize.sh`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Scripts/sign-and-notarize.sh)
 and
 [`RELEASING.md`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/docs/RELEASING.md),
-then reduced to this project's single-executable bundle. No signing identity,
+then reduced to this project's bundle: one app with one embedded widget
+extension. No signing identity,
 credential, Sparkle key, provider helper, or CodexBar release script is copied.
 See [Attribution and provenance](attribution.md#codexbar-implementation-review).

@@ -8,6 +8,10 @@ import {
 import { isWindowExpired, type ResolvedReset } from "../../lib/provider-selectors";
 import type { WindowUsage } from "../../lib/usage-types";
 
+/**
+ * One limit: what is left, a meter, and when it resets. `compact` drops the
+ * heading when the card has a single window and the hero already shows it.
+ */
 export function WindowRow({
   window,
   reset,

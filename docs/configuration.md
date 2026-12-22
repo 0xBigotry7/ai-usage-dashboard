@@ -8,6 +8,20 @@
 
 No provider is mandatory. One adapter can fail while the others continue.
 
+In the macOS app, **Sources** covers everything a provider needs: which tool to
+ask, which folder, which key. The variables below do the same for the collector
+on its own, on Linux, and in scripts. A source set to **On** in the app uses the
+app's values; one left on **Automatic** uses the environment.
+
+- [Local dashboard](#local-dashboard) and one section per provider
+- [Documented API adapters](#documented-api-adapters)
+- [macOS app](#macos-app)
+- [Optional Cloudflare deployment](#optional-cloudflare-deployment)
+- [Custom and private collectors](#custom-and-private-collectors)
+- [Environment reference](#environment-reference)
+- [Disabling specific providers](#disabling-specific-providers)
+- [Several accounts of one source](#several-accounts-of-one-source)
+
 ## Local dashboard
 
 ```bash
@@ -15,8 +29,8 @@ npm ci
 npm run local
 ```
 
-Open <http://localhost:3000>. The collector binds only to
-`127.0.0.1:4317`.
+Open <http://localhost:3000>. The collector binds to `127.0.0.1:4317` unless you
+set `USAGE_HUB_HOST` or `USAGE_HUB_PORT`.
 
 Local private state:
 
@@ -25,11 +39,18 @@ Local private state:
 | `~/.usage-hub/env` | Provider keys, token calibration, and cloud-sync settings; mode `0600` |
 | `~/.usage-hub/usage.db` | Normalized local history; no credentials |
 | `~/.usage-hub/view-code` | Optional hosted viewer code; mode `0600` |
+| `~/.usage-hub/desktop-connections.json` | Written by the macOS app: which sources are on, how each is read, folders, keys entered in the app (in plain text), the widget's language; mode `0600` |
 
 ### Codex
 
-Log in with the official Codex CLI. The adapter reads the existing
-`~/.codex/auth.json` and never modifies it.
+Log in with the official Codex CLI. There are two ways to read the limits:
+
+- **Codex answers (recommended)**: set `USAGE_HUB_CODEX_BIN` to the `codex`
+  executable. The collector asks `codex app-server` for the account's rate
+  limits, and Codex renews its own sign-in.
+- **Stored sign-in**: without the executable, or when it doesn't answer, the
+  adapter reads the existing `~/.codex/auth.json` and never modifies it. This
+  works until that access token expires, and again once Codex has renewed it.
 
 The local Token estimate scans `~/.codex/sessions/**/*.jsonl`, but parses only
 `token_count`, `turn_context` model metadata, and the `session_meta` IDs and
@@ -57,13 +78,14 @@ stores its data elsewhere; the logs are then read from
 written.
 
 Only the numeric per-message `usage` fields, model IDs, timestamps, and the
-record IDs needed for retry deduplication are parsed. Prompts, replies, and
-tool output are never read. Entries logged more than once for the same API
-call are deduplicated, and subagent turns are included. Observed totals are
-reported twice: once from local midnight and once for the trailing seven days.
-Claude Code exposes no documented quota endpoint, so by default this adapter
-shows observed tokens only and does not invent a quota window, percentage, or
-reset time. Disable the log estimate with:
+record IDs needed for retry deduplication are kept. A log line holds the whole
+message, so its text passes through memory while the line is decoded; prompts,
+replies, and tool output are never stored, exported, or shown. Entries logged
+more than once for the same API call are deduplicated, and subagent turns are
+included. Observed totals are reported twice: once from local midnight and once
+for the trailing seven days. Logs say nothing about the plan's limits, so until one of the routes below is
+set up, this adapter shows observed tokens only and does not invent a quota
+window, percentage, or reset time. Disable the log estimate with:
 
 ```bash
 USAGE_HUB_CLAUDE_LOG_ESTIMATE=off npm run local
@@ -80,9 +102,9 @@ refreshed is marked stale instead of looking current.
    structured data behind `/usage`, with the 5-hour, weekly and per-model
    limits. No prompt is sent, so no model is called and no quota is spent, and
    it still answers when the plan is used up. Claude Code owns the sign-in and
-   renews it; the collector never reads a token. This also enables the
-   separate Claude Fable card. Claude Code marks the request experimental; if
-   it changes, the card says that the CLI could not return usage.
+   renews it; the collector never reads a token. This also reads the Claude
+   Fable limit, a ring on the Claude card. Claude Code marks the request
+   experimental; if it changes, the card says that the CLI could not return usage.
 
    Claude Code runs in safe mode with built-in tools disabled, strict MCP
    configuration, and session saving disabled. Managed settings and
@@ -115,6 +137,22 @@ refreshed is marked stale instead of looking current.
    reads that same setting, so it always writes where the collector reads. It
    only runs during terminal sessions.
 
+### Grok Build and Antigravity
+
+Sign in with each vendor's own command-line tool, then point the collector at
+it. There is no key to enter, and no request reaches a model:
+
+```text
+USAGE_HUB_GROK_BIN=/absolute/path/to/grok
+USAGE_HUB_AGY_BIN=/absolute/path/to/agy
+```
+
+Grok Build reports one limit for the whole Grok subscription, including the
+desktop app formerly called Cursor. Antigravity reports two allowances, one for
+Gemini models and one for the other models, each with a weekly and a 5-hour
+limit. `agy usage` leaves out the plan's name; set `USAGE_HUB_ANTIGRAVITY_PLAN`
+to show it.
+
 ### Kimi Code
 
 ```bash
@@ -134,6 +172,7 @@ configuration exists:
 npm run configure:provider -- openai-api
 npm run configure:provider -- openrouter
 npm run configure:provider -- deepseek
+npm run configure:provider -- opencode-go
 npm run configure:provider -- github-copilot
 ```
 
@@ -148,6 +187,9 @@ It never prints a saved key.
   never resets is measured against everything the key has spent.
 - **DeepSeek API** reports the account balance. Its documented endpoint does
   not return a subscription quota window.
+- **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits
+  through its documented usage endpoint. The key comes from the OpenCode
+  console.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
   token needs only `Plan: read`. User-level billing covers a personally billed
   Copilot plan; organization-managed seats require an organization endpoint
@@ -167,19 +209,27 @@ To override auto-discovery, select adapters explicitly:
 USAGE_HUB_PROVIDERS=codex,kimi,openrouter,deepseek
 ```
 
-### macOS menu bar
+### Meta Muse
 
-The menu bar companion reads `http://127.0.0.1:4317/api/usage` and therefore
-needs a local collector. The packaged app built below includes and starts that
-collector automatically; only `npm run menubar` development runs require a
-separate `npm run collector` process.
+Muse has no usage API, so its card is kept by hand. Set `USAGE_HUB_MUSE_FILE` to
+a JSON file that need not exist yet, then open <http://127.0.0.1:4317/muse> and
+fill in the form. The card is marked as entered by you.
+
+### macOS app
+
+The app reads `http://127.0.0.1:4317` and therefore needs a local collector.
+The packaged app built below includes and starts that collector automatically;
+only `npm run menubar` development runs require a separate `npm run collector`
+process.
 
 ```bash
 npm run build:menubar
 open "dist/AI Usage Dashboard Menu Bar.app"
 ```
 
-It targets macOS 14 or newer and contains no provider SDKs or credentials.
+It targets macOS 14 or newer and contains no provider SDKs or credentials. The
+[macOS guide](../apps/macos-menu-bar/README.md) covers everything in the app;
+there is a [Chinese version](../apps/macos-menu-bar/README.zh-CN.md) too.
 
 ### Token-capacity calibration
 
@@ -246,7 +296,8 @@ binding named `DB`.
    npm run configure:cloud -- https://dashboard.example/api/ingest
    ```
 
-Restart `npm run local`, then use the generated viewer code on the hosted page.
+A running collector picks the endpoint up on its next cycle, within a minute.
+`npm run copy:view-code` copies the generated viewer code for the hosted page.
 
 ## Custom and private collectors
 
@@ -277,13 +328,16 @@ and only credential-free normalized values are stored.
 | `OPENAI_ADMIN_KEY` | local collector | Optional OpenAI Organization Usage Admin key |
 | `OPENROUTER_API_KEY` | local collector | Optional OpenRouter key |
 | `DEEPSEEK_API_KEY` | local collector | Optional DeepSeek key |
+| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key |
 | `GITHUB_COPILOT_USERNAME` | local collector | User whose personally billed AI Credits are queried |
 | `GITHUB_COPILOT_TOKEN` | local collector | Fine-grained token with `Plan: read` |
 | `GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT` | local collector | Optional local comparison limit |
 | `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs |
+| `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |
 | `KIMI_CODE_HOME` | local collector | Optional Kimi data directory |
+| `GROK_HOME` | local collector | Optional Grok data directory, which holds its sign-in |
 | `USAGE_HUB_CODEX_LOG_ESTIMATE` | local collector | Set to `off` to disable Codex local log estimation |
 | `USAGE_HUB_CLAUDE_LOG_ESTIMATE` | local collector | Set to `off` to disable Claude Code local log estimation |
 | `USAGE_HUB_CLAUDE_BIN` | local collector | Absolute path to the `claude` executable; Claude Code then fetches the plan usage itself |
@@ -296,6 +350,9 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_BRAND_NAME` | local collector | Name this installation shows in the macOS app (window title, the link that opens the dashboard); default `AI Usage Dashboard` |
 | `USAGE_HUB_BRAND_MARK` | local collector | Short mark, up to 16 characters, shown in place of the name at the top of the macOS panels |
 | `USAGE_HUB_CLAUDE_QUOTA_FILE` | local collector | Optional status-line snapshot path, shared by the collector and `collector/claude-statusline.mjs` |
+| `USAGE_HUB_KIMI_QUOTA_FILE` | local collector | Optional saved Kimi reading, for the passive and hybrid methods |
+| `USAGE_HUB_ANTIGRAVITY_QUOTA_FILE` | local collector | Optional saved Antigravity reading, for the passive and hybrid methods |
+| `USAGE_HUB_MUSE_FILE` | local collector | JSON file behind the hand-kept Muse card; enables it |
 | `USAGE_HUB_PUSH_URL` | local collector | Hosted `/api/ingest` endpoint |
 | `USAGE_HUB_PUSH_TOKEN` | local collector | Hosted ingest bearer secret |
 | `USAGE_HUB_CLOUD_URL` | local collector | Optional hosted root URL for merging additional sanitized providers |
@@ -303,15 +360,29 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY` | local collector | Optional Codex quota-conversion calibration; unset disables the converted estimate |
 | `USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY` | local collector | Optional Kimi quota-conversion calibration; unset disables the converted estimate |
 | `USAGE_HUB_HOST` | local collector | Optional bind address (default `127.0.0.1`) |
-| `USAGE_HUB_PORT` | local collector | Optional bind port (default `4317`) |
-| `USAGE_HUB_POLL_INTERVAL_MS` | local collector | Optional local scheduler tick in ms (default `60000`, minimum `30000`); provider APIs are independently capped at one request per five minutes |
+| `USAGE_HUB_PORT` | local collector | Optional bind port (default `4317`). For a collector run on its own: the web dashboard and the macOS app always look on `4317` |
+| `PORT` | web dashboard | Port of the local web page (default `3000`) |
+| `HOST` | web dashboard | Bind address of the local web page under `ai-usage-hub` (default `127.0.0.1`) |
+| `USAGE_HUB_POLL_INTERVAL_MS` | local collector | Optional local scheduler tick in ms (default `60000`, minimum `30000`). It does not change how often a provider is asked: once every five minutes at most, with one quick retry after a failure |
 | `USAGE_HUB_DB` | local collector | Optional local history database path |
 | `USAGE_HUB_ENV_FILE` | local collector, `configure` commands | Optional private env file path |
 | `INGEST_TOKEN` | hosted Worker | Secret accepted by `/api/ingest` |
 | `VIEW_TOKEN` | hosted Worker | Code used to create a viewer session |
 | `USAGE_HUB_D1_DATABASE_ID` | build | D1 database UUID |
 | `USAGE_HUB_D1_DATABASE_NAME` | build | D1 database name |
+| `USAGE_HUB_NODE` | macOS app | Node.js executable that runs the bundled collector; found automatically when unset |
+| `USAGE_HUB_UPDATE_REPO` | macOS build | `owner/name` of the GitHub repository whose releases the app follows |
+| `USAGE_HUB_DASHBOARD_URL` | macOS build | Web dashboard the app links to |
+| `USAGE_HUB_SIGN_IDENTITY` | macOS build | Code-signing identity; ad-hoc when unset |
 
+Most **local collector** variables can be set in `~/.usage-hub/env`, which is
+read again on every cycle. A few belong in the environment the collector is
+started with, because they are needed before that file is read or because they
+move a tool's own data: `USAGE_HUB_ENV_FILE`, `USAGE_HUB_HOST`,
+`USAGE_HUB_PORT`, `USAGE_HUB_POLL_INTERVAL_MS`, `CODEX_HOME`,
+`CLAUDE_CONFIG_DIR` and `GROK_HOME`. Lines the collector does not know are
+ignored. `USAGE_HUB_DB` is read from the file too, but only at startup. A path in
+the file may start with `~/`.
 
 ## Disabling specific providers
 

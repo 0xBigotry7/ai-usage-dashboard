@@ -1,5 +1,11 @@
 import Foundation
 
+// Keeps the bundled collector running: starts it unless one already answers,
+// checks on it, and starts it again, a little later each time, when it exits or
+// stops answering. How to check, how to launch and how to wait are all passed
+// in, so the tests run it without a process or a clock.
+
+// The part of `Process` the supervisor needs.
 @MainActor
 protocol CollectorProcessHandle: AnyObject {
     var isRunning: Bool { get }
@@ -8,6 +14,8 @@ protocol CollectorProcessHandle: AnyObject {
 
 extension Process: CollectorProcessHandle {}
 
+// Which launch ended, and its exit status. The id tells a late exit of an old
+// child from the end of the current one.
 typealias CollectorExitHandler = @Sendable (UUID, Int32) -> Void
 typealias CollectorRestartSleep = @Sendable (TimeInterval) async throws -> Void
 
@@ -28,6 +36,8 @@ final class CollectorSupervisor {
         let process: any CollectorProcessHandle
     }
 
+    // The check under way. Whoever else asks meanwhile waits for its answer
+    // instead of sending another.
     private struct HealthProbe {
         let id: UUID
         let task: Task<Bool, Never>
@@ -41,6 +51,8 @@ final class CollectorSupervisor {
     private let onFailure: (String) -> Void
     private let onRecovery: () -> Void
 
+    // Only what this supervisor launched. A collector that was already running is
+    // used as it is and never ended from here.
     private var child: Child?
     private var activeHealthProbe: HealthProbe?
     private var pendingRestartTask: Task<Void, Never>?
@@ -75,6 +87,8 @@ final class CollectorSupervisor {
         self.onRecovery = onRecovery
     }
 
+    // Once per supervisor. If something already answers on the port, such as
+    // `npm run collector`, that one is used and nothing is launched.
     func start() async {
         guard !hasStarted, !isStopping else { return }
         hasStarted = true
@@ -88,6 +102,8 @@ final class CollectorSupervisor {
         await launchNow()
     }
 
+    // Called on a timer. One missed answer is nothing: the collector may be busy.
+    // Several in a row mean it hangs, and it is ended and started again.
     func checkHealth() async {
         // Nothing can answer until the launch being prepared has happened,
         // so a check in the meantime doesn't count as a failure.
@@ -114,12 +130,13 @@ final class CollectorSupervisor {
             }
         } else if !hasReportedFailure {
             // With no child running, a more specific reason (Node.js missing,
-            // launch failed) is already on screen; keep it.
+            // launch failed) may already be on screen; this must not replace it.
             reportFailure("Collector health check failed")
         }
         scheduleRestart()
     }
 
+    // For good: a stopped supervisor is dropped, and a new one made to start again.
     func stop() {
         isStopping = true
         hasStarted = false
@@ -176,6 +193,8 @@ final class CollectorSupervisor {
         scheduleRestart()
     }
 
+    // The waits grow and then stay at the longest, so a collector that can't run
+    // here isn't launched over and over. A healthy answer resets them.
     private func scheduleRestart() {
         guard
             hasStarted,
@@ -202,6 +221,7 @@ final class CollectorSupervisor {
         }
     }
 
+    // Asks once more first: by now another collector may hold the port.
     private func restartIfNeeded() async {
         guard hasStarted, !isStopping, child == nil else { return }
         let healthy = await probeHealth()

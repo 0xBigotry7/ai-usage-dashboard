@@ -43,6 +43,7 @@ function tokenUsageContext(usage: TokenUsage) {
   return `${period} · ${tokenScopeLabel(usage)}${activity}`;
 }
 
+// What was counted comes first, what was converted from a percentage last.
 function tokenUsageOrder(usage: TokenUsage) {
   if (usage.periodId === "today" && usage.basis !== "quota_percentage") return 0;
   if (usage.periodId === "weekly_cycle" && usage.basis !== "quota_percentage") {
@@ -53,6 +54,11 @@ function tokenUsageOrder(usage: TokenUsage) {
   return 4;
 }
 
+/**
+ * Every token estimate a source has, side by side. They measure different
+ * things (this machine's logs, the account's API, a share of a calibrated
+ * quota), so they are listed with their basis and never added up.
+ */
 export function ProviderTokenPanel({
   estimates,
   preferred,

@@ -13,117 +13,148 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+**macOS app**
+
+- A dashboard window with a sidebar: the overview, a page for every source,
+  token usage, history, and the settings. The sidebar can be dragged wider, or
+  down to a strip of icons, and a switch at its foot stops the collector and
+  starts it again.
+- A plan card draws every limit that can stop work as a ring. Limits on one
+  allowance sit inside each other, longest window outermost (OpenCode Go:
+  month, week, 5 hours); a second allowance in the same plan is a smaller dial
+  (Antigravity: Gemini and Claude models). The headline is the longest window,
+  so a nearly spent month is no longer hidden behind a fresh week. A card with
+  more than one arrangement offers them as dots. The Fable weekly limit is a
+  ring on the Claude card. Rings keep the source's color and turn red only at
+  the alert threshold. The collector describes the rings once (`gauge` in the
+  snapshot) for every surface to draw.
+- Click a ring or a line to choose which limit the reset bar counts down. The
+  bar moves on to the next limit every 5 seconds (3, 8, 15 or never in
+  Settings), and holds still while the pointer is on it.
+- Cards can be put in any order: hold one and drag it, or use the list under
+  Settings › Appearance. The lines on a card move the same way, and the first
+  one leads the dial.
+- A panel that opens out of the notch. Collapsed, it shows one plan at a time
+  beside the camera housing; resting the pointer there opens every plan's card
+  in one row, over full-screen apps too. Screens with a notch and screens
+  without have a setting each: always there, on hover, or off, which is the
+  default. It makes way for Blurt while Blurt is listening, read from the
+  system's audio state; no microphone access is asked for.
+  `aiusage-dashboard://notch` opens it for a few seconds.
+- Several accounts of one source share a stack of cards, one in front and the
+  others' edges behind it, with a number on the source's mark.
+- Passive, hybrid and active quota collection for Codex, Claude Code, Grok
+  Build, Antigravity and Kimi Code. Existing settings keep their behavior.
+- Eight languages: English, Simplified and Traditional Chinese, Japanese,
+  Korean, Arabic (laid out right to left), Spanish and French. The app follows
+  the system unless one is chosen under Appearance › Language, and the desktop
+  widget follows the app.
+- The window is the system's glass, with a setting for how clear or frosted the
+  cards are, and follows light and dark mode. Marks and rings use each source's
+  own brand color.
+- "Raise the card under the pointer" lifts a card where the pointer rests: off,
+  light (the default), medium or strong. A brand's mark moves with it, after the
+  brand's own motion. Both keep still when Reduce Motion is on.
+- A daily look for a new release. The app can install one after checking its
+  checksum, version and signature; a copy built on your own Mac only reminds.
+- General ends in the version, the user guide and **Report a problem…**, which
+  opens a GitHub issue with the versions and each source's state filled in.
+  Nothing is sent until you submit it.
+- An app icon in Finder, Stage Manager, Mission Control, Spotlight and
+  notifications. They showed a blank placeholder before.
+- `--demo` shows the app on synthetic data, with flags for a page, a width, a
+  language and an appearance. `scripts/capture-menu-bar-preview.mjs` draws the
+  documentation's pictures from it.
+
+**Collector and web dashboard**
+
+- OpenCode Go, Grok Build and Antigravity as sources.
+- Several accounts of one source on one Mac, each read through its own sign-in
+  folder or key. Extra accounts stay on this Mac unless they are set to publish.
+  See [configuration](docs/configuration.md#several-accounts-of-one-source).
+- Pay-as-you-go sources (DeepSeek, OpenRouter) have a strip of their own in the
+  web dashboard and the macOS app. Each shows the balance, what was spent over
+  the last seven days, and roughly how many days are left at that pace. A top-up
+  is not counted as spend, and no pace is shown until the readings span a full
+  day.
+- `USAGE_HUB_BRAND_NAME` and `USAGE_HUB_BRAND_MARK` give an installation its own
+  name and mark in the macOS app.
+- `collector/claude-statusline.mjs` ships with the collector and writes its
+  snapshot to the path the collector is configured to read.
+- Every change in a source's state is written to the collector log with the
+  reason the source gave.
+
+**AI Usage League**
+
 - League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
 - Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
 - League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.
-- Several accounts of one source on one Mac, each read through its own sign-in
-  folder or key. They share a stack of cards, one in front and the others'
-  edges behind it, and a number on the source's mark tells them apart. Extra
-  accounts stay on this Mac unless they are set to publish. See
-  [configuration](docs/configuration.md#several-accounts-of-one-source).
-- macOS: the app looks for a new release once a day and says so under
-  General. It can install one after checking its checksum, version and
-  signature. A copy built on your own Mac only ever reminds you.
-- macOS: the notch panel has a setting for screens with a notch and one for
-  screens without: always there, on hover, or off. A setting made before
-  carries over, and a screen without a notch then shows the panel on hover.
-- macOS: the sidebar can be dragged wider, or down to a strip of icons, and
-  starts out wide enough for every name.
-- macOS: the desktop widget speaks the language chosen in the app, right to
-  left in Arabic. It used to be in English only.
-- macOS: a switch at the foot of the sidebar stops the collector and starts
-  it again.
-- macOS: General ends in the version, the user guide and **Report a
-  problem…**, which opens a GitHub issue with the versions and each source's
-  state filled in. Nothing is sent until you submit it.
-- macOS Sources now supports passive, hybrid and active quota collection for Codex, Claude Code, Grok Build, Antigravity and Kimi Code. Existing settings keep their previous behavior.
 
-- macOS: cards can be put in any order. Hold a card and drag it; the
-  others slide aside to make room, and the order is kept. The same order
-  can be set from the list under Settings › Cards. The lines on a card
-  move the same way, and since their order decides the dial, moving a line
-  also moves its ring.
-- macOS: click a ring or a line to choose which limit the reset bar under
-  the dial counts down. The bar moves on to the next limit every 5 seconds
-  (3, 8, 15 or never in Settings), and holds still while the pointer is on
-  it.
-- macOS: “Raise the card under the pointer” lifts a card where the pointer
-  rests: off, light (the default), medium, or strong, which also lights the
-  plate where the pointer is and catches the nearest edge.
-- macOS: a brand’s mark moves while the pointer rests on its card, after
-  the brand’s own motion: Claude’s loader, the Codex spin, OpenCode drawing
-  its mark, the Cursor cube’s tumble on the Grok Build card, Antigravity’s
-  breathing. DeepSeek’s whale swims. Every mark stays still when Reduce
-  motion is on.
-- macOS: the app speaks English, Simplified and Traditional Chinese,
-  Japanese, Korean, Arabic (laid out right to left), Spanish and French. It
-  follows the system language unless one is chosen under Settings ›
-  Appearance › Language, and switches without a relaunch. Notes the
-  collector sends are shown as sent.
-- macOS: the settings are grouped into Appearance, Cards, Notch panel,
-  Alerts, Other places and Sources. A wide window lists the groups down
-  the side; a narrow one, and the menu bar popover, show them as tabs.
-- macOS: the dashboard window is the system’s glass and follows light and
-  dark mode. By day the open notch panel keeps only a notch-high strip
-  black and lays the cards on glass below it.
+**Documentation**
 
-- macOS: a plan card draws every limit that can stop work as a ring. Limits
-  on one allowance sit inside each other, longest window outermost (OpenCode
-  Go: month, week, 5 hours); a second allowance in the same plan is a smaller
-  dial (Antigravity: Gemini and Claude models). The headline is the longest
-  window, so a nearly spent month is no longer hidden behind a fresh week.
-  A card that has more than one arrangement offers them as dots, and the
-  choice is kept per source. The Fable weekly limit is a ring on the Claude
-  card instead of a card of its own. Rings keep the source’s colour and turn
-  red only at the “Alert at” threshold. The collector describes the rings
-  once (`gauge` in the snapshot) for every surface to draw.
-- macOS: “Card size” draws the plan cards large, medium or small, in the
-  dashboard and in the notch panel alike.
-- macOS: the cards are plates of glass, and “Opacity” in the dashboard sets
-  how clear or frosted they are. Marks and rings use each source’s own brand
-  colour on dark backgrounds (Claude `#D97757`, Kimi `#1783FF`, DeepSeek
-  `#4D6BFE`, Antigravity and Gemini `#3186FF`, Codex `#7095FE` from the
-  middle of its app icon’s blue, Grok white)
-  in place of the lightened tints `palette.json` carried.
-- macOS: a panel that opens out of the notch. Collapsed, it shows one plan
-  at a time beside the camera housing, changing every 7 seconds; resting
-  the pointer there opens every plan’s card in one row, over full-screen
-  apps too. More cards than fit slide sideways instead of wrapping. It
-  leaves the notch itself to Blurt while Blurt runs, and stays out of the
-  way while Blurt’s own island is in use. It is off until “Notch panel” is
-  turned on in the dashboard; `aiusage-dashboard://notch` opens it for a few
-  seconds.
-- `USAGE_HUB_BRAND_NAME` and `USAGE_HUB_BRAND_MARK` give an installation its
-  own name and mark in the macOS app.
-- Native macOS six-card overview with no main scrolling list, per-card quota,
-  reset and freshness information, and on-demand token/window details.
-- Single-row original-color menu-bar icons with percentages, plus paging for
-  more than six configured providers in the overview.
-- Isolated `--demo` mode, reproducible synthetic native screenshot, bilingual
-  documentation, and presentation regression checks. No private collectors,
-  remote-host configuration, or credentials are included.
-- `collector/claude-statusline.mjs` ships with the collector and writes its
-  snapshot to the same path the collector is configured to read.
-- Pay-as-you-go sources (DeepSeek, OpenRouter) leave the plan cards for a
-  strip of their own in the web dashboard and the macOS panel, and are no
-  longer drawn in the menu bar's icon row. Each shows the remaining balance,
-  what was spent over the last seven days, and roughly how many days are left
-  at that pace. The collector works the spend out from the balance readings
-  it keeps in local history: a top-up is not counted as spend, and no pace is
-  shown until the readings span a full day.
+- A README that opens with the macOS app, a guide to everything in it, and
+  Chinese versions of both.
 
 ### Changed
 
-- macOS: the cards in the window stay in one row that slides sideways, as in
-  the notch panel, and come to rest on a whole card. They used to wrap onto a
-  second row.
+- Sources that have a vendor CLI now ask that CLI for usage instead of handling
+  its token, because the CLI owns and renews its own sign-in. Claude Code
+  answers a `get_usage` control request when `USAGE_HUB_CLAUDE_BIN` is set, with
+  no prompt and no model call. Codex uses `codex app-server` when
+  `USAGE_HUB_CODEX_BIN` is set (the stored sign-in remains the fallback), and
+  Antigravity uses `agy usage`.
+- `USAGE_HUB_CLAUDE_SIGNIN_DIR` points Claude usage at a sign-in folder of its
+  own, apart from the default one that every Claude Code process shares.
+- `public/brands/palette.json` uses each brand's published colors instead of
+  tints worked out from them.
+- `UsageMenuBarApp.swift` is split into a file per part of the app. See
+  [architecture](docs/architecture.md#display-clients).
+
+### Removed
+
+- Renewing the Claude sign-in by sending a model request. Claude Code now
+  fetches usage itself, so nothing needs renewing from outside.
+- The separate Cursor and Grok Bot cards. Grok Build is the one card for the
+  Grok subscription, and its passive and hybrid methods read the Grok Bot app's
+  weekly cache. Cursor encrypts the sign-in its reader depended on, and no
+  attempt is made to decrypt it.
 
 ### Fixed
 
+- Readings keep the time they were taken. A fallback or relayed reading no
+  longer carries the time of the poll, so an old one is marked stale in the web
+  dashboard, the macOS app and the widget. The cloud validator no longer
+  replaces a missing time with "now" or a non-numeric percentage with zero.
+- A source that is not ready is never counted or labelled as live, and a window
+  past its reset is no longer shown as the current figure.
+- The web dashboard re-evaluates ages and staleness on a clock, so a page that
+  cannot reach the collector stops showing "Live". A failed history request no
+  longer holds back fresh usage.
+- Grok Build: a billing period with no usage yet is read as 0% used instead of
+  an error.
+- An Antigravity source that is on but has no `agy` executable says it is not
+  configured, instead of showing an internal error.
+- macOS: the app supervises its bundled collector. Unexpected exits restart with
+  bounded back-off, a healthy collector already on port 4317 is never
+  duplicated, and a collector whose app was killed stops instead of being
+  adopted by the next launch.
+- macOS: starting the collector no longer freezes the app while it looks for
+  Node.js. The search runs in the background and gives up on any one candidate,
+  the login shell included, after 10 seconds.
+- macOS: right after launch the panel reads "Collector is starting…" and asks
+  every second until the first round is in, instead of showing a connection
+  error.
+- macOS: the menu bar item on a MacBook with a notch shows just the plan with
+  the least left. macOS hides an item that doesn't fit rather than shortening
+  it, so the full row never showed there.
+- macOS: a minimized or closed window can always be found again. The app shows
+  its Dock icon while the window exists, and whenever the menu bar item is off.
 - macOS: dates follow the language chosen in the app, and the Mac's own format
-  when it speaks that language.
+  when it speaks that language. Quota alerts are not repeated on every poll, the
+  refresh button asks the collector to collect, and connection settings that the
+  collector accepts no longer block saving.
 - macOS: right to left, rings start at the top and the dial under the pointer is
   the one that answers. Arrows point the way they lead.
 - macOS: a reset known only by its day holds until that day is over, on the
@@ -134,21 +165,13 @@ the version links below resolve once their tags are pushed.
   longer shows the range before.
 - macOS: cards read their resets to VoiceOver and offer their arrangements as
   actions. The notch panel keeps still when Reduce Motion is on.
-- The desktop widget keeps the last reading, marked as such, while the collector
-  is away.
-- The hosted dashboard no longer turns a token estimate without its figures into
-  "0%", takes up to 32 sources per upload instead of 16, and an entry it refuses
-  no longer takes the place of a good one.
-- `/display` shows the limits closest to running out when a source has more than
-  three, not the first three it lists.
-- The local web page shows its first readings within seconds of a cold start
-  instead of up to a minute later.
-- Estimated balances keep their "≈" on `/display` and in the copied summary,
-  which marks estimated resets too. After the browser drops a wake lock, one
-  click turns it on again.
+- Desktop widget: it keeps the last reading, marked as such, while the collector
+  is away, and leaves pay-as-you-go balances out instead of drawing them as a
+  percentage.
 - Missing numbers stay missing. A Codex answer without a credit balance or a
-  percentage showed 0, and a Codex log without a last-turn count dropped the
-  session's first reading.
+  percentage showed 0, a Codex log without a last-turn count dropped the
+  session's first reading, and the hosted dashboard turned a token estimate
+  without its figures into "0%".
 - OpenRouter: a key limit that never resets is measured against everything the
   key has spent, not against this month.
 - Signing out of a source sticks. A timeout right after it no longer brings the
@@ -162,110 +185,19 @@ the version links below resolve once their tags are pushed.
   `~/.usage-hub/env`, write it atomically, and honour `USAGE_HUB_ENV_FILE`.
   `KIMI_CODE_HOME` and `USAGE_HUB_DB` can be set in that file, and a path there
   may start with `~/`.
-- The local web page works when `PORT` moves it off 3000.
-- The desktop widget leaves pay-as-you-go balances out instead of drawing them
-  as a percentage.
+- The local web page works when `PORT` moves it off 3000, and shows its first
+  readings within seconds of a cold start instead of up to a minute later.
+- `/display` shows the limits closest to running out when a source has more than
+  three, not the first three it lists.
+- The hosted dashboard takes up to 32 sources per upload instead of 16, and an
+  entry it refuses no longer takes the place of a good one.
+- Estimated balances keep their "≈" on `/display` and in the copied summary,
+  which marks estimated resets too. After the browser drops a wake lock, one
+  click turns it on again.
 - `ai-usage-hub menubar` says that the prebuilt app needs Apple silicon instead
   of installing one that can't start on an Intel Mac.
-- macOS: starting the collector no longer freezes the app while it looks for
-  Node.js. The search runs in the background and gives up on any one
-  candidate, the login shell included, after 10 seconds.
-- An Antigravity source that is on but has no `agy` executable now says it is
-  not configured, instead of showing an internal error.
-
-- macOS: the app has an icon. Finder, Stage Manager, Mission Control,
-  Spotlight and notifications showed a blank placeholder, because only the
-  Dock was given the mark, and only while the app ran.
-
-- macOS: a card can be picked up anywhere on it, and as often as you like.
-  Before, the second long press after a drag did nothing, and the lines on
-  a card swallowed the press. Lines in the settings list follow the pointer
-  from the start of the drag.
-- macOS: reordering cards while a source is switched off no longer sends
-  that source to the end; it comes back where it was.
-- macOS: the menu bar item on a MacBook with a notch shows just the plan
-  with the least left. macOS hides an item that doesn’t fit rather than
-  shortening it, so the full row never showed there. A position saved by
-  an earlier build that put the item under the notch is moved once.
-- macOS: right after launch the panel reads “Collector is starting…” and
-  asks every second until the first round is in, instead of showing a
-  connection error and then nothing for up to a minute.
-
-- Require an absolute path for the Claude executable. Keep cloud push
-  credentials paired by source, mark undated uploads and expired Muse widget
-  readings stale, and advance the web dashboard's next reset as time passes.
-
-- Upgrade vulnerable web/build dependencies: Next.js 16.4.6, aligned React/RSC
-  19.3.1, vinext 1.4.6, and patched transitive tooling. Update the existing
-  sharp override and constrain Satori's fflate dependency to the compatible
-  0.7.5 security patch. Add a high/critical audit gate to CI. No collector,
-  provider credentials, private deployment, or installed app changes are part
-  of this dependency update.
-
-- The macOS menu bar app now supervises its bundled collector. Unexpected
-  child exits restart with bounded backoff, loopback health checks recover a
-  missing listener, and a healthy external collector on port 4317 is never
-  duplicated. App shutdown cancels pending restarts.
-
-- Readings keep the time they were taken. A Claude status-line snapshot used
-  as a fallback no longer carries the time of the poll, so an old reading is
-  marked stale in the web dashboard, the menu bar app and the widget instead
-  of appearing current. The cloud validator no longer replaces a missing time
-  with "now" or a non-numeric percentage with zero.
-- A source that is not ready is never counted or labelled as live, and a
-  window past its reset is no longer shown as the current figure.
-- The web dashboard re-evaluates ages and staleness on a clock, so a page
-  that cannot reach the collector stops showing "Live". A failed history
-  request no longer holds back fresh usage.
-- Cursor desktop sign-ins that are encrypted at rest are reported as
-  unreadable rather than as signed out. No attempt is made to decrypt them.
-- macOS: the panel opens in one window instead of two, connection settings
-  that the collector accepts no longer block saving, quota alerts are not
-  repeated on every poll, the refresh button asks the collector to collect,
-  and a collector whose app was killed stops instead of being adopted by the
-  next launch.
-
-- Grok Build: a billing period with no usage yet is read as 0% used. The CLI
-  omits a zero percentage, which made the card report an error from each
-  reset until first use.
-- macOS: the dashboard window can always be found again. The app is a
-  background app with no Dock icon, and with the menu bar item off (the
-  default) a minimized or closed window had no way back. It now shows its
-  Dock icon while the window exists, and whenever the menu bar item is off;
-  clicking it reopens the window.
-
-- Resolve the advisories that made the dependency audit gate fail on every
-  pull request: cross-spawn (critical), ws through the Cloudflare tooling
-  (high), semver, terser and minimatch. Only `package-lock.json` changed; see
-  `docs/dependency-security.md`.
-
-### Changed
-
-- macOS: the notch panel steps aside as soon as Blurt is listening, read
-  from the system’s audio state for Blurt’s process. No microphone access
-  is asked for.
-- `public/brands/palette.json` uses each brand’s published colours for
-  both entries instead of a lighter and a darker tint worked out from them.
-- macOS: `UsageMenuBarApp.swift` is split up. The notch panel, card
-  reordering and the settings page’s building blocks each have a file of
-  their own (`NotchPanel.swift`, `CardReorder.swift`, `SettingsPage.swift`).
-  Nothing in behaviour changes with the move.
-
-- Sources that have a vendor CLI now ask that CLI for usage instead of
-  handling its token, because the CLI owns and renews its own sign-in. Claude
-  Code answers a `get_usage` control request when `USAGE_HUB_CLAUDE_BIN` is
-  set, with no prompt and no model call. Codex uses `codex app-server` when
-  `USAGE_HUB_CODEX_BIN` is set (the stored sign-in remains the fallback), and
-  Antigravity uses `agy usage` in place of driving the terminal interface.
-- `USAGE_HUB_CLAUDE_SIGNIN_DIR` points Claude usage at a sign-in folder of its
-  own, apart from the default one that every Claude Code process shares.
-- Removed: renewing the Claude sign-in by sending a model request. Claude Code
-  now fetches usage itself, so nothing needs renewing from outside.
-- The Grok card is named Grok Build and is the only card for the Grok
-  subscription. The Cursor and Grok Bot readers are removed: Cursor encrypts
-  the sign-in they depended on.
-- Every change in a source's state is written to the collector log with the
-  reason the source gave.
+- The Claude executable must be an absolute path, and cloud push credentials are
+  kept paired by source.
 
 ### Security
 
@@ -275,6 +207,9 @@ the version links below resolve once their tags are pushed.
   collector's environment, with every other provider's keys in it.
 - Local paths and email addresses are taken out of error messages before a
   snapshot is pushed to a hosted dashboard.
+- Vulnerable web and build dependencies are upgraded or overridden, and CI has
+  an audit gate for high and critical advisories. See
+  [dependency security](docs/dependency-security.md).
 
 ## [0.10.2] - 2026-08-04
 
