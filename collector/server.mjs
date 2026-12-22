@@ -172,7 +172,15 @@ const server = createServer(async (request, response) => {
     return;
   }
 
-  const url = new URL(request.url || "/", `http://${request.headers.host}`);
+  // Not every request target is a URL: "//" makes the parser throw, and a web
+  // page can send it. Outside a try, that would end the process.
+  let url;
+  try {
+    url = new URL(request.url || "/", `http://${request.headers.host}`);
+  } catch {
+    sendJson(response, 400, { error: "bad_request" }, origin);
+    return;
+  }
   try {
     if (url.pathname === "/league" || url.pathname.startsWith("/league/")) {
       await serveLeague(request, response, url);

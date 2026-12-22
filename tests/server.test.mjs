@@ -53,6 +53,16 @@ async function startCollector(t, { desktop, env = {} } = {}) {
   return { ask, port };
 }
 
+test("a request with a malformed target is refused and the collector keeps running", async (t) => {
+  const { ask } = await startCollector(t);
+  // Any web page can send this one: it needs no permission and no answer.
+  for (const target of ["//", "//:", "/\\"]) {
+    const { status } = await ask(target);
+    assert.ok(status === 400 || status === 404, `${target} answered ${status}`);
+  }
+  assert.equal((await ask("/healthz")).status, 200);
+});
+
 test("only this machine's own names and the dashboard's own page are served", async (t) => {
   const { ask, port } = await startCollector(t, { env: { PORT: "3456" } });
   assert.equal((await ask("/api/usage", { headers: { Host: `rebound.example:${port}` } })).status, 403);
