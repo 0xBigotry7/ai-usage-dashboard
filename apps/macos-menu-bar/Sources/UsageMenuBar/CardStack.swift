@@ -207,6 +207,7 @@ struct CardStack<Card: View>: View {
             .onChange(of: raised != nil || change != nil) { _, busy in
                 if busy { moving = group.id } else if moving == group.id { moving = nil }
             }
+            .onDisappear { if moving == group.id { moving = nil } }
         }
     }
 

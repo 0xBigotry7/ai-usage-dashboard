@@ -266,7 +266,8 @@ private struct ClaudeLoader: View {
         Group {
             if let since {
                 TimelineView(.animation(minimumInterval: 0.03)) { timeline in
-                    let index = Int(timeline.date.timeIntervalSince(since) / 0.06) % claudeLoaderFrames.count
+                    // The first frame's date can lie just before `since`.
+                    let index = Int(max(0, timeline.date.timeIntervalSince(since)) / 0.06) % claudeLoaderFrames.count
                     Canvas { context, size in
                         context.translateBy(x: size.width / 2, y: size.height / 2)
                         context.scaleBy(x: size.width / 2, y: size.height / 2)

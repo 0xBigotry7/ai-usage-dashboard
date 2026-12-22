@@ -82,9 +82,10 @@ struct CardRail<Content: View>: View {
                     scroll.sidewaysOnly = sidewaysOnly
                     scroll.mirrored = layoutDirection == .rightToLeft
                     scroll.apply = { delta in offset = max(0, min(maxOffset, offset - delta)) }
-                    scroll.settle = { rest(at: offset, limit: maxOffset) }
                     scroll.start()
                 }
+                // Made again for each size: it keeps the step it was made with.
+                .onChange(of: scale, initial: true) { scroll.settle = { rest(at: offset, limit: maxOffset) } }
                 .onChange(of: layoutDirection) { _, direction in scroll.mirrored = direction == .rightToLeft }
                 .onChange(of: limit) { _, updated in
                     maxOffset = updated

@@ -74,6 +74,8 @@ struct NotchIsland: View {
     @State private var pointedBalance: String?
     // The system's light or dark; the panel's window follows it.
     @Environment(\.colorScheme) private var systemScheme
+    // With Reduce Motion on, the panel and its ears fade instead of moving.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
     private var plans: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
@@ -105,7 +107,7 @@ struct NotchIsland: View {
                     .fill(Color.black)
                     .frame(width: width, height: byDay ? state.notchHeight : height)
                     // A panel not drawn while closed comes out of the notch.
-                    .transition(state.drawnClosed ? .opacity : .scale(scale: 0.16, anchor: .top).combined(with: .opacity))
+                    .transition(state.drawnClosed || reduceMotion ? .opacity : .scale(scale: 0.16, anchor: .top).combined(with: .opacity))
             }
             if state.isOpen {
                 sheet(byDay: byDay)
@@ -119,7 +121,7 @@ struct NotchIsland: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: state.isOpen)
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: state.isOpen)
         .animation(.easeOut(duration: 0.2), value: showEars)
     }
 
@@ -133,6 +135,10 @@ struct NotchIsland: View {
         } else {
             planEars(tickerPlans[turn]).opacity(store.collectionStopped ? 0.55 : 1)
         }
+    }
+
+    private var turnTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity)
     }
 
     private var stoppedEars: some View {
@@ -155,7 +161,7 @@ struct NotchIsland: View {
         .foregroundStyle(.secondary)
         .font(.system(size: 12.5, weight: .semibold))
         .id("collection-stopped")
-        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+        .transition(turnTransition)
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(CollectorHealth(store: store).long)
@@ -193,7 +199,7 @@ struct NotchIsland: View {
         }
         .font(.system(size: 12.5, weight: .semibold))
         .id(provider.id)
-        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+        .transition(turnTransition)
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(provider.name + ", " + tr("%@ remaining", formatPercent(ring?.remainingPercent)))

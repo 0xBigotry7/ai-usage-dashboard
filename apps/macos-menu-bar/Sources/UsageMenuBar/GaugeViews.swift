@@ -1,6 +1,8 @@
 import SwiftUI
 
-// The remaining share of one limit, drawn as an arc over a faint track.
+// The remaining share of one limit, drawn as an arc over a faint track. It
+// starts at the top and runs clockwise in every language: a dial is not text.
+// Mirrored for a right-to-left one, the trimmed circle would start at the foot.
 struct RingMark: View {
     let remaining: Double
     let color: Color
@@ -17,6 +19,7 @@ struct RingMark: View {
                     .rotationEffect(.degrees(-90))
             }
         }
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -74,6 +77,9 @@ struct GaugeDial: View {
             })
         }
         .aspectRatio(gaugeDesignSize.width / gaugeDesignSize.height, contentMode: .fit)
+        // `.position` is mirrored in a right-to-left layout and the pointer's
+        // place is not, so the wrong ring would answer to it.
+        .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
     }
 }

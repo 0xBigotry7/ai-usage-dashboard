@@ -30,6 +30,8 @@ body:
     attributes:
       label: Install method
       options:
+        - "`npx ai-usage-hub`"
+        - macOS app from a GitHub release
         - Cloned repo, `npm run local`
         - Cloned repo, collector + web dev server separately
         - Packaged macOS menu bar build (`npm run build:menubar`)

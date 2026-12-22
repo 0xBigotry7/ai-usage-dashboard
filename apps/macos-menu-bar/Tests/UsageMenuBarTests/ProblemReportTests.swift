@@ -28,6 +28,24 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertTrue(filled.contains("grok--local: error"))
     }
 
+    // GitHub drops a value the form's menu doesn't have, without a word.
+    func testTheInstallMethodIsOneTheFormOffers() throws {
+        let form = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("../../../../.github/ISSUE_TEMPLATE/bug_report.yml"), encoding: .utf8)
+        for released in [true, false] {
+            let facts = ProblemReport.Facts(
+                appVersion: "0.10.2", released: released,
+                macOS: OperatingSystemVersion(majorVersion: 15, minorVersion: 5, patchVersion: 0),
+                collector: "running", sources: []
+            )
+            let url = try XCTUnwrap(ProblemReport.url(repository: "o/r", facts: facts, node: nil))
+            let method = try XCTUnwrap(fields(url)["install-method"])
+            XCTAssertTrue(form.contains("        - \(method)\n"), "not an option of the form: \(method)")
+            XCTAssertEqual(method.contains("release"), released)
+        }
+    }
+
     // Nothing that names the Mac or its user: no host name, no home folder,
     // and no label someone gave an account.
     func testTheReportLeavesOutWhatIdentifiesTheMac() throws {

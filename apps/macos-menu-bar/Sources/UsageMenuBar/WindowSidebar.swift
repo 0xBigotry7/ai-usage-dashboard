@@ -415,8 +415,7 @@ struct OverviewStatusStrip: View {
                  dot: health.color)
             if let (limit, date) = next {
                 cell(tr("Next weekly reset"), value: limit.provider.name,
-                     caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)),
-                                 date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale))))
+                     caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)), ringResetWhen(limit.ring) ?? "—"))
             } else {
                 cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
             }

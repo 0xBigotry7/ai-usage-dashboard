@@ -158,13 +158,8 @@ struct UsageWindow: Decodable, Identifiable {
         usedPercent.map { max(0, min(100, 100 - $0)) }
     }
 
-    // Past its reset time, or past the end of a day-only reset date.
     func isExpired(now: Date = Date()) -> Bool {
-        if let day = parseResetDate(resetDate),
-           let end = Calendar.current.date(byAdding: .day, value: 1, to: day) {
-            return end <= now
-        }
-        return parseISO8601(resetsAt).map { $0 <= now } ?? false
+        resetMoment(day: resetDate, time: resetsAt).map { $0 <= now } ?? false
     }
 }
 
@@ -256,11 +251,13 @@ struct WindowPace {
     }
 }
 
+// With and without fractional seconds. Every card asks for its dates each time
+// it is drawn; making an ISO8601DateFormatter for each cost more than the rest
+// of the card.
 func parseISO8601(_ value: String?) -> Date? {
     guard let value else { return nil }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    return (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        ?? (try? Date(value, strategy: .iso8601))
 }
 
 // The app's single source of truth: polls the local collector, holds the
@@ -953,7 +950,7 @@ private struct MenuBarPanel: View {
             }
             if showsBackButton {
                 Button { page = .overview } label: {
-                    Label(tr("Overview"), systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                    Label(tr("Overview"), systemImage: "chevron.backward").labelStyle(.titleAndIcon)
                         .font(.system(size: 12))
                         .padding(.horizontal, 8).frame(height: 28)
                         .contentShape(Rectangle())
@@ -1561,19 +1558,23 @@ func keptGauge(_ provider: UsageProvider, order stored: String?) -> (gauge: Usag
     return kept.rows.isEmpty ? nil : kept
 }
 
-// Prefer the day-only reset when the collector sent one (sources that only
-// know the date, like a hand-entered Muse reset), else the exact timestamp.
 func ringResetDate(_ ring: GaugeRing) -> Date? {
-    parseResetDate(ring.resetDate) ?? parseISO8601(ring.resetsAt)
+    resetMoment(day: ring.resetDate, time: ring.resetsAt)
+}
+
+// That moment as it is written: a day where only the day is known.
+func ringResetWhen(_ ring: GaugeRing) -> String? {
+    let locale = AppLanguage.current.locale
+    if let day = parseResetDate(ring.resetDate) { return day.formatted(.dateTime.month(.abbreviated).day().locale(locale)) }
+    return parseISO8601(ring.resetsAt)?.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
 }
 
 private func ringResetText(_ ring: GaugeRing, capitalized: Bool) -> String {
-        if let day = parseResetDate(ring.resetDate) {
-        return tr(capitalized ? "Resets %@" : "resets %@", day.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)))
+    guard let date = ringResetDate(ring), let when = ringResetWhen(ring) else {
+        return tr(capitalized ? "Not started yet" : "not started yet")
     }
-    guard let date = parseISO8601(ring.resetsAt) else { return tr(capitalized ? "Not started yet" : "not started yet") }
     if date < Date() { return tr(capitalized ? "Awaiting refresh" : "awaiting refresh") }
-    return tr(capitalized ? "Resets %@" : "resets %@", date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
+    return tr(capitalized ? "Resets %@" : "resets %@", when)
 }
 
 private func cardFreshness(_ provider: UsageProvider) -> String {
@@ -1581,7 +1582,7 @@ private func cardFreshness(_ provider: UsageProvider) -> String {
     guard let date = provider.updatedDate else { return tr(provider.isStale ? "Stale" : "Waiting") }
     // Say how old a stale reading is; the word alone hides a two-day gap.
     if provider.isStale { return tr("Stale · read %@", shortDateTime(date)) }
-    return provider.sourceKind == "manual" ? "Updated \(localDateTime(date))" : freshnessText(date)
+    return provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
 }
 
 // One plan as a card: its rings, the number that matters most, every other
@@ -1673,6 +1674,14 @@ struct GaugeCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(provider.name), \(spokenSummary)")
         .accessibilityHint(tr("Open quota and token details"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openDetails() }
+        // The dots at the foot of the card are inside this one element.
+        .accessibilityActions {
+            ForEach(arrangements, id: \.rawValue) { option in
+                Button(option.title) { storedArrangement = option.rawValue }
+            }
+        }
     }
 
     private var header: some View {
@@ -1835,7 +1844,9 @@ struct GaugeCard: View {
             }
             .onEnded { _ in
                 if let to = dropIndex, let from = rows.firstIndex(where: { $0.key == row.key }) {
-                    storedOrder = KeptOrder.encode(moved(rows.map(\.key), from: from, to: to))
+                    // A limit missing from this reading keeps its place.
+                    storedOrder = KeptOrder.encode(KeptOrder.merging(moved(rows.map(\.key), from: from, to: to),
+                                                                     into: KeptOrder.decode(storedOrder)))
                 }
                 draggedRow = nil
                 dropIndex = nil
@@ -1963,19 +1974,25 @@ struct GaugeCard: View {
                 .foregroundStyle(provider.isDegraded ? Color.orange : Color.secondary)
                 .lineLimit(1).minimumScaleFactor(0.85)
             Spacer(minLength: 0)
-            if let gauge, gauge.views.count > 1 { arrangementDots(gauge) }
-            Image(systemName: "chevron.right").foregroundStyle(tint)
+            if let gauge, !arrangements.isEmpty { arrangementDots(gauge) }
+            Image(systemName: "chevron.forward").foregroundStyle(tint)
         }
         .font(.system(size: 10.5))
         .frame(height: 24)
         .padding(.top, 2)
     }
 
+    // The ways this card's rings can be laid out, where there is a choice.
+    private var arrangements: [GaugeArrangement] {
+        guard let gauge, gauge.views.count > 1 else { return [] }
+        return gauge.views.compactMap(GaugeArrangement.init(rawValue:))
+    }
+
     // One dot per arrangement this card offers; the choice is kept per source.
     private func arrangementDots(_ gauge: UsageGauge) -> some View {
         let current = gaugeArrangement(gauge, stored: storedArrangement)
         return HStack(spacing: 2) {
-            ForEach(gauge.views.compactMap(GaugeArrangement.init(rawValue:)), id: \.rawValue) { option in
+            ForEach(arrangements, id: \.rawValue) { option in
                 Button { storedArrangement = option.rawValue } label: {
                     Circle()
                         .fill(option == current ? tint : Color.clear)
@@ -1994,7 +2011,10 @@ struct GaugeCard: View {
     private var spokenSummary: String {
         guard let gauge else { return "\(summaryValue) \(summaryLabel), \(cardFreshness(provider))" }
         let limits = gauge.pools.enumerated().flatMap { poolIndex, pool in
-            pool.rings.map { gaugeLongName(gauge, pool: poolIndex, ring: $0) + " " + tr("%@ remaining", formatPercent($0.remainingPercent)) }
+            pool.rings.map {
+                gaugeLongName(gauge, pool: poolIndex, ring: $0) + " " + tr("%@ remaining", formatPercent($0.remainingPercent))
+                    + ", " + ringResetText($0, capitalized: false)
+            }
         }
         return (limits + [cardFreshness(provider)]).joined(separator: ", ")
     }
@@ -2098,7 +2118,8 @@ struct PrepaidBalanceItem: View {
         .buttonStyle(.plain)
         .onHover { pointed = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(provider.name), balance \(balanceText), \(caption)\(provider.isStale && isReady ? ", stale" : "")")
+        .accessibilityLabel(([provider.name, "\(tr("balance")) \(balanceText)", caption]
+            + (provider.isStale && isReady ? [tr("Stale")] : [])).joined(separator: ", "))
         .accessibilityHint(tr("Open balance details"))
         .help(tr("View %@ balance and collection details", provider.name))
         .popover(isPresented: $showDetails, arrowEdge: .trailing) {
@@ -2117,38 +2138,8 @@ struct PrepaidBalanceItem: View {
     }
 }
 
-private struct AppMark: View {
-    let needsAttention: Bool
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            MeterTile()
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-                }
-
-            Circle()
-                .fill(needsAttention ? Color.orange : Color.green)
-                .frame(width: 6, height: 6)
-                .overlay {
-                    Circle()
-                        .stroke(Color(red: 0.05, green: 0.07, blue: 0.08), lineWidth: 1.5)
-                }
-                .offset(x: -3, y: -3)
-        }
-        .frame(width: 36, height: 36)
-        .shadow(color: Color.black.opacity(0.18), radius: 4, y: 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            needsAttention
-                ? tr("AI usage; some providers need attention")
-                : tr("AI usage; data is healthy")
-        )
-        .help(tr(needsAttention ? "Some providers need attention" : "Data is healthy"))
-    }
-}
-
+// One plan in full: every limit with its meter, then balance, details, readings
+// and tokens. The plan's page and the popovers all show this.
 struct ProviderRow: View {
     let provider: UsageProvider
     // Off where the page shows every token layer on its own.
@@ -2326,7 +2317,7 @@ struct ProviderRow: View {
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                 Text(provider.updatedDate.map { date in
-                    provider.sourceKind == "manual" ? "Updated \(localDateTime(date))" : freshnessText(date)
+                    provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
                 } ?? tr("update time unknown"))
                     .font(.system(size: 8))
                     .foregroundStyle(
@@ -2345,7 +2336,7 @@ struct ProviderRow: View {
         if let balance = provider.balance {
             return formatBalance(balance)
         }
-        return provider.state == "ready" ? "—" : "ERR"
+        return "—"
     }
 
     private var stateLabel: String {
@@ -2363,6 +2354,8 @@ private struct WindowRow: View {
     let accent: Color
     let reportPace: Bool
     let showReset: Bool
+    // The one line at which a limit turns red, here as on the rings.
+    @AppStorage(PreferenceKey.notificationThreshold) private var alertAtUsed = 80
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -2381,7 +2374,7 @@ private struct WindowRow: View {
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.15))
-                        Capsule().fill(percent >= 85 ? .red : percent >= 70 ? .orange : accent)
+                        Capsule().fill(percent >= Double(alertAtUsed) ? gaugeAlertColor : accent)
                             .frame(width: geometry.size.width * remaining / 100)
                     }
                 }
@@ -2462,7 +2455,7 @@ private struct ModelTokenRow: View {
            model.tokens > 0,
            cached > 0 {
             let share = Int((cached / model.tokens * 100).rounded())
-            text += " · \(share)% cached"
+            text += " · " + tr("%d%% cached", share)
         }
         return text
     }
@@ -2612,7 +2605,7 @@ private func notificationCycle(_ window: UsageWindow) -> String {
 }
 
 func shortDateTime(_ date: Date) -> String {
-    date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale))
 }
 
 func freshnessText(_ date: Date) -> String {
@@ -2638,6 +2631,15 @@ private func resetText(_ value: String?) -> String {
     return tr("resets %@", localDateTime(date))
 }
 
+// When a limit is renewed. A source that only knows the day (a hand-kept Muse
+// reading) sends no time, and the limit holds until that day is over.
+func resetMoment(day: String?, time: String?) -> Date? {
+    guard let day = parseResetDate(day) else { return parseISO8601(time) }
+    return Calendar.current.date(byAdding: .day, value: 1, to: day)
+}
+
+// The start of that day here, not in UTC: a day on its own is the user's own day,
+// and the collector takes it the same way.
 private func parseResetDate(_ value: String?) -> Date? {
     guard let components = value?.split(separator: "-").compactMap({ Int($0) }),
           components.count == 3 else { return nil }
@@ -2706,6 +2708,7 @@ func futureText(_ date: Date) -> String {
 
 func localDateTime(_ date: Date) -> String {
     let formatter = DateFormatter()
+    formatter.locale = AppLanguage.current.locale
     formatter.dateStyle = .medium
     formatter.timeStyle = .short
     return formatter.string(from: date)
@@ -2735,12 +2738,13 @@ func formatBalance(_ balance: UsageBalance) -> String {
 
 func formatBalance(value amount: Double, unit: String, approximate: Bool = false) -> String {
     let value = formatCompactNumber(amount, maximumFractionDigits: 2)
+    let mark = approximate ? "≈" : ""
     switch unit.uppercased() {
-    case "USD": return "$\(value)"
-    case "CNY": return "¥\(value)"
-    case "CREDITS": return value
-    case "TOKENS": return (approximate ? "≈" : "") + tr("%@ tokens", value)
-    default: return "\(value) \(unit.uppercased())"
+    case "USD": return "\(mark)$\(value)"
+    case "CNY": return "\(mark)¥\(value)"
+    case "CREDITS": return mark + value
+    case "TOKENS": return mark + tr("%@ tokens", value)
+    default: return "\(mark)\(value) \(unit.uppercased())"
     }
 }
 
@@ -2776,9 +2780,9 @@ func formatCompactNumber(
 
 private func basisLabel(_ basis: String) -> String {
     switch basis {
-    case "api_usage": return "API · account"
-    case "session_logs": return "Logs · local"
-    case "quota_percentage": return "Quota · calibrated"
+    case "api_usage": return tr("API · account")
+    case "session_logs": return tr("Logs · local")
+    case "quota_percentage": return tr("Quota · calibrated")
     default: return tr("Other")
     }
 }
@@ -2988,8 +2992,8 @@ private func loginShellNodePath() -> String? {
     else {
         return nil
     }
-    let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard path.hasPrefix("/") else { return nil }
+    // A profile may greet its user first; the answer comes last.
+    guard let path = output.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("/") }).map(String.init) else { return nil }
     // Version managers may answer with a per-session symlink (fnm's
     // fnm_multishells directory) that disappears while the collector is
     // still running; keep the real binary it points at instead.
@@ -3202,7 +3206,7 @@ private struct WidgetPoolDetail: View {
         ScrollView {
             if let provider = store.providers.first(where: { $0.id == poolID }) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(provider.id == "claude-fable" ? "Claude · Fable weekly allowance" : provider.name).font(.title3.bold())
+                    Text(provider.id == "claude-fable" ? tr("Claude · Fable weekly allowance") : provider.name).font(.title3.bold())
                     if provider.id == "claude" { Text(tr("Subscription allowance · Claude Code")).font(.caption) }
                     ProviderRow(provider: provider)
                 }.padding(16)

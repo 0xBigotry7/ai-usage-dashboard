@@ -117,6 +117,20 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- macOS: dates follow the language chosen in the app, and the Mac's own format
+  when it speaks that language.
+- macOS: right to left, rings start at the top and the dial under the pointer is
+  the one that answers. Arrows point the way they lead.
+- macOS: a reset known only by its day holds until that day is over, on the
+  cards as in the collector. Limits turn red at your alert threshold on a plan's
+  page too.
+- macOS: moving a line on a card no longer forgets the place of a limit that is
+  missing from the current reading, and switching the history range quickly no
+  longer shows the range before.
+- macOS: cards read their resets to VoiceOver and offer their arrangements as
+  actions. The notch panel keeps still when Reduce Motion is on.
+- The desktop widget keeps the last reading, marked as such, while the collector
+  is away.
 - The hosted dashboard no longer turns a token estimate without its figures into
   "0%", takes up to 32 sources per upload instead of 16, and an entry it refuses
   no longer takes the place of a good one.
