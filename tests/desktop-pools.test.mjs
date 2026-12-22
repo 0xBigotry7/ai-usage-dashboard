@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -62,6 +62,22 @@ test("widget follows the shared staleness rule for old readings and manual snaps
   assert.equal(staleAt["manual-open"], new Date("2030-01-04T00:00:00").toISOString());
 });
 
+test("widget leaves out prepaid sources, which have no share left to show", () => {
+  const now = Date.parse("2030-01-01T00:00:00Z");
+  const card = { id: "openrouter", name: "OpenRouter", state: "ready", updatedAt: new Date(now).toISOString(),
+    windows: [{ id: "weekly", usedPercent: 40, resetsAt: "2030-01-05T00:00:00Z" }] };
+  assert.equal(widgetSnapshot({ providers: [card] }, true, now).pools.length, 1);
+  assert.deepEqual(widgetSnapshot({ providers: [{ ...card, billing: "prepaid" }] }, true, now).pools, []);
+});
+
+test("Fable is not asked while Claude is off or is read without asking", () => {
+  const fable = (claude) => sourceConfiguration("claude-fable", { sources: { claude, "claude-fable": { mode: "on" } } }, {}).mode;
+  assert.equal(fable(undefined), "on");
+  assert.equal(fable({ mode: "on", method: "active" }), "on");
+  assert.equal(fable({ mode: "on", method: "passive" }), "off");
+  assert.equal(fable({ mode: "off" }), "off");
+});
+
 test("the private env file sets only allowlisted keys, and a removed line stops applying", async () => {
   const dir = await mkdtemp(join(tmpdir(), "usage-hub-env-"));
   const file = join(dir, "env");
@@ -74,6 +90,16 @@ test("the private env file sets only allowlisted keys, and a removed line stops 
   await writeFile(file, "# both lines removed\n");
   await loadPrivateEnvironment(env);
   assert.deepEqual(env, { USAGE_HUB_ENV_FILE: file, USAGE_HUB_GROK_BIN: "from-launch", PATH: "original" });
+});
+
+// Nothing expands "~" on the way out of a file; .env.example writes paths with it.
+test("a path under ~/ in the private env file is under the home folder", async () => {
+  const file = join(await mkdtemp(join(tmpdir(), "usage-hub-env-")), "env");
+  const env = { USAGE_HUB_ENV_FILE: file };
+  await writeFile(file, "USAGE_HUB_DB=~/.usage-hub/usage.db\nKIMI_CODE_API_KEY=a~/b\n");
+  await loadPrivateEnvironment(env);
+  assert.equal(env.USAGE_HUB_DB, join(homedir(), ".usage-hub", "usage.db"));
+  assert.equal(env.KIMI_CODE_API_KEY, "a~/b");
 });
 
 test("cloud push never pairs a file setting with a launch setting on reload", async (t) => {

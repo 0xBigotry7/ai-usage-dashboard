@@ -1,53 +1,41 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+// `npm run configure:cloud -- https://…/api/ingest`: points this machine's
+// collector at a hosted dashboard. The secrets come from generate:cloud-secrets,
+// or from the environment on a second machine.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  privateEnvPath,
+  readPrivateFile,
+  saveEnvValues,
+  writePrivateFile,
+} from "../bin/configure-lib.mjs";
+import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 
 const pushUrl = process.argv[2]?.trim();
 const directory = join(homedir(), ".usage-hub");
-const secretsPath = join(directory, "cloud-secrets.json");
-const envPath = join(directory, "env");
-const viewCodePath = join(directory, "view-code");
-await mkdir(directory, { recursive: true, mode: 0o700 });
 
-let generatedSecrets = {};
-try {
-  generatedSecrets = JSON.parse(await readFile(secretsPath, "utf8"));
-} catch (error) {
-  if (error?.code !== "ENOENT") throw error;
-}
-
-let existing = "";
-let existingViewToken = "";
-try {
-  existing = await readFile(envPath, "utf8");
-} catch (error) {
-  if (error?.code !== "ENOENT") throw error;
-}
-try {
-  existingViewToken = (await readFile(viewCodePath, "utf8")).trim();
-} catch (error) {
-  if (error?.code !== "ENOENT") throw error;
-}
-
-const values = new Map();
-for (const rawLine of existing.split(/\r?\n/)) {
-  const line = rawLine.trim();
-  if (!line || line.startsWith("#")) continue;
-  const separator = line.indexOf("=");
-  if (separator <= 0) continue;
-  values.set(line.slice(0, separator).trim(), line.slice(separator + 1).trim());
-}
+// Read the file the way the collector does, but into a copy: a token given on
+// the command line still wins over a saved one.
+const saved = { USAGE_HUB_ENV_FILE: process.env.USAGE_HUB_ENV_FILE };
+await loadPrivateEnvironment(saved);
+const viewCodePath =
+  process.env.USAGE_HUB_VIEW_CODE_FILE?.trim() ||
+  saved.USAGE_HUB_VIEW_CODE_FILE?.trim() ||
+  join(directory, "view-code");
+const generatedSecrets = JSON.parse(
+  (await readPrivateFile(join(directory, "cloud-secrets.json"))) || "{}",
+);
 
 const pushToken =
   process.env.USAGE_HUB_PUSH_TOKEN?.trim() ||
   generatedSecrets.INGEST_TOKEN ||
   generatedSecrets.ingestToken ||
-  values.get("USAGE_HUB_PUSH_TOKEN");
+  saved.USAGE_HUB_PUSH_TOKEN;
 const viewToken =
   process.env.USAGE_HUB_VIEW_TOKEN?.trim() ||
   generatedSecrets.VIEW_TOKEN ||
   generatedSecrets.viewToken ||
-  existingViewToken;
+  (await readPrivateFile(viewCodePath)).trim();
 
 if (!pushUrl || !pushToken || !viewToken) {
   console.error(
@@ -73,15 +61,10 @@ if (
   process.exit(1);
 }
 
-values.set("USAGE_HUB_PUSH_URL", pushUrl);
-values.set("USAGE_HUB_PUSH_TOKEN", pushToken);
-values.set("USAGE_HUB_CLOUD_URL", `${endpoint.origin}/`);
-
-const serialized = `${Array.from(values, ([key, value]) => `${key}=${value}`).join("\n")}\n`;
-await writeFile(envPath, serialized, { encoding: "utf8", mode: 0o600 });
-await writeFile(viewCodePath, `${viewToken}\n`, {
-  encoding: "utf8",
-  mode: 0o600,
+await saveEnvValues(privateEnvPath(), {
+  USAGE_HUB_PUSH_URL: pushUrl,
+  USAGE_HUB_PUSH_TOKEN: pushToken,
+  USAGE_HUB_CLOUD_URL: `${endpoint.origin}/`,
 });
-await Promise.all([chmod(envPath, 0o600), chmod(viewCodePath, 0o600)]);
+await writePrivateFile(viewCodePath, `${viewToken}\n`);
 console.log("Cloud sync secrets saved to the local private configuration.");

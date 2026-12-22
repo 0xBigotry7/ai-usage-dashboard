@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describeSources, versionFromOutput } from "../collector/source-inventory.mjs";
 
 test("source inventory names paths but never echoes a key, token or account name", async () => {
@@ -18,7 +21,11 @@ test("source inventory names paths but never echoes a key, token or account name
   };
   const asked = [];
   const sources = await describeSources(desktop, env, {
-    ask: async (path) => { asked.push(path); return "2.1.299 (Claude Code)\n"; },
+    ask: async (path, given) => {
+      asked.push(path);
+      assert.equal(given.OPENROUTER_API_KEY, undefined);
+      return "2.1.299 (Claude Code)\n";
+    },
   });
   const byId = Object.fromEntries(sources.map(source => [source.id, source]));
   const serialized = JSON.stringify(sources);
@@ -38,6 +45,23 @@ test("source inventory names paths but never echoes a key, token or account name
   assert.equal(byId.grok.version, null);
   // Claude and Claude Fable share the binary, so it is asked once.
   assert.deepEqual(asked, ["/usr/bin/true"]);
+});
+
+test("a vendor's command line is asked for its version without the keys of other sources", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-version-"));
+  const fake = join(dir, "grok");
+  const seen = join(dir, "environment");
+  await writeFile(fake, `#!/bin/sh\nenv > "${seen}"\necho "grok 1.0.116"\n`);
+  await chmod(fake, 0o755);
+  process.env.DEEPSEEK_API_KEY = "synthetic-key";
+  try {
+    const sources = await describeSources({}, { ...process.env, USAGE_HUB_GROK_BIN: fake });
+    assert.equal(sources.find(({ id }) => id === "grok").version, "1.0.116");
+    assert.doesNotMatch(await readFile(seen, "utf8"), /DEEPSEEK_API_KEY|synthetic-key/);
+  } finally {
+    delete process.env.DEEPSEEK_API_KEY;
+    await rm(dir, { recursive: true });
+  }
 });
 
 test("a version is read from what each command line prints", () => {

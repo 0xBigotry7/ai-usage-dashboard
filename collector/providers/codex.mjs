@@ -5,6 +5,7 @@ import {
   durationToWindow,
   fetchJson,
   HUB_VERSION,
+  numberOrNull,
   providerError,
   readJson,
   toIsoTime,
@@ -53,7 +54,7 @@ export function normalizeCodexUsage(
       const descriptor = durationToWindow(durationSeconds);
       return {
         ...descriptor,
-        usedPercent: clampPercent(Number(window.used_percent)),
+        usedPercent: clampPercent(numberOrNull(window.used_percent)),
         used: null,
         limit: null,
         remaining: null,
@@ -63,8 +64,9 @@ export function normalizeCodexUsage(
     .filter(Boolean)
     .sort((a, b) => a.durationSeconds - b.durationSeconds);
 
-  const balanceNumber = Number(payload?.credits?.balance);
-  const hasBalance = Number.isFinite(balanceNumber);
+  // Number(null) is 0, and "no credits reported" is not "0 credits left".
+  const balanceNumber = numberOrNull(payload?.credits?.balance);
+  const hasBalance = balanceNumber !== null;
 
   return {
     id: CODEX.id,

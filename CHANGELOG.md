@@ -117,6 +117,27 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- Missing numbers stay missing. A Codex answer without a credit balance or a
+  percentage showed 0, and a Codex log without a last-turn count dropped the
+  session's first reading.
+- OpenRouter: a key limit that never resets is measured against everything the
+  key has spent, not against this month.
+- Signing out of a source sticks. A timeout right after it no longer brings the
+  previous account's reading back.
+- Turning Claude Code off, or reading it passively, stops the Fable query too.
+- Several accounts of one source no longer push each other's session logs out of
+  the cache, which made every cycle read them all again.
+- A cloud snapshot whose body stalls is given up after 15 seconds instead of
+  holding up every later refresh.
+- `configure` and the cloud scripts keep the comments and other lines of
+  `~/.usage-hub/env`, write it atomically, and honour `USAGE_HUB_ENV_FILE`.
+  `KIMI_CODE_HOME` and `USAGE_HUB_DB` can be set in that file, and a path there
+  may start with `~/`.
+- The local web page works when `PORT` moves it off 3000.
+- The desktop widget leaves pay-as-you-go balances out instead of drawing them
+  as a percentage.
+- `ai-usage-hub menubar` says that the prebuilt app needs Apple silicon instead
+  of installing one that can't start on an Intel Mac.
 - macOS: starting the collector no longer freezes the app while it looks for
   Node.js. The search runs in the background and gives up on any one
   candidate, the login shell included, after 10 seconds.
@@ -216,6 +237,13 @@ the version links below resolve once their tags are pushed.
   the sign-in they depended on.
 - Every change in a source's state is written to the collector log with the
   reason the source gave.
+
+### Security
+
+- Asking a vendor's command line for its version no longer hands it the
+  collector's environment, with every other provider's keys in it.
+- Local paths and email addresses are taken out of error messages before a
+  snapshot is pushed to a hosted dashboard.
 
 ## [0.10.2] - 2026-08-04
 

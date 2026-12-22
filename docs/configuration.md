@@ -144,7 +144,8 @@ It never prints a saved key.
   It reports exact model tokens and requests over the past seven days. A normal
   project API key cannot access this endpoint.
 - **OpenRouter** reports spend and limits for the configured key. Its window is
-  daily, weekly, or monthly according to the key's `limit_reset`.
+  daily, weekly, or monthly according to the key's `limit_reset`. A limit that
+  never resets is measured against everything the key has spent.
 - **DeepSeek API** reports the account balance. Its documented endpoint does
   not return a subscription quota window.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
@@ -193,8 +194,8 @@ USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY=
 ```
 
 The helper command atomically updates only the selected capacity assignment in
-the private local env file, preserving comments and other credential lines. It
-also respects `USAGE_HUB_ENV_FILE`:
+the private local env file, preserving comments and other credential lines, as
+the other `configure` commands do:
 
 ```bash
 npm run configure:capacity -- kimi 10000000
@@ -305,7 +306,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_PORT` | local collector | Optional bind port (default `4317`) |
 | `USAGE_HUB_POLL_INTERVAL_MS` | local collector | Optional local scheduler tick in ms (default `60000`, minimum `30000`); provider APIs are independently capped at one request per five minutes |
 | `USAGE_HUB_DB` | local collector | Optional local history database path |
-| `USAGE_HUB_ENV_FILE` | local collector | Optional private env file path |
+| `USAGE_HUB_ENV_FILE` | local collector, `configure` commands | Optional private env file path |
 | `INGEST_TOKEN` | hosted Worker | Secret accepted by `/api/ingest` |
 | `VIEW_TOKEN` | hosted Worker | Code used to create a viewer session |
 | `USAGE_HUB_D1_DATABASE_ID` | build | D1 database UUID |
@@ -371,7 +372,8 @@ GROK_HOME=/Users/me/.grok-work grok login
   `"publish": true`. The default account is synced under the source's plain
   name, without its alias.
 
-The Fable limit follows Claude Code: each Claude account gets its own.
+The Fable limit follows Claude Code: each Claude account gets its own, and none
+is read while Claude Code is off or read passively.
 
 ### Separate local and remote accounts on macOS
 

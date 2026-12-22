@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { homedir } from "node:os";
+import { outboundSnapshot, withoutLocalDetails } from "../collector/outbound-snapshot.mjs";
+
+test("paths and account addresses stay on this Mac, the rest of a message does not change", () => {
+  const cases = {
+    "Claude Code could not return usage: spawn /Users/someone/bin/claude ENOENT": "Claude Code could not return usage: spawn [path] ENOENT",
+    'Run CLAUDE_CONFIG_DIR="/Users/someone/.usage-hub/claude-profile" claude': 'Run CLAUDE_CONFIG_DIR="[path]" claude',
+    "Cannot open ~/.codex/auth.json: permission denied": "Cannot open [path]: permission denied",
+    "agy usage failed: not signed in as someone@mail.example": "agy usage failed: not signed in as [account]",
+    "C:\\Users\\someone\\agy.exe not found": "[path] not found",
+    "cannot load file:///Users/someone/agy/index.js": "cannot load [path]",
+    "claude not found in /usr/bin:/Users/someone/bin": "claude not found in [path]:[path]",
+    "open /System/Volumes/Data/Users/someone/.codex: EPERM": "open [path]: EPERM",
+    [`spawn ${homedir()}/bin/claude ENOENT`]: "spawn [path] ENOENT",
+    // Not paths on a disk.
+    "OpenRouter /api/v1/key": "OpenRouter /api/v1/key",
+    "https://openrouter.ai/home/settings": "https://openrouter.ai/home/settings",
+    "https://example.com/@someone/avatar.png": "https://example.com/@someone/avatar.png",
+    "input/output tokens · 5h/7d": "input/output tokens · 5h/7d",
+    "update with npm i -g @openai/codex@latest": "update with npm i -g @openai/codex@latest",
+  };
+  for (const [text, expected] of Object.entries(cases)) assert.equal(withoutLocalDetails(text), expected);
+
+  // A home folder can have a space in its name, and nothing in the text says
+  // where such a path ends. This one is known.
+  assert.equal(withoutLocalDetails("spawn /Volumes/Some One/bin/claude ENOENT", "/Volumes/Some One"), "spawn [path] ENOENT");
+});
+
+test("a pushed snapshot has no host, account key or path in it, nested readings included", () => {
+  const card = {
+    id: "codex", name: "OpenAI Codex", state: "error", source: "Codex CLI", host: "someones-mac", account: "Work",
+    windows: [], updatedAt: "2030-01-01T00:00:00.000Z",
+    message: "spawn /Users/someone/codex ENOENT",
+    readings: [{ source: "Local file /Users/someone/quota.json", message: null, usedPercent: 12.5 }],
+  };
+  const sent = outboundSnapshot({
+    generatedAt: "2030-01-01T00:00:00.000Z",
+    collector: { host: "someones-mac", version: "1", state: "online", startedAt: "2030-01-01T00:00:00.000Z" },
+    providers: [card],
+  });
+  assert.doesNotMatch(JSON.stringify(sent), /someone/);
+  assert.equal(sent.providers[0].updatedAt, card.updatedAt);
+  assert.equal(sent.providers[0].readings[0].usedPercent, 12.5);
+});

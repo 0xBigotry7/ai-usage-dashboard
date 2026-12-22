@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import sources from "./desktop-sources.json" with { type: "json" };
 import { sourceConfiguration } from "./desktop-preferences.mjs";
+import { clientEnvironment } from "./shared.mjs";
 
 // What the desktop app's Sources page shows for each source: whether it is
 // on, which local command line or file it reads, and that command line's
@@ -17,16 +18,19 @@ export function versionFromOutput(text) {
   return match ? match[0] : null;
 }
 
-function askVersion(path) {
+// `env` is spelled out because the collector's own holds the keys of every
+// source: left out, a vendor's binary would inherit all of them. SIGKILL, so
+// that one that ignores a polite request can't hold up the Sources page.
+function askVersion(path, env) {
   return new Promise((resolve, reject) => {
-    execFile(path, ["--version"], { timeout: 5_000, maxBuffer: 64 * 1024 }, (error, stdout) => {
+    execFile(path, ["--version"], { env, timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });
   });
 }
 
-async function executableVersion(path, ask) {
+async function executableVersion(path, ask, env) {
   let modified;
   try {
     modified = (await stat(path)).mtimeMs;
@@ -36,7 +40,7 @@ async function executableVersion(path, ask) {
   const cached = versionCache.get(path);
   if (cached?.modified === modified) return cached.version;
   // Claude and Claude Fable share one binary; both wait on the same answer.
-  const version = ask(path).then(versionFromOutput, () => null);
+  const version = ask(path, clientEnvironment(env)).then(versionFromOutput, () => null);
   versionCache.set(path, { modified, version });
   return version;
 }
@@ -59,7 +63,7 @@ export async function describeSources(desktop, env, { ask = askVersion } = {}) {
       if (kind === "executable" && value) executable ??= value;
       return field;
     });
-    const version = executable && mode !== "off" && method !== "passive" && method !== "hybrid" ? await executableVersion(executable, ask) : null;
+    const version = executable && mode !== "off" && method !== "passive" && method !== "hybrid" ? await executableVersion(executable, ask, env) : null;
     return { id: source.id, mode, fields, version };
   }));
 }

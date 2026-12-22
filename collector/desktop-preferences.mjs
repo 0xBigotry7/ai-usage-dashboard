@@ -41,10 +41,11 @@ export function sourceConfiguration(id, desktop, base) {
     }
     if (id === "claude-fable") overrides.USAGE_HUB_CLAUDE_OAUTH_USAGE = "1";
   }
-  // Fable uses the same account query. It cannot bypass the parent policy.
-  const parent = desktop?.sources?.claude?.method;
-  const blocked = id === "claude-fable" && parent !== undefined &&
-    !["default", "active"].includes(parent);
+  // Fable is read with Claude's own account query, so it follows Claude: not
+  // asked while Claude is off, or is read without asking.
+  const parent = desktop?.sources?.claude;
+  const blocked = id === "claude-fable" && (parent?.mode === "off" ||
+    (parent?.method !== undefined && !["default", "active"].includes(parent.method)));
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
@@ -74,7 +75,9 @@ export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = n
   if (!enabled) return {enabled: false, language, pools: []};
   const pools = [];
   for (const provider of snapshot.providers) {
-    if (provider.state !== "ready") continue;
+    // A prepaid source has no share left to show; a cap set on an OpenRouter key
+    // is not what remains of the money.
+    if (provider.state !== "ready" || provider.billing === "prepaid") continue;
     const withQuota = provider.windows.filter(w => Number.isFinite(w.usedPercent));
     const window = withQuota.find(w => w.id === "weekly") ?? withQuota.at(-1);
     if (!window) continue;

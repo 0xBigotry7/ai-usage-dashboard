@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parseEnvAssignment } from "./shared.mjs";
+import { parseEnvAssignment, resolveHomePath } from "./shared.mjs";
 
 // The private env file may set only these keys; anything else in it is
 // ignored so a stray line cannot change PATH, HOME or Node behaviour.
@@ -13,6 +13,7 @@ const PRIVATE_ENV_KEYS = new Set([
   "GITHUB_COPILOT_USERNAME",
   "KIMI_CODE_API_KEY",
   "KIMI_CODE_BASE_URL",
+  "KIMI_CODE_HOME",
   "OPENAI_ADMIN_KEY",
   "OPENROUTER_API_KEY",
   "OPENCODE_GO_API_KEY",
@@ -38,6 +39,7 @@ const PRIVATE_ENV_KEYS = new Set([
   "USAGE_HUB_ANTIGRAVITY_PLAN",
   "USAGE_HUB_BRAND_NAME",
   "USAGE_HUB_BRAND_MARK",
+  "USAGE_HUB_DB",
 ]);
 
 // Per environment object: the values it held before the file overrode them,
@@ -83,7 +85,8 @@ export async function loadPrivateEnvironment(env = process.env) {
     const assignment = parseEnvAssignment(rawLine);
     if (!assignment || !PRIVATE_ENV_KEYS.has(assignment.key)) continue;
     if (!overridden.has(assignment.key)) overridden.set(assignment.key, env[assignment.key]);
-    env[assignment.key] = assignment.value;
+    // No shell reads this file, so nothing else would expand "~/".
+    env[assignment.key] = assignment.value.startsWith("~/") ? resolveHomePath(assignment.value) : assignment.value;
     present.add(assignment.key);
   }
   for (const [key, original] of overridden) {
