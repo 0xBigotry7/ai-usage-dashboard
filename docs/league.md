@@ -1,0 +1,156 @@
+# AI Usage League
+
+Open **League** on the web dashboard or **AI Usage League** in the macOS sidebar. The Mac sidebar opens a native SwiftUI page. Choose sources and click **Read selected logs** to see local totals, switch between source and model rankings, and save a 1200 × 1500 PNG. Community submissions start off on both clients. Mac offers read-only comparisons or one-at-a-time pseudonymous submissions to the overall community board. Scan commands go only to the local collector. The web interface at `http://127.0.0.1:4317/league/` also offers multi-device import, references and opt-in community standings. A remote dashboard does not provide access to the remote host’s logs.
+
+![Three sample cards for raw tokens, API value and industry reference](images/league-cards.png)
+
+*Watermarked synthetic reports. These scores cannot enter standings.*
+
+## Explore League
+
+Turn on **AI Usage League** under Appearance on Mac or **Show AI Usage League** in the web dashboard controls. This optional module opens inline. Mac also adds a detail switch to Token usage and History. Reports, cards and settings remain available in the same window. The web dashboard needs the local collector and a supported loopback origin on port 3000. Only date, model bucket, source, totals and token splits enter the embedded view. Samples and session keys stay out. The default scan covers this and last month. **Include all retained logs** removes the time cutoff for a manual local scan, subject to existing parser and report size limits. Imports now retain older rows. An observed first date does not prove full historical coverage.
+
+- **Token usage and History** show the activity calendar, selected-day details, token mix, daily trends and sortable history. Select a colored date to inspect that day. The tracker uses UTC days with inclusive bounds. Calendar weeks start Monday. Rolling windows include today. All time means available history. Empty dates are not counted as zero. Hover over the chart for individual dates.
+- **Leaderboards** separates cached Tokscale human standings, personal model and agent totals, and Open League submissions. Browse live pages requests one public page at a time for the selected range. Positions on live pages do not include a local entry. Selecting a handle opens its board result. **Read public history** requests that one public Tokscale profile, then filters daily contributions locally. Public requests reveal IP, range or selected handle to Tokscale. No personal metrics or credentials are included. Profile data is held in memory and may differ from snapshots. A snapshot is required for a Tokscale comparison. Open League works for exact periods. One day uses YYYY-MM-DD, a calendar month uses YYYY-MM, other ranges use both dates and all time uses all. A custom span is a separate competition from the monthly preset. Entries for different windows are never summed. Local trial ranks add a hypothetical extra entry, even for participants.
+- **Models** compares up to three models. Prices are provider list prices per million tokens, not bills. Null prices are unknown. Benchmark variants, dates and sources remain separate. Select a model and choose Add to comparison.
+- **Sources & licenses** shows the revision, source terms and changes. The catalog is a static, normalized snapshot from [Tokscale](https://github.com/junhoyeo/tokscale/tree/fa4556adde26cad9631d6f888556d4ff27306977/packages/frontend/src/content), Epoch AI and LMArena under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), plus models.dev under MIT. See [data notices](../collector/league/atlas/DATA-NOTICES.txt) and the [QR generator notice](../collector/league/atlas/QR-NOTICE.txt). No Tokscale frontend code, Terminal-Bench dataset, upstream accounts or submissions are bundled. Weekly CI builds a review artifact only, never publishes it or pushes to main. To update a release, review the data terms and run `node scripts/league-data.mjs /path/to/tokscale/packages/frontend/src/content FULL_COMMIT_SHA` and review the diff. Changed notice text stops the importer.
+
+### Circles and Open League
+
+These optional pseudonymous boards use the reference service and a key per board in local storage. They do not enroll users in the existing anonymous service. Avoid real names. Sharing a device or browser profile shares credentials. Keys cannot be recovered. Keep the same client and origin until leaving. Visiting the catalog does not query the service. An explicit public read sends only the period and normal connection metadata, including IP.
+
+1. Create a circle, choose a nickname and leave public listing off for a private board. If enabled at creation, Groups shows the circle name and combined score at three contributors. The owner can list members, remove them, rotate or revoke invitations, or dissolve the circle. Invitations have a maximum lifetime of 30 days and a use limit. Links use fragments, which browsers do not send to the landing page. The code is a bearer secret. Only send it to invitees. Revoking a link does not remove existing members.
+2. Open an invite, install the app, and paste the code in **Circles → Join by invitation**. Preview the listing policy before joining. The service stores aliases and digests of keys. No token total is sent by joining. Open League membership is separate from every private circle.
+3. Choose the same UTC window. Review exactly one report and confirm its destination. Each client can replace one rounded score per board and window. Three scores unlock circle ranks for members. Twenty unlock public aliases and totals on Open League. Model and agent breakdowns are off by default and only used in aggregate charts. Daily sharing is a separate unchecked option for each score. It publishes up to the last 31 recorded UTC dates with at least 1,000 tokens, rounded down to thousands, under the alias to the same audience as the score. This can reveal work patterns. Replacing a score without this option removes prior daily details. Small groups and differences between snapshots can identify people. These are voluntary, self-reported figures. There is no global population estimate.
+4. A challenge card contains rank and installation QR, not an invitation. Withdraw one score, or leave to remove all results in that room. Owners can dissolve instead. Membership remains until removal, departure or dissolution. Scores expire after 90 days. The separate distribution service retains its original policy.
+
+## Local history
+
+**Keep daily counters** is checked on the local scan form. It takes effect only when you explicitly read selected sources. The collector stores daily counts, model buckets, optional counter diagnostics and one-way session fingerprints in `~/.usage-hub/league-history/` on the collector machine. It excludes raw log text, imported reports and public profiles. Fingerprints can be linkable. Files persist until deleted and are shared by local clients of the same collector. This does not schedule collection or submit data.
+
+- A regular scan returns the previous and current UTC months. **Include all retained logs** also returns older saved dates. Run it once before removing old logs. A scan cannot recover records deleted before the first successful read.
+- League can stream Codex `.jsonl.zst` archives with [Node's native Zstandard reader](https://nodejs.org/api/zlib.html#zlibcreatezstddecompressoptions) on Node 22.15+, 23.8+ or newer major releases. No unpacked files are written. Unsupported or corrupt archives, decoded files over 2 GiB and oversized lines make coverage partial.
+- Each source and log root has a separate checkpoint. Repeated scans keep the larger reading per UTC day, source, session fingerprint and model. Missing or reduced readings show **Saved** in History and block submission of the incomplete scan. Changed session identities or model attribution can still skew totals. To accept a downward correction, first check that original records still exist, delete the saved history for that source and rescan.
+- Each write uses a temporary file, flush and atomic rename with a checksummed backup on the same disk. Two invalid copies fail closed. A checkpoint accepts up to 100,000 rows per source. Back up the directory privately for protection against disk failure.
+- Uncheck retention to bypass saved data for the scan. **Clear view** clears the displayed report. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. This leaves original logs, downloaded boards, exports and previously shared scores alone.
+
+## Local reconciliation
+
+History offers **Inspect counters** when a discrepancy is present. For manual checks with local records loaded, use **Open source & data → Open offline diagnostics**. The built-in Codex check compares two counters on the same positive, deduplicated events. The main value uses cumulative deltas. The cross-check sums reported last turns, including cache and reasoning only once. Missing turn data stays outside both comparable totals. Coverage is the fraction of observed Codex tokens included. A net zero can still hide offsetting differences, so inspect individual dates and event counts. Shared source omissions can affect both counters.
+
+League includes archived Codex rollouts. If a rollout appears twice, the newest file wins, with plain files preferred on a tie, then active sessions. This does not change the separate quota estimator. The Antigravity CLI reader separates reported thinking only when consistent with output. A counter reset, missing event or moved session can change a fresh scan. A difference is a diagnostic, never an adjustment to a score.
+
+### Optional second engine
+
+Dashboard is independent from [Tokscale](https://github.com/junhoyeo/tokscale). It neither bundles nor launches Tokscale. If you already use the official CLI, its [offline graph](https://github.com/junhoyeo/tokscale/blob/v4.26.1/docs/offline.md) is an optional independent comparison. An example for macOS with Codex only, tested using v4.26.1 and synthetic sessions, is below. Choose a new local output path.
+
+```sh
+TZ=UTC tokscale graph --offline --client codex --output report.json
+```
+
+Choose **Open graph JSON**. Keep the source file private as it may include metadata such as MCP server names. The reader checks v4 daily and overall totals against five exclusive token categories, then retains only dates, supported clients and counts in memory. Compare the same devices and UTC days. Local-calendar exports are compared by their recorded date. The supported IDs are `codex`, `claude`, `kimi` and `antigravity-cli`. Other sources are excluded. The report is limited to 20 MB and never merged into the dashboard, device exports, posts or cards. Clear it or close the view to discard it.
+
+## Public data and local visualization
+
+- Profiles compare recorded totals with the preceding equal-length UTC interval for up to 366 days. Missing dates leave gaps. An in-progress day can lower the current figure. Select a model or agent to inspect its trend and day details.
+- Standings retain Token ranks when filtered or sorted by estimated cost or participant count. Percentages exclude local trial entries. Bars scale to the largest visible value. Live page comparisons use only that page. Cached standings remember the current search, page and nearby view when leaving a profile.
+- Public model and agent adoption uses only profiles opened in this window. Open League group results are voluntary. These are separate samples.
+
+- **Model trends** counts distinct active accounts per model across public profiles explicitly opened or selected during this session. Change compares the preceding equal-length UTC interval when available. Removing a profile changes the sample locally. The sample excludes local reports and cannot stand in for site-wide adoption. No background profile crawl.
+- **Model matrix** sorts capabilities, offer counts and comparable per-provider prices. Benchmark cells show the highest listed run and open the underlying model details. Missing values stay blank or display a dash.
+- **3D** renders daily columns from the UTC calendar. Drag to rotate, select a column for details or use left/right and Return. The **Challenge card** is a local PNG preview with totals, dates, relative activity and the selected public handle. It excludes avatars, local handles and device IDs.
+- The [Tokscale terms](https://tokscale.ai/terms) and [privacy policy](https://tokscale.ai/privacy) describe opt-in submissions and public profile visibility. Code and content licenses do not establish a blanket right to republish user profiles or photos. No user directory is bundled. New daily snapshots keep handles beyond the former ten-name limit without additional pagination. The compact standings poster still uses ten.
+- **Load GitHub avatars** is off initially. It requests only visible, cached numeric GitHub avatar references via the local reader, without credentials, cookies or redirects. GitHub sees the IP and requested IDs. Portraits stay in memory for this window. Hiding them stops new loads. Remote URLs from the board are never followed directly.
+
+## Profiles and local comparisons
+
+- **Compare with me** shows public and local UTC totals, timestamps and shared days. The default chart normalizes each line to its own peak. Switch to Tokens for a shared scale. Point at a date or use the arrow keys to inspect both sides. Missing days break the line. The ratio uses all observed days in the period, including days covered by only one side.
+- **Near me** uses cached scores, including accounts whose names were not cached. Search covers cached names only. The trial row preserves public positions. A public profile can be newer than the board, so its observed total can differ from its ranking score.
+- **History** filters whole days by date, model or tool. Public costs and message counts are shown where available. Model catalog filters cover reasoning, tool calling and open weights.
+
+- The profile header shows the selected period, observed tokens, active days, longest streak and peak. A trial rank appears only when a complete matching snapshot exists. Public positions reflect the originating board. Profile totals can be newer. Changing the period does not transfer a rank from another period.
+- Choose **Compare with me** after reading a public profile. Both sides use the same inclusive UTC bounds. Comparison runs locally and does not submit either report. Session and device identifiers never enter the charts. For public accounts, only fields available in the requested profile are shown. Profile sessions refer to lifetime activity.
+- Use **2D** or **3D** on the calendar and select a day for details. Long selections show the most recent year on the calendar. History retains the selected range. Trends offer daily values and 7 or 30 day averages over observed days. Charts group smaller series under Others. Cost controls appear for records with price data.
+- The five token categories are disjoint. Public reasoning is its own category. Where local output includes a known reasoning count, subtract it from displayed output once. Missing reasoning cannot be inferred. Inconsistent splits are hidden. Totals include cache.
+- **Devices** groups local data and each separately imported League report. Use one export per device. Duplicate session, day, source and model entries count only the larger total. Imported labels are local placeholders, not stable hardware identities. On Mac, scan local logs before importing. A fresh scan replaces the displayed report.
+- **Achievements** uses the current period. Select a badge to inspect the requirement. Titan requires 10 billion observed tokens. **Share card** previews a local PNG including the selected score, earned badges, recent activity and available ranking. No automatic sharing occurs. Check the image before sending it.
+
+## Tokscale public standings
+
+Opening the embedded League view or the Tokscale report starts daily public downloads. The collector does not start them on a fresh install until this first view. Use **Download settings** to pause or resume for all clients using this collector. An existing pause is respected across launches. Hiding the module does not change the shared collector’s download preference. Community participation and provider settings are independent.
+
+- The collector fetches [public Tokscale scores](https://tokscale.ai/leaderboard) on activation and every 24 hours while running. Missed updates run on startup. Manual refresh has a two-minute cooldown. Failed updates retry after an hour. A previous verified snapshot may remain visible with its timestamp. After a UTC rollover, a new day can be empty until the next refresh.
+- The collector pages through the [leaderboard endpoint](https://github.com/junhoyeo/tokscale/blob/main/packages/frontend/src/app/api/leaderboard/route.ts) for today (UTC date range), this month and last month, sorted by tokens. Requests send only public filters and pagination. Tokscale sees the connection IP. No cookies, account identifiers, scores or logs are sent. The downloader rejects incomplete or inconsistent pages and boards over 20,000 entries.
+- The local cache at `~/.usage-hub/league-tokscale.json` stores the switch, timestamps, public scores, available cost estimates, all returned public handles and numeric GitHub avatar references. Pausing cancels downloads and clears the scores and handles. No automatic log scan or submission occurs. Refresh selected logs separately.
+- **Insert my total locally** compares observed tokens including cache against the selected snapshot. Rank is one plus the number of higher scores. Ties share a place. The denominator includes the local entry. This is a hypothetical extra entry even if you already participate on Tokscale. Coverage and reporting times vary. It is neither a global rank nor an official submission.
+- With no positive local count or a sample selected, only public scores appear. The exported PNG includes public handles and, if inserted, your local result. Review it before sharing.
+
+## Seasons, badges and invitations
+
+Use the Tokscale comparison with a positive local report, or review and confirm an entry on the default **Community** overall board. After 20 entries, a matching personal community result unlocks a community challenge card. Distribution-only estimates, sample reports, custom operators and budget groups do not issue official League badges.
+
+- Daily and monthly UTC periods are separate seasons. Each client records only the observed place, field size, previous distinct place, best place and highest medal per season. The change compares distinct places within the same season. Best is the lowest observed rank number up to the displayed season, even if field sizes differ. These are snapshots, not final results.
+- Shared places use the last position in the tie for eligibility. A tie across positions five and six in a field of 100 earns Top 10%, not Top 5%. The card shows the current tier. History keeps the best observed badge, even if the field changes.
+- Local trial standings and confirmed community standings have separate history. Records stay in browser storage or Mac preferences for up to 90 daily and 24 monthly seasons per board. Expand History and clear the selected series to remove it. Removing a public entry and clearing a local history are independent.
+- On Mac choose **Preview challenge card**. On the web the preview appears under the corresponding rank. Export a 1200 × 1500 PNG or share the invitation text. Both show the period, rank and field size. No token count, device, account, username or referral code is embedded. Rank and period may still be recognizable.
+- The QR and invitation link point to the [installation guide](https://github.com/0xBigotry7/ai-usage-dashboard#quick-start). Friends install AI Usage Dashboard, choose log sources and read local counters. Installation never enrolls them. They can compare locally or separately confirm a community entry for the same period. The QR is not a private room, a score receipt or an automatic submission.
+
+## Web controls
+
+1. Try a watermarked sample, or click **Read local logs** and select any combination of Codex, Claude Code, Kimi Code and Antigravity CLI. All four start unchecked. League never runs a model CLI, invokes a provider, reads OAuth credentials or starts the normal refresh pipeline. The existing Dashboard collectors have their own independent settings.
+2. Choose today, month to date or the last calendar month, in UTC. Re-scan to pick up new activity. A date without observations has no score. Tokens reflect the selected logs, which may not cover all activity.
+3. For multiple devices, export **Devices → Export this device** on each secondary device and import those files on one primary device. Only the local scan is exported. Imported reports stay in the current tab. Keep these private files off public channels.
+4. Choose card detail. Colors follow the selected period automatically. The artwork varies with token mix and volume. Ice starts at one observed token, Aurora at 100 million and Solar at one billion, including cache. Six badges recognize a million tokens, three named models, three sources, a hundred million in one day, seven consecutive active days and ten billion tokens. Levels and badges are calculated within the selected period from observed records. They are local achievements, independent of the community budget band. The 1200 × 1500 PNG is generated on the device. The share button uses the OS share sheet, clipboard or download. Only share a preview you are comfortable making public. The optional value card may reveal a fee through its ratio.
+5. Participation is optional. The default service is [AI Usage League](https://league-api.sailinglabs.ai/) at `https://league-api.sailinglabs.ai`. No automatic submission, tracking pixel or external font is used. On the web you can also choose a trusted operator’s HTTPS origin. Use **Community** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
+
+## What is counted
+
+Codex uses cumulative token deltas with the existing replay and counter-reset handling. The raw total already includes cached input and reasoning output. Claude Code sums input, cache creation, cache reads and output from deduplicated assistant messages. An input or reasoning component already included in a counter is never added again. **Excl. reads** keeps newly written cache tokens. If the split is unavailable, the raw total remains usable. Quota percentages, account balances and estimated plan capacities do not qualify.
+
+League requests a longer lookback only for an explicit scan. The collector reads JSONL and SQLite locally and returns counters by UTC day, source, known model bucket and a day-scoped session fingerprint. A file contains these same fields, with unsupported models grouped as other. No raw session IDs, prompts, machine names or file paths are included. Fingerprints are for local deduplication and can be linkable. Merging retains the largest total per matching bucket. This prevents mirrored files and repeated imports from summing twice. Renamed or divergent logs can still overcount or undercount. Scans flagged incomplete are ineligible for submission. Missing files or external activity cannot always be detected.
+
+### Additional local sources
+
+- Kimi Code reads only `usage.record` events under `~/.kimi-code/sessions/**/wire.jsonl`. The total adds other input, cache reads, cache writes and output. Context snapshots do not count as new calls.
+- Antigravity CLI reads `~/.gemini/antigravity-cli/conversations/*.db` in immutable read-only mode where available. On older runtimes without SQLite URI support, only rollback-journal files are opened read-only. Skipped WAL files mark the scan incomplete. It associates generation counters with timestamps via metadata or generation steps. Repeated response IDs count once. Output already includes reasoning when available. Uncheckpointed changes may be missing until a later scan. The local protobuf schema is version-dependent.
+- Model labels use a restricted set of recognized names. Unknown labels roll into **Other**. Models without an exact price still contribute to the raw token score. Grouping by source or model uses the same underlying counts.
+- No remote discovery, device addresses, account mapping or subscription assumptions are required. Community submissions still contain only the UTC period, rounded total and optional band. Source and model breakdowns stay local.
+
+### Published references
+
+- [Jellyfish, Q1 2026](https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/) studied 12,000 developers across 200 companies. It reports roughly 51 million monthly coding tokens at the median and 380 million at P90. The monthly comparison includes cache. A month in progress is never projected forward.
+- [Viberank, State of AI Coding Spend 2026](https://www.viberank.app/blog/state-of-ai-coding-2026) reports 29,230 coding days from 792 volunteer developers. Daily API-equivalent median and P90 were $29 and $215. An unfinished day can be compared only as a running total with full price coverage.
+- [Tokscale methodology](https://tokscale.ai/methodology) describes self-selection and the effect of cached context. Voluntary public profiles and cumulative totals are not pooled with company samples.
+
+These are historical anchors. Differences in tools, periods, prices and sampling make population percentiles or global headcounts unjustified. Neither high usage nor a high list-price ratio establishes productivity or savings.
+
+### Valuation
+
+The price sheet in **Method** uses a fixed reference scenario. Read `collector/league/stats.mjs` for the exact allowlist and per-million USD rates. Sources are the [OpenAI price sheet](https://developers.openai.com/api/docs/pricing/), [GPT-6.2 Sol model page](https://developers.openai.com/api/docs/models/gpt-6.2-sol) and [Anthropic API pricing](https://platform.claude.com/docs/en/about-claude/pricing). Standard short-context pricing and 5-minute Claude or 30-minute GPT-6.2 cache writes are assumed. Pricing snapshot reviewed December 2026. Discounts, long-context premiums, other cache durations, tools and actual subscription charges are outside this estimate.
+
+API equivalent = (new input × input rate + cache reads × read rate + cache writes × write rate + output × output rate) / 1,000,000. The estimated subtotal reports coverage. Unknown rates or missing components do not default to a family price. The multiple divides the fully priced monthly estimate by the full monthly fee entered locally.
+
+## Three modes
+
+- **Join the community ranking** starts off. Opening the community panel makes no requests to the League service. Dashboard provider settings are independent.
+- **Read only** requires an explicit lookup. Only the UTC period and group are queried, without a score, cookie or participation credential. The service returns cumulative counts at coarse 1/2/5 thresholds. Adjacent intervals are combined until each contains at least five entries. The client compares its rounded score locally and displays a range of entries strictly below it. Broad or suppressed ranges never become point estimates or global ranks.
+- **Join the community ranking** requires a separate preview and confirmation for every submission. A pseudonymous credential is stored per web origin or in local Mac preferences. Use only one client. Switching off cancels pending requests and returns to read-only lookups. Mac users can share a confirmed rank, period and board size via the system share sheet without sharing token totals. Use Withdraw first to remove existing submissions. The server cannot verify one person per credential or prove the reported usage. Groups and changing distributions can still reveal information.
+
+## Optional community service
+
+The reference Worker in `league/` is deployed separately with its own dedicated D1 database. Running or deploying Dashboard does not provision a public leaderboard. For a new operator, copy the example config into a private file beside it, use a **dedicated** database binding and rate-limit namespace, and keep IDs out of version control. The following commands are for operators choosing to publish their own server.
+
+```sh
+cp league/wrangler.example.jsonc league/wrangler.local.jsonc
+npx wrangler d1 create ai-usage-league
+# Fill the private config with the returned database ID.
+npx wrangler d1 execute LEAGUE --config league/wrangler.local.jsonc --remote --file=league/schema.sql
+npx wrangler d1 execute LEAGUE --config league/wrangler.local.jsonc --remote --file=league/circles.sql
+npx wrangler deploy --config league/wrangler.local.jsonc
+```
+
+Enter the deployed HTTPS origin without a path. The Worker accepts loopback browser origins. Each confirmed PUT carries only UTC period, total rounded down to thousands and an optional band (Private means overall only). The browser sends a random 256-bit bearer credential for updates and deletion. D1 stores a one-way digest, period, integer thousands and tier. Exact fees, individual models, component totals, geography, session fingerprints and account data are excluded. Use the same server to compare users. Operators should disable request logging, protect the database, publish a privacy notice and provide abuse reporting before inviting participants. Edge infrastructure processes IPs for rate limiting. Server operators and other observers could correlate distinctive scores. This is pseudonymous participation.
+
+One entry per credential and period is replaced on resubmission. A budget score also counts toward the overall board. The service only releases results for groups of at least 20. Only the submitting credential can retrieve its exact place. No individual leader scores are listed. Equal scores share competition rank. Top percentage uses the last tied position divided by group size, rounded up. Results are self-reported browser entries. Rate limits and input validation cannot prevent forged logs, multiple identities or inference from repeated queries. There is no proof of individual identity or entitlement. Do not use for prizes or employee evaluation.
+
+**Withdraw** removes all entries for the stored credential on that origin. Do it before clearing site data. Without the credential the operator cannot associate you with a score. Daily cleanup removes periods older than the month containing the 62-day cutoff. This retains approximately 62–93 days of period data, subject to platform backup policies. No background requests are made by the League page.

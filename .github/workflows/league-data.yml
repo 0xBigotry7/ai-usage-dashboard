@@ -1,0 +1,37 @@
+name: Refresh League reference data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 3 * * 1'
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - uses: actions/checkout@v7
+        with:
+          repository: junhoyeo/tokscale
+          ref: main
+          sparse-checkout: packages/frontend/src/content
+          path: upstream
+          persist-credentials: false
+      - name: Rebuild licensed data without executing upstream code
+        run: |
+          test -z "$(find upstream/packages/frontend/src/content -type l -print -quit)"
+          node scripts/league-data.mjs upstream/packages/frontend/src/content "$(git -C upstream rev-parse HEAD)"
+          git diff --stat -- collector/league/atlas
+      - uses: actions/upload-artifact@v4
+        with:
+          name: league-reference
+          path: |
+            collector/league/atlas/catalog.json
+            collector/league/atlas/DATA-NOTICES.txt
+          retention-days: 30

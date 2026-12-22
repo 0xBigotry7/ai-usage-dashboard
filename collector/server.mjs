@@ -1,3 +1,5 @@
+import { tokScale } from "./league/tokscale.mjs";
+import { serveLeague } from "./league/route.mjs";
 import { accountCards, separates } from "./account-cards.mjs";
 import { createServer } from "node:http";
 import { hostname } from "node:os";
@@ -172,6 +174,10 @@ const server = createServer(async (request, response) => {
 
   const url = new URL(request.url || "/", `http://${request.headers.host}`);
   try {
+    if (url.pathname === "/league" || url.pathname.startsWith("/league/")) {
+      await serveLeague(request, response, url);
+      return;
+    }
     if (url.pathname === "/muse" && (request.method === "GET" || request.method === "POST")) {
       const settings = sourceConfiguration("muse", await readDesktopPreferences(), process.env);
       const path = settings.mode === "off" ? null : settings.env.USAGE_HUB_MUSE_FILE?.trim();
@@ -268,6 +274,7 @@ server.on("error", (error) => {
   throw error;
 });
 server.listen(PORT, HOST, () => {
+  tokScale.start();
   console.log(`AI Usage Dashboard collector: http://${HOST}:${PORT}`);
 });
 void refresh().catch((error) => {
@@ -286,6 +293,7 @@ const interval = setInterval(() => {
 interval.unref();
 
 function shutdown() {
+  tokScale.stop();
   clearInterval(interval);
   server.close(() => {
     history.close();

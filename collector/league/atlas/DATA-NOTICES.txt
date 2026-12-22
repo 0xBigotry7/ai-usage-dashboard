@@ -1,0 +1,71 @@
+Data: Tokscale https://tokscale.ai · CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+From https://github.com/junhoyeo/tokscale/tree/fa4556adde26cad9631d6f888556d4ff27306977/packages/frontend/src/content
+Model prices: models.dev (MIT). Benchmarks: Epoch AI and LMArena (CC BY 4.0), filtered to numeric scores. Provenance and dates in catalog.json. No Terminal-Bench feed, candidate inbox or user records.
+# Data license
+
+Data that Tokscale compiled in this directory is licensed under the
+[Creative Commons Attribution 4.0 International License (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/legalcode).
+You may share and adapt it, including commercially, if you give credit, for example:
+
+> Data: Tokscale (https://tokscale.ai), CC BY 4.0
+
+This covers:
+
+- `capital/`: organizations, funding rounds, deals, spending, metrics, and their source references, compiled by Tokscale from public filings and announcements.
+- `benchmarks/aliases.json` and `benchmarks/report.json`: Tokscale's model-name matching rules and its sync report.
+
+The facts themselves, such as who raised how much and when, belong to no one. This license covers Tokscale's selection, arrangement, and notes.
+
+Third-party data keeps the terms of its source and is not relicensed here:
+
+| File | Source | Terms |
+| --- | --- | --- |
+| `benchmarks/epoch.json` | Epoch AI | CC BY 4.0 |
+| `benchmarks/lmarena.json` | LMArena | CC BY 4.0 |
+| `benchmarks/models-dev.json` | models.dev | MIT; [full notice](./third-party/models-dev/LICENSE) and [retrieval provenance](./third-party/models-dev/README.md) |
+| `benchmarks/tbench.json` | Terminal-Bench | Not stated by the source. Ask the source before you reuse it. |
+
+MIT License
+
+Copyright (c) 2025 models.dev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+# models.dev notice provenance
+
+The accompanying [MIT license](./LICENSE) applies to the models.dev source material imported into `packages/frontend/src/content/benchmarks/models-dev.json`. Tokscale does not relicense that source material.
+
+## License copy
+
+- Upstream project: https://github.com/anomalyco/models.dev
+- Retrieved license URL: https://raw.githubusercontent.com/anomalyco/models.dev/dev/LICENSE
+- Retrieval date: 2026-10-22 (UTC), during the notice review.
+- Upstream reference at retrieval: `dev` (a mutable branch). An upstream commit or release version was not recorded.
+- SHA-256 of the exact bundled `LICENSE` bytes: `dc2dc41c9fea2fd3c41c21c6f484844cab367800b88ff24781f980ad3a9d160a`.
+
+The copyright, permission, and warranty text is copied without changes from that retrieved license. The content hash identifies this license copy even if the upstream branch changes.
+
+## Reviewed data snapshot
+
+- Imported file: `packages/frontend/src/content/benchmarks/models-dev.json`.
+- API source: https://models.dev/api.json
+- `retrievedAt` recorded in the reviewed snapshot: `2026-10-21T00:58:42.069Z`.
+- SHA-256 of that reviewed local snapshot: `8762599c2e3539a10272445c433541271a26bd3f00670e40abe6bba142795d39`.
+
+These data identifiers describe the snapshot reviewed when this notice was added, not later syncs. The upstream repository revision behind the API response was not recorded. The later license retrieval does not establish that revision or prove which license accompanied that response. Future imports should check the source terms and keep the relevant notice and provenance.

@@ -1,0 +1,158 @@
+// Public, fixed installation link encoded in install-qr.png, with no referral ID.
+const install = 'https://github.com/0xBigotry7/ai-usage-dashboard#quick-start';
+
+export function seasonResult({period,rank,size,tied,local,partial=false}) {
+  if (!/^\d{4}-\d{2}(-\d{2})?$/.test(period) ||
+      ![rank,size,tied].every(Number.isSafeInteger) || size < 2 || size >= 1e9 ||
+      rank < 1 || tied < 1 || rank+tied-1 > size || (!local && (partial || size < 20)))
+    return null;
+  const medal = [1,5,10].find(p => (rank+tied-1)*100 <= size*p);
+  const day = period.length === 10;
+  const key = 'league/seasons/v1/' + (local?'local/':'community/') + (day?'day':'month');
+  return {period,rank,size,tied,local,partial,medal,day,key};
+}
+
+export function recordSeason(storage,season) {
+  const {key,day,rank,size,period} = season;
+  let history = {};
+  try {
+    const data = JSON.parse(storage.getItem(key));
+    if (data && typeof data === 'object' && !Array.isArray(data)) history = data;
+  } catch { /* Storage may be disabled. */ }
+  const old = history[period];
+  const earned = [1,5,10].find(p => p === season.medal || p === old?.earned);
+  if (old?.rank === rank && old.size === size && old.earned === earned) return history;
+  history[period] = {rank,size,earned,previous:old?.rank === rank ? old.previous : old?.rank,
+    best:Math.min(rank,old?.best ?? rank)};
+  for (const k of Object.keys(history).sort().slice(0,day?-90:-24)) delete history[k];
+  try { storage.setItem(key,JSON.stringify(history)); } catch { /* Session preview only. */ }
+  return history;
+}
+
+function seal(ctx,medal,accent) {
+  const n = ({1:8,5:6,10:5})[medal] ?? 3;
+  const pi = Math.PI;
+  ctx.save();
+  ctx.translate(600,440);
+  ctx.scale(2.4,2.4);
+  const ink = ctx.createLinearGradient(-100,-86,108,102);
+  [accent,'#635bf3',accent,'#fff',accent,'#635bf3',accent].forEach((c,i)=>ink.addColorStop(i/6,c));
+  ctx.strokeStyle = ink;
+  ctx.globalAlpha = .7;
+  for (let i=0;i<96;i++) {
+    const f = i/96;
+    ctx.beginPath();
+    for (let j=0;j<=240;j++) {
+      const a = j*pi/120;
+      const r = 82+18*Math.cos(n*a+2*pi*f)+11*Math.cos(2*pi*f);
+      const t = a+.18*Math.sin(2*pi*f);
+      ctx.lineTo(r*Math.sin(t),-r*Math.cos(t));
+    }
+    ctx.lineWidth = i%12===0 ? .86 : .39;
+    ctx.stroke();
+  }
+  ctx.lineWidth = .55;
+  for (const r of [44,47,115,122]) {
+    ctx.beginPath();
+    ctx.arc(0,0,r,0,2*pi);
+    ctx.stroke();
+  }
+  ctx.fillStyle = accent;
+  for (let i=0;i<120;i++) {
+    ctx.rotate(pi/60);
+    ctx.fillRect(-.45,-121,.9,i%10===0?5:1.6);
+  }
+  ctx.restore();
+}
+
+function draw(canvas,s,qr) {
+  const ctx = canvas.getContext('2d');
+  const accent = ({1:'#ffda92',5:'#cfb8ff',10:'#8ad6ff'})[s.medal] ?? '#93f3de';
+  const bg = ctx.createRadialGradient(580,450,50,580,450,840);
+  bg.addColorStop(0,'#242e56');
+  bg.addColorStop(1,'#070c19');
+  ctx.fillStyle=bg;
+  ctx.fillRect(0,0,1200,1500);
+  function text(label,x,y,size,color='#fff',align='center',font='system-ui',weight=600,max=1050) {
+    ctx.textAlign=align;
+    ctx.font=weight+' '+size+'px '+font;
+    ctx.fillStyle=color;
+    ctx.fillText(label,x,y,max);
+  }
+  text('AI Usage League',75,107,46,'#fff','left');
+  text(s.day?'DAILY SEASON':'MONTHLY SEASON',1125,104,30,accent,'right','monospace');
+  seal(ctx,s.medal,accent);
+  text(s.medal?'T O P':'LEAGUE',600,419,26,accent,'center','monospace');
+  text(s.medal?s.medal+'%':'∞',600,493,68,accent);
+  text(s.local?'TOKSCALE  /  LOCAL ESTIMATE':'AI USAGE LEAGUE  /  COMMUNITY',600,813,34,accent,'center','monospace');
+  text('#'+s.rank+' / '+s.size,600,973,140);
+  text(s.period+' UTC'+(s.tied>1?'   ·   TIED':'')+(s.partial?'   ·   PARTIAL LOGS':''),600,1058,32,'#ccd7f0','center','monospace');
+  ctx.fillStyle=accent+'66';
+  ctx.fillRect(75,1151,1050,2);
+  text('Where do you rank?',75,1260,58,'#fff','left');
+  text('Install AI Usage Dashboard',75,1339,38,'#fff','left','system-ui',400);
+  text('npx ai-usage-hub',75,1412,35,accent,'left','monospace');
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(qr,900,1200,225,225);
+}
+
+export function challenge(root,input) {
+  const s = seasonResult(input);
+  if (!s) return;
+  const section = document.createElement('section');
+  section.className='challenge';
+  root.append(section);
+  function add(tag,label,parent=section) {
+    const el = document.createElement(tag);
+    el.textContent=label;
+    parent.append(el);
+    return el;
+  }
+  let storage;
+  try { storage=window.localStorage; } catch { /* Still allow card preview. */ }
+  const history = recordSeason(storage,s);
+  const previous = history[s.period]?.previous;
+  const best = Math.min(s.rank,...Object.keys(history).filter(k=>k<=s.period).map(k=>history[k].best));
+  const change = previous ? (previous>s.rank?'↑ ':'↓ ')+Math.abs(previous-s.rank) : 'First result';
+  const title = (s.day?'Daily':'Monthly')+' season · '+(s.medal?'Top '+s.medal+'%':'Challenger');
+  add('h3',title);
+  const details = add('details','');
+  add('summary',change+'   ·   Best #'+best+'   ·   History',details);
+  for (const k of Object.keys(history).sort().reverse()) {
+    const entry = history[k];
+    add('p',k+' UTC   ·   #'+entry.rank+' / '+entry.size+(entry.earned?'   ·   Top '+entry.earned+'%':''),details);
+  }
+  add('p','History shows the latest place and highest badge observed. Arrows compare the previous distinct place. Saved here for up to 90 daily or 24 monthly seasons.',details);
+  add('button','Clear this history',details).onclick=()=>{
+    try { storage?.removeItem(s.key); } catch { return; }
+    details.replaceChildren();
+    add('summary','History cleared',details);
+  };
+  const canvas = add('canvas','');
+  canvas.width=1200;
+  canvas.height=1500;
+  canvas.hidden=true;
+  canvas.setAttribute('aria-label',title+' #'+s.rank+' / '+s.size+' · '+(s.local?'local estimate':'community'));
+  const row = add('div','');
+  row.className='row';
+  const save = add('button','Save challenge PNG',row);
+  save.disabled=true;
+  save.onclick=()=>{
+    const link=document.createElement('a');
+    link.download='League-Challenge-'+s.period+'.png';
+    link.href=canvas.toDataURL();
+    link.click();
+  };
+  const copy = add('button','Copy invitation',row);
+  copy.onclick=async()=>{
+    const label = s.local?'Tokscale local estimate':'AI Usage League community';
+    const invitation = label+' · '+s.period+' UTC · #'+s.rank+'/'+s.size+
+      (s.partial?' · Partial logs':'')+'\nTry AI Usage Dashboard\n'+install;
+    try { await navigator.clipboard.writeText(invitation); copy.textContent='Copied'; }
+    catch { add('p',invitation); copy.disabled=true; }
+  };
+  const qr=new Image();
+  qr.onload=()=>{draw(canvas,s,qr);canvas.hidden=false;save.disabled=false;};
+  qr.onerror=()=>{save.textContent='Card unavailable';};
+  qr.src='./install-qr.png';
+}

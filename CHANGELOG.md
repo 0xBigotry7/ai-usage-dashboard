@@ -13,6 +13,11 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
+- Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
+- League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
+- Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
+- AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.
 - Several accounts of one source on one Mac, each read through its own sign-in
   folder or key. They share a stack of cards, one in front and the others'
   edges behind it, and a number on the source's mark tells them apart. Extra

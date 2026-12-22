@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { AccessGate } from "./components/AccessGate";
 import { BalanceStrip } from "./components/BalanceStrip";
 import { ConnectionAlert } from "./components/ConnectionAlert";
@@ -39,6 +39,15 @@ export function UsageDashboard({
     setLocked,
     load,
   } = useUsageData();
+  const [leagueEnabled, setLeagueEnabled] = useState(false);
+  const [leagueOpen, setLeagueOpen] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try { setLeagueEnabled(localStorage.getItem("dashboard.league") === "on"); }
+      catch { /* Storage unavailable. Keep this session local. */ }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [controlsOpen, setControlsOpen] = useState(false);
 
   const {
@@ -101,6 +110,8 @@ export function UsageDashboard({
           ) : (
             <>
               <Topbar
+                leagueOpen={leagueOpen}
+                onLeague={leagueEnabled ? () => { setLeagueOpen(!leagueOpen); setControlsOpen(false); } : undefined}
                 summary={summary}
                 shortcuts={data?.desktopShortcuts}
                 canUpdateMuse={data?.providers.some((provider) => provider.id === "muse" && provider.sourceKind === "manual") ?? false}
@@ -112,6 +123,17 @@ export function UsageDashboard({
               />
 
               {controlsOpen ? (
+                <>
+                <label className="league-setting">
+                  <input type="checkbox" checked={leagueEnabled} onChange={event => {
+                    const enabled = event.target.checked;
+                    setLeagueEnabled(enabled);
+                    setLeagueOpen(false);
+                    try { localStorage.setItem("dashboard.league", enabled ? "on" : "off"); }
+                    catch { /* Session only. */ }
+                  }} />
+                  Show AI Usage League · Local collector required · No automatic submissions
+                </label>
                 <ControlDock
                   providers={data?.providers || []}
                   hiddenProviders={hiddenProviders}
@@ -120,8 +142,14 @@ export function UsageDashboard({
                   onToggleProvider={toggleProvider}
                   onChooseWarningThreshold={chooseWarningThreshold}
                 />
+                </>
               ) : null}
 
+              {!locked && leagueEnabled && leagueOpen ? (
+                <iframe title="AI Usage League" referrerPolicy="no-referrer"
+                  style={{ width: "100%", height: "calc(100dvh - 110px)", border: 0, borderRadius: 16 }}
+                  src={window.location.hostname === "localhost" ? "http://localhost:4317/league/#dashboard" : "http://127.0.0.1:4317/league/#dashboard"} />
+              ) : <>
               <OverviewStrip
                 data={data}
                 providers={visibleProviders}
@@ -159,6 +187,7 @@ export function UsageDashboard({
 
               <BalanceStrip providers={prepaidProviders} now={now} />
 
+              </>}
               <DashboardFooter collectorVersion={data?.collector.version} />
             </>
           )}

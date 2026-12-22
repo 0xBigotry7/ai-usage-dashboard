@@ -1,3 +1,4 @@
+import * as zlib from "node:zlib";
 import { createReadStream } from "node:fs";
 import { opendir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -39,7 +40,7 @@ const TOKEN_EVENT_PATTERN =
 // fork/resume fields whenever they are available.
 const INHERITED_COUNTER_RATIO = 3;
 
-async function* jsonlFiles(directory) {
+async function* jsonlFiles(directory, archives) {
   let entries;
   try {
     entries = await opendir(directory);
@@ -51,8 +52,9 @@ async function* jsonlFiles(directory) {
   for await (const entry of entries) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      yield* jsonlFiles(path);
-    } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      yield* jsonlFiles(path, archives);
+    } else if (entry.isFile() && (entry.name.endsWith(".jsonl") ||
+        (archives && entry.name.endsWith(".jsonl.zst")))) {
       yield path;
     }
   }
@@ -94,8 +96,13 @@ function rateLimitWindow(payload) {
     .find((window) => window?.windowSeconds === WEEK_SECONDS) || null;
 }
 
+// Compression changes the filename, never the session or its deduplication key.
+function sessionName(path) {
+  return basename(path).replace(/\.jsonl(?:\.zst)?$/, "");
+}
+
 function rolloutIdForPath(path) {
-  const fileId = basename(path, ".jsonl");
+  const fileId = sessionName(path);
   return (
     fileId.match(
       /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i,
@@ -107,14 +114,19 @@ function rolloutIdForPath(path) {
 // bounded line in memory. Lines longer than MAX_LINE_LENGTH are dropped as
 // they stream past and reported once each through onOversizedLine.
 async function* boundedJsonlLines(path, onOversizedLine) {
-  const input = createReadStream(path, {
-    encoding: "utf8",
-    highWaterMark: 256 * 1024,
-  });
+  const compressed = path.endsWith(".zst");
+  if (compressed && !zlib.createZstdDecompress) throw Error("Zstandard unavailable");
+  let decoded = 0;
+  const source = createReadStream(path, { highWaterMark: 256 * 1024 });
+  const input = compressed ? source.compose(zlib.createZstdDecompress({ chunkSize: 256 * 1024 })) : source;
+  input.setEncoding("utf8");
   let tail = "";
   let skippingOversized = false;
   try {
     for await (const chunk of input) {
+      // A tiny corrupt archive must not monopolize the local reader indefinitely.
+      if (compressed && (decoded += Buffer.byteLength(chunk)) > 2 ** 31)
+        throw Error("Rollout exceeds 2 GiB");
       const pieces = (tail + chunk).split("\n");
       tail = pieces.pop();
       for (const piece of pieces) {
@@ -137,6 +149,7 @@ async function* boundedJsonlLines(path, onOversizedLine) {
     }
   } finally {
     input.destroy();
+    source.destroy();
   }
   if (skippingOversized || tail.length > MAX_LINE_LENGTH) {
     onOversizedLine();
@@ -223,7 +236,7 @@ async function readTokenCountRecords(path) {
     );
     if (!Number.isFinite(timestamp) || totalTokens === null) continue;
     records.push({
-      sessionId: basename(path, ".jsonl"),
+      sessionId: sessionName(path),
       rolloutId,
       parentRolloutId,
       timestamp,
@@ -240,6 +253,9 @@ async function readTokenCountRecords(path) {
       ),
       cachedLastTokens: finiteTokenCount(
         event.payload?.info?.last_token_usage?.cached_input_tokens,
+      ),
+      cacheWriteLastTokens: finiteTokenCount(
+        event.payload?.info?.last_token_usage?.cache_write_input_tokens,
       ),
       cacheWriteTokens: finiteTokenCount(
         event.payload?.info?.total_token_usage?.cache_write_input_tokens,
@@ -398,10 +414,27 @@ function removeAncestorReplayRecords(records) {
     .map((record) => recordOverrides.get(record) || record);
 }
 
+// Audit only turns that also contributed to the primary total. Share replay
+// filtering, but never synthesize missing last-turn values from the primary.
+export function recordTurnCheck(check, increment, last, reset) {
+  check ??= { base: 0, turns: 0, compared: 0, missing: 0, different: 0, resets: 0 };
+  if (reset) check.resets++;
+  if (!Number.isSafeInteger(last) || last < 0 || !Number.isSafeInteger(check.turns + last)) {
+    check.missing++;
+  } else {
+    check.base += increment;
+    check.turns += last;
+    check.compared++;
+    if (increment !== last) check.different++;
+  }
+  return check;
+}
+
 export function summarizeTokenCountRecords(
   records,
   sinceMs,
   untilMs = Number.POSITIVE_INFINITY,
+  onDelta = null,
 ) {
   const sessions = new Map();
   for (const record of removeAncestorReplayRecords(records)) {
@@ -427,6 +460,7 @@ export function summarizeTokenCountRecords(
     let previousTotal = null;
     let previousInput = null;
     let previousCached = null;
+    let previousWrite = null;
     let previousOutput = null;
     let previousReasoningOutput = null;
     for (const record of sessionRecords) {
@@ -435,6 +469,7 @@ export function summarizeTokenCountRecords(
       if (currentTotal === null) continue;
       const lastTokens = finiteTokenCount(record.lastTokens);
 
+      const reset = previousTotal !== null && currentTotal < previousTotal;
       let increment;
       let inheritedCounter = false;
       if (previousTotal === null) {
@@ -497,6 +532,8 @@ export function summarizeTokenCountRecords(
         record.cachedLastTokens,
       );
       previousCached = cachedCounter.previous;
+      const writeCounter = componentIncrement(record.cacheWriteTokens, previousWrite, record.cacheWriteLastTokens);
+      previousWrite = writeCounter.previous;
       const outputCounter = componentIncrement(
         record.outputTokens,
         previousOutput,
@@ -539,6 +576,10 @@ export function summarizeTokenCountRecords(
       reasoningOutputTokens += reasoningCounter.increment;
       countedSessions.add(sessionId);
       const model = record.model || "Codex";
+      if (onDelta && increment > 0) {
+        onDelta(sessionId, record.timestamp, model, increment, hasCachedInput ? cachedCounter.increment : null,
+          hasOutput ? outputCounter.increment : null, writeCounter.increment, hasReasoningOutput ? reasoningCounter.increment : null, lastTokens, reset);
+      }
       const entry = modelTotals.get(model) || {
         totalTokens: 0,
         inputTokens: 0,
@@ -651,11 +692,12 @@ export async function estimateCodexSessionLogTokenEstimates(
   env = process.env,
   now = Date.now(),
   quota = null,
+  league = null,
 ) {
   const skipEstimates = /^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CODEX_LOG_ESTIMATE || "");
   if (!quota && skipEstimates) return [];
 
-  const fallbackSinceMs = now - WEEK_SECONDS * 1000;
+  const fallbackSinceMs = league?.since ?? now - WEEK_SECONDS * 1000;
   const codexHome = env.CODEX_HOME || join(homedir(), ".codex");
   const records = [];
   const pathsByRollout = new Map();
@@ -664,14 +706,26 @@ export async function estimateCodexSessionLogTokenEstimates(
   let coverageIncomplete = false;
   let oversizedLineCount = 0;
 
-  const folder = join(codexHome, "sessions");
-  const fileCache = fileCaches.get(folder) ?? new Map();
-  fileCaches.set(folder, fileCache);
+  // Keep League's multi-folder / wider-history scan in its own cache namespace
+  // so it never collides with or gets evicted by the normal 7-day sessions scan.
+  const cacheKey = league ? `${codexHome}\0league` : join(codexHome, "sessions");
+  const fileCache = fileCaches.get(cacheKey) ?? new Map();
+  fileCaches.set(cacheKey, fileCache);
 
-  for await (const path of jsonlFiles(folder)) {
+  // The ordinary quota estimator keeps its original scope. League includes
+  // archives. Prefer the newest copy of a moved rollout, active on a tie.
+  const folders = league ? ["sessions", "archived_sessions"] : ["sessions"];
+  for (const folder of folders) for await (const path of jsonlFiles(join(codexHome, folder), !!league)) {
     try {
       const metadata = await stat(path);
-      pathsByRollout.set(rolloutIdForPath(path), path);
+      const id = rolloutIdForPath(path);
+      const existing = pathsByRollout.get(id);
+      if (league && existing) {
+        const previous = statByPath.get(existing).mtimeMs;
+        if (previous > metadata.mtimeMs || (previous === metadata.mtimeMs &&
+            (!existing.endsWith(".zst") || path.endsWith(".zst")))) continue;
+      }
+      pathsByRollout.set(id, path);
       statByPath.set(path, { size: metadata.size, mtimeMs: metadata.mtimeMs });
       if (metadata.mtimeMs >= fallbackSinceMs) recentPaths.push(path);
     } catch (error) {
@@ -690,7 +744,9 @@ export async function estimateCodexSessionLogTokenEstimates(
   // weekly aggregation.
   lastScanHits = 0;
   lastScanMisses = 0;
-  const pendingPaths = [...recentPaths];
+  const pendingPaths = league
+    ? recentPaths.filter(path => pathsByRollout.get(rolloutIdForPath(path)) === path)
+    : [...recentPaths];
   const readRollouts = new Set();
   const visitedPaths = new Set();
   while (pendingPaths.length) {
@@ -814,6 +870,11 @@ export async function estimateCodexSessionLogTokenEstimates(
       .filter(Boolean)
       .join(" ") || null;
 
+  if (league) {
+    summarizeTokenCountRecords(records, league.since, now, league.add);
+    league.partial = Boolean(coverageNote);
+    return [];
+  }
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(
     60,

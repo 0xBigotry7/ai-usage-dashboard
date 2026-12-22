@@ -50,3 +50,7 @@ next-env.d.ts
 
 # Private provider overlays and machine-specific collectors.
 /.private/
+
+# Local League operator binding
+/league/wrangler.local.jsonc
+/league/.wrangler/

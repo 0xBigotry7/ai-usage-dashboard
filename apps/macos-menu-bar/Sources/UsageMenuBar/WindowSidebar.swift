@@ -11,6 +11,7 @@ import SwiftUI
 // plate behind it.
 struct WindowSidebar: View {
     @ObservedObject var store: UsageStore
+    @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @Binding var page: PanelPage
     @Binding var section: SettingsSection
     let plans: [UsageProvider]
@@ -45,6 +46,9 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SidebarSymbol(symbol: "chart.bar.xaxis", tint: PageTint.tokens, lit: $0) }
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
+                    if leagueEnabled {
+                        item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: Color(red: 0.76, green: 0.48, blue: 0.17), lit: $0) }
+                    }
                     heading(tr("Settings"))
                     ForEach(SettingsSection.allCases) { choice in
                         row(id: "settings." + choice.rawValue, selected: page == .settings && section == choice, title: choice.title,
@@ -94,7 +98,8 @@ struct WindowSidebar: View {
         func line(_ title: String, _ trailing: String? = nil) -> CGFloat {
             36 + 20 + 9 + measure(title, 13, .regular) + 13 + (trailing.map { 9 + measure($0, 11, .medium) } ?? 0) + 6
         }
-        let pages = [tr("Overview"), tr("Token usage"), tr("History")] + SettingsSection.allCases.map(\.title)
+        let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["AI Usage League"] : []
+        let pages = [tr("Overview"), tr("Token usage"), tr("History")] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
                          plans.map { line($0.nameBesideMark, "100%") }.max() ?? 0,
                          prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.0))

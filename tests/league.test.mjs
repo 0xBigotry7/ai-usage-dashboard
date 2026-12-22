@@ -1,0 +1,591 @@
+import { seasonResult, recordSeason } from '../collector/league/challenge.mjs';
+import { createTokscale, downloadBoard } from '../collector/league/tokscale.mjs';
+import { standings } from '../collector/league/tokscale-view.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdir, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import { scan, serveLeague } from '../collector/league/route.mjs';
+import {
+  merge,
+  periods,
+  submission,
+  summarize,
+} from '../collector/league/stats.mjs';
+import worker, { validScore } from '../league/worker.mjs';
+import { DatabaseSync } from 'node:sqlite';
+
+const now = Date.now();
+const [today, month] = periods(now);
+const fixture = {
+  date: today,
+  source: 'codex',
+  model: 'gpt-5.4',
+  key: 'b'.repeat(32),
+  total: 1234567,
+  cache: 43000,
+  output: 60000,
+  write: 0,
+};
+const snapshot = { version: 1, rows: [fixture] };
+
+test('League UTC rollover, mirrored devices and incomplete coverage', () => {
+  assert.deepEqual(periods(Date.parse('2026-01-01T00:00Z')), [
+    '2026-01-01',
+    '2026-01',
+    '2025-12',
+  ]);
+  const newer = { ...fixture, total: fixture.total + 100 };
+  const extra = {
+    ...fixture,
+    key: 'e'.repeat(32),
+    cache: null,
+    model: 'other',
+  };
+  const data = merge([
+    snapshot,
+    snapshot,
+    { version: 1, rows: [newer, extra] },
+  ]);
+  const s = summarize(data, month);
+  assert.equal(s.total, newer.total + extra.total);
+  assert.equal(s.priced, newer.total);
+  assert.equal(s.unknown, extra.total);
+  assert.equal(s.output, fixture.output);
+  assert.equal(s.cache, fixture.cache);
+  assert.throws(() =>
+    merge([{ version: 1, rows: [{ ...fixture, total: -1 }] }]),
+  );
+  assert.throws(() => submission({ ...s, partial: true }, 'Power'));
+  const score = submission(
+    { ...s, prompt: 'private', model: 'do not send' },
+    'Power',
+  );
+  assert.deepEqual(score, { period: month, tier: 'Power', thousands: 2469 });
+  assert(validScore(score, now));
+  for (const rejected of [
+    { prompt: 'hi' },
+    { thousands: 0 },
+    { thousands: 1.3 },
+    { tier: 'team' },
+    { period: '1995-01' },
+  ])
+    assert(!validScore({ ...score, ...rejected }, now));
+});
+
+test('League scans synthetic deltas, cache creation and replay without disclosing paths or messages', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'league-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { CODEX_HOME: root, CLAUDE_CONFIG_DIR: root };
+  const timestamp = new Date(now).toISOString();
+  async function add(directory, records) {
+    await mkdir(join(root, directory), { recursive: true });
+    await writeFile(
+      join(root, directory, 'sensitive.jsonl'),
+      records.map((r) => JSON.stringify({ timestamp, ...r })).join('\n'),
+    );
+  }
+  const turn = {
+    type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      info: {
+        last_token_usage: { total_tokens: 12000 },
+        total_token_usage: {
+          total_tokens: 12000,
+          input_tokens: 10000,
+          cached_input_tokens: 7000,
+          output_tokens: 2000,
+          reasoning_output_tokens: 1000,
+        },
+      },
+    },
+  };
+  await add('sessions', [
+    { type: 'turn_context', payload: { model: 'gpt-5.4' } },
+    turn,
+    turn,
+  ]);
+  const msg = {
+    type: 'assistant',
+    sessionId: 'sensitive',
+    requestId: 'sensitive',
+    message: {
+      id: 'sensitive',
+      content: 'sensitive',
+      model: 'claude-sonnet-4-6',
+      usage: {
+        input_tokens: 100,
+        cache_creation_input_tokens: 250,
+        cache_read_input_tokens: 450,
+        output_tokens: 200,
+      },
+    },
+  };
+  await add('projects', [msg, msg]);
+  const file = merge(
+    [await scan('codex', env, now), await scan('claude', env, now)],
+    now,
+  );
+  assert(!JSON.stringify(file).includes('sensitive'));
+  const r = summarize(file, today);
+  assert.equal(r.total, 13000);
+  assert.equal(r.cache, 7450);
+  assert.equal(r.output, 2200);
+  assert.equal(r.write, 250);
+  assert.equal(r.fresh, 3100);
+  assert.equal(r.priced, r.total);
+  assert(
+    Math.abs(
+      r.value -
+        (3000 * 2.5 +
+          7000 * 0.25 +
+          2000 * 15 +
+          100 * 3 +
+          250 * 3.75 +
+          450 * 0.3 +
+          200 * 15) /
+          1e6,
+    ) < 1e-9,
+  );
+  assert.deepEqual(
+    (await scan('claude', { ...env, USAGE_HUB_CLAUDE_LOG_ESTIMATE: '0' }, now))
+      .rows,
+    [],
+  );
+});
+
+test('League scanner rejects ambient requests and foreign origins before file access', async () => {
+  for (const path of ['scan/codex', 'tokscale/on', 'tokscale/open']) {
+    const url = new URL('http://127.0.0.1:4317/league/' + path);
+    for (const headers of [
+      {},
+      { origin: 'https://elsewhere.example', 'x-league-local': 'scan' },
+      { origin: url.origin },
+    ]) {
+      const res = {
+        setHeader() {},
+        writeHead(status) {
+          assert.equal(status, 403);
+        },
+        end() {},
+      };
+      await serveLeague(
+        { headers, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
+        res,
+        url,
+      );
+    }
+  }
+});
+
+test('League SQL enforces self-only replacement, ties, minimum population, group isolation and withdrawal', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(
+    await readFile(new URL('../league/schema.sql', import.meta.url), 'utf8'),
+  );
+  const env = {
+    LIMIT: { limit: async () => ({ success: true }) },
+    LEAGUE: {
+      prepare(sql) {
+        const stmt = db.prepare(sql);
+        return {
+          bind(...values) {
+            return {
+              first: () => stmt.get(...values),
+              all: () => stmt.all(...values),
+              run: () => stmt.run(...values),
+            };
+          },
+        };
+      },
+      batch: async (stmts) => stmts.map((s) => ({ results: s.all() })),
+    },
+  };
+  async function call(id, method, score, tier = 'Private') {
+    const body = score ? JSON.stringify(score) : undefined;
+    const headers = {
+      Origin: 'http://127.0.0.1:4317',
+      'Content-Type': 'application/json',
+      'Content-Length': String(body?.length ?? 0),
+    };
+    if (id)
+      headers.Authorization = 'Bearer ' + id.toString(16).padStart(64, '0');
+    const req = new Request(
+      'https://example.org/v1/league?period=' + today + '&tier=' + tier,
+      { method, headers, body },
+    );
+    return worker.fetch(req, env);
+  }
+  const score = { period: today, tier: 'Power', thousands: 100 };
+  assert.equal((await call(0, 'PUT', score)).status, 401);
+  assert.equal((await call(1, 'PUT', { ...score, email: 'no' })).status, 400);
+  for (let i = 1; i <= 20; i++)
+    assert.equal(
+      (await call(i, 'PUT', { ...score, thousands: 100 + i })).status,
+      200,
+    );
+  await call(1, 'PUT', { ...score, thousands: 120, tier: 'Private' });
+  const board = await (await call(1, 'GET')).json();
+  assert.equal(board.size, 20);
+  assert.deepEqual(board.personal, {
+    place: 1,
+    thousands: 120,
+    tied: 2,
+    top: 10,
+  });
+  assert.equal(board.leaders, undefined);
+  assert.deepEqual(board.cuts, []);
+  for (let i=2;i<=11;i++) await call(i, 'PUT', {...score,thousands:10});
+  const view = await (await call(0,'GET')).json();
+  assert.deepEqual(view, {size:20,personal:null,cuts:[{lessThan:20,below:10}]});
+  assert(!JSON.stringify(board).includes('owner'));
+  assert.deepEqual(await (await call(1, 'GET', null, 'Power')).json(), {
+    limited: true,
+    minimum: 20,
+  });
+  assert.equal((await call(1, 'DELETE')).status, 200);
+  assert.equal((await (await call(2, 'GET')).json()).limited, true);
+});
+
+test('Kimi and Antigravity count real components once and keep local labels off the wire', async t => {
+  const HOME = await mkdtemp(join(tmpdir(), 'league-'));
+  t.after(() => rm(HOME, {recursive:true, force:true}));
+  const root = join(HOME,'.kimi-code','sessions','private-session');
+  await mkdir(root,{recursive:true});
+  const e = {type:'usage.record',time:now,model:'kimi-code/k3.1-pro',usage:{
+    inputOther:100,inputCacheRead:500,inputCacheCreation:50,output:100,
+  }};
+  await writeFile(join(root,'wire.jsonl'),[e,{...e,type:'context'}, {...e,model:'private-alias'}].map(x=>JSON.stringify(x)).join('\n'));
+  const kimi = await scan('kimi',{HOME},now);
+  assert.equal(kimi.partial,false);
+  assert.equal(kimi.rows.length,2);
+  assert(!JSON.stringify(kimi).includes('private'));
+  const agy = join(HOME,'.gemini','antigravity-cli','conversations');
+  await mkdir(agy,{recursive:true});
+  const variable = n => n < 128 ? [n] : [128 + n % 128, ...variable(Math.floor(n/128))];
+  const message = fields => Buffer.concat(Object.entries(fields).map(([key,value])=>{
+    if(typeof value === 'number') return Buffer.from([...variable(key*8), ...variable(value)]);
+    const b = Buffer.from(value);
+    return Buffer.concat([Buffer.from([...variable(key*8+2), ...variable(b.length)]), b]);
+  }));
+  const db = new DatabaseSync(join(agy,'private.db'));
+  db.exec('CREATE TABLE steps(step_type INTEGER,metadata BLOB); CREATE TABLE gen_metadata(idx INTEGER,data BLOB)');
+  db.prepare('INSERT INTO steps VALUES(15,?)').run(message({1:message({1:Math.floor(now/1000)}),9:message({11:'private-id'})}));
+  const chat = message({19:'gemini-3.5-flash',4:message({2:400,3:120,4:40,5:900,9:100,10:20,11:'private-id'})});
+  for(const idx of [1,2]) db.prepare('INSERT INTO gen_metadata VALUES(?,?)').run(idx,message({1:chat}));
+  db.close();
+  const before = await readFile(join(agy,'private.db'));
+  const file = await scan('antigravity',{HOME},now);
+  assert.deepEqual(await readFile(join(agy,'private.db')),before);
+  assert(!JSON.stringify(file).includes('private'));
+  assert.equal(file.partial,false);
+  assert.equal(file.rows[0].reasoning,100);
+  const combined = summarize(merge([file,kimi,file,kimi],now),month);
+  assert.deepEqual(combined.byModel,{'gemini-3.5-flash':1460,'kimi-k3.1-pro':750,other:750});
+  assert.equal(combined.total,2960);
+  assert.equal(combined.cache,1900);
+  assert.equal(combined.output,320);
+  assert.equal(combined.write,140);
+  assert.equal(combined.priced,0);
+  assert.deepEqual(submission(combined,'Private'),{period:month,thousands:2,tier:'Private'});
+  await writeFile(join(agy,'bad.db'),'corrupt');
+  assert.equal((await scan('antigravity',{HOME},now)).partial,true);
+  assert.throws(()=>merge([{version:1,rows:[{...fixture,model:'private-alias'}]}]));
+});
+
+test('League levels use raw period tokens, badges require distinct sources, days and known models', async () => {
+  const { awards } = await import('../collector/league/awards.mjs');
+  for (const [total, level] of [[0,0],[1,1],[99999999,1],[100000000,2],[999999999,2],[1e9,3]]) {
+    assert.equal(awards([{...fixture,total}],month).level,level);
+  }
+  const rows = Array.from({length:7},(_,i)=>({
+    date: '2026-01-0'+(i+1), source:['kimi','codex','antigravity'][i%3],
+    model:['kimi-k3','gpt-5.4','gemini-3.5-flash'][i%3],total:2e9,
+  }));
+  const all = awards(rows,'2026-01');
+  assert.equal(all.level,3);
+  assert.equal(all.badges.filter(b=>b[3]).length,6);
+  const gap = awards(rows.filter((_,i)=>i!==3).map(r=>({...r,model:'other'})),'2026-01');
+  assert.equal(gap.badges.filter(b=>b[3]).length,4);
+  assert.equal(awards(rows,'2026-02').level,0);
+  assert.equal(awards(rows,'2026-01-01').badges.filter(b=>b[3]).length,2);
+  assert.deepEqual(submission({...summarize(snapshot,month),awards:all},'Private'),{period:month,thousands:1234,tier:'Private'});
+});
+
+test('Aggregate cuts never expose groups of fewer than five entries', async () => {
+  const { distribution } = await import('../league/worker.mjs');
+  assert.deepEqual(distribution(21, [
+    {bucket:0,n:1}, {bucket:1,n:3}, {bucket:2,n:1}, {bucket:3,n:11}, {bucket:4,n:4}, {bucket:5,n:1}
+  ]), [{lessThan:10,below:5},{lessThan:20,below:16}]);
+  const notice = await worker.fetch(new Request('https://example.org/'), {});
+  assert.equal(notice.status,200);
+  assert.match(await notice.text(), /Withdraw/);
+  const blocked = await worker.fetch(new Request('https://example.org/v1/league',{headers:{Origin:'https://example.net'}}), {});
+  assert.equal(blocked.status,403);
+});
+
+const clock = Date.parse('2026-03-10T11:00Z');
+function publicPage(url) {
+  const params = new URL(url).searchParams;
+  const page = Number(params.get('page'));
+  const users = Array.from({length:page === 1 ? 100 : 1}, (_,i) => {
+    const n = (page-1)*100+i;
+    return {username:'u'+n,totalTokens:1000-n};
+  });
+  return {period:params.get('period'),sortBy:'tokens',users,
+    pagination:{page,limit:100,totalPages:2,totalUsers:101}};
+}
+
+test('Tokscale reads every public page independently of local rank and preserves ties', async () => {
+  const calls = [];
+  const get = async (url,opts) => {
+    calls.push([url,opts]);
+    return {ok:true,json:async()=>publicPage(url)};
+  };
+  const board = await downloadBoard(0,new AbortController().signal,{get,now:()=>clock,pause:async()=>{}});
+  assert.equal(board.scores.length,101);
+  assert.equal(board.names.length,101);
+  assert.equal(board.names.at(-1),"u100");
+  assert.equal(standings(board,899).position,102);
+  assert.equal(standings(board,1001).position,1);
+  assert.equal(standings(board,0).position,null);
+  assert.deepEqual(standings(board,999).rows.slice(0,4).map(row=>row.rank),[1,2,2,4]);
+  assert.equal(calls.length,2);
+  for (const [i,[url,opts]] of calls.entries()) {
+    assert.equal(url,'https://tokscale.ai/api/leaderboard?period=custom&from=2026-03-10&to=2026-03-10&sortBy=tokens&page='+(i+1)+'&limit=100');
+    assert.equal(opts.method,'GET');
+    assert.equal(opts.credentials,'omit');
+    assert.equal(opts.redirect,'error');
+    assert.equal(opts.headers,undefined);
+    assert.equal(opts.body,undefined);
+  }
+  for (const corrupt of [
+    b=>b.users[0].username='u1',
+    b=>b.users[0].totalTokens=2000,
+    b=>b.pagination.totalUsers++,
+  ]) {
+    await assert.rejects(downloadBoard(1,new AbortController().signal,{
+      pause:async()=>{},get:async url=>{
+        const page=publicPage(url);
+        if(page.pagination.page===2) corrupt(page);
+        return {ok:true,json:async()=>page};
+      },
+    }),/Invalid ranking|Inconsistent pages/);
+  }
+});
+
+test('Tokscale starts on first view, persists daily schedule, aborts and forgets on disable',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tokscale-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  let time=clock, calls=0, hold=false, signal;
+  const options={dir,now:()=>time,pause:async()=>{},get:async(url,opts)=>{
+    calls++;
+    if(hold) {
+      signal=opts.signal;
+      return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('cancel'))));
+    }
+    return {ok:true,json:async()=>publicPage(url)};
+  }};
+  let client=createTokscale(options);
+  assert.equal((await client.command('tick')).enabled,false);
+  await client.command('refresh');
+  assert.equal(calls,0);
+  await client.command('open');
+  await client.command('open');
+  for(let i=0;i<100 && (await client.command('status')).busy;i++)
+    await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await client.command('status')).boards.length,3);
+  assert.equal(calls,6);
+  client.stop();
+  client=createTokscale(options);
+  time+=86400000-1;
+  assert.equal((await client.command('tick')).boards.length,2);
+  assert.equal(calls,6);
+  time++;
+  hold=true;
+  assert.equal((await client.command('tick')).busy,true);
+  assert.equal(calls,7);
+  await client.command('off');
+  assert.equal(signal.aborted,true);
+  client=createTokscale(options);
+  assert.deepEqual((await client.command('tick')).boards,[]);
+  assert.equal((await client.command('open')).enabled,false);
+  assert.equal(calls,7);
+});
+
+test('Season medals include all tied places and reject unpublishable community results', () => {
+  const result = {period:'2026-05',rank:1,size:100,tied:1,local:false};
+  assert.equal(seasonResult(result).medal,1);
+  assert.equal(seasonResult({...result,tied:2}).medal,5);
+  assert.equal(seasonResult({...result,rank:5,tied:2}).medal,10);
+  assert.equal(seasonResult({...result,rank:10,tied:2}).medal,undefined);
+  assert.equal(seasonResult({...result,rank:100,tied:2}),null);
+  assert.equal(seasonResult({...result,size:19}),null);
+  assert.equal(seasonResult({...result,partial:true}),null);
+  assert.equal(seasonResult({...result,local:true,partial:true}).medal,1);
+});
+
+test('Local season history keeps peak badges and distinct places, isolated by scope and interval', () => {
+  const map = new Map();
+  const storage = {getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)};
+  const period='2026-05-01';
+  const visit = (rank,extra={})=>recordSeason(storage,seasonResult({
+    period,rank,size:100,tied:1,local:true,...extra,
+  }));
+  assert.equal(visit(1)[period].previous,undefined);
+  visit(7);
+  assert.deepEqual(visit(7)[period],{rank:7,previous:1,size:100,best:1,earned:1});
+  assert.equal(visit(20,{local:false})[period].best,20);
+  assert.equal(visit(12,{period:'2026-05'})['2026-05'].best,12);
+  assert.equal(map.size,3);
+  const entries=visit(3,{period:'2026-05-02'});
+  assert.equal(entries[period].rank,7);
+  assert.equal(entries['2026-05-02'].previous,undefined);
+  for(let day=0;day<100;day++) visit(3,{period:new Date(Date.UTC(2026,5,day+1)).toISOString().slice(0,10)});
+  assert.equal(Object.keys(visit(3,{period:'2026-12-31'})).length,90);
+  assert.doesNotMatch(JSON.stringify([...map]),/token|credential|username|authorization/i);
+});
+
+test('Snapshot keeps only numeric GitHub avatar references, never remote URLs',async()=>{
+  const get=async url=>{
+    const page=publicPage(url);
+    page.users[0].totalCost=123.45;
+    if(page.users[1])page.users[1].totalCost=-1;
+    page.users[0].avatarUrl='https://avatars.githubusercontent.com/u/77?v=4';
+    if(page.users[1])page.users[1].avatarUrl='https://avatars.githubusercontent.com.example.org/u/88';
+    return {ok:true,json:async()=>page};
+  };
+  const board=await downloadBoard(1,new AbortController().signal,{get,now:()=>clock,pause:async()=>{}});
+  assert.equal(board.costs.u0,123.45);
+  assert.equal(board.costs.u1,undefined);
+  assert.equal(board.avatars.u0,'77');
+  assert.equal(board.avatars.u1,undefined);
+  assert.ok(!JSON.stringify(board).includes('https://'));
+});
+
+test('Offline graph audit validates sums and never merges metadata or missing dates', async () => {
+  const {parseAuditGraph,auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  const graph={
+    meta:{version:'4.26.1'},summary:{totalTokens:360},mcpServers:['private'],
+    contributions:[{date:today,totals:{tokens:360},clients:[{
+      client:'codex',modelId:'private',
+      tokens:{input:90,output:30,cacheRead:210,cacheWrite:0,reasoning:30}
+    }]}],
+  };
+  const parsed=parseAuditGraph(graph);
+  assert.deepEqual(parsed,{rows:[{source:'codex',date:today,total:360}],ignored:0});
+  const bounds={start:today,end:today};
+  const rows=[{date:today,source:'codex',total:600},{date:today,source:'kimi',total:200}];
+  const result=auditRows(rows,parsed,bounds);
+  assert.deepEqual([result.left,result.right,result.changed,result.matched,result.observed],[600,360,1,1,800]);
+  assert.equal(result.list.find(x=>x.source==='kimi').delta,null);
+  assert.equal(auditRows([],parsed,bounds).list[0].delta,null);
+  assert.throws(()=>parseAuditGraph({...graph,contributions:[...graph.contributions,...graph.contributions]}));
+  graph.contributions[0].clients[0].tokens.reasoning=-1;
+  assert.throws(()=>parseAuditGraph(graph));
+  graph.contributions[0].clients[0].tokens.reasoning=1;
+  assert.throws(()=>parseAuditGraph(graph));
+  assert.equal(rows[0].total,600);
+});
+
+test('Codex League scans archived rollouts once and compares last-turn counters without changing the score', async t=>{
+  const home=await mkdtemp(join(tmpdir(),'audit-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  for(const dir of ['sessions','archived_sessions'])await mkdir(join(home,dir));
+  const fields=n=>({input_tokens:n*10,cached_input_tokens:n*7,output_tokens:n*2,reasoning_output_tokens:n,total_tokens:n*12});
+  const events=[10,20,20,50].map((n,i)=>JSON.stringify({
+    timestamp:new Date(now-10000+i).toISOString(),type:'event_msg',
+    payload:{type:'token_count',info:{total_token_usage:fields(n),last_token_usage:fields(10)}}
+  })).join('\n');
+  const path='rollout-00000000-1111-4222-8333-000000000000.jsonl';
+  await writeFile(join(home,'archived_sessions',path),events);
+  const first=await scan('codex',{CODEX_HOME:home},now,true);
+  await writeFile(join(home,'sessions',path),events);
+  const next=await scan('codex',{CODEX_HOME:home},now,true);
+  assert.deepEqual(next,first);
+  assert.equal(next.rows[0].total,600);
+  assert.deepEqual(next.rows[0].check,{base:600,turns:360,compared:3,different:1,missing:0,resets:0});
+  const {auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  const result=auditRows(next.rows,null,{start:'1970-01-01',end:today});
+  assert.equal(result.list[0].delta,240);
+  assert.throws(()=>merge([{version:1,rows:[{...next.rows[0],check:{...next.rows[0].check,base:999}}]}]));
+});
+
+test('A missing last count is uncovered and offsetting turn gaps stay visible',async()=>{
+  const {recordTurnCheck}=await import('../collector/session-log-estimate.mjs');
+  const {auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  let check=recordTurnCheck(null,100,90,false);
+  check=recordTurnCheck(check,50,60,true);
+  check=recordTurnCheck(check,30,null,false);
+  const result=auditRows([{date:today,source:'Codex',total:180,check}],null,{start:today,end:today});
+  assert.deepEqual([result.left,result.right,result.changed,result.list[0].missing,result.list[0].resets],[150,150,1,30,1]);
+});
+
+test('League streams Zstandard rollouts once, keeping plain session identity and handling corrupt archives', async t=>{
+  const zlib=await import('node:zlib');
+  const home=await mkdtemp(join(tmpdir(),'league-compressed-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const dir=join(home,'sessions');
+  await mkdir(dir);
+  const file=join(dir,'rollout-00000000-1111-4222-8333-000000000000.jsonl');
+  const events=JSON.stringify({timestamp:new Date(now-1000).toISOString(),type:'event_msg',
+    payload:{type:'token_count',info:{total_token_usage:{total_tokens:15000},last_token_usage:{total_tokens:15000}}}});
+  const read=()=>scan('codex',{CODEX_HOME:home},now,true);
+  await writeFile(file,events);
+  const expected=await read();
+  assert.equal(expected.rows[0].total,15000);
+  if(zlib.zstdCompressSync){
+    await writeFile(file+'.zst',zlib.zstdCompressSync(events));
+    assert.deepEqual(await read(),expected);
+    await rm(file);
+    assert.deepEqual(await read(),expected);
+  }
+  await writeFile(join(dir,'broken.jsonl.zst'),'corrupt');
+  const failed=await read();
+  assert.equal(failed.partial,true);
+  assert.deepEqual(failed.rows,expected.rows);
+});
+
+test('Local history retains high-water counters across rotation, rollback and corruption, with isolated scopes and erasure',async t=>{
+  const {retainHistory,clearHistory}=await import('../collector/league/history.mjs');
+  const {readdir,stat}=await import('node:fs/promises');
+  const home=await mkdtemp(join(tmpdir(),'league-history-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const read=(rows,all=false,root='first')=>retainHistory('codex',{CODEX_HOME:root},{version:1,rows},now,all,home);
+  const older={...fixture,date:'2001-01-01',key:'a'.repeat(32)};
+  const first=await read([older,fixture],true);
+  assert.deepEqual(first.retainedDates,[]);
+  assert.deepEqual((await read([])).rows,[fixture]);
+  assert.deepEqual((await read([],true,'second')).rows,[]);
+  const more={...fixture,total:fixture.total+700};
+  assert.deepEqual((await read([more])).rows,[more]);
+  const reduced=await read([fixture]);
+  assert.equal(reduced.partial,true);
+  assert.deepEqual(reduced.retainedDates,[today]);
+  assert.deepEqual(reduced.rows,[more]);
+  const file=join(home,(await readdir(home)).find(x=>x.endsWith('.json')));
+  if(process.platform!=='win32')assert.equal((await stat(file)).mode&0o777,0o600);
+  await writeFile(file,'{');
+  assert.equal((await read([],true)).rows.length,2);
+  await writeFile(file,'{}');
+  await writeFile(file+'.bak','{}');
+  await assert.rejects(read([fixture]));
+  await clearHistory('codex',{CODEX_HOME:'first'},home);
+  assert.deepEqual(await readdir(home),[]);
+});
+
+test('Profile compares adjacent equal UTC spans without inventing inactive days',async()=>{
+  const {periodPulse}=await import('../collector/league/atlas/atlas.mjs');
+  const rows=[['2024-02-27',500],['2024-02-28',80],['2024-03-01',100],['2024-03-03',500]]
+    .map(([date,total])=>({date,total}));
+  const span={start:'2024-03-01',end:'2024-03-02',id:'custom'};
+  const result=periodPulse({rows},span);
+  assert.equal(result.span,2);
+  assert.equal(result.delta,25);
+  assert.deepEqual(result.previous.days,[['2024-02-28',80]]);
+  assert.equal(periodPulse({rows:[]},span),null);
+  assert.equal(periodPulse({rows},{...span,id:'all'}),null);
+});
