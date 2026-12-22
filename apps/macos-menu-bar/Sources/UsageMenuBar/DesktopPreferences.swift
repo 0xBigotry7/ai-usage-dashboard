@@ -68,6 +68,9 @@ struct ConnectionChoice: Codable {
 struct DesktopChoices: Codable {
     var version = 1
     var widgetEnabled = true
+    // The language picked in the app, for the widget; nil while it follows
+    // the system.
+    var language: String?
     var shortcuts: [String: Bool] = [:]
     var sources: [String: ConnectionChoice] = [:]
 
@@ -77,6 +80,7 @@ struct DesktopChoices: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
         widgetEnabled = try container.decodeIfPresent(Bool.self, forKey: .widgetEnabled) ?? true
+        language = try? container.decodeIfPresent(String.self, forKey: .language)
         shortcuts = try container.decodeIfPresent([String: Bool].self, forKey: .shortcuts) ?? [:]
         sources = try container.decodeIfPresent([String: ConnectionChoice].self, forKey: .sources) ?? [:]
     }
@@ -105,6 +109,13 @@ final class DesktopPreferences: ObservableObject {
                 issue = tr("The existing connection settings could not be read. They have been preserved.")
             }
         }
+    }
+
+    // The widget is sandboxed and can't read the app's own settings. Saving
+    // also asks it to redraw.
+    func shareLanguageWithWidget() {
+        let chosen = AppLanguage.chosen?.rawValue
+        if choices.language != chosen { save { $0.language = chosen } }
     }
 
     @discardableResult func save(_ change: (inout DesktopChoices) -> Void) -> Bool {

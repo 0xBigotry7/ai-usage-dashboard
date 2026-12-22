@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadPrivateEnvironment } from "../collector/private-env.mjs";
-import { sourceConfiguration, widgetSnapshot } from "../collector/desktop-preferences.mjs";
+import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "../collector/desktop-preferences.mjs";
 
 test("desktop overrides are allowlisted and scoped to a selected source", () => {
   const settings = {sources: {deepseek: {mode:"on", values:{DEEPSEEK_API_KEY:"sample", PATH:"ignored"}}, claude:{mode:"off"}}};
@@ -21,8 +21,23 @@ test("widget exposes quota fields only and honors disabled, missing and expired 
   const now=Date.parse("2030-01-01T00:00:00Z");
   const provider={id:"demo",name:"Demo",updatedAt:new Date(now).toISOString(),state:"ready",account:"private",windows:[{id:"weekly",usedPercent:17.22,resetsAt:"2030-01-02T00:00:00Z"}]};
   const snapshot={providers:[provider,{...provider,id:"empty",windows:[]},{...provider,id:"expired",windows:[{id:"weekly",usedPercent:100,resetsAt:"2029-12-31T00:00:00Z"}]}]};
-  assert.deepEqual(widgetSnapshot(snapshot,false,now),{enabled:false,pools:[]});
+  assert.deepEqual(widgetSnapshot(snapshot,false,now),{enabled:false,language:null,pools:[]});
   assert.deepEqual(widgetSnapshot(snapshot,true,now).pools,[{id:"demo",name:"Demo",remaining:83,reset:"2030-01-02T00:00:00Z",dayOnly:false,stale:false,staleAt:"2030-01-01T00:10:00.000Z"}]);
+});
+
+test("widget gets the language picked in the app, also while its readings are off", async () => {
+  const file = join(await mkdtemp(join(tmpdir(), "usage-hub-desktop-")), "desktop-connections.json");
+  const read = async (settings) => {
+    await writeFile(file, JSON.stringify({ version: 1, ...settings }));
+    const { widgetEnabled, language } = await readDesktopPreferences(file);
+    return widgetSnapshot({ providers: [] }, widgetEnabled, Date.now(), language);
+  };
+  assert.deepEqual(await read({ language: "zh-Hans" }), { enabled: true, language: "zh-Hans", pools: [] });
+  assert.deepEqual(await read({ language: "ar", widgetEnabled: false }), { enabled: false, language: "ar", pools: [] });
+  // Following the system, or a value that isn't a language at all.
+  assert.equal((await read({})).language, null);
+  assert.equal((await read({ language: 7 })).language, null);
+  assert.equal((await readDesktopPreferences(join(tmpdir(), "no-such-directory", "none.json"))).language, null);
 });
 
 test("widget follows the shared staleness rule for old readings and manual snapshots", () => {

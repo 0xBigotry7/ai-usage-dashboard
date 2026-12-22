@@ -30,6 +30,7 @@ private func parseTimestamp(_ value: String) -> Date? {
 }
 private struct Snapshot: Decodable {
     let enabled: Bool
+    let language: String?
     let pools: [Pool]
 }
 private struct Entry: TimelineEntry {
@@ -41,7 +42,7 @@ private struct Entry: TimelineEntry {
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry {
         let start = Date()
-        let examples = [("codex", "Codex", 42, 1), ("claude", "Claude weekly", 68, 2), ("grok", "Grok", 86, 4)]
+        let examples = [("codex", "OpenAI Codex", 42, 1), ("claude", "Claude Code", 68, 2), ("grok", "Grok Build", 86, 4)]
         return Entry(pools: examples.map { id, name, remaining, days in
             Pool(id: id, name: name, remaining: remaining,
                  reset: start.addingTimeInterval(Double(days) * 86_400).formatted(.iso8601),
@@ -97,6 +98,9 @@ private struct Provider: TimelineProvider {
                   let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else {
                 completion(Entry(offline: true)); return
             }
+            // The language picked in the app, kept where `tr` looks for it, so
+            // that the widget still speaks it while the collector is away.
+            UserDefaults.standard.set(snapshot.language, forKey: AppLanguage.preferenceKey)
             completion(Entry(enabled: snapshot.enabled, pools: snapshot.pools))
         }.resume()
     }
@@ -111,11 +115,11 @@ private struct WidgetView: View {
                 if family == .systemSmall {
                     Text(first.name).font(.headline).lineLimit(2)
                     Spacer(minLength: 2)
-                    Text("\(first.remaining)%").font(.system(size: 34, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7)
-                    Text(first.stale ? "Remaining · last reading" : "Remaining").font(.caption)
+                    Text(verbatim: "\(first.remaining)%").font(.system(size: 34, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7)
+                    Text(first.stale ? tr("Remaining · last reading") : tr("Remaining")).font(.caption)
                     reset(first)
                 } else {
-                    Text("Quota remaining").font(.headline)
+                    Text(tr("Quota remaining")).font(.headline)
                     ForEach(entry.pools.prefix(family == .systemMedium ? 3 : 6)) { pool in
                         Link(destination: pool.destination) {
                             HStack {
@@ -124,28 +128,34 @@ private struct WidgetView: View {
                                     reset(pool)
                                 }
                                 Spacer()
-                                if pool.stale { Image(systemName: "clock").accessibilityLabel("Last reading") }
-                                Text("\(pool.remaining)%").monospacedDigit()
+                                if pool.stale { Image(systemName: "clock").accessibilityLabel(tr("Last reading")) }
+                                Text(verbatim: "\(pool.remaining)%").monospacedDigit()
                             }
                         }
                     }
                 }
             } else {
                 Text("AI Usage").font(.headline)
-                Text(!entry.enabled ? "Widget updates are off" : entry.offline ? "Open the dashboard to reconnect" : "No quota window available")
+                Text(!entry.enabled ? tr("Widget updates are off") : entry.offline ? tr("Open the dashboard to reconnect") : tr("No quota window available"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .containerBackground(.background, for: .widget)
+        .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         .widgetURL(entry.enabled ? (entry.pools.first?.destination ?? settings) : settings)
+    }
+    // The Mac's own way of writing dates, unless the app speaks another language.
+    private var dateLocale: Locale {
+        let language = AppLanguage.current
+        return AppLanguage.resolve(nil, preferred: [Locale.current.identifier]) == language ? .current : language.locale
     }
     @ViewBuilder private func reset(_ pool: Pool) -> some View {
         if let date = pool.resetDate {
-            Text("Resets \(date.formatted(date: .abbreviated, time: pool.dayOnly ? .omitted : .shortened))")
+            Text(tr("Resets %@", date.formatted(Date.FormatStyle(date: .abbreviated, time: pool.dayOnly ? .omitted : .shortened, locale: dateLocale))))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
         } else {
-            Text("Reset time unavailable").font(.caption2).foregroundStyle(.secondary)
+            Text(tr("Reset time unavailable")).font(.caption2).foregroundStyle(.secondary)
         }
     }
 }
@@ -154,7 +164,7 @@ struct UsageWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "AIUsageQuotaPools", provider: Provider()) { WidgetView(entry: $0) }
             .configurationDisplayName("AI Usage Dashboard")
-            .description("Remaining allowance and reset times for your connected quota pools.")
+            .description(tr("Remaining allowance and reset times for your connected quota pools."))
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

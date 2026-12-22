@@ -82,6 +82,10 @@ and may defer the requested 15-minute refresh. A stopped collector produces
 an offline state. Switching **Widget updates** off hides readings on the
 next system reload. Placement and removal belong to macOS.
 
+The widget speaks the language chosen in the app, or the system's while the
+app follows it. Its description in the widget gallery is shown by macOS, which
+may keep the language the widget was first registered in.
+
 The order of the cards (drag them in the app, or under **Settings › Cards**)
 is the app's own and isn't shared with the widget.
 
@@ -101,7 +105,8 @@ reader requires a signed-in account that reports that limit. One Grok Build
 card covers the Grok subscription, including the desktop app formerly called
 Cursor.
 
-Preferences, including any entered API keys, stay in the owner's local
+Preferences, including any entered API keys and the language the widget
+should speak, stay in the owner's local
 `~/.usage-hub/desktop-connections.json` with mode 0600. API keys are stored
 in that file in plaintext. There is no web API for writing connection
 settings. The sandboxed widget reads only a minimal local quota summary

@@ -225,9 +225,9 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, {error: "origin_not_allowed"}, origin);
         return;
       }
-      const {widgetEnabled, sources} = await readDesktopPreferences();
+      const {widgetEnabled, language, sources} = await readDesktopPreferences();
       const visible = latest.providers.filter(p => sources[p.id.replace(/--.*$/, "")]?.mode !== "off");
-      sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled), origin);
+      sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled, Date.now(), language), origin);
       return;
     }
     if (request.method === "GET" && url.pathname === "/healthz") {

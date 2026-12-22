@@ -47,12 +47,14 @@ final class SourcesModel: ObservableObject {
     // The collector didn't answer, or is a version without /api/sources.
     @Published private(set) var unreported = false
 
-    func check() async {
+    func check(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) async {
         checking = true
         defer { checking = false }
-        if ProcessInfo.processInfo.arguments.contains("--demo") {
+        if demo {
             statuses = demoStatuses()
-            collectorVersion = "0.10.2"
+            // The app ships with its collector, so they share a version. A
+            // `swift run` build has none, and the line leaves it out.
+            collectorVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             return
         }
         do {
