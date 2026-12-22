@@ -359,9 +359,9 @@ func gaugeShortName(_ name: String) -> String {
     return first
 }
 
+// The source a card belongs to: `grok--local`, `grok--remote` and an extra
+// account's `grok--k3f9` are all Grok's.
 func accountBaseID(_ id: String) -> String {
-    for suffix in ["--local", "--remote"] where id.hasSuffix(suffix) {
-        return String(id.dropLast(suffix.count))
-    }
-    return id
+    guard let mark = id.range(of: "--") else { return id }
+    return String(id[..<mark.lowerBound])
 }

@@ -2,9 +2,9 @@ import AppKit
 import OSLog
 import SwiftUI
 
-// Drag-to-reorder for the plan cards and for the lines of a list, plus the
-// layout that wraps cards into rows. The order math (where a dragged item
-// lands, who steps aside) lives in GaugeModel.swift so it can be unit tested.
+// Drag-to-reorder for the plan cards and for the lines of a list. The order
+// math (where a dragged item lands, who steps aside) lives in
+// GaugeModel.swift so it can be unit tested.
 
 private let dragLog = Logger(subsystem: "dev.aiusage.dashboard.menubar", category: "drag")
 
@@ -102,12 +102,13 @@ struct CardMove: ViewModifier {
     let id: String
     let order: [String]
     var scale: CGFloat = 1
-    // How many cards a row holds where the cards wrap; nil for a single row.
-    var columns: Int?
     // The card the pointer rests on, shared by the cards of one panel.
     @Binding var pointed: String?
     // The card being dragged, shared the same way, so the others make room.
     @Binding var landing: Landing?
+    // Whether a card behind this one is up or being drawn. The stack is then
+    // over its neighbours, and the card in front lies flat.
+    var above = false
     let open: () -> Void
     let commit: ([String]) -> Void
     @GestureState private var shift: CGSize?
@@ -118,32 +119,20 @@ struct CardMove: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
 
-    private var step: CGSize {
-        CGSize(width: (gaugeCardWidth + gaugeCardSpacing) * scale, height: (gaugeCardHeight + gaugeCardSpacing) * scale)
-    }
+    private var step: CGFloat { (gaugeCardWidth + gaugeCardSpacing) * scale }
 
     // Which slot the card would drop into after moving this far, snapped to
     // the nearest whole card and clamped to the ends of the row.
     private func landingPlace(_ translation: CGSize) -> Int? {
         guard let from = order.firstIndex(of: id) else { return nil }
-        let across = Int((translation.width / step.width).rounded())
-        let down = Int((translation.height / step.height).rounded())
-        return max(0, min(order.count - 1, from + across + down * (columns ?? 0)))
-    }
-
-    // How far a card at one place is drawn from its own, to stand at another.
-    private func distance(from index: Int, to place: Int) -> CGSize {
-        guard let columns else { return CGSize(width: CGFloat(place - index) * step.width, height: 0) }
-        return CGSize(width: CGFloat(place % columns - index % columns) * step.width,
-                      height: CGFloat(place / columns - index / columns) * step.height)
+        return max(0, min(order.count - 1, from + Int((translation.width / step).rounded())))
     }
 
     func body(content: Content) -> some View {
         let lift = HoverLift(rawValue: liftSetting) ?? .standard
         let index = order.firstIndex(of: id) ?? 0
-        let room = distance(from: index, to: makingRoom(index, for: landing, in: order))
-        let drawnAt = shift.map { CGSize(width: $0.width, height: columns == nil ? 0 : $0.height) } ?? room
-        let look = shift != nil ? CardLook.held : pointed == id ? CardLook.pointed(lift) : .flat
+        let room = CGFloat(makingRoom(index, for: landing, in: order) - index) * step
+        let look = shift != nil ? CardLook.held : pointed == id && !above ? CardLook.pointed(lift) : .flat
         let dimmed = lift == .strong && shift == nil && pointed != nil && pointed != id
         let shape = RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
         content
@@ -167,10 +156,10 @@ struct CardMove: ViewModifier {
             }
             .scaleEffect(reduceMotion && shift == nil ? 1 : look.scale)
             .shadow(color: .black.opacity(look.shadow), radius: 16, y: 7)
-            .offset(x: drawnAt.width, y: drawnAt.height - (reduceMotion ? 0 : look.rise * scale))
+            .offset(x: shift?.width ?? room, y: reduceMotion ? 0 : -look.rise * scale)
             .opacity(dimmed ? 0.62 : 1)
             .saturation(dimmed ? 0.75 : 1)
-            .zIndex(shift != nil ? 2 : pointed == id ? 1 : 0)
+            .zIndex(shift != nil || above ? 2 : pointed == id ? 1 : 0)
             .animation(.easeOut(duration: 0.18), value: look)
             .animation(.easeOut(duration: 0.18), value: dimmed)
             .animation(.easeOut(duration: 0.2), value: room)
@@ -253,33 +242,6 @@ struct LineMove: ViewModifier {
                         }
                     }
             )
-    }
-}
-
-// Cards in rows of a set number, left to right. Unlike a lazy grid it
-// draws a lifted card above the others.
-struct CardWrap: Layout {
-    let columns: Int
-
-    // Top-left of the slot at `index`, at card size 1 (the parent scales).
-    private func origin(_ index: Int) -> CGPoint {
-        CGPoint(x: CGFloat(index % columns) * (gaugeCardWidth + gaugeCardSpacing),
-                y: CGFloat(index / columns) * (gaugeCardHeight + gaugeCardSpacing))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard !subviews.isEmpty else { return .zero }
-        let rows = (subviews.count + columns - 1) / columns
-        return CGSize(width: proposal.width ?? CGFloat(min(columns, subviews.count)) * (gaugeCardWidth + gaugeCardSpacing) - gaugeCardSpacing,
-                      height: CGFloat(rows) * (gaugeCardHeight + gaugeCardSpacing) - gaugeCardSpacing)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (index, subview) in subviews.enumerated() {
-            let point = origin(index)
-            subview.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
-                          proposal: ProposedViewSize(width: gaugeCardWidth, height: gaugeCardHeight))
-        }
     }
 }
 

@@ -21,8 +21,8 @@ them all on your own machine and shows one honest picture on three surfaces:
   token views, history trends;
 - **Always-on display** — a `/display` view built for 480×320 / 800×480
   screens next to your monitor;
-- **macOS menu bar** — colorful provider icons and percentages in one row;
-  a six-card overview without a scrolling list, with details on demand.
+- **macOS app** (macOS 14 or later) — a window, a menu bar popover, a panel
+  that opens from the notch, and a desktop widget.
 
 Out of the box it understands **OpenAI Codex, Claude Code, Kimi Code,
 OpenAI API, OpenRouter, DeepSeek, and GitHub Copilot**, plus a documented
@@ -39,8 +39,10 @@ built so it structurally cannot:
 
 - **Local-only by default.** The collector binds `127.0.0.1` and rejects
   requests with a non-loopback `Host` header (`collector/server.mjs`). There
-  is no telemetry, no analytics, no update check — the only network calls
-  are to the provider APIs you configured.
+  is no telemetry and no analytics. The collector contacts only the
+  providers you configured. The macOS app also asks GitHub for the latest
+  release once a day; set **General › When a new version is out** to **Only
+  on request** to stop that.
 - **Keys stay in one file you own**: `~/.usage-hub/env`, created with mode
   `0600`, outside the repository. Credentials are never written to the
   browser, logs, or history database.
@@ -104,9 +106,13 @@ and quota percentages in a single menu-bar row. The expanded 3×2 overview
 shows usage, reset times, and per-provider freshness without scrolling.
 Click a card for all quota windows and token details; more than six configured
 providers remain accessible through pages. Balance-only and token-only adapters
-are not presented as invented percentage quotas. Requires Node.js 22.13+ (Homebrew,
+are not presented as invented percentage quotas. Requires macOS 14 or later and Node.js 22.13+ (Homebrew,
 nvm, mise, and asdf installs are all discovered; `USAGE_HUB_NODE` overrides).
 Drag the app to `/Applications` and enable **Launch at Login** to keep it.
+
+Two subscriptions to the same service can be shown side by side, each read
+through its own sign-in; see
+[several accounts of one source](docs/configuration.md#several-accounts-of-one-source).
 
 Builds are ad-hoc signed for personal use; see
 [macOS packaging and signing](docs/macos-release.md) before distributing.
@@ -184,7 +190,7 @@ machine only. Disable with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` or
 
 The companion reads its bundled loopback collector every 60 seconds, while
 provider APIs are polled at most once every five minutes with retry and
-backoff. The menu bar keeps three providers visible (`*` marks a stale
+backoff. The menu bar keeps up to six providers visible (`*` marks a stale
 snapshot, `ERR` a provider error); the popover shows every quota window,
 reset times, balances, freshness, today's observed input + output, and up
 to three per-model token totals. Pace projections appear only when a real

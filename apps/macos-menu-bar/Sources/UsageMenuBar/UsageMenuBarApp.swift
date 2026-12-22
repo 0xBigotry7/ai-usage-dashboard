@@ -16,6 +16,17 @@ private enum PreferenceKey {
     static let deliveredNotificationCycles = "usage-menu.delivered-notification-cycles"
 }
 
+// Collecting is switched on and off at the bottom of the sidebar.
+enum CollectorSwitch {
+    static let stoppedKey = "collector.stopped"
+    // The last reading, kept beside the collector's history while it is off.
+    static var keptReadingURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".usage-hub", isDirectory: true)
+            .appendingPathComponent("last-reading.json")
+    }
+}
+
 // The name and mark this installation shows (USAGE_HUB_BRAND_NAME and
 // USAGE_HUB_BRAND_MARK in the collector's environment).
 struct UsageBranding: Decodable, Equatable {
@@ -83,6 +94,12 @@ struct UsageProvider: Decodable, Identifiable {
     let gauge: LossyDecodable<UsageGauge>?
     // Set when this source's only limit is a ring on another source's card.
     let mergedInto: String?
+    // Set when a source has more than one account: the source's own name,
+    // this account's number, from 1, and what the user calls it, if anything.
+    // The name already ends in the alias or else the number.
+    let sourceName: String?
+    let accountNumber: Int?
+    let accountAlias: String?
 
     // Mirrors the web dashboard's primary-window choice (weekly, otherwise
     // the last window) while still requiring a usable percentage for the
@@ -262,14 +279,28 @@ final class UsageStore: ObservableObject {
     @Published var notificationThreshold = 80
     @Published var notificationMessage: String?
     @Published var collectorFailure: String?
+    // The switch at the bottom of the sidebar. Off stops the collector this
+    // app started, not only the reads, and stays off across launches. One
+    // started another way, such as `npm run collector`, is left running.
+    @Published private(set) var collectionStopped = UserDefaults.standard.bool(forKey: CollectorSwitch.stoppedKey)
+    // Reads stopped reaching the collector; the next good read clears it.
+    @Published private(set) var collectorUnreachable = false
+    // True from launch, and from switching collection back on, until the
+    // collector's first round is in (or we give up waiting for it), while
+    // connection refusals are just the collector booting.
+    @Published private(set) var awaitingCollector = true
+    // Starts (true) or stops (false) the bundled collector. Set by the app
+    // delegate; nil in `swift run`, where the collector runs on its own.
+    var collectorSwitch: ((Bool) -> Void)?
 
     private let endpoint = URL(string: "http://127.0.0.1:4317/api/usage")!
     private let refreshEndpoint = URL(string: "http://127.0.0.1:4317/api/refresh")!
     private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
     private var refreshTimer: Timer?
-    // True from launch until the collector's first round is in (or we give up
-    // waiting for it), while connection refusals are just the collector booting.
-    private var awaitingCollector = true
+    private var firstRound: Task<Void, Never>?
+    // The last good answer, kept on disk while collection is off so the
+    // cards still have something to show after a relaunch.
+    private var lastPayload: Data?
     private let defaults = UserDefaults.standard
     private var deliveredNotificationCycles: Set<String> = []
     private var pendingNotificationKeys: Set<String> = []
@@ -284,14 +315,21 @@ final class UsageStore: ObservableObject {
     // data on the same port; only surface the bundled-runtime failure while
     // nothing is answering there.
     var activeCollectorFailure: String? {
-        guard let collectorFailure else { return nil }
-        return providers.isEmpty || errorMessage != nil ? collectorFailure : nil
+        guard let collectorFailure, !collectionStopped else { return nil }
+        return awaitingCollector || providers.isEmpty || errorMessage != nil ? collectorFailure : nil
+    }
+
+    // Collecting is on but nothing is answering: the sidebar's switch shows
+    // off until the collector is back.
+    var collectorNotAnswering: Bool {
+        !collectionStopped && (activeCollectorFailure != nil || (!awaitingCollector && collectorUnreachable))
     }
 
     // The collector finishes a cycle every minute; several missed cycles mean
-    // it is stuck, even though it still answers with its last snapshot.
+    // it is stuck, even though it still answers with its last snapshot. A
+    // collector the user stopped is not stuck.
     var collectorIsStalled: Bool {
-        guard let lastUpdated else { return false }
+        guard let lastUpdated, !collectionStopped, !awaitingCollector else { return false }
         return Date().timeIntervalSince(lastUpdated) > 5 * 60
     }
 
@@ -344,22 +382,12 @@ final class UsageStore: ObservableObject {
             ) ?? []
         )
         refreshLaunchAtLoginStatus()
-        Task {
-            await synchronizeNotificationAuthorization()
-            // The collector starts with the app and takes a few seconds to
-            // half a minute for its first round. Ask every second until that
-            // round is in, rather than leaving the window empty until the
-            // next minute's read.
-            let start = Date()
-            while Date().timeIntervalSince(start) < 180 {
-                await refresh()
-                if lastUpdated != nil { break }
-                try? await Task.sleep(for: .seconds(1))
-            }
+        Task { await synchronizeNotificationAuthorization() }
+        if collectionStopped {
             awaitingCollector = false
-            // If it never came up, the next read reports why instead of
-            // leaving the window quietly empty until the minute timer fires.
-            if lastUpdated == nil { await refresh() }
+            loadKeptReading()
+        } else {
+            waitForFirstRound(since: nil)
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -369,6 +397,7 @@ final class UsageStore: ObservableObject {
     }
 
     private func loadDemo() {
+        awaitingCollector = false
         if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData()) {
             providers = payload.providers
             branding = payload.branding
@@ -376,11 +405,89 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    // The collector takes a few seconds to half a minute for its first
+    // round. Ask every second until a round finished after `since` is in,
+    // rather than leaving the window empty until the next minute's read.
+    private func waitForFirstRound(since: Date?) {
+        firstRound?.cancel()
+        awaitingCollector = true
+        firstRound = Task {
+            let start = Date()
+            var fresh: Bool {
+                guard let lastUpdated else { return false }
+                return since.map { lastUpdated >= $0 } ?? true
+            }
+            while Date().timeIntervalSince(start) < 180, !Task.isCancelled {
+                await refresh()
+                if fresh { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard !Task.isCancelled else { return }
+            awaitingCollector = false
+            // If it never came up, the next read reports why instead of
+            // leaving the window quietly empty until the minute timer fires.
+            if !fresh { await refresh() }
+        }
+    }
+
+    // The sidebar's switch. Off stops the collector and keeps the last
+    // reading on screen; on starts it again, which is also how a collector
+    // that stopped answering gets restarted.
+    func setCollecting(_ on: Bool) {
+        if ProcessInfo.processInfo.arguments.contains("--demo") {
+            collectionStopped = !on
+            return
+        }
+        if on {
+            collectionStopped = false
+            defaults.set(false, forKey: CollectorSwitch.stoppedKey)
+            collectorFailure = nil
+            collectorUnreachable = false
+            errorMessage = nil
+            try? FileManager.default.removeItem(at: CollectorSwitch.keptReadingURL)
+            collectorSwitch?(true)
+            waitForFirstRound(since: Date())
+        } else {
+            firstRound?.cancel()
+            firstRound = nil
+            collectionStopped = true
+            awaitingCollector = false
+            defaults.set(true, forKey: CollectorSwitch.stoppedKey)
+            collectorFailure = nil
+            collectorUnreachable = false
+            errorMessage = nil
+            keepReading()
+            collectorSwitch?(false)
+        }
+    }
+
+    private func keepReading() {
+        guard let lastPayload else { return }
+        let url = CollectorSwitch.keptReadingURL
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try lastPayload.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            NSLog("Could not keep the last reading: %@", String(describing: error))
+        }
+    }
+
+    private func loadKeptReading() {
+        guard let data = try? Data(contentsOf: CollectorSwitch.keptReadingURL),
+              let payload = try? JSONDecoder().decode(UsagePayload.self, from: data) else { return }
+        lastPayload = data
+        providers = payload.providers
+        branding = payload.branding
+        lastUpdated = parseISO8601(payload.generatedAt)
+    }
+
     // The timer reads the collector's latest snapshot. `collect` asks the
     // collector to run a cycle first (the refresh button and connection
     // changes), which also retries sources that were waiting on a sign-in.
     func refresh(collect: Bool = false) async {
         if ProcessInfo.processInfo.arguments.contains("--demo") { loadDemo(); return }
+        guard !collectionStopped else { return }
         if isRefreshing {
             guard collect else { return }
             // A requested collection must not be dropped behind a timer read.
@@ -395,24 +502,33 @@ final class UsageStore: ObservableObject {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.timeoutInterval = collect ? 90 : 8
             let (data, response) = try await URLSession.shared.data(for: request)
+            // Collecting was switched off while this read was under way.
+            guard !collectionStopped else { return }
             guard let httpResponse = response as? HTTPURLResponse,
                   (200..<300).contains(httpResponse.statusCode) else {
                 throw URLError(.badServerResponse)
             }
             let payload = try JSONDecoder().decode(UsagePayload.self, from: data)
+            collectorUnreachable = false
+            // A collector that has just started has no round yet; keep the
+            // last reading on screen until it does.
+            guard payload.generatedAt != nil || lastUpdated == nil else { return }
             providers = payload.providers
             branding = payload.branding
             // Stays nil until the collector has finished its first cycle.
             lastUpdated = parseISO8601(payload.generatedAt)
+            if payload.generatedAt != nil { lastPayload = data }
             errorMessage = payload.skippedProviderCount > 0
                 ? tr("Skipped %d provider(s) with incompatible data", payload.skippedProviderCount)
                 : nil
             evaluateQuotaNotifications()
         } catch {
+            if collectionStopped { return }
             // The collector boots alongside us and isn't listening yet for the
             // first several seconds. That's expected, not "disconnected", so
             // don't say so (or log it) until the startup wait is over.
             if awaitingCollector, (error as? URLError)?.code == .cannotConnectToHost { return }
+            if !(error is DecodingError) { collectorUnreachable = true }
             NSLog("Usage menu refresh failed: %@", String(describing: error))
             let kept = providers.isEmpty ? "" : tr("; showing last data")
             errorMessage = error is DecodingError
@@ -642,7 +758,6 @@ private struct MenuBarPanel: View {
     @ObservedObject private var preferences = DesktopPreferences.shared
     @State private var page: PanelPage
     @AppStorage("showMenuBarItem") private var showMenuBar = false
-    @AppStorage("showNotchPanel") private var showNotchPanel = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @AppStorage(ResetCycle.preferenceKey) private var resetCycle = ResetCycle.standard
@@ -651,13 +766,17 @@ private struct MenuBarPanel: View {
     @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system.rawValue
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
-    @State private var gridWidth: CGFloat = 0
     @State private var pointedCard: String?
     @State private var cardLanding: Landing?
+    @State private var movingStack: String?
     @State private var settingsSection: SettingsSection
     @State private var settingsWidth: CGFloat = 0
     @State private var windowWidth: CGFloat = 0
     @AppStorage("windowSidebarHidden") private var sidebarHidden = false
+    @AppStorage(SidebarWidth.preferenceKey) private var storedSidebarWidth = SidebarWidth.fitted
+    // While its edge is being dragged; stored once it is let go.
+    @State private var draggedSidebarWidth: CGFloat?
+    @State private var sidebarHeldOpen = false
     @AppStorage(HistoryRange.preferenceKey) private var historyRange = HistoryRange.week.rawValue
     @ObservedObject private var history = UsageHistory.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -665,20 +784,50 @@ private struct MenuBarPanel: View {
     private let popoverWidth: CGFloat = 640
 
     init(store: UsageStore, style: PanelStyle = .popover, opening page: PanelPage = .overview,
-         section: SettingsSection = .appearance) {
+         section: SettingsSection = .general) {
         self.store = store
         self.style = style
         _page = State(initialValue: page)
         _settingsSection = State(initialValue: section)
     }
 
-    private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder) }
+    private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
-    // The window lists its pages down a sidebar, which can be hidden; a
-    // narrow window gets the sidebar as a rail of icons.
+    // The window lists its pages down a sidebar, which can be hidden, dragged
+    // wider and narrower, and reduced to a rail of icons.
     private var showsSidebar: Bool { style == .window && !sidebarHidden }
-    private var sidebarIsRail: Bool { windowWidth > 0 && windowWidth < 780 }
+    private var sidebarWidth: CGFloat {
+        draggedSidebarWidth ?? SidebarWidth.drawn(
+            stored: storedSidebarWidth,
+            fitting: WindowSidebar.fittingWidth(store: store, plans: planProviders, prepaid: prepaidProviders),
+            window: windowWidth, heldOpen: sidebarHeldOpen)
+    }
+    private var sidebarIsRail: Bool { sidebarWidth <= SidebarWidth.rail }
+
+    private func dragSidebar(to x: CGFloat) {
+        let width = SidebarWidth.dragged(to: x, in: windowWidth)
+        let turns = (width == SidebarWidth.rail) != sidebarIsRail
+        withAnimation(turns ? .easeOut(duration: 0.16) : nil) { draggedSidebarWidth = width }
+    }
+
+    private func dropSidebar() {
+        guard let width = draggedSidebarWidth else { return }
+        let narrow = windowWidth < SidebarWidth.narrowWindow
+        if narrow { sidebarHeldOpen = width != SidebarWidth.rail }
+        // A narrow window shows the rail anyway, so closing the sidebar there
+        // says nothing about how wide it should be in a wide one.
+        if !(narrow && width == SidebarWidth.rail) { storedSidebarWidth = Double(width) }
+        draggedSidebarWidth = nil
+    }
+
+    private func fitSidebar() {
+        withAnimation(.easeOut(duration: 0.16)) {
+            storedSidebarWidth = SidebarWidth.fitted
+            sidebarHeldOpen = windowWidth < SidebarWidth.narrowWindow
+        }
+    }
+
     // The plan whose page is open, while it still exists.
     private var detailProvider: UsageProvider? {
         guard case .detail(let id) = page else { return nil }
@@ -689,7 +838,10 @@ private struct MenuBarPanel: View {
         let content = HStack(alignment: .top, spacing: 0) {
             if showsSidebar {
                 WindowSidebar(store: store, page: $page, section: $settingsSection,
-                              plans: planProviders, prepaid: prepaidProviders, rail: sidebarIsRail)
+                              plans: planProviders, prepaid: prepaidProviders, width: sidebarWidth,
+                              dragEdge: dragSidebar, dropEdge: dropSidebar, fitEdge: fitSidebar)
+                    // Its edge is taken hold of from the page's side as well.
+                    .zIndex(1)
             }
             VStack(spacing: 0) {
                 header
@@ -717,7 +869,10 @@ private struct MenuBarPanel: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+            windowWidth = width
+            if width >= SidebarWidth.narrowWindow { sidebarHeldOpen = false }
+        }
         // Every word is read again in a newly chosen language, and the page
         // is laid out again in its direction; the open page stays.
         .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
@@ -824,7 +979,7 @@ private struct MenuBarPanel: View {
 
             Spacer()
 
-            if page == .overview, style == .popover {
+            if page == .overview {
                 RailArrows(offset: $railOffset, maxOffset: railMax)
             }
 
@@ -843,8 +998,9 @@ private struct MenuBarPanel: View {
                     )
             }
             .buttonStyle(.borderless)
-            .disabled(store.isRefreshing)
-            .help(tr("Refresh"))
+            // Nothing reads while collecting is switched off.
+            .disabled(store.isRefreshing || store.collectionStopped)
+            .help(store.collectionStopped ? tr("Collection stopped") : tr("Refresh"))
 
             if !showsSidebar {
                 Button { page = page == .settings ? .overview : .settings } label: {
@@ -879,6 +1035,7 @@ private struct MenuBarPanel: View {
     }
 
     private var statusText: String {
+        if store.collectionStopped { return CollectorHealth(store: store).long }
         if isDemo { return tr("Offline demo · synthetic data") }
         if let collectorFailure = store.activeCollectorFailure {
             return collectorFailure
@@ -901,7 +1058,8 @@ private struct MenuBarPanel: View {
         } else if style == .popover {
             VStack(spacing: 14) {
                 if !planProviders.isEmpty {
-                    CardRail(count: planProviders.count, offset: $railOffset, maxOffset: $railMax) { cards(columns: nil) }
+                    CardRail(count: cardStacks(planProviders).count, headroom: StackFront.headroom,
+                             offset: $railOffset, maxOffset: $railMax) { cards }
                 }
                 if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
             }
@@ -910,40 +1068,45 @@ private struct MenuBarPanel: View {
             Divider()
             shortcuts
         } else {
-            // In the window the cards wrap, and the page scrolls when there
-            // are more rows than fit.
+            // In the window the cards slide sideways and the page scrolls up
+            // and down, each by the way the fingers move.
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
-                    let columns = max(1, Int((gridWidth + gaugeCardSpacing) / (gaugeCardWidth + gaugeCardSpacing)))
-                    CardWrap(columns: columns) { cards(columns: columns) }
+                    CardRail(count: cardStacks(planProviders).count, headroom: StackFront.reveal, sidewaysOnly: true,
+                             offset: $railOffset, maxOffset: $railMax) { cards }
+                        // A card raised out of a stack goes over the strip.
+                        .zIndex(1)
                     if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { gridWidth = $0 }
                 .padding(.horizontal, 14)
-                // Room above the first row for a raised card.
-                .padding(.top, cardLiftRoom)
                 .padding(.bottom, 14)
             }
         }
     }
 
-    // The plan cards, draggable. `columns` nil = one sliding row (popover),
-    // otherwise they wrap at that many per row (window).
-    private func cards(columns: Int?) -> some View {
-        ForEach(planProviders) { provider in
-            GaugeCard(
-                provider: provider,
-                merged: store.mergedSources(into: provider.id),
-                alertAtUsed: Double(store.notificationThreshold),
-                openDetails: { page = .detail(provider.id) }
-            )
-            .modifier(CardMove(id: provider.id, order: planProviders.map(\.id), columns: columns, pointed: $pointedCard,
-                               landing: $cardLanding, open: { page = .detail(provider.id) }) {
-                cardOrder = KeptOrder.encode(KeptOrder.merging($0, into: KeptOrder.decode(cardOrder)))
+    // The plan cards, draggable, one stack per source.
+    private var cards: some View {
+        let stacks = cardStacks(planProviders)
+        return ForEach(stacks) { group in
+            CardStack(group: group, motion: style == .window ? .draw : .pocket, moving: $movingStack) { provider in
+                GaugeCard(
+                    provider: provider,
+                    merged: store.mergedSources(into: provider.id),
+                    alertAtUsed: Double(store.notificationThreshold),
+                    openDetails: { page = .detail(provider.id) }
+                )
+            }
+            .modifier(CardMove(id: group.id, order: stacks.map(\.id), pointed: $pointedCard,
+                               landing: $cardLanding, above: movingStack == group.id, open: { openFront(of: group) }) {
+                cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
             })
         }
+    }
+
+    private func openFront(of group: CardStackGroup) {
+        if let provider = StackFront.card(in: group) { page = .detail(provider.id) }
     }
 
     private var emptyState: some View {
@@ -954,7 +1117,8 @@ private struct MenuBarPanel: View {
             Text(tr("No providers to show yet"))
                 .font(.system(size: 12, weight: .medium))
             Text(
-                store.activeCollectorFailure
+                store.collectionStopped ? tr("Collection stopped")
+                    : store.activeCollectorFailure
                     ?? store.errorMessage
                     ?? (store.lastUpdated == nil
                         ? tr("Waiting for the collector’s first reading…")
@@ -1075,8 +1239,8 @@ private struct MenuBarPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        case .alerts:
-            SettingsGroup {
+        case .general:
+            SettingsGroup(tr("Alerts")) {
                 SettingsRow(tr("Notify when a limit is nearly used")) {
                     Toggle(tr("Quota alerts"), isOn: Binding(
                         get: { store.notificationsEnabled },
@@ -1091,6 +1255,8 @@ private struct MenuBarPanel: View {
                     )
                 }
                 if let message = store.notificationMessage { SettingsIssue(message) }
+            }
+            SettingsGroup(tr("Startup")) {
                 SettingsRow(tr("Launch at login")) {
                     Toggle(tr("Launch at login"), isOn: Binding(
                         get: { store.launchAtLoginEnabled },
@@ -1099,12 +1265,12 @@ private struct MenuBarPanel: View {
                 }
                 if let message = store.launchAtLoginMessage { SettingsIssue(message) }
             }
+            SettingsGroup(tr("Updates")) { UpdateSettings() }
+            AboutLine(store: store)
         case .otherPlaces:
             SettingsGroup(tr("Notch panel")) {
-                SettingsRow(tr("Show beside the notch")) {
-                    Toggle(tr("Show beside the notch"), isOn: $showNotchPanel)
-                        .help(tr("Show each plan beside the notch in turn, and open every card when the pointer rests there."))
-                }
+                NotchModeRow(notched: true)
+                NotchModeRow(notched: false)
                 SettingsRow(tr("Size")) { CardSizeChooser(selection: $cardSizeRaw) }
             }
             SettingsGroup(tr("Menu bar")) {
@@ -1138,7 +1304,7 @@ private struct MenuBarPanel: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 7) {
                             ProviderLogo(provider: provider, size: 18)
-                            Text(provider.name).font(.system(size: 12, weight: .semibold))
+                            Text(provider.nameBesideMark).font(.system(size: 12, weight: .semibold))
                             Spacer(minLength: 6)
                             Text(provider.plan ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
                         }
@@ -1316,6 +1482,7 @@ struct GlassLogo: View {
     let name: String
     let shortName: String
     let accent: String
+    let accountNumber: Int?
     var size: CGFloat = 28
     // Whether the mark moves; left out, it moves while the pointer rests on
     // the card it heads.
@@ -1326,6 +1493,7 @@ struct GlassLogo: View {
         name = provider.name
         shortName = provider.shortName
         accent = provider.accent
+        accountNumber = provider.accountNumber
         self.size = size
         self.playing = playing
     }
@@ -1350,6 +1518,7 @@ struct GlassLogo: View {
             }
         }
         .frame(width: size, height: size)
+        .accountBadge(accountNumber, size: size * 0.44, fill: tint, overhang: size * 0.08)
         .help(name)
     }
 }
@@ -1510,13 +1679,20 @@ struct GaugeCard: View {
         HStack(spacing: 8) {
             GlassLogo(provider: provider)
             VStack(alignment: .leading, spacing: 1) {
-                Text(provider.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                Text(provider.plan ?? tr("Usage")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Text(provider.plainName).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
         }
         .frame(height: 32)
+    }
+
+    // On a card what the user calls the account goes on the plan line, where
+    // it has room.
+    private var subtitle: String {
+        let plan = provider.plan ?? tr("Usage")
+        return provider.accountAlias.map { plan + " · " + $0 } ?? plan
     }
 
     // Anything that should restart the reset bar's rotation timer. Used as
@@ -1824,30 +2000,6 @@ struct GaugeCard: View {
     }
 }
 
-// Receives scroll gestures for a rail while the pointer is on it.
-@MainActor
-final class RailScroll: ObservableObject {
-    var hovering = false
-    var apply: ((CGFloat) -> Void)?
-    private var monitor: Any?
-
-    func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, self.hovering, let apply = self.apply else { return event }
-            let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
-            guard delta != 0 else { return event }
-            apply(delta)
-            return nil
-        }
-    }
-
-    func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-}
-
 extension View {
     // Draws a card at its design size, then scales it, layout included, so a
     // scaled card takes up the space it looks like it does.
@@ -1857,101 +2009,11 @@ extension View {
     }
 }
 
-// The cards in the order the user keeps them.
-func inKeptOrder(_ providers: [UsageProvider], _ stored: String) -> [UsageProvider] {
-    arranged(providers.map(\.id), by: KeptOrder.decode(stored)).compactMap { id in providers.first { $0.id == id } }
-}
-
-// Width of `cards` cards side by side, gaps included, at this card size.
-func railWidth(cards: Int, scale: CGFloat) -> CGFloat {
-    (CGFloat(cards) * gaugeCardWidth + CGFloat(max(0, cards - 1)) * gaugeCardSpacing) * scale
-}
-
-// Cards in one row. More cards than fit don't wrap onto a second row: the
-// row slides instead, by dragging it, by a scroll gesture, or by its owner's arrows.
-struct CardRail<Content: View>: View {
-    let count: Int
-    var scale: CGFloat = 1
-    @Binding var offset: CGFloat
-    @Binding var maxOffset: CGFloat
-    @ViewBuilder var content: () -> Content
-    @State private var dragOrigin: CGFloat?
-    @StateObject private var scroll = RailScroll()
-
-    private var contentWidth: CGFloat { railWidth(cards: count, scale: scale) }
-
-    var body: some View {
-        GeometryReader { proxy in
-            let limit = max(0, contentWidth - proxy.size.width)
-            // The row is clipped a little outside its bounds, so that a
-            // raised or held card keeps its edges.
-            HStack(spacing: gaugeCardSpacing * scale) { content() }
-                .padding(cardLiftRoom)
-                .offset(x: -min(offset, limit))
-                .frame(width: proxy.size.width + 2 * cardLiftRoom, alignment: .leading)
-                .clipped()
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { value in
-                            if dragOrigin == nil { dragOrigin = min(offset, limit) }
-                            offset = max(0, min(limit, (dragOrigin ?? 0) - value.translation.width))
-                        }
-                        .onEnded { _ in dragOrigin = nil }
-                )
-                .overlay(alignment: .leading) { fade(from: .leading).opacity(offset > 2 ? 1 : 0) }
-                .overlay(alignment: .trailing) { fade(from: .trailing).opacity(offset < limit - 2 ? 1 : 0) }
-                .padding(-cardLiftRoom)
-                .onHover { scroll.hovering = $0 }
-                .onAppear {
-                    maxOffset = limit
-                    scroll.apply = { delta in offset = max(0, min(maxOffset, offset - delta)) }
-                    scroll.start()
-                }
-                .onChange(of: limit) { _, updated in
-                    maxOffset = updated
-                    offset = min(offset, updated)
-                }
-        }
-        .frame(height: gaugeCardHeight * scale)
-        .onDisappear { scroll.stop() }
-    }
-
-    private func fade(from edge: UnitPoint) -> some View {
-        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: edge, endPoint: edge == .leading ? .trailing : .leading)
-            .frame(width: 40)
-            .allowsHitTesting(false)
-    }
-}
-
-// The arrows that step a rail, drawn where its owner has room for them.
-struct RailArrows: View {
-    @Binding var offset: CGFloat
-    let maxOffset: CGFloat
-    var scale: CGFloat = 1
-
-    var body: some View {
-        if maxOffset > 0 {
-            HStack(spacing: 2) {
-                arrow("chevron.left", enabled: offset > 2, step: -1)
-                arrow("chevron.right", enabled: offset < maxOffset - 2, step: 1)
-            }
-        }
-    }
-
-    private func arrow(_ symbol: String, enabled: Bool, step: CGFloat) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.25)) {
-                offset = max(0, min(maxOffset, offset + step * 2 * (gaugeCardWidth + gaugeCardSpacing) * scale))
-            }
-        } label: {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
-        .disabled(!enabled)
-        .accessibilityLabel(tr(step < 0 ? "Earlier cards" : "More cards"))
-    }
+// The cards in the order the user keeps them. With `accountsTogether`, a
+// source's accounts follow one another, where the first of them stands.
+func inKeptOrder(_ providers: [UsageProvider], _ stored: String, accountsTogether: Bool = false) -> [UsageProvider] {
+    let kept = arranged(providers.map(\.id), by: KeptOrder.decode(stored)).compactMap { id in providers.first { $0.id == id } }
+    return accountsTogether ? cardStacks(kept).flatMap(\.cards) : kept
 }
 
 // Pay-as-you-go sources, under the plan cards. No ring: a balance has no
@@ -2439,10 +2501,12 @@ struct ProviderLogo: View {
     let name: String
     let shortName: String
     let accent: String
+    var accountNumber: Int?
     let size: CGFloat
 
     init(provider: UsageProvider, size: CGFloat = 32) {
         self.init(id: provider.id, name: provider.name, shortName: provider.shortName, accent: provider.accent, size: size)
+        accountNumber = provider.accountNumber
     }
 
     init(id: String, name: String, shortName: String, accent: String, size: CGFloat) {
@@ -2469,6 +2533,7 @@ struct ProviderLogo: View {
             }
         }
         .frame(width: size, height: size)
+        .accountBadge(accountNumber, size: size * 0.5, fill: color, overhang: size * 0.1)
         .help(name)
     }
 }
@@ -2487,6 +2552,8 @@ enum BrandAssets {
         // Grok Build keeps the mark of the desktop app it absorbed.
         "grok": "cursor",
         "antigravity": "antigravity-mark",
+        // Not a source: the sidebar's link to the project.
+        "github": "github",
     ]
     private static let palette: [String: [String]] = {
         for base in [Bundle.main.resourceURL?.appendingPathComponent("brands"), URL(fileURLWithPath: "public/brands", isDirectory: true)].compactMap({ $0 }) {
@@ -2497,7 +2564,7 @@ enum BrandAssets {
     }()
 
     static func tint(id: String, fallback: String, dark: Bool) -> Color {
-        let colors = palette[id] ?? []
+        let colors = palette[id] ?? palette[accountBaseID(id)] ?? []
         let hex = colors.count == 2 ? colors[dark ? 0 : 1] : fallback
         return Color(hex: hex) ?? .primary
     }
@@ -2789,6 +2856,11 @@ private struct NodeDiscovery {
     let nodeURL: URL?
     let nodeVersion: NodeVersion?
     let bestRejectedVersion: NodeVersion?
+}
+
+// The Node.js the collector runs on, for a problem report.
+func installedNodeVersion() -> String? {
+    discoverNodeRuntime().nodeVersion?.description
 }
 
 /// Locates a Node.js runtime able to run the bundled collector. Probes, in
@@ -3119,6 +3191,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
     private var collectorHealthTimer: Timer?
+    private var collectorStart: Task<Void, Never>?
+    private var collectorStoppedAt: Date?
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var statusUpdateCancellable: AnyCancellable?
@@ -3129,11 +3203,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     // for five cards in a row where the screen allows it, and can be resized
     // or taken full screen.
     private func makeDashboardWindow(title: String, opening page: PanelPage = .overview,
-                                     section: SettingsSection = .appearance) -> NSWindow {
+                                     section: SettingsSection = .general) -> NSWindow {
         // Five cards in a row beside the sidebar.
         let width = min(1400, (NSScreen.main?.visibleFrame.width ?? 1400) - 40)
+        // Tall enough for the sidebar to show every page without scrolling.
+        let height = min(690, (NSScreen.main?.visibleFrame.height ?? 690) - 40)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: 620),
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
@@ -3148,6 +3224,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: MenuBarPanel(store: store, style: .window, opening: page, section: section)
             .modifier(SpeaksChosenLanguage(rebuilds: false)))
+        // Taking the view on shrinks the window to what the view asks for.
+        window.setContentSize(NSSize(width: width, height: height))
         window.center()
         return window
     }
@@ -3160,18 +3238,21 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
-            configureBundledCollector(reportingTo: store)
+            store.collectorSwitch = { [weak self] on in self?.setBundledCollector(running: on) }
+            // Collecting switched off stays off: the collector isn't started.
+            if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
         }
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
-            showDashboard()
+            if !Updater.shared.reopenedByItself { showDashboard() }
             updateMenuVisibility()
+            Updater.shared.start()
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.updateMenuVisibility() }
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             // `--demo-page` opens the demo on a page: settings, a settings
-            // section (appearance, alerts, otherPlaces, sources), prepaid,
+            // section (general, appearance, otherPlaces, sources), prepaid,
             // tokens, history, or the id of a plan.
             let arguments = ProcessInfo.processInfo.arguments
             let named = arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
@@ -3186,7 +3267,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             case let name? where section != nil: _ = name; page = .settings
             case let id?: page = .detail(id)
             }
-            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: page, section: section ?? .appearance)
+            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: page, section: section ?? .general)
             // `--demo-width 640` draws the demo window that many points wide.
             if let flag = arguments.firstIndex(of: "--demo-width"), arguments.indices.contains(flag + 1),
                let width = Double(arguments[flag + 1]) {
@@ -3241,7 +3322,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateNotchPanel() {
-        let wanted = UserDefaults.standard.bool(forKey: "showNotchPanel")
+        let wanted = NotchMode.wanted
         if wanted, notchPanel == nil {
             notchPanel = NotchPanelController(store: store, openDashboard: { [weak self] in self?.showDashboard() })
         }
@@ -3312,7 +3393,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private func firstStatusItemPosition() -> Double {
         guard let screen = NSScreen.screens.first(where: { $0.auxiliaryTopRightArea != nil }),
               let right = screen.auxiliaryTopRightArea else { return 540 }
-        let ears = UserDefaults.standard.bool(forKey: "showNotchPanel")
+        let ears = NotchMode.current(notched: true) == .always
         let clear = right.minX + (ears ? NotchMetrics.earWidth : 0) + 12
         return Double(max(120, screen.frame.maxX - clear))
     }
@@ -3392,6 +3473,33 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         collectorHealthTimer = nil
         notchPanel?.stop()
         collectorSupervisor?.stop()
+    }
+
+    // Stopping drops the supervisor along with the collector it started; a
+    // stopped supervisor can't be started again, so starting makes a new one.
+    private func setBundledCollector(running: Bool) {
+        collectorHealthTimer?.invalidate()
+        collectorHealthTimer = nil
+        collectorStart?.cancel()
+        collectorStart = nil
+        if let collectorSupervisor {
+            collectorSupervisor.stop()
+            collectorStoppedAt = Date()
+        }
+        collectorSupervisor = nil
+        guard running else { return }
+        let recentlyStopped = collectorStoppedAt.map { Date().timeIntervalSince($0) < 10 } ?? false
+        collectorStart = Task { @MainActor [weak self] in
+            // A collector told to stop a moment ago may still hold the port,
+            // and a new one can't start until it lets go.
+            var waited = 0
+            while recentlyStopped, waited < 10, await bundledCollectorIsHealthy() {
+                try? await Task.sleep(for: .milliseconds(500))
+                waited += 1
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.configureBundledCollector(reportingTo: self.store)
+        }
     }
 
     private func configureBundledCollector(reportingTo store: UsageStore) {
