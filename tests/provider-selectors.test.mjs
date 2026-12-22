@@ -50,6 +50,7 @@ const {
   pickNextReset,
   providerHealth,
   providerStateLabel,
+  sourceOf,
 } = await import("../lib/provider-selectors.ts");
 const { sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 
@@ -62,6 +63,11 @@ const weekly = (extra = {}) => ({
 const provider = (id, extra = {}) => ({
   id, name: id, shortName: "XX", accent: "#fff", state: "ready", plan: null, source: "test",
   updatedAt: minutesAgo(1), windows: [weekly()], balance: null, message: null, tokenUsage: null, ...extra,
+});
+
+test("an account's card is looked up under its source", () => {
+  assert.equal(sourceOf("grok--k3f9"), "grok");
+  assert.equal(sourceOf("claude-fable"), "claude-fable");
 });
 
 test("next reset advances as the overview clock ticks with the same readings", async (t) => {

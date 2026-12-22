@@ -78,6 +78,11 @@
         "key": "USAGE_HUB_GROK_BIN",
         "label": "Grok executable",
         "kind": "executable"
+      },
+      {
+        "key": "GROK_HOME",
+        "label": "Grok data folder",
+        "kind": "directory"
       }
     ]
   },

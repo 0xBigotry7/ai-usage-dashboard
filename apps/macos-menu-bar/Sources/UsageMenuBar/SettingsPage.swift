@@ -5,12 +5,12 @@ import SwiftUI
 // the glass plate a section sits on, and the small controls the rows use.
 // The page itself, which owns the state these bind to, is in MenuBarPanel.
 
-// The groups of the settings page, in the order they are listed. The card
-// order is part of Appearance; the notch panel, the menu bar item and the
-// desktop widget are all under Other places, being other ways of showing
-// the same cards.
+// The groups of the settings page, in the order they are listed. General
+// holds the alerts, launch at login and updates; the card order is part of
+// Appearance; the notch panel, the menu bar item and the desktop widget are
+// all under Other places, being other ways of showing the same cards.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case appearance, alerts, otherPlaces, sources
+    case general, appearance, otherPlaces, sources
 
     // The narrowest page that has room for the list beside a group.
     static let sideBySideWidth: CGFloat = 700
@@ -19,8 +19,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .general: return tr("General")
         case .appearance: return tr("Appearance")
-        case .alerts: return tr("Alerts")
         case .otherPlaces: return tr("Other places")
         case .sources: return tr("Sources")
         }
@@ -28,19 +28,19 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .appearance: return "circle.lefthalf.filled"
-        case .alerts: return "bell.fill"
-        case .otherPlaces: return "menubar.rectangle"
-        case .sources: return "antenna.radiowaves.left.and.right"
+        case .general: return "gearshape"
+        case .appearance: return "paintpalette"
+        case .otherPlaces: return "macwindow.on.rectangle"
+        case .sources: return "cable.connector.horizontal"
         }
     }
 
     var tint: Color {
         switch self {
-        case .appearance: return Color(red: 0.37, green: 0.55, blue: 1.0)
-        case .alerts: return Color(red: 0.90, green: 0.28, blue: 0.30)
-        case .otherPlaces: return Color(red: 0.19, green: 0.64, blue: 0.42)
-        case .sources: return Color(red: 0.56, green: 0.31, blue: 0.78)
+        case .general: return PageTint.general
+        case .appearance: return PageTint.appearance
+        case .otherPlaces: return PageTint.otherPlaces
+        case .sources: return PageTint.sources
         }
     }
 }
@@ -55,6 +55,7 @@ struct SettingsSectionList: View {
     let sections: [SettingsSection]
     @Binding var chosen: SettingsSection
     var look = Look.list
+    @State private var pointed: SettingsSection?
 
     var body: some View {
         let asTabs = look != .list
@@ -66,7 +67,7 @@ struct SettingsSectionList: View {
                 let isChosen = section == chosen
                 Button { chosen = section } label: {
                     HStack(spacing: 9) {
-                        SymbolTile(symbol: section.symbol, tint: section.tint)
+                        SidebarSymbol(symbol: section.symbol, tint: section.tint, lit: isChosen || pointed == section)
                         if look != .iconTabs || isChosen {
                             Text(section.title)
                                 .font(.system(size: 13))
@@ -81,6 +82,9 @@ struct SettingsSectionList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { pointed = section } else if pointed == section { pointed = nil }
+                }
                 .help(section.title)
                 .accessibilityLabel(section.title)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -176,6 +180,40 @@ struct ChoiceStrip<Value: Hashable>: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+    }
+}
+
+// When the notch panel shows, for screens with a notch or for those without.
+// With no such screen connected it says so: the choice then changes nothing
+// you can see.
+struct NotchModeRow: View {
+    let notched: Bool
+    @AppStorage private var raw: String
+    @AppStorage(NotchMode.legacyKey) private var legacy = false
+    @State private var connected = true
+
+    init(notched: Bool) {
+        self.notched = notched
+        _raw = AppStorage(wrappedValue: "", notched ? NotchMode.notchedKey : NotchMode.plainKey)
+    }
+
+    private func look() { connected = NSScreen.screens.contains { NotchPlace.hasNotch($0) == notched } }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tr(notched ? "Screen with a notch" : "Screens without a notch")).font(.system(size: 13))
+                if !connected {
+                    Text(tr("None connected now")).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 12)
+            ChoiceStrip(options: NotchMode.allCases, selected: NotchMode.stored(raw, notched: notched, legacy: legacy),
+                        title: \.title, help: { $0.help(notched: notched) }) { raw = $0.rawValue }
+        }
+        .frame(minHeight: 28)
+        .onAppear(perform: look)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in look() }
     }
 }
 
@@ -326,7 +364,7 @@ struct CardOrderList: View {
                     // A size up from the cards' dots, for the larger names here.
                     GripDots(dot: 2.1, gap: 1.9).foregroundStyle(.tertiary)
                     GlassLogo(provider: provider, size: 22)
-                    Text(provider.name).font(.system(size: 13, weight: .semibold))
+                    Text(provider.nameBesideMark).font(.system(size: 13, weight: .semibold))
                     Spacer(minLength: 8)
                     Text(provider.plan ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
                 }

@@ -13,6 +13,31 @@ struct SourceSetup: Decodable, Identifiable {
     let fields: [SourceField]
     var supportsMethods: Bool { ["codex", "claude", "grok", "kimi", "antigravity"].contains(id) }
 }
+// One more account of a source on this Mac (see collector/accounts.mjs).
+// Read leniently and written back in full, so that saving any other setting
+// leaves the account alone. A field the collector learns has to be added
+// here as well, or the next save drops it.
+struct SourceAccount: Codable, Equatable {
+    var key = ""
+    var alias = ""
+    var method: String?
+    var values: [String: String] = [:]
+    var publish: Bool?
+    var from: String?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = (try? container.decodeIfPresent(String.self, forKey: .key)) ?? ""
+        alias = (try? container.decodeIfPresent(String.self, forKey: .alias)) ?? ""
+        method = try? container.decodeIfPresent(String.self, forKey: .method)
+        values = (try? container.decodeIfPresent([String: String].self, forKey: .values)) ?? [:]
+        publish = try? container.decodeIfPresent(Bool.self, forKey: .publish)
+        from = try? container.decodeIfPresent(String.self, forKey: .from)
+    }
+}
+
 // Both types read as leniently as collector/desktop-preferences.mjs does: a
 // file the collector accepts must not lock the app out of saving settings.
 struct ConnectionChoice: Codable {
@@ -22,6 +47,9 @@ struct ConnectionChoice: Codable {
     var localAlias = ""
     var remoteAlias = ""
     var values: [String: String] = [:]
+    // What the default account is called once there are others, and the others.
+    var alias = ""
+    var accounts: [SourceAccount] = []
 
     init() {}
 
@@ -33,6 +61,8 @@ struct ConnectionChoice: Codable {
         method = try container.decodeIfPresent(String.self, forKey: .method) ?? "default"
         mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "auto"
         values = try container.decodeIfPresent([String: String].self, forKey: .values) ?? [:]
+        alias = (try? container.decodeIfPresent(String.self, forKey: .alias)) ?? ""
+        accounts = (try? container.decodeIfPresent([SourceAccount].self, forKey: .accounts)) ?? []
     }
 }
 struct DesktopChoices: Codable {

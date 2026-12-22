@@ -48,6 +48,15 @@ if (!/^\d+(?:\.\d+){0,2}$/.test(version)) {
 if (!/^https?:\/\/[^<>"\s]+$/.test(dashboardURL)) {
   throw new Error("USAGE_HUB_DASHBOARD_URL must be an HTTP(S) URL");
 }
+// Where the app looks for newer releases ("owner/name" on GitHub), and whether
+// this is the release workflow's build. A build made anywhere else only ever
+// reminds about updates; it never installs one by itself.
+const updateRepository =
+  process.env.USAGE_HUB_UPDATE_REPO?.trim() || "0xBigotry7/ai-usage-dashboard";
+if (!/^[\w.-]+\/[\w.-]+$/.test(updateRepository)) {
+  throw new Error("USAGE_HUB_UPDATE_REPO must look like owner/name");
+}
+const buildOrigin = process.env.GITHUB_WORKFLOW === "Release" ? "release" : "local";
 
 execFileSync(
   "swift",
@@ -148,6 +157,10 @@ await writeFile(
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>UsageHubUpdateRepository</key>
+  <string>${updateRepository}</string>
+  <key>UsageHubBuildOrigin</key>
+  <string>${buildOrigin}</string>
   <key>UsageHubDashboardURL</key>
   <string>${dashboardURL
     .replaceAll("&", "&amp;")

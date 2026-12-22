@@ -118,7 +118,7 @@ introduces no additional collection or credential path.
 
 The native macOS menu bar companion is a second read-only client. It polls the
 loopback API once per minute and never queries providers or stores credentials
-itself. Its label summarizes the primary quota for up to three providers. The
+itself. Its label summarizes the primary quota for up to six providers. The
 popover renders every returned quota window, balances and freshness, plus
 today's observed input/output total and the three largest available per-model
 token totals for each provider. A stale or unreachable collector adds a
@@ -213,7 +213,7 @@ A minimal provider looks like:
 }
 ```
 
-The sanitizer accepts provider IDs matching
+The sanitizer keeps the first 20 characters of a provider ID, which must match
 `^[a-z0-9][a-z0-9_-]{0,31}$`, bounded display fields, up to eight windows, and
 up to four token estimates. Unknown properties are discarded.
 

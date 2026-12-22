@@ -32,6 +32,16 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(saved.values["CODEX_HOME"], "fixture")
     }
 
+    func testSavingASettingKeepsTheSourcesOtherAccounts() throws {
+        let old = Data(#"{"mode":"on","alias":"Home","accounts":[{"key":"k3f9","alias":"Work","values":{"GROK_HOME":"/tmp/grok-2"}}]}"#.utf8)
+        var choice = try JSONDecoder().decode(ConnectionChoice.self, from: old)
+        choice.mode = "auto"
+        let saved = try JSONDecoder().decode(ConnectionChoice.self, from: JSONEncoder().encode(choice))
+        XCTAssertEqual(saved.alias, "Home")
+        XCTAssertEqual(saved.accounts.map(\.key), ["k3f9"])
+        XCTAssertEqual(saved.accounts.first?.values["GROK_HOME"], "/tmp/grok-2")
+    }
+
     func testHistoryKeepsTheLastReadingInEachBucketAndStoresWhatWasLeft() throws {
         let json = """
         {"points": [

@@ -36,8 +36,9 @@ These goals depend on keeping real values outside source-controlled files.
   (`codex app-server`, rate-limit read), Grok Build (its billing request over
   ACP) and Antigravity (`agy usage`).
   Each CLI owns its sign-in and renews it. The CLI is started with only
-  `HOME`, `PATH`, locale and proxy variables, so keys from the private env
-  file never reach it.
+  `HOME`, `PATH`, the user name, `TMPDIR`, locale and proxy variables, plus
+  the folder that holds its sign-in when one is set, so keys from the private
+  env file never reach it.
 - The readers that took a token from the Cursor desktop app were removed.
   Cursor stores that token encrypted, and the collector does not undo
   another product's protection.
@@ -72,6 +73,13 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 - The local collector listens only on loopback and rejects requests whose
   `Host` header is not `127.0.0.1`, `localhost`, or `[::1]` on its port.
 - Provider overrides and cloud URLs must be credential-free HTTPS URLs.
+- The macOS app asks `api.github.com` for the project's latest release once a
+  day, unless updates are set to **Only on request**. The request carries the
+  app's version and nothing else about the Mac or its accounts.
+- An update is downloaded from that GitHub release. Its checksum comes from
+  the same place, so it shows that the download is whole, not who made it. A
+  copy signed with a Developer ID also refuses an update that its own team did
+  not sign.
 - The hosted ingest endpoint requires a bearer token and limits requests to
   64 KiB.
 - Hosted usage responses require a viewer session and disable caching.

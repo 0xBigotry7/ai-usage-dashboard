@@ -20,6 +20,7 @@ import {
   providerHealth,
   providerRisk,
   providerStateLabel,
+  sourceOf,
   type ResetLookup,
 } from "../../lib/provider-selectors";
 import type { HistoryPoint, Provider } from "../../lib/usage-types";
@@ -52,7 +53,7 @@ export const ProviderCard = memo(function ProviderCard({
   // Only a ready source can be stale; a failed one says why it failed.
   const stale = providerHealth(provider, now) === "stale";
   const isManual = provider.sourceKind === "manual";
-  const isAntigravity = provider.id === "antigravity";
+  const isAntigravity = sourceOf(provider.id) === "antigravity";
   const usageDetails = provider.usageDetails;
   const usedPercent = primary?.usedPercent ?? null;
   const remainingPercent = usedPercent === null ? null : clamp(100 - usedPercent);

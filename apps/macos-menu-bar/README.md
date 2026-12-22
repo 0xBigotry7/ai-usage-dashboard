@@ -1,13 +1,59 @@
 # macOS dashboard and desktop widgets
 
-Open the app from Applications and click the gear to change settings. They're
-grouped into **Appearance**, **Cards**, **Notch panel**, **Alerts**, **Other
-places** and **Sources**: down the side in a wide window, as tabs in a narrow
-one or in the menu bar popover. Under **Other places**, **Menu bar icons** is
-off by default, and **Desktop widget readings** separately controls whether a
-placed widget can show quota readings. The notch panel is off until
-**Show beside the notch** is turned on. The app creates no other floating
-windows.
+Open the app from Applications. The window lists its pages down the side: the
+overview, each source, token usage and history, and the settings, which are
+grouped into **General**, **Appearance**, **Other places** and **Sources**.
+Drag the sidebar's edge to change its width, down to a strip of icons, and
+double-click the edge to fit the names again. In the menu bar popover the
+settings groups are tabs.
+
+Under **Other places**, **Menu bar icons** is off by default, and **Desktop
+widget readings** separately controls whether a placed widget can show quota
+readings. The app creates no floating windows other than the notch panel.
+
+The switch at the foot of the sidebar stops the collector and starts it
+again. While it is stopped, nothing is read and the cards keep their last
+readings. A collector you started yourself, with `npm run collector` for
+example, is not the app's to stop: the app only stops reading it.
+
+## Notch panel
+
+The panel has one setting for screens with a notch and one for screens
+without, under **Other places**. Both are off to begin with.
+
+| Setting | Screen with a notch | Screen without a notch |
+| --- | --- | --- |
+| Always | Shows each plan beside the notch in turn. Rest the pointer there to open every card. | The same, on a black stand-in for the notch in the middle of the menu bar. |
+| On hover | Shows nothing until the pointer goes to the notch. | Shows nothing until the pointer is pushed against the middle of the top edge. |
+| Off | Never shows on these screens. | Never shows on these screens. |
+
+With several screens connected, the panel stays on the one with the notch and
+opens on another when the pointer is pushed against the middle of its top
+edge.
+
+## Several accounts of one source
+
+A source's accounts share one place in the row. The card in front is read as
+usual, and the others show their top edge behind it. Point at an edge to see
+which account it is, and click to bring it to the front. A number on the
+source's mark tells the accounts apart. See
+[configuration](../../docs/configuration.md#several-accounts-of-one-source)
+for how to add one.
+
+## Updates
+
+The app asks GitHub once a day whether there is a newer release. Under
+**General › When a new version is out**, choose to be reminded, to have it
+installed, or to look only on request. An update is installed only if it
+matches the checksum published with it, is this app at the announced version,
+and passes a signature check. The old copy is put back if the new one doesn't
+open. A copy built with `npm run build:menubar` never
+installs updates by itself, because that would replace your build; it only
+reminds you. Set `USAGE_HUB_UPDATE_REPO=owner/name` when building to follow a
+fork's releases instead.
+
+Only published releases count. Commits on `main` and open pull requests don't
+show up as updates.
 
 ## Language
 
@@ -156,7 +202,9 @@ for lang in en zh-Hans ar; do
   apps/macos-menu-bar/.build/debug/UsageMenuBar --demo --demo-page settings \
     --demo-export "/tmp/settings-$lang.png" -appLanguage "$lang"
 done
-``` The capture script renders only the app's own demo content
+```
+
+The capture script renders only the app's own demo content
 to `docs/images/menu-bar-overview.png`; it does not capture the desktop.
 The demo uses illustrative values.
 

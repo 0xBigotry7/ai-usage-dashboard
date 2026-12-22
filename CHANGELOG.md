@@ -13,6 +13,24 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- Several accounts of one source on one Mac, each read through its own sign-in
+  folder or key. They share a stack of cards, one in front and the others'
+  edges behind it, and a number on the source's mark tells them apart. Extra
+  accounts stay on this Mac unless they are set to publish. See
+  [configuration](docs/configuration.md#several-accounts-of-one-source).
+- macOS: the app looks for a new release once a day and says so under
+  General. It can install one after checking its checksum, version and
+  signature. A copy built on your own Mac only ever reminds you.
+- macOS: the notch panel has a setting for screens with a notch and one for
+  screens without: always there, on hover, or off. A setting made before
+  carries over, and a screen without a notch then shows the panel on hover.
+- macOS: the sidebar can be dragged wider, or down to a strip of icons, and
+  starts out wide enough for every name.
+- macOS: a switch at the foot of the sidebar stops the collector and starts
+  it again.
+- macOS: General ends in the version, the user guide and **Report a
+  problem…**, which opens a GitHub issue with the versions and each source's
+  state filled in. Nothing is sent until you submit it.
 - macOS Sources now supports passive, hybrid and active quota collection for Codex, Claude Code, Grok Build, Antigravity and Kimi Code. Existing settings keep their previous behavior.
 
 - macOS: cards can be put in any order. Hold a card and drag it; the
@@ -88,6 +106,12 @@ the version links below resolve once their tags are pushed.
   at that pace. The collector works the spend out from the balance readings
   it keeps in local history: a top-up is not counted as spend, and no pace is
   shown until the readings span a full day.
+
+### Changed
+
+- macOS: the cards in the window stay in one row that slides sideways, as in
+  the notch panel, and come to rest on a whole card. They used to wrap onto a
+  second row.
 
 ### Fixed
 

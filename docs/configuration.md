@@ -326,6 +326,53 @@ USAGE_HUB_DISABLE_PROVIDERS=claude npm run local
 The value is a comma-separated list of provider ids and can live in
 `~/.usage-hub/env`.
 
+### Several accounts of one source
+
+A source can have more than one account on the same Mac. Each extra account is
+signed in through its own copy of the vendor's tool, or has its own key; the
+collector only points the tool at the right folder. There is no editor for
+this in the app yet, so quit the app and add the accounts to
+`~/.usage-hub/desktop-connections.json`:
+
+```json
+{
+  "version": 1,
+  "sources": {
+    "grok": {
+      "mode": "on",
+      "accounts": [
+        { "key": "k3f9", "alias": "Work", "values": { "GROK_HOME": "/Users/me/.grok-work" } }
+      ]
+    }
+  }
+}
+```
+
+Sign in to the extra account first, with the same folder:
+
+```bash
+GROK_HOME=/Users/me/.grok-work grok login
+```
+
+- The source's own settings stay its default account.
+- `key` is one to four lowercase letters or digits. Choose it once and keep it:
+  the account's history is stored under it.
+- `alias` is optional. Without one, accounts are told apart by number
+  (`Grok Build #1`, `Grok Build #2`). An `alias` next to `accounts` names the
+  default account.
+- `values` takes the source's own folder, file or key fields, listed in
+  `collector/desktop-sources.json`: `USAGE_HUB_CLAUDE_SIGNIN_DIR` for Claude
+  Code, `CODEX_HOME` for Codex, `GROK_HOME` for Grok Build. An account with
+  none of these is ignored, since it would only repeat the default one. An
+  account that has only a file of saved readings shows that file and is never
+  queried.
+- `method` sets the account's quota method. It follows the source's otherwise.
+- Extra accounts are left out of outgoing sync unless they have
+  `"publish": true`. The default account is synced under the source's plain
+  name, without its alias.
+
+The Fable limit follows Claude Code: each Claude account gets its own.
+
 ### Separate local and remote accounts on macOS
 
 For Antigravity, Codex, Grok or Kimi, open the source editor and enable
@@ -338,8 +385,9 @@ the remote quota with its local one. Other sources keep their sync settings.
 
 Each source has one local and one remote slot. History follows the slot,
 even after renaming it. Old unsplit history is retained separately. Switching
-login within a slot does not create a new identity. This does not support
-multiple simultaneous local logins or automatic account detection.
+login within a slot does not create a new identity, and accounts are not
+detected automatically. For two sign-ins on this Mac, see
+[several accounts of one source](#several-accounts-of-one-source).
 
 For Antigravity passive collection, the snapshot file can also be an existing
 Orca v1 usage-readings JSON file. Only local default Gemini weekly and
