@@ -1,21 +1,5 @@
 # Architecture
 
-## Native compact overview
-
-The macOS companion is a presentation client of the existing loopback usage
-schema. A six-card page renders quota percentages, balances, or token totals
-without changing adapter behavior. More providers are paginated; clicking a
-card opens the original detailed window/token view. The status item renders
-brand assets plus percentages into one native image, with accessible names and
-freshness labels. Neither surface stores credentials or initiates provider calls.
-
-`--demo` selects synthetic data before the collector supervisor is started.
-Its dedicated preview window can export only its own rendered content, so
-documentation captures cannot accidentally include live accounts or desktop
-content. `MenuPresentation.swift` contains tested paging and metric-label rules.
-Provider-specific deployment scripts and remote-machine configuration are not
-part of the interface layer or demo fixture.
-
 AI Usage Dashboard separates collection, normalization, storage, and display.
 Provider credentials stay with the process that owns them.
 
@@ -27,7 +11,8 @@ flowchart LR
   D --> E["SQLite history"]
   D --> F["Local dashboard"]
   D --> K["/display always-on view"]
-  D --> J["macOS menu bar"]
+  D --> J["macOS app: window, menu bar, notch"]
+  D --> W["macOS desktop widget"]
   D -. "sanitized HTTPS push" .-> G["Cloudflare Worker + D1"]
   H["Private or third-party collector"] -. "same normalized schema" .-> G
   G --> I["Authenticated hosted dashboard"]
@@ -39,28 +24,75 @@ flowchart LR
 
 `collector/providers/index.mjs` is the local registry. Each adapter:
 
-1. reads a provider-owned login or a private user configuration;
+1. asks the vendor's own command-line tool, calls an API with a key the user
+   gave, or reads data already on this machine;
 2. fetches quota data;
 3. normalizes windows, reset times, balance, and status;
 4. attaches zero or more independent token estimates.
 
-The included adapters are Codex, Kimi Code, OpenAI Organization Usage,
-OpenRouter, DeepSeek balance, and GitHub Copilot AI Credits. Optional
-documented-API adapters are enabled only when their local configuration exists.
-New adapters do not require UI changes when they follow the normalized schema.
+The registry holds Codex, Claude Code (plus its Fable limit), Grok Build,
+Antigravity, Kimi Code, OpenCode Go, GitHub Copilot AI Credits, OpenAI
+Organization Usage, OpenRouter, DeepSeek balance, and a hand-kept Meta Muse
+snapshot. The README's table says how each one gets its numbers. An optional
+adapter is enabled only when its local configuration exists, and a new adapter
+needs no UI change when it follows the normalized schema.
+
+Each adapter runs on its own clock in `collector/provider-refresh.mjs`: at most
+one request every five minutes, one quick retry after a transient failure, then
+a back-off that grows from 2 to 30 minutes. Through the first two failed
+rounds the last good reading stays up, keeps its original time, and says that
+it is retrying; the third replaces it with the error. One source failing or
+backing off never delays another.
+
+On macOS, `collector/collection-method.mjs` sits in front of that clock. It
+applies the method picked for a source (default, passive, hybrid or active) and
+decides whether a local reading is good enough or the account is asked. See
+[Choose a quota method](../apps/macos-menu-bar/README.md#choose-a-quota-method).
+
+### Accounts and cards
+
+A source's id is its card's id. An extra account of the same source gets
+`<source>--<key>` and a refresh clock of its own (`collector/accounts.mjs`).
+Splitting a source into this Mac and a remote snapshot gives `--local` and
+`--remote` (`collector/account-cards.mjs`). Accounts are never inferred from a
+login, an email address, or a plan name.
+
+`collector/gauge.mjs` then describes the rings of each plan once, so that no
+client has to work them out. A ring is a limit that can stop work on its own.
+Limits on the same allowance share a pool; a second allowance inside the plan
+is a second pool. A limit that is read separately, such as Claude's Fable, joins
+its plan's card and its own source is marked `mergedInto`.
 
 ### Local collector
 
 `collector/server.mjs`:
 
-- binds to `127.0.0.1:4317` and rejects requests whose `Host` header is not
-  loopback (`127.0.0.1`, `localhost`, or `[::1]`);
+- binds to `127.0.0.1:4317` by default and rejects requests whose `Host` header is
+  not loopback (`127.0.0.1`, `localhost`, or `[::1]`);
 - refreshes adapters concurrently;
-- exposes current usage, seven-day history, and manual refresh;
+- serves the routes below;
 - stores normalized history in `~/.usage-hub/usage.db`, pruning rows older
   than 31 days;
 - optionally pushes a sanitized snapshot to an HTTPS endpoint;
-- optionally merges additional sanitized providers from the hosted dashboard.
+- optionally merges additional sanitized providers from the hosted dashboard;
+- exits when the macOS app that started it is gone, so that a later launch
+  never adopts stale code.
+
+| Route | For | Returns |
+| --- | --- | --- |
+| `GET /api/usage` | every client | the latest snapshot of all sources |
+| `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise |
+| `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
+| `GET /api/widget` | the desktop widget | a short list: name, percentage left, reset, staleness, and the language to use |
+| `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
+| `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
+| `/league/` | AI Usage League | its web page and downloaded public standings. A scan of the local logs is refused unless it comes from that page or the macOS app |
+| `GET /healthz` | the macOS app | version and the time of the last snapshot |
+
+No route changes a connection setting. The macOS app writes
+`~/.usage-hub/desktop-connections.json` itself, and the collector reads it at
+the start of every cycle. If that file is broken, collection stops with an error
+rather than falling back to defaults that might contact an account.
 
 Providers read back from the cloud are tagged `remote_snapshot` and excluded
 from the next outbound push, preventing loops.
@@ -116,23 +148,61 @@ seconds. Fullscreen and Screen Wake Lock are explicit user actions. The route
 uses the same authenticated API and normalized data as the dashboard; it
 introduces no additional collection or credential path.
 
-The native macOS menu bar companion is a second read-only client. It polls the
-loopback API once per minute and never queries providers or stores credentials
-itself. Its label summarizes the primary quota for up to six providers. The
-popover renders every returned quota window, balances and freshness, plus
-today's observed input/output total and the three largest available per-model
-token totals for each provider. A stale or unreachable collector adds a
-visible warning. Launch-at-login registration is handled locally with macOS
-`SMAppService`.
+The macOS app is a native client of the same API. It polls once per minute and
+never queries a provider itself. It bundles the collector and keeps it running
+(`CollectorSupervisor.swift`), or uses one that is already there. The window,
+the menu bar popover and the notch panel draw the same cards from the same
+snapshot, so a card looks and reads the same everywhere. When the
+collector is stale or out of reach, the cards say so. Launch at login is registered with
+macOS `SMAppService`.
+
+The app is a Swift package with no dependencies outside the system frameworks,
+in `apps/macos-menu-bar/Sources/UsageMenuBar`:
+
+| Files | Hold |
+| --- | --- |
+| `UsageMenuBarApp.swift` | App delegate, data model, the panel and its pages, the status item |
+| `CollectorSupervisor.swift` | Starting, checking and restarting the bundled collector |
+| `GaugeModel.swift`, `GaugeViews.swift` | The rings of a card: what to draw, and drawing it |
+| `CardRail.swift`, `CardReorder.swift`, `CardStack.swift` | The row of cards, dragging them, several accounts in one place |
+| `NotchPanel.swift`, `NotchPlace.swift`, `AudioActivity.swift` | The notch panel, when it shows, and when it makes way |
+| `WindowSidebar.swift`, `SidebarWidth.swift` | The window's sidebar |
+| `UsageHistory.swift`, `TokenViews.swift`, `MenuPresentation.swift` | Trends, token totals, prepaid balances |
+| `SettingsPage.swift`, `SourcesPage.swift`, `AboutLine.swift` | Settings |
+| `LeaguePage.swift` and the other `League*.swift` | [AI Usage League](league.md) |
+| `DesktopPreferences.swift`, `Accounts.swift` | The settings file shared with the collector; telling accounts apart |
+| `Localization.swift`, `Translations.swift` | Languages; also compiled into the widget |
+| `MarkMotion.swift`, `AppIcon.swift` | The moving marks and the app icon, drawn in code |
+| `Updater.swift` | Checking for a release and installing it |
+| `DemoData.swift` | The synthetic data behind `--demo` |
+
+`--demo` picks synthetic data before the collector supervisor exists. It can
+save only its own window, so a picture for the documentation can't include a
+live account or the desktop.
+
+The desktop widget (`apps/macos-widget`) is a sandboxed WidgetKit extension
+inside the app. It talks to the loopback API only, and its sandbox keeps the
+app's settings, the credentials and the user's files out of its reach. Whatever
+it needs to know, such as the language, comes with `/api/widget`.
 
 ### Freshness and honest absence
 
 A provider update older than the client freshness threshold is labeled stale;
 its last data remains visible so an outage is not confused with zero usage.
+The threshold is 10 minutes, and 45 for Claude. A reading keeps the time it was
+taken, never the time it was last polled or relayed. The rule lives in three
+places that must agree: the web app (`lib/provider-selectors.ts`), the macOS app
+(`UsageMenuBarApp.swift`), and the widget feed
+(`collector/desktop-preferences.mjs`).
 Risk is derived from the highest available quota window, not only the weekly
 window. If there are not enough real history points to draw a trend, the
 dashboard says that history is still accumulating instead of fabricating a
 line. Missing quota capacities and model-level data remain “not provided.”
+
+A prepaid balance has no total and no reset, so it never gets a percentage or a
+ring. The collector works out what was spent from the balances it kept: a drop
+between two readings is spend, a rise is a top-up. Pace and days left are
+projections, and wait until the readings span 24 hours.
 
 ### Reset-time inference
 
@@ -154,8 +224,13 @@ The Cloudflare deployment uses:
 The ingest route stores providers independently, so collectors can update at
 different times. Both ingest and local history keep only the most recent 31
 days of samples; older rows are pruned automatically. The `/api/history`
-response includes a `truncated` flag that is true when the 10,000-row response
-limit cut off older points within the requested range.
+response includes a `truncated` flag that is true when a limit cut off older
+points within the requested range: 150,000 stored samples read, or 20,000 points
+returned. Samples older than 48 hours are first averaged by the hour.
+
+A provider that a snapshot no longer mentions keeps its last row. It shows as
+stale, because another collector may still be the one that reports it; hide it
+with **Manage**, or delete its row from D1.
 
 ## Normalized schema
 
@@ -213,9 +288,18 @@ A minimal provider looks like:
 }
 ```
 
-The sanitizer keeps the first 20 characters of a provider ID, which must match
-`^[a-z0-9][a-z0-9_-]{0,31}$`, bounded display fields, up to eight windows, and
-up to four token estimates. Unknown properties are discarded.
+Prepaid sources add `"billing": "prepaid"` and `spend`. The local collector also
+adds `gauge` (the rings) and, for extra accounts, `accountKey`, `accountNumber`
+and `accountAlias`. Those fields are for clients on this Mac and are not sent to
+the cloud. [`lib/usage-types.ts`](../lib/usage-types.ts) describes the synced
+shape in full.
+
+The sanitizer accepts up to 32 providers per upload. A provider ID must match
+`^[a-z0-9][a-z0-9_-]{0,31}$`, or the provider is refused. Display fields are cut
+to a fixed length, and up to eight windows and four token estimates are kept. An
+estimate without its total, or a quota conversion without its percentage and
+capacity, is dropped rather than shown as zero. Unknown properties are
+discarded.
 
 ## Data minimization
 
@@ -225,7 +309,8 @@ up to four token estimates. Unknown properties are discarded.
 | Collector to cloud ingest | Provider display fields, status, numeric usage, reset times, estimates | Tokens, keys, hostnames, paths, raw logs, messages |
 | Cloud to browser | Sanitized current rows and history after viewer authentication | Ingest secret and provider credentials |
 
-All usage responses use `Cache-Control: private, no-store`.
+Hosted usage responses use `Cache-Control: private, no-store`; the local
+collector sends `no-store`.
 
 Bundled provider SVGs are static presentation assets and are never interpreted
 as provider endpoints. The mapping from normalized provider ID to artwork is a

@@ -4,6 +4,28 @@ The project is intentionally capability-led. Adding a provider is valuable only
 when its data source is trustworthy and it adds a useful signal. A long list of
 logos backed by fragile scraping is not a product goal.
 
+## On `main`, not released yet
+
+- macOS: a dashboard window with a page per source, a panel that opens out of
+  the notch, a desktop widget, eight languages, reorderable cards, and an update
+  check. See the [macOS guide](../apps/macos-menu-bar/README.md).
+- Every limit of a plan drawn as a ring, described once by the collector.
+- Usage asked from the vendor's own tool (Claude Code, Codex, Grok Build,
+  Antigravity) instead of handling its token, plus OpenCode Go through its
+  documented endpoint.
+- Default, passive, hybrid, and active quota methods, chosen per source.
+- Several accounts of one source on one Mac.
+- Observed spend, pace, and days left for prepaid balances.
+
+## Shipped in 0.9.0 to 0.10.2
+
+- `npx ai-usage-hub`, with the web dashboard and the macOS app prebuilt.
+- `configure` commands for keys and capacities, without cloning the repository.
+- Automatic Node.js discovery in the macOS app, and a precise message when a
+  Codex sign-in has expired.
+
+The [changelog](../CHANGELOG.md) has the details.
+
 ## Shipped in 0.8.1
 
 - Separate “today recorded,” “subscription-cycle recorded,” and
@@ -49,17 +71,19 @@ logos backed by fragile scraping is not a product goal.
 
 1. **Predictive alerts and health controls** — add acceleration-aware
    forecasting, collector-outage and stale-data alerts, per-provider controls,
-   and configurable cooldowns.
+   and configurable cooldowns. Today there is one threshold for all sources and
+   one alert per limit and cycle.
 2. **Standardized capability schema** — let adapters declare quota windows,
    exact tokens, estimates, balances, costs, history, and refresh guarantees so
-   every client can render unsupported fields honestly.
+   every client can render unsupported fields honestly. The shared `gauge`
+   description is a first step; the web dashboard doesn't draw it yet.
 3. **Physical display integrations** — publish a stable, minimal endpoint and
    reference client for [AWTRIX 3](https://github.com/blueforcer/awtrix3) /
    Ulanzi TC001-class pixel displays without sending provider credentials to
    the device.
-4. **Distributable macOS releases** — Developer ID signing, notarization,
-   release checksums, and an optional Homebrew cask. Local ad-hoc builds remain
-   available.
+4. **Distributable macOS releases** — Developer ID signing, notarization, an
+   Intel or universal build, and an optional Homebrew cask. Releases already
+   carry a checksum; local ad-hoc builds remain available.
 5. **Schema and endpoint resilience** — extract the custom snapshot JSON
    Schema, add fixtures for unstable provider endpoints, and expose adapter
    capability metadata through collector discovery.
@@ -76,10 +100,11 @@ design rules below before it becomes built-in support:
 3. **GitHub organization AI Credits** — extend the existing personally billed
    user adapter for organization-managed seats without broadening default
    token permissions.
-4. **Cursor** — prefer documented team/enterprise APIs over browser-cookie
-   extraction.
-5. **OpenCode, Kilo, Qwen, MiniMax, and other coding agents** — add through
-   isolated adapters or the custom snapshot protocol.
+4. **Cursor teams** — prefer documented team/enterprise APIs over
+   browser-cookie extraction. A personal plan is already covered by the Grok
+   Build card.
+5. **Kilo, Qwen, MiniMax, and other coding agents** — add through isolated
+   adapters or the custom snapshot protocol. OpenCode Go is built in.
 
 ## Design rules for expansion
 

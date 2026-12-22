@@ -3379,6 +3379,11 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             // section (general, appearance, otherPlaces, sources), prepaid,
             // tokens, history, or the id of a plan.
             let arguments = ProcessInfo.processInfo.arguments
+            // `--demo-appearance light` or `dark`, whatever the Mac is set to,
+            // so that the documentation's screenshots come out the same anywhere.
+            if let flag = arguments.firstIndex(of: "--demo-appearance"), arguments.indices.contains(flag + 1) {
+                NSApp.appearance = NSAppearance(named: arguments[flag + 1] == "light" ? .aqua : .darkAqua)
+            }
             let named = arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             let section = named.flatMap(SettingsSection.init(rawValue:))
             let page: PanelPage
@@ -3399,6 +3404,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
                 window.setContentSize(NSSize(width: max(520, width), height: window.contentLayoutRect.height))
             }
             window.makeKeyAndOrderFront(nil)
+            // Out of the pointer's reach: wherever it happens to rest, a picture
+            // shows no hover.
+            if arguments.contains("--demo-export") { window.setFrameOrigin(NSPoint(x: 0, y: -10_000)) }
             NSApp.activate(ignoringOtherApps: true)
             previewWindow = window
             if let flag = ProcessInfo.processInfo.arguments.firstIndex(of: "--demo-export-notch"),
@@ -3419,7 +3427,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
                 // A moment for pages that lay out again once they know their width.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     window.contentView?.layoutSubtreeIfNeeded()
-                    guard let view = window.contentView,
+                    // The frame view, so that the picture has the window's buttons.
+                    guard let view = window.contentView?.superview ?? window.contentView,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                         NSLog("Could not render demo preview")
                         exit(1)

@@ -2,6 +2,8 @@
 
 Verified 2026-11-22 against the npm advisory database. This is a point-in-time
 dependency audit, not a claim that all application security issues are absent.
+The versions named here are those of each date; `package-lock.json` has the
+current ones.
 
 ## Changes
 

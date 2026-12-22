@@ -30,8 +30,8 @@ Register it in `collector/providers/index.mjs`.
 ## Required behavior
 
 - Use a stable lowercase ID matching `^[a-z0-9][a-z0-9_-]{0,31}$`.
-- Never return credentials, account IDs, hostnames, paths, prompts, or raw
-  provider responses.
+- Never return credentials, account IDs, paths, prompts, or raw provider
+  responses. `host` is for this computer only: `outboundSnapshot()` leaves it out.
 - Preserve missing data as `null` or an absent window.
 - Use `providerError()` for consistent authentication and connection states.
 - Validate credential-free HTTPS overrides before fetching.
@@ -51,8 +51,21 @@ Each window contains:
   limit: number | null;
   remaining: number | null;
   resetsAt: string | null;
+  // Optional, when one plan holds more than one allowance:
+  group?: string;      // name of the allowance this limit belongs to
+  groupBrand?: string; // brand whose color it takes
+  groupRank?: number;  // order; the lowest is the plan's main allowance
 }
 ```
+
+`collector/gauge.mjs` turns windows into rings for the macOS cards. Give each
+limit that can stop work on its own its real `durationSeconds`; the longest one
+becomes the outer ring and the headline. Put a split by app or by model in
+`usageDetails` instead, since it isn't a limit.
+
+A prepaid source sets `billing: "prepaid"` and a `balance`, and leaves the
+percentage out. The collector then works out the spend from the balances it
+kept.
 
 Do not reconstruct a percentage when the provider does not supply enough
 information. Reset-time inference belongs to the shared UI and only runs after
@@ -96,6 +109,19 @@ cached input and reasoning output are subsets, not additional totals.
 }
 ```
 
+## Asking a command-line tool
+
+Prefer the vendor's own tool over handling its token: the tool owns the sign-in
+and renews it. `antigravity.mjs` and `grok.mjs` are short examples.
+
+- Start it with `clientEnvironment()` from `collector/shared.mjs`, which passes
+  `HOME`, `PATH`, locale, and proxy settings but none of the keys in the private
+  env file.
+- Set a time limit and an output limit.
+- Use a command that reports usage. Never send a prompt to learn a quota.
+- When the tool isn't signed in, return `auth_error` with a message that says
+  what the user should do.
+
 ## Registry and configuration
 
 Add the adapter to `providerAdapters` in `collector/providers/index.mjs`.
@@ -114,6 +140,18 @@ provide a credential-presence predicate:
 Do not render every unsupported provider as an error card. An optional adapter
 should disappear cleanly until configured.
 
+Three more places know a source by name:
+
+- `collector/desktop-sources.json`: the source's entry on the macOS app's
+  **Sources** page. Each field is a variable from the environment reference with
+  a `kind` (`executable`, `directory`, `file`, `snapshot`, `secret`, `text`,
+  `toggle`). Its names and help are shown as written, in English.
+- `public/brands/`: an SVG mark and the brand's color in `palette.json`. The mark
+  is looked up by source id in `BRAND_ASSETS` (`app/provider-logo.tsx`) and
+  `BrandAssets.names` (`UsageMenuBarApp.swift`). Without one the card shows the
+  `shortName`, and without a color the one the adapter sends.
+- `PROVIDER_ORDER` in `lib/remote-usage.ts`: the order on the hosted dashboard.
+
 ## Testing checklist
 
 - successful normalization;
@@ -122,6 +160,7 @@ should disappear cleanly until configured.
 - malformed or partial provider response;
 - sanitizer rejects extra secret-like fields;
 - desktop and compact rendering;
+- the card in the macOS app (`npm run menubar`);
 - `npm run check`.
 
 All fixtures must be synthetic.

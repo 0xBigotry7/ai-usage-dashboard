@@ -15,7 +15,11 @@ body:
       label: Provider
       options:
         - codex
+        - claude
+        - grok
+        - antigravity
         - kimi
+        - opencode-go
         - openai-api
         - openrouter
         - deepseek

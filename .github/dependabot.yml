@@ -18,7 +18,8 @@ updates:
       # (eslint-config-next, vinext) is not compatible yet.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
-      # @types/node follows the runtime major we target (Node 22 floor).
+      # Major bumps of @types/node are made by hand, with the Node versions we
+      # support in mind.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
