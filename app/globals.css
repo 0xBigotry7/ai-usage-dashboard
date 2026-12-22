@@ -278,6 +278,10 @@ input:focus-visible {
 .topbar {
   align-items: center;
   display: flex;
+  /* The buttons take a line of their own once they no longer fit beside the
+     title; how many there are depends on the settings. */
+  flex-wrap: wrap;
+  gap: 14px 20px;
   justify-content: space-between;
   margin-bottom: 28px;
 }
@@ -343,6 +347,7 @@ input:focus-visible {
 .topbar__actions {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -398,6 +403,7 @@ input:focus-visible {
   text-decoration: none;
   transition-duration: 160ms;
   transition-property: background-color, border-color, color, scale;
+  white-space: nowrap;
 }
 
 .utility-button span {
@@ -526,6 +532,31 @@ input:focus-visible {
   font-size: 9px;
   line-height: 2;
   margin: 7px 0 0;
+}
+
+.control-dock__league {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  color: #d6d8dc;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11px;
+  gap: 4px 9px;
+  grid-column: 1 / -1;
+  padding-top: 13px;
+}
+
+.control-dock__league input {
+  accent-color: var(--green);
+  height: 14px;
+  margin: 0;
+  width: 14px;
+}
+
+.control-dock__league small {
+  color: #656b73;
+  font-size: 9px;
 }
 
 kbd {
@@ -2281,12 +2312,21 @@ kbd {
     margin-bottom: 16px;
   }
 
+  .topbar__actions {
+    gap: 8px;
+  }
+
   .utility-button {
-    font-size: 0;
-    justify-content: center;
     min-height: 38px;
-    width: 38px;
     padding: 8px 9px;
+  }
+
+  /* Down to the icon, where there is one: a button without keeps its name. */
+  .utility-button:has(> span) {
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+    width: 38px;
   }
 
   .utility-button span {

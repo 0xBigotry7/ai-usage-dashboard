@@ -263,6 +263,12 @@ test('Kimi and Antigravity count real components once and keep local labels off 
   assert.equal(kimi.partial,false);
   assert.equal(kimi.rows.length,2);
   assert(!JSON.stringify(kimi).includes('private'));
+  // The folder the Kimi source itself reads from, when it has been moved.
+  const moved = join(HOME,'moved');
+  await mkdir(join(moved,'sessions','one'),{recursive:true});
+  await writeFile(join(moved,'sessions','one','wire.jsonl'),JSON.stringify({...e,usage:{inputOther:7,output:1}}));
+  const elsewhere = await scan('kimi',{HOME,KIMI_CODE_HOME:moved},now);
+  assert.deepEqual(elsewhere.rows.map(r=>r.total),[8]);
   const agy = join(HOME,'.gemini','antigravity-cli','conversations');
   await mkdir(agy,{recursive:true});
   const variable = n => n < 128 ? [n] : [128 + n % 128, ...variable(Math.floor(n/128))];
@@ -514,6 +520,26 @@ test('Codex League scans archived rollouts once and compares last-turn counters 
   assert.throws(()=>merge([{version:1,rows:[{...next.rows[0],check:{...next.rows[0].check,base:999}}]}]));
 });
 
+test('A Codex turn without an output count costs the split, not the whole scan',async t=>{
+  const full={input_tokens:1000,cached_input_tokens:200,output_tokens:50,reasoning_output_tokens:10,total_tokens:1050};
+  const twice=Object.fromEntries(Object.entries(full).map(([k,v])=>[k,v*2]));
+  const without=u=>Object.fromEntries(Object.entries(u).filter(([k])=>k!=='output_tokens'));
+  for(const [turns,total] of [
+    [[[full,full],[without(twice),without(full)]],2100],
+    [[[{...without(full),reasoning_output_tokens:0},{...without(full),reasoning_output_tokens:0}]],1050],
+  ]){
+    const home=await mkdtemp(join(tmpdir(),'partial-'));
+    t.after(()=>rm(home,{recursive:true,force:true}));
+    await mkdir(join(home,'sessions'));
+    await writeFile(join(home,'sessions','rollout-00000000-1111-4222-8333-000000000001.jsonl'),turns.map(([sum,last],i)=>JSON.stringify({
+      timestamp:new Date(now-10000+i).toISOString(),type:'event_msg',
+      payload:{type:'token_count',info:{total_token_usage:sum,last_token_usage:last}}
+    })).join('\n'));
+    const [row,...rest]=(await scan('codex',{CODEX_HOME:home},now,true)).rows;
+    assert.deepEqual([row.total,row.output,row.reasoning,rest.length],[total,null,undefined,0]);
+  }
+});
+
 test('A missing last count is uncovered and offsetting turn gaps stay visible',async()=>{
   const {recordTurnCheck}=await import('../collector/session-log-estimate.mjs');
   const {auditRows}=await import('../collector/league/atlas/atlas.mjs');
@@ -575,6 +601,10 @@ test('Local history retains high-water counters across rotation, rollback and co
   await assert.rejects(read([fixture]));
   await clearHistory('codex',{CODEX_HOME:'first'},home);
   assert.deepEqual(await readdir(home),[]);
+  const kimi=(rows,env)=>retainHistory('kimi',{HOME:'home',...env},{version:1,rows},now,true,home);
+  await kimi([{...fixture,source:'kimi'}],{});
+  assert.deepEqual((await kimi([],{KIMI_CODE_HOME:'moved'})).rows,[]);
+  assert.equal((await kimi([],{KIMI_CODE_HOME:join('home','.kimi-code')})).rows.length,1);
 });
 
 test('Profile compares adjacent equal UTC spans without inventing inactive days',async()=>{

@@ -189,6 +189,13 @@ the version links below resolve once their tags are pushed.
   readings within seconds of a cold start instead of up to a minute later.
 - `/display` shows the limits closest to running out when a source has more than
   three, not the first three it lists.
+- In a narrow window the web dashboard's buttons move under the title instead of
+  running off the right edge, and none of them turns into an empty box on a
+  phone.
+- AI Usage League: one Codex turn logged without its output count no longer
+  fails the whole scan, and Kimi Code logs are read from `KIMI_CODE_HOME` when
+  that is set. In the web dashboard the League switch sits inside the Manage
+  panel.
 - The hosted dashboard takes up to 32 sources per upload instead of 16, and an
   entry it refuses no longer takes the place of a good one.
 - Estimated balances keep their "≈" on `/display` and in the copied summary,

@@ -35,7 +35,8 @@ function record(league, now, key, ms, model, counts, reasoning) {
 }
 
 export async function kimi(env, now, league) {
-  const root = join(env.HOME || homedir(), '.kimi-code', 'sessions');
+  const root = join(
+    env.KIMI_CODE_HOME || join(env.HOME || homedir(), '.kimi-code'), 'sessions');
   for await (const path of files(root, league, true)) {
     try {
       const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });

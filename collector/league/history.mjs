@@ -10,9 +10,12 @@ const directory = join(homedir(), '.usage-hub', 'league-history');
 const digest = value => createHash('sha256').update(value).digest('hex');
 function files(source, env, dir) {
   if (!Object.hasOwn(sources, source)) throw Error('Unknown source');
+  const home = env.HOME || homedir();
   const scope = source === 'codex' ? env.CODEX_HOME || join(homedir(), '.codex')
     : source === 'claude' ? env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude')
-    : env.HOME || homedir();
+    // Naming the usual folder keeps the history saved before it was named.
+    : source === 'kimi' && env.KIMI_CODE_HOME && env.KIMI_CODE_HOME !== join(home, '.kimi-code') ? env.KIMI_CODE_HOME
+    : home;
   const path = join(dir, source + '-' + digest(scope).slice(0, 24) + '.json');
   return [path, path + '.bak'];
 }

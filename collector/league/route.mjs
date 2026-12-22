@@ -57,6 +57,10 @@ export async function scan(source, env, now = Date.now(), history = false) {
   else if (source === 'antigravity') await antigravity(env, now, league);
   else throw Error('Unsupported source');
   for (const row of rows.values()) {
+    // Reasoning is a part of the output. Once one turn leaves its output out,
+    // the row has no output to be a part of, and merge() refuses such a row,
+    // which used to fail the whole scan.
+    if (row.output === null) delete row.reasoning;
     if ((row.cache ?? 0) + (row.output ?? 0) + row.write > row.total) {
       row.cache = null;
       row.output = null;

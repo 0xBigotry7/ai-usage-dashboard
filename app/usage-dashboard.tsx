@@ -128,17 +128,6 @@ export function UsageDashboard({
               />
 
               {controlsOpen ? (
-                <>
-                <label className="league-setting">
-                  <input type="checkbox" checked={leagueEnabled} onChange={event => {
-                    const enabled = event.target.checked;
-                    setLeagueEnabled(enabled);
-                    setLeagueOpen(false);
-                    try { localStorage.setItem("dashboard.league", enabled ? "on" : "off"); }
-                    catch { /* Session only. */ }
-                  }} />
-                  Show AI Usage League · Local collector required · No automatic submissions
-                </label>
                 <ControlDock
                   providers={data?.providers || []}
                   hiddenProviders={hiddenProviders}
@@ -146,8 +135,14 @@ export function UsageDashboard({
                   riskCount={riskCount}
                   onToggleProvider={toggleProvider}
                   onChooseWarningThreshold={chooseWarningThreshold}
+                  leagueEnabled={leagueEnabled}
+                  onToggleLeague={(enabled) => {
+                    setLeagueEnabled(enabled);
+                    setLeagueOpen(false);
+                    try { localStorage.setItem("dashboard.league", enabled ? "on" : "off"); }
+                    catch { /* Session only. */ }
+                  }}
                 />
-                </>
               ) : null}
 
               {!locked && leagueEnabled && leagueOpen ? (

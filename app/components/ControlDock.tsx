@@ -2,7 +2,10 @@ import { brandAccent } from "../provider-logo";
 import type { Provider } from "../../lib/usage-types";
 import { WARNING_LEVELS } from "../hooks/use-preferences";
 
-/** The Manage panel: which providers to show, and when to call one low. */
+/**
+ * The Manage panel: which providers to show, when to call one low, and whether
+ * the League has a button.
+ */
 export function ControlDock({
   providers,
   hiddenProviders,
@@ -10,6 +13,8 @@ export function ControlDock({
   riskCount,
   onToggleProvider,
   onChooseWarningThreshold,
+  leagueEnabled,
+  onToggleLeague,
 }: {
   providers: Provider[];
   hiddenProviders: string[];
@@ -17,6 +22,8 @@ export function ControlDock({
   riskCount: number;
   onToggleProvider: (providerId: string) => void;
   onChooseWarningThreshold: (value: number) => void;
+  leagueEnabled: boolean;
+  onToggleLeague: (enabled: boolean) => void;
 }) {
   return (
     <section
@@ -75,6 +82,15 @@ export function ControlDock({
         </p>
         <small>Display preferences are stored only in this browser.</small>
       </div>
+      <label className="control-dock__league">
+        <input
+          type="checkbox"
+          checked={leagueEnabled}
+          onChange={(event) => onToggleLeague(event.target.checked)}
+        />
+        Show AI Usage League
+        <small>Local collector required · No automatic submissions</small>
+      </label>
     </section>
   );
 }
