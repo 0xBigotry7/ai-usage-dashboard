@@ -53,11 +53,13 @@ export async function readGrokCache(directory, now = Date.now()) {
   };
 }
 
-async function localReading(id, env, now) {
+// Grok Bot keeps one cache in one place, for whoever is signed in to it, so
+// it can only be taken for the default account's.
+async function localReading(id, env, now, extraAccount) {
   switch (id) {
     case "codex": return readCodexSessionQuota(env, now);
     case "claude": return readClaudeStatusLine(env);
-    case "grok": return readGrokCache(join(homedir(), "Library/Application Support/Grok Bot/sand-client-persistence"), now);
+    case "grok": return extraAccount ? null : readGrokCache(join(homedir(), "Library/Application Support/Grok Bot/sand-client-persistence"), now);
     case "antigravity":
     case "kimi": {
       const path = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`];
@@ -76,12 +78,12 @@ async function localReading(id, env, now) {
 
 // Only the supplied active callback can enter the refresh coordinator.
 // A forced refresh still observes the policy, including the freshness test.
-export async function collectByMethod(adapter, method, env, active, now = Date.now()) {
+export async function collectByMethod(adapter, method, env, active, now = Date.now(), extraAccount = false) {
   if (method === "default") return active(env);
   const activeEnv = adapter.id === "claude" ? { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "" } : env;
   if (method === "active") return active(activeEnv);
 
-  const local = await localReading(adapter.id, env, now).catch(() => null);
+  const local = await localReading(adapter.id, env, now, extraAccount).catch(() => null);
   const windows = local?.windows.filter(w => Number.isFinite(w.usedPercent) &&
     (!w.resetsAt || Date.parse(w.resetsAt) > now)) ?? [];
   const reading = windows.length ? { ...local, windows } : null;

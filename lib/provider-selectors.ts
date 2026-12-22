@@ -201,6 +201,11 @@ export type ResetLookup = ReadonlyMap<string, ResolvedReset>;
 
 const NO_RESET: ResolvedReset = { resetsAt: null, estimated: false };
 
+/** The source a card belongs to: `grok--k3f9` is one of Grok's accounts. */
+export function sourceOf(providerId: Provider["id"]): string {
+  return providerId.split("--")[0];
+}
+
 function resolveReset(
   providerId: Provider["id"],
   window: WindowUsage | undefined | null,
@@ -210,7 +215,7 @@ function resolveReset(
   if (window.resetsAt) {
     return { resetsAt: window.resetsAt, estimated: false };
   }
-  if (providerId === "antigravity" || window.resetDate || window.durationSeconds === null) {
+  if (sourceOf(providerId) === "antigravity" || window.resetDate || window.durationSeconds === null) {
     return NO_RESET;
   }
   const resetsAt = estimateNextResetAt({

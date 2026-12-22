@@ -18,6 +18,9 @@ import { collectOpenCodeGoUsage } from "./opencode-go.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { collectByMethod } from "../collection-method.mjs";
+import {
+  accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, extraAccounts, withAccount,
+} from "../accounts.mjs";
 
 const coordinators = new Map();
 
@@ -164,22 +167,46 @@ export function providerCatalog(env = process.env) {
 
 export async function collectLocalProviders(env = process.env, options = {}) {
   const automatic = new Set(enabledAdapters(env).map(adapter => adapter.id));
-  const results = await Promise.all(providerAdapters.map(async adapter => {
-    const { mode, method, env: sourceEnv, revision } = sourceConfiguration(adapter.id, options.desktop, env);
-    if (mode === "off" || (mode !== "on" && !automatic.has(adapter.id))) {
-      coordinators.delete(adapter.id);
-      return [];
-    }
-    let cache = coordinators.get(adapter.id);
+  // Each run has its own refresh clock, so one account backing off never
+  // delays another.
+  function run(adapter, clockId, { method, env: sourceEnv, revision }) {
+    let cache = coordinators.get(clockId);
     if (cache?.revision !== revision) {
       cache = { revision, coordinator: createProviderRefreshCoordinator() };
-      coordinators.set(adapter.id, cache);
+      coordinators.set(clockId, cache);
     }
     // Only active attempts use the retry/backoff clock. A new local reading
     // must be visible on the next cycle, including during an outage.
     return collectByMethod(adapter, method, sourceEnv, (activeEnv) =>
-      cache.coordinator.collect([adapter], activeEnv, options));
+      cache.coordinator.collect([adapter], activeEnv, options), Date.now(), clockId !== adapter.id);
+  }
+  const live = new Set();
+  const results = await Promise.all(providerAdapters.map(async adapter => {
+    const source = sourceConfiguration(adapter.id, options.desktop, env);
+    const { mode } = source;
+    const ownerOff = sourceConfiguration(accountOwner(adapter.id), options.desktop, env).mode === "off";
+    const runs = [];
+    if (mode !== "off" && (mode === "on" || automatic.has(adapter.id))) {
+      live.add(adapter.id);
+      runs.push(run(adapter, adapter.id, source));
+    }
+    const extras = mode === "off" || ownerOff ? [] : extraAccounts(adapter.id, options.desktop);
+    for (const account of extras) {
+      const clockId = `${adapter.id}--${account.key}`;
+      const own = sourceConfiguration(adapter.id, accountSettings(adapter.id, account, options.desktop),
+        accountEnvironment(adapter.id, env, account));
+      if (own.mode === "off") continue;
+      live.add(clockId);
+      runs.push(run(adapter, clockId, own).then(cards => cards.map(card => asAccountCard(card, account))));
+    }
+    const cards = (await Promise.all(runs)).flat();
+    if (!extras.length) return cards;
+    const alias = defaultAlias(adapter.id, options.desktop);
+    return cards.map(card => card.accountKey ? card : withAccount(card, 1, alias));
   }));
+  for (const id of coordinators.keys()) {
+    if (!live.has(id)) coordinators.delete(id);
+  }
   const providers = results.flat();
   logTransitions(providers);
   return providers;

@@ -20,7 +20,8 @@ function getBilling(binary, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, ["agent", "stdio"], {
       cwd: tmpdir(),
-      env: clientEnvironment(env),
+      // GROK_HOME picks the sign-in when a second account has its own.
+      env: clientEnvironment(env, ["GROK_HOME"]),
       stdio: ["pipe", "pipe", "ignore"],
     });
     const lines = createInterface({ input: child.stdout });

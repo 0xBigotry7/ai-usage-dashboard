@@ -1,4 +1,4 @@
-import { accountCards, canPublish, separates } from "./account-cards.mjs";
+import { accountCards, canPublish, publishedName, separates } from "./account-cards.mjs";
 import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { collectLocalProviders } from "./providers/index.mjs";
@@ -50,7 +50,7 @@ function outboundSnapshot(snapshot) {
       .filter(canPublish)
       .map((provider) => ({
         id: provider.id,
-        name: provider.name,
+        name: publishedName(provider),
         shortName: provider.shortName,
         accent: provider.accent,
         state: provider.state,
@@ -226,7 +226,7 @@ const server = createServer(async (request, response) => {
         return;
       }
       const {widgetEnabled, sources} = await readDesktopPreferences();
-      const visible = latest.providers.filter(p => sources[p.id.replace(/--(local|remote)$/, "")]?.mode !== "off");
+      const visible = latest.providers.filter(p => sources[p.id.replace(/--.*$/, "")]?.mode !== "off");
       sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled), origin);
       return;
     }
