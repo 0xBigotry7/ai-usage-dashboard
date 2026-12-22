@@ -1,3 +1,5 @@
+import { languages, pickLanguage, translator, writeOn, written } from './language.mjs';
+
 const day = ms=>new Date(ms).toISOString().slice(0,10);
 const unit=86400000;
 export function rangeFor(id,now,from,to) {
@@ -39,7 +41,7 @@ const num=n=>n.toLocaleString('en-US');
 const short=n=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(n);
 function el(parent,tag,text,cls) {
   const node=document.createElement(tag);
-  if(text!==undefined)node.textContent=text;
+  if(text!==undefined)node.textContent=written(text);
   if(cls)node.className=cls;
   parent.append(node);return node;
 }
@@ -56,7 +58,7 @@ function select(p,items,current,change) {
 }
 function modal(title) {
   const dlg=document.querySelector('dialog'),body=dlg.querySelector('article');
-  by('subject').textContent=title;body.replaceChildren();
+  by('subject').textContent=written(title);body.replaceChildren();
   if(!dlg.open)dlg.showModal();
   dlg.scrollTop=0;
   return body;
@@ -102,14 +104,14 @@ function chart(p,days,t){
     const w=Math.min(90,Math.max(1,step*.76));
     c.fillRect(((Date.parse(d)-first)/unit+.5)*step-w/2,244-h,w,h);
   }
-  const reset=()=>label.textContent=t('Peak ','峰值 ')+peak[0]+'   ·   '+num(peak[1]);
+  const reset=()=>label.textContent=written(t('Peak ','峰值 ')+peak[0]+'   ·   '+num(peak[1]));
   reset();
   canvas.onpointermove=e=>{
     const d=day(first+Math.min(span-1,Math.max(0,Math.floor(e.offsetX/canvas.clientWidth*span)))*unit);
-    label.textContent=d+'   ·   '+(map.has(d)?num(map.get(d)):t('No record','无记录'));
+    label.textContent=written(d+'   ·   '+(map.has(d)?num(map.get(d)):t('No record','无记录')));
   };
   canvas.onpointerleave=reset;
-  const axis=div(g,'line');el(axis,'small',days[0][0]);el(axis,'small',days.at(-1)[0]);
+  const axis=div(g,'line axis');el(axis,'small',days[0][0]);el(axis,'small',days.at(-1)[0]);
 }
 function hero(label,value,note,stats=[],seed=4) {
   const h=by('hero');h.replaceChildren();
@@ -176,7 +178,7 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
     el(head,'span','#');el(head,'span',names[kind]);
     el(head,'span',t('Share of list','榜内占比'),'portion');
     if(extra)toggle(extra,hasUsers?t('Contributors','参与人数'):t('Est. cost','估算费用'));
-    toggle('value','Tokens');
+    toggle('value',t('Tokens','Tokens'));
     const list=sort==='value'?items:[...items].sort((a,b)=>(b[sort]??-1)-(a[sort]??-1));
     const pages=Math.ceil(list.length/limit),page=Math.min(state.page||0,pages-1);
     const shown=list.slice(page*limit,(page+1)*limit);
@@ -203,7 +205,7 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
     }
     const foot=div(block,'line pager');
     el(foot,'small',num(list.length)+t(' entries · Token ranks preserved',' 条 · 保留 Token 原名次'));
-    if(extra)btn(foot,sort==='value'?(hasUsers?t('Sort by people','按人数'):t('Sort by cost','按费用')):'Tokens',()=>{
+    if(extra)btn(foot,sort==='value'?(hasUsers?t('Sort by people','按人数'):t('Sort by cost','按费用')):t('Tokens','Tokens'),()=>{
       state.sort=sort==='value'?extra:'value';state.page=0;draw(true);
     },'mobileSort');
     if(pages>1){
@@ -298,7 +300,7 @@ function matrix(host,columns,rows,open,t){
       columns.forEach(([id,,format],i)=>{
         const td=el(tr,'td'),value=x[id];
         if(!i){btn(td,value,()=>open(x),'person');return;}
-        td.textContent=value==null?'—':format?format(value):String(value);
+        td.textContent=written(value==null?'—':format?format(value):String(value));
         if(value!=null)td.title=String(value);
       });
     }
@@ -344,7 +346,7 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
   const sample=cohort(profiles,r);
   hero('Tokscale   /   '+t('Selected profiles','已读公开样本'),sample.people+t(' active accounts',' 个活跃账号'),
     t('Only public profiles opened in this window. Your data is excluded. Not site-wide rankings.','只统计本窗口读取过的公开资料，排除本机用量。样本不代表全站。'),
-    [[t('Models','模型'),sample.list.length],[t('Previous active','上期活跃'),sample.before||'—'],['Tokens',short(sample.rows.reduce((a,x)=>a+x.total,0))]]);
+    [[t('Models','模型'),sample.list.length],[t('Previous active','上期活跃'),sample.before||'—'],[t('Tokens','Tokens'),short(sample.rows.reduce((a,x)=>a+x.total,0))]]);
   const controls=div(root,'tools');
   btn(controls,t('Choose profiles','去榜单选择用户'),go,'primary');
   el(controls,'small',t('Open an account and read its public history to add it here.','打开账号并读取公开历史，即可加入样本。'));
@@ -390,7 +392,7 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
     host.replaceChildren();
     el(host,'small',t('Change in active accounts vs the preceding equal span. Missing periods are unknown.','人数变动对比相邻等长时段。缺少上期记录时不推算。'));
     matrix(host,[['name',tools?t('Agent','工具'):t('Model','模型')],['active',t('Users','活跃人数')],['delta',t('Change','变动'),v=>(v>0?'+':'')+v],
-    ['active',t('Adoption','使用率'),v=>rate(v,sample.people)],['total','Tokens',short],['top',tools?t('Top model','主要模型'):t('Top agent','主要工具'),v=>tools?v:sourceName(v)],['days',t('Days','活跃天数')]],
+    ['active',t('Adoption','使用率'),v=>rate(v,sample.people)],['total',t('Tokens','Tokens'),short],['top',tools?t('Top model','主要模型'):t('Top agent','主要工具'),v=>tools?v:sourceName(v)],['days',t('Days','活跃天数')]],
     list.map(x=>({...x,name:tools?sourceName(x.name):x.name,active:x.users.size,days:x.days.size,
       rows:tools?x.rows.map(y=>({...y,source:y.model,model:y.source})):x.rows})),x=>inspectUsage(x.name,x.rows,t),t);
   }
@@ -592,7 +594,7 @@ function medals(root,s,t,full){
       if(!earned)el(panel,'strong',t('Remaining ','还差 ')+num(n-v));
     },earned?'medal':'medal locked');
     seal(b,i,earned);el(b,'b',titles[i]);el(b,'small',earned?goals[i]:Math.floor(v/n*1000)/10+'%');
-    b.title=goals[i]+' · '+num(v)+' / '+num(n);
+    b.title=written(goals[i]+' · '+num(v)+' / '+num(n));
   });
 }
 function statsLine(parent,items){
@@ -610,7 +612,7 @@ function exportProfile(s,r,ctx,t){
   bg.addColorStop(0,'#171b32');bg.addColorStop(.6,'#0a0d18');bg.addColorStop(1,'#1b1e35');
   c.fillStyle=bg;c.fillRect(0,0,1200,1500);
   function text(str,x,y,size,color=ink,weight=540,max=1040){
-    c.fillStyle=color;c.font=weight+' '+size+'px -apple-system, sans-serif';c.fillText(str,x,y,max);
+    c.fillStyle=color;c.font=weight+' '+size+'px -apple-system, sans-serif';c.textAlign='left';writeOn(c,str,x,y,max);
   }
   const awards=achievements(s);
   function mark(index,x,y,w){
@@ -687,7 +689,7 @@ function pulse(host,input,r,t){
 function inspectUsage(title,rows,t){
   const box=modal(title);
   const stats=countRows({rows},{start:'',end:'9999'});
-  statsLine(box,[['Tokens',short(stats.total)],[t('Active days','活跃天数'),stats.days.length],
+  statsLine(box,[[t('Tokens','Tokens'),short(stats.total)],[t('Active days','活跃天数'),stats.days.length],
     [t('Peak day','单日峰值'),short(achievements(stats).peak)]]);
   const focus=div(box,'block dayFocus');
   const inspect=d=>dayDetails(focus,{rows},d,t);
@@ -795,7 +797,7 @@ function terrain(viewport,grid,hover,items,t,open){
   }
   const inspect=obj=>{
     if(!obj?.n||pick===obj)return;
-    pick=obj;hover.textContent=obj.d+' · '+num(obj.n);paint();
+    pick=obj;hover.textContent=written(obj.d+' · '+num(obj.n));paint();
   };
   function hit(e){
     for(let i=faces.length-1;i>=0;i--){
@@ -861,14 +863,14 @@ function calendar(root,days,t,open,r){
     items.push({d,n,f,x:Math.floor(slot/7),z:slot%7});
     b.title=d+' · '+(n?num(n):t('No record','无记录'));
     b.setAttribute('aria-label',b.title);
-    b.onfocus=b.onpointerenter=()=>hover.textContent=b.title;
+    b.onfocus=b.onpointerenter=()=>hover.textContent=written(b.title);
     if(n){const i=buttons.length;buttons.push(b);b.onkeydown=e=>{
       const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-1,ArrowDown:1,Home:-i,End:buttons.length-1-i}[e.key];
       if(step!=null){e.preventDefault();buttons[i+step]?.focus();}
     };}
   }
   selected=buttons.at(-1);selected?.setAttribute('aria-pressed','true');
-  hover.textContent=selected?.title??'';
+  hover.textContent=written(selected?.title??'');
   const display=terrain(viewport,grid,hover,items,t,open);
   for(const mode of ['2D','3D']){
     const button=btn(controls,mode,()=>{
@@ -896,7 +898,7 @@ function modelPanel(root,rows,t,group='model'){
     const sum=rows.reduce((s,x)=>s+x[metric],0);
     const list=[...values].sort((a,b)=>b[1][metric]-a[1][metric]);
     const top=div(body,'modelRow');
-    for(const v of [t('Name','名称'),'Tokens',...(cost?[t('Cost','成本')]:[]),t('Share','占比')])el(top,'small',v);
+    for(const v of [t('Name','名称'),t('Tokens','Tokens'),...(cost?[t('Cost','成本')]:[]),t('Share','占比')])el(top,'small',v);
     for(const [k,a] of list){
       const row=div(body,'modelRow');
       const name=group==='source'?sourceName(k):k;
@@ -907,14 +909,14 @@ function modelPanel(root,rows,t,group='model'){
       const line=el(row,'meter');line.max=sum||1;line.value=a[metric];
     }
   }
-  if(cost)select(head,[['total','Tokens'],['cost',t('Cost','成本')]],'total',draw);
+  if(cost)select(head,[['total',t('Tokens','Tokens')],['cost',t('Cost','成本')]],'total',draw);
   draw('total');
 }
 function dayDetails(box,input,d,t){
   box.replaceChildren();
   const r={start:d,end:d},s=countRows(input,r),rows=input.rows.filter(x=>x.date===d);
   const line=div(box,'line');
-  el(line,'h3',d+'  ·  '+num(s.total)+' tokens');
+  el(line,'h3',d+'  ·  '+num(s.total)+t(' tokens',' tokens'));
   const daily=input.mix?.find(x=>x.date===d);
   if(Number.isFinite(daily?.cost))el(line,'small','$'+daily.cost.toFixed(2));
   const messages=daily?.messages??(rows.length&&rows.every(x=>Number.isFinite(x.messages))?rows.reduce((a,x)=>a+x.messages,0):null);
@@ -940,13 +942,13 @@ function trend(root,rows,t,open,comparison=false){
   const tools=div(head,'tools'),legend=div(box,'tools legend');
   const canvas=el(box,'canvas',undefined,'plot');canvas.width=1600;canvas.height=320;
   canvas.tabIndex=0;canvas.setAttribute('aria-label',t('Left or right to inspect, Enter for details','左右键切换，回车查看明细'));
-  const axis=div(box,'line'),tip=div(box,'readout');
+  const axis=div(box,'line axis'),tip=div(box,'readout');
   let key=comparison?'source':'model',windowSize=1,metric='total',filter='',reverse=false;
   if(!comparison){
     select(tools,[['model',t('By model','按模型')],['source',t('By tool','按工具')]],key,v=>{key=v;draw();});
     const providers=[...new Set(rows.map(x=>x.source))];
     select(tools,[['',t('All tools','全部工具')],...providers.map(x=>[x,sourceName(x)])],'',v=>{filter=v;draw();});
-    if(rows.every(x=>Number.isFinite(x.cost)))select(tools,[['total','Tokens'],['cost',t('Cost','成本')]],metric,v=>{metric=v;draw();});
+    if(rows.every(x=>Number.isFinite(x.cost)))select(tools,[['total',t('Tokens','Tokens')],['cost',t('Cost','成本')]],metric,v=>{metric=v;draw();});
   }
   select(tools,[['1',t('Daily','每日')],['7',t('7d average','7 日均值')],['30',t('30d average','30 日均值')]],'1',v=>{windowSize=Number(v);draw();});
   const flip=btn(tools,'⇄',()=>{reverse=!reverse;flip.setAttribute('aria-pressed',reverse);draw();});
@@ -1064,7 +1066,7 @@ function duelPoster(pair,days,r,ctx,t){
   const image=el(panel,'canvas');image.width=1200;image.height=1500;
   const c=image.getContext('2d'),white='#f2f5ff',grey='#9baac3',colors=['#b2a4ff','#62e3d0'];
   const text=(s,x,y,size,color=white,weight=500,max=1030,align='left')=>{
-    c.font=weight+' '+size+'px system-ui';c.fillStyle=color;c.textAlign=align;c.fillText(s,x,y,max);
+    c.font=weight+' '+size+'px system-ui';c.fillStyle=color;c.textAlign=align;writeOn(c,s,x,y,max);
   };
   function stroke(x,y,u,v,color='#ffffff27'){
     c.strokeStyle=color;c.lineWidth=1.5;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke();
@@ -1165,7 +1167,7 @@ function compare(root,input,s,r,t,ctx){
     const rank=i?ctx.place:trial;
     el(info,'strong',labels[i]+(rank?'  ·  '+(i?'Tokscale ':t('Trial ','试排 '))+'#'+rank:''));
     el(info,'b',x.total?short(x.total):'—').title=num(x.total);
-    el(info,'small',x.total?num(x.total)+' tokens':t('No records','无记录'));
+    el(info,'small',x.total?num(x.total)+t(' tokens',' tokens'):t('No records','无记录'));
     if(i?input.updated:observed)el(info,'small',(i?t('Profile ','资料更新 '):t('Last read ','最近采集 '))+stamp(i?input.updated:observed));
   });
   const mid=div(arena,'factor'),larger=Number(s.total>=self.total);
@@ -1186,7 +1188,7 @@ function compare(root,input,s,r,t,ctx){
   const legend=div(panel,'line'),plotBox=div(panel,'plot'),canvas=el(plotBox,'canvas');
   const slider=el(plotBox,'input');slider.type='range';slider.min=0;slider.max=index;slider.value=index;
   slider.setAttribute('aria-label',t('Inspect day','查看日期'));
-  const axis=div(panel,'line'),detail=div(panel,'pair');
+  const axis=div(panel,'line axis'),detail=div(panel,'pair');
   const first=Date.parse(days[0].date),last=Date.parse(days.at(-1).date);
   const pos=d=>last===first ? 0.5 : (Date.parse(d.date)-first)/(last-first);
   const models=sources.map(data=>{
@@ -1273,7 +1275,7 @@ function devices(root,rows,r,t){
     const top=div(panel,'line');
     el(top,'h2',id==='local'?t('This device','本机'):id);el(top,'strong',rate(s.total,total),'mint');
     const seen=records.reduce((n,x)=>Math.max(n,x.observed??0),0);
-    statsLine(panel,[['Tokens',short(s.total)],[t('Active days','活跃天数'),s.days.length],[t('Models','模型'),s.models.length]]);
+    statsLine(panel,[[t('Tokens','Tokens'),short(s.total)],[t('Active days','活跃天数'),s.days.length],[t('Models','模型'),s.models.length]]);
     el(panel,'small',t('Last activity ','最近活跃 ')+s.days.at(-1)[0]+(seen?' · '+stamp(seen):''));
     for(const a of s.agents){
       const item=el(panel,'details',undefined,'details');
@@ -1545,14 +1547,17 @@ function profileView(root,input,r,t,mode,s,ctx){
 
 export function mount(data,db,service) {
   const scope=by('scope'),root=by('view'),nav=by('nav');
-  let zh=data.zh??navigator.language.startsWith('zh');
-  const t=(a,b)=>zh?b:a;
+  // The app names the language. A browser lists what its user reads.
+  const home=pickLanguage(data.language?[data.language]:navigator.languages);
+  let language=home;
+  const t=(a,b)=>translator(language)(a,b);
   const today=day(Date.now());
   let preset='month',start=today.slice(0,7)+'-01',end=today,tab=data.initialTab??'tracker',board='local';
   let kind='humans',remote,revision=0,loading=false,message='';
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
-  by('lang').onclick=()=>{zh=!zh;render();};
+  const other=()=>language!=='en'?'en':home!=='en'?home:'zh-Hans';
+  by('lang').onclick=()=>{language=other();render();};
   by('credits').onclick=()=>{
     const panel=modal(t('Open source & data','开源与数据来源'));
     el(panel,'h2','AI Usage Dashboard  ·  MIT');
@@ -1587,8 +1592,10 @@ export function mount(data,db,service) {
   }
   function render(restore){
     const version=++revision;
-    document.documentElement.lang=zh?'zh-CN':'en';
-    by('lang').textContent=zh?'English':'中文';
+    document.documentElement.lang=language;
+    document.documentElement.dir=language==='ar'?'rtl':'ltr';
+    by('lang').textContent=languages[other()];
+    by('dismiss').setAttribute('aria-label',t('Close','关闭'));
     by('mode').textContent=data.readOnly?t('Read only · no submissions','只读对比 · 无投稿'):t('No automatic submissions','不自动投稿');
     by('credits').textContent=t('Open source & data','开源与数据来源')+' · '+db.rev.slice(0,8);
     nav.replaceChildren();scope.replaceChildren();root.replaceChildren();by('hero').replaceChildren();by('hero').className='';
@@ -1616,7 +1623,7 @@ export function mount(data,db,service) {
     }
     if(!person?.member&&(!person||person.input)&&preset==='custom')for(const side of ['from','to']){
       const input=el(scope,'input');input.type='date';input.max=today;input.min='1970-01-01';input.value=side==='from'?start:end;
-      input.setAttribute('aria-label',side);input.onchange=()=>{if(side==='from')start=input.value;else end=input.value;change();};
+      input.setAttribute('aria-label',side==='from'?t('Start date','开始日期'):t('End date','结束日期'));input.onchange=()=>{if(side==='from')start=input.value;else end=input.value;change();};
     }
     const r=rangeFor(preset,Date.parse(today),start,end);
     if(!r){el(root,'p',t('Choose a valid date range ending today or earlier.','请检查起止日期，结束日期不能晚于今天。'));return;}
@@ -1640,7 +1647,7 @@ export function mount(data,db,service) {
         },'primary');
         for(const b of data.boards??[]){
           const i=b.names.indexOf(p.name.slice(1));
-          if(i!==-1)el(root,'p',b.period+'   ·   '+num(b.scores[i])+' tokens');
+          if(i!==-1)el(root,'p',b.period+'   ·   '+num(b.scores[i])+t(' tokens',' tokens'));
         }
         return;
       }
@@ -1779,7 +1786,7 @@ export function mount(data,db,service) {
     const localK=Math.floor(total/1000);
     const trial=kind==='humans' && localK && entries.length ? 1+entries.filter(x=>x.value>localK*1000).length:null;
     hero('Open League   /   '+kind,trial?'#'+trial+' / '+(entries.length+1):entries.length?entries[0].name:'—',hint,
-      entries.length?[[t('Entries','条目'),entries.length],['Tokens',short(entries.reduce((s,x)=>s+x.value,0))],
+      entries.length?[[t('Entries','条目'),entries.length],[t('Tokens','Tokens'),short(entries.reduce((s,x)=>s+x.value,0))],
         ...(trial?[[t('Trial rank','试排'),t('Local only','仅本机')]]:[])]:[]);
     standingsGrid(root,entries,t,kind);
     if(!data.readOnly)btn(root,t('Join or manage participation','参加或管理投稿'),()=>{tab='circles';render();});

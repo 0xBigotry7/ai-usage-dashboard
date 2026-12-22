@@ -1,3 +1,4 @@
+import { writeOn } from './language.mjs';
 import qr from './qr.vendor';
 const base='https://league-api.sailinglabs.ai';
 const storageKey='league/circles/v1';
@@ -44,7 +45,7 @@ function drawInvite(canvas,code,title,period,rank,t){
   }
   ctx.restore();
   function text(label,x,y,font,color='#fff',align='center',width=1050){
-    ctx.textAlign=align;ctx.fillStyle=color;ctx.font=font;ctx.fillText(label,x,y,width);
+    ctx.textAlign=align;ctx.fillStyle=color;ctx.font=font;writeOn(ctx,label,x,y,width);
   }
   text('AI Usage League',72,102,'600 43px system-ui','#fff','left');
   text(code?'CIRCLE INVITE':'CIRCLE CHALLENGE',1128,100,'28px monospace','#a2f2e4','right');

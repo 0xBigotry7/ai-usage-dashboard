@@ -56,29 +56,25 @@ struct LeagueCommunity: View {
     @State private var prompt = 0
     private let endpoint = "https://league-api.sailinglabs.ai/v1/league"
 
-    private func copy(_ en: String, _ zh: String) -> String {
-        AppLanguage.current == .simplifiedChinese ? zh : en
-    }
-
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                Label(copy("Community","社区榜"),systemImage:"person.3").font(.headline)
+                Label(tr("Community"),systemImage:"person.3").font(.headline)
                 Spacer()
                 Text(period + " UTC").monospacedDigit().foregroundStyle(.secondary)
             }
-            Toggle(copy("Join the community ranking","参与社区排名"),isOn:$participating).toggleStyle(.switch)
+            Toggle(tr("Join the community ranking"),isOn:$participating).toggleStyle(.switch)
             Group {
                 Text(participating
-                    ? copy("Self-reported scores. The service sees your IP. Use one client only.","社区自报成绩。服务可见 IP，请仅用一个客户端参与。")
-                    : copy("Read only. Check the distribution without sending a score or credential. The service sees your IP.","只读查询仅下载分布，不发成绩或身份标识。服务可见 IP。"))
+                    ? tr("Self-reported scores. The service sees your IP. Use one client only.")
+                    : tr("Read only. Check the distribution without sending a score or credential. The service sees your IP."))
                 if let tokens, tokens > 0 {
-                    Text(copy("Observed UTC tokens · ","UTC 周期已记录 · ") + tokens.formatted() + (partial ? copy(" · partial"," · 部分记录") : ""))
-                } else { Text(copy("Waiting for UTC counters.","等待 UTC 统计，请刷新已有记录。")) }
+                    Text(tr(partial ? "Observed UTC tokens · %@ · partial" : "Observed UTC tokens · %@",tokens.formatted()))
+                } else { Text(tr("Waiting for UTC counters.")) }
                 if let board { comparison(board) }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                 HStack {
-                    Button(copy("Check standings","查询社区榜")) { run() }.disabled(job != nil)
+                    Button(tr("Check standings")) { run() }.disabled(job != nil)
                     if job != nil { ProgressView().controlSize(.small) }
                 }
                 if participating { participation }
@@ -97,13 +93,13 @@ struct LeagueCommunity: View {
 
     private var benchmark: some View {
         VStack(alignment:.leading,spacing:5) {
-            Text(copy("Industry reference · monthly coding tokens","行业参考 · 每月 AI 编程 Token")).font(.headline)
-            Text(copy("Median 51M   /   P90 380M","中位数 5100 万   /   P90 3.8 亿")).monospacedDigit()
+            Text(tr("Industry reference · monthly coding tokens")).font(.headline)
+            Text(tr("Median 51M   /   P90 380M")).monospacedDigit()
             if period.count == 7, let tokens, tokens > 0 {
                 let ratio = (Double(tokens)/51e6).formatted(.number.precision(.fractionLength(2)))
-                Text(copy("Observed so far · ","该月已记录用量约为样本中位数的 ") + ratio + copy("× median"," 倍"))
+                Text(tr("Observed so far · %@× median",ratio))
             }
-            Text(copy("Jellyfish · Q1 2026 · 12,000 developers at 200 companies. Includes cache. Monthly reference only. Tool coverage differs.","Jellyfish · 2026 Q1 · 200 家公司、1.2 万名开发者，含缓存。工具覆盖可能不同，仅作整月参考，不推算全球名次。"))
+            Text(tr("Jellyfish · Q1 2026 · 12,000 developers at 200 companies. Includes cache. Monthly reference only. Tool coverage differs."))
                 .foregroundStyle(.secondary)
             Text("jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/")
                 .font(.caption2).textSelection(.enabled).foregroundStyle(.secondary)
@@ -112,17 +108,16 @@ struct LeagueCommunity: View {
 
     @ViewBuilder private func comparison(_ result: LeagueDistribution) -> some View {
         if result.limited == true {
-            Text(copy("Fewer than 20 entries. Waiting for more participants.","本期不足 20 份提交，暂不公布排名。"))
+            Text(tr("Fewer than 20 entries. Waiting for more participants."))
         } else if let n = result.size, n >= 20 {
             if participating, let p = result.personal, p.thousands == (tokens ?? 0)/1000, !partial,
                let season = LeagueSeason(period:period,rank:p.place,size:n,tied:p.tied,local:false) {
-                let place = copy("Community rank ","社区排名 ") + "#\(p.place) / \(n)" + (p.tied > 1 ? copy(" · tied"," · 并列") : "")
-                Text(place).font(.title2.bold()).monospacedDigit()
+                Text(tr(p.tied > 1 ? "Community rank #%d / %d · tied" : "Community rank #%d / %d",p.place,n)).font(.title2.bold()).monospacedDigit()
                 LeagueChallenge(season:season)
             } else if let band = result.interval(for: tokens ?? 0) {
-                Text(copy("Local estimate · above ","本机估算 · 超过约 ") + "\(band.lowerBound)–\(band.upperBound)%" + copy(" of \(n) entries"," 的社区记录（共 \(n) 份）")).bold()
+                Text(tr("Local estimate · above %d–%d%% of %d entries",band.lowerBound,band.upperBound,n)).bold()
             } else {
-                Text(copy("\(n) entries · no reliable range yet.","共 \(n) 份提交，暂时无法划分可信区间。"))
+                Text(tr("%d entries · no reliable range yet.",n))
             }
         }
     }
@@ -145,7 +140,7 @@ struct LeagueCommunity: View {
                 try Task.checkCancellation()
                 if action != 0 {
                     try await update(action)
-                    status = action == 1 ? copy("Submitted once.","已提交一次。") : copy("Entries withdrawn.","已撤回全部记录。")
+                    status = action == 1 ? tr("Submitted once.") : tr("Entries withdrawn.")
                     if action == 2 { return }
                 }
                 try Task.checkCancellation()
@@ -156,7 +151,7 @@ struct LeagueCommunity: View {
                 try Task.checkCancellation()
                 board = try JSONDecoder().decode(LeagueDistribution.self,from:data)
             } catch {
-                if !Task.isCancelled { status += copy(" Could not confirm. Check standings before retrying."," 暂时无法确认结果，请先查询再重试。") }
+                if !Task.isCancelled { status = [status,tr("Could not confirm. Check standings before retrying.")].filter { !$0.isEmpty }.joined(separator:" ") }
             }
         }
     }
@@ -167,20 +162,20 @@ struct LeagueCommunity: View {
 
     private var participation: some View {
         VStack(alignment:.leading,spacing:7) {
-            Text(copy("One confirmation per submission. No background uploads. Withdraw before switching off to delete previous entries.","每次提交都需确认，无后台上传。关闭不会删除既有记录，如需删除请先撤回。"))
-            if !eligible { Text(copy("Requires a complete scan of at least 1,000 tokens.","仅支持至少 1000 Token 的完整扫描。")).foregroundStyle(.secondary) }
+            Text(tr("One confirmation per submission. No background uploads. Withdraw before switching off to delete previous entries."))
+            if !eligible { Text(tr("Requires a complete scan of at least 1,000 tokens.")).foregroundStyle(.secondary) }
             HStack {
-                Button(copy("Review score…","预览脱敏数据…")) { prompt = 1 }.disabled(!eligible || job != nil)
-                Button(copy("Withdraw all…","撤回全部…")) { prompt = 2 }.disabled(credential == nil || job != nil)
+                Button(tr("Review score…")) { prompt = 1 }.disabled(!eligible || job != nil)
+                Button(tr("Withdraw all…")) { prompt = 2 }.disabled(credential == nil || job != nil)
             }
-        }.alert(prompt == 2 ? copy("Withdraw all entries?","撤回此客户端的全部成绩？") : copy("Submit once?","仅提交这一次？"),
+        }.alert(prompt == 2 ? tr("Withdraw all entries?") : tr("Submit once?"),
                 isPresented:Binding(get:{prompt != 0},set:{if !$0 { prompt = 0 }}),presenting:prompt) { choice in
-            Button(choice == 2 ? copy("Withdraw","撤回") : copy("Submit","确认提交")) { run(choice) }
-            Button(copy("Cancel","取消"),role:.cancel) {}
+            Button(choice == 2 ? tr("Withdraw") : tr("Submit")) { run(choice) }
+            Button(tr("Cancel"),role:.cancel) {}
         } message: { choice in
-            Text(choice == 2 ? copy("Deletes every period for this Mac credential.","将删除此 Mac 随机凭据对应的所有周期记录。") :
-                 "league-api.sailinglabs.ai · " + period + " UTC · " + ((tokens ?? 0)/1000*1000).formatted() +
-                 copy(" tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client."," Token，向下取整至千位。仅参与总榜。随机凭据关联历次提交，不含模型、账号或设备名。服务可见 IP。请勿在多个客户端重复参与。"))
+            Text(choice == 2 ? tr("Deletes every period for this Mac credential.") :
+                 "league-api.sailinglabs.ai · " + period + " UTC · " +
+                 tr("%@ tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client.",((tokens ?? 0)/1000*1000).formatted()))
         }
     }
 

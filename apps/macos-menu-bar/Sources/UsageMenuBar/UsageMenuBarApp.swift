@@ -879,7 +879,7 @@ private struct MenuBarPanel: View {
                         if leagueEnabled && !isDemo {
                             Picker("",selection:$expandedTokens) {
                                 Text(tr("Overview")).tag(false)
-                                Text(AppLanguage.current == .simplifiedChinese ? "用量详情" : "Usage details").tag(true)
+                                Text(tr("Usage details")).tag(true)
                             }.pickerStyle(.segmented).labelsHidden().padding(.horizontal,14)
                         }
                         if leagueEnabled && expandedTokens && !isDemo {
@@ -893,7 +893,7 @@ private struct MenuBarPanel: View {
                         if leagueEnabled && !isDemo {
                             Picker("",selection:$expandedHistory) {
                                 Text(tr("Overview")).tag(false)
-                                Text(AppLanguage.current == .simplifiedChinese ? "用量详情" : "Usage details").tag(true)
+                                Text(tr("Usage details")).tag(true)
                             }.pickerStyle(.segmented).labelsHidden().padding(.horizontal,14)
                         }
                         if leagueEnabled && expandedHistory && !isDemo {

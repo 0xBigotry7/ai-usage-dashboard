@@ -29,6 +29,9 @@ lists flags for a given page, width, language, or appearance.
 - A new string needs a translation in every table of `Translations.swift`.
   `LocalizationTests` fails when a table has an entry the others don't. If you
   don't speak a language, say so in the pull request and somebody can check it.
+- The League page is a web page with its own texts. Write each one as
+  `t('English', '简体中文')` and add the other languages to
+  `collector/league/atlas/words.mjs`. `npm test` fails while one is missing.
 - After a visible change, run `node scripts/capture-menu-bar-preview.mjs` and
   commit the pictures it redraws.
 - Try the change in light and dark mode, in a narrow window, and with Reduce

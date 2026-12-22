@@ -49,10 +49,6 @@ struct LeagueSeason: Equatable {
     }
 }
 
-private func challengeText(_ en:String,_ zh:String) -> String {
-    AppLanguage.current == .simplifiedChinese ? zh : en
-}
-
 // A fixed QR target, generated entirely offline with the required quiet zone.
 private let installQR: CGImage? = {
     guard let filter = CIFilter(name:"CIQRCodeGenerator") else { return nil }
@@ -140,8 +136,8 @@ struct LeagueChallengeCard: View {
             Rectangle().fill(seal.accent.opacity(0.35)).frame(height:1)
             HStack {
                 VStack(alignment:.leading,spacing:8) {
-                    Text(challengeText("Where do you rank?","你的排名是多少？")).font(.system(size:23,weight:.semibold))
-                    Text(challengeText("Install AI Usage Dashboard","安装 AI Usage Dashboard")).font(.system(size:14))
+                    Text(tr("Where do you rank?")).font(.system(size:23,weight:.semibold))
+                    Text(tr("Install AI Usage Dashboard")).font(.system(size:14))
                     Text("npx ai-usage-hub").font(.system(size:13,design:.monospaced)).foregroundStyle(seal.accent)
                 }
                 Spacer()
@@ -151,6 +147,9 @@ struct LeagueChallengeCard: View {
             }.padding(.top,17)
         }.padding(30).frame(width:480,height:600).foregroundStyle(.white)
             .background(RadialGradient(colors:[Color(red:0.13,green:0.17,blue:0.32),Color(red:0.025,green:0.045,blue:0.09)],center:UnitPoint(x:0.48,y:0.3),startRadius:20,endRadius:330))
+            // The saved picture is laid out from left to right in every language,
+            // so the preview is too: mirrored, it would read "/ 65 #8".
+            .environment(\.layoutDirection,.leftToRight)
     }
 }
 
@@ -167,14 +166,14 @@ struct LeagueChallenge: View {
             HStack(spacing:14) {
                 badge.frame(width:94,height:94)
                 VStack(alignment:.leading,spacing:5) {
-                    Text(season.day ? challengeText("Daily season","日赛季") : challengeText("Monthly season","月赛季"))
+                    Text(season.day ? tr("Daily season") : tr("Monthly season"))
                         .font(.caption).foregroundStyle(badge.accent)
-                    Text(season.medal.map { "Top \($0)%" } ?? challengeText("Challenger","挑战者")).font(.title2.bold())
-                    Text((previous.map { ($0 > season.rank ? "↑ " : "↓ ") + String(abs($0-season.rank)) } ?? challengeText("First result","首次记录")) +
-                         challengeText("  ·  Best #","  ·  历史最佳 #") + String(best)).monospacedDigit()
+                    Text(season.medal.map { "Top \($0)%" } ?? tr("Challenger")).font(.title2.bold())
+                    Text((previous.map { ($0 > season.rank ? "↑ " : "↓ ") + String(abs($0-season.rank)) } ?? tr("First result")) +
+                         "  ·  " + tr("Best #%d",best)).monospacedDigit()
                 }
             }
-            DisclosureGroup(challengeText("Season history","赛季记录")) {
+            DisclosureGroup(tr("Season history")) {
                 ForEach(history.keys.sorted(by:>),id:\.self) { key in
                     if let h = history[key] {
                         HStack {
@@ -187,31 +186,31 @@ struct LeagueChallenge: View {
                         }.monospacedDigit()
                     }
                 }
-                Text(challengeText("History shows the latest place and highest badge observed. Arrows compare the previous distinct place. Local history covers 90 daily or 24 monthly seasons.","历史显示最近名次和最高徽章。箭头对比本期上一次不同的名次。本机最多保留 90 个日赛季或 24 个月赛季。")).font(.caption)
-                Button(challengeText("Clear this history","清除此组记录")) {
+                Text(tr("History shows the latest place and highest badge observed. Arrows compare the previous distinct place. Local history covers 90 daily or 24 monthly seasons.")).font(.caption)
+                Button(tr("Clear this history")) {
                     UserDefaults.standard.removeObject(forKey:season.key)
                     history = [:]
                 }
             }
-            Button(challengeText("Preview challenge card","预览挑战卡")) { preview.toggle() }
+            Button(tr("Preview challenge card")) { preview.toggle() }
             if preview {
                 LeagueChallengeCard(season:season).scaleEffect(0.6).frame(width:288,height:360)
                 HStack {
-                    Button(challengeText("Save PNG…","保存 PNG…")) { save() }
+                    Button(tr("Save PNG…")) { save() }
                     ShareLink(item:invitation) {
-                        Label(challengeText("Invite","邀请朋友"),systemImage:"square.and.arrow.up")
+                        Label(tr("Invite"),systemImage:"square.and.arrow.up")
                     }
                 }
             }
         }.padding(14).foregroundStyle(.white).tint(badge.accent)
             .background(Color(red:0.05,green:0.075,blue:0.135),in:RoundedRectangle(cornerRadius:14))
             .onChange(of:season,initial:true) { history = season.record() }
-            .alert(challengeText("Export failed","导出失败"),isPresented:$error) { Button("OK") {} }
+            .alert(tr("Export failed"),isPresented:$error) { Button(tr("OK")) {} }
     }
     private var invitation: String {
         let summary = "\(season.source) · \(season.period) UTC · #\(season.rank)/\(season.size)"
         let text = summary + (season.partial ? " · Partial logs" : "")
-        return [text,challengeText("Try AI Usage Dashboard","用 AI Usage Dashboard 来挑战"),LeagueSeason.install].joined(separator:"\n")
+        return [text,tr("Try AI Usage Dashboard"),LeagueSeason.install].joined(separator:"\n")
     }
     private func save() {
         let panel = NSSavePanel()
