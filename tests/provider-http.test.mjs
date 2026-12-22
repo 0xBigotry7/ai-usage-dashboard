@@ -3,11 +3,11 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
+import { collectAntigravityUsage, normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
 import { collectCodexUsage } from "../collector/providers/codex.mjs";
 import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
 import { collectGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
-import { normalizeGrokBilling } from "../collector/providers/grok.mjs";
+import { collectGrokUsage, normalizeGrokBilling } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
 import { collectOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
 import { collectOpenRouterUsage } from "../collector/providers/openrouter.mjs";
@@ -338,6 +338,20 @@ test("providers report needs_configuration when their keys are absent", async ()
     assert.equal(mock.calls.length, 0);
   } finally {
     mock.restore();
+  }
+});
+
+test("CLI sources report needs_configuration until an executable is chosen", async () => {
+  for (const [collect, key, message] of [
+    [collectAntigravityUsage, "USAGE_HUB_AGY_BIN", "Antigravity is not configured."],
+    [collectGrokUsage, "USAGE_HUB_GROK_BIN", "Grok Build is not configured."],
+  ]) {
+    for (const env of [{}, { [key]: "  " }]) {
+      const result = await collect(env);
+      assert.equal(result.state, "needs_configuration");
+      assert.equal(result.message, message);
+      assert.equal(result.retryable, false);
+    }
   }
 });
 

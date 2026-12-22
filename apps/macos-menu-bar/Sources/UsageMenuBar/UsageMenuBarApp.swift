@@ -2815,8 +2815,11 @@ private let collectorLogDisplayPath =
     "~/Library/Logs/AIUsageDashboard/collector.log"
 private let collectorLogMaxBytes = 5 * 1024 * 1024
 private let collectorHealthCheckInterval: TimeInterval = 15
+// Per probe. Generous, because nothing waits on it but the collector's start:
+// a login shell with a lot to load can take seconds.
+private let nodeProbeTimeout: TimeInterval = 10
 
-private struct NodeVersion: Comparable, CustomStringConvertible {
+struct NodeVersion: Comparable, CustomStringConvertible {
     let major: Int
     let minor: Int
     let patch: Int
@@ -2852,7 +2855,7 @@ private struct NodeVersion: Comparable, CustomStringConvertible {
     }
 }
 
-private struct NodeDiscovery {
+struct NodeDiscovery {
     let nodeURL: URL?
     let nodeVersion: NodeVersion?
     let bestRejectedVersion: NodeVersion?
@@ -2861,6 +2864,18 @@ private struct NodeDiscovery {
 // The Node.js the collector runs on, for a problem report.
 func installedNodeVersion() -> String? {
     discoverNodeRuntime().nodeVersion?.description
+}
+
+/// `discoverNodeRuntime` for callers on the main thread. Its probes start
+/// processes and wait for them, so it runs on a queue that may block.
+func findNodeRuntime(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+) async -> NodeDiscovery {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+            continuation.resume(returning: discoverNodeRuntime(environment: environment))
+        }
+    }
 }
 
 /// Locates a Node.js runtime able to run the bundled collector. Probes, in
@@ -2981,9 +2996,13 @@ private func loginShellNodePath() -> String? {
     return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
 }
 
-private func capturedOutput(
+/// Runs a command and returns what it printed; nil when it can't be run,
+/// fails, or takes longer than `timeout`, in which case it is killed. Blocks
+/// the calling thread for that long at most.
+func capturedOutput(
     of executablePath: String,
-    arguments: [String]
+    arguments: [String],
+    timeout: TimeInterval = nodeProbeTimeout
 ) -> String? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executablePath)
@@ -2991,15 +3010,30 @@ private func capturedOutput(
     let stdout = Pipe()
     process.standardOutput = stdout
     process.standardError = FileHandle.nullDevice
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     do {
         try process.run()
     } catch {
         return nil
     }
-    let data = stdout.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    guard exited.wait(timeout: .now() + timeout) == .success else {
+        NSLog("Gave up on %@ after %.0f seconds", executablePath, timeout)
+        // Process gives each child a process group of its own, so this also
+        // ends whatever a login shell was stuck waiting for.
+        kill(-process.processIdentifier, SIGKILL)
+        return nil
+    }
     guard process.terminationStatus == 0 else { return nil }
-    return String(data: data, encoding: .utf8)
+    // Everything it printed is in the pipe by now. Don't read to the end of
+    // the file: a login shell can leave behind a background process that
+    // holds the pipe open for as long as it runs.
+    let descriptor = stdout.fileHandleForReading.fileDescriptor
+    _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    let count = read(descriptor, &buffer, buffer.count)
+    guard count > 0 else { return nil }
+    return String(bytes: buffer[..<count], encoding: .utf8)
 }
 
 /// Opens ~/Library/Logs/AIUsageDashboard/collector.log for appending,
@@ -3067,6 +3101,7 @@ private func bundledCollectorIsHealthy() async -> Bool {
 }
 
 private func launchBundledCollector(
+    with discovery: NodeDiscovery,
     resourceURL: URL,
     id: UUID,
     onExit: @escaping CollectorExitHandler
@@ -3074,7 +3109,6 @@ private func launchBundledCollector(
     let collectorURL = resourceURL
         .appendingPathComponent("collector", isDirectory: true)
         .appendingPathComponent("server.mjs")
-    let discovery = discoverNodeRuntime()
     guard
         let nodeURL = discovery.nodeURL,
         let nodeVersion = discovery.nodeVersion
@@ -3514,12 +3548,18 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
 
         let supervisor = CollectorSupervisor(
             healthCheck: bundledCollectorIsHealthy,
-            launch: { id, onExit in
-                try launchBundledCollector(
-                    resourceURL: resourceURL,
-                    id: id,
-                    onExit: onExit
-                )
+            // Looked for on every launch: Node.js may have been installed or
+            // updated since the last one.
+            prepareLaunch: {
+                let discovery = await findNodeRuntime()
+                return { id, onExit in
+                    try launchBundledCollector(
+                        with: discovery,
+                        resourceURL: resourceURL,
+                        id: id,
+                        onExit: onExit
+                    )
+                }
             },
             onFailure: { message in
                 let displayMessage = message.contains(collectorLogDisplayPath)

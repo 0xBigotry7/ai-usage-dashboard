@@ -115,6 +115,12 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- macOS: starting the collector no longer freezes the app while it looks for
+  Node.js. The search runs in the background and gives up on any one
+  candidate, the login shell included, after 10 seconds.
+- An Antigravity source that is on but has no `agy` executable now says it is
+  not configured, instead of showing an internal error.
+
 - macOS: the app has an icon. Finder, Stage Manager, Mission Control,
   Spotlight and notifications showed a blank placeholder, because only the
   Dock was given the mark, and only while the app ran.
