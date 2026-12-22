@@ -59,10 +59,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
             let language = Locale(identifier: identifier).language
             switch language.languageCode?.identifier {
             case "en": return .english
-            case "zh":
-                let traditional = language.script?.identifier == "Hant"
-                    || ["TW", "HK", "MO"].contains(language.region?.identifier ?? "")
-                return traditional ? .traditionalChinese : .simplifiedChinese
+            // The script is worked out from the region when the tag has none:
+            // "zh-HK" is Traditional, "zh-Hans-HK" is not.
+            case "zh": return language.script?.identifier == "Hant" ? .traditionalChinese : .simplifiedChinese
             case "ja": return .japanese
             case "ko": return .korean
             case "ar": return .arabic

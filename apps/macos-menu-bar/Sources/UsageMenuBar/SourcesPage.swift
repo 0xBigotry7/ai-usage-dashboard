@@ -183,6 +183,12 @@ func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, t
     }
 }
 
+// The collector labels a balance in English, so the app uses a word of its own.
+func namedBalance(_ balance: UsageBalance) -> String {
+    let amount = formatBalance(balance)
+    return balance.unit.uppercased() == "CREDITS" ? tr("%@ credits", amount) : tr("balance") + " " + amount
+}
+
 // The page itself. Three groups by how a source is read: through its own command
 // line, with an API key, or by hand.
 struct SourcesPage: View {
@@ -251,7 +257,7 @@ struct SourcesPage: View {
                     if keyed.contains(where: inUse) { Divider().opacity(0.5) }
                     HStack(spacing: 9) {
                         Circle().fill(Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
-                        Text(tr("Not connected: %@", idle.map(\.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))))
+                        Text(tr("Not connected: %@", idle.map(\.title).formatted(.list(type: .and).locale(AppLanguage.current.locale))))
                             .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                         Spacer(minLength: 8)
                         Button(tr("Connect…")) { editing = idle.first }
@@ -397,7 +403,7 @@ struct SourcesPage: View {
                 return Condition(color: .orange, text: tr("Stale · read %@", provider.updatedDate.map(shortDateTime) ?? "—"),
                                  attention: true, fix: .checkAgain)
             }
-            let what = provider.balance.map { "\($0.label) \(formatBalance($0))" } ?? provider.plan
+            let what = provider.balance.map(namedBalance) ?? provider.plan
             return Condition(color: .green, text: ([tr("Working")] + [what, read].compactMap { $0 }).joined(separator: " · "))
         case "auth_error":
             return Condition(color: .orange, text: message ?? tr("Sign-in required"), attention: true, fix: isCommandLine ? .signIn : .setUp)
@@ -421,9 +427,9 @@ struct SourcesPage: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Circle().fill(state.color).frame(width: 7, height: 7)
-                ProviderLogo(id: source.id, name: source.name, shortName: String(source.name.prefix(1)),
+                ProviderLogo(id: source.id, name: source.title, shortName: String(source.name.prefix(1)),
                              accent: provider?.accent ?? "#8E8E93", size: 20)
-                Text(source.name).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
+                Text(source.title).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
                 Text(state.text)
                     .font(.system(size: 11)).foregroundStyle(state.attention ? Color.orange : Color.secondary)
                     .lineLimit(1).truncationMode(.tail)
@@ -436,10 +442,10 @@ struct SourcesPage: View {
                 if isKeyed || source.supportsMethods, state.fix != .setUp {
                     Button(tr("Edit…")) { editing = source }.controlSize(.small)
                 }
-                Toggle(source.name, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
+                Toggle(source.title, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .disabled(blockedByClaude(source.id))
-                    .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", source.name))
+                    .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", source.title))
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
                 } label: {
@@ -476,7 +482,7 @@ struct SourcesPage: View {
             .controlSize(.small)
             .popover(isPresented: Binding(get: { signingIn == source.id }, set: { if !$0 { signingIn = nil } }), arrowEdge: .bottom) {
                 if let steps = signInCommand(source.id, status) {
-                    SignInSteps(name: source.name, command: steps.command, then: steps.then) {
+                    SignInSteps(name: source.title, command: steps.command, then: steps.then) {
                         signingIn = nil
                         Task { await store.refresh(collect: true); await model.check() }
                     }
@@ -491,12 +497,12 @@ struct SourcesPage: View {
             let place = reported.from == "app" ? tr("set in this app") : reported.from == "env" ? tr("from ~/.usage-hub/env") : nil
             switch field.kind {
             case "secret", "text":
-                return (field.label, reported.set ? [tr("Saved"), place].compactMap { $0 }.joined(separator: " · ") : tr("Not set"))
+                return (tr(field.label), reported.set ? [tr("Saved"), place].compactMap { $0 }.joined(separator: " · ") : tr("Not set"))
             case "toggle":
                 return nil
             default:
                 guard let value = reported.value else { return nil }
-                return (field.label, homeAbbreviated(value) + (place.map { " (\($0))" } ?? ""))
+                return (tr(field.label), homeAbbreviated(value) + (place.map { " (\($0))" } ?? ""))
             }
         }
         + (status?.version.map { [(tr("Version"), $0)] } ?? [])
@@ -679,10 +685,10 @@ struct SourceEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let source {
-                Text(source.name).font(.headline)
+                Text(source.title).font(.headline)
                 if choices.count > 1 {
                     Picker(tr("Source"), selection: $sourceID) {
-                        ForEach(choices) { Text($0.name).tag($0.id) }
+                        ForEach(choices) { Text($0.title).tag($0.id) }
                     }
                     .onChange(of: sourceID) {
                         draft = preferences.choices.sources[sourceID] ?? ConnectionChoice()
@@ -708,7 +714,7 @@ struct SourceEditor: View {
                             Text(methodHelp(source)).font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if draft.mode != "off" {
-                            Text(source.help).font(.caption).foregroundStyle(.secondary)
+                            Text(tr(source.help)).font(.caption).foregroundStyle(.secondary)
                         }
                         if ["antigravity", "codex", "grok", "kimi"].contains(source.id), draft.mode != "off" {
                             Toggle(tr("Separate local and remote accounts"), isOn: $draft.separateAccounts)
@@ -778,14 +784,14 @@ struct SourceEditor: View {
         case "codex": local = "Codex · token_count"
         case "claude": local = "Claude Code · StatusLine"
         case "grok": local = "Grok Bot · weekly-usage.cache"
-        default: local = source.name + " · JSON"
+        default: local = source.title + " · JSON"
         }
         let note = source.id == "claude" ? " " + tr("Fable is read with Claude’s account query, so it stops when that does.") : ""
         switch draft.method {
         case "passive": return local + " — " + tr("Read local data only, even on refresh.") + note
         case "hybrid": return local + " — " + tr("Query the account only if local data is missing or stale.") + note
         case "active": return tr("Use the configured account query for quota.")
-        default: return source.help
+        default: return tr(source.help)
         }
     }
 
@@ -799,7 +805,7 @@ struct SourceEditor: View {
             working = false
             let provider = store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
             if draft.mode == "off" {
-                result = tr("Saved. %@ is off.", source.name)
+                result = tr("Saved. %@ is off.", source.title)
             } else if let provider, provider.state == "ready" {
                 result = "✓ " + tr("Connected · %@", provider.updatedDate.map(freshnessText) ?? tr("Working"))
             } else if let provider {
@@ -815,15 +821,15 @@ struct SourceEditor: View {
         let reported = status[sourceID]?.fields.first { $0.key == field.key }
         switch field.kind {
         case "secret":
-            SecureField(reported?.set == true && value.wrappedValue.isEmpty ? tr("Saved. Paste a new key to replace it.") : field.label,
+            SecureField(reported?.set == true && value.wrappedValue.isEmpty ? tr("Saved. Paste a new key to replace it.") : tr(field.label),
                         text: value)
                 .textFieldStyle(.roundedBorder)
         case "toggle":
-            Toggle(field.label, isOn: Binding(get: { value.wrappedValue == "1" }, set: { value.wrappedValue = $0 ? "1" : "0" }))
+            Toggle(tr(field.label), isOn: Binding(get: { value.wrappedValue == "1" }, set: { value.wrappedValue = $0 ? "1" : "0" }))
         default:
-            Text(field.label).font(.caption)
+            Text(tr(field.label)).font(.caption)
             HStack {
-                TextField(reported?.value.map(homeAbbreviated) ?? field.label, text: value).textFieldStyle(.roundedBorder)
+                TextField(reported?.value.map(homeAbbreviated) ?? tr(field.label), text: value).textFieldStyle(.roundedBorder)
                 if field.kind != "text" {
                     Button(tr("Choose…")) { choose(field, into: value) }
                 }

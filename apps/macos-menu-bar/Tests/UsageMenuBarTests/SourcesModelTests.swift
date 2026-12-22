@@ -12,4 +12,11 @@ final class SourcesModelTests: XCTestCase {
             Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         )
     }
+
+    func testABalanceIsNamedInTheAppsLanguage() {
+        let prepaid = UsageBalance(label: "Available balance (CNY)", value: 8, unit: "CNY", approximate: nil)
+        XCTAssertEqual(namedBalance(prepaid), tr("balance") + " ¥8")
+        let credits = UsageBalance(label: "Available credits", value: 12, unit: "credits", approximate: nil)
+        XCTAssertEqual(namedBalance(credits), tr("%@ credits", "12"))
+    }
 }

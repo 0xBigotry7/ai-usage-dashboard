@@ -14,6 +14,7 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.resolve(nil, preferred: ["zh-Hant-TW"]), .traditionalChinese)
         XCTAssertEqual(AppLanguage.resolve(nil, preferred: ["zh-HK"]), .traditionalChinese)
         XCTAssertEqual(AppLanguage.resolve(nil, preferred: ["zh-Hans-US"]), .simplifiedChinese)
+        XCTAssertEqual(AppLanguage.resolve(nil, preferred: ["zh-Hans-HK"]), .simplifiedChinese)
         XCTAssertEqual(AppLanguage.resolve(nil, preferred: ["de-DE"]), .english)
         XCTAssertEqual(AppLanguage.resolve("nonsense", preferred: []), .english)
         XCTAssertEqual(AppLanguage.arabic.layoutDirection, .rightToLeft)
@@ -56,6 +57,27 @@ final class LocalizationTests: XCTestCase {
         let words = text.matches(of: /tr\("([^"]+)"/).map { String($0.output.1) }
         XCTAssertGreaterThan(words.count, 5)
         for word in words { XCTAssertNotNil(simplifiedChineseWords[word], word) }
+    }
+
+    // These texts come from a file the collector shares, so no `tr("…")` in the
+    // app names them. A new source needs an entry for its help and for each label.
+    func testTheSourceCatalogIsTranslated() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("collector/desktop-sources.json")
+        let catalog = try JSONDecoder().decode([SourceSetup].self, from: Data(contentsOf: file))
+        XCTAssertGreaterThan(catalog.count, 5)
+        for source in catalog {
+            for text in [source.help] + source.fields.map(\.label) {
+                for (language, table) in tables {
+                    XCTAssertNotNil(table[text], "\(language.rawValue), \(source.id): \(text)")
+                }
+            }
+        }
+        // The one name that isn't a brand.
+        XCTAssertTrue(catalog.contains { $0.name == "Muse allowance" })
+        XCTAssertEqual(simplifiedChineseWords["Muse allowance"], "Muse 额度")
     }
 
     func testTheWidgetIsToldOnlyAChosenLanguage() throws {

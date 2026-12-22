@@ -145,7 +145,10 @@ Three more places know a source by name:
 - `collector/desktop-sources.json`: the source's entry on the macOS app's
   **Sources** page. Each field is a variable from the environment reference with
   a `kind` (`executable`, `directory`, `file`, `snapshot`, `secret`, `text`,
-  `toggle`). Its names and help are shown as written, in English.
+  `toggle`). Its `name` is shown as written, unless `Translations.swift` has an
+  entry for it. Its `help` and every `label` are translated: write them in
+  English here, and add an entry for each language to `Translations.swift`.
+  `swift test` fails while one is missing.
 - `public/brands/`: an SVG mark and the brand's color in `palette.json`. The mark
   is looked up by source id in `BRAND_ASSETS` (`app/provider-logo.tsx`) and
   `BrandAssets.names` (`UsageMenuBarApp.swift`). Without one the card shows the

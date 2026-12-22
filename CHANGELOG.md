@@ -48,7 +48,8 @@ the version links below resolve once their tags are pushed.
 - Eight languages: English, Simplified and Traditional Chinese, Japanese,
   Korean, Arabic (laid out right to left), Spanish and French. The app follows
   the system unless one is chosen under Appearance › Language, and the desktop
-  widget follows the app.
+  widget follows the app. That covers the help and field names on the Sources
+  page, which the collector supplies in English.
 - The window is the system's glass, with a setting for how clear or frosted the
   cards are, and follows light and dark mode. Marks and rings use each source's
   own brand color.

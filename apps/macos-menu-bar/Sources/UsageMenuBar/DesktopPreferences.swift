@@ -21,6 +21,9 @@ struct SourceField: Decodable, Identifiable {
 struct SourceSetup: Decodable, Identifiable {
     let id, name, method, help: String
     let fields: [SourceField]
+    // A brand reads the same everywhere. A name with a plain word in it, such as
+    // "Muse allowance", has a translation.
+    var title: String { tr(name) }
     var supportsMethods: Bool { ["codex", "claude", "grok", "kimi", "antigravity"].contains(id) }
 }
 // One more account of a source on this Mac (see collector/accounts.mjs).
