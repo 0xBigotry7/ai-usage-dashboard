@@ -26,6 +26,8 @@ the version links below resolve once their tags are pushed.
   carries over, and a screen without a notch then shows the panel on hover.
 - macOS: the sidebar can be dragged wider, or down to a strip of icons, and
   starts out wide enough for every name.
+- macOS: the desktop widget speaks the language chosen in the app, right to
+  left in Arabic. It used to be in English only.
 - macOS: a switch at the foot of the sidebar stops the collector and starts
   it again.
 - macOS: General ends in the version, the user guide and **Report a

@@ -3279,9 +3279,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
             if !Updater.shared.reopenedByItself { showDashboard() }
             updateMenuVisibility()
+            DesktopPreferences.shared.shareLanguageWithWidget()
             Updater.shared.start()
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.updateMenuVisibility() }
+                Task { @MainActor in
+                    self?.updateMenuVisibility()
+                    DesktopPreferences.shared.shareLanguageWithWidget()
+                }
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--demo") {

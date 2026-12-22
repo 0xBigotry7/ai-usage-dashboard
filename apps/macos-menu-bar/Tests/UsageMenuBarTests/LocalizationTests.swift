@@ -46,6 +46,37 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    // The widget is built by a script, outside this package, so nothing else
+    // here would notice a wording of its own that nobody translated.
+    func testTheWidgetsWordsAreTranslated() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("macos-widget/UsageWidget.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let words = text.matches(of: /tr\("([^"]+)"/).map { String($0.output.1) }
+        XCTAssertGreaterThan(words.count, 5)
+        for word in words { XCTAssertNotNil(simplifiedChineseWords[word], word) }
+    }
+
+    func testTheWidgetIsToldOnlyAChosenLanguage() throws {
+        func choices(_ json: String) throws -> DesktopChoices {
+            try JSONDecoder().decode(DesktopChoices.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try choices(#"{"version":1,"language":"ar"}"#).language, "ar")
+        XCTAssertNil(try choices(#"{"version":1}"#).language)
+        // A value it can't read must not lock the app out of its settings.
+        XCTAssertNil(try choices(#"{"version":1,"language":7}"#).language)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(DesktopChoices()), as: UTF8.self).contains("language"))
+
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("system", forKey: AppLanguage.preferenceKey)
+        XCTAssertNil(AppLanguage.chosen)
+        defaults.set("ar", forKey: AppLanguage.preferenceKey)
+        XCTAssertEqual(AppLanguage.chosen, .arabic)
+    }
+
     func testALimitKeepsTheNameOfItsAllowance() {
         let defaults = UserDefaults.standard
         let before = defaults.string(forKey: AppLanguage.preferenceKey)

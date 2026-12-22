@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 
+// This file and Translations.swift are also compiled into the desktop widget
+// (see scripts/build-menu-bar.mjs), so they can't use the rest of the app.
+
 // The languages the panel speaks. The product's name, the sources' names and
 // their plan names stay as they are in every language; the rings turn the
 // same way in every language too, and only the layout around them is
@@ -34,6 +37,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .spanish: "Español"
         case .french: "Français"
         }
+    }
+
+    // The language picked in the settings; nil while it follows the system.
+    static var chosen: AppLanguage? {
+        let stored = UserDefaults.standard.string(forKey: preferenceKey).flatMap(AppLanguage.init(rawValue:))
+        return stored == .system ? nil : stored
     }
 
     // The language in use: the one chosen, or the first of the system's
@@ -98,7 +107,15 @@ func translation(_ english: String, in language: AppLanguage) -> String? {
     }
 }
 
-// A span of time in its shortest form, such as 6d 5h, in the language in use.
+// "4d 6h" / "3h 12m" / "9m": two units max, never "0m".
+func shortDuration(_ seconds: Double) -> String {
+    let minutes = Int((seconds / 60).rounded())
+    if minutes >= 1440 { return "\(minutes / 1440)d \(minutes % 1440 / 60)h" }
+    if minutes >= 60 { return "\(minutes / 60)h \(minutes % 60)m" }
+    return "\(max(1, minutes))m"
+}
+
+// The same in the language in use.
 func localizedShortDuration(_ seconds: Double) -> String {
     let language = AppLanguage.current
     guard language != .english else { return shortDuration(seconds) }

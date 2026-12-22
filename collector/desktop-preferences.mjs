@@ -5,13 +5,18 @@ import { createHash } from "node:crypto";
 import sources from "./desktop-sources.json" with { type: "json" };
 
 const catalog = new Map(sources.map(source => [source.id, source]));
-const defaults = { widgetEnabled: true, shortcuts: {}, sources: {} };
+const defaults = { widgetEnabled: true, language: null, shortcuts: {}, sources: {} };
 
 export async function readDesktopPreferences(path = join(homedir(), ".usage-hub", "desktop-connections.json")) {
   try {
     const data = JSON.parse(await readFile(path, "utf8"));
     if (data.version !== 1) throw new Error("Unsupported desktop configuration version");
-    return { widgetEnabled: data.widgetEnabled !== false, shortcuts: data.shortcuts ?? {}, sources: data.sources ?? {} };
+    return {
+      widgetEnabled: data.widgetEnabled !== false,
+      // The language picked in the macOS app; null while it follows the system.
+      language: typeof data.language === "string" ? data.language : null,
+      shortcuts: data.shortcuts ?? {}, sources: data.sources ?? {},
+    };
   } catch (error) {
     if (error.code === "ENOENT") return defaults;
     // A broken file must not silently resume account access.
@@ -62,8 +67,11 @@ function windowExpiry(window) {
 // Same staleness rule as the menu bar and the web dashboard: a manual
 // snapshot stays valid until its window ends; every other reading goes stale
 // with age.
-export function widgetSnapshot(snapshot, enabled, now = Date.now()) {
-  if (!enabled) return {enabled: false, pools: []};
+//
+// The sandboxed widget can't read the app's settings, so the language comes
+// along with the reading, also when readings are off: it still says so.
+export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = null) {
+  if (!enabled) return {enabled: false, language, pools: []};
   const pools = [];
   for (const provider of snapshot.providers) {
     if (provider.state !== "ready") continue;
@@ -90,5 +98,5 @@ export function widgetSnapshot(snapshot, enabled, now = Date.now()) {
     });
   }
   pools.sort((a,b) => Number(a.stale) - Number(b.stale) || a.remaining - b.remaining || a.id.localeCompare(b.id));
-  return {enabled: true, pools};
+  return {enabled: true, language, pools};
 }
