@@ -269,6 +269,8 @@ the version links below resolve once their tags are pushed.
 
 ### Security
 
+- A malformed request could end the collector, and any web page open on the same
+  computer could send one. It is now answered with an error.
 - Asking a vendor's command line for its version no longer hands it the
   collector's environment, with every other provider's keys in it.
 - Local paths and email addresses are taken out of error messages before a
