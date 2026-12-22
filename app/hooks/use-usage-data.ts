@@ -10,6 +10,9 @@ const CLOCK_TICK_MS = 30_000;
 const STARTING_RETRY_MS = 2_000;
 const STARTING_RETRIES = 30;
 
+// On this computer the page reads the collector directly; anywhere else it is
+// the hosted copy and reads its own API. 4317 is the collector's default port:
+// USAGE_HUB_PORT moves the collector but not this page.
 function getApiBase() {
   if (typeof window === "undefined") return "";
   return window.location.hostname === "localhost" ||

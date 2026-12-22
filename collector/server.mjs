@@ -146,6 +146,8 @@ function sendJson(response, status, payload, origin = "") {
   response.end(JSON.stringify(payload));
 }
 
+// Stops DNS rebinding: a web page that points its own domain at 127.0.0.1 still
+// sends that domain as Host.
 function allowedHostHeader(host) {
   const port = server.address()?.port || PORT;
   const normalized = String(host || "").toLowerCase();
@@ -191,6 +193,8 @@ const server = createServer(async (request, response) => {
         return;
       }
       await serveMuseForm(request, response, path, url.searchParams.get("saved") === "1", async () => {
+        // Let a running round finish first: joining it would return figures
+        // read before this form was saved.
         await refreshPromise?.catch(() => {});
         await refresh({ forceLocal: true });
       });

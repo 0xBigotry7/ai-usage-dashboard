@@ -2,6 +2,7 @@ import { brandAccent } from "../provider-logo";
 import type { Provider } from "../../lib/usage-types";
 import { WARNING_LEVELS } from "../hooks/use-preferences";
 
+/** The Manage panel: which providers to show, and when to call one low. */
 export function ControlDock({
   providers,
   hiddenProviders,

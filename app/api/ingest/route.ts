@@ -9,6 +9,12 @@ import { sanitizeRemoteSnapshot } from "../../../lib/remote-usage";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
+/**
+ * Takes a collector's sanitized snapshot. Each provider is its own row, so
+ * several collectors can feed one dashboard. The other side of that: a
+ * provider a snapshot no longer mentions keeps its last row, which goes stale
+ * on screen but is not deleted.
+ */
 export async function POST(request: Request) {
   if (!(await isIngestAuthorized(request))) {
     return Response.json({ error: "unauthorized" }, { status: 401 });
@@ -43,7 +49,8 @@ export async function POST(request: Request) {
 
   const receivedAt = new Date().toISOString();
   const receivedAtMs = Date.parse(receivedAt);
-  // A pusher's self-reported clock must not write history in the future.
+  // A sender whose clock runs fast must not date a reading or a history row in
+  // the future: it would outrank every honest one until that moment came.
   const clampToReceivedAt = (value: string) =>
     Date.parse(value) > receivedAtMs ? receivedAt : value;
   const snapshotGeneratedAt = clampToReceivedAt(snapshot.generatedAt);
@@ -116,6 +123,8 @@ export async function POST(request: Request) {
           windowId: window.id,
           usedPercent: window.usedPercent,
           capturedAt: providerCapturedAt,
+          // One row per window every five minutes; later ones in the same
+          // bucket hit the unique index and are dropped.
           captureBucket: Math.floor(
             Date.parse(providerCapturedAt) / 300_000,
           ),

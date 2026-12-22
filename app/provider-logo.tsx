@@ -25,10 +25,15 @@ const BRAND_ASSETS: Record<string, string> = {
   gemini: "/brands/gemini.svg",
 };
 
+/**
+ * A provider's color, from the palette shared with the macOS app. The collector
+ * sends one too; it is used for sources the palette does not know.
+ */
 export function brandAccent(provider: Pick<ProviderIdentity, "id" | "accent">) {
   return (palette as Record<string, string[]>)[sourceOf(provider.id)]?.[0] ?? provider.accent;
 }
 
+/** The brand mark, or the short name on the accent color when there is none. */
 export function ProviderLogo({
   provider,
   className = "",

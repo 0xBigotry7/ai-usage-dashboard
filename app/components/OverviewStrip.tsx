@@ -8,6 +8,7 @@ import {
 } from "../../lib/provider-selectors";
 import type { Provider, UsagePayload } from "../../lib/usage-types";
 
+/** One line for the whole page: is it live, when was it read, what resets next. */
 export const OverviewStrip = memo(function OverviewStrip({
   data,
   providers,

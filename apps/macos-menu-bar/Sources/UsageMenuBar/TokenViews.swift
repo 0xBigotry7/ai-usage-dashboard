@@ -18,6 +18,7 @@ func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
         .map(\.element)
 }
 
+// The span a layer covers, in the reader's words.
 func tokenPeriodLabel(_ layer: TokenEstimate) -> String {
     switch layer.periodId {
     case "today":
@@ -32,6 +33,8 @@ func tokenPeriodLabel(_ layer: TokenEstimate) -> String {
     }
 }
 
+// Where a layer's number comes from. It always stands beside the number: a
+// count from logs and a share of a limit are not the same kind of figure.
 func tokenBasisLabel(_ basis: String) -> String {
     switch basis {
     case "session_logs": return tr("Local logs")
@@ -41,6 +44,7 @@ func tokenBasisLabel(_ basis: String) -> String {
     }
 }
 
+// Cached and new input are two strengths of one blue, because both are input.
 private let cachedInputColor = Color(red: 0.47, green: 0.63, blue: 1.0)
 private let outputColor = Color(red: 0.88, green: 0.64, blue: 0.23)
 

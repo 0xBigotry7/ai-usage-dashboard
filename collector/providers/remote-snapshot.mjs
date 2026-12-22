@@ -2,6 +2,12 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+// Reads back what other machines pushed to the hosted dashboard, so this one can
+// show it next to its own sources. It signs in as a viewer, with the same code a
+// person would type, and never sees a provider credential.
+
+// Kept between cycles: signing in every minute would be wasteful, and the last
+// good answer bridges a short outage.
 let sessionCookie = null;
 let lastProviders = [];
 
@@ -79,6 +85,8 @@ async function fetchSnapshot(origin, viewCodePath) {
   return response.json();
 }
 
+// Field by field, so nothing unexpected from the network lands in the snapshot.
+// `remote_snapshot` is what keeps these from being pushed out again.
 function cloneRemoteProvider(provider) {
   return {
     id: provider.id,

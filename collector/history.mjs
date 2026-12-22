@@ -85,6 +85,7 @@ export class HistoryStore {
           ? providerTime
           : fallbackTime;
       const capturedIso = observationTime.toISOString();
+      // One row per window every five minutes, however often it is polled.
       const fiveMinuteBucket = Math.floor(observationTime.getTime() / 300_000);
       for (const window of provider.windows) {
         this.insert.run(

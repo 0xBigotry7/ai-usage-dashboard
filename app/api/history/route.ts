@@ -5,8 +5,9 @@ import { isViewerAuthorized } from "../../../lib/remote-auth";
 import type { HistoryPoint } from "../../../lib/usage-types";
 
 const HISTORY_LIMIT = 20_000;
-// Raw rows arrive roughly every 5 minutes per provider/window; this bound
-// comfortably covers 31 days of raw samples before downsampling.
+// A window adds at most one row every 5 minutes, 288 a day, so this holds the
+// full 31 days for about 16 windows. Past that the oldest rows are cut and
+// `truncated` says so.
 const RAW_FETCH_LIMIT = 150_000;
 const RAW_WINDOW_MS = 48 * 3_600_000;
 const HOUR_MS = 3_600_000;

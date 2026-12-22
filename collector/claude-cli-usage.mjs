@@ -15,6 +15,8 @@ import { clampPercent, clientEnvironment, numberOrNull } from "./shared.mjs";
 // Claude Code marks this request experimental. If it changes, the card
 // reports that the CLI could not return usage, and the log says why.
 const CACHE_MS = 60_000;
+// A session that can only answer: no tools, no MCP servers, none of the user's
+// customizations (hooks, plugins, CLAUDE.md), nothing saved to their history.
 const ARGUMENTS = [
   "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
   "--safe-mode", "--strict-mcp-config", "--tools", "", "--no-session-persistence",

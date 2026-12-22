@@ -4,6 +4,10 @@ import type { HistoryPoint, Provider } from "../../lib/usage-types";
 import { LoadingCard } from "./LoadingCard";
 import { ProviderCard } from "./ProviderCard";
 
+/**
+ * The subscription cards. An empty grid has three causes, and each gets its own
+ * message: everything hidden, nothing reachable, or still loading.
+ */
 export const ProviderGrid = memo(function ProviderGrid({
   providers,
   hasProviders,

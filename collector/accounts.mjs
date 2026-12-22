@@ -9,8 +9,9 @@ import sources from "./desktop-sources.json" with { type: "json" };
 // An account is known by a short key chosen when it is added. History is kept
 // under the key, not the alias, so an account can be renamed; a key should not
 // be given to another account later. A card id is the source id, or
-// `<source>--<key>` for an extra account. The hosted dashboard keeps only 20
-// characters of an id: with the longest source id, four are left for the key.
+// `<source>--<key>` for an extra account. A hosted dashboard up to 0.10.2 keeps
+// only 20 characters of an id: with the longest source id, four are left for the
+// key.
 
 const catalog = new Map(sources.map((source) => [source.id, source]));
 const KEY = /^[a-z0-9]{1,4}$/;

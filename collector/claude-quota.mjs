@@ -1,7 +1,13 @@
 import { clampPercent, durationToWindow, readJson, toIsoTime } from "./shared.mjs";
 
+// The plan's limits as Claude Code hands them to a status-line command.
+// claude-statusline.mjs saves them; the collector reads them back from that
+// file. The names on the left are Claude Code's.
+
 const durations = { five_hour: 18_000, seven_day: 604_800 };
 
+// Only a limit that is whole and still running counts. Its reset is the one
+// sign that the percentage belongs to the current window.
 export function claudeSubscriptionLimits(rateLimits, now = Date.now()) {
   const limits = {};
   for (const id of Object.keys(durations)) {

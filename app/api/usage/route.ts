@@ -3,6 +3,7 @@ import { remoteSnapshots } from "../../../db/schema";
 import { isViewerAuthorized } from "../../../lib/remote-auth";
 import { mergeRemoteProviderRows } from "../../../lib/remote-usage";
 
+/** The latest reading of every provider, for a signed-in browser. */
 export async function GET(request: Request) {
   if (!(await isViewerAuthorized(request))) {
     return Response.json(

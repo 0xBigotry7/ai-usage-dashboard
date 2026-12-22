@@ -12,6 +12,8 @@ type TokenOverviewEntry = {
   usage: TokenUsage;
 };
 
+// One reading per provider and period. The account-wide API figure beats this
+// machine's logs, which miss whatever was used elsewhere.
 function findRecordedUsage(
   provider: Provider,
   periodId: "today" | "weekly_cycle",
@@ -63,6 +65,8 @@ function recordedCoverage(
   }`;
 }
 
+// Only when every source splits its count: an input + output line that leaves
+// one out would not add up to the total beside it.
 function overviewComposition(entries: TokenOverviewEntry[]) {
   if (
     !entries.length ||
@@ -86,6 +90,7 @@ function overviewComposition(entries: TokenOverviewEntry[]) {
   };
 }
 
+/** Token totals across providers, in three layers that are never summed. */
 export const TokenOverview = memo(function TokenOverview({
   providers,
 }: {

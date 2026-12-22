@@ -1,5 +1,11 @@
 import pkg from "../package.json" with { type: "json" };
 
+/**
+ * The gate in front of the hosted dashboard. Everything a collector uploads is
+ * rebuilt here field by field: what is not listed is dropped, what is listed
+ * is checked and bounded, and a value that is missing stays missing. Stored
+ * rows go through the same gate again on the way out.
+ */
 const PROVIDER_ORDER = [
   "codex",
   "claude",
@@ -296,8 +302,8 @@ function sanitizeSpend(value: unknown) {
   if (amount === null || periodSeconds === null || !since || unit === null) {
     return null;
   }
-  // A pace worked out from less than a day of readings is never passed on,
-  // whatever the sender claims.
+  // Under a day of readings makes no pace. If the sender put one in anyway,
+  // it goes.
   const projected = periodSeconds >= DAY_SECONDS;
   return {
     amount,

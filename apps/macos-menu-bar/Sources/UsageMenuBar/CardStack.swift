@@ -6,6 +6,7 @@ import SwiftUI
 // it is, and a click brings it to the front, in one of the two ways below.
 // Which account is in front is kept per source.
 
+// The two ways a click changes cards.
 enum StackMotion {
     // The card behind comes up out of the stack, and a click draws it out to
     // the side and lays it on top. Takes room above and beside the stack.
@@ -16,6 +17,7 @@ enum StackMotion {
     case pocket
 }
 
+// The cards that share one place in the row; a single account is a stack of one.
 struct CardStackGroup: Identifiable {
     // The source's id. It is also the default account's card id, so a card
     // order kept from before there were stacks still applies.
@@ -43,6 +45,7 @@ func keptOrder(ofStacks order: [String], in groups: [CardStackGroup], stored: St
     return KeptOrder.encode(KeptOrder.merging(cards, into: KeptOrder.decode(stored)))
 }
 
+// Which card of a stack is in front, and the measures of one at rest.
 enum StackFront {
     static func key(_ source: String) -> String { "cards.front.\(source)" }
 
@@ -112,6 +115,8 @@ struct StackCut: Shape {
     }
 }
 
+// Draws one stack and plays the change of cards. It knows nothing of what is on a
+// card; the row passes that in.
 struct CardStack<Card: View>: View {
     let group: CardStackGroup
     let motion: StackMotion

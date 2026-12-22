@@ -5,6 +5,8 @@ import pkg from "../package.json" with { type: "json" };
 
 export const HUB_VERSION = pkg.version;
 
+// How often the collector looks at its sources. How often a source is really
+// contacted is up to provider-refresh.mjs.
 export function resolvePollIntervalMs(
   raw,
   { fallbackMs = 60_000, minimumMs = 30_000 } = {},
@@ -39,6 +41,8 @@ export function parseEnvAssignment(rawLine) {
   return { key, value };
 }
 
+// One decimal, as the vendors show it. Not a number stays null: a missing
+// reading must never turn into 0%.
 export function clampPercent(value) {
   if (!Number.isFinite(value)) return null;
   return Math.max(0, Math.min(100, Math.round(value * 10) / 10));
@@ -53,6 +57,8 @@ export function numberOrNull(value) {
 export function toIsoTime(value) {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "number") {
+    // Vendors send either unit. Ten billion is the year 2286 in seconds and
+    // April 1970 in milliseconds, so no real time is ambiguous.
     const milliseconds = value < 10_000_000_000 ? value * 1000 : value;
     const date = new Date(milliseconds);
     return Number.isNaN(date.getTime()) ? null : date.toISOString();
@@ -79,6 +85,7 @@ export function durationToWindow(durationSeconds) {
   };
 }
 
+// Null without a limit to measure against. Nothing here guesses one.
 export function usagePercent({ used, limit, remaining }) {
   const usedNumber = numberOrNull(used);
   const limitNumber = numberOrNull(limit);
@@ -104,6 +111,8 @@ export function resolveHomePath(path) {
   return resolve(path);
 }
 
+// `fetch` reports every network failure as "fetch failed"; the reason is one
+// level down, in `cause`. Cards show this text, so it has to say what happened.
 function detailedNetworkError(error) {
   const code = error?.cause?.code || error?.code;
   if (!code) return null;
@@ -176,6 +185,8 @@ export function clientEnvironment(env = process.env, extraKeys = []) {
   return result;
 }
 
+// The card of a source that could not be read. `retryable` drives the refresh
+// clock: a rejected key or a wrong address won't mend itself in three seconds.
 export function providerError(provider, error, source, updatedAt = new Date().toISOString()) {
   const status = error?.status;
   const authError = status === 401 || status === 403;

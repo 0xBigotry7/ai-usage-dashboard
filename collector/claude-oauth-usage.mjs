@@ -207,6 +207,7 @@ export async function getClaudeOAuthUsage(
       fetchedAt: new Date().toISOString(),
     };
   }
+  // Hashed, so the token itself never sits in the cache as a key.
   const key = createHash("sha256").update(JSON.stringify([claudeConfigDir(env),
     credentials?.accessToken, credentials?.expiresAt])).digest("hex");
   for (const [id, record] of readings) {

@@ -6,6 +6,8 @@ import SwiftUI
 import UserNotifications
 import WidgetKit
 
+// How old a reading may get before its card says so. Claude's gets longer: one of
+// its sources is a snapshot that Claude Code writes only while it is in use.
 private let defaultStaleInterval: TimeInterval = 10 * 60
 private let claudeStaleInterval: TimeInterval = 45 * 60
 private let notificationThresholdOptions = Array(stride(from: 50, through: 95, by: 5))
@@ -34,6 +36,9 @@ struct UsageBranding: Decodable, Equatable {
     let mark: String?
 }
 
+// The collector's answer to GET /api/usage. Only what the app uses is read, and
+// anything else is ignored, so a newer collector doesn't break an older app.
+// The shapes are those of lib/usage-types.ts; keep the two in step.
 private struct UsagePayload: Decodable {
     let generatedAt: String?
     let branding: UsageBranding?
@@ -69,6 +74,7 @@ struct LossyDecodable<Value: Decodable>: Decodable {
     }
 }
 
+// One source, or one account of a source, with its latest reading.
 struct UsageProvider: Decodable, Identifiable {
     let id: String
     let name: String
@@ -143,6 +149,7 @@ struct UsageProvider: Decodable, Identifiable {
     }
 }
 
+// One limit: how much of it is used and when it is renewed.
 struct UsageWindow: Decodable, Identifiable {
     let id: String
     let label: String
@@ -163,6 +170,7 @@ struct UsageWindow: Decodable, Identifiable {
     }
 }
 
+// Money or credits left. Never a percentage: nobody knows what full would be.
 struct UsageBalance: Decodable {
     let label: String
     let value: Double
@@ -184,6 +192,7 @@ struct UsageDetail: Decodable {
     let value: String
 }
 
+// A source's figures in its own terms, for "Source readings" on a plan's page.
 struct ProviderReading: Decodable, Identifiable {
     let id: String
     let name: String
@@ -194,6 +203,8 @@ struct ProviderReading: Decodable, Identifiable {
     let message: String?
 }
 
+// One layer of token use. `basis` says how it was come by: counted in this Mac's
+// logs, reported by the provider's API, or worked out from a limit's percentage.
 struct TokenEstimate: Decodable {
     let basis: String
     let periodId: String?
@@ -233,6 +244,7 @@ private struct ModelTokenDisplay: Identifiable {
     let cachedInputTokens: Double?
 }
 
+// Where a limit is heading at the rate of its cycle so far.
 struct WindowPace {
     let projectedPercent: Double
     let exhaustionDate: Date?
@@ -734,9 +746,9 @@ enum PanelStyle {
     case popover, window
 }
 
-// Which page the panel's on. `detail` carries the provider id. The
-// pay-as-you-go, token and history pages are reached from the window's
-// sidebar only; the popover keeps to the first three.
+// Which page the panel's on. `detail` carries the provider id. Pay-as-you-go,
+// tokens and history are reached from the window's sidebar only; the popover has
+// the overview, a plan's page and the settings.
 enum PanelPage: Equatable {
     case overview
     case detail(String)
@@ -747,9 +759,9 @@ enum PanelPage: Equatable {
     case settings
 }
 
-// The overview of every plan, one plan's page, and the settings. The same
-// three pages serve the menu bar popover, which is black like the notch
-// panel, and the dashboard window, which is glass and can be resized.
+// Every page of the app. The same view serves the menu bar popover, which is
+// black like the notch panel, and the dashboard window, which is glass, can be
+// resized and has the sidebar.
 private struct MenuBarPanel: View {
     @ObservedObject var store: UsageStore
     let style: PanelStyle
@@ -2097,6 +2109,8 @@ private struct PrepaidBalanceStrip: View {
     }
 }
 
+// A pay-as-you-go source: what is left and how long it lasts, on one line. A
+// click opens the rest.
 struct PrepaidBalanceItem: View {
     let provider: UsageProvider
     @State private var showDetails = false
@@ -2388,6 +2402,7 @@ struct ProviderRow: View {
     }
 }
 
+// One limit on a plan's page: what is left, a meter, the reset and the pace.
 private struct WindowRow: View {
     let window: UsageWindow
     let accent: Color
@@ -2448,6 +2463,7 @@ private struct WindowRow: View {
     }
 }
 
+// The source's own names and units, with the rounded percentages in full on hover.
 private struct SourceReadingView: View {
     let reading: ProviderReading
 
@@ -2528,6 +2544,8 @@ private struct ModelTokenRow: View {
     }
 }
 
+// A plan's mark on a tinted plate, or its short name where there is no mark, with
+// the account's number on the corner when there is more than one.
 struct ProviderLogo: View {
     let id: String
     let name: String
@@ -2570,6 +2588,8 @@ struct ProviderLogo: View {
     }
 }
 
+// The marks and colours, shared with the web dashboard. The built app carries a
+// copy; `swift run` finds them in the repository, if it is started there.
 enum BrandAssets {
     private static let names = [
         "codex": "codex",
@@ -2595,6 +2615,7 @@ enum BrandAssets {
         return [:]
     }()
 
+    // The palette has two colours per brand, for dark backgrounds and for light.
     static func tint(id: String, fallback: String, dark: Bool) -> Color {
         let colors = palette[id] ?? palette[accountBaseID(id)] ?? []
         let hex = colors.count == 2 ? colors[dark ? 0 : 1] : fallback
@@ -2647,6 +2668,7 @@ func shortDateTime(_ date: Date) -> String {
     date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale))
 }
 
+// "Updated 5m ago", and the date itself once that says more.
 func freshnessText(_ date: Date) -> String {
     let seconds = max(0, Date().timeIntervalSince(date))
     if seconds < 60 { return tr("updated just now") }
@@ -2660,6 +2682,8 @@ func formatPercent(_ value: Double?) -> String {
     return "\(Int(value.rounded()))%"
 }
 
+// When a limit is renewed, as a sentence. Past the time, the reading is from
+// before the reset and the next one is awaited.
 private func resetText(_ value: String?) -> String {
     guard let date = parseISO8601(value) else {
         return tr("no reset time provided")
@@ -2694,6 +2718,8 @@ private func resetLabel(_ window: UsageWindow) -> String {
     return resetText(window.resetsAt)
 }
 
+// A straight line through the cycle so far. Nothing is said right after a reset,
+// when a single request would already "run out in an hour".
 func paceForWindow(
     _ window: UsageWindow,
     now: Date = Date()
@@ -2733,6 +2759,7 @@ func paceForWindow(
     )
 }
 
+// A moment ahead: "in 12m", "in 3.5h", or the date.
 func futureText(_ date: Date) -> String {
     let seconds = date.timeIntervalSinceNow
     if seconds < 3_600 {
@@ -2753,6 +2780,7 @@ func localDateTime(_ date: Date) -> String {
     return formatter.string(from: date)
 }
 
+// The dot on a card: red can't be read, orange is old, green is current.
 func providerHealthColor(_ provider: UsageProvider) -> Color {
     if provider.state != "ready" { return .red }
     if provider.isStale { return .orange }
@@ -2775,6 +2803,7 @@ func formatBalance(_ balance: UsageBalance) -> String {
     formatBalance(value: balance.value, unit: balance.unit, approximate: balance.approximate == true)
 }
 
+// An unknown unit is shown as the source wrote it, after the number.
 func formatBalance(value amount: Double, unit: String, approximate: Bool = false) -> String {
     let value = formatCompactNumber(amount, maximumFractionDigits: 2)
     let mark = approximate ? "≈" : ""
@@ -2787,6 +2816,7 @@ func formatBalance(value amount: Double, unit: String, approximate: Bool = false
     }
 }
 
+// K, M and B, in every language: token counts are written that way everywhere.
 func formatTokens(_ value: Double) -> String {
     if value >= 1_000_000_000 {
         return "\(formatCompactNumber(value / 1_000_000_000))B"
@@ -2862,6 +2892,7 @@ private let collectorHealthCheckInterval: TimeInterval = 15
 // a login shell with a lot to load can take seconds.
 private let nodeProbeTimeout: TimeInterval = 10
 
+// Enough of a version number to compare it with the floor.
 struct NodeVersion: Comparable, CustomStringConvertible {
     let major: Int
     let minor: Int
@@ -2898,6 +2929,8 @@ struct NodeVersion: Comparable, CustomStringConvertible {
     }
 }
 
+// What the search came up with. The best version that was too old is kept so the
+// message can name it.
 struct NodeDiscovery {
     let nodeURL: URL?
     let nodeVersion: NodeVersion?
@@ -3119,6 +3152,7 @@ private struct CollectorLaunchFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// Whether a collector answers on the port, whoever started it.
 private func bundledCollectorIsHealthy() async -> Bool {
     guard let url = URL(string: "http://127.0.0.1:4317/healthz") else {
         return false
@@ -3143,6 +3177,8 @@ private func bundledCollectorIsHealthy() async -> Bool {
     }
 }
 
+// Starts the collector that ships inside the app, with its output in the log.
+// Throws the sentence to show when it can't.
 private func launchBundledCollector(
     with discovery: NodeDiscovery,
     resourceURL: URL,
@@ -3206,6 +3242,7 @@ private func launchBundledCollector(
     }
 }
 
+// The reset of a plan's main limit, for one line under its name.
 private func quotaResetCaption(_ provider: UsageProvider) -> String {
     guard let window = provider.primaryWindow else { return tr("No quota window") }
     if let reset = parseISO8601(window.resetsAt), reset >= Date() {
@@ -3215,6 +3252,8 @@ private func quotaResetCaption(_ provider: UsageProvider) -> String {
     return resetLabel(window)
 }
 
+// Buttons for the apps that can only be opened, shown under the cards when the
+// user asked for them and the app is installed.
 struct UsageAppShortcuts: View {
     @ObservedObject private var preferences = DesktopPreferences.shared
     var body: some View {
@@ -3238,6 +3277,7 @@ struct UsageAppShortcuts: View {
     }
 }
 
+// The small window a click on the desktop widget opens: one plan, in full.
 private struct WidgetPoolDetail: View {
     @ObservedObject var store: UsageStore
     let poolID: String
@@ -3258,6 +3298,9 @@ private struct WidgetPoolDetail: View {
     }
 }
 
+// The app outside SwiftUI: the dashboard window, the menu bar item, the notch
+// panel, the Dock icon and the bundled collector. SwiftUI's own scenes can't do
+// any of these the way a background app needs them.
 @MainActor
 private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var store = UsageStore()

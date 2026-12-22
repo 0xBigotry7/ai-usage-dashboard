@@ -517,6 +517,8 @@ final class NotchPanelController {
     private func poll() {
         guard let home = homeScreen() else { return }
         pollCount += 1
+        // Twice a second and five times a second: these ask the system for its
+        // windows and its audio, which is slow next to reading the pointer.
         if pollCount % 10 == 0 { findOtherIsland() }
         if pollCount % 4 == 0 { refreshYielding() }
         let point = NSEvent.mouseLocation

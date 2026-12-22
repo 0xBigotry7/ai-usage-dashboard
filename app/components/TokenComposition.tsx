@@ -1,5 +1,9 @@
 import { exactTokens, formatTokens } from "../../lib/format";
 
+/**
+ * "Input + Output = Total". Cached input is part of the input and reasoning is
+ * part of the output, so both are named below the sum, not added to it.
+ */
 export function TokenComposition({
   inputTokens,
   outputTokens,

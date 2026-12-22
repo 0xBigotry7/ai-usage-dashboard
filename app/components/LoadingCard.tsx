@@ -1,5 +1,6 @@
 import { ProviderLogo } from "../provider-logo";
 
+/** Placeholder card, shown until the first snapshot says what is connected. */
 export function LoadingCard({
   id,
   name,

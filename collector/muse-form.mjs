@@ -9,6 +9,8 @@ function localInputDate(value) {
     .toISOString().slice(0, 16);
 }
 
+// Reads the posted form. It has five short fields, so a long body is refused
+// while it is still coming in.
 async function museInput(request) {
   let body = "";
   for await (const chunk of request) {

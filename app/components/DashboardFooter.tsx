@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { version as DASHBOARD_VERSION } from "../../package.json";
 
+/** Version line. Falls back to the page's own version until data arrives. */
 export const DashboardFooter = memo(function DashboardFooter({
   collectorVersion,
 }: {

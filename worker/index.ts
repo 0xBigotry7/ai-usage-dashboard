@@ -23,12 +23,10 @@ interface ExecutionContext {
   passThroughOnException(): void;
 }
 
-// Image security config. SVG sources with .svg extension auto-skip the
-// optimization endpoint on the client side (served directly, no proxy).
-// To route SVGs through the optimizer (with security headers), set
-// dangerouslyAllowSVG: true in next.config.js and uncomment below:
-// const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
-
+// Every response passes through here, optimized images included. The page is
+// never meant to be framed, and nothing on it needs a device permission.
+// (SVG logos skip the image optimizer, which refuses SVG unless
+// `dangerouslyAllowSVG` is set; the ones here are plain static files.)
 function withSecurityHeaders(response: Response): Response {
   const secured = new Response(response.body, response);
   secured.headers.set("X-Content-Type-Options", "nosniff");

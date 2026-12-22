@@ -1,3 +1,8 @@
+/**
+ * Access to the hosted dashboard. Two separate secrets: INGEST_TOKEN lets a
+ * collector write, VIEW_TOKEN lets a person read. Neither works as the other,
+ * and with either one unset its side stays closed.
+ */
 const SESSION_COOKIE = "ai_usage_dashboard_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
@@ -32,6 +37,8 @@ async function digest(value: string) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 
+// Compares hashes, always over their full length, so the time it takes says
+// nothing about how much of a guess was right.
 async function secureEqual(left: string, right: string) {
   const [leftHash, rightHash] = await Promise.all([
     digest(`ai-usage-dashboard:${left}`),
@@ -44,6 +51,9 @@ async function secureEqual(left: string, right: string) {
   return difference === 0;
 }
 
+// Derived from VIEW_TOKEN alone, so there is no session list to keep. The
+// 30-day limit is therefore the browser's to enforce, and changing VIEW_TOKEN
+// is how to sign out a lost device, along with all the others.
 async function sessionValue(viewToken: string) {
   const hash = await digest(`ai-usage-dashboard-session:${viewToken}`);
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");

@@ -8,6 +8,7 @@ import { REFRESH_SECONDS } from "../hooks/use-usage-data";
 import { ProviderLogo } from "../provider-logo";
 import { RefreshCountdown } from "./RefreshCountdown";
 
+/** Title and page-level actions. Copying builds its text on click, not before. */
 export const Topbar = memo(function Topbar({
   summary,
   canUpdateMuse,

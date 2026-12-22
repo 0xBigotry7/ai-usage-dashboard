@@ -36,6 +36,8 @@ struct SourceEvent: Identifiable, Sendable {
     let note: String?
 }
 
+// What the Sources page knows beyond the settings themselves: each source as the
+// collector sees it, and its recent changes.
 @MainActor
 final class SourcesModel: ObservableObject {
     static let shared = SourcesModel()
@@ -80,6 +82,7 @@ final class SourcesModel: ObservableObject {
         events = await Task.detached(priority: .utility) { readSourceEvents() }.value
     }
 
+    // Invented, so the documentation's screenshots show nobody's real paths.
     private func demoStatuses() -> [String: SourceStatus] {
         let paths = ["claude": "USAGE_HUB_CLAUDE_BIN", "codex": "USAGE_HUB_CODEX_BIN",
                      "grok": "USAGE_HUB_GROK_BIN", "antigravity": "USAGE_HUB_AGY_BIN"]
@@ -108,6 +111,8 @@ func readSourceEvents(keeping limit: Int = 6) -> [String: [SourceEvent]] {
     return parseSourceEvents(String(decoding: data, as: UTF8.self), keeping: limit)
 }
 
+// Reads the lines `logTransitions` writes in collector/providers/index.mjs. The
+// pattern and that format have to change together.
 func parseSourceEvents(_ log: String, keeping limit: Int = 6) -> [String: [SourceEvent]] {
     let pattern = try! NSRegularExpression(
         pattern: #"^\[source\] (\S+) ([a-z0-9-]+): (started as|now) ([a-z_]+), (reading|no reading), via (.*)$"#
@@ -153,6 +158,7 @@ func shellPath(_ path: String) -> String {
     return "\"" + (inHome ? "$HOME" : "") + quoted + "\""
 }
 
+// A path as it is shown: home as ~.
 private func homeAbbreviated(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
@@ -177,6 +183,8 @@ func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, t
     }
 }
 
+// The page itself. Three groups by how a source is read: through its own command
+// line, with an API key, or by hand.
 struct SourcesPage: View {
     @ObservedObject var store: UsageStore
     @ObservedObject private var model = SourcesModel.shared
@@ -219,6 +227,8 @@ struct SourcesPage: View {
         return claude.mode == "off" || ["passive", "hybrid"].contains(claude.method)
     }
 
+    // What the switch shows: the choice made here, else what the collector does on
+    // its own.
     private func mode(_ id: String) -> String {
         if blockedByClaude(id) { return "off" }
         return preferences.choices.sources[id]?.mode ?? model.statuses[id]?.mode ?? "auto"
@@ -338,6 +348,8 @@ struct SourcesPage: View {
         }
     }
 
+    // One source's state in a line: the light, the words, and the one thing that
+    // would fix it, if anything would.
     private struct Condition {
         var color: Color
         var text: String
@@ -367,6 +379,7 @@ struct SourcesPage: View {
         store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
     }
 
+    // The same for one account, from its reading or the lack of one.
     private func condition(_ source: SourceSetup, _ provider: UsageProvider?) -> Condition {
         if mode(source.id) == "off" { return Condition(color: Color.secondary.opacity(0.4), text: tr("Off")) }
         let isCommandLine = source.fields.contains { $0.kind == "executable" } && preferences.choices.sources[source.id]?.method != "passive"
@@ -396,6 +409,7 @@ struct SourcesPage: View {
         }
     }
 
+    // A source's line, and its details underneath once opened.
     private func line(_ source: SourceSetup) -> some View {
         let provider = provider(source)
         let status = model.statuses[source.id]
@@ -470,6 +484,7 @@ struct SourcesPage: View {
             }
     }
 
+    // Paths, version and recent changes. A secret only ever says whether it is saved.
     private func details(_ source: SourceSetup, provider: UsageProvider?, status: SourceStatus?) -> some View {
         let rows: [(String, String)] = source.fields.compactMap { field in
             guard let reported = status?.fields.first(where: { $0.key == field.key }) else { return nil }
@@ -557,6 +572,8 @@ struct SourcesPage: View {
         if saved { Task { await store.applyConnections(); await model.check() } }
     }
 
+    // An app that can only be opened, not read. The switch puts a button for it in
+    // the menu bar panel.
     private func shortcut(_ key: String, _ title: String, _ bundle: String, note: String) -> some View {
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
         return HStack(spacing: 9) {
@@ -743,6 +760,7 @@ struct SourceEditor: View {
         .frame(width: 500, height: 470)
     }
 
+    // Only the fields the chosen method uses.
     private func showField(_ field: SourceField) -> Bool {
         guard source?.supportsMethods == true else { return true }
         switch draft.method {
@@ -753,6 +771,7 @@ struct SourceEditor: View {
         }
     }
 
+    // Says which local file a passive read goes by, and what each method means.
     private func methodHelp(_ source: SourceSetup) -> String {
         let local: String
         switch source.id {
