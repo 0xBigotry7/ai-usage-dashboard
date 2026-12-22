@@ -21,6 +21,50 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(reset(604800, "secondary", 30), now.addingTimeInterval(30))
     }
 
+    func testALimitWithOnlyADayHoldsUntilThatDayIsOver() throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let parts = calendar.dateComponents([.year, .month, .day], from: today)
+        let day = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+        let ring = GaugeRing(id: "weekly", source: "muse", windowId: "weekly", scope: nil, caption: "", tag: "", long: "",
+                             durationSeconds: 604_800, usedPercent: 40, resetsAt: nil, resetDate: day)
+        let midnight = calendar.date(byAdding: .day, value: 1, to: today)
+        XCTAssertEqual(ringResetDate(ring), midnight)
+        // Still ahead at noon, and written as the day it is, not the next.
+        XCTAssertEqual(upcomingWeeklyReset(ring, now: today.addingTimeInterval(43_200)), midnight)
+        let when = try XCTUnwrap(ringResetWhen(ring))
+        XCTAssertTrue(when.contains(String(parts.day!)), when)
+        XCTAssertFalse(when.contains(":"), when)
+    }
+
+    func testTimestampsAreReadWithAndWithoutFractions() {
+        let expected = Date(timeIntervalSince1970: 1_893_456_000)
+        for text in ["2030-01-01T00:00:00Z", "2030-01-01T00:00:00.000Z", "2030-01-01T00:00:00.000+00:00", "2030-01-01T08:00:00+08:00"] {
+            XCTAssertEqual(parseISO8601(text), expected, text)
+        }
+        for text in ["2030-01-01", "", "soon"] { XCTAssertNil(parseISO8601(text), text) }
+    }
+
+    func testAnApproximateBalanceSaysSoInEveryUnit() {
+        for unit in ["USD", "CNY", "CREDITS", "TOKENS", "EUR"] {
+            XCTAssertTrue(formatBalance(value: 12, unit: unit, approximate: true).hasPrefix("≈"), unit)
+            XCTAssertFalse(formatBalance(value: 12, unit: unit).contains("≈"), unit)
+        }
+    }
+
+    func testAPathIsTypedSoThatTheShellReadsItBackUnchanged() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for path in ["/opt/homebrew/bin/claude", "claude", home + "/.usage-hub/claude-profile",
+                     "/tmp/two words/$HOME`x`\"q\"", home + "/a\\b", home + "/Cool!/bin"] {
+            let printed = try XCTUnwrap(capturedOutput(of: "/bin/sh", arguments: ["-c", "printf %s " + shellPath(path)]))
+            XCTAssertEqual(printed, path)
+        }
+        XCTAssertEqual(shellPath("/opt/homebrew/bin/claude"), "/opt/homebrew/bin/claude")
+        XCTAssertEqual(shellPath(home + "/.codex"), "\"$HOME/.codex\"")
+        // Typed at a prompt, "!" recalls an earlier command even inside double quotes.
+        XCTAssertEqual(shellPath(home + "/Cool!/bin"), "\"$HOME/Cool\"'!'\"/bin\"")
+    }
+
     func testQuotaMethodPreservesLegacyPreferencesAndRoundTrips() throws {
         let old = Data(#"{"mode":"on","values":{"CODEX_HOME":"fixture"}}"#.utf8)
         var choice = try JSONDecoder().decode(ConnectionChoice.self, from: old)

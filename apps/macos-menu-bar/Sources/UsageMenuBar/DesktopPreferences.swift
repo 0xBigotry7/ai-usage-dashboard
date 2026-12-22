@@ -106,7 +106,8 @@ final class DesktopPreferences: ObservableObject {
                 if choices.version != 1 { throw CocoaError(.fileReadUnknown) }
             } catch {
                 unreadable = true
-                issue = tr("The existing connection settings could not be read. They have been preserved.")
+                issue = tr("The settings in %@ could not be read. The file is left as it is, and nothing more is saved until it is repaired or removed.",
+                           "~/.usage-hub/desktop-connections.json")
             }
         }
     }

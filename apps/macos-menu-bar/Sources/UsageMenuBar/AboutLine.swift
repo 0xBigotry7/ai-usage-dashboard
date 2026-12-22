@@ -127,7 +127,11 @@ enum ProblemReport {
             URLQueryItem(name: "title", value: "[Bug]: "),
             URLQueryItem(name: "os", value: "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"),
             URLQueryItem(name: "node-version", value: node ?? "not found"),
-            URLQueryItem(name: "install-method", value: "Packaged macOS menu bar build (`npm run build:menubar`)"),
+            // Must match one of the form's options word for word, or GitHub
+            // leaves the menu empty.
+            URLQueryItem(name: "install-method", value: facts.released
+                ? "macOS app from a GitHub release"
+                : "Packaged macOS menu bar build (`npm run build:menubar`)"),
             URLQueryItem(name: "collector-log", value: filled.joined(separator: "\n")),
         ]
         return parts.url

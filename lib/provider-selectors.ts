@@ -100,6 +100,23 @@ export function getPeakWindow(provider: Provider) {
     .sort((left, right) => right.usedPercent - left.usedPercent)[0] || null;
 }
 
+/**
+ * The windows a small tile has room for: the ones closest to running out, in
+ * the source's own order. Taking the first few instead could leave out the
+ * very limit that is about to stop the user.
+ */
+export function getTightestWindows(provider: Provider, count: number) {
+  const withReading = provider.windows.filter(
+    (window) => window.usedPercent !== null,
+  );
+  const kept = new Set(
+    [...withReading]
+      .sort((left, right) => (right.usedPercent ?? 0) - (left.usedPercent ?? 0))
+      .slice(0, count),
+  );
+  return withReading.filter((window) => kept.has(window));
+}
+
 export function getTokenEstimates(provider: Provider) {
   if (provider.tokenEstimates?.length) return provider.tokenEstimates;
   return provider.tokenUsage ? [provider.tokenUsage] : [];

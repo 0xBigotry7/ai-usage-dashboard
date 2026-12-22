@@ -74,7 +74,20 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         return .english
     }
 
-    var locale: Locale { Locale(identifier: self == .system ? AppLanguage.current.rawValue : rawValue) }
+    // How dates and numbers are written in this language. If the Mac speaks it
+    // too, the Mac's own settings win, such as a 24-hour clock or the day
+    // before the month. A language picked only for the app has none to follow.
+    var locale: Locale { locale(mac: .current) }
+
+    func locale(mac: Locale) -> Locale {
+        let language = self == .system ? AppLanguage.current : self
+        let own = Locale(identifier: language.rawValue)
+        // `resolve` answers English for a language the app doesn't speak, so
+        // the language codes have to match as well.
+        let shared = mac.language.languageCode == own.language.languageCode
+            && AppLanguage.resolve(nil, preferred: [mac.identifier]) == language
+        return shared ? mac : own
+    }
 
     var layoutDirection: LayoutDirection { self == .arabic ? .rightToLeft : .leftToRight }
 }

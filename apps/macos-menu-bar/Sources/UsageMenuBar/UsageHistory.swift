@@ -63,6 +63,9 @@ final class UsageHistory: ObservableObject {
     @Published private(set) var failed = false
     @Published private var series: [String: [HistoryPoint]] = [:]
     private var loadedAt: Date?
+    // Counts what was asked for, also when it is still held, so that an answer to
+    // anything earlier is dropped.
+    private var latest = 0
 
     nonisolated static func key(_ provider: String, _ window: String) -> String { "\(provider)/\(window)" }
 
@@ -74,6 +77,8 @@ final class UsageHistory: ObservableObject {
     func isReading(_ wanted: HistoryRange) -> Bool { range != wanted }
 
     func load(_ wanted: HistoryRange, demo providers: [UsageProvider]) async {
+        latest += 1
+        let this = latest
         if range == wanted, let loadedAt, Date().timeIntervalSince(loadedAt) < 300 { return }
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             series = demoHistory(providers, range: wanted)
@@ -90,11 +95,16 @@ final class UsageHistory: ObservableObject {
                 throw URLError(.badServerResponse)
             }
             let bucket = wanted.bucket
-            series = try await Task.detached(priority: .userInitiated) {
+            let read = try await Task.detached(priority: .userInitiated) {
                 try UsageHistory.decode(data, bucket: bucket)
             }.value
+            guard this == latest else { return }
+            series = read
             finish(wanted)
         } catch {
+            // Given up for another range, or with the page that asked: that is
+            // no failure, and whoever asked last sets what is shown.
+            guard this == latest, !Task.isCancelled else { return }
             NSLog("Usage history read failed: %@", String(describing: error))
             // An older range is kept on screen only if it is the one asked for.
             if range != wanted { series = [:]; range = wanted }

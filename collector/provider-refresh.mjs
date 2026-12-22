@@ -74,7 +74,9 @@ export function createProviderRefreshCoordinator({
     state.failureCount = 0;
     state.lastResult = result;
     state.nextAttemptAt = currentTime() + intervalMs;
-    if (result?.state === "ready") state.lastReady = result;
+    // Signed out or not set up is an answer too. The reading from before it must
+    // not come back, as "retrying", when the next attempt merely times out.
+    state.lastReady = result?.state === "ready" ? result : null;
     return result;
   }
 

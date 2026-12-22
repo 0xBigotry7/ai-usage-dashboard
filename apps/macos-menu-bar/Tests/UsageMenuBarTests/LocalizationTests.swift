@@ -77,6 +77,24 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.chosen, .arabic)
     }
 
+    func testDatesFollowTheMacWhenItSpeaksTheSameLanguage() {
+        let britain = Locale(identifier: "en_GB"), germany = Locale(identifier: "de_DE")
+        XCTAssertEqual(AppLanguage.english.locale(mac: britain).identifier, "en_GB")
+        XCTAssertEqual(AppLanguage.japanese.locale(mac: britain).identifier, "ja")
+        // The app speaks no German and falls back to English: so do its dates.
+        XCTAssertEqual(AppLanguage.english.locale(mac: germany).identifier, "en")
+        XCTAssertEqual(AppLanguage.traditionalChinese.locale(mac: Locale(identifier: "zh_TW")).identifier, "zh_TW")
+        XCTAssertEqual(AppLanguage.traditionalChinese.locale(mac: Locale(identifier: "zh-Hans_CN")).identifier, "zh-Hant")
+
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("zh-Hans", forKey: AppLanguage.preferenceKey)
+        let christmas = Date(timeIntervalSince1970: 1_798_200_000)
+        XCTAssertTrue(localDateTime(christmas).contains("12月"), localDateTime(christmas))
+        XCTAssertTrue(shortDateTime(christmas).contains("12月"), shortDateTime(christmas))
+    }
+
     func testALimitKeepsTheNameOfItsAllowance() {
         let defaults = UserDefaults.standard
         let before = defaults.string(forKey: AppLanguage.preferenceKey)

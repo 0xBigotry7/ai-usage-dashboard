@@ -102,8 +102,12 @@ does not pass unknown properties through. It bounds:
 - provider/window/model counts;
 - timestamps and request size.
 
-Hostnames, paths, raw events, prompts, completions, message IDs, access tokens,
-refresh tokens, and API keys are not in the accepted schema.
+The accepted schema has no field for hostnames, paths, raw events, prompts,
+completions, message IDs, access tokens, refresh tokens, or API keys.
+
+A provider's own words, such as an error message, are free text, so they are
+cleaned before they leave this machine: `collector/outbound-snapshot.mjs`
+replaces local paths with `[path]` and email addresses with `[account]`.
 
 ## Provider endpoint risk
 

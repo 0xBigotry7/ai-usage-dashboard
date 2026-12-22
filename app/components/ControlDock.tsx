@@ -52,6 +52,7 @@ export function ControlDock({
               className={warningThreshold === value ? "is-active" : ""}
               type="button"
               onClick={() => onChooseWarningThreshold(value)}
+              aria-pressed={warningThreshold === value}
             >
               {value}%
             </button>

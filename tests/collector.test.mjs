@@ -196,6 +196,28 @@ test("normalizes OpenRouter key limits for the platform reset period", () => {
   assert.equal(result.balance.unit, "USD");
 });
 
+test("measures an OpenRouter limit that never resets against all of the key's spend", () => {
+  const { windows: [window], balance } = normalizeOpenRouterUsage({
+    data: {
+      limit: 100, limit_remaining: 10, limit_reset: null,
+      usage: 90, usage_daily: 0, usage_weekly: 2, usage_monthly: 5,
+    },
+  });
+  assert.equal(window.id, "lifetime");
+  assert.equal(window.usedPercent, 90);
+  assert.equal(window.used, 90);
+  assert.equal(window.resetsAt, null);
+  assert.equal(balance.value, 10);
+
+  // No limit at all: this month's spend, with nothing to measure it against.
+  const { windows: [spend] } = normalizeOpenRouterUsage({
+    data: { limit: null, limit_reset: null, usage: 90, usage_monthly: 5 },
+  });
+  assert.equal(spend.id, "monthly");
+  assert.equal(spend.used, 5);
+  assert.equal(spend.usedPercent, null);
+});
+
 test("normalizes DeepSeek balance without inventing a quota window", () => {
   const result = normalizeDeepSeekBalance({
     is_available: true,
@@ -379,6 +401,24 @@ test("provider refresh coordinator retries one transient failure before degradin
   assert.equal(recovered[0].state, "ready");
   assert.equal(calls, 3);
   assert.deepEqual(waits, [3_000]);
+});
+
+test("a reading from before a sign-out does not come back when the next attempt times out", async () => {
+  let now = Date.parse("2026-07-30T08:00:00.000Z");
+  const answers = ["ready", "auth_error", "error", "error"];
+  const coordinator = createProviderRefreshCoordinator({ now: () => now, wait: async () => {} });
+  const adapter = {
+    id: "synthetic",
+    name: "Synthetic AI",
+    collect: async () => syntheticProvider({ state: answers.shift(), message: "Connection timed out" }),
+  };
+  const states = [];
+  for (let round = 0; round < 3; round += 1) {
+    const [card] = await coordinator.collect([adapter], {});
+    states.push(card.state);
+    now += 5 * 60_000;
+  }
+  assert.deepEqual(states, ["ready", "auth_error", "error"]);
 });
 
 test("provider refresh coordinator keeps last-good data through two failed cycles", async () => {

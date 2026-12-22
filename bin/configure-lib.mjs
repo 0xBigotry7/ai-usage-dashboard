@@ -8,8 +8,9 @@
  *
  * Invariants shared by every flow:
  * - secrets are read through a non-echoing prompt;
- * - values are written only to ~/.usage-hub/env (or USAGE_HUB_ENV_FILE for
- *   the capacity flow) with file mode 0600 via an atomic rename;
+ * - values are written only to ~/.usage-hub/env, or to the file named by
+ *   USAGE_HUB_ENV_FILE, with file mode 0600 via an atomic rename;
+ * - everything else in that file, comments included, is kept;
  * - each flow returns a process exit code instead of exiting, so callers
  *   decide how to terminate.
  */
@@ -25,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
+import { parseEnvAssignment } from "../collector/shared.mjs";
 
 export const PROVIDER_ALIASES = {
   openai: "openai-api",
@@ -157,46 +159,58 @@ export function readInput(label, { secret = false, optional = false } = {}) {
   });
 }
 
-export function defaultEnvPath() {
-  return join(homedir(), ".usage-hub", "env");
+// The file the collector reads, so what is saved here is what it finds.
+export function privateEnvPath(env = process.env) {
+  const path = env.USAGE_HUB_ENV_FILE?.trim();
+  return path ? resolve(path) : join(homedir(), ".usage-hub", "env");
 }
 
-async function readExistingEnv(envPath) {
+export async function readPrivateFile(path) {
   try {
-    return await readFile(envPath, "utf8");
+    return await readFile(path, "utf8");
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
     return "";
   }
 }
 
-export function parseEnvValues(contents) {
-  const values = new Map();
-  for (const rawLine of String(contents ?? "").split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const separator = line.indexOf("=");
-    if (separator <= 0) continue;
-    values.set(
-      line.slice(0, separator).trim(),
-      line.slice(separator + 1).trim(),
-    );
+/**
+ * The env file's text with some keys changed, or removed where the new value
+ * is null. Comments, blank lines and every other key stay as they were. A key
+ * set twice ends up on one line, so a replaced secret is really gone.
+ */
+export function withEnvValues(contents, changes) {
+  const pending = new Map(Object.entries(changes));
+  const lines = [];
+  for (const line of String(contents ?? "").split(/\r?\n/)) {
+    const key = parseEnvAssignment(line)?.key;
+    if (key === undefined || !Object.hasOwn(changes, key)) {
+      lines.push(line);
+    } else if (pending.has(key)) {
+      const exported = /^\s*export\s/.test(line) ? "export " : "";
+      if (pending.get(key) !== null) lines.push(`${exported}${key}=${pending.get(key)}`);
+      pending.delete(key);
+    }
   }
-  return values;
+  while (lines.at(-1) === "") lines.pop();
+  for (const [key, value] of pending) {
+    if (value !== null) lines.push(`${key}=${value}`);
+  }
+  return lines.length ? `${lines.join("\n")}\n` : "";
 }
 
 /**
- * Write the env file with owner-only permissions via temp file + atomic
+ * Write a private file with owner-only permissions via temp file + atomic
  * rename, so a crash can never leave a partially written credential file.
  */
-async function writeEnvFileAtomic(envPath, serialized) {
-  const directory = dirname(envPath);
+export async function writePrivateFile(path, contents) {
+  const directory = dirname(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = join(directory, `.env.${process.pid}.${randomUUID()}.tmp`);
   try {
-    await writeFile(tempPath, serialized, { encoding: "utf8", mode: 0o600 });
+    await writeFile(tempPath, contents, { encoding: "utf8", mode: 0o600 });
     await chmod(tempPath, 0o600);
-    await rename(tempPath, envPath);
+    await rename(tempPath, path);
   } finally {
     try {
       await unlink(tempPath);
@@ -204,15 +218,11 @@ async function writeEnvFileAtomic(envPath, serialized) {
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  await chmod(envPath, 0o600);
+  await chmod(path, 0o600);
 }
 
-async function saveEnvValues(envPath, values) {
-  const serialized = `${Array.from(
-    values,
-    ([name, value]) => `${name}=${value}`,
-  ).join("\n")}\n`;
-  await writeEnvFileAtomic(envPath, serialized);
+export async function saveEnvValues(envPath, changes) {
+  await writePrivateFile(envPath, withEnvValues(await readPrivateFile(envPath), changes));
 }
 
 /**
@@ -232,10 +242,7 @@ export async function runConfigureKimi({
     return 1;
   }
 
-  const envPath = defaultEnvPath();
-  const values = parseEnvValues(await readExistingEnv(envPath));
-  values.set("KIMI_CODE_API_KEY", key);
-  await saveEnvValues(envPath, values);
+  await saveEnvValues(privateEnvPath(), { KIMI_CODE_API_KEY: key });
   console.log(
     "Kimi Code API key saved. Wait for the next automatic refresh, or click Refresh on the dashboard.",
   );
@@ -267,11 +274,11 @@ export async function runConfigureProvider(
     return 1;
   }
 
-  const envPath = defaultEnvPath();
-  const values = parseEnvValues(await readExistingEnv(envPath));
+  const envPath = privateEnvPath();
+  const values = {};
 
   console.log(
-    `Configuring ${config.name}. Credentials are written only to ~/.usage-hub/env.`,
+    `Configuring ${config.name}. Credentials are written only to ${envPath}.`,
   );
   for (const field of config.fields) {
     const value = await readInput(field.label, field);
@@ -279,12 +286,12 @@ export async function runConfigureProvider(
       console.error(`${field.label} cannot be empty; configuration unchanged.`);
       return 1;
     }
-    if (value) values.set(field.key, value);
+    if (value) values[field.key] = value;
   }
 
   await saveEnvValues(envPath, values);
   console.log(
-    `${config.name} configured. Restart the local collector and it will appear on the dashboard automatically.`,
+    `${config.name} configured. A running collector picks it up within a minute, and its card appears on its own.`,
   );
   return 0;
 }
@@ -320,35 +327,9 @@ export async function runConfigureCapacity(
     return 1;
   }
 
-  const configuredEnvPath = env.USAGE_HUB_ENV_FILE?.trim();
-  const envPath = configuredEnvPath
-    ? resolve(configuredEnvPath)
-    : defaultEnvPath();
-
-  const existing = await readExistingEnv(envPath);
-  const assignmentPattern = new RegExp(
-    `^\\s*${capacityKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*=`,
-  );
-  const lines = existing ? existing.split(/\r?\n/) : [];
-  const nextLines = [];
-  let wroteCapacity = false;
-  for (const line of lines) {
-    if (!assignmentPattern.test(line)) {
-      nextLines.push(line);
-      continue;
-    }
-    if (!shouldClear && !wroteCapacity) {
-      nextLines.push(`${capacityKey}=${capacity}`);
-      wroteCapacity = true;
-    }
-  }
-  if (!shouldClear && !wroteCapacity) {
-    while (nextLines.at(-1) === "") nextLines.pop();
-    nextLines.push(`${capacityKey}=${capacity}`);
-  }
-  while (nextLines.at(-1) === "") nextLines.pop();
-  const serialized = nextLines.length ? `${nextLines.join("\n")}\n` : "";
-  await writeEnvFileAtomic(envPath, serialized);
+  await saveEnvValues(privateEnvPath(env), {
+    [capacityKey]: shouldClear ? null : String(capacity),
+  });
 
   if (shouldClear) {
     console.log(`Weekly token capacity calibration cleared for ${provider}.`);
@@ -358,7 +339,7 @@ export async function runConfigureCapacity(
     );
   }
   console.log(
-    "Takes effect after the local collector restarts. This value is a display calibration, not an official subscription limit.",
+    "Takes effect with the next reading. This value is a display calibration, not an official subscription limit.",
   );
   return 0;
 }

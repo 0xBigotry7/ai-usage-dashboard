@@ -15,14 +15,17 @@ const MAX_LINE_LENGTH = 4 * 1024 * 1024;
 // and mtime both match the previous scan yields exactly the records it
 // yielded last time; re-reading it is pure waste. Entries for files the
 // latest scan did not visit (outside the mtime window and not referenced as
-// an ancestor, or deleted) are evicted so the cache stays bounded.
-const fileCache = new Map();
+// an ancestor, or deleted) are evicted so the cache stays bounded. One cache
+// per folder: accounts are scanned side by side, and in a shared one each would
+// evict the others' files as not visited.
+const fileCaches = new Map();
+let lastScanFiles = 0;
 let lastScanHits = 0;
 let lastScanMisses = 0;
 
 // Test hook: cache occupancy plus hit/miss counters for the most recent scan.
 export function _cacheStats() {
-  return { files: fileCache.size, hits: lastScanHits, misses: lastScanMisses };
+  return { files: lastScanFiles, hits: lastScanHits, misses: lastScanMisses };
 }
 
 // Cheap pre-filter before JSON.parse; JSON allows whitespace around the
@@ -56,6 +59,7 @@ async function* jsonlFiles(directory) {
 }
 
 function finiteTokenCount(value) {
+  if (value == null) return null;
   const count = Number(value);
   if (!Number.isFinite(count) || count < 0) return null;
   return Math.floor(count);
@@ -660,7 +664,11 @@ export async function estimateCodexSessionLogTokenEstimates(
   let coverageIncomplete = false;
   let oversizedLineCount = 0;
 
-  for await (const path of jsonlFiles(join(codexHome, "sessions"))) {
+  const folder = join(codexHome, "sessions");
+  const fileCache = fileCaches.get(folder) ?? new Map();
+  fileCaches.set(folder, fileCache);
+
+  for await (const path of jsonlFiles(folder)) {
     try {
       const metadata = await stat(path);
       pathsByRollout.set(rolloutIdForPath(path), path);
@@ -748,6 +756,7 @@ export async function estimateCodexSessionLogTokenEstimates(
   for (const path of fileCache.keys()) {
     if (!visitedPaths.has(path)) fileCache.delete(path);
   }
+  lastScanFiles = fileCache.size;
   if (skipEstimates) return [];
   const firstRecordByRollout = new Map();
   for (const record of records) {

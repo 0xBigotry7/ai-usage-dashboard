@@ -1,7 +1,7 @@
 import { memo, type CSSProperties } from "react";
 import {
   formatAge,
-  formatBalance,
+  formatProviderBalance,
   formatRunway,
   formatSpend,
   formatUpdated,
@@ -68,9 +68,7 @@ function BalanceItem({ provider, now }: { provider: Provider; now: number }) {
         <>
           <div className="balance-item__balance">
             <strong>
-              {balance
-                ? `${balance.approximate ? "≈" : ""}${formatBalance(balance.value, balance.unit, 2)}`
-                : "—"}
+              {balance ? formatProviderBalance(balance, 2) : "—"}
             </strong>
             <span>{balance ? balance.label : "Balance not reported"}</span>
           </div>

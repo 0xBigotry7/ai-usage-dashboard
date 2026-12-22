@@ -142,10 +142,15 @@ func parseSourceEvents(_ log: String, keeping limit: Int = 6) -> [String: [Sourc
 }
 
 // A path as it is typed in Terminal: home as $HOME, quoted when needed.
-private func shellPath(_ path: String) -> String {
+func shellPath(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
-    let shown = path.hasPrefix(home + "/") ? "$HOME" + path.dropFirst(home.count) : path
-    return shown.contains("$") || shown.contains(" ") ? "\"\(shown)\"" : shown
+    let inHome = path.hasPrefix(home + "/")
+    let rest = inHome ? String(path.dropFirst(home.count)) : path
+    guard inHome || rest.contains(where: { !$0.isLetter && !$0.isNumber && !"/._-+@".contains($0) }) else { return rest }
+    // What the shell would still act on inside double quotes. A backslash
+    // doesn't keep "!" from recalling an earlier command; single quotes do.
+    let quoted = rest.replacing(/[\\"$`]/) { "\\" + $0.output }.replacing("!", with: "\"'!'\"")
+    return "\"" + (inHome ? "$HOME" : "") + quoted + "\""
 }
 
 private func homeAbbreviated(_ path: String) -> String {
@@ -208,8 +213,10 @@ struct SourcesPage: View {
         return model.statuses[source.id]?.fields.contains { $0.set } ?? false
     }
 
+    // Fable is read with Claude's account query, so it can't be on without it.
     private func blockedByClaude(_ id: String) -> Bool {
-        id == "claude-fable" && ["passive", "hybrid"].contains(preferences.choices.sources["claude"]?.method ?? "default")
+        guard id == "claude-fable", let claude = preferences.choices.sources["claude"] else { return false }
+        return claude.mode == "off" || ["passive", "hybrid"].contains(claude.method)
     }
 
     private func mode(_ id: String) -> String {
@@ -418,7 +425,7 @@ struct SourcesPage: View {
                 Toggle(source.name, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .disabled(blockedByClaude(source.id))
-                    .help(blockedByClaude(source.id) ? tr("Fable follows Claude’s account access.") : tr("Collect and show %@", source.name))
+                    .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", source.name))
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
                 } label: {
@@ -754,7 +761,7 @@ struct SourceEditor: View {
         case "grok": local = "Grok Bot · weekly-usage.cache"
         default: local = source.name + " · JSON"
         }
-        let note = source.id == "claude" ? " " + tr("Fable follows Claude’s account access.") : ""
+        let note = source.id == "claude" ? " " + tr("Fable is read with Claude’s account query, so it stops when that does.") : ""
         switch draft.method {
         case "passive": return local + " — " + tr("Read local data only, even on refresh.") + note
         case "hybrid": return local + " — " + tr("Query the account only if local data is missing or stale.") + note

@@ -5,18 +5,16 @@ import { join } from "node:path";
 let sessionCookie = null;
 let lastProviders = [];
 
-async function timedFetch(url, options) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    return await fetch(url, {
-      ...options,
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+const TIMEOUT_MS = 15_000;
+
+// One limit for the whole exchange. A timer cleared as soon as the headers are
+// in would leave a stalled body holding up every other source's refresh.
+function timedFetch(url, options) {
+  return fetch(url, {
+    ...options,
+    cache: "no-store",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
 }
 
 function safeOrigin(value) {

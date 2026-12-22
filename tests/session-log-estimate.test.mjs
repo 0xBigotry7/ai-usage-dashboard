@@ -519,6 +519,30 @@ test("does not count token events after the requested reporting cutoff", () => {
   assert.equal(result.outputTokens, 35);
 });
 
+// The reader stores a number the log leaves out as null, not as undefined.
+test("reads null as missing, not as zero", () => {
+  const result = summarizeTokenCountRecords(
+    [
+      {
+        sessionId: "no-last-turn",
+        timestamp: 1_000,
+        totalTokens: 100,
+        lastTokens: null,
+        inputTokens: null,
+        cachedTokens: null,
+        outputTokens: null,
+        reasoningOutputTokens: null,
+        model: "gpt-example",
+      },
+    ],
+    0,
+  );
+
+  assert.equal(result.totalTokens, 100);
+  assert.equal(result.inputTokens, undefined);
+  assert.equal(result.outputTokens, undefined);
+});
+
 test("does not invent a zero input/output breakdown for total-only logs", () => {
   const result = summarizeTokenCountRecords(
     [
@@ -1247,4 +1271,17 @@ test("converts quota percentages only with an explicitly configured capacity", (
   assert.equal(result.models[1].estimatedTokens, 2_000_000);
   assert.equal(result.models[1].countedInTotal, false);
   assert.match(result.assumption, /user calibration/);
+});
+
+test("two accounts read in turn keep a parse cache each", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const line = tokenCountLine(new Date(now - DAY_MS).toISOString(), { total: 1_000, last: 1_000 });
+  await withSessionDir({ "rollout-one.jsonl": [line] }, (first) =>
+    withSessionDir({ "rollout-two.jsonl": [line] }, async (second) => {
+      const scan = (codexHome) => estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now);
+      await scan(first);
+      await scan(second);
+      await scan(first);
+      assert.deepEqual(_cacheStats(), { files: 1, hits: 1, misses: 0 });
+    }));
 });
