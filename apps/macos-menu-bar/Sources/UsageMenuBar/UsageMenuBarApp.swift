@@ -1315,16 +1315,6 @@ private struct MenuBarPanel: View {
         switch section {
         case .appearance:
             SettingsGroup {
-                SettingsRow("AI Usage League") {
-                    Toggle("", isOn:$leagueEnabled).labelsHidden().toggleStyle(.switch)
-                        .onChange(of:leagueEnabled) {
-                            if !leagueEnabled {
-                                expandedTokens=false
-                                expandedHistory=false
-                                leagueReport=LeagueReport()
-                            }
-                        }
-                }
                 SettingsRow(tr("Opacity")) {
                     Slider(value: $glassTint, in: GlassTint.range)
                         .controlSize(.small)
@@ -1395,6 +1385,23 @@ private struct MenuBarPanel: View {
                     ))
                 }
                 if let message = store.launchAtLoginMessage { SettingsIssue(message) }
+            }
+            // Off by default, and nothing else in the app mentions it while it
+            // is, so it has a group with its name on it and says what it does.
+            SettingsGroup("AI Usage League") {
+                SettingsRow(tr("Show in the sidebar")) {
+                    Toggle(tr("Show in the sidebar"), isOn: $leagueEnabled)
+                        .onChange(of: leagueEnabled) {
+                            if !leagueEnabled {
+                                expandedTokens = false
+                                expandedHistory = false
+                                leagueReport = LeagueReport()
+                            }
+                        }
+                }
+                Text(tr("Your token use over time, next to public standings. Once you have opened the page, the standings are downloaded from tokscale.ai every day, even while it is hidden. You can pause that under Cards & settings on the page."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             SettingsGroup(tr("Updates")) { UpdateSettings() }
             AboutLine(store: store)

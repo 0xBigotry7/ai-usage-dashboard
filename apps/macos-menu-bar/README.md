@@ -108,8 +108,8 @@ for how to add one.
 
 | Page | What it sets |
 | --- | --- |
-| General | Notifications and the **Alert at** line (50% to 95% used), **Launch at login**, updates, and at the foot the version, the **User guide** and **Report a problem…** |
-| Appearance | How opaque the glass is, how fast the reset bar moves on, how far a card rises under the pointer, the language, the order of the cards, and whether [AI Usage League](../../docs/league.md) is shown |
+| General | Notifications and the **Alert at** line (50% to 95% used), **Launch at login**, whether [AI Usage League](../../docs/league.md) has a page in the sidebar, updates, and at the foot the version, the **User guide** and **Report a problem…** |
+| Appearance | How opaque the glass is, how fast the reset bar moves on, how far a card rises under the pointer, the language, and the order of the cards |
 | Other places | The notch panel, the menu bar icons and the desktop widget |
 | Sources | What each source reads, how, and whether it is working |
 

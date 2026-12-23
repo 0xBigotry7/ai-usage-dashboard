@@ -90,6 +90,7 @@ the version links below resolve once their tags are pushed.
 - League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
 - Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
 - The League page speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back.
+- In the Mac app the League is turned on under Settings › General, in a group that says what it is and what it downloads.
 - League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.

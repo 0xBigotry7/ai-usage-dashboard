@@ -6,8 +6,8 @@ import SwiftUI
 // The page itself, which owns the state these bind to, is in MenuBarPanel.
 
 // The groups of the settings page, in the order they are listed. General
-// holds the alerts, launch at login and updates; the card order is part of
-// Appearance; the notch panel, the menu bar item and the desktop widget are
+// holds the alerts, launch at login, the League and updates; the card order is
+// part of Appearance; the notch panel, the menu bar item and the desktop widget are
 // all under Other places, being other ways of showing the same cards.
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general, appearance, otherPlaces, sources

@@ -36,7 +36,7 @@ svg{display:block;margin-bottom:20px}
 <main><svg viewBox="-90 -90 180 180" width="145" height="145" fill="none" stroke="#abbbff">
 ${Array.from({length:44},(_,i)=>'<ellipse rx="82" ry="40" transform="rotate('+i*180/44+')" opacity=".62"/>').join('')}</svg>
 <small>AI USAGE LEAGUE / CIRCLES</small>
-<h1>Join a private circle</h1><p>Install AI Usage Dashboard, enable League in dashboard controls or Mac appearance settings, then open League → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
+<h1>Join a private circle</h1><p>Install AI Usage Dashboard, turn on League in the web dashboard’s Manage panel or under Settings › General in the Mac app, then open League → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
 <p><code>npx ai-usage-hub</code> · <a href="https://github.com/0xBigotry7/ai-usage-dashboard#quick-start" rel="noreferrer">Installation guide</a></p>
 <textarea rows="3" readonly aria-label="Invitation code"></textarea><button disabled>Copy invitation code</button>
 <p>请使用支持圈子的 Dashboard 版本。打开「探索联赛 → 我的圈子 → 通过邀请加入」，粘贴邀请码并预览。加入不等于投稿。</p>

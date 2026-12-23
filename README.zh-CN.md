@@ -15,7 +15,7 @@
 
 首次打开 Mac 的 League 或网页的 **Tokscale** 标签后，自动每日下载公开榜，在本地试排。Tokscale 可见 IP，不接收个人用量。可在下载设置里暂停。 日赛季、月赛季分别记录名次变化与最佳徽章。挑战卡含安装二维码，朋友可先在本地试排，再自行决定是否参与社区排名。
 
-在网页控制栏或 Mac 外观设置启用 **AI Usage League**，查看自选日期趋势、模型和工具用量、离线模型库及公开账号的用量历史。支持同期本机对比、贡献日历、推理用量分类、设备分析、成就卡和邀请制圈子。公开化名、加入圈子与提交成绩分别操作。[数据授权与可见范围](docs/league.md#explore-league)。
+在 Mac App 的「设置 › 通用」或网页的「Manage」面板打开 **AI Usage League**，查看自选日期趋势、模型和工具用量、离线模型库及公开账号的用量历史。支持同期本机对比、贡献日历、推理用量分类、设备分析、成就卡和邀请制圈子。公开化名、加入圈子与提交成绩分别操作。[数据授权与可见范围](docs/league.md#explore-league)。
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/zh-Hans/overview-light.png">
