@@ -52,9 +52,9 @@ export const OverviewStrip = memo(function OverviewStrip({
                 : health.stale || health.unavailable
                   ? health.text
                   : riskCount
-                    ? `${riskCount} provider${
-                        riskCount > 1 ? "s" : ""
-                      } need attention`
+                    ? `${riskCount} ${
+                        riskCount > 1 ? "providers need" : "provider needs"
+                      } attention`
                     : "Collecting live"}
           </b>
           <span>
