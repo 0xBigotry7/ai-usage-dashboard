@@ -89,6 +89,8 @@ const assets = new Map([
 ]);
 let busy = false;
 const viewedNames=new Set();
+const viewedAvatars=new Set();
+const githubAvatarId=url=>typeof url==='string'?(/^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(url)?.[1]??null):null;
 export async function serveLeague(req, res, url) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
@@ -143,7 +145,7 @@ export async function serveLeague(req, res, url) {
   if (avatar) {
     try {
       const state=await tokScale.command('status');
-      if (!state.enabled || !state.boards.some(b=>Object.values(b.avatars??{}).includes(avatar[1]))) return fail(403);
+      if (!state.enabled || (!viewedAvatars.has(avatar[1]) && !state.boards.some(b=>Object.values(b.avatars??{}).includes(avatar[1])))) return fail(403);
       const response=await fetch('https://avatars.githubusercontent.com/u/'+avatar[1]+'?s=80',{
         credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000),
       });
@@ -192,14 +194,83 @@ export async function serveLeague(req, res, url) {
     try {
       const state = await tokScale.command('status');
       if (!state.enabled || (!viewedNames.has(profile[1]) && !state.boards.some(b=>b.names.includes(profile[1])))) return fail(403);
-      const upstream = await fetch('https://tokscale.ai/api/users/'+profile[1]+'?period=all', {
-        redirect:'error', credentials:'omit', signal:AbortSignal.timeout(12000),
-      });
+      const [upstream, devicesResp] = await Promise.all([
+        fetch('https://tokscale.ai/api/users/'+profile[1]+'?period=all', {
+          redirect:'error', credentials:'omit', signal:AbortSignal.timeout(12000),
+        }),
+        fetch('https://tokscale.ai/api/users/'+profile[1]+'/devices', {
+          redirect:'error', credentials:'omit', signal:AbortSignal.timeout(8000),
+        }).catch(()=>null),
+      ]);
       if (!upstream.ok) return fail(502);
-      const {contributions,user,stats,updatedAt}=await upstream.json();
+      const body = await upstream.json();
+      const {contributions,user,stats,updatedAt,dateRange,chartRange,clients,models,mcpServers,modelUsage}=body;
       if (!Array.isArray(contributions)) return fail(502);
+      const avatarId = githubAvatarId(user?.avatarUrl);
+      if (avatarId) {
+        if (viewedAvatars.size >= 1000) viewedAvatars.delete(viewedAvatars.values().next().value);
+        viewedAvatars.add(avatarId);
+      }
+      let devices = [];
+      if (devicesResp?.ok) {
+        try {
+          const devJson = await devicesResp.json();
+          if (Array.isArray(devJson?.devices)) {
+            devices = devJson.devices.slice(0, 50).map(d => ({
+              displayName: typeof d?.displayName === 'string' ? d.displayName.slice(0, 80) : 'Unnamed device',
+              customName: typeof d?.customName === 'string' ? d.customName.slice(0, 80) : null,
+              lastSubmittedAt: typeof d?.lastSubmittedAt === 'string' ? d.lastSubmittedAt : null,
+              totalTokens: Number.isSafeInteger(d?.totalTokens) && d.totalTokens >= 0 ? d.totalTokens : 0,
+              totalCost: Number.isFinite(d?.totalCost) && d.totalCost >= 0 ? d.totalCost : null,
+              activeDays: Number.isSafeInteger(d?.activeDays) && d.activeDays >= 0 ? d.activeDays : 0,
+              firstDay: typeof d?.firstDay === 'string' ? d.firstDay : null,
+              lastDay: typeof d?.lastDay === 'string' ? d.lastDay : null,
+            }));
+          }
+        } catch { /* Optional devices list. */ }
+      }
+      const cleanStrings = (arr, limit) => Array.isArray(arr)
+        ? arr.filter(x => typeof x === 'string' && x.length > 0).slice(0, limit).map(x => x.slice(0, 120))
+        : [];
+      const cleanModelUsage = Array.isArray(modelUsage)
+        ? modelUsage.slice(0, 200).filter(m => typeof m?.model === 'string' && Number.isSafeInteger(m?.tokens) && m.tokens >= 0).map(m => ({
+            model: m.model.slice(0, 120),
+            tokens: m.tokens,
+            cost: Number.isFinite(m.cost) && m.cost >= 0 ? m.cost : null,
+            percentage: Number.isFinite(m.percentage) && m.percentage >= 0 ? m.percentage : null,
+          }))
+        : [];
       res.writeHead(200, { 'Content-Type':'application/json' });
-      res.end(JSON.stringify({contributions,updatedAt,user:{displayName:user?.displayName,createdAt:user?.createdAt,rank:user?.rank},stats:{sessionCount:stats?.sessionCount,submissionCount:stats?.submissionCount}}));
+      res.end(JSON.stringify({
+        contributions,
+        updatedAt,
+        dateRange: dateRange && typeof dateRange === 'object' ? { start: dateRange.start, end: dateRange.end } : null,
+        chartRange: chartRange && typeof chartRange === 'object' ? { start: chartRange.start, end: chartRange.end } : null,
+        user: {
+          username: typeof user?.username === 'string' ? user.username : profile[1],
+          displayName: user?.displayName,
+          avatarId,
+          createdAt: user?.createdAt,
+          rank: user?.rank,
+        },
+        stats: {
+          totalTokens: stats?.totalTokens,
+          totalCost: stats?.totalCost,
+          inputTokens: stats?.inputTokens,
+          outputTokens: stats?.outputTokens,
+          cacheReadTokens: stats?.cacheReadTokens,
+          cacheWriteTokens: stats?.cacheWriteTokens,
+          reasoningTokens: stats?.reasoningTokens,
+          activeDays: stats?.activeDays,
+          sessionCount: stats?.sessionCount,
+          submissionCount: stats?.submissionCount,
+        },
+        clients: cleanStrings(clients, 50),
+        models: cleanStrings(models, 300),
+        mcpServers: cleanStrings(mcpServers, 50),
+        modelUsage: cleanModelUsage,
+        devices,
+      }));
     } catch { fail(502); }
     return;
   }

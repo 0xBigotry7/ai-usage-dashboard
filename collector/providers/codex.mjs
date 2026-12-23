@@ -99,7 +99,11 @@ export async function readCodexSessionQuota(env, now = Date.now()) {
   }));
   if (!windows.length) return null;
   const provider = normalizeCodexUsage(
-    { rate_limit: { primary_window: windows[0], secondary_window: windows[1] } },
+    {
+      plan_type: quota.latest.planType ?? null,
+      rate_limit: { primary_window: windows[0], secondary_window: windows[1] },
+      credits: quota.latest.credits ?? null,
+    },
     new Date(quota.latest.timestamp).toISOString(),
     { source: "Codex session events", sourceKind: "session_logs" },
   );
