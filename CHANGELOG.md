@@ -195,7 +195,7 @@ the version links below resolve once their tags are pushed.
 - AI Usage League: one Codex turn logged without its output count no longer
   fails the whole scan, and Kimi Code logs are read from `KIMI_CODE_HOME` when
   that is set. In the web dashboard the League switch sits inside the Manage
-  panel.
+  panel. On Mac the arrow beside **Season history** can be seen in light mode.
 - The hosted dashboard takes up to 32 sources per upload instead of 16, and an
   entry it refuses no longer takes the place of a good one.
 - Estimated balances keep their "≈" on `/display` and in the copied summary,

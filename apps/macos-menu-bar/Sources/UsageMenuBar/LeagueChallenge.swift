@@ -205,6 +205,8 @@ struct LeagueChallenge: View {
             }
         }.padding(14).foregroundStyle(.white).tint(badge.accent)
             .background(Color(red:0.05,green:0.075,blue:0.135),in:RoundedRectangle(cornerRadius:14))
+            // The card is dark in light mode too, so its controls are drawn for the dark.
+            .environment(\.colorScheme,.dark)
             .onChange(of:season,initial:true) { history = season.record() }
             .alert(challengeText("Export failed","导出失败"),isPresented:$error) { Button("OK") {} }
     }
