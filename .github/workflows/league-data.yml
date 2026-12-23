@@ -28,7 +28,7 @@ jobs:
           test -z "$(find upstream/packages/frontend/src/content -type l -print -quit)"
           node scripts/league-data.mjs upstream/packages/frontend/src/content "$(git -C upstream rev-parse HEAD)"
           git diff --stat -- collector/league/atlas
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: league-reference
           path: |
