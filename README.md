@@ -15,7 +15,7 @@ balances, and real token counts — collected locally, shown your way.**
 
 Opening League on Mac or the **Tokscale** tab on web starts daily public downloads for local comparison. Tokscale sees your IP and receives no usage. Pause under **Download settings**. Daily and monthly seasons keep local rank history and Top 1%, 5% and 10% badges. Challenge cards invite friends to install the dashboard without sending a score.
 
-Enable **AI Usage League** in dashboard controls or Mac appearance settings on the web or in the Mac app to compare UTC ranges, browse the offline model catalog and public usage profiles, or create an invitation-only circle. Public aliases, circle membership and score submissions require separate choices. [Data credits and visibility](docs/league.md#explore-league).
+Turn on **AI Usage League** under Settings › General in the Mac app, or under Manage on the web, to compare UTC ranges, browse the offline model catalog and public usage profiles, or create an invitation-only circle. Public aliases, circle membership and score submissions require separate choices. [Data credits and visibility](docs/league.md#explore-league).
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
