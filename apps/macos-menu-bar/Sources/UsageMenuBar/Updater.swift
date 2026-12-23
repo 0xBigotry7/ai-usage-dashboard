@@ -106,6 +106,49 @@ enum UpdateCheck {
         )
     }
 
+    // Extracts the tag name from a redirected GitHub release page URL such as
+    // `https://github.com/owner/repo/releases/tag/v0.10.2`.
+    static func tag(fromReleaseURL url: URL?) -> String? {
+        guard let url else { return nil }
+        let parts = url.pathComponents
+        guard let idx = parts.firstIndex(of: "tag"), idx + 1 < parts.count else { return nil }
+        let tag = parts[idx + 1]
+        return tag.isEmpty ? nil : tag
+    }
+
+    // Builds an UpdateOffer from GitHub's web endpoints (expanded_assets HTML +
+    // optional releases.atom XML), used when api.github.com is rate-limited.
+    static func offer(fromWebTag tag: String, repository: String, expandedAssetsHTML: String, atomXML: String? = nil) -> UpdateOffer? {
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        guard !numbers(version).isEmpty,
+              let page = URL(string: "https://github.com/\(repository)/releases/tag/\(tag)") else { return nil }
+        let pattern = #"href="(/[^"]*/releases/download/[^"]+)""#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(expandedAssetsHTML.startIndex..., in: expandedAssetsHTML)
+        let paths = regex.matches(in: expandedAssetsHTML, range: range).compactMap { match -> String? in
+            guard let r = Range(match.range(at: 1), in: expandedAssetsHTML) else { return nil }
+            return String(expandedAssetsHTML[r])
+        }
+        guard let archivePath = paths.first(where: {
+            let name = URL(fileURLWithPath: $0).lastPathComponent
+            return name.hasPrefix("AI-Usage-Dashboard-Menu-Bar-") && name.hasSuffix(".zip")
+        }), let archive = URL(string: "https://github.com" + archivePath) else { return nil }
+        let archiveName = archive.lastPathComponent
+        let checksum = paths.first(where: { URL(fileURLWithPath: $0).lastPathComponent == archiveName + ".sha256" })
+            .flatMap { URL(string: "https://github.com" + $0) }
+        var publishedAt: Date?
+        if let atomXML, let entryRange = atomXML.range(of: "/releases/tag/\(tag)") {
+            let tail = atomXML[entryRange.upperBound...]
+            let entrySlice = tail.range(of: "</entry>").map { tail[..<$0.lowerBound] } ?? tail
+            if let start = entrySlice.range(of: "<updated>"),
+               let end = entrySlice[start.upperBound...].range(of: "</updated>") {
+                let raw = String(entrySlice[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                publishedAt = ISO8601DateFormatter().date(from: raw)
+            }
+        }
+        return UpdateOffer(version: version, publishedAt: publishedAt, notes: [], page: page, archive: archive, checksum: checksum)
+    }
+
     // GitHub's generated notes list each change as "* Title by @someone in
     // https://…" under a heading. Keep the titles; for notes written by hand,
     // keep the first lines that aren't headings.
@@ -140,7 +183,8 @@ enum UpdateCheck {
 }
 
 enum UpdateFailure: Error, Equatable {
-    case noChecksum, mismatch, wrongApp, unsigned
+    case noChecksum, mismatch, wrongApp, unsigned, rateLimited
+    case serverError(Int)
     case readOnly(String)
 
     var message: String {
@@ -149,6 +193,8 @@ enum UpdateFailure: Error, Equatable {
         case .mismatch: return tr("The download didn't match its checksum, so it wasn't installed.")
         case .wrongApp: return tr("The download isn't this app, or isn't the version announced, so it wasn't installed.")
         case .unsigned: return tr("The downloaded app failed its signature check, so it wasn't installed.")
+        case .rateLimited: return tr("GitHub rate limit reached. Try again in a few minutes.")
+        case .serverError(let code): return tr("GitHub returned status %d. Try again later.", code)
         case .readOnly(let folder): return tr("Can't replace the app in %@. Download the new version from the release page.", folder)
         }
     }
@@ -180,6 +226,8 @@ final class Updater: ObservableObject {
     private var timer: Timer?
     private let defaults = UserDefaults.standard
     private static let checkedKey = "updates.lastChecked"
+    private static let etagKey = "updates.latestETag"
+    private static let cachedReleaseKey = "updates.latestReleaseJSON"
     private static let skippedKey = "updates.skippedVersion"
     private static let remindedKey = "updates.remindedVersion"
     private static let installingKey = "updates.installingVersion"
@@ -248,11 +296,32 @@ final class Updater: ObservableObject {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
+            if let etag = defaults.string(forKey: Self.etagKey),
+               defaults.data(forKey: Self.cachedReleaseKey) != nil {
+                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
             let (data, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            // 404: the repository has no releases yet.
-            guard (200..<300).contains(status) || status == 404 else { throw URLError(.badServerResponse) }
-            let found = status == 404 ? nil : try UpdateCheck.offer(from: data)
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            let found: UpdateOffer?
+            if status == 304, let cached = defaults.data(forKey: Self.cachedReleaseKey) {
+                found = try UpdateCheck.offer(from: cached)
+            } else if (200..<300).contains(status) {
+                if let etag = http?.value(forHTTPHeaderField: "ETag") {
+                    defaults.set(etag, forKey: Self.etagKey)
+                    defaults.set(data, forKey: Self.cachedReleaseKey)
+                }
+                found = try UpdateCheck.offer(from: data)
+            } else if status == 404 {
+                // 404: the repository has no releases yet.
+                found = nil
+            } else if status == 403 || status == 429 {
+                // Shared NAT/proxy IPs frequently exhaust unauthenticated api.github.com
+                // quota (60 req/hr). Fall back to github.com's public release endpoints.
+                found = try await fetchLatestViaWeb()
+            } else {
+                throw UpdateFailure.serverError(status)
+            }
             latest = found
             let newer = found.flatMap { UpdateCheck.isNewer($0.version, than: current) ? $0 : nil }
             lastChecked = .now
@@ -266,8 +335,48 @@ final class Updater: ObservableObject {
             }
         } catch {
             phase = .idle
-            problem = tr("Couldn't check for updates: %@", error.localizedDescription)
+            if let failure = error as? UpdateFailure {
+                problem = failure.message
+            } else {
+                problem = tr("Couldn't check for updates: %@", error.localizedDescription)
+            }
         }
+    }
+
+    private func fetchLatestViaWeb() async throws -> UpdateOffer? {
+        guard let latestURL = URL(string: "https://github.com/\(repository)/releases/latest") else {
+            throw UpdateFailure.rateLimited
+        }
+        var latestReq = URLRequest(url: latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        latestReq.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
+        let (_, latestResp) = try await URLSession.shared.data(for: latestReq)
+        guard let latestHTTP = latestResp as? HTTPURLResponse else { throw UpdateFailure.rateLimited }
+        if latestHTTP.statusCode == 404 { return nil }
+        guard (200..<300).contains(latestHTTP.statusCode) else {
+            throw latestHTTP.statusCode == 429 ? UpdateFailure.rateLimited : UpdateFailure.serverError(latestHTTP.statusCode)
+        }
+        guard let tag = UpdateCheck.tag(fromReleaseURL: latestHTTP.url) else { return nil }
+
+        guard let assetsURL = URL(string: "https://github.com/\(repository)/releases/expanded_assets/\(tag)") else {
+            return nil
+        }
+        var assetsReq = URLRequest(url: assetsURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        assetsReq.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
+        let (assetsData, assetsResp) = try await URLSession.shared.data(for: assetsReq)
+        guard let assetsHTTP = assetsResp as? HTTPURLResponse, (200..<300).contains(assetsHTTP.statusCode) else {
+            throw UpdateFailure.serverError((assetsResp as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        let html = String(decoding: assetsData, as: UTF8.self)
+        var atomXML: String?
+        if let atomURL = URL(string: "https://github.com/\(repository)/releases.atom") {
+            var atomReq = URLRequest(url: atomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+            atomReq.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
+            if let (atomData, atomResp) = try? await URLSession.shared.data(for: atomReq),
+               let atomHTTP = atomResp as? HTTPURLResponse, (200..<300).contains(atomHTTP.statusCode) {
+                atomXML = String(decoding: atomData, as: UTF8.self)
+            }
+        }
+        return UpdateCheck.offer(fromWebTag: tag, repository: repository, expandedAssetsHTML: html, atomXML: atomXML)
     }
 
     func skip() {

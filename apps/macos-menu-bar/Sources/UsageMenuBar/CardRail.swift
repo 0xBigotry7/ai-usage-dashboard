@@ -63,6 +63,7 @@ struct CardRail<Content: View>: View {
                 .frame(width: proxy.size.width + 2 * cardLiftRoom, alignment: .leading)
                 .coordinateSpace(.named(cardRailSpace))
                 .mask { RailEdges(before: offset > 2, after: offset < limit - 2).padding(.top, -headroom) }
+                .background(NoWindowDrag())
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 8)

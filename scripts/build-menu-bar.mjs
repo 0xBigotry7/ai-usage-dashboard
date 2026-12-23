@@ -161,6 +161,8 @@ await writeFile(
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSUserNotificationAlertStyle</key>
+  <string>alert</string>
   <key>UsageHubUpdateRepository</key>
   <string>${updateRepository}</string>
   <key>UsageHubBuildOrigin</key>

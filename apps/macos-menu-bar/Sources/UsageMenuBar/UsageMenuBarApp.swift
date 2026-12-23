@@ -287,6 +287,7 @@ final class UsageStore: ObservableObject {
     @Published var notificationsEnabled = false
     @Published var notificationThreshold = 80
     @Published var notificationMessage: String?
+    @Published var notificationNeedsSystemSettings = false
     @Published var collectorFailure: String?
     // The switch at the bottom of the sidebar. Off stops the collector this
     // app started, not only the reads, and stays off across launches. One
@@ -584,20 +585,58 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    nonisolated static func isNotificationsNotAllowedError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == UNErrorDomain && nsError.code == UNError.Code.notificationsNotAllowed.rawValue
+    }
+
+    func openNotificationSettings() {
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.aiusage.dashboard.menubar"
+        let encoded = bundleID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? bundleID
+        let urls = [
+            URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(encoded)"),
+            URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension"),
+        ].compactMap { $0 }
+        for url in urls where NSWorkspace.shared.open(url) { return }
+    }
+
     func setNotificationsEnabled(_ enabled: Bool) async {
         if !enabled {
             notificationsEnabled = false
             notificationMessage = nil
+            notificationNeedsSystemSettings = false
             pendingNotificationKeys.removeAll()
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
             return
         }
 
+        let center = UNUserNotificationCenter.current()
+        let currentSettings = await center.notificationSettings()
+        switch currentSettings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            notificationsEnabled = true
+            notificationMessage = nil
+            notificationNeedsSystemSettings = false
+            defaults.set(true, forKey: PreferenceKey.notificationsEnabled)
+            evaluateQuotaNotifications()
+            return
+        case .denied:
+            notificationsEnabled = false
+            notificationNeedsSystemSettings = true
+            defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
+            notificationMessage = tr("Allow notifications in System Settings")
+            return
+        case .notDetermined:
+            break
+        @unknown default:
+            break
+        }
+
         do {
-            let granted = try await UNUserNotificationCenter.current()
-                .requestAuthorization(options: [.alert, .sound])
+            let granted = try await center.requestAuthorization(options: [.alert, .sound])
             notificationsEnabled = granted
             defaults.set(granted, forKey: PreferenceKey.notificationsEnabled)
+            notificationNeedsSystemSettings = !granted
             notificationMessage = granted ? nil : tr("Allow notifications in System Settings")
             if granted {
                 evaluateQuotaNotifications()
@@ -605,7 +644,39 @@ final class UsageStore: ObservableObject {
         } catch {
             notificationsEnabled = false
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
-            notificationMessage = tr("Could not enable quota alerts")
+            if Self.isNotificationsNotAllowedError(error) {
+                notificationNeedsSystemSettings = true
+                notificationMessage = tr("Allow notifications in System Settings")
+            } else {
+                notificationNeedsSystemSettings = false
+                notificationMessage = tr("Could not enable quota alerts")
+            }
+            NSLog("Usage menu notification authorization failed: %@", String(describing: error))
+        }
+    }
+
+    func refreshNotificationAuthorizationOnActivation() async {
+        guard notificationNeedsSystemSettings || defaults.bool(forKey: PreferenceKey.notificationsEnabled) else { return }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            notificationsEnabled = true
+            notificationMessage = nil
+            notificationNeedsSystemSettings = false
+            defaults.set(true, forKey: PreferenceKey.notificationsEnabled)
+            evaluateQuotaNotifications()
+        case .denied:
+            notificationsEnabled = false
+            notificationNeedsSystemSettings = true
+            notificationMessage = tr("Allow notifications in System Settings")
+            defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
+        case .notDetermined:
+            if !notificationNeedsSystemSettings {
+                notificationsEnabled = false
+                defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
+            }
+        @unknown default:
+            break
         }
     }
 
@@ -634,6 +705,7 @@ final class UsageStore: ObservableObject {
             notificationMessage = nil
         case .denied:
             notificationsEnabled = false
+            notificationNeedsSystemSettings = true
             notificationMessage = tr("Notifications are disabled in System Settings")
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
         case .notDetermined:
@@ -1302,7 +1374,18 @@ private struct MenuBarPanel: View {
                         set: { store.setNotificationThreshold($0) }
                     )
                 }
-                if let message = store.notificationMessage { SettingsIssue(message) }
+                if let message = store.notificationMessage {
+                    HStack(alignment: .center, spacing: 8) {
+                        SettingsIssue(message)
+                        if store.notificationNeedsSystemSettings {
+                            Button(tr("Open Notification Settings")) {
+                                store.openNotificationSettings()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
             }
             SettingsGroup(tr("Startup")) {
                 SettingsRow(tr("Launch at login")) {
@@ -3298,16 +3381,31 @@ private struct WidgetPoolDetail: View {
     }
 }
 
+// Dashboard window that keeps background-drag convenience everywhere except
+// inside interactive drag regions (card reordering, card order list, card rail).
+@MainActor
+private final class DashboardWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            isMovableByWindowBackground = !NoWindowDragRegistry.contains(point: event.locationInWindow, in: self)
+        } else if event.type == .leftMouseUp {
+            isMovableByWindowBackground = true
+        }
+        super.sendEvent(event)
+    }
+}
+
 // The app outside SwiftUI: the dashboard window, the menu bar item, the notch
 // panel, the Dock icon and the bundled collector. SwiftUI's own scenes can't do
 // any of these the way a background app needs them.
 @MainActor
-private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
+private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private(set) lazy var store = UsageStore()
     private var dashboardWindow: NSWindow?
     private var dashboardCloseObserver: NSObjectProtocol?
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
     private var collectorHealthTimer: Timer?
@@ -3328,7 +3426,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
         let width = min(1400, (NSScreen.main?.visibleFrame.width ?? 1400) - 40)
         // Tall enough for the sidebar to show every page without scrolling.
         let height = min(690, (NSScreen.main?.visibleFrame.height ?? 690) - 40)
-        let window = NSWindow(
+        let window = DashboardWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false
@@ -3363,6 +3461,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
             if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
         }
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
+            UNUserNotificationCenter.current().delegate = self
             if !Updater.shared.reopenedByItself { showDashboard() }
             updateMenuVisibility()
             DesktopPreferences.shared.shareLanguageWithWidget()
@@ -3371,6 +3470,11 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in
                     self?.updateMenuVisibility()
                     DesktopPreferences.shared.shareLanguageWithWidget()
+                }
+            }
+            activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    await self?.store.refreshNotificationAuthorizationOnActivation()
                 }
             }
         }
@@ -3453,6 +3557,14 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
     }
 
     private func updateNotchPanel() {

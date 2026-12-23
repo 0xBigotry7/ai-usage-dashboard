@@ -68,13 +68,17 @@ test("Codex reads quota-only events, skips unrelated limits and drops expired wi
   const now = Date.now();
   const event = (limit_id, timestamp) => JSON.stringify({
     type: "event_msg", timestamp: new Date(timestamp).toISOString(),
-    payload: { type: "token_count", rate_limits: { limit_id,
+    payload: { type: "token_count", rate_limits: { limit_id, plan_type: "prolite",
+      credits: { has_credits: true, unlimited: false, balance: "61079.1389530000" },
       secondary: { used_percent: 27, window_minutes: 10080, resets_at: Math.floor(now / 1000) + 60 },
     } },
   }) + "\n";
   await writeFile(file, event("codex", now - 5000));
   const read = time => collectByMethod({ id: "codex" }, "passive", { CODEX_HOME: dir }, forbidden, time);
-  assert.equal((await read(now))[0].windows[0].id, "weekly");
+  const first = (await read(now))[0];
+  assert.equal(first.windows[0].id, "weekly");
+  assert.equal(first.plan, "Pro Lite");
+  assert.deepEqual(first.balance, { label: "Available credits", value: 61079.138953, unit: "credits" });
   await appendFile(file, event("other", now - 1000) + "{");
   assert.equal((await read(now))[0].updatedAt, new Date(now - 5000).toISOString());
   assert.equal((await read(now + 61000))[0].windows.length, 0);

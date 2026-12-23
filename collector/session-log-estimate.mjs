@@ -226,7 +226,17 @@ async function readTokenCountRecords(path) {
             window.resetsAtMs > timestamp + window.windowSeconds * 1000 + 300000) return [];
         return [{ ...window, usedPercent: used }];
       });
-      if (windows.length) latestQuota = { timestamp, windows };
+      const rawBalance = limits.credits?.balance;
+      const balanceNum = rawBalance === null || rawBalance === undefined || rawBalance === "" ? NaN : Number(rawBalance);
+      const credits = limits.credits && typeof limits.credits === "object" && Number.isFinite(balanceNum)
+        ? {
+            balance: balanceNum,
+            has_credits: Boolean(limits.credits.has_credits),
+            unlimited: Boolean(limits.credits.unlimited),
+          }
+        : null;
+      const planType = typeof limits.plan_type === "string" && limits.plan_type.trim() ? limits.plan_type.trim() : null;
+      if (windows.length) latestQuota = { timestamp, windows, credits, planType };
     }
     const totalTokens = finiteTokenCount(
       event.payload?.info?.total_token_usage?.total_tokens,

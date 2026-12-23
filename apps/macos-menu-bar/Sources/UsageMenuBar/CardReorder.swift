@@ -94,6 +94,125 @@ struct CardLook: Equatable {
     }
 }
 
+// Regions where a drag operates on the content (card reorder, card order list,
+// horizontal card rail) rather than moving the window via its background.
+@MainActor
+enum NoWindowDragRegistry {
+    private static var views = NSHashTable<NSView>.weakObjects()
+
+    static func register(_ view: NSView) { views.add(view) }
+    static func unregister(_ view: NSView) { views.remove(view) }
+
+    static func contains(point windowPoint: NSPoint, in window: NSWindow) -> Bool {
+        for view in views.allObjects {
+            guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+            let local = view.convert(windowPoint, from: nil)
+            if view.bounds.contains(local) { return true }
+        }
+        return false
+    }
+}
+
+private final class NoWindowDragNSView: NSView {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { NoWindowDragRegistry.register(self) }
+        else { NoWindowDragRegistry.unregister(self) }
+    }
+
+    deinit {
+        // NSHashTable<NSView>.weakObjects() drops deallocated views automatically.
+    }
+}
+
+struct NoWindowDrag: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NoWindowDragNSView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+// AppKit drag capture for a reorderable row in CardOrderList. Because the
+// dashboard window has `isMovableByWindowBackground = true`, a pure SwiftUI
+// DragGesture loses the mouseDown to AppKit's window drag; handling the press
+// in an NSView with `mouseDownCanMoveWindow = false` keeps the window still
+// and tracks the pointer 1:1 in both the window and the menu bar popover.
+private struct LineDragHandle: NSViewRepresentable {
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (CGFloat) -> Void
+    let onCancelled: () -> Void
+
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        view.onCancelled = onCancelled
+        return view
+    }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        view.onCancelled = onCancelled
+    }
+
+    final class HandleView: NSView {
+        var onChanged: (CGFloat) -> Void = { _ in }
+        var onEnded: (CGFloat) -> Void = { _ in }
+        var onCancelled: () -> Void = {}
+        private var startY: CGFloat?
+        private var dragging = false
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: dragging ? .closedHand : .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            startY = NSEvent.mouseLocation.y
+            dragging = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let startY else { return }
+            let dy = startY - NSEvent.mouseLocation.y
+            if !dragging {
+                guard abs(dy) >= 3 else { return }
+                dragging = true
+                NSCursor.closedHand.push()
+            }
+            onChanged(dy)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let startY else { return }
+            let dy = startY - NSEvent.mouseLocation.y
+            let wasDragging = dragging
+            finishDrag()
+            if wasDragging { onEnded(dy) }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil, dragging {
+                finishDrag()
+                onCancelled()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        private func finishDrag() {
+            startY = nil
+            if dragging {
+                dragging = false
+                NSCursor.pop()
+            }
+        }
+    }
+}
+
 // Click a card to open it; hold it, then drag it to the place of another.
 // The click goes on first: attached after the hold, it is never seen. The
 // hold comes before the card's own lines, which take a drag that starts at
@@ -137,6 +256,7 @@ struct CardMove: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
         content
             // The light goes on the card's plate, under what the card shows.
+            .background(NoWindowDrag())
             .environment(\.cardLight, CardLight(strength: look.sheen, edge: look.glint, follows: !reduceMotion, pointer: pointer))
             .environment(\.markPlaying, pointed == id && shift == nil)
             .environment(\.cardHeld, shift != nil)
@@ -201,12 +321,12 @@ struct LineMove: ViewModifier {
     // The line being dragged, shared by the lines of one list.
     @Binding var landing: Landing?
     let commit: ([String]) -> Void
-    @GestureState private var shift: CGSize?
+    @State private var shift: CGFloat?
 
     // Same idea as CardMove's, one axis only.
-    private func landingPlace(_ translation: CGSize) -> Int? {
+    private func landingPlace(_ dy: CGFloat) -> Int? {
         guard let from = order.firstIndex(of: id) else { return nil }
-        return max(0, min(order.count - 1, from + Int((translation.height / lineHeight).rounded())))
+        return max(0, min(order.count - 1, from + Int((dy / lineHeight).rounded())))
     }
 
     func body(content: Content) -> some View {
@@ -215,33 +335,41 @@ struct LineMove: ViewModifier {
         let room = CGFloat(makingRoom(index, for: landing, in: order) - index) * lineHeight
         content
             // Solid while held, so the line it passes over does not show through.
+            .background(NoWindowDrag())
             .background(shape.fill(.thickMaterial).opacity(shift == nil ? 0 : 1))
             .overlay(shape.strokeBorder(Color.primary.opacity(shift == nil ? 0 : 0.4), lineWidth: 1.5).allowsHitTesting(false))
-            .scaleEffect(shift == nil ? 1 : 1.02)
-            .shadow(color: .black.opacity(shift == nil ? 0 : 0.35), radius: 10, y: 5)
-            .offset(y: shift?.height ?? room)
-            .zIndex(shift == nil ? 0 : 1)
-            .animation(.easeOut(duration: 0.15), value: shift == nil)
-            .animation(.easeOut(duration: 0.18), value: room)
-            .onChange(of: shift) { _, shift in
-                if let shift, let to = landingPlace(shift) {
-                    let next = Landing(id: id, to: to)
-                    if landing != next { landing = next }
-                } else if landing?.id == id {
-                    landing = nil
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 3)
-                    .updating($shift) { value, shift, _ in shift = value.translation }
-                    .onEnded { value in
-                        guard let from = order.firstIndex(of: id), let to = landingPlace(value.translation) else { return }
+            .overlay {
+                LineDragHandle(
+                    onChanged: { dy in
+                        shift = dy
+                        if let to = landingPlace(dy) {
+                            let next = Landing(id: id, to: to)
+                            if landing != next { landing = next }
+                        }
+                    },
+                    onEnded: { dy in
+                        shift = nil
+                        guard let from = order.firstIndex(of: id), let to = landingPlace(dy) else {
+                            if landing?.id == id { landing = nil }
+                            return
+                        }
                         withAnimation(.easeOut(duration: 0.2)) {
                             landing = nil
                             if to != from { commit(moved(order, from: from, to: to)) }
                         }
+                    },
+                    onCancelled: {
+                        shift = nil
+                        if landing?.id == id { landing = nil }
                     }
-            )
+                )
+            }
+            .scaleEffect(shift == nil ? 1 : 1.02)
+            .shadow(color: .black.opacity(shift == nil ? 0 : 0.35), radius: 10, y: 5)
+            .offset(y: shift ?? room)
+            .zIndex(shift == nil ? 0 : 1)
+            .animation(.easeOut(duration: 0.15), value: shift == nil)
+            .animation(.easeOut(duration: 0.18), value: room)
     }
 }
 

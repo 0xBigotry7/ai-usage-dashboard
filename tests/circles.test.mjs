@@ -182,6 +182,25 @@ test('Public dates use client messages for placeholder zeros without double coun
   assert.deepEqual(data.mix.map(d=>d.messages),[3,5]);
 });
 
+test('Public profiles preserve rich Tokscale stats, providers, MCP servers and devices',async()=>{
+  const {publicDays}=await import('../collector/league/atlas/atlas.mjs');
+  const data=publicDays({
+    user:{username:'19h',displayName:'Kenan',avatarId:'280212',createdAt:'2026-11-17T00:00:00Z',rank:2},
+    stats:{totalTokens:5600,totalCost:12.5,inputTokens:100,outputTokens:200,cacheReadTokens:5000,cacheWriteTokens:300,reasoningTokens:0,activeDays:10,sessionCount:40,submissionCount:5},
+    clients:['claude','codex'],
+    models:['claude-opus-5-6'],
+    mcpServers:['browse'],
+    modelUsage:[{model:'claude-opus-5-6',tokens:5600,cost:12.5,percentage:100}],
+    devices:[{displayName:'Unnamed device',totalTokens:5600,totalCost:12.5,activeDays:10}],
+    contributions:[{date:'2026-12-23',totals:{tokens:5600,cost:12.5,messages:12},tokenBreakdown:{input:100,output:200,cacheRead:5000,cacheWrite:300,reasoning:0},clients:[{client:'claude',models:{'claude-opus-5-6':{tokens:5600,cost:12.5,messages:12,input:100,output:200,cacheRead:5000,cacheWrite:300,reasoning:0}}}]}],
+  });
+  assert.equal(data.avatarId,'280212');
+  assert.equal(data.stats.totalCost,12.5);
+  assert.deepEqual(data.clients,['claude','codex']);
+  assert.deepEqual(data.mcpServers,['browse']);
+  assert.equal(data.devices.length,1);
+});
+
 test('Community adoption deduplicates tools and tracks previous period separately',async()=>{
   const {cohort}=await import('../collector/league/atlas/atlas.mjs');
   const row=(date,source,model='example')=>({date,source,model,total:42});

@@ -1,7 +1,41 @@
+import UserNotifications
 import XCTest
 @testable import UsageMenuBar
 
 final class UpdaterTests: XCTestCase {
+    func testWebFallbackParsesTagExpandedAssetsAndAtomDate() throws {
+        XCTAssertEqual(
+            UpdateCheck.tag(fromReleaseURL: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.2")),
+            "v0.10.2"
+        )
+        XCTAssertNil(UpdateCheck.tag(fromReleaseURL: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases")))
+        let html = """
+        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip">zip</a></li>
+        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256">sha</a></li>
+        """
+        let atom = """
+        <feed><entry><link href="https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.3"/><updated>2026-12-23T12:00:00Z</updated></entry></feed>
+        """
+        let offer = try XCTUnwrap(UpdateCheck.offer(
+            fromWebTag: "v0.10.3",
+            repository: "0xBigotry7/ai-usage-dashboard",
+            expandedAssetsHTML: html,
+            atomXML: atom
+        ))
+        XCTAssertEqual(offer.version, "0.10.3")
+        XCTAssertEqual(offer.page.absoluteString, "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.3")
+        XCTAssertEqual(offer.archive.absoluteString, "https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip")
+        XCTAssertEqual(offer.checksum?.absoluteString, "https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256")
+        XCTAssertNotNil(offer.publishedAt)
+    }
+
+    func testNotificationsNotAllowedErrorIsDetected() {
+        let denied = NSError(domain: UNErrorDomain, code: UNError.Code.notificationsNotAllowed.rawValue)
+        let other = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)
+        XCTAssertTrue(UsageStore.isNotificationsNotAllowedError(denied))
+        XCTAssertFalse(UsageStore.isNotificationsNotAllowedError(other))
+    }
+
     func testVersionsCompareNumberByNumber() {
         XCTAssertTrue(UpdateCheck.isNewer("v0.10.3", than: "0.10.2"))
         XCTAssertTrue(UpdateCheck.isNewer("0.10.0", than: "0.9.9"))
