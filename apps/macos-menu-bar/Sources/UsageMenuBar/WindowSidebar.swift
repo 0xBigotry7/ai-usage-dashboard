@@ -344,7 +344,7 @@ struct CollectorHealth {
         } else if store.collectorIsStalled {
             (color, word, long) = (.orange, tr("Stalled"), tr("Collector stalled · last cycle %@", time ?? "—"))
         } else if attention > 0 {
-            (color, word, long) = (.orange, tr("%d need attention", attention), tr("Collector running"))
+            (color, word, long) = (.orange, attention == 1 ? tr("%d needs attention", 1) : tr("%d need attention", attention), tr("Collector running"))
         } else {
             (color, word, long) = (.green, tr("Collecting normally"), tr("Collector running"))
         }

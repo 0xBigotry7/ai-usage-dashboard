@@ -54,10 +54,6 @@ private enum LeagueReader {
     }
 }
 
-private func leagueText(_ en: String, _ zh: String) -> String {
-    AppLanguage.current == .simplifiedChinese ? zh : en
-}
-
 struct LeagueAwards {
     let level: Int
     let badges: [Badge]
@@ -93,12 +89,12 @@ struct LeagueAwards {
             previous = day
         }
         badges = [
-            Badge(icon: "sparkles", title: leagueText("Ignition","点火"), goal: leagueText("1M tokens","累计 100 万"), earned: total >= 1_000_000),
-            Badge(icon: "square.stack.3d.up.fill", title: leagueText("Polyglot","多面手"), goal: leagueText("3 named models","3 个已识别模型"), earned: models.count >= 3),
-            Badge(icon: "circle.hexagongrid.fill", title: leagueText("Orbit","多轨并行"), goal: leagueText("3 sources","3 个来源"), earned: sources.count >= 3),
-            Badge(icon: "bolt.fill", title: leagueText("Surge","爆发"), goal: leagueText("100M in a day","单日 1 亿"), earned: (days.values.max() ?? 0) >= 100_000_000),
-            Badge(icon: "flame.fill", title: leagueText("Momentum","持续燃烧"), goal: leagueText("7 consecutive days","连续 7 天"), earned: longest >= 7),
-            Badge(icon: "crown.fill", title: leagueText("Titan","泰坦"), goal: leagueText("10B tokens","累计 100 亿"), earned: total >= 10_000_000_000)
+            Badge(icon: "sparkles", title: tr("Ignition"), goal: tr("1M tokens"), earned: total >= 1_000_000),
+            Badge(icon: "square.stack.3d.up.fill", title: tr("Polyglot"), goal: tr("3 named models"), earned: models.count >= 3),
+            Badge(icon: "circle.hexagongrid.fill", title: tr("Orbit"), goal: tr("3 sources"), earned: sources.count >= 3),
+            Badge(icon: "bolt.fill", title: tr("Surge"), goal: tr("100M in a day"), earned: (days.values.max() ?? 0) >= 100_000_000),
+            Badge(icon: "flame.fill", title: tr("Momentum"), goal: tr("7 consecutive days"), earned: longest >= 7),
+            Badge(icon: "crown.fill", title: tr("Titan"), goal: tr("10B tokens"), earned: total >= 10_000_000_000)
         ]
     }
 }
@@ -111,10 +107,10 @@ private struct LeagueBadges: View {
                 Text("LV " + String(awards.level) + "  /  " + awards.name.uppercased()).bold()
                 Spacer()
                 if awards.remaining > 0 {
-                    Text(leagueText("Next level in ", "距下一级还差 ") + awards.remaining.formatted() + " Token")
+                    Text(tr("Next level in %@ tokens", awards.remaining.formatted()))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text(leagueText("Highest level", "已达最高等级")).foregroundStyle(.secondary)
+                    Text(tr("Highest level")).foregroundStyle(.secondary)
                 }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), alignment: .leading)], spacing: 8) {
@@ -162,18 +158,18 @@ struct LeaguePage: View {
         VStack(spacing:8) {
             HStack {
                 if !classic {
-                    DisclosureGroup(leagueText("Local logs","本地日志"),isExpanded:$showSources) {
+                    DisclosureGroup(tr("Local logs"),isExpanded:$showSources) {
                         controls
                         if !message.isEmpty { Text(message).font(.caption) }
                     }
                 }
                 Spacer()
-                Button(classic ? leagueText("Back","返回") : leagueText("Cards & settings","分享卡与设置")) { classic.toggle() }
+                Button(classic ? tr("Back") : tr("Cards & settings")) { classic.toggle() }
             }.padding(.horizontal,14)
             if classic {
                 ScrollView { reportBody.padding(14) }
             } else {
-                LeagueExplorer(report:report,chinese:AppLanguage.current == .simplifiedChinese,tab:initialTab)
+                LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:initialTab)
                     .id(revision).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
@@ -190,12 +186,12 @@ struct LeaguePage: View {
             controls
             if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             if report.partial {
-                Label(leagueText("Partial logs · observed tokens only", "记录不完整 · 仅统计已读到的用量"), systemImage: "info.circle")
+                Label(tr("Partial logs · observed tokens only"), systemImage: "info.circle")
             }
             Picker("", selection: $range) {
-                Text(leagueText("Today","今天")).tag(0)
-                Text(leagueText("This month","本月")).tag(1)
-                Text(leagueText("Last month","上月")).tag(2)
+                Text(tr("Today")).tag(0)
+                Text(tr("This month")).tag(1)
+                Text(tr("Last month")).tag(2)
             }.labelsHidden().pickerStyle(.segmented)
             LeagueTokscale(period:period,total:total,partial:report.partial)
             LeagueCommunity(period:period,tokens:total,partial:report.partial)
@@ -212,15 +208,15 @@ struct LeaguePage: View {
                 }
                 LeagueBadges(awards: awards)
             } else {
-                ContentUnavailableView(leagueText("No counters for this period","这个周期暂无记录"), systemImage: "chart.bar",
-                    description: Text(leagueText("Select local logs and read them to begin.", "选择来源并读取本地记录。")))
+                ContentUnavailableView(tr("No counters for this period"), systemImage: "chart.bar",
+                    description: Text(tr("Select local logs and read them to begin.")))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(leagueText("Local scan · No automatic uploads", "本地统计 · 不自动上传"), systemImage: "lock.fill")
+            Label(tr("Local scan · No automatic uploads"), systemImage: "lock.fill")
                 .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
                 ForEach(LeagueReader.labels.keys.sorted(), id: \.self) { id in
@@ -229,19 +225,19 @@ struct LeaguePage: View {
                     })).toggleStyle(.checkbox)
                 }
             }.disabled(busy)
-            Toggle(leagueText("Keep daily counters and hashed session keys on this Mac", "本机留存每日统计与会话指纹"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
-            Button(leagueText("Delete saved history for selected tools…","删除所选工具的本地历史…")) { confirmErase = true }
+            Toggle(tr("Keep daily counters and hashed session keys on this Mac"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
+            Button(tr("Delete saved history for selected tools…")) { confirmErase = true }
                 .disabled(selected.isEmpty || busy)
-                .confirmationDialog(leagueText("Delete selected League history and backup? Original logs are untouched.", "删除所选工具的历史统计及备份？原始日志不受影响。"),isPresented:$confirmErase,titleVisibility:.visible) {
-                    Button(leagueText("Delete history","删除历史"),role:.destructive) { Task { await load(erase:true) } }
+                .confirmationDialog(tr("Delete selected League history and backup? Original logs are untouched."),isPresented:$confirmErase,titleVisibility:.visible) {
+                    Button(tr("Delete history"),role:.destructive) { Task { await load(erase:true) } }
                 }
-            Toggle(leagueText("Include all retained logs","读取全部留存日志"),isOn:$fullHistory).toggleStyle(.checkbox).disabled(busy)
+            Toggle(tr("Include all retained logs"),isOn:$fullHistory).toggleStyle(.checkbox).disabled(busy)
             HStack {
-                Button(leagueText("Read selected logs", "读取所选记录")) { Task { await load() } }
+                Button(tr("Read selected logs")) { Task { await load() } }
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
-                Button(leagueText("Import device…","导入设备…")) { importDevice() }.disabled(busy)
+                Button(tr("Import device…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
-                Button(leagueText("Clear view", "清空视图")) {
+                Button(tr("Clear view")) {
                     report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
                 }.disabled(busy)
             }
@@ -275,7 +271,7 @@ struct LeaguePage: View {
                       x.key?.range(of:#"^[a-f0-9]{32}$"#,options:.regularExpression) != nil,
                       x.model.range(of:#"^[a-zA-Z0-9._-]{1,80}$"#,options:.regularExpression) != nil
                 else {throw URLError(.cannotDecodeContentData)}
-                x.device=leagueText("Import ","导入设备 ")+String(index)
+                x.device=tr("Import %d",index)
                 x.observed=nil
                 x.check=nil
                 let id=identity(x)
@@ -287,8 +283,8 @@ struct LeaguePage: View {
             report.partial=report.partial || file.partial
             report.imports=index
             revision=UUID()
-            message=leagueText("Merged locally. A new scan replaces the report.","已在本机合并。重新扫描将替换当前报告。")
-        } catch {message=leagueText("Invalid League export","请选择有效的 League 导出文件")}
+            message=tr("Merged locally. A new scan replaces the report.")
+        } catch {message=tr("Invalid League export")}
     }
 
     private func load(erase: Bool = false) async {
@@ -299,9 +295,9 @@ struct LeaguePage: View {
             revision = UUID()
             showSources=false
             date = Date()
-            message = erase ? leagueText("History deleted","历史已删除") : leagueText("Last read ", "上次读取 ") + date.formatted()
+            message = erase ? tr("History deleted") : tr("Last read %@",localDateTime(date))
         } catch {
-            message = leagueText("Read failed. Check source settings. Previous results retained.", "读取失败，请检查来源设置。已保留原结果。")
+            message = tr("Read failed. Check source settings. Previous results retained.")
         }
     }
 
@@ -309,10 +305,10 @@ struct LeaguePage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(total.formatted()).font(.system(size: 36, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.5).lineLimit(1)
-            Text(leagueText("Tokens including cache", "Token 总量 · 含缓存")).foregroundStyle(.secondary)
+            Text(tr("Tokens including cache")).foregroundStyle(.secondary)
             Picker("", selection: $models) {
-                Text(leagueText("Sources","按来源")).tag(false)
-                Text(leagueText("Models","按模型")).tag(true)
+                Text(tr("Sources")).tag(false)
+                Text(tr("Models")).tag(true)
             }.labelsHidden().pickerStyle(.segmented)
             ForEach(groups.keys.sorted { groups[$0]! > groups[$1]! }, id: \.self) { key in
                 let count = groups[key]!
@@ -328,9 +324,9 @@ struct LeaguePage: View {
         VStack(spacing: 12) {
             card
             HStack {
-                Text(String(card.awards.count) + leagueText(" / 6 badges", " / 6 枚徽章")).font(.caption)
+                Text(tr("%d / 6 badges", card.awards.count)).font(.caption)
                 Spacer()
-                Button(leagueText("Save PNG…","保存 PNG…")) { save(card) }
+                Button(tr("Save PNG…")) { save(card) }
             }
         }.frame(width: 240)
     }
@@ -347,7 +343,7 @@ struct LeaguePage: View {
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
             else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: url, options: .atomic)
-        } catch { message = leagueText("Could not save PNG.", "图片保存失败。") }
+        } catch { message = tr("Could not save PNG") }
     }
 }
 

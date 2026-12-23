@@ -9,7 +9,7 @@
 **一眼看清每个 AI 订阅还剩多少：配额窗口、重置倒计时、余额、真实 token
 用量 —— 全部在本机采集，按你的方式呈现。**
 
-**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 侧栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，Mac 与网页均支持导入多设备报告。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
+**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 边栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，Mac 与网页均支持导入多设备报告。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
 
 **[League 本地历史](docs/league.md#local-history)** · 读取普通和压缩的 Codex 日志，按天保留本地用量。查看个人趋势、模型明细和排行榜无需上传用量。
 
@@ -169,7 +169,7 @@ open "dist/AI Usage Dashboard Menu Bar.app"
   再查询。见[采集方式](apps/macos-menu-bar/README.zh-CN.md#选择采集方式)。
 - **更新由你决定**：提醒、自动安装，或只在你点的时候检查。自己构建的版本不会被
   自动替换。
-- **一个总开关**：点侧栏底部的开关，应用自带的采集器随即停止；在你重新打开之前，
+- **一个总开关**：点边栏底部的开关，应用自带的采集器随即停止；在你重新打开之前，
   应用什么都不读。
 
 每一项的细节见 [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)。

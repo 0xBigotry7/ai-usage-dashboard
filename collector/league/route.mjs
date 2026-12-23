@@ -75,7 +75,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
 }
 
 const assets = new Map([
-  ...['index.html','start.mjs','atlas.mjs','circles.mjs','atlas.css','qr.vendor','catalog.json','DATA-NOTICES.txt','QR-NOTICE.txt']
+  ...['index.html','start.mjs','atlas.mjs','circles.mjs','language.mjs','words.mjs','atlas.css','qr.vendor','catalog.json','DATA-NOTICES.txt','QR-NOTICE.txt']
     .map(file=>['atlas/'+file,'atlas/'+file]),
   ['', 'index.html'],
   ['awards.mjs', 'awards.mjs'],

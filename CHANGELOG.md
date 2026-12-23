@@ -48,7 +48,8 @@ the version links below resolve once their tags are pushed.
 - Eight languages: English, Simplified and Traditional Chinese, Japanese,
   Korean, Arabic (laid out right to left), Spanish and French. The app follows
   the system unless one is chosen under Appearance › Language, and the desktop
-  widget follows the app.
+  widget follows the app. That covers the help and field names on the Sources
+  page, which the collector supplies in English.
 - The window is the system's glass, with a setting for how clear or frosted the
   cards are, and follows light and dark mode. Marks and rings use each source's
   own brand color.
@@ -88,6 +89,7 @@ the version links below resolve once their tags are pushed.
 
 - League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
 - Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
+- The League page speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back.
 - League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
 - AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.

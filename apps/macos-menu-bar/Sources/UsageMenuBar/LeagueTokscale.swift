@@ -44,10 +44,6 @@ private struct TokscaleState: Decodable {
     let boards: [TokscaleBoard]
 }
 
-private func tokText(_ en:String,_ zh:String) -> String {
-    AppLanguage.current == .simplifiedChinese ? zh : en
-}
-
 struct LeagueTokscale: View {
     let period: String
     let total: Int
@@ -61,24 +57,24 @@ struct LeagueTokscale: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Text(tokText("Tokscale · Local comparison","Tokscale · 本地试排")).font(.headline)
-            Text(tokText("Daily public scores. Your usage stays on this device.","公开榜每日更新，你的用量仅在本机参与试排。")).font(.caption).foregroundStyle(.secondary)
+            Text(tr("Tokscale · Local comparison")).font(.headline)
+            Text(tr("Daily public scores. Your usage stays on this device.")).font(.caption).foregroundStyle(.secondary)
             if state?.enabled == false {
-                Text(tokText("Downloads paused. Resume in Download settings.","下载已暂停，可在下载设置中恢复。"))
+                Text(tr("Downloads paused. Resume in Download settings."))
             }
             if problem {
-                Button(tokText("Collector unavailable · Retry","本机采集器不可用 · 重试")) { Task { await command("open") } }
+                Button(tr("Collector unavailable · Retry")) { Task { await command("open") } }
             }
             if let state, state.enabled {
                 if state.busy {
-                    HStack { ProgressView().controlSize(.small); Text(tokText("Downloading public scores…","正在下载公开榜…")) }
+                    HStack { ProgressView().controlSize(.small); Text(tr("Downloading public scores…")) }
                 } else if state.failed {
-                    Text(tokText("Some boards could not be verified. Showing saved snapshots where available.","部分榜单未通过校验，保留已有快照。"))
+                    Text(tr("Some boards could not be verified. Showing saved snapshots where available."))
                 }
                 if let board = state.boards.first(where: { $0.period == period }), !board.scores.isEmpty {
                     let tokens = includeMe ? total : 0
                     if total > 0 {
-                        Toggle(tokText("Insert my observed total locally","在本机插入我的用量"),isOn:$includeMe).toggleStyle(.checkbox)
+                        Toggle(tr("Insert my observed total locally"),isOn:$includeMe).toggleStyle(.checkbox)
                     }
                     TokscalePanel(board:board,total:tokens,partial:partial)
                     if let rank = board.position(tokens),
@@ -86,25 +82,25 @@ struct LeagueTokscale: View {
                            tied:1+board.scores.filter { $0 == tokens }.count,local:true,partial:partial) {
                         LeagueChallenge(season:season)
                     }
-                    Button(tokText("Save leaderboard PNG…","保存榜单 PNG…")) {
+                    Button(tr("Save leaderboard PNG…")) {
                         save(board,tokens)
                     }
                 } else if !state.busy {
-                    Text(tokText("No verified scores for this period.","这个周期暂无可用成绩。"))
+                    Text(tr("No verified scores for this period."))
                 }
                 TimelineView(.periodic(from:.now,by:10)) { tick in
-                    Button(tokText("Refresh public boards","更新公开榜")) { Task { await command("refresh") } }
+                    Button(tr("Refresh public boards")) { Task { await command("refresh") } }
                         .disabled(changing || state.busy || tick.date.timeIntervalSince1970*1000 < Double(state.last)+120000)
                 }
             }
-            DisclosureGroup(tokText("Download settings","下载设置")) {
-                Text(tokText("Tokscale sees your IP. Pausing clears the cache.","Tokscale 可见 IP。暂停下载会清除榜单缓存。")).font(.caption)
-                Button(state?.enabled == true ? tokText("Pause downloads","暂停下载") : tokText("Resume daily downloads","恢复每日下载")) {
+            DisclosureGroup(tr("Download settings")) {
+                Text(tr("Tokscale sees your IP. Pausing clears the cache.")).font(.caption)
+                Button(state?.enabled == true ? tr("Pause downloads") : tr("Resume daily downloads")) {
                     Task { await command(state?.enabled == true ? "off" : "on") }
                 }.disabled(changing || state == nil)
             }
         }.padding(13).background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
-        .alert(tokText("Could not save PNG","无法保存图片"),isPresented:$saveError) { Button("OK") {} }
+        .alert(tr("Could not save PNG"),isPresented:$saveError) { Button(tr("OK")) {} }
         .task {
             while !Task.isCancelled {
                 if !changing { await command(state == nil ? "open" : "status") }
@@ -207,10 +203,10 @@ struct TokscalePanel: View {
                     .help(row.tokens.formatted())
             }
             if poster { Spacer(minLength:6) }
-            Text(rank == nil ? tokText("Public snapshot","公开榜快照") :
-                    tokText("Local insertion · not submitted","本地试排 · 未提交") + (partial ? tokText(" · partial logs"," · 部分日志") : ""))
+            Text(rank == nil ? tr("Public snapshot") :
+                    tr(partial ? "Local insertion · not submitted · partial logs" : "Local insertion · not submitted"))
                 .foregroundStyle(mint).font(.caption.bold()).padding(.top,8)
-            Text("Tokscale · \(board.scores.count) " + tokText("public accounts","个公开账号") + " · " + board.stamp)
+            Text(tr("Tokscale · %d public accounts · %@",board.scores.count,board.stamp))
                 .font(.caption2).foregroundStyle(.white.opacity(0.72)).padding(.top,4)
         }.padding(poster ? 22 : 14).font(.system(size:13)).foregroundStyle(.white)
             .background(Color(red:0.046,green:0.068,blue:0.113), in:RoundedRectangle(cornerRadius:14))
