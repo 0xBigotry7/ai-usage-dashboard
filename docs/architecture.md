@@ -44,6 +44,15 @@ rounds the last good reading stays up, keeps its original time, and says that
 it is retrying; the third replaces it with the error. One source failing or
 backing off never delays another.
 
+Sleep is not an outage. A Mac with its lid closed wakes for a few seconds every
+so often, long enough to send a request and too short to hear back.
+`collector/sleep-watch.mjs` notices a sleep by a timer that fires far too late.
+A failure during one, or in the first minute after it, isn't counted: the last
+reading stays up with its original time. Each wake is followed by three rounds,
+one after another, which skip any back-off left from before and leave sources
+that aren't due alone. The macOS app reads the collector every few seconds
+meanwhile.
+
 On macOS, `collector/collection-method.mjs` sits in front of that clock. It
 applies the method picked for a source (default, passive, hybrid or active) and
 decides whether a local reading is good enough or the account is asked. See

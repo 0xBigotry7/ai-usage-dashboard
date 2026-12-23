@@ -6,12 +6,17 @@
 //   answer        -> next attempt after the poll interval
 //   brief failure -> one retry after 3 s, then 2, 5, 10, 30 min apart
 //   not signed in -> no quick retry: only the user can fix it
+//   asleep        -> a failure around it says nothing about the source: it isn't
+//                    counted, and a wake ends any wait left over from before
 
 const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_RETRY_DELAY_MS = 3_000;
 const DEFAULT_BACKOFF_MS = [2 * 60_000, 5 * 60_000, 10 * 60_000, 30 * 60_000];
 // Failed rounds before the last good reading gives way to the error.
 const DEFAULT_FAILURE_THRESHOLD = 3;
+// After a wake the network needs a moment to come back.
+const DEFAULT_WAKE_GRACE_MS = 60_000;
+const DEFAULT_WAKE_RETRY_MS = 10_000;
 
 function waitFor(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -61,6 +66,9 @@ export function createProviderRefreshCoordinator({
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
   backoffMs = DEFAULT_BACKOFF_MS,
   failureThreshold = DEFAULT_FAILURE_THRESHOLD,
+  wakeGraceMs = DEFAULT_WAKE_GRACE_MS,
+  wakeRetryMs = DEFAULT_WAKE_RETRY_MS,
+  sleptSince = () => false,
 } = {}) {
   const providerState = new Map();
 
@@ -101,6 +109,7 @@ export function createProviderRefreshCoordinator({
       lastResult: null,
       nextManualAttemptAt: 0,
       nextAttemptAt: 0,
+      attemptedAt: 0,
     };
     providerState.set(adapter.id, state);
 
@@ -116,10 +125,13 @@ export function createProviderRefreshCoordinator({
       force &&
       configurationFailure &&
       nowMs >= state.nextManualAttemptAt;
+    const wokeWhileBackingOff =
+      state.failureCount > 0 && sleptSince(state.attemptedAt);
     if (
       state.lastResult &&
       nowMs < state.nextAttemptAt &&
-      !canRetryConfiguration
+      !canRetryConfiguration &&
+      !wokeWhileBackingOff
     ) {
       return state.lastResult;
     }
@@ -128,12 +140,25 @@ export function createProviderRefreshCoordinator({
     }
 
     let result = await collectOnce(adapter, env);
-    if (!isTransientError(result)) {
-      return acceptResult(state, result, intervalMs);
+    if (isTransientError(result)) {
+      await wait(retryDelayMs);
+      result = await collectOnce(adapter, env);
+    }
+    state.attemptedAt = currentTime();
+
+    // The computer slept through this round, or had only just woken up. A
+    // request cut off by that times out, and a command line can even report
+    // that nobody is signed in. Keep what is on screen and ask again shortly.
+    if (
+      state.lastResult &&
+      result?.state !== "ready" &&
+      (isTransientError(result) || result?.state !== state.lastResult.state) &&
+      sleptSince(nowMs - wakeGraceMs)
+    ) {
+      state.nextAttemptAt = state.attemptedAt + wakeRetryMs;
+      return state.lastResult;
     }
 
-    await wait(retryDelayMs);
-    result = await collectOnce(adapter, env);
     if (!isTransientError(result)) {
       return acceptResult(state, result, intervalMs);
     }

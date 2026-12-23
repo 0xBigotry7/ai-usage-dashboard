@@ -308,6 +308,8 @@ final class UsageStore: ObservableObject {
     private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
     private var refreshTimer: Timer?
     private var firstRound: Task<Void, Never>?
+    private var wakeObserver: NSObjectProtocol?
+    private var readsAfterWake: Task<Void, Never>?
     // The last good answer, kept on disk while collection is off so the
     // cards still have something to show after a relaunch.
     private var lastPayload: Data?
@@ -402,6 +404,25 @@ final class UsageStore: ObservableObject {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.refresh()
+            }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.readAfterWake() }
+        }
+    }
+
+    // The collector asks its sources again as soon as the Mac wakes. Read it
+    // every so often until it is through, or the cards would show the reading
+    // from before the sleep until the minute timer comes round.
+    private func readAfterWake() {
+        readsAfterWake?.cancel()
+        readsAfterWake = Task {
+            for pause in [3, 5, 7, 10, 10, 10, 10, 10, 10] {
+                try? await Task.sleep(for: .seconds(pause))
+                guard !Task.isCancelled else { return }
+                await refresh()
             }
         }
     }

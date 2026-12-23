@@ -134,6 +134,9 @@ the version links below resolve once their tags are pushed.
 - The web dashboard re-evaluates ages and staleness on a clock, so a page that
   cannot reach the collector stops showing "Live". A failed history request no
   longer holds back fresh usage.
+- Closing the lid no longer turns sources to **Unavailable**. Requests cut off
+  by sleep aren't counted as failures, and a source that failed is asked again
+  as soon as the Mac wakes instead of up to 30 minutes later.
 - Grok Build: a billing period with no usage yet is read as 0% used instead of
   an error.
 - An Antigravity source that is on but has no `agy` executable says it is not
