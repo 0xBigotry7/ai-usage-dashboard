@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+
+const WAKE_LOCK_KEY = "ai-usage-dashboard.display.awake";
 
 type WakeLockSentinelLike = {
   released: boolean;
@@ -6,9 +14,21 @@ type WakeLockSentinelLike = {
   addEventListener?: (type: "release", listener: () => void) => void;
 };
 
+const subscribeToNothing = () => () => {};
+
+function rememberWanted(wanted: boolean) {
+  try {
+    if (wanted) window.localStorage.setItem(WAKE_LOCK_KEY, "on");
+    else window.localStorage.removeItem(WAKE_LOCK_KEY);
+  } catch {
+    // Storage is full or blocked: the choice still holds until the page closes.
+  }
+}
+
 /**
- * Screen wake lock for the dedicated display: user-toggled, re-acquired when
- * the tab becomes visible again, and released on unmount.
+ * Screen wake lock for the dedicated display: user-toggled, remembered in this
+ * browser so a kiosk that restarts stays awake, re-acquired when the browser
+ * drops it or the tab becomes visible again, and released on unmount.
  *
  * Two facts are kept apart: whether the user wants the screen on, and whether
  * a lock is held right now. The browser drops the lock whenever it likes, and
@@ -16,6 +36,13 @@ type WakeLockSentinelLike = {
  */
 export function useWakeLock() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  // False where there is no Wake Lock API: an old browser, or plain http on
+  // another computer's address. Known only in the browser.
+  const wakeLockSupported = useSyncExternalStore(
+    subscribeToNothing,
+    () => "wakeLock" in navigator,
+    () => true,
+  );
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const wakeLockWantedRef = useRef(false);
 
@@ -52,6 +79,27 @@ export function useWakeLock() {
   }, []);
 
   useEffect(() => {
+    try {
+      wakeLockWantedRef.current =
+        window.localStorage.getItem(WAKE_LOCK_KEY) === "on";
+    } catch {
+      // Storage blocked: nothing was remembered.
+    }
+  }, []);
+
+  useEffect(() => {
+    // Wanted and not held on a page in view: the page has just opened, or the
+    // browser dropped the lock. Ask for it; a refusal ends it there.
+    if (
+      !wakeLockActive &&
+      wakeLockWantedRef.current &&
+      document.visibilityState === "visible"
+    ) {
+      void acquireWakeLock();
+    }
+  }, [wakeLockActive, acquireWakeLock]);
+
+  useEffect(() => {
     const handleVisibility = () => {
       if (
         document.visibilityState === "visible" &&
@@ -83,11 +131,13 @@ export function useWakeLock() {
       const sentinel = wakeLockRef.current;
       wakeLockRef.current = null;
       setWakeLockActive(false);
+      rememberWanted(false);
       if (sentinel && !sentinel.released) await sentinel.release();
       return;
     }
     wakeLockWantedRef.current = await acquireWakeLock();
+    if (wakeLockWantedRef.current) rememberWanted(true);
   }
 
-  return { wakeLockActive, toggleWakeLock };
+  return { wakeLockActive, wakeLockSupported, toggleWakeLock };
 }

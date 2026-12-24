@@ -2,21 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   HISTORY_REFRESH_MS,
   LOCAL_COLLECTOR,
+  isSignedOut,
+  nextPollDelay,
   requestHistory,
   requestUsage,
+  stoppedCollector,
   type LoadFailure,
 } from "../../lib/usage-load";
 import type { HistoryPoint, UsagePayload } from "../../lib/usage-types";
 
-export const REFRESH_SECONDS = 60;
 // How often ages and staleness are re-evaluated between loads.
 const CLOCK_TICK_MS = 30_000;
-// The collector may not be up yet when the page opens, and it answers before
-// its first round of reads is done, with an empty list. A hosted copy may be
-// open before the first upload. Look again soon rather than leave the page
-// blank until the next poll, but not for ever.
-const STARTING_RETRY_MS = 2_000;
-const STARTING_RETRIES = 30;
 
 // On this computer the page reads the collector directly; anywhere else it is
 // the hosted copy and reads its own API.
@@ -29,8 +25,11 @@ function getApiBase() {
 
 /**
  * Owns loading the usage snapshot and history: the initial deferred fetch,
- * the 60s poll, stale-response protection (sequence guard + abort), the
+ * the poll, stale-response protection (sequence guard + abort), the
  * visibility-triggered refetch, and the cloud view-code lock state.
+ *
+ * Every finished load sets the time of the next one, and the countdown on the
+ * page reads that same time, so the two cannot drift apart.
  *
  * `now` ticks on its own, so "5m ago" keeps counting and a card turns stale
  * even while the collector cannot be reached and no new data arrives.
@@ -41,13 +40,14 @@ export function useUsageData() {
   const [historyTruncated, setHistoryTruncated] = useState(false);
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [nextPollAt, setNextPollAt] = useState<number | null>(null);
   const [locked, setLocked] = useState(false);
   // Known only in the browser; the server renders the local wording.
   const [hosted, setHosted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  // Loads in a row that brought no readings.
-  const [emptyLoads, setEmptyLoads] = useState(0);
+  // Loads in a row that brought no readings, and whether any are held.
+  const emptyLoadsRef = useRef(0);
+  const hasReadingsRef = useRef(false);
   const manualLoadRef = useRef(false);
   const loadSequenceRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -102,25 +102,39 @@ export function useUsageData() {
     manualLoadRef.current = false;
     setRefreshing(false);
     if ("locked" in answer) {
+      hasReadingsRef.current = false;
       setLocked(true);
       setData(null);
       setFailure(null);
+      // Nothing to ask for until the gate lets this browser in.
+      setNextPollAt(null);
       return "locked" as const;
     }
-    if ("failure" in answer) {
+    const failed = "failure" in answer;
+    if (!failed) hasReadingsRef.current = Boolean(answer.payload.generatedAt);
+    emptyLoadsRef.current = hasReadingsRef.current && !failed
+      ? 0
+      : emptyLoadsRef.current + 1;
+    setNextPollAt(
+      Date.now() +
+        nextPollDelay({
+          waiting: !hasReadingsRef.current,
+          emptyLoads: emptyLoadsRef.current,
+          failed,
+          local: apiBase.length > 0,
+        }),
+    );
+    if (failed) {
       // An HTTP error other than 401 came from behind the gate.
       if (answer.failure.kind === "status") setLocked(false);
       setFailure(answer.failure);
-      setEmptyLoads((value) => value + 1);
       return "failed" as const;
     }
     setData(answer.payload);
-    setEmptyLoads((value) => (answer.payload.generatedAt ? 0 : value + 1));
     setNow(Date.now());
     setLocked(false);
-    setFailure(null);
+    setFailure(stoppedCollector(answer.payload));
     lastLoadedAtRef.current = Date.now();
-    setRefreshSignal((value) => value + 1);
     return "loaded" as const;
   }, [loadHistory]);
 
@@ -136,48 +150,52 @@ export function useUsageData() {
   }, [load]);
 
   useEffect(() => {
-    const initialTimer = window.setTimeout(() => {
-      setHosted(!getApiBase());
-      void load();
+    let mounted = true;
+    const initialTimer = window.setTimeout(async () => {
+      const isHosted = !getApiBase();
+      setHosted(isHosted);
+      // A signed-out hosted page opens on the gate without first being
+      // refused by the data routes.
+      if (isHosted && (await isSignedOut())) {
+        if (mounted) setLocked(true);
+        return;
+      }
+      if (mounted) void load();
     }, 0);
-    const refreshTimer = window.setInterval(() => {
-      // A manual refresh can take a while on the collector. Nothing automatic
-      // may cut it short and hand back the data from before it. A hidden tab
-      // waits: it reads again the moment it is shown.
-      if (!manualLoadRef.current && !document.hidden) void load();
-    }, REFRESH_SECONDS * 1000);
     const clockTimer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
     return () => {
+      mounted = false;
       window.clearTimeout(initialTimer);
-      window.clearInterval(refreshTimer);
       window.clearInterval(clockTimer);
     };
   }, [load]);
 
   useEffect(() => {
-    if (data?.generatedAt || locked || !emptyLoads || emptyLoads > STARTING_RETRIES) return;
+    if (nextPollAt === null) return;
     const timer = window.setTimeout(() => {
-      if (!manualLoadRef.current) void load();
-    }, STARTING_RETRY_MS);
-    return () => window.clearTimeout(timer);
-  }, [data, locked, emptyLoads, load]);
-
-  useEffect(() => {
+      // A manual refresh can take a while on the collector. Nothing automatic
+      // may cut it short and hand back the data from before it. A hidden tab
+      // waits: it reads again the moment it is shown.
+      if (!manualLoadRef.current && !document.hidden) void load();
+    }, Math.max(0, nextPollAt - Date.now()));
     // A wall display or restored tab should show fresh data promptly, but not
     // by cutting off a refresh the user just asked for.
     const handleVisibility = () => {
       if (
         document.visibilityState === "visible" &&
         !manualLoadRef.current &&
-        Date.now() - lastLoadedAtRef.current > 30_000
+        (Date.now() >= nextPollAt ||
+          Date.now() - lastLoadedAtRef.current > 30_000)
       ) {
         void load();
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
-    return () =>
+    return () => {
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", handleVisibility);
-  }, [load]);
+    };
+  }, [nextPollAt, load]);
 
   return {
     data,
@@ -186,7 +204,7 @@ export function useUsageData() {
     failure,
     hosted,
     refreshing,
-    refreshSignal,
+    nextPollAt,
     now,
     locked,
     load,

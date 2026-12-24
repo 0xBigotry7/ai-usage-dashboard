@@ -50,14 +50,27 @@ test("built Workers runtime renders both views and rejects unauthorized requests
     await delay(250);
   }
   assert.ok(ready, `Preview failed to start: ${output}`);
-  for (const route of ["/", "/display"]) {
+  // A page comes from the Worker and a picture from the assets layer, which
+  // does not ask it: both carry the same headers.
+  for (const [route, content] of [["/", /AI Usage Dashboard/], ["/display", /AI Usage Dashboard/], ["/favicon.svg", /<svg/]]) {
     const response = await fetch(origin + route);
     assert.equal(response.status, 200, route);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(response.headers.get(name), value, `${route} ${name}`);
     }
-    assert.match(await response.text(), /AI Usage Dashboard/);
+    assert.match(await response.text(), content);
   }
+  // An address with no page behind it shows the way back to both.
+  const missing = await fetch(`${origin}/Display`);
+  assert.equal(missing.status, 404);
+  const missingPage = await missing.text();
+  assert.match(missingPage, /href="\/"/);
+  assert.match(missingPage, /href="\/display"/);
+  // The app draws no optimized image; the framework's route for them must
+  // still not hand anyone a crash.
+  const image = await fetch(`${origin}/_vinext/image?url=%2Fog.png&w=640&q=75`, { redirect: "manual" });
+  assert.ok(image.status < 500, `image route answered ${image.status}`);
+  await image.arrayBuffer();
   for (const route of ["/api/usage", "/api/history"]) {
     const response = await fetch(origin + route);
     assert.equal(response.status, 401, route);

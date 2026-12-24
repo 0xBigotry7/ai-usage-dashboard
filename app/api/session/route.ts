@@ -14,6 +14,9 @@ export async function GET(request: Request) {
   );
 }
 
+// A view code is a few dozen characters. Nothing longer is taken in.
+const MAX_BODY_BYTES = 1024;
+
 function refusal(error: string, status: number) {
   return Response.json(
     { error },
@@ -36,9 +39,21 @@ export async function POST(request: Request) {
   ) {
     return refusal("https_required", 400);
   }
+  // Only the page's own request. A form on another site can post text or
+  // form fields without asking first, but not this content type.
+  if (!/^application\/json\b/i.test(request.headers.get("content-type") || "")) {
+    return refusal("json_required", 415);
+  }
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
+    return refusal("payload_too_large", 413);
+  }
   let payload: unknown;
   try {
-    payload = await request.json();
+    const body = await request.text();
+    if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
+      return refusal("payload_too_large", 413);
+    }
+    payload = JSON.parse(body);
   } catch {
     return refusal("invalid_json", 400);
   }

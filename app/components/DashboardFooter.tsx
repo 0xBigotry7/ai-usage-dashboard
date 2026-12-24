@@ -3,7 +3,8 @@ import { version as DASHBOARD_VERSION } from "../../package.json";
 
 /**
  * Version line. On this computer it is the collector's; a hosted copy knows
- * only its own. Falls back to the page's version until data arrives.
+ * only its own. Until a collector has answered, it is the page's own version
+ * and says so.
  */
 export const DashboardFooter = memo(function DashboardFooter({
   version,
@@ -19,7 +20,8 @@ export const DashboardFooter = memo(function DashboardFooter({
         Usage layers are never summed · missing observations labeled as such
       </p>
       <p>
-        {hosted ? "Dashboard" : "Collector"} {version || DASHBOARD_VERSION} ·
+        {version && !hosted ? "Collector" : "Dashboard"}{" "}
+        {version || DASHBOARD_VERSION} ·
         auto-refresh every 60s
       </p>
     </footer>

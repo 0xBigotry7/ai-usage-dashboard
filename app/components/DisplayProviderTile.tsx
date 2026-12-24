@@ -9,6 +9,7 @@ import {
   formatTokens,
 } from "../../lib/format";
 import {
+  getPeakWindow,
   getPreferredTokenUsage,
   getTightestWindows,
   isWindowExpired,
@@ -16,6 +17,7 @@ import {
   providerHealth,
   providerRisk,
   providerStateLabel,
+  riskLabel,
   tokenPeriodLabel,
   windowRisk,
   type ResetLookup,
@@ -88,8 +90,13 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
   const windows = getTightestWindows(provider, TILE_WINDOWS);
   const usage = getPreferredTokenUsage(provider);
   const models = usage?.models.slice(0, 2) || [];
-  const risk = providerRisk(provider, warningThreshold);
+  const risk = providerRisk(provider, warningThreshold, now);
+  const peakWindow = getPeakWindow(provider, now);
   const health = providerHealth(provider, now);
+  // A prepaid source is its balance, as on the main page, even when its key
+  // also has a spending limit.
+  const balance =
+    provider.billing === "prepaid" || !windows.length ? provider.balance : null;
   // One word for the tile, worst news first.
   const [state, tone] =
     health === "unavailable"
@@ -98,13 +105,20 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
         ? ["STALE", "warning"]
         : unreachable
           ? ["LAST KNOWN", "warning"]
-          : risk !== "normal"
-            ? ["LOW QUOTA", risk === "critical" ? "danger" : "warning"]
-            : ["LIVE", "live"];
+          : risk !== "normal" && peakWindow
+            ? [
+                riskLabel(peakWindow).toUpperCase(),
+                risk === "critical" ? "danger" : "warning",
+              ]
+            : provider.sourceKind === "manual"
+              ? // Typed in by hand, perhaps days ago: not a live reading.
+                ["MANUAL", "manual"]
+              : ["LIVE", "live"];
 
   return (
     <article
       className={`display-provider display-provider--${risk} ${health === "stale" ? "display-provider--stale" : ""}`}
+      aria-label={provider.name}
       data-provider={provider.id}
       style={{ "--provider-accent": brandAccent(provider) } as React.CSSProperties}
     >
@@ -121,7 +135,12 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
         </div>
       </header>
 
-      {windows.length ? (
+      {balance ? (
+        <div className="display-balance">
+          <span>{balance.label}</span>
+          <strong>{formatProviderBalance(balance)}</strong>
+        </div>
+      ) : windows.length ? (
         <div
           className={`display-windows ${windows.length > 1 ? "display-windows--rows" : ""}`}
         >
@@ -129,7 +148,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
             const remaining = clamp(100 - (window.usedPercent ?? 0));
             return (
               <div
-                className={`display-window display-window--${windowRisk(window, warningThreshold)}`}
+                className={`display-window display-window--${windowRisk(window, warningThreshold, now)}`}
                 key={window.id}
               >
                 <span>{tileLabel(window.label)}</span>
@@ -157,10 +176,14 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
             );
           })}
         </div>
-      ) : provider.balance ? (
+      ) : health !== "unavailable" && usage ? (
+        // A source that only counts tokens: the count is its one figure.
         <div className="display-balance">
-          <span>{provider.balance.label}</span>
-          <strong>{formatProviderBalance(provider.balance)}</strong>
+          <span>{tokenPeriodLabel(usage)} · tokens</span>
+          <strong>
+            {usage.estimated ? "≈" : ""}
+            {formatTokens(usage.totalTokens)}
+          </strong>
         </div>
       ) : (
         <div className="display-no-metric">
@@ -172,6 +195,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
       )}
 
       <footer className="display-provider__footer">
+        {/* Left out, not "no stats yet", for a source that never has any. */}
         {models.length && usage ? (
           <div className="display-models">
             {models.map((model) => (
@@ -187,9 +211,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
               </div>
             ))}
           </div>
-        ) : (
-          <span className="display-models__empty">No per-model stats yet</span>
-        )}
+        ) : null}
         <span className="display-provider__freshness">
           {/* Which period the token figures cover: the collector falls back
               from today to the week, and the number jumps with it. */}

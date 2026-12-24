@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --background: #0b0d10;
   --foreground: #f4f1e8;
   --muted: #858b94;
@@ -59,9 +60,30 @@ button {
 
 button:focus-visible,
 a:focus-visible,
-input:focus-visible {
+input:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 3px;
+}
+
+.visually-hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.noscript-notice {
+  background: var(--panel-strong);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  margin: 0;
+  padding: 12px 16px;
+  position: relative;
+  text-align: center;
+  z-index: 50;
 }
 
 .skip-link {
@@ -232,7 +254,6 @@ input:focus-visible {
   color: var(--foreground);
   font-size: 14px;
   min-height: 46px;
-  outline: none;
   padding: 0 14px;
   transition-duration: 150ms;
   transition-property: border-color, box-shadow;
@@ -245,7 +266,8 @@ input:focus-visible {
 
 .access-gate form button {
   background: var(--green);
-  border: 0;
+  /* Unseen until forced colours take the background away. */
+  border: 1px solid transparent;
   border-radius: 12px;
   color: #0c1710;
   cursor: pointer;
@@ -414,14 +436,20 @@ input:focus-visible {
   padding: 10px 12px;
 }
 
-.refresh-button:hover:not(:disabled) {
+.refresh-button:hover:not([aria-disabled="true"]) {
   background: rgba(255, 255, 255, 0.05);
   border-color: rgba(255, 255, 255, 0.16);
 }
 
-.refresh-button:disabled {
+.refresh-button[aria-disabled="true"],
+.connection-alert button[aria-disabled="true"],
+.display-actions button[aria-disabled="true"] {
   cursor: wait;
   opacity: 0.65;
+}
+
+.display-actions button[aria-disabled="true"][aria-pressed] {
+  cursor: not-allowed;
 }
 
 .refresh-button span {
@@ -724,6 +752,31 @@ kbd {
   gap: 5px;
 }
 
+/* The figure, and beside it what it is about, cut short before it wraps: the
+   strip keeps its height. */
+.overview-strip__figure {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.overview-strip__figure strong {
+  flex: none;
+}
+
+.overview-strip__figure small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-strip__figure .overview-strip__old {
+  color: var(--warning);
+}
+
 .privacy-lock {
   color: #aeb3ba;
   font-size: 11px;
@@ -810,7 +863,6 @@ kbd {
   color: var(--muted);
   font-size: 11px;
   font-weight: 650;
-  white-space: nowrap;
 }
 
 .token-overview__layer > strong {
@@ -955,6 +1007,13 @@ kbd {
   align-items: center;
   display: flex;
   gap: 12px;
+  min-width: 0;
+}
+
+/* A name or plan without a space still breaks inside the card. */
+.provider-identity > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .provider-logo {
@@ -1013,6 +1072,8 @@ kbd {
 .provider-disclosure summary {
   cursor: pointer;
   font-weight: 650;
+  /* A 24px target. */
+  line-height: 24px;
 }
 
 .provider-readings section {
@@ -1339,6 +1400,7 @@ kbd {
 
 .metric-only-state {
   align-items: center;
+  margin-top: 18px;
   background: rgba(115, 201, 255, 0.045);
   border: 1px solid rgba(115, 201, 255, 0.11);
   border-radius: 11px;
@@ -1374,11 +1436,19 @@ kbd {
   padding-top: 17px;
 }
 
+/* Side by side where both fit; in a narrow card the note goes below whole,
+   so neither breaks in the middle of a phrase. */
 .token-panel__heading {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   justify-content: space-between;
   margin-bottom: 9px;
+}
+
+.token-panel__heading > .eyebrow {
+  white-space: nowrap;
 }
 
 .token-panel__heading > small {
@@ -1398,9 +1468,13 @@ kbd {
   overflow: hidden;
 }
 
+/* As the panel's heading: where the two do not fit side by side, the context
+   goes below whole. */
 .token-method > header {
   align-items: flex-end;
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   justify-content: space-between;
   padding: 10px;
 }
@@ -1425,6 +1499,14 @@ kbd {
 .token-method > header > small {
   color: var(--subtle);
   font-size: 11px;
+}
+
+.token-method__note {
+  color: var(--subtle);
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 0;
+  padding: 0 10px 10px;
 }
 
 .token-method__cached {
@@ -1590,6 +1672,10 @@ kbd {
   display: block;
   flex: 1;
   min-height: 3px;
+}
+
+.micro-bars .micro-bars__gap {
+  visibility: hidden;
 }
 
 .history-pending {
@@ -1765,6 +1851,8 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* At the right edge also on a card with no trend beside it. */
+  margin-left: auto;
 }
 
 .source-meta span {
@@ -1875,9 +1963,12 @@ kbd {
   margin-bottom: 13px;
 }
 
-.provider-empty-state strong {
+.provider-empty-state strong,
+.provider-empty-state h1 {
   color: var(--foreground);
   font-size: 14px;
+  font-weight: 700;
+  margin: 0;
 }
 
 .provider-empty-state p {
@@ -1885,7 +1976,13 @@ kbd {
   margin: 7px 0 15px;
 }
 
-.provider-empty-state button {
+.provider-empty-state nav {
+  display: flex;
+  gap: 8px;
+}
+
+.provider-empty-state button,
+.provider-empty-state a {
   background: rgba(123, 241, 168, 0.08);
   border: 1px solid rgba(123, 241, 168, 0.2);
   border-radius: 9px;
@@ -1967,7 +2064,7 @@ kbd {
 }
 
 .display-brand,
-.display-brand > span:last-child,
+.display-brand > div,
 .display-clock {
   min-width: 0;
 }
@@ -1997,7 +2094,7 @@ kbd {
   height: 18px;
 }
 
-.display-brand strong,
+.display-brand h1,
 .display-brand small {
   display: block;
   overflow: hidden;
@@ -2005,9 +2102,11 @@ kbd {
   white-space: nowrap;
 }
 
-.display-brand strong {
+.display-brand h1 {
   font-size: 12px;
+  font-weight: 700;
   letter-spacing: 0.08em;
+  margin: 0;
 }
 
 .display-brand small {
@@ -2453,24 +2552,16 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
-.display-models__empty,
 .display-provider__freshness {
   color: var(--subtle);
-  font-size: 7px;
-  white-space: nowrap;
-}
-
-.display-models__empty {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.display-provider__freshness {
   display: grid;
   flex: none;
+  font-size: 7px;
   gap: 3px;
+  /* At the right edge also when no model figures sit beside it. */
+  margin-left: auto;
   text-align: right;
+  white-space: nowrap;
 }
 
 .display-provider__freshness b {
@@ -2657,22 +2748,6 @@ kbd {
     display: none;
   }
 
-  .provider-toggles {
-    flex-wrap: nowrap;
-    margin-right: -14px;
-    overflow-x: auto;
-    padding-right: 14px;
-    scrollbar-width: none;
-  }
-
-  .provider-toggles::-webkit-scrollbar {
-    display: none;
-  }
-
-  .provider-toggles button {
-    flex: none;
-  }
-
   .brand {
     gap: 10px;
   }
@@ -2700,7 +2775,8 @@ kbd {
   }
 
   /* Room for one figure beside the status: when the next limit resets. */
-  .overview-strip > .overview-strip__reset:nth-child(2) {
+  .overview-strip > .overview-strip__reset:nth-child(2),
+  .overview-strip__figure small {
     display: none;
   }
 
@@ -2877,11 +2953,22 @@ kbd {
   }
 }
 
+/* A reader who asks for more contrast gets the grey text and the hairlines
+   lifted well clear of the panels. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: #c9ced6;
+    --subtle: #c9ced6;
+    --line: rgba(255, 255, 255, 0.3);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }

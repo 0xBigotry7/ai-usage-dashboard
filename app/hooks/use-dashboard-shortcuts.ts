@@ -22,8 +22,9 @@ export function useDashboardShortcuts({
     if (!enabled) return;
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
+      // A checkbox takes no text: a shortcut still works after ticking one.
       const isTyping =
-        target?.tagName === "INPUT" ||
+        (target instanceof HTMLInputElement && target.type !== "checkbox") ||
         target?.tagName === "TEXTAREA" ||
         target?.isContentEditable;
       if (

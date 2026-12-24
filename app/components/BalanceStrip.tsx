@@ -6,7 +6,11 @@ import {
   formatSpend,
   formatUpdated,
 } from "../../lib/format";
-import { providerHealth, providerStateLabel } from "../../lib/provider-selectors";
+import {
+  providerHealth,
+  providerStateLabel,
+  staleLabel,
+} from "../../lib/provider-selectors";
 import type { Provider } from "../../lib/usage-types";
 import { ProviderLogo, brandAccent } from "../provider-logo";
 
@@ -95,9 +99,7 @@ function BalanceItem({ provider, now }: { provider: Provider; now: number }) {
           className={`state-pill state-pill--${provider.state} ${stale ? "state-pill--stale" : ""}`}
         >
           <i />
-          {stale
-            ? `Stale · ${formatAge(provider.updatedAt, now)}`
-            : providerStateLabel(provider, now)}
+          {stale ? staleLabel(provider, now) : providerStateLabel(provider, now)}
         </span>
         {isReady && !stale ? (
           <small title={formatUpdated(provider.updatedAt)}>

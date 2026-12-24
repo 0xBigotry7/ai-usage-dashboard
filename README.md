@@ -309,7 +309,8 @@ machine only. Disable with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` or
 
 The app reads its own collector every 60 seconds. The collector asks each
 source once every five minutes at most. A request that fails gets one more try
-after three seconds, then waits that grow from 2 to 30 minutes. A request that
+after three seconds, unless the vendor answered HTTP 429, then waits that grow
+from 2 to 30 minutes. A request that
 gets no answer while the Mac is asleep or has just woken doesn't count, and a
 wake ends the wait an unanswered request left behind. An HTTP 429 or 5xx from
 the vendor is an answer: the wait after it runs its full length. A command-line

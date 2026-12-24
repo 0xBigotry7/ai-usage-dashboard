@@ -2,6 +2,7 @@
  * Pure read-model helpers over the sanitized usage payload: staleness and
  * risk classification, window/token-estimate selection, and reset resolution.
  */
+import { formatAge } from "./format";
 import { estimateNextResetAt } from "./reset-estimate";
 import type {
   HistoryPoint,
@@ -24,21 +25,41 @@ export function isWindowExpired(window: WindowUsage, now = Date.now()) {
 }
 
 /**
+ * Why a reading no longer describes the present, if it does not: its headline
+ * limit has reset since, or it is simply old.
+ */
+function staleCause(provider: Provider, now: number): "reset" | "age" | null {
+  // A reading taken before its window reset describes the last cycle.
+  const primary = getPrimaryWindow(provider);
+  if (primary && isWindowExpired(primary, now)) return "reset";
+  // A manual snapshot stays valid until its window ends.
+  if (provider.sourceKind === "manual") return null;
+  const updatedAt = new Date(provider.updatedAt).getTime();
+  const staleAfterMs = provider.id.startsWith("claude")
+    ? CLAUDE_STALE_AFTER_MS
+    : PROVIDER_STALE_AFTER_MS;
+  return !Number.isFinite(updatedAt) || now - updatedAt > staleAfterMs
+    ? "age"
+    : null;
+}
+
+/**
  * Same rule as the menu bar app (UsageMenuBarApp.swift) and the widget feed
  * (collector/desktop-preferences.mjs); keep the three in step. Callers pass
  * a ticking `now` so a card turns stale even when no new data arrives.
  */
 export function isProviderStale(provider: Provider, now = Date.now()) {
-  // A reading taken before its window reset describes the last cycle.
-  const primary = getPrimaryWindow(provider);
-  if (primary && isWindowExpired(primary, now)) return true;
-  // A manual snapshot stays valid until its window ends.
-  if (provider.sourceKind === "manual") return false;
-  const updatedAt = new Date(provider.updatedAt).getTime();
-  const staleAfterMs = provider.id.startsWith("claude")
-    ? CLAUDE_STALE_AFTER_MS
-    : PROVIDER_STALE_AFTER_MS;
-  return !Number.isFinite(updatedAt) || now - updatedAt > staleAfterMs;
+  return staleCause(provider, now) !== null;
+}
+
+/**
+ * The state pill of a stale source. A reading from a minute ago whose limit
+ * has reset since is not old, so it does not say "Stale · just now".
+ */
+export function staleLabel(provider: Provider, now = Date.now()) {
+  return staleCause(provider, now) === "reset"
+    ? "Reset passed"
+    : `Stale · ${formatAge(provider.updatedAt, now)}`;
 }
 
 export type ProviderHealth = "live" | "stale" | "unavailable";
@@ -91,11 +112,15 @@ export function getPrimaryWindow(provider: Provider) {
   );
 }
 
-export function getPeakWindow(provider: Provider) {
+/**
+ * The limit closest to running out. One whose reset has passed is left out:
+ * its figure belongs to the cycle before.
+ */
+export function getPeakWindow(provider: Provider, now = Date.now()) {
   return provider.windows
     .filter(
       (window): window is WindowUsage & { usedPercent: number } =>
-        window.usedPercent !== null,
+        window.usedPercent !== null && !isWindowExpired(window, now),
     )
     .sort((left, right) => right.usedPercent - left.usedPercent)[0] || null;
 }
@@ -163,36 +188,83 @@ type Risk = "normal" | "warning" | "critical";
 export function windowRisk(
   window: WindowUsage | null,
   warningThreshold: number,
+  now = Date.now(),
 ): Risk {
   const percent = window?.usedPercent;
-  if (percent === null || percent === undefined) return "normal";
+  if (!window || percent === null || percent === undefined) return "normal";
+  // Past its reset, the figure belongs to the cycle before.
+  if (isWindowExpired(window, now)) return "normal";
   if (percent >= Math.min(95, warningThreshold + 20)) return "critical";
   if (percent >= warningThreshold) return "warning";
   return "normal";
 }
 
 /** A provider is as low as the limit closest to running out. */
-export function providerRisk(provider: Provider, warningThreshold: number) {
-  return windowRisk(getPeakWindow(provider), warningThreshold);
+export function providerRisk(
+  provider: Provider,
+  warningThreshold: number,
+  now = Date.now(),
+) {
+  return windowRisk(getPeakWindow(provider, now), warningThreshold, now);
 }
 
-export function normalizeBars(points: HistoryPoint[], provider: Provider) {
-  const primary = getPrimaryWindow(provider);
-  if (!primary) return [];
-  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-  const samples = points.filter(
-    (point) =>
-      point.providerId === provider.id &&
-      point.windowId === primary.id &&
-      point.usedPercent !== null &&
-      new Date(point.capturedAt).getTime() >= dayAgo,
-  );
-  const compacted = samples.length > 22
-    ? samples.filter((_, index) => index % Math.ceil(samples.length / 22) === 0)
-    : samples;
-  return compacted.length > 1
-    ? compacted.slice(-22).map((point) => point.usedPercent || 0)
-    : [];
+/** What to call a limit that has reached the warning threshold. */
+export function riskLabel(window: WindowUsage) {
+  return (window.usedPercent ?? 0) >= 100 ? "used up" : "low quota";
+}
+
+const TREND_HOURS = 24;
+const HOUR_MS = 3_600_000;
+
+/** One figure per hour, oldest first; null for an hour without a reading. */
+export type TrendBars = (number | null)[];
+
+/**
+ * The past 24 hours of every card's headline limit: the share used at the last
+ * reading of each hour. An hour the machine slept through stays empty, so a
+ * gap is drawn as a gap. Hours are counted back from the newest point held,
+ * which makes the last bar the latest reading. A card with no reading in the
+ * period has no entry.
+ *
+ * Built once per history answer for all cards: `history` is in time order and
+ * holds a week of points for every source.
+ */
+export function buildTrendBars(
+  providers: Provider[],
+  history: HistoryPoint[],
+): ReadonlyMap<Provider["id"], TrendBars> {
+  const series = new Map<string, Provider["id"]>();
+  for (const provider of providers) {
+    const primary = getPrimaryWindow(provider);
+    if (primary) series.set(`${provider.id}:${primary.id}`, provider.id);
+  }
+  const trends = new Map<Provider["id"], TrendBars>();
+  const newest = Date.parse(history.at(-1)?.capturedAt ?? "");
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const point = history[index];
+    const hoursBack = Math.floor(
+      (newest - Date.parse(point.capturedAt)) / HOUR_MS,
+    );
+    if (hoursBack >= TREND_HOURS) break;
+    const providerId = series.get(`${point.providerId}:${point.windowId}`);
+    if (!providerId || point.usedPercent === null) continue;
+    let bars = trends.get(providerId);
+    if (!bars) {
+      bars = new Array<number | null>(TREND_HOURS).fill(null);
+      trends.set(providerId, bars);
+    }
+    // Walking back in time, the first reading met in an hour is its last.
+    bars[TREND_HOURS - 1 - hoursBack] ??= point.usedPercent;
+  }
+  return trends;
+}
+
+/** The trend in words, for a reader who cannot see the bars. */
+export function describeTrend(bars: TrendBars) {
+  const readings = bars.filter((value) => value !== null);
+  return `Share used over the past 24 hours, one bar per hour: from ${Math.round(
+    readings[0],
+  )}% to ${Math.round(readings[readings.length - 1])}%`;
 }
 
 export function getPreferredTokenEstimate(estimates: TokenUsage[]) {

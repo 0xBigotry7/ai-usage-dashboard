@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { brandAccent } from "../provider-logo";
 import type { Provider } from "../../lib/usage-types";
 import { WARNING_LEVELS } from "../hooks/use-preferences";
@@ -20,6 +21,7 @@ export function ControlDock({
   leagueDownloadsLeftOn,
   onToggleLeague,
   onSignOut,
+  onClose,
 }: {
   providers: Provider[];
   hiddenProviders: string[];
@@ -36,7 +38,16 @@ export function ControlDock({
   onToggleLeague: (enabled: boolean) => void;
   /** Hosted copy only. */
   onSignOut: (() => void) | undefined;
+  onClose: () => void;
 }) {
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
   return (
     <section
       className="control-dock"
@@ -65,7 +76,7 @@ export function ControlDock({
         {providers.length ? null : <small>No sources to show yet.</small>}
       </div>
       <div className="control-dock__group control-dock__threshold">
-        <span className="eyebrow">Warning threshold</span>
+        <span className="eyebrow">Warn when used reaches</span>
         <div>
           {WARNING_LEVELS.map((value) => (
             <button

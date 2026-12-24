@@ -113,6 +113,8 @@ function recordedCoverage(
       ? `counted over another period on the card: ${elsewhere.join(", ")}`
       : "",
     past.length ? `last count is from an earlier day: ${past.join(", ")}` : "",
+    // Why the sum carries "≈", in the collector's words, each reason once.
+    ...new Set(entries.flatMap(({ usage }) => usage.coverageNote || [])),
   ]
     .filter(Boolean)
     .join("; ");

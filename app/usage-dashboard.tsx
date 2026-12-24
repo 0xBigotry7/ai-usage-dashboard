@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessGate } from "./components/AccessGate";
 import { BalanceStrip } from "./components/BalanceStrip";
 import { ConnectionAlert } from "./components/ConnectionAlert";
@@ -42,7 +42,7 @@ export function UsageDashboard({
     failure,
     hosted,
     refreshing,
-    refreshSignal,
+    nextPollAt,
     now,
     locked,
     load,
@@ -59,22 +59,37 @@ export function UsageDashboard({
     return () => window.clearTimeout(timer);
   }, []);
   const [controlsOpen, setControlsOpen] = useState(false);
+  const manageButtonRef = useRef<HTMLButtonElement>(null);
 
   const {
     visibleProviders,
     planProviders,
     prepaidProviders,
     resolvedResets,
+    trends,
     riskCount,
     summary,
-  } = useDashboardModel({ data, history, hiddenProviders, warningThreshold });
+  } = useDashboardModel({
+    data,
+    history,
+    hiddenProviders,
+    warningThreshold,
+    now,
+  });
 
-  const refresh = useCallback(() => void load(true), [load]);
+  // One at a time: a second request would cut the first short.
+  const refresh = useCallback(() => {
+    if (!refreshing) void load(true);
+  }, [load, refreshing]);
   const toggleControls = useCallback(
     () => setControlsOpen((value) => !value),
     [],
   );
   const openControls = useCallback(() => setControlsOpen(true), []);
+  const closeControls = useCallback(() => {
+    setControlsOpen(false);
+    manageButtonRef.current?.focus();
+  }, []);
   const toggleLeague = useCallback((enabled: boolean) => {
     setLeagueEnabled(enabled);
     setLeagueOpen(false);
@@ -94,7 +109,8 @@ export function UsageDashboard({
   const leagueAvailable = leagueEnabled && !hosted;
 
   useDashboardShortcuts({
-    enabled: shortcutsEnabled,
+    // Behind the gate there is nothing to refresh or manage.
+    enabled: shortcutsEnabled && !locked,
     displayMode,
     onRefresh: refresh,
     onToggleControls: toggleControls,
@@ -102,9 +118,13 @@ export function UsageDashboard({
 
   return (
     <main className={displayMode ? "dashboard dashboard--display" : "dashboard"}>
-      <a className="skip-link" href="#dashboard-content">
-        Skip to main content
-      </a>
+      {/* Past the top bar, to the first thing that is content. Behind the
+          gate there is nowhere to skip to. */}
+      {locked ? null : (
+        <a className="skip-link" href="#main-content">
+          Skip to main content
+        </a>
+      )}
       <div className="ambient ambient--one" />
       <div className="ambient ambient--two" />
 
@@ -130,7 +150,8 @@ export function UsageDashboard({
               hosted={hosted}
               shortcutsEnabled={shortcutsEnabled}
               now={now}
-              refreshSignal={refreshSignal}
+              nextPollAt={nextPollAt}
+              refreshing={refreshing}
               warningThreshold={warningThreshold}
               onRefresh={refresh}
             />
@@ -143,9 +164,10 @@ export function UsageDashboard({
                 shortcuts={data?.desktopShortcuts}
                 canUpdateMuse={!hosted && (data?.providers.some((provider) => provider.id === "muse" && provider.sourceKind === "manual") ?? false)}
                 controlsOpen={controlsOpen}
+                manageButtonRef={manageButtonRef}
                 onToggleControls={toggleControls}
                 refreshing={refreshing}
-                refreshSignal={refreshSignal}
+                nextPollAt={nextPollAt}
                 onRefresh={refresh}
               />
 
@@ -164,17 +186,19 @@ export function UsageDashboard({
                   leagueDownloadsLeftOn={leagueDownloadsLeftOn && !leagueEnabled}
                   onToggleLeague={toggleLeague}
                   onSignOut={hosted ? signOut : undefined}
+                  onClose={closeControls}
                 />
               ) : null}
 
               {leagueAvailable && leagueOpen ? (
                 // The frame lives on the collector. When that is not there, a
                 // browser draws its own broken-page icon; say what is wrong.
-                failure ? (
-                  <ConnectionAlert failure={failure} hosted={hosted} onRetry={refresh} />
+                failure && failure.kind !== "stopped" ? (
+                  <ConnectionAlert failure={failure} hosted={hosted} retrying={refreshing} onRetry={refresh} />
                 ) : (
                   <iframe
                     className="league-frame"
+                    id="main-content"
                     title="AI Usage League"
                     referrerPolicy="no-referrer"
                     // Share and Copy inside the League need these two.
@@ -188,6 +212,9 @@ export function UsageDashboard({
               <OverviewStrip
                 data={data}
                 providers={visibleProviders}
+                hiddenCount={
+                  (data?.providers.length ?? 0) - visibleProviders.length
+                }
                 resets={resolvedResets}
                 riskCount={riskCount}
                 now={now}
@@ -202,23 +229,23 @@ export function UsageDashboard({
                 now={now}
               />
 
-              <ConnectionAlert failure={failure} hosted={hosted} onRetry={refresh} />
+              <ConnectionAlert failure={failure} hosted={hosted} retrying={refreshing} onRetry={refresh} />
 
               {/* With only prepaid sources on screen the grid has nothing to
-                  show, and its empty state would claim they are hidden. */}
-              {planProviders.length || !prepaidProviders.length ? (
+                  show, and its empty state would claim they are hidden. With
+                  a failed load and no cards, the alert has said it all. */}
+              {planProviders.length ||
+              (!prepaidProviders.length && !(failure && !data?.providers.length)) ? (
                 <ProviderGrid
                   providers={planProviders}
                   hasProviders={Boolean(data?.providers.length)}
                   loading={!data?.generatedAt}
-                  failed={Boolean(failure)}
                   remote={hosted}
-                  history={history}
+                  trends={trends}
                   resets={resolvedResets}
                   warningThreshold={warningThreshold}
                   now={now}
                   onOpenControls={openControls}
-                  onRetry={refresh}
                 />
               ) : null}
 

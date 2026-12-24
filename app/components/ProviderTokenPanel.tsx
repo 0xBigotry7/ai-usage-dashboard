@@ -25,22 +25,49 @@ function tokenEstimateKey(usage: TokenUsage, index: number) {
 function tokenUsageContext(usage: TokenUsage, relayed: boolean) {
   if (usage.basis === "quota_percentage") {
     return usage.capacityTokens
-      ? `${formatPercent(usage.usedPercent ?? null)} × ${formatTokens(
+      ? // One decimal, or the product beside it would not multiply out.
+        `${formatPercent(usage.usedPercent ?? null, 1)} × ${formatTokens(
           usage.capacityTokens,
         )} · ${tokenScopeLabel(usage, relayed)}`
       : "No capacity calibration configured; showing quota percentage only";
   }
-  const period = `${tokenPeriodLabel(usage)}${
+  // The heading above already names the period; this line adds its start.
+  const since =
     usage.periodStartAt && usage.periodId !== "today"
-      ? ` (since ${formatShortDate(usage.periodStartAt)})`
-      : ""
-  }`;
+      ? `since ${formatShortDate(usage.periodStartAt)}`
+      : null;
   const [count, noun] =
     usage.basis === "api_usage"
-      ? [usage.requestCount, "requests"]
-      : [usage.sessionCount, "sessions"];
-  const activity = count === undefined ? "" : ` · ${formatNumber(count)} ${noun}`;
-  return `${period} · ${tokenScopeLabel(usage, relayed)}${activity}`;
+      ? [usage.requestCount, "request"]
+      : [usage.sessionCount, "session"];
+  const activity =
+    count === undefined
+      ? null
+      : `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
+  return [since, tokenScopeLabel(usage, relayed), activity]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// What a model's row adds to its name: how the figure was reached where that
+// is not the heading's own words, and whether it stands outside the total.
+function modelContext(usage: TokenUsage, model: TokenUsage["models"][number]) {
+  const method =
+    usage.basis === "quota_percentage"
+      ? `${formatPercent(model.usedPercent ?? null, 1)} × ${formatTokens(
+          model.capacityTokens ?? null,
+        )} weekly capacity`
+      : usage.basis === "api_usage" && model.requestCount !== undefined
+        ? `${formatNumber(model.requestCount)} official API request${
+            model.requestCount === 1 ? "" : "s"
+          }`
+        : null;
+  return [
+    method,
+    model.countedInTotal ? null : "separate quota, not counted in total",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // What was counted comes first, what was converted from a percentage last.
@@ -61,28 +88,17 @@ function tokenUsageOrder(usage: TokenUsage) {
  */
 export function ProviderTokenPanel({
   estimates,
-  preferred,
   relayed,
 }: {
   estimates: TokenUsage[];
-  preferred: TokenUsage | null;
   /** The counts were taken on another machine than the one showing them. */
   relayed: boolean;
 }) {
-  const matchesPreferred = (usage: TokenUsage) =>
-    usage === preferred ||
-    Boolean(
-      preferred &&
-        usage.basis === preferred.basis &&
-        usage.periodId === preferred.periodId &&
-        usage.scope === preferred.scope &&
-        usage.totalTokens === preferred.totalTokens,
-    );
   const orderedEstimates = [...estimates].sort(
     (left, right) => tokenUsageOrder(left) - tokenUsageOrder(right),
   );
   return (
-    <section className="token-panel" aria-label="Token usage layers">
+    <div className="token-panel">
       <div className="token-panel__heading">
         <span className="eyebrow">Token usage · layered views</span>
         <small>Observed logs and quota conversions are never summed</small>
@@ -97,7 +113,6 @@ export function ProviderTokenPanel({
               <div>
                 <span>
                   {tokenPeriodLabel(usage)} · {tokenBasisLabel(usage.basis)}
-                  {matchesPreferred(usage) ? " · shown in quick view" : ""}
                 </span>
                 {usage.basis === "quota_percentage" &&
                 !usage.capacityTokens ? (
@@ -111,6 +126,10 @@ export function ProviderTokenPanel({
               </div>
               <small>{tokenUsageContext(usage, relayed)}</small>
             </header>
+            {/* Why the total above carries "≈". */}
+            {usage.coverageNote ? (
+              <p className="token-method__note">{usage.coverageNote}</p>
+            ) : null}
             <TokenComposition
               inputTokens={usage.inputTokens}
               outputTokens={usage.outputTokens}
@@ -118,26 +137,13 @@ export function ProviderTokenPanel({
               reasoningOutputTokens={usage.reasoningOutputTokens}
             />
             <div className="token-models">
-              {usage.models.map((model) => (
+              {usage.models.map((model) => {
+                const context = modelContext(usage, model);
+                return (
                 <div className="token-model" key={model.id}>
                   <div>
-                    <span>{model.label}</span>
-                    <small>
-                      {usage.basis === "quota_percentage"
-                        ? `${formatPercent(
-                            model.usedPercent ?? null,
-                          )} × ${formatTokens(
-                            model.capacityTokens ?? null,
-                          )} weekly capacity`
-                        : usage.basis === "api_usage"
-                          ? model.requestCount === undefined
-                            ? "official usage API"
-                            : `${formatNumber(model.requestCount)} official API requests`
-                          : "token_count deltas"}
-                      {model.countedInTotal
-                        ? ""
-                        : " · separate quota, not counted in total"}
-                    </small>
+                    <span title={model.label}>{model.label}</span>
+                    {context ? <small>{context}</small> : null}
                     <TokenComposition
                       compact
                       inputTokens={model.inputTokens}
@@ -151,11 +157,12 @@ export function ProviderTokenPanel({
                     {formatTokens(model.estimatedTokens)}
                   </strong>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </article>
         ))}
       </div>
-    </section>
+    </div>
   );
 }

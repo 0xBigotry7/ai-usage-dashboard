@@ -7,6 +7,7 @@ import {
   formatProviderBalance,
   formatQuotaReset,
   formatResetDate,
+  formatTokens,
   formatUpdated,
 } from "../../lib/format";
 import {
@@ -15,15 +16,19 @@ import {
   getPrimaryWindow,
   getTokenEstimates,
   isRelayed,
+  describeTrend,
   lookupReset,
-  normalizeBars,
   providerHealth,
   providerRisk,
   providerStateLabel,
+  riskLabel,
   sourceOf,
+  staleLabel,
+  tokenPeriodLabel,
   type ResetLookup,
+  type TrendBars,
 } from "../../lib/provider-selectors";
-import type { HistoryPoint, Provider } from "../../lib/usage-types";
+import type { Provider } from "../../lib/usage-types";
 import { ProviderLogo, brandAccent } from "../provider-logo";
 import { ProviderTokenPanel } from "./ProviderTokenPanel";
 import { WindowRow } from "./WindowRow";
@@ -35,7 +40,7 @@ import { WindowRow } from "./WindowRow";
  */
 export const ProviderCard = memo(function ProviderCard({
   provider,
-  history,
+  trend,
   resets,
   warningThreshold,
   remote,
@@ -44,7 +49,8 @@ export const ProviderCard = memo(function ProviderCard({
   provider: Provider;
   /** The hosted copy: this card was read on some other machine. */
   remote: boolean;
-  history: HistoryPoint[];
+  /** The headline limit over the past 24 hours, once there is a reading. */
+  trend: TrendBars | undefined;
   resets: ResetLookup;
   warningThreshold: number;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
@@ -58,10 +64,9 @@ export const ProviderCard = memo(function ProviderCard({
   );
   const resetWindow = fiveHour ?? primary;
   const keyReset = lookupReset(resets, provider.id, resetWindow);
-  const bars = normalizeBars(history, provider);
   const isReady = provider.state === "ready";
-  const risk = providerRisk(provider, warningThreshold);
-  const peakWindow = getPeakWindow(provider);
+  const risk = providerRisk(provider, warningThreshold, now);
+  const peakWindow = getPeakWindow(provider, now);
   // Only a ready source can be stale; a failed one says why it failed.
   const stale = providerHealth(provider, now) === "stale";
   const isManual = provider.sourceKind === "manual";
@@ -72,6 +77,12 @@ export const ProviderCard = memo(function ProviderCard({
   const resetDate = resetWindow?.resetDate;
   const isSingleWindow = provider.windows.length === 1 && usedPercent !== null;
   const tokenEstimates = getTokenEstimates(provider);
+  // A source that only counts tokens: the count is the one figure it has, so
+  // it is not left folded away under the details.
+  const onlyFigure =
+    isReady && !provider.windows.length && !provider.balance
+      ? getPreferredTokenUsage(provider)
+      : null;
 
   return (
     <article
@@ -92,9 +103,9 @@ export const ProviderCard = memo(function ProviderCard({
         >
           <i />
           {stale
-            ? `Stale · ${formatAge(provider.updatedAt, now)}`
+            ? staleLabel(provider, now)
             : isReady && risk !== "normal" && peakWindow
-              ? `${peakWindow.label} · low quota`
+              ? `${peakWindow.label} · ${riskLabel(peakWindow)}`
               : providerStateLabel(provider, now)}
         </span>
       </header>
@@ -178,6 +189,16 @@ export const ProviderCard = memo(function ProviderCard({
         </div>
       ) : null}
 
+      {onlyFigure ? (
+        <div className="balance-chip">
+          <span>{tokenPeriodLabel(onlyFigure)} · tokens</span>
+          <b>
+            {onlyFigure.estimated ? "≈" : ""}
+            {formatTokens(onlyFigure.totalTokens)}
+          </b>
+        </div>
+      ) : null}
+
       {usageDetails?.length ? (
         <dl className="provider-metrics">
           {usageDetails.map(({ label, value }) => (
@@ -226,26 +247,25 @@ export const ProviderCard = memo(function ProviderCard({
           <summary>Token usage details</summary>
           <ProviderTokenPanel
             estimates={tokenEstimates}
-            preferred={getPreferredTokenUsage(provider)}
             relayed={remote || isRelayed(provider)}
           />
         </details>
       ) : null}
 
       <footer className="provider-card__footer">
-        {isManual ? null : <div>
+        {/* The trend of the headline limit: a card without one has none, and
+            a figure typed in by hand has no history. */}
+        {isManual || !primary ? null : <div>
           <span className="eyebrow">Past 24 hours</span>
-          {bars.length > 1 ? (
-            <div
-              className="micro-bars"
-              aria-label="Observed usage trend over the past 24 hours"
-            >
-              {bars.map((value, index) => (
-                <i
-                  key={`${index}-${value}`}
-                  style={{ height: `${Math.max(8, value)}%` }}
-                />
-              ))}
+          {trend ? (
+            <div className="micro-bars" role="img" aria-label={describeTrend(trend)}>
+              {trend.map((value, index) =>
+                value === null ? (
+                  <i key={index} className="micro-bars__gap" />
+                ) : (
+                  <i key={index} style={{ height: `${Math.max(8, value)}%` }} />
+                ),
+              )}
             </div>
           ) : (
             <p className="history-pending">Collecting history</p>

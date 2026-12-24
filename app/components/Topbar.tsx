@@ -1,11 +1,10 @@
 import Link from "next/link";
-import { memo, useState } from "react";
+import { memo, useState, type RefObject } from "react";
 import {
   buildCopySummary,
   type CopySummaryInput,
 } from "../../lib/copy-summary";
 import { LOCAL_COLLECTOR } from "../../lib/usage-load";
-import { REFRESH_SECONDS } from "../hooks/use-usage-data";
 import { ProviderLogo } from "../provider-logo";
 import { RefreshCountdown } from "./RefreshCountdown";
 
@@ -15,11 +14,12 @@ export const Topbar = memo(function Topbar({
   canUpdateMuse,
   shortcuts,
   controlsOpen,
+  manageButtonRef,
   onToggleControls,
   leagueOpen,
   onLeague,
   refreshing,
-  refreshSignal,
+  nextPollAt,
   onRefresh,
 }: {
   /** Copy-summary input; null until the first usage payload arrives. */
@@ -27,11 +27,14 @@ export const Topbar = memo(function Topbar({
   canUpdateMuse: boolean;
   shortcuts?: { gemini?: boolean; muse?: boolean };
   controlsOpen: boolean;
+  /** Where the focus goes back to when the Manage panel closes. */
+  manageButtonRef: RefObject<HTMLButtonElement | null>;
   leagueOpen?: boolean;
   onLeague?: () => void;
   onToggleControls: () => void;
   refreshing: boolean;
-  refreshSignal: number;
+  /** When the next automatic load is due; null before the first one. */
+  nextPollAt: number | null;
   onRefresh: () => void;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
@@ -51,6 +54,13 @@ export const Topbar = memo(function Topbar({
     }
   }
 
+  const copyResult =
+    copyState === "copied"
+      ? "Copied"
+      : copyState === "error"
+        ? "Copy failed"
+        : "";
+
   return (
     <header className="topbar">
       <div className="brand">
@@ -66,8 +76,7 @@ export const Topbar = memo(function Topbar({
       </div>
 
       <div className="topbar__actions">
-        {onLeague && <button type="button" className="utility-button" onClick={onLeague}
-          aria-pressed={leagueOpen}>
+        {onLeague && <button type="button" className="utility-button" onClick={onLeague}>
           <span aria-hidden="true">{leagueOpen ? "←" : "✦"}</span>
           {leagueOpen ? "Overview" : "League"}
         </button>}
@@ -97,21 +106,25 @@ export const Topbar = memo(function Topbar({
           // With nothing on screen there is nothing to copy but a header.
           disabled={!summary?.providers.length}
           title="Copy a sanitized usage summary"
-          aria-live="polite"
         >
-          <span aria-hidden="true">⌘</span>
-          {copyState === "copied"
-            ? "Copied"
-            : copyState === "error"
-              ? "Copy failed"
-              : "Summary"}
+          {/* The mark changes too: on a phone it is all there is to see. */}
+          <span aria-hidden="true">
+            {copyState === "copied" ? "✓" : copyState === "error" ? "!" : "⌘"}
+          </span>
+          {copyState === "idle" ? "Summary" : copyResult}
         </button>
+        <span className="visually-hidden" role="status">
+          {copyResult}
+        </span>
         <button
           className={`utility-button ${controlsOpen ? "is-active" : ""}`}
           type="button"
           onClick={onToggleControls}
+          ref={manageButtonRef}
+          title="Choose sources, the warning level and shortcuts"
           aria-expanded={controlsOpen}
-          aria-controls="dashboard-controls"
+          // The panel exists only while it is open.
+          aria-controls={controlsOpen ? "dashboard-controls" : undefined}
         >
           <span aria-hidden="true">☷</span>
           Manage
@@ -120,7 +133,8 @@ export const Topbar = memo(function Topbar({
           className="refresh-button"
           type="button"
           onClick={onRefresh}
-          disabled={refreshing}
+          // Not `disabled`: that would drop the keyboard focus on the page.
+          aria-disabled={refreshing}
           // The visible text is a countdown, which says nothing on its own.
           aria-label={refreshing ? "Refreshing" : "Refresh now"}
         >
@@ -128,7 +142,7 @@ export const Topbar = memo(function Topbar({
           {refreshing ? (
             "Refreshing"
           ) : (
-            <RefreshCountdown key={refreshSignal} seconds={REFRESH_SECONDS} />
+            <RefreshCountdown key={nextPollAt} deadline={nextPollAt} />
           )}
         </button>
       </div>

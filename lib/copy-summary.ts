@@ -12,6 +12,7 @@ import {
   getPeakWindow,
   getPreferredTokenUsage,
   getPrimaryWindow,
+  isWindowExpired,
   lookupReset,
   providerHealth,
   providerStateLabel,
@@ -47,10 +48,12 @@ function usageText(provider: Provider, resets: ResetLookup) {
       const reset = lookupReset(resets, provider.id, window);
       // The same figure the cards show: what is left, not what is used.
       return `${window.label} ${formatPercent(clamp(100 - window.usedPercent))} remaining${
-        // Same mark as on the card when the time is inferred from history.
-        reset.resetsAt
-          ? ` · resets ${reset.estimated ? "≈ " : ""}${formatCountdown(reset.resetsAt)}`
-          : ""
+        isWindowExpired(window)
+          ? " · reset passed, awaiting refresh"
+          : reset.resetsAt
+            ? // Same mark as on the card when the time is inferred from history.
+              ` · resets ${reset.estimated ? "≈ " : ""}${formatCountdown(reset.resetsAt)}`
+            : ""
       }`;
     },
   );
@@ -73,10 +76,14 @@ export function buildCopySummary({
     `AI Usage Dashboard · ${formatUpdated(generatedAt)}`,
     ...providers.map((provider) => {
       const health = providerHealth(provider);
+      const primary = getPrimaryWindow(provider);
       const caveat =
         health === "stale"
-          ? ` · stale, read ${formatAge(provider.updatedAt)}`
-          : health === "unavailable" && getPrimaryWindow(provider)
+          ? // A passed reset is said beside the limit itself.
+            primary && isWindowExpired(primary)
+            ? ""
+            : ` · stale, read ${formatAge(provider.updatedAt)}`
+          : health === "unavailable" && primary
             ? ` · ${providerStateLabel(provider)}`
             : "";
       return `${provider.name}: ${usageText(provider, resets)}${caveat}`;

@@ -33,7 +33,11 @@ export function brandAccent(provider: Pick<ProviderIdentity, "id" | "accent">) {
   return (palette as Record<string, string[]>)[sourceOf(provider.id)]?.[0] ?? provider.accent;
 }
 
-/** The brand mark, or the short name on the accent color when there is none. */
+/**
+ * The brand mark, or the short name on the accent color when there is none.
+ * Always drawn beside the source's name, so it is hidden from screen readers:
+ * they would read the name twice.
+ */
 export function ProviderLogo({
   provider,
   className = "",
@@ -51,8 +55,7 @@ export function ProviderLogo({
     <span
       className={`provider-logo ${asset ? "provider-logo--asset" : "provider-logo--fallback"} ${className}`}
       style={style}
-      aria-label={`${provider.name} logo`}
-      role="img"
+      aria-hidden="true"
     >
       {asset ? <i aria-hidden="true" /> : provider.shortName}
     </span>

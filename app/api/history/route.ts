@@ -2,6 +2,7 @@ import { desc, gte } from "drizzle-orm";
 import { databaseUnavailable, getDb } from "../../../db";
 import { remoteUsageHistory } from "../../../db/schema";
 import { isViewerAuthorized } from "../../../lib/remote-auth";
+import { HISTORY_HOURS } from "../../../lib/usage-load";
 import type { HistoryPoint } from "../../../lib/usage-types";
 
 const HISTORY_LIMIT = 20_000;
@@ -74,9 +75,10 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
+  // Seven days unless told otherwise, as the collector's own route answers.
   const hours = Math.max(
     1,
-    Math.min(24 * 31, Number(url.searchParams.get("hours")) || 24),
+    Math.min(24 * 31, Number(url.searchParams.get("hours")) || HISTORY_HOURS),
   );
   const periodStart = new Date(Date.now() - hours * 3_600_000).toISOString();
   // A page that already holds the period asks only for what came after its

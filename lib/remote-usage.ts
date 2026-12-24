@@ -19,6 +19,19 @@ const PROVIDER_ORDER = [
   "grok",
   "antigravity",
 ];
+
+// `codex--w` is one of Codex's accounts. Same rule as sourceOf in
+// provider-selectors, which is not imported: the collector's tests load this
+// file on plain Node, where it must stand alone.
+function sourceOf(id: string) {
+  return id.split("--")[0];
+}
+
+function sourceRank(source: string) {
+  const rank = PROVIDER_ORDER.indexOf(source);
+  return rank === -1 ? PROVIDER_ORDER.length : rank;
+}
+
 // Room for every built-in source with a few accounts each. The ingest route's
 // body limit is what really bounds an upload; this only stops a flood of
 // tiny entries.
@@ -240,6 +253,7 @@ function sanitizeTokenUsage(value: unknown) {
     };
   }
   const sessionCount = boundedNumber(input.sessionCount, 0, 1_000_000);
+  const coverageNote = freeText(input.coverageNote, 240);
   return {
     basis,
     periodId:
@@ -261,6 +275,7 @@ function sanitizeTokenUsage(value: unknown) {
     assumption:
       freeText(input.assumption, 240) ||
       "Estimated from token_count deltas in local session logs.",
+    ...(coverageNote ? { coverageNote } : {}),
   };
 }
 
@@ -378,8 +393,14 @@ function sanitizeProvider(value: unknown) {
     input.balance && typeof input.balance === "object"
       ? (input.balance as Record<string, unknown>)
       : null;
+  // An overdrawn account reports a negative balance; pulling it up to zero
+  // would hide the debt.
   const balanceValue = balanceInput
-    ? boundedNumber(balanceInput.value, 0, Number.MAX_SAFE_INTEGER)
+    ? boundedNumber(
+        balanceInput.value,
+        -Number.MAX_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER,
+      )
     : null;
   const balance =
     balanceInput && balanceValue !== null
@@ -394,7 +415,13 @@ function sanitizeProvider(value: unknown) {
   return {
     id,
     name: freeText(input.name, 60) || id,
-    shortName: boundedString(input.shortName, 8) || id.slice(0, 2).toUpperCase(),
+    // As long as the logo tile is wide, counted in characters: half an emoji
+    // is not one.
+    shortName: [
+      ...(freeText(input.shortName, 8) || id.slice(0, 2).toUpperCase()),
+    ]
+      .slice(0, 3)
+      .join(""),
     accent:
       typeof input.accent === "string" &&
       /^#[0-9a-fA-F]{6}$/.test(input.accent)
@@ -484,15 +511,17 @@ export function mergeRemoteProviderRows(rows: RemoteSnapshotRow[]) {
     .filter(
       (provider): provider is NonNullable<typeof provider> => Boolean(provider),
     )
+    // By source, as on the local page: `codex--w` is one of Codex's accounts
+    // and follows it, the first account leading. Sources this list does not
+    // know come last, by id.
     .sort((left, right) => {
-      const leftRank = PROVIDER_ORDER.indexOf(left.id);
-      const rightRank = PROVIDER_ORDER.indexOf(right.id);
-      if (leftRank === -1 && rightRank === -1) {
-        return left.name.localeCompare(right.name);
-      }
-      if (leftRank === -1) return 1;
-      if (rightRank === -1) return -1;
-      return leftRank - rightRank;
+      const leftSource = sourceOf(left.id);
+      const rightSource = sourceOf(right.id);
+      return (
+        sourceRank(leftSource) - sourceRank(rightSource) ||
+        leftSource.localeCompare(rightSource) ||
+        left.id.localeCompare(right.id)
+      );
     });
 
   if (providers.length > 0) {

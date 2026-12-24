@@ -7,8 +7,11 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-// The hosted dashboard's two tables. After changing them, generate a migration
-// with drizzle-kit; the deployed database is never altered by hand.
+// The hosted dashboard's two tables, created by the SQL file in drizzle/. That
+// file is applied with `wrangler d1 execute` and can be run again on a
+// database that has them. A change here needs a new SQL file beside it that
+// alters a deployed database, and the deployment steps in
+// docs/configuration.md must name it.
 
 /** Latest sanitized reading, one row per provider. `payload` is its JSON. */
 export const remoteSnapshots = sqliteTable("remote_snapshots", {
