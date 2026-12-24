@@ -81,6 +81,13 @@ enum UpdateCheck {
         mode == .install && !inUse && version != failed
     }
 
+    // Whether a version found is announced. Set to install, the app says
+    // "Updated to…" afterwards, and "open Settings to update" just before
+    // would be wrong; a version that failed to install is one to be told of.
+    static func reminds(_ version: String, mode: UpdateMode, failed: String?) -> Bool {
+        mode != .install || version == failed
+    }
+
     static func numbers(_ version: String) -> [Int] {
         let bare = version.hasPrefix("v") ? version.dropFirst() : Substring(version)
         let core = bare.split(separator: "-", maxSplits: 1).first ?? bare
@@ -163,8 +170,10 @@ enum UpdateCheck {
     }
 
     // GitHub's generated notes list each change as "* Title by @someone in
-    // https://…" under a heading. Keep the titles; for notes written by hand,
-    // keep the first lines that aren't headings.
+    // https://…" under a heading. Keep the titles, less the pull request that
+    // only set the version number ("Release 0.10.2"); for notes written by
+    // hand, keep the first lines that aren't headings. The list is drawn as
+    // plain text, so Markdown is taken out of it.
     static func notes(_ body: String) -> [String] {
         let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         let items = lines.filter { ($0.hasPrefix("* ") || $0.hasPrefix("- ")) && !$0.contains("made their first contribution") }
@@ -173,10 +182,18 @@ enum UpdateCheck {
                 guard let credit = text.range(of: " by @", options: .backwards) else { return String(text) }
                 return String(text[..<credit.lowerBound])
             }
+            .filter { $0.range(of: #"^Release v?\d"#, options: .regularExpression) == nil }
         let kept = items.isEmpty
             ? lines.filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.lowercased().contains("full changelog") }
             : items
-        return Array(kept.prefix(6))
+        return kept.prefix(6).map(plainText)
+    }
+
+    // "**New:** the [League](https://…) page" as "New: the League page".
+    static func plainText(_ markdown: String) -> String {
+        markdown
+            .replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"\*\*|__|`"#, with: "", options: .regularExpression)
     }
 
     // A .sha256 file reads "<64 hex digits>  <file name>".
@@ -226,8 +243,15 @@ final class Updater: ObservableObject {
     @Published private(set) var latest: UpdateOffer?
     @Published private(set) var lastChecked: Date?
     @Published private(set) var problem: String?
+    // The version whose install didn't take. Kept apart from `problem`, which
+    // the next check clears, and across launches: the copy that reopens after
+    // a failed update shows no window to say so.
+    @Published private(set) var failedVersion: String?
 
     let current: String
+    // Run from source (`swift run`): no bundle, so no version to compare a
+    // release with. Such a copy doesn't look for updates.
+    let fromSource: Bool
     // "owner/name" on GitHub, set when the app is built.
     let repository: String
     // Built by the release workflow, not on someone's Mac.
@@ -238,6 +262,13 @@ final class Updater: ObservableObject {
 
     private var timer: Timer?
     private let defaults = UserDefaults.standard
+    // github.com sets cookies that live for a year. Kept, they would go out
+    // again with every later check and tell one Mac from another.
+    nonisolated static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
     private static let checkedKey = "updates.lastChecked"
     private static let etagKey = "updates.latestETag"
     private static let cachedReleaseKey = "updates.latestReleaseJSON"
@@ -248,13 +279,17 @@ final class Updater: ObservableObject {
     private static let byItselfKey = "updates.installedByItself"
     // The collector the app runs; a new copy can't start its own until it's gone.
     private static let collectorPort = "4317"
+    // Starts the identifier of the notification that a version is out.
+    nonisolated static let reminderID = "update-available-"
 
     private init() {
         let info = Bundle.main.infoDictionary ?? [:]
         current = info["CFBundleShortVersionString"] as? String ?? "0"
+        fromSource = info["CFBundleShortVersionString"] == nil
         repository = info["UsageHubUpdateRepository"] as? String ?? "0xBigotry7/ai-usage-dashboard"
         released = info["UsageHubBuildOrigin"] as? String == "release"
         lastChecked = defaults.object(forKey: Self.checkedKey) as? Date
+        failedVersion = defaults.string(forKey: Self.failedKey)
         reopenedByItself = defaults.bool(forKey: Self.byItselfKey)
         defaults.removeObject(forKey: Self.byItselfKey)
         // Screenshots of the demo can show an update on offer.
@@ -271,7 +306,8 @@ final class Updater: ObservableObject {
 
     private func take(_ found: UpdateOffer?) {
         latest = found
-        offer = UpdateCheck.offer(of: found, current: current, skipped: defaults.string(forKey: Self.skippedKey))
+        // A copy run from source can't be replaced by a release.
+        offer = fromSource ? nil : UpdateCheck.offer(of: found, current: current, skipped: defaults.string(forKey: Self.skippedKey))
     }
 
     var mode: UpdateMode {
@@ -282,8 +318,10 @@ final class Updater: ObservableObject {
     // The choices this copy offers: no installing by itself unless released.
     var modes: [UpdateMode] { released ? UpdateMode.allCases : [.remind, .manual] }
 
+    var versionText: String { fromSource ? tr("Development build") : tr("Version %@", current) }
+
     func start() {
-        guard timer == nil else { return }
+        guard timer == nil, !fromSource else { return }
         reportLastInstall()
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in await Updater.shared.checkIfDue() }
@@ -305,8 +343,7 @@ final class Updater: ObservableObject {
 
     private func installUnasked(_ offer: UpdateOffer) async {
         let inUse = NSApp.isActive || NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
-        guard UpdateCheck.installsByItself(offer.version, mode: mode, inUse: inUse,
-                                           failed: defaults.string(forKey: Self.failedKey)) else { return }
+        guard UpdateCheck.installsByItself(offer.version, mode: mode, inUse: inUse, failed: failedVersion) else { return }
         await install(offer, byItself: true)
     }
 
@@ -325,7 +362,7 @@ final class Updater: ObservableObject {
                defaults.data(forKey: Self.cachedReleaseKey) != nil {
                 request.setValue(etag, forHTTPHeaderField: "If-None-Match")
             }
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await Self.session.data(for: request)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             let found: UpdateOffer?
@@ -353,7 +390,7 @@ final class Updater: ObservableObject {
             if asked { defaults.removeObject(forKey: Self.skippedKey) }
             take(found)
             if let offer, !asked {
-                remind(offer)
+                if UpdateCheck.reminds(offer.version, mode: mode, failed: failedVersion) { remind(offer) }
                 await installUnasked(offer)
             }
         } catch {
@@ -372,7 +409,7 @@ final class Updater: ObservableObject {
         }
         var latestReq = URLRequest(url: latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         latestReq.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
-        let (_, latestResp) = try await URLSession.shared.data(for: latestReq)
+        let (_, latestResp) = try await Self.session.data(for: latestReq)
         guard let latestHTTP = latestResp as? HTTPURLResponse else { throw UpdateFailure.rateLimited }
         if latestHTTP.statusCode == 404 { return nil }
         guard (200..<300).contains(latestHTTP.statusCode) else {
@@ -385,7 +422,7 @@ final class Updater: ObservableObject {
         }
         var assetsReq = URLRequest(url: assetsURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         assetsReq.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
-        let (assetsData, assetsResp) = try await URLSession.shared.data(for: assetsReq)
+        let (assetsData, assetsResp) = try await Self.session.data(for: assetsReq)
         guard let assetsHTTP = assetsResp as? HTTPURLResponse, (200..<300).contains(assetsHTTP.statusCode) else {
             throw UpdateFailure.serverError((assetsResp as? HTTPURLResponse)?.statusCode ?? 0)
         }
@@ -394,7 +431,7 @@ final class Updater: ObservableObject {
         if let atomURL = URL(string: "https://github.com/\(repository)/releases.atom") {
             var atomReq = URLRequest(url: atomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
             atomReq.setValue("AI-Usage-Dashboard-Menu-Bar/\(current)", forHTTPHeaderField: "User-Agent")
-            if let (atomData, atomResp) = try? await URLSession.shared.data(for: atomReq),
+            if let (atomData, atomResp) = try? await Self.session.data(for: atomReq),
                let atomHTTP = atomResp as? HTTPURLResponse, (200..<300).contains(atomHTTP.statusCode) {
                 atomXML = String(decoding: atomData, as: UTF8.self)
             }
@@ -429,7 +466,7 @@ final class Updater: ObservableObject {
             phase = .idle
             problem = (error as? UpdateFailure)?.message ?? error.localizedDescription
             // Not tried again every hour; Update now still tries.
-            if byItself { defaults.set(offer.version, forKey: Self.failedKey) }
+            if byItself { noteFailed(offer.version) }
         }
     }
 
@@ -441,12 +478,11 @@ final class Updater: ObservableObject {
     // signed by a developer team asks for more: the same team's signature.
     nonisolated static func stage(_ offer: UpdateOffer, bundleID: String, team: String?) async throws -> URL {
         guard let checksumURL = offer.checksum else { throw UpdateFailure.noChecksum }
-        let (sum, _) = try await URLSession.shared.data(from: checksumURL)
+        let (sum, sumResponse) = try await session.data(from: checksumURL)
+        try requireSuccess(sumResponse)
         guard let expected = UpdateCheck.digest(in: String(decoding: sum, as: UTF8.self)) else { throw UpdateFailure.noChecksum }
-        let (downloaded, response) = try await URLSession.shared.download(from: offer.archive)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
+        let (downloaded, response) = try await session.download(from: offer.archive)
+        try requireSuccess(response)
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent("ai-usage-update-\(UUID().uuidString)", isDirectory: true)
         let unpacked = folder.appendingPathComponent("app", isDirectory: true)
@@ -471,6 +507,14 @@ final class Updater: ObservableObject {
         }
         passed = true
         return app
+    }
+
+    // A release pulled after it was offered answers 404, and its error page
+    // is neither a checksum nor a zip.
+    nonisolated private static func requireSuccess(_ response: URLResponse) throws {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw UpdateFailure.serverError(http.statusCode)
+        }
     }
 
     // Removes what `stage` unpacked and downloaded.
@@ -500,25 +544,27 @@ final class Updater: ObservableObject {
     }
 
     // Waits for the app to quit and its collector to let go of the port, then
-    // moves the old copy aside and puts the new one in its place. The old copy
-    // is deleted once the new one has opened, and put back if it can't be
-    // copied or won't open. The arguments after the port are the command that
-    // opens an app.
+    // copies the new app in beside the old one and swaps the two by renaming,
+    // so that being cut short during the copy leaves the old app where it was.
+    // The old copy is deleted once the new one has opened, and put back if
+    // that won't open. The arguments after the port are the command that opens
+    // an app.
     nonisolated static let handOverScript = """
         pid="$1"; new="$2"; target="$3"; port="$4"; shift 4
         while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
         n=0
         while [ "$n" -lt 75 ] && /usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do sleep 0.2; n=$((n+1)); done
-        old="$target.previous"
-        rm -rf "$old"
-        if mv "$target" "$old"; then
-          if /usr/bin/ditto "$new" "$target" && "$@" "$target"; then
+        old="$target.previous"; copy="$target.new"
+        rm -rf "$old" "$copy"
+        if /usr/bin/ditto "$new" "$copy" && mv "$target" "$old"; then
+          if mv "$copy" "$target" && "$@" "$target"; then
             rm -rf "$old"
           else
-            rm -rf "$target"
+            rm -rf "$target" "$copy"
             mv "$old" "$target" && "$@" "$target"
           fi
         else
+          rm -rf "$copy"
           "$@" "$target"
         fi
         rm -rf "$(dirname "$(dirname "$new")")"
@@ -545,9 +591,13 @@ final class Updater: ObservableObject {
         if version == current {
             Task { await notify(id: "update-installed-\(version)", title: tr("Updated to %@", version), body: nil) }
         } else {
-            problem = tr("Couldn't install version %@. Try again, or download it from the release page.", version)
-            defaults.set(version, forKey: Self.failedKey)
+            noteFailed(version)
         }
+    }
+
+    private func noteFailed(_ version: String) {
+        failedVersion = version
+        defaults.set(version, forKey: Self.failedKey)
     }
 
     // One notification per version, counted once it has been sent. Remind me
@@ -561,7 +611,7 @@ final class Updater: ObservableObject {
             if asks, await center.notificationSettings().authorizationStatus == .notDetermined {
                 _ = try? await center.requestAuthorization(options: [.alert, .sound])
             }
-            if await notify(id: "update-\(offer.version)", title: tr("Version %@ is available", offer.version),
+            if await notify(id: Self.reminderID + offer.version, title: tr("Version %@ is available", offer.version),
                             body: tr("Open General in Settings to update.")) {
                 defaults.set(offer.version, forKey: Self.remindedKey)
             }
@@ -591,11 +641,13 @@ struct UpdateSettings: View {
 
     var body: some View {
         let mode = updater.mode
-        SettingsRow(tr("Version %@", updater.current)) {
+        SettingsRow(updater.versionText) {
             HStack(spacing: 8) {
                 // A check asked for here always ends in something to read:
-                // this, the new version below, or why it failed.
-                if answered, updater.offer == nil, updater.problem == nil {
+                // this, the new version below, or why it failed. A copy run
+                // from source has no version to be up to date; the line
+                // below names the latest release instead.
+                if answered, updater.offer == nil, updater.problem == nil, !updater.fromSource {
                     Label(tr("Up to date"), systemImage: "checkmark.circle.fill")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -606,11 +658,17 @@ struct UpdateSettings: View {
         SettingsRow(tr("When a new version is out")) {
             ChoiceStrip(options: updater.modes, selected: mode, title: \.title, help: \.help) { storedMode = $0.rawValue }
         }
-        Text(updater.released ? mode.help : tr("This copy was built on this Mac, so new versions are never installed by themselves; you're only reminded."))
+        Text(updater.released ? mode.help
+             : updater.fromSource ? tr("This copy runs from source and has no version, so it doesn't look for new ones.")
+             : tr("This copy was built on this Mac, so new versions are never installed by themselves; you're only reminded."))
             .font(.system(size: 11)).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         if let offer = updater.offer { offerView(offer) }
-        if let problem = updater.problem { SettingsIssue(problem) }
+        if let problem = updater.problem {
+            SettingsIssue(problem)
+        } else if updater.phase == .idle, let failed = updater.failedVersion, failed == updater.offer?.version {
+            SettingsIssue(tr("Couldn't install version %@. Try again, or download it from the release page.", failed))
+        }
     }
 
     // Takes the accent colour under the pointer and while the check it

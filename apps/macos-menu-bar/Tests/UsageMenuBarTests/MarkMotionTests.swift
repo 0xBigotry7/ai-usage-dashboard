@@ -11,6 +11,10 @@ final class MarkMotionTests: XCTestCase {
         XCTAssertEqual(MarkMotion(providerID: "grok"), .cubeTumble)
         XCTAssertEqual(MarkMotion(providerID: "antigravity"), .breathe)
         XCTAssertEqual(MarkMotion(providerID: "deepseek"), .swim)
+        // An extra account moves as its source does.
+        XCTAssertEqual(MarkMotion(providerID: "claude--k3f9"), .claudeLoader)
+        XCTAssertEqual(MarkMotion(providerID: "grok--local"), .cubeTumble)
+        XCTAssertNil(MarkMotion(providerID: "kimi--k3f9"))
         XCTAssertNil(MarkMotion(providerID: "kimi"))
         XCTAssertNil(MarkMotion(providerID: "openai-api"))
     }

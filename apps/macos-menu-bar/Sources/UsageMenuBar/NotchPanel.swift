@@ -155,7 +155,10 @@ struct NotchIsland: View {
 
             Color.clear.frame(width: state.notchWidth)
 
-            Text(time.map { tr("Data from %@", $0) } ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            // The time alone: with its words in front it had to shrink to
+            // fit the ear, and stood smaller than the word on the other side.
+            Text(time ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(time.map { tr("Data from %@", $0) } ?? "—")
                 .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
                 .padding(.trailing, 14)
         }
@@ -241,7 +244,7 @@ struct NotchIsland: View {
     // The cards and the line under them.
     @ViewBuilder private func cardsAndFooter(byDay: Bool) -> some View {
         if plans.isEmpty {
-            Text(tr("No plans to show yet")).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(tr("No plans to show yet")).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).frame(height: gaugeCardHeight * state.scale)
                 .padding(.top, 8)
         } else {
@@ -434,6 +437,7 @@ final class NotchPanelController {
             // On the main run loop, so on the main actor: no task for each turn.
             MainActor.assumeIsolated { self?.poll() }
         }
+        pollTimer?.tolerance = 0.01
         tickTimer = Timer.scheduledTimer(withTimeInterval: NotchMetrics.tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.state.isOpen, !self.state.yielding else { return }

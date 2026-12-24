@@ -23,6 +23,25 @@ struct LeagueDistribution: Decodable {
     }
 }
 
+// Jellyfish, AI Engineering Trends, December 2026 edition: "The median developer
+// consumed 61M tokens per week in November". collector/league/ui.mjs has the
+// same figure for the report page.
+let leagueWeeklyMedian = 61e6
+
+// What a month's tokens come to per week, as the report page works it out: over
+// the days so far for the running UTC month, over all its days for one that is
+// over. A day has no such average.
+func leagueWeeklyAverage(tokens: Int, period: String, now: Date = Date()) -> (tokens: Double, running: Bool)? {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let parts = period.split(separator: "-").compactMap { Int($0) }
+    guard period.count == 7, parts.count == 2,
+          let month = calendar.date(from: DateComponents(year: parts[0], month: parts[1])),
+          let days = calendar.range(of: .day, in: .month, for: month)?.count else { return nil }
+    let running = calendar.isDate(now, equalTo: month, toGranularity: .month)
+    return (Double(tokens) / Double(running ? calendar.component(.day, from: now) : days) * 7, running)
+}
+
 private final class LeagueTransport: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -93,15 +112,18 @@ struct LeagueCommunity: View {
 
     private var benchmark: some View {
         VStack(alignment:.leading,spacing:5) {
-            Text(tr("Industry reference · monthly coding tokens")).font(.headline)
-            Text(tr("Median 51M   /   P90 380M")).monospacedDigit()
-            if period.count == 7, let tokens, tokens > 0 {
-                let ratio = (Double(tokens)/51e6).formatted(.number.precision(.fractionLength(2)))
-                Text(tr("Observed so far · %@× median",ratio))
+            Text(tr("Industry reference · weekly coding tokens")).font(.headline)
+            Text(tr("Median 61M · November 2026")).monospacedDigit()
+            if let tokens, tokens > 0, !partial, let average = leagueWeeklyAverage(tokens:tokens,period:period) {
+                let ratio = (average.tokens/leagueWeeklyMedian).formatted(.number.precision(.fractionLength(2)).locale(AppLanguage.current.locale))
+                Text(tr(average.running ? "This month so far averages %@ a week, %@× the published median."
+                                        : "Last month averaged %@ a week, %@× the published median.",formatTokens(average.tokens),ratio))
             }
-            Text(tr("Jellyfish · Q1 2026 · 12,000 developers at 200 companies. Includes cache. Monthly reference only. Tool coverage differs."))
+            Text(tr("Tokens per developer per week, summed over four coding tools. A reference, not a rank."))
                 .foregroundStyle(.secondary)
-            Text("jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/")
+            Text(tr("Jellyfish · AI Engineering Trends, December 2026 · 308K engineers at 1,300+ companies"))
+                .foregroundStyle(.secondary)
+            Text("jellyfish.co/ai-engineering-trends/")
                 .font(.caption2).textSelection(.enabled).foregroundStyle(.secondary)
         }
     }

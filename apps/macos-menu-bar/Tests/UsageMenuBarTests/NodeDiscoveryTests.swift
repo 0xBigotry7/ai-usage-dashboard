@@ -125,4 +125,17 @@ final class NodeDiscoveryTests: XCTestCase {
         defaults.set("zh-Hans", forKey: AppLanguage.preferenceKey)
         XCTAssertNotEqual(CollectorFailure.nodeMissing(newest: nil).message, missing)
     }
+
+    // Without Node the login shell is asked again only every ten minutes: it
+    // runs the user's whole profile, and the answer rarely changes.
+    func testTheLoginShellIsAskedAgainOnlyAfterAWhile() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var pace = LoginShellPace()
+        XCTAssertTrue(pace.isDue(now: start))
+        pace.asked(found: false, now: start)
+        XCTAssertFalse(pace.isDue(now: start.addingTimeInterval(60)))
+        XCTAssertTrue(pace.isDue(now: start.addingTimeInterval(600)))
+        pace.asked(found: true, now: start.addingTimeInterval(600))
+        XCTAssertTrue(pace.isDue(now: start.addingTimeInterval(601)))
+    }
 }

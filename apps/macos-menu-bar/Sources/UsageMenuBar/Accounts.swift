@@ -15,9 +15,26 @@ extension UsageProvider {
     }
 }
 
+// The mark's own area less a disc at its bottom trailing corner. A mask, not
+// a blend mode: that one reached through the window in an exported picture
+// and left the ring see-through.
+private struct BadgeCut: Shape {
+    let disc: CGFloat
+    let offset: CGFloat
+    let mirrored: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        let x = mirrored ? rect.minX - offset : rect.maxX - disc + offset
+        path.addEllipse(in: CGRect(x: x, y: rect.maxY - disc + offset, width: disc, height: disc))
+        return path
+    }
+}
+
 // The number, on a disc cut into the mark's bottom trailing corner. The cut
 // leaves a gap around the disc on any background, glass included.
 private struct AccountBadge: ViewModifier {
+    @Environment(\.layoutDirection) private var layoutDirection
     let number: Int?
     let size: CGFloat
     let fill: AnyShapeStyle
@@ -27,12 +44,10 @@ private struct AccountBadge: ViewModifier {
     func body(content: Content) -> some View {
         if let number {
             content
-                .overlay(alignment: .bottomTrailing) {
-                    Circle().frame(width: size + 3, height: size + 3)
-                        .offset(x: overhang + 1.5, y: overhang + 1.5)
-                        .blendMode(.destinationOut)
+                .mask {
+                    BadgeCut(disc: size + 3, offset: overhang + 1.5, mirrored: layoutDirection == .rightToLeft)
+                        .fill(style: FillStyle(eoFill: true))
                 }
-                .compositingGroup()
                 .overlay(alignment: .bottomTrailing) {
                     Text(String(number))
                         .font(.system(size: size * 0.76, weight: .bold, design: .rounded))

@@ -10,7 +10,7 @@ struct AboutLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(tr("Version %@", updater.current)).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(updater.versionText).foregroundStyle(.secondary).textSelection(.enabled)
             dot
             QuietLink(tr("User guide")) {
                 if let url = ProblemReport.guideURL(repository: updater.repository, language: AppLanguage.current) {
@@ -33,12 +33,11 @@ struct AboutLine: View {
             released: updater.released,
             macOS: ProcessInfo.processInfo.operatingSystemVersion,
             collector: ProblemReport.collectorState(store),
-            sources: store.providers.map { ($0.id, $0.state) }
+            sources: store.providers.map { ($0.id, $0.accountNumber, $0.state) }
         )
         let repository = updater.repository
         Task {
-            // Finding Node.js can mean asking the login shell; keep it off the main thread.
-            let node = await Task.detached(priority: .userInitiated) { installedNodeVersion() }.value
+            let node = await findNodeRuntime().nodeVersion?.description
             if let url = ProblemReport.url(repository: repository, facts: facts, node: node) {
                 NSWorkspace.shared.open(url)
             }
@@ -84,7 +83,7 @@ enum ProblemReport {
         let released: Bool
         let macOS: OperatingSystemVersion
         let collector: String
-        let sources: [(id: String, state: String)]
+        let sources: [(id: String, account: Int?, state: String)]
     }
 
     static func guideURL(repository: String, language: AppLanguage) -> URL? {
@@ -109,7 +108,7 @@ enum ProblemReport {
         let os = facts.macOS
         let sources = facts.sources.isEmpty
             ? ["(none yet)"]
-            : facts.sources.map { "\(plainID($0.id)): \($0.state)" }
+            : facts.sources.map { "\(plainID($0.id, account: $0.account)): \($0.state)" }
         let filled = [
             "Filled in by the app:",
             "App: \(facts.appVersion) (\(facts.released ? "release build" : "built on this Mac"))",
@@ -137,10 +136,16 @@ enum ProblemReport {
         return parts.url
     }
 
-    // A card's id, cut at the first character that is not a lowercase letter,
-    // a digit or a hyphen. What the user calls an account isn't part of it.
-    static func plainID(_ id: String) -> String {
-        let plain = id.prefix { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
-        return plain.isEmpty ? "source" : String(plain)
+    // A card's id as the report names it. An extra account's id ends in a
+    // key its owner chose, `grok--work`: the account's number stands for it.
+    // `--local` and `--remote` are the app's own and stay. The rest is cut at
+    // the first character that is not a lowercase letter, a digit or a hyphen.
+    static func plainID(_ id: String, account: Int?) -> String {
+        let source = accountBaseID(id)
+        let plain = source.prefix { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
+        let name = plain.isEmpty ? "source" : String(plain)
+        let ending = id.dropFirst(source.count)
+        if ending.isEmpty || ending == "--local" || ending == "--remote" { return name + ending }
+        return name + (account.map { " #\($0)" } ?? " (another account)")
     }
 }

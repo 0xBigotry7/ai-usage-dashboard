@@ -75,4 +75,24 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(report.rows.map(\.total), [100,200])
         XCTAssertNil(report.rows[0].cache)
     }
+
+    // The published median is a week's; a month is compared as its weekly average.
+    func testAMonthIsAveragedOverItsDaysSoFarOrOverAllOfThem() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        // 23:30 UTC on 10 December 2026, already the 11th east of Greenwich.
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 23, minute: 30)))
+        let running = try XCTUnwrap(leagueWeeklyAverage(tokens: 100_000_000, period: "2026-12", now: now))
+        XCTAssertTrue(running.running)
+        XCTAssertEqual(running.tokens, 70_000_000, accuracy: 1)
+        let last = try XCTUnwrap(leagueWeeklyAverage(tokens: 300_000_000, period: "2026-11", now: now))
+        XCTAssertFalse(last.running)
+        XCTAssertEqual(last.tokens, 70_000_000, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(leagueWeeklyAverage(tokens: 29, period: "2024-02", now: now)).tokens, 7, accuracy: 0.001)
+        XCTAssertEqual(leagueWeeklyMedian, 61_000_000)
+        // A day, a week or all time has no such average.
+        XCTAssertNil(leagueWeeklyAverage(tokens: 1, period: "2026-12-10", now: now))
+        XCTAssertNil(leagueWeeklyAverage(tokens: 1, period: "2026-W50", now: now))
+        XCTAssertNil(leagueWeeklyAverage(tokens: 1, period: "all", now: now))
+    }
 }

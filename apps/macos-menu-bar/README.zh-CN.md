@@ -85,6 +85,18 @@ OpenCode 照它们自家产品里的样子动，DeepSeek 的鲸鱼则是我们�
 一条是黑的，下面的卡片铺在浅色玻璃上。听写应用 Blurt 正在收音时，刘海两侧的读数会
 淡出，把位置让给它。
 
+## 链接
+
+应用响应三个链接。桌面小组件用的就是它们，你也可以从快捷指令或脚本里打开：
+
+| 链接 | 打开什么 |
+| --- | --- |
+| `aiusage-dashboard://notch` | 刘海面板，停留几秒。面板关着时打开仪表板 |
+| `aiusage-dashboard://pool/<id>` | 一个小窗口，显示某个来源的各道限额；`<id>` 是来源的 id，例如 `codex` |
+| `aiusage-dashboard://settings` | 小组件的读数在**设置 › 其他入口**里被关掉时，打开那一页；否则打开仪表板 |
+
+其他 `aiusage-dashboard://` 链接一律打开仪表板。
+
 ## 菜单栏
 
 打开**菜单栏图标**后，菜单栏里最多并排显示六个套餐，各带图标和剩余比例。`*`
@@ -234,8 +246,10 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 签名，让本地构建也能注册登录项。包里有采集器的 JavaScript，但没有 Node.js：应用用
 你已安装的 Node.js 22.13 或更高版本启动采集器，依次查找 `USAGE_HUB_NODE`（如果
 设置了）、Homebrew 与 `/usr/local`、nvm、mise、asdf、fnm，最后是登录 shell 的
-`PATH`。都不合适时，窗口和弹窗里会说明该装什么，菜单栏只显示 `AI`。采集器的输出
-写在 `~/Library/Logs/AIUsageDashboard/collector.log`。打开**登录时启动**之前，请先
+`PATH`。登录 shell 会读 `~/.zshenv`、`~/.zprofile` 和 `~/.zlogin`，但不读
+`~/.zshrc`：如果 Node 只在 `~/.zshrc` 里加进了 `PATH`，请设置 `USAGE_HUB_NODE`，
+或把那一行挪到 `~/.zprofile`。都不合适时，窗口和弹窗里会说明该装什么，菜单栏只显示
+`AI`。采集器的输出写在 `~/Library/Logs/AIUsageDashboard/collector.log`。打开**登录时启动**之前，请先
 把应用放进 `/Applications`；macOS 可能要求你在「系统设置 › 通用 › 登录项」里确认。
 
 应用每 15 秒只检查一次本机的 `/healthz`。由应用启动的采集器退出后，应用会重新启动
@@ -256,15 +270,25 @@ node scripts/capture-menu-bar-preview.mjs
 
 | 参数 | 作用 |
 | --- | --- |
-| `--demo-page settings` | 打开指定页面：`overview`、`tokens`、`history`、`prepaid`、`settings`、`general`、`appearance`、`otherPlaces`、`sources`，或来源的 id |
+| `--demo-page settings` | 打开指定页面：`overview`、`tokens`、`history`、`prepaid`、`settings`、`general`、`appearance`、`otherPlaces`、`sources`，或来源的 id。写成别的名字时，应用会给出提示并以退出码 2 结束。League 没有演示页：它要读采集器，而演示模式从不启动采集器 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |
 | `--demo-state full` | 换一组来源：`empty`（首次运行，没有来源）、`trouble`（读数过时、登录被拒、来源待设置、额度用尽）或 `full`（三个账户、长名称、每一层 token、三个余额） |
 | `--demo-appearance light` | 用 `light` 或 `dark` 绘制，不管这台 Mac 当前的外观 |
 | `--demo-export /tmp/shot.png` | 把窗口存成 PNG 后退出 |
 | `--demo-menu-bar all` | 与 `--demo-export` 一起用时，改为画菜单栏图标；`notched` 画的是刘海旁只显示的那一个套餐 |
-| `--demo-export-notch /tmp/notch.png` | 把展开的刘海面板存成 PNG 后退出；加 `--demo-notch-ears` 则存收起时的样子 |
+| `--demo-export-notch /tmp/notch.png` | 把展开的刘海面板存成 PNG 后退出；加 `--demo-notch-ears` 则存收起时的样子，加 `--demo-plain-screen` 则按没有刘海的屏幕来画。不管 `--demo-appearance` 怎么写，画出来的都是深色面板：浅色面板铺在玻璃上，只有真实的屏幕才画得出来 |
 | `--demo-script steps.json` | 仅限调试构建：对着窗口执行点击、悬停、拖拽、滚动和按键，记下结果后退出；用 `--demo-script-output dir` 指定输出目录，不指定就是脚本所在的目录 |
 | `-appLanguage ar` | 使用指定语言 |
+
+环境变量里设了 `USAGE_HUB_DEMO_UPDATE=9.9.9` 时，演示会把这个版本当作可用的更新，
+不必真的发布版本就能看到更新提示的样子。
+
+```bash
+for lang in en zh-Hans ar; do
+  apps/macos-menu-bar/.build/debug/UsageMenuBar --demo --demo-page settings \
+    --demo-export "/tmp/settings-$lang.png" -appLanguage "$lang"
+done
+```
 
 脚本是一个 JSON 数组，每项是一步。一步作用于某个元素（按辅助功能树里的名称来指定），
 或作用于某个位置（以点为单位，从窗口内容的左上角算起）：
@@ -332,8 +356,8 @@ apps/macos-menu-bar/.build/debug/UsageMenuBar --demo -appLanguage zh-Hans \
 强行终止，就由下一次运行来恢复。有脚本时“外观”这组设置可以操作，而手动打开的演示里
 它和其余几组一样是停用的：其余几组关系到这台 Mac 自身的设置，始终保持停用。
 
-截图脚本用应用自带的演示，画出 `docs/images` 里的全部图片，英文和简体中文各一套，
-从不截取桌面。改动界面后请重新运行。
+截图脚本用应用自带的演示，画出 `docs/images` 里应用的图片，英文和简体中文各一套，
+从不截取桌面；那里只有 `league-cards.png` 不是它画的。改动界面后请重新运行。
 
 公开的构建里没有预先配置的远程主机、SSH 命令、私人快照路径、账号 cookie 或凭证。
 接入自定义快照始终要由你明确配置；界面不依赖任何远程机器。

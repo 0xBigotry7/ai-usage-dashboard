@@ -15,7 +15,9 @@ private let notificationThresholdOptions = Array(stride(from: 50, through: 95, b
 private enum PreferenceKey {
     static let notificationsEnabled = "usage-menu.notifications-enabled"
     static let notificationThreshold = "usage-menu.notification-threshold"
+    // Before the alerts were kept as a QuotaAlertLog: "provider:window:threshold:reset".
     static let deliveredNotificationCycles = "usage-menu.delivered-notification-cycles"
+    static let sentQuotaAlerts = "usage-menu.sent-quota-alerts"
 }
 
 // Collecting is switched on and off at the bottom of the sidebar.
@@ -39,22 +41,35 @@ struct UsageBranding: Decodable, Equatable {
 // The collector's answer to GET /api/usage. Only what the app uses is read, and
 // anything else is ignored, so a newer collector doesn't break an older app.
 // The shapes are those of lib/usage-types.ts; keep the two in step.
-private struct UsagePayload: Decodable {
+struct UsagePayload: Decodable {
     let generatedAt: String?
     let branding: UsageBranding?
     let providers: [UsageProvider]
     let skippedProviderCount: Int
+    // How often the collector makes a round. An older one does not say.
+    let pollIntervalMs: Double?
+    // Why the collector reads no source, while it cannot read its settings.
+    let collectorMessage: String?
 
     private enum CodingKeys: String, CodingKey {
         case generatedAt
         case branding
         case providers
+        case collector
+    }
+
+    private struct Collector: Decodable {
+        let pollIntervalMs: Double?
+        let message: String?
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         generatedAt = try container.decodeIfPresent(String.self, forKey: .generatedAt)
         branding = try? container.decodeIfPresent(UsageBranding.self, forKey: .branding)
+        let collector = try? container.decodeIfPresent(Collector.self, forKey: .collector)
+        pollIntervalMs = collector?.pollIntervalMs
+        collectorMessage = collector?.message
         let decoded = try container.decode(
             [LossyDecodable<UsageProvider>].self,
             forKey: .providers
@@ -228,6 +243,8 @@ struct TokenEstimate: Decodable {
     let sessionCount: Double?
     // Only on a `quota_percentage` layer: the calibrated weekly capacity.
     let capacityTokens: Double?
+    // Why a count from logs carries "≈": some of them could not be read.
+    let coverageNote: String?
     let models: [ModelTokenUsage]?
 }
 
@@ -267,8 +284,15 @@ struct WindowPace {
         if let exhaustionDate {
             return tr("on pace to run out %@", futureText(exhaustionDate))
         }
-        return tr("on pace for %d%% at cycle end", Int(projectedPercent.rounded()))
+        return tr("at this rate, %d%% used by the reset", Int(projectedPercent.rounded()))
     }
+}
+
+// How long after its last round a collector counts as stalled. It makes one a
+// minute unless USAGE_HUB_POLL_INTERVAL_MS says otherwise, and reports that
+// interval: three of them missed, and never less than five minutes.
+func collectorStallInterval(pollIntervalMs: Double?) -> TimeInterval {
+    max(5 * 60, 3 * (pollIntervalMs ?? 0) / 1000)
 }
 
 // With and without fractional seconds. Every card asks for its dates each time
@@ -291,7 +315,9 @@ final class UsageStore: ObservableObject {
     @Published var errorMessage: String?
     @Published var isRefreshing = false
     @Published var launchAtLoginEnabled = false
-    @Published var launchAtLoginMessage: String?
+    // macOS holds a new login item back until it is allowed in System Settings.
+    @Published private var launchAtLoginNeedsApproval = false
+    @Published private var launchAtLoginFailed = false
     @Published var notificationsEnabled = false
     @Published var notificationThreshold = 80
     @Published var notificationMessage: String?
@@ -321,8 +347,10 @@ final class UsageStore: ObservableObject {
     // The last good answer, kept on disk while collection is off so the
     // cards still have something to show after a relaunch.
     private var lastPayload: Data?
+    // The collector's own interval between rounds, from its latest answer.
+    private var pollIntervalMs: Double?
     private let defaults = UserDefaults.standard
-    private var deliveredNotificationCycles: Set<String> = []
+    private var sentQuotaAlerts = QuotaAlertLog()
     private var pendingNotificationKeys: Set<String> = []
 
     var hasDegradedData: Bool {
@@ -345,12 +373,11 @@ final class UsageStore: ObservableObject {
         !collectionStopped && (activeCollectorFailure != nil || (!awaitingCollector && collectorUnreachable))
     }
 
-    // The collector finishes a cycle every minute; several missed cycles mean
-    // it is stuck, even though it still answers with its last snapshot. A
-    // collector the user stopped is not stuck.
+    // Several missed cycles mean the collector is stuck, even though it still
+    // answers with its last snapshot. A collector the user stopped is not stuck.
     var collectorIsStalled: Bool {
         guard let lastUpdated, !collectionStopped, !awaitingCollector else { return false }
-        return Date().timeIntervalSince(lastUpdated) > 5 * 60
+        return Date().timeIntervalSince(lastUpdated) > collectorStallInterval(pollIntervalMs: pollIntervalMs)
     }
 
     // When the minute timer reads the collector next.
@@ -396,11 +423,13 @@ final class UsageStore: ObservableObject {
         notificationThreshold = notificationThresholdOptions.contains(storedThreshold)
             ? storedThreshold
             : 80
-        deliveredNotificationCycles = Set(
-            defaults.stringArray(
-                forKey: PreferenceKey.deliveredNotificationCycles
-            ) ?? []
-        )
+        if let earlier = defaults.stringArray(forKey: PreferenceKey.deliveredNotificationCycles) {
+            sentQuotaAlerts = QuotaAlertLog(earlier: earlier)
+            defaults.removeObject(forKey: PreferenceKey.deliveredNotificationCycles)
+            defaults.set(sentQuotaAlerts.sent, forKey: PreferenceKey.sentQuotaAlerts)
+        } else {
+            sentQuotaAlerts = QuotaAlertLog(sent: defaults.dictionary(forKey: PreferenceKey.sentQuotaAlerts) as? [String: Double] ?? [:])
+        }
         refreshLaunchAtLoginStatus()
         Task { await synchronizeNotificationAuthorization() }
         if collectionStopped {
@@ -414,6 +443,8 @@ final class UsageStore: ObservableObject {
                 await self?.refresh()
             }
         }
+        // Room for macOS to fire it together with other timers.
+        refreshTimer?.tolerance = 6
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -440,7 +471,7 @@ final class UsageStore: ObservableObject {
         // `--demo-state full` shows another set of sources; see DemoData.
         let arguments = ProcessInfo.processInfo.arguments
         let state = arguments.firstIndex(of: "--demo-state").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData(state: state)) {
+        if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData(state: state, say: tr)) {
             providers = payload.providers
             branding = payload.branding
             lastUpdated = Date()
@@ -471,6 +502,13 @@ final class UsageStore: ObservableObject {
             // the window quietly empty.
             if !fresh { await refresh(collect: true) }
         }
+    }
+
+    // A collector started again has no round yet; read it until it has, as
+    // at launch, so the cards don't wait for the minute's read.
+    func collectorCameBack() {
+        guard !collectionStopped else { return }
+        waitForFirstRound(since: Date())
     }
 
     // The sidebar's switch. Off stops the collector and keeps the last
@@ -554,16 +592,21 @@ final class UsageStore: ObservableObject {
             let payload = try JSONDecoder().decode(UsagePayload.self, from: data)
             collectorUnreachable = false
             // A collector that has just started has no round yet; keep the
-            // last reading on screen until it does.
-            guard payload.generatedAt != nil || lastUpdated == nil else { return }
+            // last reading on screen until it does, without the word that it
+            // was disconnected.
+            guard payload.generatedAt != nil || lastUpdated == nil else {
+                errorMessage = nil
+                return
+            }
             providers = payload.providers
             branding = payload.branding
+            pollIntervalMs = payload.pollIntervalMs
             // Stays nil until the collector has finished its first cycle.
             lastUpdated = parseISO8601(payload.generatedAt)
             if payload.generatedAt != nil { lastPayload = data }
-            errorMessage = payload.skippedProviderCount > 0
+            errorMessage = payload.collectorMessage.map(trCollectorMessage) ?? (payload.skippedProviderCount > 0
                 ? tr("Skipped %d provider(s) with incompatible data", payload.skippedProviderCount)
-                : nil
+                : nil)
             evaluateQuotaNotifications()
         } catch {
             if collectionStopped { return }
@@ -596,8 +639,11 @@ final class UsageStore: ObservableObject {
     // it is asked to turn to; the window takes the page once it has it.
     var showWindow: () -> Void = {}
     @Published var requestedPage: PanelPage?
+    // Which of the settings, when that is the page.
+    var requestedSection: SettingsSection?
 
-    func openWindow(at page: PanelPage? = nil) {
+    func openWindow(at page: PanelPage? = nil, section: SettingsSection? = nil) {
+        requestedSection = section
         requestedPage = page
         showWindow()
     }
@@ -624,6 +670,11 @@ final class UsageStore: ObservableObject {
         NSWorkspace.shared.open(museEndpoint)
     }
 
+    var launchAtLoginMessage: String? {
+        if launchAtLoginNeedsApproval { return tr("Allow it in System Settings › General › Login Items") }
+        return launchAtLoginFailed ? tr("Cannot change Login Items; run the app from Applications") : nil
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled {
@@ -631,16 +682,12 @@ final class UsageStore: ObservableObject {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-            refreshLaunchAtLoginStatus()
-            if enabled && SMAppService.mainApp.status == .requiresApproval {
-                launchAtLoginMessage = tr("Allow it in System Settings › General › Login Items")
-            } else {
-                launchAtLoginMessage = nil
-            }
+            launchAtLoginFailed = false
         } catch {
-            refreshLaunchAtLoginStatus()
-            launchAtLoginMessage = tr("Cannot change Login Items; run the app from Applications")
+            NSLog("Could not change the login item: %@", String(describing: error))
+            launchAtLoginFailed = true
         }
+        refreshLaunchAtLoginStatus()
     }
 
     nonisolated static func isNotificationsNotAllowedError(_ error: Error) -> Bool {
@@ -745,9 +792,12 @@ final class UsageStore: ObservableObject {
         evaluateQuotaNotifications()
     }
 
-    private func refreshLaunchAtLoginStatus() {
+    // Read again when the app comes forward: the approval is given, or taken
+    // back, in System Settings.
+    func refreshLaunchAtLoginStatus() {
         let status = SMAppService.mainApp.status
         launchAtLoginEnabled = status == .enabled || status == .requiresApproval
+        launchAtLoginNeedsApproval = status == .requiresApproval
     }
 
     private func synchronizeNotificationAuthorization() async {
@@ -777,53 +827,26 @@ final class UsageStore: ObservableObject {
 
     private func evaluateQuotaNotifications() {
         guard notificationsEnabled else { return }
-        let threshold = Double(notificationThreshold)
-        var keysChanged = false
-
+        let before = sentQuotaAlerts
         for provider in providers where provider.state == "ready" && !provider.isStale {
             for window in provider.windows where !window.isExpired() {
                 guard let percent = window.usedPercent else { continue }
-                let prefix = "\(provider.id):\(window.id):\(notificationThreshold):"
-
-                if percent < threshold {
-                    let previousCount = deliveredNotificationCycles.count
-                    deliveredNotificationCycles = Set(
-                        deliveredNotificationCycles.filter {
-                            !$0.hasPrefix(prefix)
-                        }
-                    )
-                    keysChanged = keysChanged ||
-                        deliveredNotificationCycles.count != previousCount
-                    continue
-                }
-
-                let key = "\(prefix)\(notificationCycle(window))"
-                guard
-                    !deliveredNotificationCycles.contains(key),
-                    !pendingNotificationKeys.contains(key)
-                else {
-                    continue
-                }
-                pendingNotificationKeys.insert(key)
-                deliverQuotaNotification(
-                    provider: provider,
-                    window: window,
-                    percent: percent,
-                    key: key
-                )
+                let key = QuotaAlertLog.key(provider: provider.id, window: window.id, threshold: notificationThreshold)
+                let reset = parseISO8601(window.resetsAt)
+                guard sentQuotaAlerts.isDue(key, usedPercent: percent, threshold: Double(notificationThreshold), reset: reset),
+                      pendingNotificationKeys.insert(key).inserted else { continue }
+                deliverQuotaNotification(provider: provider, window: window, percent: percent, key: key, reset: reset)
             }
         }
-
-        if keysChanged {
-            persistDeliveredNotificationCycles()
-        }
+        if sentQuotaAlerts != before { persistSentQuotaAlerts() }
     }
 
     private func deliverQuotaNotification(
         provider: UsageProvider,
         window: UsageWindow,
         percent: Double,
-        key: String
+        key: String,
+        reset: Date?
     ) {
         let content = UNMutableNotificationContent()
         content.title = tr("%@ at %d%% used", provider.name, Int(percent.rounded()))
@@ -835,7 +858,7 @@ final class UsageStore: ObservableObject {
         content.sound = .default
 
         let request = UNNotificationRequest(
-            identifier: key,
+            identifier: "\(key):\(Int(reset?.timeIntervalSince1970 ?? 0))",
             content: content,
             trigger: nil
         )
@@ -844,8 +867,8 @@ final class UsageStore: ObservableObject {
             do {
                 try await UNUserNotificationCenter.current().add(request)
                 self.pendingNotificationKeys.remove(key)
-                self.deliveredNotificationCycles.insert(key)
-                self.persistDeliveredNotificationCycles()
+                self.sentQuotaAlerts.noteSent(key, reset: reset)
+                self.persistSentQuotaAlerts()
                 self.notificationMessage = nil
             } catch {
                 self.pendingNotificationKeys.remove(key)
@@ -858,16 +881,8 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    private func persistDeliveredNotificationCycles() {
-        if deliveredNotificationCycles.count > 200 {
-            deliveredNotificationCycles = Set(
-                deliveredNotificationCycles.sorted().suffix(200)
-            )
-        }
-        defaults.set(
-            Array(deliveredNotificationCycles).sorted(),
-            forKey: PreferenceKey.deliveredNotificationCycles
-        )
+    private func persistSentQuotaAlerts() {
+        defaults.set(sentQuotaAlerts.sent, forKey: PreferenceKey.sentQuotaAlerts)
     }
 }
 
@@ -1057,8 +1072,16 @@ private struct MenuBarPanel: View {
         .onExitCommand { page = .overview }
         .onChange(of: store.requestedPage, initial: true) {
             guard style == .window, let requested = store.requestedPage else { return }
+            if let section = store.requestedSection { settingsSection = section }
             page = requested
             store.requestedPage = nil
+            store.requestedSection = nil
+        }
+        // A history read that failed is tried again with the collector's next
+        // round, which is also what Refresh brings.
+        .onChange(of: store.lastUpdated) {
+            guard style == .window, history.failed, let range = history.range else { return }
+            Task { await history.load(range, demo: store.providers) }
         }
 
         switch style {
@@ -1113,11 +1136,19 @@ private struct MenuBarPanel: View {
         }
     }
 
-    // Room on the leading side for the window's close, minimize and zoom
-    // buttons, where the sidebar doesn't already leave it.
+    // Only the collector's status is a warning; a page's own subtitle, such
+    // as a plan's name, keeps its colour whatever the collector does.
+    private var subtitleWarns: Bool {
+        subtitle == statusText
+            && (store.errorMessage != nil || store.activeCollectorFailure != nil || store.collectorIsStalled)
+    }
+
+    // Room on the left for the window's close, minimize and zoom buttons,
+    // where the sidebar doesn't already leave it. In Arabic the sidebar is on
+    // the right and never does.
     private var titleBarInset: CGFloat {
         guard style == .window else { return 0 }
-        guard showsSidebar else { return 64 }
+        guard showsSidebar, AppLanguage.current.layoutDirection == .leftToRight else { return 64 }
         return sidebarIsRail ? 14 : 0
     }
 
@@ -1150,13 +1181,7 @@ private struct MenuBarPanel: View {
                     .font(.system(size: 13, weight: .semibold, design: page == .overview && store.branding?.mark != nil ? .monospaced : .default))
                 Text(subtitle)
                     .font(.system(size: 10))
-                    .foregroundStyle(
-                        store.errorMessage == nil
-                            && store.activeCollectorFailure == nil
-                            && !store.collectorIsStalled
-                            ? Color.secondary
-                            : Color.orange
-                    )
+                    .foregroundStyle(subtitleWarns ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1395,7 +1420,7 @@ private struct MenuBarPanel: View {
         switch section {
         case .appearance:
             SettingsGroup {
-                SettingsRow(tr("Opacity")) {
+                SettingsRow(tr("Card opacity")) {
                     Slider(value: $glassTint, in: GlassTint.range)
                         .controlSize(.small)
                         .frame(width: 140)
@@ -1437,7 +1462,7 @@ private struct MenuBarPanel: View {
                         set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
                     ))
                 }
-                SettingsRow(tr("Alert at")) {
+                SettingsRow(tr("Alert when used")) {
                     AlertThresholdStepper(
                         value: store.notificationThreshold,
                         options: notificationThresholdOptions,
@@ -1536,7 +1561,8 @@ private struct MenuBarPanel: View {
                     .overlay(GlassSheen())
                 }
             }
-            if history.failed {
+            // With collecting switched off nothing is there to read it from.
+            if history.failed, !store.collectionStopped {
                 SettingsIssue(tr("The collector's history could not be read."))
             }
         }
@@ -1628,7 +1654,7 @@ private struct PlanDetail: View {
         }
         HStack(spacing: 7) {
             Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
-            Text(([provider.source.map { tr("Source: %@", $0) }, provider.updatedDate.map(freshnessText)].compactMap { $0 })
+            Text(([provider.source.map { tr("Source: %@", trCollectorMessage($0)) }, provider.updatedDate.map(freshnessText)].compactMap { $0 })
                 .joined(separator: " · "))
                 .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 8)
@@ -1826,9 +1852,8 @@ func ringResetDate(_ ring: GaugeRing) -> Date? {
 
 // That moment as it is written: a day where only the day is known.
 func ringResetWhen(_ ring: GaugeRing) -> String? {
-    let locale = AppLanguage.current.locale
-    if let day = parseResetDate(ring.resetDate) { return day.formatted(.dateTime.month(.abbreviated).day().locale(locale)) }
-    return parseISO8601(ring.resetsAt)?.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
+    if let day = parseResetDate(ring.resetDate) { return day.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)) }
+    return parseISO8601(ring.resetsAt).map { resetDateTime($0) }
 }
 
 private func ringResetText(_ ring: GaugeRing, capitalized: Bool) -> String {
@@ -2347,7 +2372,7 @@ struct PrepaidBalanceItem: View {
             spend: spend.map(formatSpend),
             periodSeconds: spend?.periodSeconds,
             since: parseISO8601(spend?.since)?.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)),
-            say: tr
+            say: tr, locale: AppLanguage.current.locale
         )
     }
 
@@ -2632,7 +2657,7 @@ private struct WindowRow: View {
                     .font(.system(size: 11, weight: .semibold))
                 Spacer()
                 if let remaining = window.remainingPercent {
-                    Text(tr("%@ remaining", formatPercent(remaining)))
+                    Text(tr("%@ left", formatPercent(remaining)))
                         .font(.system(size: 11, weight: .semibold))
                         .monospacedDigit()
                 }
@@ -2700,7 +2725,7 @@ private struct SourceReadingView: View {
                 row(detail.label, detail.value)
             }
             if let message = reading.message {
-                Text(message).foregroundStyle(.secondary)
+                Text(trCollectorMessage(message)).foregroundStyle(.secondary)
             }
         }
     }
@@ -2867,19 +2892,61 @@ enum BrandAssets {
     }
 }
 
-// Identifies a quota cycle for alert de-duplication. Providers report the same
-// reset a few milliseconds apart from poll to poll, so the reset is rounded to
-// the hour instead of being compared as text.
-private func notificationCycle(_ window: UsageWindow) -> String {
-    guard let reset = parseISO8601(window.resetsAt) else {
-        return window.resetsAt ?? "until-below-threshold"
+// The quota alerts already sent: one for each limit and threshold, with the
+// reset of the cycle it was sent in, so that a limit alerts once a cycle.
+struct QuotaAlertLog: Equatable {
+    // The reset in seconds since 1970; 0 for a limit that reports none.
+    private(set) var sent: [String: Double] = [:]
+
+    // How far under the threshold a limit has to fall before it may alert
+    // again in the same cycle. A reading that hovers at the line would
+    // otherwise alert every time it crosses.
+    static let slack = 3.0
+    // Sources report the same reset a little differently from read to read.
+    static let sameCycle: TimeInterval = 3_600
+
+    init(sent: [String: Double] = [:]) {
+        self.sent = sent
     }
-    let hour = (reset.timeIntervalSince1970 / 3_600).rounded() * 3_600
-    return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: hour))
+
+    // The list earlier versions kept: "provider:window:threshold:reset".
+    init(earlier entries: [String]) {
+        for entry in entries {
+            let parts = entry.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count == 4 else { continue }
+            sent[parts[0...2].joined(separator: ":")] = parseISO8601(String(parts[3]))?.timeIntervalSince1970 ?? 0
+        }
+    }
+
+    static func key(provider: String, window: String, threshold: Int) -> String {
+        "\(provider):\(window):\(threshold)"
+    }
+
+    // Whether a limit is due an alert at this reading. One that has fallen
+    // clear of the threshold is forgotten, and alerts again when it is back.
+    mutating func isDue(_ key: String, usedPercent: Double, threshold: Double, reset: Date?) -> Bool {
+        guard usedPercent >= threshold else {
+            if usedPercent < threshold - Self.slack { sent[key] = nil }
+            return false
+        }
+        guard let last = sent[key] else { return true }
+        return abs((reset?.timeIntervalSince1970 ?? 0) - last) >= Self.sameCycle
+    }
+
+    mutating func noteSent(_ key: String, reset: Date?) {
+        sent[key] = reset?.timeIntervalSince1970 ?? 0
+    }
 }
 
 func shortDateTime(_ date: Date) -> String {
     date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale))
+}
+
+// When a limit resets, written one way on every line of a page. The year is
+// there only when it is not this one.
+func resetDateTime(_ date: Date, now: Date = Date()) -> String {
+    let style = Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)
+    return Calendar.current.isDate(date, equalTo: now, toGranularity: .year) ? date.formatted(style) : date.formatted(style.year())
 }
 
 // "Updated 5m ago", and the date itself once that says more.
@@ -2891,21 +2958,22 @@ func freshnessText(_ date: Date) -> String {
     return localDateTime(date)
 }
 
+// French sets a narrow no-break space before the sign, as its wording does.
 func formatPercent(_ value: Double?) -> String {
     guard let value else { return "—" }
-    return "\(Int(value.rounded()))%"
+    return "\(Int(value.rounded()))" + (AppLanguage.current == .french ? "\u{202F}%" : "%")
 }
 
-// When a limit is renewed, as a sentence. Past the time, the reading is from
-// before the reset and the next one is awaited.
+// When a limit is renewed, as a line of its own. Past the time, the reading is
+// from before the reset and the next one is awaited.
 private func resetText(_ value: String?) -> String {
     guard let date = parseISO8601(value) else {
-        return tr("no reset time provided")
+        return tr("No reset time provided")
     }
     if date < Date() {
-        return tr("awaiting refresh")
+        return tr("Awaiting refresh")
     }
-    return tr("resets %@", localDateTime(date))
+    return tr("Resets %@", resetDateTime(date))
 }
 
 // When a limit is renewed. A source that only knows the day (a hand-kept Muse
@@ -2927,7 +2995,7 @@ private func parseResetDate(_ value: String?) -> Date? {
 
 private func resetLabel(_ window: UsageWindow) -> String {
     if let date = parseResetDate(window.resetDate) {
-        return tr("resets %@", date.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)))
+        return tr("Resets %@", date.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)))
     }
     return resetText(window.resetsAt)
 }
@@ -2956,6 +3024,8 @@ func paceForWindow(
 
     let elapsedFraction = elapsed / duration
     let projectedPercent = min(999, percent / elapsedFraction)
+    // A limit not touched yet has no pace, and one used up has run its course.
+    guard projectedPercent >= 0.5, percent < 100 else { return nil }
     let exhaustionDate: Date?
     if percent > 0 {
         let secondsToFull = elapsed / (percent / 100)
@@ -3017,9 +3087,11 @@ func formatBalance(_ balance: UsageBalance) -> String {
     formatBalance(value: balance.value, unit: balance.unit, approximate: balance.approximate == true)
 }
 
-// An unknown unit is shown as the source wrote it, after the number.
+// An unknown unit is shown as the source wrote it, after the number. Money
+// keeps its cents, as on the web dashboard: "$8.4" reads as a rounded figure.
 func formatBalance(value amount: Double, unit: String, approximate: Bool = false) -> String {
-    let value = formatCompactNumber(amount, maximumFractionDigits: 2)
+    let isMoney = ["USD", "CNY"].contains(unit.uppercased())
+    let value = formatCompactNumber(amount, minimumFractionDigits: isMoney ? 2 : 0, maximumFractionDigits: 2)
     let mark = approximate ? "≈" : ""
     switch unit.uppercased() {
     case "USD": return "\(mark)$\(value)"
@@ -3037,18 +3109,18 @@ func formatSpend(_ spend: UsageSpend) -> String {
         : formatBalance(value: spend.amount, unit: spend.unit)
 }
 
-// K, M and B, in every language: token counts are written that way everywhere.
+// Written as the web dashboard writes them, in every language: in full below
+// ten thousand, then K with one decimal and M, B and T with two. The unit is
+// chosen after rounding, so 999,950 is 1M and not 1,000K.
 func formatTokens(_ value: Double) -> String {
-    if value >= 1_000_000_000 {
-        return "\(formatCompactNumber(value / 1_000_000_000))B"
+    guard value >= 10_000 else { return formatCompactNumber(value, maximumFractionDigits: 0) }
+    let units: [(symbol: String, size: Double, decimals: Int)] = [("K", 1e3, 1), ("M", 1e6, 2), ("B", 1e9, 2), ("T", 1e12, 2)]
+    func rounded(_ unit: (symbol: String, size: Double, decimals: Int)) -> Double {
+        let step = pow(10, Double(unit.decimals))
+        return (value / unit.size * step).rounded() / step
     }
-    if value >= 1_000_000 {
-        return "\(formatCompactNumber(value / 1_000_000))M"
-    }
-    if value >= 1_000 {
-        return "\(formatCompactNumber(value / 1_000))K"
-    }
-    return formatCompactNumber(value, maximumFractionDigits: 0)
+    let unit = units.first { rounded($0) < 1_000 } ?? units[units.count - 1]
+    return formatCompactNumber(rounded(unit), maximumFractionDigits: unit.decimals) + unit.symbol
 }
 
 // NumberFormatter is expensive to create; all call sites are on the main
@@ -3062,9 +3134,11 @@ private let compactNumberFormatter: NumberFormatter = {
 
 func formatCompactNumber(
     _ value: Double,
+    minimumFractionDigits: Int = 0,
     maximumFractionDigits: Int = 1
 ) -> String {
     compactNumberFormatter.locale = AppLanguage.current.locale
+    compactNumberFormatter.minimumFractionDigits = minimumFractionDigits
     compactNumberFormatter.maximumFractionDigits = maximumFractionDigits
     return compactNumberFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
 }
@@ -3160,19 +3234,31 @@ struct NodeDiscovery {
     let bestRejectedVersion: NodeVersion?
 }
 
-// The Node.js the collector runs on, for a problem report.
-func installedNodeVersion() -> String? {
-    discoverNodeRuntime().nodeVersion?.description
+// Without Node.js the search is repeated every minute for as long as the app
+// runs. Its last step starts a login shell, which loads the user's whole
+// profile, so once that has come up empty it is taken again only every ten
+// minutes. Node.js installed where the other steps look is found at once.
+struct LoginShellPace {
+    private var cameUpEmpty: Date?
+
+    func isDue(now: Date = Date()) -> Bool {
+        cameUpEmpty.map { now.timeIntervalSince($0) >= 600 } ?? true
+    }
+
+    mutating func asked(found: Bool, now: Date = Date()) {
+        cameUpEmpty = found ? nil : now
+    }
 }
 
 /// `discoverNodeRuntime` for callers on the main thread. Its probes start
 /// processes and wait for them, so it runs on a queue that may block.
 func findNodeRuntime(
-    environment: [String: String] = ProcessInfo.processInfo.environment
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    askingLoginShell: Bool = true
 ) async -> NodeDiscovery {
     await withCheckedContinuation { continuation in
         DispatchQueue.global(qos: .userInitiated).async {
-            continuation.resume(returning: discoverNodeRuntime(environment: environment))
+            continuation.resume(returning: discoverNodeRuntime(environment: environment, askingLoginShell: askingLoginShell))
         }
     }
 }
@@ -3183,7 +3269,8 @@ func findNodeRuntime(
 /// The first candidate whose `--version` meets the floor wins; the best
 /// rejected version is kept for the failure message.
 private func discoverNodeRuntime(
-    environment: [String: String] = ProcessInfo.processInfo.environment
+    environment: [String: String],
+    askingLoginShell: Bool
 ) -> NodeDiscovery {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     let candidateGroups: [() -> [String]] = [
@@ -3210,7 +3297,7 @@ private func discoverNodeRuntime(
                 )
             }
         },
-        { loginShellNodePath().map { [$0] } ?? [] },
+        { askingLoginShell ? loginShellNodePath().map { [$0] } ?? [] : [] },
     ]
 
     var bestRejected: NodeVersion?
@@ -3526,7 +3613,7 @@ private func launchBundledCollector(
 private func quotaResetCaption(_ provider: UsageProvider) -> String {
     guard let window = provider.primaryWindow else { return tr("No quota window") }
     if let reset = parseISO8601(window.resetsAt), reset >= Date() {
-        return tr("Resets %@", reset.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
+        return tr("Resets %@", resetDateTime(reset))
     }
     if accountBaseID(provider.id) == "antigravity", window.resetsAt == nil { return tr("No active reset") }
     return resetLabel(window)
@@ -3694,6 +3781,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             }
             activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
+                    self?.store.refreshLaunchAtLoginStatus()
                     await self?.store.refreshNotificationAuthorizationOnActivation()
                 }
             }
@@ -3714,19 +3802,15 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             if let flag = arguments.firstIndex(of: "--demo-appearance"), arguments.indices.contains(flag + 1) {
                 NSApp.appearance = NSAppearance(named: arguments[flag + 1] == "light" ? .aqua : .darkAqua)
             }
-            func place(_ named: String?) -> (page: PanelPage, section: SettingsSection) {
-                let section = named.flatMap(SettingsSection.init(rawValue:))
-                switch named {
-                case nil, "overview": return (.overview, .general)
-                case "settings": return (.settings, .general)
-                case "prepaid": return (.prepaid, .general)
-                case "tokens": return (.tokens, .general)
-                case "league": return (.league, .general)
-                case "history": return (.history, .general)
-                case let name?: return section.map { (.settings, $0) } ?? (.detail(name), .general)
-                }
+            let plans = store.cardProviders.map(\.id), prepaid = store.providers.filter(\.isPrepaid).map(\.id)
+            func pages() -> [String] { DemoPlace.names(plans: plans, prepaid: prepaid) }
+            func place(_ named: String?) -> DemoPlace? { DemoPlace(named, plans: plans, prepaid: prepaid) }
+            let asked = arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+            guard let opening = place(asked) else {
+                // A picture of the overview under another page's name helps nobody.
+                FileHandle.standardError.write(Data("\"\(asked ?? "")\" is no page of the demo; the pages are \(pages().joined(separator: ", "))\n".utf8))
+                exit(2)
             }
-            let opening = place(arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
             let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: opening.page, section: opening.section)
             // `--demo-width 640` and `--demo-height 1400` draw the demo window
             // that many points wide and tall; a tall one shows what a page
@@ -3751,11 +3835,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 // Its `notch` step puts up the notch panel, which the demo
                 // otherwise leaves out, and opens it as
                 // `aiusage-dashboard://notch` does.
-                DemoDriver(script, window: window, pages: { [unowned self] in
-                    ["overview", "settings"] + SettingsSection.allCases.map(\.rawValue) + ["prepaid", "tokens", "history"]
-                        + store.cardProviders.map(\.id)
-                }, openPage: { [unowned self] name in
-                    let place = place(name)
+                DemoDriver(script, window: window, pages: pages, openPage: { [unowned self] name in
+                    guard let place = place(name) else { return }
                     show(place.page, section: place.section, in: window, sized: window.contentRect(forFrameRect: window.frame).size)
                 }, showNotch: { [unowned self] open in
                     guard open else {
@@ -3839,6 +3920,24 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         completionHandler([.banner, .list, .sound])
+    }
+
+    // A click on "Version … is available. Open General in Settings to update."
+    // does that; on any other notification it opens the dashboard.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let id = response.notification.request.identifier
+        Task { @MainActor in
+            if id.hasPrefix(Updater.reminderID) {
+                store.openWindow(at: .settings, section: .general)
+            } else {
+                store.openWindow()
+            }
+        }
+        completionHandler()
     }
 
     private func updateNotchPanel() {
@@ -3964,11 +4063,23 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.last, url.scheme == "aiusage-dashboard" else { return }
-        if url.host == "settings" { showDashboard(); return }
-        if url.host == "notch" { notchPanel?.open(holdingFor: 8); return }
-        let id = url.lastPathComponent
-        guard url.host == "pool", id.range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil else { return }
+        guard let link = urls.last.flatMap(AppLink.init) else { return }
+        switch link {
+        case .pool(let id):
+            showPool(id)
+        // The widget sends `settings` when its readings are switched off,
+        // which is done under Other places, and also when it has nothing to
+        // show, where the dashboard says why.
+        case .settings where !DesktopPreferences.shared.choices.widgetEnabled:
+            store.openWindow(at: .settings, section: .otherPlaces)
+        case .notch where notchPanel?.isRunning == true:
+            notchPanel?.open(holdingFor: 8)
+        default:
+            showDashboard()
+        }
+    }
+
+    private func showPool(_ id: String) {
         let pane = NSHostingController(rootView: WidgetPoolDetail(store: store, poolID: id).modifier(SpeaksChosenLanguage()))
         let window = poolWindow ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 465),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -4032,12 +4143,15 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             return
         }
 
+        var loginShell = LoginShellPace()
         let supervisor = CollectorSupervisor(
             healthCheck: bundledCollectorIsHealthy,
             // Looked for on every launch: Node.js may have been installed or
             // updated since the last one.
             prepareLaunch: {
-                let discovery = await findNodeRuntime()
+                let askingLoginShell = loginShell.isDue()
+                let discovery = await findNodeRuntime(askingLoginShell: askingLoginShell)
+                if askingLoginShell { loginShell.asked(found: discovery.nodeURL != nil) }
                 // The health check has just failed, so whatever answers there
                 // is not a collector.
                 let portTaken = await Task.detached { loopbackPortIsTaken(collectorPort) }.value
@@ -4057,9 +4171,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             },
             onRecovery: {
                 store.collectorFailure = nil
-                Task { @MainActor in
-                    await store.refresh()
-                }
+                store.collectorCameBack()
             }
         )
         collectorSupervisor = supervisor
@@ -4076,6 +4188,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 await supervisor?.checkHealth()
             }
         }
+        collectorHealthTimer?.tolerance = collectorHealthCheckInterval / 10
     }
 
     @objc
@@ -4111,9 +4224,66 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         }
         button.attributedTitle = NSAttributedString(string: "")
         button.imagePosition = .imageOnly
-        button.toolTip = store.cardProviders.map { "\($0.name): " + tr("%@ left", formatPercent(headlineRemaining($0))) + ($0.isStale ? " (\(tr("Stale")))" : "") }.joined(separator: "\n")
-        button.setAccessibilityLabel(store.providers.isEmpty ? "AI Usage Dashboard" : button.toolTip)
+        button.toolTip = menuBarSummary(store.cardProviders)
+        button.setAccessibilityLabel(button.toolTip ?? store.displayName)
         statusItem?.length = NSStatusItem.variableLength
+    }
+}
+
+// The menu bar item in words, for its tooltip and for VoiceOver: what is left
+// of each plan. A plan with no limit, such as an API billed by use, has
+// nothing left to name and is left out; nil when no plan is.
+func menuBarSummary(_ plans: [UsageProvider]) -> String? {
+    let lines = plans.compactMap { plan -> String? in
+        guard plan.state == "ready" else { return "\(plan.nameBesideMark): \(tr("Unavailable"))" }
+        guard let left = headlineRemaining(plan) else { return nil }
+        return "\(plan.nameBesideMark): " + tr("%@ left", formatPercent(left)) + (plan.isStale ? " (\(tr("Stale")))" : "")
+    }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
+}
+
+// The page `--demo-page` and a script's `page` step name: a page, a section
+// of the settings, or the id of a source. A source billed by use has no page
+// of its own and opens Pay-as-you-go. nil for any other name. The League has
+// no demo: its page reads the collector, which a demo never opens.
+struct DemoPlace {
+    let page: PanelPage
+    let section: SettingsSection
+
+    static func names(plans: [String], prepaid: [String]) -> [String] {
+        ["overview", "tokens", "history", "prepaid", "settings"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
+    }
+
+    init?(_ named: String?, plans: [String], prepaid: [String]) {
+        section = named.flatMap(SettingsSection.init(rawValue:)) ?? .general
+        switch named {
+        case nil, "overview": page = .overview
+        case "prepaid": page = .prepaid
+        case "tokens": page = .tokens
+        case "history": page = .history
+        case let name? where name == "settings" || SettingsSection(rawValue: name) != nil: page = .settings
+        case let name? where plans.contains(name): page = .detail(name)
+        case let name? where prepaid.contains(name): page = .prepaid
+        default: return nil
+        }
+    }
+}
+
+// What an `aiusage-dashboard://` link asks for. The desktop widget sends
+// `pool/<id>` and `settings`; anything else opens the dashboard.
+enum AppLink: Equatable {
+    case dashboard, settings, notch
+    case pool(String)
+
+    init?(_ url: URL) {
+        guard url.scheme == "aiusage-dashboard" else { return nil }
+        switch url.host {
+        case "settings": self = .settings
+        case "notch": self = .notch
+        case "pool" where url.lastPathComponent.range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil:
+            self = .pool(url.lastPathComponent)
+        default: self = .dashboard
+        }
     }
 }
 

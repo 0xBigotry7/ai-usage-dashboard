@@ -12,7 +12,7 @@ final class ProblemReportTests: XCTestCase {
             appVersion: "0.10.2", released: false,
             macOS: OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0),
             collector: "running",
-            sources: [("claude", "ready"), ("grok--local", "error")]
+            sources: [("claude", nil, "ready"), ("grok--local", nil, "error")]
         )
         let url = try XCTUnwrap(ProblemReport.url(repository: "o/r", facts: facts, node: "v22.13.0"))
         XCTAssertEqual(url.host, "github.com")
@@ -53,7 +53,8 @@ final class ProblemReportTests: XCTestCase {
             appVersion: "0.10.2", released: true,
             macOS: OperatingSystemVersion(majorVersion: 15, minorVersion: 5, patchVersion: 0),
             collector: "stopped by the user",
-            sources: [("grok@someone@example.com", "ready"), ("Work Account", "ready")]
+            sources: [("grok@someone@example.com", nil, "ready"), ("Work Account", nil, "ready"),
+                      ("codex--work", 2, "ready"), ("deepseek--b", nil, "error"), ("grok--remote", nil, "ready")]
         )
         let url = try XCTUnwrap(ProblemReport.url(repository: "o/r", facts: facts, node: nil))
         let text = url.absoluteString.removingPercentEncoding ?? ""
@@ -61,6 +62,12 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertFalse(text.contains(NSHomeDirectory()))
         XCTAssertFalse(text.contains("example.com"))
         XCTAssertFalse(text.contains("Work"))
+        // The key someone gave an extra account stays out; its number stands for it.
+        XCTAssertFalse(text.contains("--work"))
+        XCTAssertFalse(text.contains("--b"))
+        XCTAssertTrue(text.contains("codex #2: ready"))
+        XCTAssertTrue(text.contains("deepseek (another account): error"))
+        XCTAssertTrue(text.contains("grok--remote: ready"))
         XCTAssertTrue(text.contains("(release build)"))
         XCTAssertEqual(fields(url)["node-version"], "not found")
     }

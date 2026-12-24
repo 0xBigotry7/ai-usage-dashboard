@@ -194,7 +194,7 @@ func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, t
 // The collector labels a balance in English, so the app uses a word of its own.
 func namedBalance(_ balance: UsageBalance) -> String {
     let amount = formatBalance(balance)
-    return balance.unit.uppercased() == "CREDITS" ? tr("%@ credits", amount) : tr("balance") + " " + amount
+    return balance.unit.uppercased() == "CREDITS" ? tr("%@ credits", amount) : tr("balance %@", amount)
 }
 
 // The page itself. Three groups by how a source is read: through its own command
@@ -522,7 +522,7 @@ struct SourcesPage: View {
             }
         }
         + (status?.version.map { [(tr("Version"), $0)] } ?? [])
-        + (provider?.source.map { [(tr("Read through"), $0)] } ?? [])
+        + (provider?.source.map { [(tr("Read through"), trCollectorMessage($0))] } ?? [])
         let events = model.events[source.id] ?? []
         return VStack(alignment: .leading, spacing: 9) {
             if !rows.isEmpty {
@@ -560,7 +560,7 @@ struct SourcesPage: View {
                         .frame(width: 6, height: 6)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(eventSummary(event))
-                        if let note = event.note { Text(tr(note)).foregroundStyle(.secondary).lineLimit(2) }
+                        if let note = event.note { Text(trCollectorMessage(note)).foregroundStyle(.secondary).lineLimit(2) }
                     }
                 }
                 .font(.system(size: 11))
@@ -580,7 +580,7 @@ struct SourcesPage: View {
         default: state = tr("Connection error")
         }
         let head = event.started ? tr("Collector started: %@", state) : state
-        return "\(head) · \(tr("via %@", event.via))"
+        return "\(head) · \(tr("via %@", trCollectorMessage(event.via)))"
     }
 
     // Off stops collecting a source and hides it; on goes back to the

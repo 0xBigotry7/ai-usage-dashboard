@@ -25,7 +25,7 @@ final class SourcesModelTests: XCTestCase {
 
     func testABalanceIsNamedInTheAppsLanguage() {
         let prepaid = UsageBalance(label: "Available balance (CNY)", value: 8, unit: "CNY", approximate: nil)
-        XCTAssertEqual(namedBalance(prepaid), tr("balance") + " ¥8")
+        XCTAssertEqual(namedBalance(prepaid), tr("balance %@", "¥8.00"))
         let credits = UsageBalance(label: "Available credits", value: 12, unit: "credits", approximate: nil)
         XCTAssertEqual(namedBalance(credits), tr("%@ credits", "12"))
     }

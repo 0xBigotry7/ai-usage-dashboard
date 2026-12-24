@@ -332,6 +332,12 @@ func gaugeHeroCaption(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String
     return prefix.isEmpty ? trLimitName(ring.caption) : prefix + trLimitName(ring.caption).lowercased()
 }
 
+// The caption after a plan's name in a sentence: "OpenCode Go this month at
+// 82% used".
+func gaugeCaptionInSentence(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
+    poolPrefix(gauge, pool) + trLimitName(ring.caption).lowercased()
+}
+
 func gaugeLongName(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
     let prefix = poolPrefix(gauge, pool)
     return prefix.isEmpty ? trLimitName(ring.long) : prefix + trLimitName(ring.long).lowercased()

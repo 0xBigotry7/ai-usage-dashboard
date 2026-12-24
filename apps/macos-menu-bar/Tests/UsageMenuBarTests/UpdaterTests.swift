@@ -192,4 +192,25 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(UpdateCheck.installsByItself("0.10.4", mode: .install, inUse: false, failed: "0.10.3"))
         XCTAssertFalse(UpdateCheck.installsByItself("0.10.3", mode: .remind, inUse: false, failed: nil))
     }
+
+    // The offer lists what changed in plain words: no Markdown, and not the
+    // pull request that only cut the release.
+    func testReleaseNotesAreShownAsPlainText() {
+        let body = """
+        ## What's Changed
+        * Release 0.10.3 by @someone in https://github.com/o/r/pull/61
+        * Fix **the dots** on `small` cards ([#60](https://github.com/o/r/pull/60)) by @someone in https://github.com/o/r/pull/60
+        """
+        XCTAssertEqual(UpdateCheck.notes(body), ["Fix the dots on small cards (#60)"])
+        XCTAssertEqual(UpdateCheck.plainText("__Bold__ and [a link](https://example.com)"), "Bold and a link")
+    }
+
+    // A version about to install itself is not announced as one to install
+    // by hand, unless installing it already failed.
+    func testAReminderIsLeftOutWhenTheVersionInstallsItself() {
+        XCTAssertTrue(UpdateCheck.reminds("0.10.3", mode: .remind, failed: nil))
+        XCTAssertFalse(UpdateCheck.reminds("0.10.3", mode: .install, failed: nil))
+        XCTAssertTrue(UpdateCheck.reminds("0.10.3", mode: .install, failed: "0.10.3"))
+        XCTAssertFalse(UpdateCheck.reminds("0.10.4", mode: .install, failed: "0.10.3"))
+    }
 }

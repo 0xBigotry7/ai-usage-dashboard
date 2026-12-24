@@ -81,4 +81,20 @@ final class CardStackTests: XCTestCase {
         XCTAssertFalse(shows(.pocket, 1, 335))
         XCTAssertTrue(shows(.pocket, 1, -20))
     }
+
+    // The rail's edge fades the cards past it. A card that ends at the edge
+    // shows in full, so only the room outside it fades.
+    func testTheRailFadesOnlyWhatLiesPastACardThatFits() {
+        let card: CGFloat = 224, step: CGFloat = 234
+        for leading in [true, false] {
+            // An edge through the middle of a card fades at full width.
+            let through = railFadeWidth(edgeAt: 100, card: card, step: step, leading: leading)
+            // An edge where a card ends fades less than that.
+            let fitted = railFadeWidth(edgeAt: leading ? 0 : card, card: card, step: step, leading: leading)
+            XCTAssertLessThan(fitted, through, "leading: \(leading)")
+            XCTAssertGreaterThanOrEqual(fitted, 0)
+        }
+        XCTAssertEqual(railFadeWidth(edgeAt: 100, card: card, step: step, leading: true),
+                       railFadeWidth(edgeAt: 100 + 3 * step, card: card, step: step, leading: true))
+    }
 }
