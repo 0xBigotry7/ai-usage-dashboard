@@ -360,13 +360,26 @@ test("a wake ends the wait after silence from a vendor that turned the source do
   assert.equal(vendor.requests, 6);
 });
 
-test("a key the vendor turns down right after a wake is believed", async (t) => {
+test("a key turned down right after a wake is asked about again before it is believed", async (t) => {
   const mac = laptop();
   t.after(() => mac.watch.stop());
   const vendor = overHttp(t, mac);
   await vendor.round();
   mac.sleep(60 * MINUTE);
+
+  // A gateway whose tunnel isn't up yet answers 403 for a moment.
+  vendor.status = 403;
+  assert.equal((await vendor.round()).state, "ready");
+  mac.awake(10_000);
+  vendor.status = 200;
+  assert.equal((await vendor.round()).state, "ready");
+  assert.equal(vendor.requests, 3);
+
+  // A key that really was withdrawn still shows once the minute is over.
+  mac.sleep(60 * MINUTE);
   vendor.status = 401;
+  assert.equal((await vendor.round()).state, "ready");
+  mac.awake(MINUTE + 5_000);
   assert.equal((await vendor.round()).state, "auth_error");
 });
 

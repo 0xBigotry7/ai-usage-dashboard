@@ -160,14 +160,17 @@ export function createProviderRefreshCoordinator({
 
     // The computer slept through this round, or had only just woken up. A
     // request cut off by that times out, and a command line can even report
-    // that nobody is signed in. Keep what is on screen and ask again shortly.
-    // An HTTP status came from the vendor all the same, and is taken as on any
-    // other round.
+    // that nobody is signed in; a proxy still bringing its tunnel up can turn
+    // a good key down. Keep what is on screen and ask again shortly. A 429 or
+    // a 5xx is the vendor asking for a wait, and is counted as on any other
+    // round.
+    const doubtful = isTransientError(result)
+      ? !answered
+      : result?.state !== state.lastResult?.state;
     if (
       state.lastResult &&
       result?.state !== "ready" &&
-      !answered &&
-      (isTransientError(result) || result?.state !== state.lastResult.state) &&
+      doubtful &&
       sleptSince(nowMs - wakeGraceMs)
     ) {
       state.nextAttemptAt = state.attemptedAt + wakeRetryMs;
