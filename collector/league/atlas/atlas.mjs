@@ -1,4 +1,6 @@
 import { languages, pickLanguage, translator, writeOn, written } from './language.mjs';
+import { cardWords, drawCard, tierOf, tiers } from '../card.mjs';
+import { canCopy, canShare, copyPicture, savePicture, sharePicture } from '../share.mjs';
 
 const day = ms=>new Date(ms).toISOString().slice(0,10);
 const unit=86400000;
@@ -629,52 +631,47 @@ function statsLine(parent,items){
     if(sub)el(cell,'small',sub);
   }
 }
-function exportProfile(s,r,ctx,t){
-  const panel=modal(t('Preview · saved locally','分享预览 · 保存到本机'));
-  const image=el(panel,'canvas');image.width=1200;image.height=1500;
-  const c=image.getContext('2d'),ink='#f3f5ff',muted='#abb3ca';
-  const bg=c.createLinearGradient(0,0,1200,1500);
-  bg.addColorStop(0,'#171b32');bg.addColorStop(.6,'#0a0d18');bg.addColorStop(1,'#1b1e35');
-  c.fillStyle=bg;c.fillRect(0,0,1200,1500);
-  function text(str,x,y,size,color=ink,weight=540,max=1040){
-    c.fillStyle=color;c.font=weight+' '+size+'px -apple-system, sans-serif';c.textAlign='left';writeOn(c,str,x,y,max);
-  }
-  const awards=achievements(s);
-  function mark(index,x,y,w){
-    const tmp=document.createElement('div');seal(tmp,index);c.drawImage(tmp.firstChild,x,y,w,w);
-  }
-  const title=ctx.self?'AI Usage League':'Tokscale  /  '+ctx.name;
-  text(title,80,109,42);text((r.id==='all'?s.days[0][0]:r.start)+'   —   '+r.end+'   UTC',80,169,27,muted);
-  mark(s.total>=1e10?5:4,735,186,400);
-  text(s.total>=1e10?'T I T A N':s.total>=1e9?'S O L A R':s.total>=1e8?'A U R O R A':'I C E',80,329,34,'#b6c4ff');
-  text(short(s.total),70,495,148,ink,680,648);
-  text('TOKENS   /   INCLUDING CACHE',80,553,27,muted);
-  const b=ctx.local.boards?.find(x=>x.period===r.key);
-  const rank=ctx.self&&b?.scores.length?'#'+(1+b.scores.filter(x=>x>s.total).length)+' / '+(b.scores.length+1):ctx.place?'#'+ctx.place:'—';
-  for(const [i,[label,value]] of [[ctx.self?'TOKSCALE TRIAL':'TOKSCALE',rank],['ACTIVE DAYS',s.days.length],['PEAK DAY',short(awards.peak)]].entries()){
-    text(label,80+i*355,694,24,muted);text(value,80+i*355,768,52,ink,590,335);
-  }
-  const rows=s.days.slice(-84),w=1040/rows.length;
-  rows.forEach(([,n],i)=>{
-    const height=190*n/awards.peak;
-    c.fillStyle=n===awards.peak?'#aaf2eb':'#879cf2';c.fillRect(80+i*w,1045-height,Math.min(w*.8,63),height);
-  });
-  text('LAST '+rows.length+' OBSERVED DAYS',80,1095,22,muted);
-  const earned=awards.items.map(([v,n],i)=>v>=n?i:-1).filter(i=>i>=0);
-  earned.forEach((i,j)=>{
-    mark(i,80+j*175,1145,135);text(['Ignition','Polyglot','Orbit','Surge','Momentum','Titan'][i],97+j*175,1314,23,ink,500,130);
-  });
-  text('AI USAGE DASHBOARD    /    '+(ctx.self?(ctx.local.partial?'PARTIAL LOGS  ·  ':'')+'LOCAL ESTIMATE':'PUBLIC PROFILE'),80,1420,23,muted);
-  if(b&&ctx.self)text('Tokscale snapshot  '+stamp(b.fetched),80,1460,20,muted);
-  el(panel,'small',t('Review the visible totals before sharing. No device identifiers are included.','请确认预览中的数据。卡片不含设备名称，仅保存到本机。'));
-  savePNG(panel,image,t);
+function periodLabel(r,first,language){
+  // Latin digits everywhere: the totals beside the date have them too.
+  const write=(date,options)=>new Date(date).toLocaleDateString(language,{...options,timeZone:'UTC',numberingSystem:'latn'});
+  if(['month','previous'].includes(r.id))return write(r.start,{year:'numeric',month:'long'})+' · UTC';
+  const start=r.id==='all'?first:r.start;
+  return (start===r.end?start:start+' — '+r.end)+' · UTC';
 }
-function savePNG(panel,image,t){
-  btn(panel,t('Save PNG','保存 PNG'),()=>{
-    const url=image.toDataURL('image/png');
-    if(window.webkit?.messageHandlers?.atlas)window.webkit.messageHandlers.atlas.postMessage('png:'+url.split(',')[1]);
-    else{const a=document.createElement('a');a.href=url;a.download='AI-Usage-League.png';a.click();}
-  },'primary');
+function shareCard(s,r,ctx,t){
+  const language=document.documentElement.lang,start=r.id==='all'?s.days[0][0]:r.start,awards=achievements(s);
+  const panel=modal(t('Share card','分享卡')),card=el(panel,'canvas',undefined,'card');
+  const data={
+    title:ctx.self?'AI Usage League':'Tokscale / '+ctx.name,period:periodLabel(r,start,language),
+    start,span:(Date.parse(r.end)-Date.parse(start))/unit+1,total:s.total,days:s.days,
+    models:s.models.map(x=>({name:x.name,tokens:x.value})),badges:awards.items.map(([value,goal])=>value>=goal),
+    activeDays:s.days.length,run:awards.best,partial:ctx.self&&ctx.local.partial,
+  };
+  let format='portrait';
+  const shapes=div(panel,'tools shapes');
+  const draw=()=>{
+    drawCard(card,data,{format,language,words:cardWords(t)});
+    for(const b of shapes.children)b.setAttribute('aria-pressed',String(b.value===format));
+  };
+  for(const [id,name] of [['portrait',t('Portrait 3:4','竖图 3:4')],['square',t('Square 1:1','方图 1:1')],['wide',t('Wide 16:9','横图 16:9')]])
+    btn(shapes,name,()=>{format=id;draw();}).value=id;
+  draw();
+  pictureActions(panel,card,()=>'AI-Usage-League-'+r.key.replace('..','_')+'-'+format+'.png',ctx,t);
+  el(panel,'small',ctx.self?t('Made on this device. It shows only what you see here: no account, no device, no prompts.','在本机生成。卡片只包含你在这里看到的内容，不含账号、设备和对话。')
+    :t('Made on this device from a public profile.','在本机根据公开资料生成。'));
+}
+// Save is always there. Copy and share appear where the browser or the app has them.
+function pictureActions(panel,canvas,name,ctx,t){
+  const row=div(panel,'tools shapes'),status=el(panel,'small','');
+  status.setAttribute('role','status');
+  const say=text=>{status.textContent=written(text);};
+  const attempt=async(work,done)=>{
+    try{say(await work()===false?'':done);}
+    catch{say(t('That did not work here. Save the PNG instead.','这里无法完成，请改用保存 PNG。'));}
+  };
+  if(canCopy(ctx.local.pictures))btn(row,t('Copy image','复制图片'),()=>attempt(()=>copyPicture(canvas),t('Copied. Paste it into your post.','已复制，粘贴到要发布的地方即可。')),'primary');
+  if(canShare(ctx.local.pictures))btn(row,t('Share…','分享…'),()=>attempt(()=>sharePicture(canvas,name()),''));
+  btn(row,t('Save PNG','保存 PNG'),()=>savePicture(canvas,name()),canCopy(ctx.local.pictures)?undefined:'primary');
 }
 
 export function periodPulse(input,r){
@@ -747,14 +744,14 @@ function identity(input,s,r,t,ctx){
     el(chip,'b','#'+rank+(ctx.self?' / '+(size+1):''));
   }
   if(ctx.self){
-    el(sub,'small',(s.total>=1e9?'Solar':s.total>=1e8?'Aurora':s.total?'Ice':'—')+t(' · Local only · includes cache',' · 仅本机 · 含缓存'));
+    el(sub,'small',(s.total?cardWords(t).tiers[tiers.indexOf(tierOf(s.total))]:'—')+t(' · Local only · includes cache',' · 仅本机 · 含缓存'));
   }else{
     if(input.joined)el(sub,'small',t('Joined ','加入 ')+stamp(input.joined).slice(0,7));
     if(input.updated)el(sub,'small',t('Updated ','更新 ')+stamp(input.updated));
   }
   pulse(line,input,r,t);
   const headerActions=div(line,'tools');
-  if((ctx.self||ctx.compare)&&s.total&&s.days.length)btn(headerActions,t('Share card','分享卡'),()=>exportProfile(s,r,ctx,t));
+  if((ctx.self||ctx.compare)&&s.total&&s.days.length)btn(headerActions,t('Share card','分享卡'),()=>shareCard(s,r,ctx,t));
   if(ctx.compare)btn(headerActions,ctx.comparing?t('Back to usage','返回用量'):t('Compare with me','与我对比'),ctx.compare,'primary');
   else if(ctx.self){
     const track=div(line,'milestone');
@@ -1363,7 +1360,7 @@ function duelPoster(pair,days,r,ctx,t){
   text('AI Usage Dashboard',1124,1368,28,white,550,400,'right');
   text((ctx.local.partial?t('Partial logs   ·   ','部分记录   ·   '):'')+t('Includes cache   /   Local comparison   ·   Public profile via tokscale.ai','含缓存   /   本地对比   ·   公开资料来自 tokscale.ai'),76,1440,23,grey);
   el(panel,'small',t('Contains both totals and the public handle. This is a local comparison, not an invitation sent to the other user.','包含双方总量及对方公开昵称。只保存图片，不通知对方。'));
-  savePNG(panel,image,t);
+  pictureActions(panel,image,()=>'AI-Usage-League-Compare-'+r.key.replace('..','_')+'.png',ctx,t);
 }
 
 function compare(root,input,s,r,t,ctx){

@@ -199,8 +199,8 @@
       <aside>
         <canvas
           id="poster"
-          width="1200"
-          height="1500"
+          width="1080"
+          height="1440"
           aria-label="Share card preview"
           role="img"
         ></canvas>
@@ -212,9 +212,17 @@
             <option value="benchmark">Industry reference</option>
           </select></label
         >
+        <label class="highlight"
+          >Shape<select id="format">
+            <option value="portrait">Portrait 3:4</option>
+            <option value="square">Square 1:1</option>
+            <option value="wide">Wide 16:9</option>
+          </select></label
+        >
         <div class="row share">
-          <button id="download" class="primary">↓ &nbsp; Save PNG</button
-          ><button id="share">Share ↗</button>
+          <button id="copy" class="primary">Copy image</button
+          ><button id="share">Share ↗</button
+          ><button id="download">Save PNG</button>
         </div>
         <p id="shareStatus" role="status">
           Preview only. Nothing uploads automatically.

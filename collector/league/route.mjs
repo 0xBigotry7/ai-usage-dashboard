@@ -84,7 +84,8 @@ const assets = new Map([
   ['tokscale-view.mjs', 'tokscale-view.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
-  ['poster.mjs', 'poster.mjs'],
+  ['card.mjs', 'card.mjs'],
+  ['share.mjs', 'share.mjs'],
   ['style.css', 'style.css'],
 ]);
 let busy = false;

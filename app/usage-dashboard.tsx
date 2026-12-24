@@ -146,7 +146,7 @@ export function UsageDashboard({
               ) : null}
 
               {!locked && leagueEnabled && leagueOpen ? (
-                <iframe title="AI Usage League" referrerPolicy="no-referrer"
+                <iframe title="AI Usage League" referrerPolicy="no-referrer" allow="clipboard-write; web-share"
                   style={{ width: "100%", height: "calc(100dvh - 110px)", border: 0, borderRadius: 16 }}
                   src={window.location.hostname === "localhost" ? "http://localhost:4317/league/#dashboard" : "http://127.0.0.1:4317/league/#dashboard"} />
               ) : <>

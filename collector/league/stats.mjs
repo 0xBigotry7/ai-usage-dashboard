@@ -163,3 +163,14 @@ export function submission(report, tier) {
     tier,
   };
 }
+
+export function compact(n) {
+  for (const [size, suffix] of [
+    [1e12, 'T'],
+    [1e9, 'B'],
+    [1e6, 'M'],
+    [1e3, 'K'],
+  ])
+    if (n >= size) return Math.floor((n / size) * 100) / 100 + suffix;
+  return String(n);
+}

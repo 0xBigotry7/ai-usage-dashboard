@@ -10,7 +10,7 @@ const text = /'(?:[^'\\]|\\.)*'/g;
 /** The English side of every `t('…','…')` and `t(['…'],['…'])` call. */
 async function englishTexts() {
   const found = new Set();
-  for (const file of ['atlas.mjs', 'circles.mjs']) {
+  for (const file of ['atlas.mjs', 'circles.mjs', '../card.mjs']) {
     const code = await readFile(new URL(file, folder), 'utf8');
     const calls = [...code.matchAll(/(?<![\w.])t\((?=['"`[\w])/g)];
     const read = [...code.matchAll(/(?<![\w.])t\((\[[^\]]*\]|'(?:[^'\\]|\\.)*'),/g)];

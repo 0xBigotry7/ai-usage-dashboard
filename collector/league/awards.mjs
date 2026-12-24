@@ -1,3 +1,5 @@
+import { tierOf, tiers } from './card.mjs';
+
 // Personal milestones only. Never sent to the community service.
 export function awards(rows, period) {
   const sources = new Set(), models = new Set(), days = new Map();
@@ -17,11 +19,11 @@ export function awards(rows, period) {
     peak = Math.max(peak, days.get(date));
     previous = ms;
   }
-  const level = total >= 1e9 ? 3 : total >= 1e8 ? 2 : total ? 1 : 0;
+  const level = total ? tiers.indexOf(tierOf(total)) + 1 : 0;
   return {
-    level, theme: [2, 2, 0, 1][level],
-    name: ['Unranked','Ice','Aurora','Solar'][level],
-    next: [1, 1e8, 1e9, 0][level],
+    level, longest, days: [...days].sort(([a], [b]) => a.localeCompare(b)),
+    name: tiers[level - 1]?.name ?? 'Unranked',
+    next: tiers[level],
     badges: [
       ['✦', 'Ignition', '1M tokens', total >= 1e6],
       ['◈', 'Polyglot', '3 named models', models.size >= 3],
@@ -40,7 +42,7 @@ export function showAwards(el, a, total) {
   const title = document.createElement('strong');
   title.textContent = 'LV ' + a.level + '  /  ' + a.name.toUpperCase();
   const hint = document.createElement('small');
-  hint.textContent = a.next ? (a.next - total).toLocaleString('en-US') + ' to ' + (a.level === 1 ? 'Aurora' : 'Solar') : 'Highest level';
+  hint.textContent = a.next ? (a.next.from - total).toLocaleString('en-US') + ' to ' + a.next.name : 'Highest level';
   el.append(title, hint);
   for (const [symbol, name, goal, earned] of a.badges) {
     const cell = document.createElement('div');
