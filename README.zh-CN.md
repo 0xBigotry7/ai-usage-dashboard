@@ -78,6 +78,10 @@ npx ai-usage-hub            # 自 v0.10.1 起发布在 npm
 这条命令会启动本地采集器和仪表盘，并打开浏览器。在 Apple 芯片的 Mac 上，
 `npx ai-usage-hub menubar` 会把随包附带的 macOS 应用装进 `~/Applications` 并打开。
 
+<img src="docs/images/web-dashboard.png" alt="网页仪表盘：一行来源、今日 token 总量，每个订阅一张卡片，周限额画成环，每道限额一条进度条" width="880">
+
+*网页仪表盘，图中数据是虚构的。*
+
 也可以从源码运行：
 
 ```bash

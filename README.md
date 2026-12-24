@@ -90,6 +90,10 @@ This starts the local collector, serves the dashboard, and opens your
 browser. On a Mac with Apple silicon, `npx ai-usage-hub menubar` puts the
 bundled macOS app in `~/Applications` and opens it.
 
+<img src="docs/images/web-dashboard.png" alt="The web dashboard: a line of sources, today's token totals, and a card per subscription with a ring for the week and a bar for each limit" width="880">
+
+*The web dashboard, on made-up data.*
+
 Or from source:
 
 ```bash
