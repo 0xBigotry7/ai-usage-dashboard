@@ -136,8 +136,11 @@ the version links below resolve once their tags are pushed.
   cannot reach the collector stops showing "Live". A failed history request no
   longer holds back fresh usage.
 - Closing the lid no longer turns sources to **Unavailable**. Requests cut off
-  by sleep aren't counted as failures, and a source that failed is asked again
-  as soon as the Mac wakes instead of up to 30 minutes later.
+  by sleep aren't counted as failures, and a source whose request got no answer
+  is asked again as soon as the Mac wakes instead of up to 30 minutes later. A
+  rate limit or a server error is still waited out in full, however often the
+  Mac wakes. Claude's stored-token route sends its request again after a wake,
+  instead of holding on to the failure of one that sleep cut off for 15 minutes.
 - Grok Build: a billing period with no usage yet is read as 0% used instead of
   an error.
 - An Antigravity source that is on but has no `agy` executable says it is not

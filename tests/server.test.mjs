@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 
 // The collector as it really runs: its own process, with a home directory that
 // has no sign-in, no key and no log in it, so nothing is asked of any vendor.
+// The one thing added is a clock that a test can put to sleep.
 const serverPath = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
+const closedLid = new URL("./closed-lid.mjs", import.meta.url).href;
 
 async function freePort() {
   const probe = createServer();
@@ -27,9 +29,9 @@ async function startCollector(t, { desktop, env = {} } = {}) {
     await writeFile(join(home, ".usage-hub", "desktop-connections.json"), JSON.stringify({ version: 1, ...desktop }));
   }
   const port = await freePort();
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(process.execPath, ["--import", closedLid, serverPath], {
     env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse", ...env },
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
   });
   t.after(async () => {
     child.kill("SIGKILL");
@@ -50,7 +52,11 @@ async function startCollector(t, { desktop, env = {} } = {}) {
     outgoing.on("error", reject);
     outgoing.end(body);
   });
-  return { ask, port };
+  const sleep = (milliseconds) => new Promise((resolve) => {
+    child.once("message", resolve);
+    child.send(milliseconds);
+  });
+  return { ask, port, sleep };
 }
 
 test("a request with a malformed target is refused and the collector keeps running", async (t) => {
@@ -101,4 +107,25 @@ test("the manual Muse form is taken only from its own page", async (t) => {
   assert.equal((await post(`http://127.0.0.1:${port}`)).status, 303);
   const { providers } = JSON.parse((await ask("/api/usage")).text);
   assert.equal(providers.find(({ id }) => id === "muse").windows[0].usedPercent, 20);
+});
+
+test("a source that cannot be read when the Mac wakes keeps its reading", async (t) => {
+  const file = join(await mkdtemp(join(tmpdir(), "usage-hub-muse-")), "muse.json");
+  t.after(() => rm(join(file, ".."), { recursive: true, force: true }));
+  await writeFile(file, JSON.stringify({
+    weeklyRemaining: 80, resetDate: "2031-06-01", bonusTokens: 0, updatedAt: "2031-05-30T08:00:00.000Z",
+  }));
+  const { ask, sleep } = await startCollector(t, {
+    desktop: { sources: { muse: { mode: "on", values: { USAGE_HUB_MUSE_FILE: file } } } },
+  });
+  const muse = async () => JSON.parse((await ask("/api/refresh", { method: "POST" })).text)
+    .providers.find(({ id }) => id === "muse");
+  assert.equal((await muse()).windows[0].usedPercent, 20);
+
+  // Muse's file is read again on every round. After an hour's sleep it is not
+  // there, as on a disk that is slow to come back. Only a collector that runs
+  // the sleep watch, and whose refresh clocks ask it, holds on to the reading.
+  await sleep(3_600_000);
+  await rm(file);
+  assert.equal((await muse()).windows[0].usedPercent, 20);
 });

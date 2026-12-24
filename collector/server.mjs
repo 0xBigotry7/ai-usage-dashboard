@@ -13,7 +13,7 @@ import { outboundSnapshot } from "./outbound-snapshot.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 import { HUB_VERSION, resolvePollIntervalMs } from "./shared.mjs";
-import { createWakeRounds, sleepWatch } from "./sleep-watch.mjs";
+import { watchForWakes } from "./sleep-watch.mjs";
 
 const HOST = process.env.USAGE_HUB_HOST || "127.0.0.1";
 const PORT = Number(process.env.USAGE_HUB_PORT || 4317);
@@ -309,16 +309,14 @@ interval.unref();
 // After a wake, don't wait for the next tick. A round may still be under way
 // from before the sleep, which probably cut it off; refresh() would only join
 // it, so let it finish first. Sources that aren't due are not asked again.
-const wakeRounds = createWakeRounds(async () => {
+const wakes = watchForWakes(async () => {
   await refreshPromise?.catch(() => {});
   await refreshQuietly();
 });
-sleepWatch.start(() => void wakeRounds.start());
 
 function shutdown() {
   tokScale.stop();
-  sleepWatch.stop();
-  wakeRounds.stop();
+  wakes.stop();
   clearInterval(interval);
   server.close(() => {
     history.close();

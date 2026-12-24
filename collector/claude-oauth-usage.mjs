@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clampPercent, HUB_VERSION, numberOrNull, toIsoTime } from "./shared.mjs";
+import { sleepWatch, WAKE_GRACE_MS } from "./sleep-watch.mjs";
 
 // The stored-token route to Claude's plan usage. The collector reads the
 // access token Claude Code keeps and calls the usage endpoint with it. That
@@ -156,6 +157,14 @@ export function resetClaudeOAuthUsageCache() {
   readings.clear();
 }
 
+// The long wait after a failure is there for an endpoint with a strict rate
+// limit. A request that sleep cut off, or that went out before the network was
+// back, got no answer from it. Handed out again, that failure would leave the
+// cards without a request for a quarter of an hour after the lid is opened.
+function cutOffBySleep(record, sleptSince) {
+  return record.result.reason === "network" && sleptSince(record.sentAt - WAKE_GRACE_MS);
+}
+
 function isExpired(credentials, now) {
   return Boolean(credentials?.expiresAt) && credentials.expiresAt - EXPIRY_MARGIN_MS <= now;
 }
@@ -192,7 +201,7 @@ async function fetchUsage(credentials, fetchImpl) {
 // period no matter how many cards read it.
 export async function getClaudeOAuthUsage(
   env = process.env,
-  { fetchImpl = fetch, now = Date.now() } = {},
+  { fetchImpl = fetch, now = Date.now(), sleptSince = sleepWatch.sleptSince } = {},
 ) {
   if (!claudeOAuthUsageEnabled(env)) return null;
   const credentials = await readClaudeOAuthCredentials(env);
@@ -211,11 +220,11 @@ export async function getClaudeOAuthUsage(
   const key = createHash("sha256").update(JSON.stringify([claudeConfigDir(env),
     credentials?.accessToken, credentials?.expiresAt])).digest("hex");
   for (const [id, record] of readings) {
-    if (!record.pending && record.until <= now) readings.delete(id);
+    if (!record.pending && (record.until <= now || cutOffBySleep(record, sleptSince))) readings.delete(id);
   }
   const previous = readings.get(key);
   if (previous) return previous.pending ?? previous.result;
-  const record = {};
+  const record = { sentAt: now };
   readings.set(key, record);
   record.pending = (async () => {
     let result;
