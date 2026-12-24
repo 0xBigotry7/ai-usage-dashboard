@@ -81,7 +81,7 @@ The lockfile is the authoritative version record.
 
 | Package | Role | License |
 | --- | --- | --- |
-| [vinext](https://github.com/cloudflare/vinext) | Runs the Next.js app; the npm package's only runtime dependency | MIT |
+| [vinext](https://github.com/cloudflare/vinext) | Builds the Next.js app and runs it on Cloudflare; not installed with the npm package, which has no dependencies | MIT |
 | [Next.js](https://github.com/vercel/next.js) | Application framework | MIT |
 | [React](https://github.com/facebook/react) | UI runtime | MIT |
 | [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) | D1 schema and queries | Apache-2.0 |

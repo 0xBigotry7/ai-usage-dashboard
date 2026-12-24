@@ -115,6 +115,10 @@ the version links below resolve once their tags are pushed.
   tints worked out from them.
 - `UsageMenuBarApp.swift` is split into a file per part of the app. See
   [architecture](docs/architecture.md#display-clients).
+- `ai-usage-hub` serves the web dashboard itself, from files the build
+  prepares, and no longer runs the hosted app's server on this computer. The
+  npm package has no dependencies: `npx ai-usage-hub` installs one package
+  instead of vinext and everything under it.
 
 ### Removed
 
@@ -127,6 +131,17 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- `ai-usage-hub` stops with one line and exit status 1 when the dashboard port
+  is taken, instead of showing its address and opening the browser on whatever
+  program holds the port. It waits for its own collector before it shows the
+  address, exits with a failure status when the collector stops by itself
+  (Ctrl-C is still a clean exit), and keeps running when no browser can be
+  opened.
+- `ai-usage-hub` also stops with one line, before anything is started, when
+  `PORT` is not a port from 1 to 65535, when `HOST` cannot be listened on, and
+  when the built pages are missing, as in a source checkout that was never
+  built. `/display/` now leads to `/display`, as it does on the hosted
+  dashboard.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer
@@ -136,6 +151,9 @@ the version links below resolve once their tags are pushed.
 - The web dashboard re-evaluates ages and staleness on a clock, so a page that
   cannot reach the collector stops showing "Live". A failed history request no
   longer holds back fresh usage.
+- `npm run local` serves the dashboard on port 3000 again, or on `PORT`. It had
+  moved to 5173, where the collector refuses to answer the page. A port already
+  in use is now an error.
 - Closing the lid no longer turns sources to **Unavailable**. Requests cut off
   by sleep aren't counted as failures, and a source whose request got no answer
   is asked again as soon as the Mac wakes instead of up to 30 minutes later. An

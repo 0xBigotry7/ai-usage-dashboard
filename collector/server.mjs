@@ -289,6 +289,9 @@ server.on("error", (error) => {
 server.listen(PORT, HOST, () => {
   tokScale.start();
   console.log(`AI Usage Dashboard collector: http://${HOST}:${PORT}`);
+  // `ai-usage-hub` shows its address only once this collector holds its port.
+  // Asking the port would not tell it from another collector already there.
+  process.send?.("listening");
 });
 void refresh().catch((error) => {
   console.warn(

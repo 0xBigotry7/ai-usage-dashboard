@@ -6,6 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { resolveConfig } from "vite";
+import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -51,6 +53,9 @@ test("built Workers runtime renders both views and rejects unauthorized requests
   for (const route of ["/", "/display"]) {
     const response = await fetch(origin + route);
     assert.equal(response.status, 200, route);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      assert.equal(response.headers.get(name), value, `${route} ${name}`);
+    }
     assert.match(await response.text(), /AI Usage Dashboard/);
   }
   for (const route of ["/api/usage", "/api/history"]) {
@@ -65,5 +70,20 @@ test("built Workers runtime renders both views and rejects unauthorized requests
     });
     assert.equal(response.status, 401, route);
     await response.arrayBuffer();
+  }
+});
+
+test("the development server uses the port the collector answers, or none", async (t) => {
+  const before = process.env.PORT;
+  t.after(() => {
+    if (before === undefined) delete process.env.PORT;
+    else process.env.PORT = before;
+  });
+  for (const [value, port] of [[undefined, 3000], ["3120", 3120]]) {
+    if (value === undefined) delete process.env.PORT;
+    else process.env.PORT = value;
+    const { server } = await resolveConfig({ root }, "serve");
+    assert.equal(server.port, port);
+    assert.equal(server.strictPort, true);
   }
 });

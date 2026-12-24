@@ -12,8 +12,9 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const required = [
-  ["dist/server/index.js", "npm run build"],
   ["dist/client", "npm run build"],
+  ["dist/server/prerendered-routes/index.html", "npm run build"],
+  ["dist/server/prerendered-routes/display.html", "npm run build"],
   ["prebuilt/menubar.zip", "npm run prebuilt:menubar (macOS + Xcode)"],
 ];
 
