@@ -12,7 +12,7 @@
  * Dependency-free by design: node builtins only.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import {
   parseCliArgs,
 } from "./cli-args.mjs";
 import { serveDashboard } from "./dashboard-server.mjs";
+import { installApp, readAppVersion } from "./menubar-install.mjs";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -52,8 +53,8 @@ Commands:
   start        Run the local collector and the web dashboard, then open the
                browser. This is the default when no command is given.
   collector    Run only the local usage collector (HTTP API on port 4317).
-  menubar      macOS only: install the bundled menu bar app into
-               ~/Applications (first run or version upgrade) and launch it.
+  menubar      Apple silicon Macs only: install the bundled macOS app into
+               ~/Applications (first run or version upgrade) and open it.
   configure    Save optional provider credentials to ~/.usage-hub/env
                (mode 0600, secrets prompted without echo):
                  ai-usage-hub configure kimi
@@ -187,21 +188,6 @@ function runCollectorOnly() {
   });
 }
 
-function readInstalledAppVersion(appPath) {
-  try {
-    const plist = readFileSync(
-      path.join(appPath, "Contents", "Info.plist"),
-      "utf8",
-    );
-    const match = plist.match(
-      /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/,
-    );
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
-}
-
 // An Intel build of Node runs on Apple silicon too, under Rosetta, and then
 // calls itself x64; the system still knows.
 function onAppleSilicon() {
@@ -241,32 +227,45 @@ function runMenubar() {
     process.exit(1);
   }
 
+  const appName = "AI Usage Dashboard Menu Bar.app";
+  // A copy from a release download lives in /Applications and updates itself;
+  // a second one beside it would be a second icon and a second collector.
+  const systemCopy = path.join("/Applications", appName);
   const applicationsDir = path.join(homedir(), "Applications");
-  const appPath = path.join(applicationsDir, "AI Usage Dashboard Menu Bar.app");
-  const installedVersion = readInstalledAppVersion(appPath);
+  const appPath = existsSync(systemCopy)
+    ? systemCopy
+    : path.join(applicationsDir, appName);
+  const installedVersion = readAppVersion(appPath);
 
-  if (installedVersion && compareVersions(installedVersion, pkg.version) >= 0) {
-    console.log(
-      `Menu bar app ${installedVersion} is already installed at ${appPath}.`,
-    );
-  } else {
-    console.log(
-      installedVersion
-        ? `Upgrading menu bar app ${installedVersion} -> ${pkg.version} in ${applicationsDir}...`
-        : `Installing menu bar app ${pkg.version} into ${applicationsDir}...`,
-    );
-    mkdirSync(applicationsDir, { recursive: true });
-    rmSync(appPath, { recursive: true, force: true });
-    // ditto preserves the ad-hoc code signature; the zip contains the .app
-    // as its single top-level entry.
-    execFileSync("/usr/bin/ditto", ["-x", "-k", zipPath, applicationsDir], {
-      stdio: "inherit",
-    });
+  try {
+    if (
+      appPath === systemCopy ||
+      (installedVersion && compareVersions(installedVersion, pkg.version) >= 0)
+    ) {
+      console.log(
+        `Menu bar app${installedVersion ? ` ${installedVersion}` : ""} is already installed at ${appPath}.`,
+      );
+    } else {
+      console.log(
+        installedVersion
+          ? `Upgrading menu bar app ${installedVersion} -> ${pkg.version} in ${applicationsDir}...`
+          : `Installing menu bar app ${pkg.version} into ${applicationsDir}...`,
+      );
+      installApp({ zipPath, appPath });
+      if (installedVersion) {
+        console.log(
+          "If the app was open, quit it and open it again to run the new version.",
+        );
+      }
+    }
+    execFileSync("/usr/bin/open", [appPath], { stdio: "inherit" });
+  } catch (error) {
+    console.error(`Could not install or open the menu bar app: ${error.message}`);
+    process.exit(1);
   }
-
-  execFileSync("/usr/bin/open", [appPath], { stdio: "inherit" });
   console.log(
-    "Menu bar app launched; look for the usage icon in the macOS menu bar.",
+    "The app is open. Its window lists your sources; menu bar icons are a " +
+      "setting under Other places.",
   );
 }
 

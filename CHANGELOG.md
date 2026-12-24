@@ -159,6 +159,11 @@ the version links below resolve once their tags are pushed.
   `10M`, and no longer as `0x10` or `1e6`. An env file that is a link stays a
   link, one that cannot be written is reported in one line, and a mistake in
   the command exits with status 2.
+- `ai-usage-hub menubar` unpacks the new app beside the installed one and
+  swaps it in only when it is whole, so a failed upgrade no longer leaves no app
+  at all. It opens a copy that is already in `/Applications` instead of adding
+  a second one, reports a failure in one line, and no longer points at a menu
+  bar icon that is off by default.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer

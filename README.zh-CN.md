@@ -81,8 +81,8 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，并提供�
 npx ai-usage-hub            # 自 v0.10.1 起发布在 npm
 ```
 
-这条命令会启动本地采集器和仪表盘，并打开浏览器。在 macOS 上，
-`npx ai-usage-hub menubar` 会安装并打开随包附带的菜单栏应用。
+这条命令会启动本地采集器和仪表盘，并打开浏览器。在 Apple 芯片的 Mac 上，
+`npx ai-usage-hub menubar` 会把随包附带的 macOS 应用装进 `~/Applications` 并打开。
 
 也可以从源码运行：
 

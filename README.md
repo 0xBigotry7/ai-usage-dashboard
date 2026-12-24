@@ -94,8 +94,8 @@ npx ai-usage-hub            # on npm since v0.10.1
 ```
 
 This starts the local collector, serves the dashboard, and opens your
-browser. On macOS, `npx ai-usage-hub menubar` installs and launches
-the bundled menu bar app.
+browser. On a Mac with Apple silicon, `npx ai-usage-hub menubar` puts the
+bundled macOS app in `~/Applications` and opens it.
 
 Or from source:
 
