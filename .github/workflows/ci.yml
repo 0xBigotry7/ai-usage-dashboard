@@ -58,8 +58,8 @@ jobs:
       - name: The command asks for a newer Node.js
         shell: bash
         run: |
-          set -uo pipefail
-          output="$(node bin/cli.mjs --version 2>&1)"
-          status=$?
+          set -euo pipefail
+          status=0
+          output="$(node bin/cli.mjs --version 2>&1)" || status=$?
           echo "$output"
           [ "$status" -eq 1 ] && grep -q "requires Node.js >= 22.13.0" <<< "$output"
