@@ -46,6 +46,36 @@ function boundedString(value: unknown, maxLength: number) {
   return typeof value === "string" ? value.slice(0, maxLength) : null;
 }
 
+// What free text must not carry to a page other people can open: something
+// shaped like a credential, a place on the sender's machine or network, or a
+// person's address. The collector removes paths and addresses before it sends;
+// this is the gate for whatever else arrives. Characters that draw nothing or
+// reorder the line go too, but not the two joiners (U+200C, U+200D): Persian
+// and Indic words and many emoji are spelled with them.
+const LINE_BREAKS = /\s*[\n\r]\s*|\t+/g;
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const SCRUBBED: [RegExp, string][] = [
+  [/\bBearer\s+\S+/gi, "[credential]"],
+  [/\b(?:sk|pk|rk)-[\w-]{8,}|\bgh[opsur]_\w{20,}|\bgithub_pat_\w{20,}/g, "[credential]"],
+  [/\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]+)?/g, "[credential]"],
+  [/\b[0-9a-f]{32,}\b|[\w-]{40,}/gi, "[credential]"],
+  [/(?:file:\/\/|(?<![\w./~-]))(?:~|\/(?:Users|home|root|private|var|tmp|opt|usr|mnt|Volumes|Applications|Library|System))\/[^\s"'`,;:)]*|\b[A-Za-z]:\\[^\s"'`,;)]*/g, "[path]"],
+  [/[^\s"'<>(=:/]+@[^\s"'<>)=:/]+\.[A-Za-z]{2,}/g, "[account]"],
+  [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[host]"],
+  [/\b[\w-]+(?:\.[\w-]+)*\.(?:local|localdomain|internal|lan|corp|home)\b/gi, "[host]"],
+];
+
+// For text a person or a program wrote freely. Ids and model names are checked
+// against their own patterns instead: a long model name is not a key.
+function freeText(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return null;
+  return SCRUBBED.reduce(
+    (text, [pattern, word]) => text.replace(pattern, word),
+    // A message of two lines stays two phrases.
+    value.replace(LINE_BREAKS, " ").replace(UNSEEN, ""),
+  ).slice(0, maxLength);
+}
+
 // Only real numbers count: Number("") and Number([]) are 0, which would turn
 // a missing reading into "nothing used".
 function boundedNumber(value: unknown, minimum: number, maximum: number) {
@@ -181,7 +211,7 @@ function sanitizeTokenUsage(value: unknown) {
       windowId: boundedString(input.windowId, 40) || "weekly",
       models,
       assumption:
-        boundedString(input.assumption, 240) ||
+        freeText(input.assumption, 240) ||
         "Estimated as weekly quota percentage × subscription capacity.",
     };
   }
@@ -205,7 +235,7 @@ function sanitizeTokenUsage(value: unknown) {
       ...(requestCount !== null ? { requestCount } : {}),
       models,
       assumption:
-        boundedString(input.assumption, 240) ||
+        freeText(input.assumption, 240) ||
         "Per-model usage from the provider's official usage API.",
     };
   }
@@ -229,7 +259,7 @@ function sanitizeTokenUsage(value: unknown) {
     ...(sessionCount !== null ? { sessionCount } : {}),
     models,
     assumption:
-      boundedString(input.assumption, 240) ||
+      freeText(input.assumption, 240) ||
       "Estimated from token_count deltas in local session logs.",
   };
 }
@@ -238,8 +268,12 @@ function sanitizeWindow(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
   const id = boundedString(input.id, 40);
-  const label = boundedString(input.label, 40);
+  const label = freeText(input.label, 40);
   if (!id || !label || !/^[a-z0-9_]+$/.test(id)) return null;
+  // The pool a limit belongs to, where one card holds more than one: the
+  // rings on a Mac that reads this copy are grouped by it.
+  const group = freeText(input.group, 40);
+  const groupRank = boundedNumber(input.groupRank, 0, 99);
   return {
     id,
     label,
@@ -251,13 +285,17 @@ function sanitizeWindow(value: unknown) {
     resetsAt: safeIso(input.resetsAt),
     ...(typeof input.resetDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.resetDate)
       && safeIso(input.resetDate) ? { resetDate: input.resetDate } : {}),
+    ...(group ? { group } : {}),
+    ...(typeof input.groupBrand === "string" && PROVIDER_ID_PATTERN.test(input.groupBrand)
+      ? { groupBrand: input.groupBrand } : {}),
+    ...(groupRank !== null ? { groupRank } : {}),
   };
 }
 
 function sanitizeUsageDetails(value: unknown) {
   return (Array.isArray(value) ? value : []).slice(0, 8).flatMap((detail) => {
-    const label = boundedString(detail?.label, 55);
-    const value = boundedString(detail?.value, 80);
+    const label = freeText(detail?.label, 55);
+    const value = freeText(detail?.value, 80);
     return label && value ? [{ label, value }] : [];
   });
 }
@@ -265,8 +303,8 @@ function sanitizeUsageDetails(value: unknown) {
 function sanitizeReadings(value: unknown) {
   return (Array.isArray(value) ? value : []).slice(0, 3).flatMap((reading) => {
     const id = providerId(reading?.id);
-    const name = boundedString(reading?.name, 40);
-    const scope = boundedString(reading?.scope, 55);
+    const name = freeText(reading?.name, 40);
+    const scope = freeText(reading?.scope, 55);
     if (!id || !name || !scope) return [];
     const rawWindows: unknown[] = Array.isArray(reading.windows) ? reading.windows : [];
     const windows = rawWindows.slice(0, 8)
@@ -276,7 +314,7 @@ function sanitizeReadings(value: unknown) {
       id, name, scope, windows,
       updatedAt: safeIso(reading.updatedAt),
       details: sanitizeUsageDetails(reading.details),
-      message: boundedString(reading.message, 240),
+      message: freeText(reading.message, 240),
     }];
   });
 }
@@ -346,7 +384,7 @@ function sanitizeProvider(value: unknown) {
   const balance =
     balanceInput && balanceValue !== null
       ? {
-          label: boundedString(balanceInput.label, 40) || "Balance",
+          label: freeText(balanceInput.label, 40) || "Balance",
           value: balanceValue,
           unit: boundedString(balanceInput.unit, 20) || "",
           ...(balanceInput.approximate === true ? { approximate: true } : {}),
@@ -355,7 +393,7 @@ function sanitizeProvider(value: unknown) {
 
   return {
     id,
-    name: boundedString(input.name, 60) || id,
+    name: freeText(input.name, 60) || id,
     shortName: boundedString(input.shortName, 8) || id.slice(0, 2).toUpperCase(),
     accent:
       typeof input.accent === "string" &&
@@ -366,8 +404,8 @@ function sanitizeProvider(value: unknown) {
     ...(input.billing === "prepaid"
       ? { billing: "prepaid" as const, spend: sanitizeSpend(input.spend) }
       : {}),
-    plan: boundedString(input.plan, 80),
-    source: boundedString(input.source, 80) || "Remote collector",
+    plan: freeText(input.plan, 80),
+    source: freeText(input.source, 80) || "Remote collector",
     sourceKind: boundedString(input.sourceKind, 40),
     // Never stamp the current time on a reading that came without one: an
     // empty value is shown as stale, which is the honest answer.
@@ -376,7 +414,7 @@ function sanitizeProvider(value: unknown) {
     balance,
     usageDetails: sanitizeUsageDetails(input.usageDetails),
     ...(Array.isArray(input.readings) ? { readings: sanitizeReadings(input.readings) } : {}),
-    message: boundedString(input.message, 240),
+    message: freeText(input.message, 240),
     tokenUsage: sanitizeTokenUsage(input.tokenUsage),
     tokenEstimates: (Array.isArray(input.tokenEstimates)
       ? input.tokenEstimates

@@ -1,38 +1,70 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { register } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-const ingestDb = `data:text/javascript,${encodeURIComponent(`
-  export const remoteSnapshots = { id: "id" };
-  export const remoteUsageHistory = { capturedAt: "capturedAt" };
-  export const snapshots = new Map();
-  export const history = [];
-  export const eq = () => {};
-  export const lt = () => {};
-  export const getDb = () => ({
-    insert: () => ({
-      values: (row) => ({
-        onConflictDoUpdate: () => snapshots.set(row.id, row),
-        onConflictDoNothing: () => history.push(row),
-      }),
-    }),
-    delete: () => ({ where: () => {} }),
-  });
-`)}`;
+// The hosted routes run on the real query builder against the real schema, in
+// an in-memory SQLite that speaks the part of D1 the driver uses. A statement
+// D1 would refuse for its number of bound values is refused here too.
+const sqlite = new DatabaseSync(":memory:");
+sqlite.exec((await readFile(new URL("../drizzle/0000_blushing_ravenous.sql", import.meta.url), "utf8"))
+  .replaceAll("--> statement-breakpoint", ""));
+const d1Statement = (sql, values = []) => ({
+  bind: (...bound) => d1Statement(sql, bound),
+  prepared() {
+    assert.ok(values.length <= 100, `D1 binds at most 100 values, got ${values.length}`);
+    if (d1.failing) throw new Error("D1_ERROR: synthetic outage");
+    return sqlite.prepare(sql);
+  },
+  async run() {
+    return { meta: this.prepared().run(...values) };
+  },
+  async all() {
+    return { results: this.prepared().all(...values) };
+  },
+  async raw() {
+    return (await this.all()).results.map(Object.values);
+  },
+});
+const d1 = {
+  failing: false,
+  roundTrips: 0,
+  prepare: (sql) => d1Statement(sql),
+  // All of it or none, as on D1.
+  async batch(statements) {
+    d1.roundTrips += 1;
+    sqlite.exec("BEGIN");
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      sqlite.exec("COMMIT");
+      return results;
+    } catch (error) {
+      sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  },
+};
+globalThis.hostedTestDatabase = d1;
 
 // The web modules import each other without file extensions (the bundler
 // resolves them). Teach Node the same rule so they can be tested directly.
 register(`data:text/javascript,${encodeURIComponent(`
   export async function resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith("/api/ingest/route.ts") &&
-        ["drizzle-orm", "../../../db", "../../../db/schema"].includes(specifier)) {
-      return { url: ${JSON.stringify(ingestDb)}, shortCircuit: true };
+    if (specifier === "cloudflare:workers") {
+      return {
+        url: "data:text/javascript,export const env = { DB: globalThis.hostedTestDatabase };",
+        shortCircuit: true,
+      };
     }
     try {
       return await next(specifier, context);
     } catch (error) {
-      if (error.code !== "ERR_MODULE_NOT_FOUND" || !specifier.startsWith(".")) throw error;
+      if (!specifier.startsWith(".")) throw error;
+      if (error.code === "ERR_UNSUPPORTED_DIR_IMPORT") return next(specifier + "/index.ts", context);
+      if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
       return next(specifier + ".ts", context);
     }
   }
@@ -50,10 +82,15 @@ const {
   isWindowExpired,
   pickNextReset,
   providerHealth,
+  providerRisk,
   providerStateLabel,
   sourceOf,
 } = await import("../lib/provider-selectors.ts");
 const { sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
+const {
+  describeLoadFailure, mergeHistory, readUsagePayload, requestHistory, requestUsage, stopLeagueDownloads,
+} = await import("../lib/usage-load.ts");
+const { buildGauge } = await import("../collector/gauge.mjs");
 
 const now = Date.parse("2030-01-03T12:00:00Z");
 const minutesAgo = (minutes) => new Date(now - minutes * 60_000).toISOString();
@@ -157,9 +194,52 @@ test("the copied summary keeps the marks that say a figure is an estimate", () =
 });
 
 test("a balance reads the same in every view", () => {
-  assert.equal(formatProviderBalance({ label: "", value: 12.5, unit: "USD" }), "$12.5");
-  assert.equal(formatProviderBalance({ label: "", value: 12.346, unit: "USD", approximate: true }, 2), "≈$12.35");
+  assert.equal(formatProviderBalance({ label: "", value: 12.346, unit: "USD", approximate: true }), "≈$12.35");
   assert.equal(formatProviderBalance({ label: "", value: 40_000, unit: "tokens" }), "40K tokens");
+});
+
+test("money keeps its cents; credits and bare counts keep the short form", () => {
+  for (const [value, unit, expected] of [
+    [12.5, "USD", "$12.50"],
+    [1.52, "USD", "$1.52"],
+    [77.17, "CNY", "¥77.17"],
+    [0.04, "CNY", "¥0.04"],
+    [0, "USD", "$0.00"],
+    [1_234_567.9, "usd", "$1,234,567.90"],
+    [37.5, "credits", "37.5"],
+    [629.7, "", "629.7"],
+    [1_000, "credits", "1,000"],
+    [12.34, "EUR", "12.3 EUR"],
+  ]) {
+    assert.equal(formatProviderBalance({ label: "", value, unit }), expected);
+  }
+});
+
+test("figures and dates are written in English whatever the system language", () => {
+  const script = `
+    const { formatTokens, exactTokens, formatProviderBalance, formatQuotaReset, formatResetDate, formatSpend } =
+      await import(${JSON.stringify(new URL("../lib/format.ts", import.meta.url).href)});
+    console.log(JSON.stringify([
+      formatTokens(1_250_000), formatTokens(536_802), exactTokens(201_243),
+      formatProviderBalance({ label: "", value: 1234.5, unit: "USD" }),
+      formatResetDate("2026-12-27"), formatQuotaReset("2026-12-25T14:30:00"),
+      formatSpend({ amount: 4.2, unit: "CNY", since: "2026-12-20T00:00:00", periodSeconds: 86_400, perDay: null, runwayDays: null, estimated: true }),
+    ]));`;
+  for (const locale of ["de_DE.UTF-8", "ar_SA.UTF-8", "zh_CN.UTF-8", "en_GB.UTF-8"]) {
+    const { stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script],
+      { env: { ...process.env, LC_ALL: locale, LANG: locale }, encoding: "utf8" },
+    );
+    const [millions, thousands, exact, money, day, moment, spend] = JSON.parse(stdout || "null") ?? [stderr];
+    assert.deepEqual(
+      [millions, thousands, exact, money, day, spend],
+      ["1.25M", "536.8K", "201,243 tokens", "$1,234.50", "Dec 27", "Spent ¥4.20 since Dec 20"],
+      locale,
+    );
+    // The hour may follow the reader's 12- or 24-hour habit; the words may not.
+    assert.match(moment, /^Dec 25, (?:2:30 PM|14:30)$/, locale);
+  }
 });
 
 test("a small tile keeps the limits closest to running out, in the source's order", () => {
@@ -279,14 +359,14 @@ test("the cloud validator refuses a billing mark or spend figure it cannot vouch
 test("spend is worded by the span it covers, and a runway is always marked as an estimate", () => {
   assert.equal(formatSpend(null), "Tracking spend from now");
   assert.equal(formatSpend(undefined), "Tracking spend from now");
-  assert.match(formatSpend(spendFixture()), /^7-day spend ¥4[.,]2$/);
+  assert.match(formatSpend(spendFixture()), /^7-day spend ¥4\.20$/);
   // Three days of readings must not be passed off as a week.
   const short = formatSpend(spendFixture({ periodSeconds: 3 * 86_400, amount: 1.25, unit: "USD" }));
-  assert.match(short, /^Spent \$1[.,]25 since \S/);
+  assert.match(short, /^Spent \$1\.25 since \S/);
   assert.doesNotMatch(short, /7-day/);
-  assert.match(formatSpend(spendFixture({ periodSeconds: 3_600, since: "garbage" })), /^Spent ¥4[.,]2$/);
-  assert.match(formatSpend(spendFixture({ amount: 0.004 })), /^7-day spend <¥0[.,]01$/);
-  assert.match(formatSpend(spendFixture({ amount: 0 })), /^7-day spend ¥0$/);
+  assert.match(formatSpend(spendFixture({ periodSeconds: 3_600, since: "garbage" })), /^Spent ¥4\.20$/);
+  assert.match(formatSpend(spendFixture({ amount: 0.004 })), /^7-day spend <¥0\.01$/);
+  assert.match(formatSpend(spendFixture({ amount: 0 })), /^7-day spend ¥0\.00$/);
 
   assert.equal(formatRunway(null), null);
   assert.equal(formatRunway(undefined), null);
@@ -312,30 +392,316 @@ test("the dashboard lists prepaid sources in the balance strip, not the card gri
   assert.doesNotMatch(strip, /usage-ring|conic-gradient/);
 });
 
-test("ingest stores dated readings and leaves undated uploads stale and out of history", async (t) => {
-  const { POST } = await import("../app/api/ingest/route.ts");
-  const { snapshots, history } = await import(ingestDb);
-  const token = "ingest-fixture";
-  const previousToken = process.env.INGEST_TOKEN;
-  process.env.INGEST_TOKEN = token;
-  t.after(() => {
-    if (previousToken === undefined) delete process.env.INGEST_TOKEN;
-    else process.env.INGEST_TOKEN = previousToken;
+test("the copied summary reports the limit that is running out beside the headline one", () => {
+  const spent = weekly({ id: "five_hour", label: "5-hour", usedPercent: 100 });
+  const line = (card) => buildCopySummary({ generatedAt: minutesAgo(0), resets: new Map(), providers: [card] }).split("\n")[1];
+  const fresh = { updatedAt: new Date().toISOString() };
+  assert.equal(
+    line(provider("Codex", { ...fresh, windows: [spent, weekly({ usedPercent: 0, resetsAt: null })] })),
+    "Codex: Weekly 100% remaining; 5-hour 0% remaining",
+  );
+  assert.equal(line(provider("Codex", fresh)), "Codex: Weekly 80% remaining");
+  // A prepaid source is its balance, to the cent; the spend window beside it is not a limit.
+  assert.equal(
+    line(provider("DeepSeek", { ...fresh, billing: "prepaid", balance: { label: "Balance", value: 12.5, unit: "USD" } })),
+    "DeepSeek: Balance $12.50",
+  );
+});
+
+test("a source is as low as its tightest limit, whichever one the card leads with", () => {
+  const card = provider("codex", { windows: [weekly({ id: "five_hour", usedPercent: 96 }), weekly({ usedPercent: 10 })] });
+  assert.equal(providerRisk(card, 75), "critical");
+  assert.equal(providerRisk(provider("codex", { windows: [weekly({ usedPercent: 80 })] }), 75), "warning");
+  assert.equal(providerRisk(provider("codex"), 75), "normal");
+});
+
+test("an answer that is not a usage snapshot is refused, and a card the page cannot draw is left out", () => {
+  for (const answer of [null, [], "text", {}, { error: "x" }, { providers: [] }, { collector: {}, providers: null }]) {
+    assert.equal(readUsagePayload(answer), null, JSON.stringify(answer));
+  }
+  const collector = { version: "1", state: "online", startedAt: null };
+  assert.deepEqual(readUsagePayload({ collector, providers: [] }).providers, []);
+  const good = provider("codex");
+  const bad = [
+    "a card that is text",
+    { ...good, windows: null },
+    { ...good, name: null },
+    { ...good, windows: [weekly(), { id: "five_hour" }] },
+    { ...good, tokenUsage: { totalTokens: 1, models: "none" } },
+    { ...good, tokenEstimates: [{ totalTokens: 1 }] },
+    { ...good, balance: { label: null, value: "12.5", unit: null } },
+    { ...good, spend: { amount: "lots", unit: 5 } },
+  ];
+  assert.deepEqual(readUsagePayload({ collector, providers: [...bad, good] }).providers, [good]);
+  // Cards, and not one of them readable: something else is answering.
+  assert.equal(readUsagePayload({ collector, providers: bad }), null);
+});
+
+test("a failed load is told apart by its cause, and the hosted copy never blames a collector", async (t) => {
+  const snapshot = { collector: { version: "1", state: "online", startedAt: null }, providers: [] };
+  const answers = (handler) => t.mock.method(globalThis, "fetch", async (url, init) => handler(String(url), init));
+  const ask = (apiBase, refresh = false) => requestUsage({ apiBase, refresh, signal: new AbortController().signal });
+  const local = "http://127.0.0.1:4317";
+
+  answers(() => Response.json(snapshot));
+  assert.deepEqual(await ask(local), { payload: snapshot });
+  answers((url, init) => Response.json(url.endsWith("/api/refresh") && init.method === "POST" ? snapshot : {}));
+  assert.deepEqual(await ask(local, true), { payload: snapshot });
+  // The hosted copy has nothing to refresh.
+  answers((url) => Response.json(url === "/api/usage" ? snapshot : {}));
+  assert.deepEqual(await ask("", true), { payload: snapshot });
+
+  answers(() => { throw new TypeError("Failed to fetch"); });
+  assert.deepEqual(await ask(local), { failure: { kind: "unreachable" } });
+  // A collector that refuses this page's origin still answers an opaque request.
+  answers((url, init) => {
+    if (init.mode === "no-cors") return new Response(null);
+    throw new TypeError("Failed to fetch");
   });
-  const capturedAt = "2024-01-01T00:00:00.000Z";
+  assert.deepEqual(await ask(local), { failure: { kind: "origin" } });
+  answers(() => { throw new DOMException("timed out", "TimeoutError"); });
+  assert.deepEqual(await ask(local), { failure: { kind: "timeout" } });
+  answers(() => new Response("<html>", { headers: { "content-type": "text/html" } }));
+  assert.deepEqual(await ask(local), { failure: { kind: "format" } });
+  answers(() => Response.json({ error: "database_unavailable" }, { status: 503 }));
+  assert.deepEqual(await ask(""), { failure: { kind: "status", status: 503, code: "database_unavailable" } });
+  answers(() => Response.json({ error: "authentication_required" }, { status: 401 }));
+  assert.deepEqual(await ask(""), { locked: true });
+
+  const kinds = [
+    { kind: "unreachable" }, { kind: "origin" }, { kind: "timeout" }, { kind: "format" },
+    { kind: "status", status: 500 },
+    { kind: "status", status: 503, code: "waiting_for_first_snapshot" },
+    { kind: "status", status: 503, code: "database_unavailable" },
+  ];
+  const localTitles = kinds.map((failure) => describeLoadFailure(failure, false).title);
+  assert.equal(new Set(localTitles.slice(0, 5)).size, 5);
+  for (const failure of kinds) {
+    const { title, detail } = describeLoadFailure(failure, true);
+    assert.doesNotMatch(`${title} ${detail}`, /4317|npx|Collector (?:not|error|refuses)/);
+  }
+  assert.equal(describeLoadFailure(kinds[5], true).title, "Waiting for the first upload");
+  assert.notEqual(describeLoadFailure(kinds[6], true).title, describeLoadFailure(kinds[4], true).title);
+});
+
+test("switching the League off asks the collector to stop its downloads, and says when it did not", async (t) => {
+  const asked = [];
+  const answers = (handler) => t.mock.method(globalThis, "fetch", async (url, init) => {
+    asked.push([init.method, String(url), init.headers["X-League-Local"]]);
+    return handler();
+  });
+  answers(() => Response.json({ enabled: false }));
+  assert.equal(await stopLeagueDownloads(), true);
+  // The request the League's own pause button sends, which the collector checks.
+  assert.deepEqual(asked, [["POST", "http://127.0.0.1:4317/league/tokscale/off", "scan"]]);
+  answers(() => new Response(null, { status: 403 }));
+  assert.equal(await stopLeagueDownloads(), false);
+  answers(() => { throw new TypeError("Failed to fetch"); });
+  assert.equal(await stopLeagueDownloads(), false);
+});
+
+test("history is asked for once in full, then only from its newest point on", async (t) => {
+  const point = (minutes, usedPercent = 10) => ({
+    providerId: "codex", windowId: "weekly", usedPercent, capturedAt: new Date(now - minutes * 60_000).toISOString(),
+  });
+  const asked = [];
+  let answer = { points: [point(20), point(15), null, { providerId: 7 }], truncated: true };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(new URL(String(url), "http://x").searchParams);
+    return Response.json(answer);
+  });
+  const signal = new AbortController().signal;
+  const first = await requestHistory({ apiBase: "", known: [], signal });
+  assert.equal(asked[0].get("since"), null);
+  assert.equal(asked[0].get("hours"), "168");
+  // Points the page could not read are left out rather than crashing it.
+  assert.deepEqual(first, { points: [point(20), point(15)], truncated: true });
+
+  answer = { points: [point(15, 11), point(10)] };
+  const second = await requestHistory({ apiBase: "", known: first.points, signal });
+  assert.ok(Date.parse(asked[1].get("since")) < Date.parse(point(15).capturedAt));
+  assert.deepEqual(second.points, [point(20), point(15, 11), point(10)]);
+
+  // A collector that ignores `since` sends the whole period again: no doubles.
+  assert.deepEqual(mergeHistory(second.points, [point(20), point(15, 11), point(10), point(5)], now).length, 4);
+  // What has left the period is dropped as newer points arrive.
+  assert.deepEqual(mergeHistory([point(8 * 24 * 60), point(20)], [point(5)], now), [point(20), point(5)]);
+  assert.deepEqual(mergeHistory(first.points, [], now), first.points);
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  assert.equal(await requestHistory({ apiBase: "", known: first.points, signal }), null);
+});
+
+test("the hosted gate keeps a card's pools of limits, so every machine draws the same rings", () => {
+  const pool = (id, group, groupBrand, groupRank) => weekly({
+    id, label: `${group} · ${id}`, group, groupBrand, groupRank, resetsAt: "2030-01-08T00:00:00.000Z",
+  });
+  const card = provider("antigravity", {
+    windows: [
+      pool("gemini_weekly", "Gemini", null, 0), pool("gemini_5h", "Gemini", null, 0),
+      pool("3p_weekly", "Claude", "claude", 1), pool("3p_5h", "Claude", "claude", 1),
+    ],
+  });
+  const [stored] = sanitizeRemoteSnapshot({ providers: [card] }).providers;
+  assert.deepEqual(buildGauge(stored), buildGauge(card));
+  assert.equal(buildGauge(stored).pools.length, 2);
+  const [bent] = sanitizeRemoteSnapshot({
+    providers: [provider("x", { windows: [weekly({ group: 7, groupBrand: "<b>", groupRank: "first" })] })],
+  }).providers;
+  assert.deepEqual(Object.keys(bent.windows[0]).filter((key) => key.startsWith("group")), []);
+});
+
+test("the hosted gate takes credentials, paths, addresses and host names out of free text", () => {
+  const stored = (extra) => sanitizeRemoteSnapshot({ providers: [provider("x", extra)] }).providers[0];
+  const secret = stored({
+    message: "401 for sk-ant-FAKE1234567890abcd at /Users/alice/.codex/auth.json (alice@corp.example)",
+    source: "host build-box-17.corp.internal 10.0.4.17",
+    plan: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2ln",
+    usageDetails: [{ label: "Key", value: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" }],
+    name: "safe\u202Eevil\u0007",
+  });
+  assert.equal(secret.message, "401 for [credential] at [path] ([account])");
+  assert.equal(secret.source, "host [host] [host]");
+  assert.equal(secret.plan, "[credential]");
+  assert.deepEqual(secret.usageDetails, [{ label: "Key", value: "[credential]" }]);
+  assert.equal(secret.name, "safeevil");
+  // What a script or an emoji is spelled with stays; a line break becomes a space.
+  const spelled = stored({ name: "می\u200cخواهم 👩\u200d💻", message: "agy: not signed in\n  run agy login" });
+  assert.equal(spelled.name, "می\u200cخواهم 👩\u200d💻");
+  assert.equal(spelled.message, "agy: not signed in run agy login");
+  // Ordinary wording, and the names of long models, pass untouched.
+  const plain = {
+    message: "HTTP 401 from /api/v1/key · 147,223 model requests in the past 7 days",
+    source: "Claude Code CLI and local logs", plan: "Max 20x", name: "OpenAI Codex · Personal",
+  };
+  const kept = stored({
+    ...plain,
+    tokenUsage: {
+      basis: "session_logs", totalTokens: 5,
+      models: [{ id: "accounts/fireworks/models/llama-v3p1-405b-instruct-long-name", label: "llama-v3p1-405b-instruct-long-name-for-a-model", estimatedTokens: 5 }],
+    },
+  });
+  for (const [field, text] of Object.entries(plain)) assert.equal(kept[field], text);
+  assert.equal(kept.tokenUsage.models[0].label, "llama-v3p1-405b-instruct-long-name-for-a-model");
+});
+
+const hosted = async (t) => {
+  const saved = { INGEST_TOKEN: process.env.INGEST_TOKEN, VIEW_TOKEN: process.env.VIEW_TOKEN };
+  Object.assign(process.env, { INGEST_TOKEN: "ingest-fixture", VIEW_TOKEN: "view-fixture" });
+  sqlite.exec("DELETE FROM remote_snapshots; DELETE FROM remote_usage_history");
+  d1.failing = false;
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const [ingest, usage, history, session] = await Promise.all(
+    ["ingest", "usage", "history", "session"].map((route) => import(`../app/api/${route}/route.ts`)),
+  );
+  const origin = "https://dashboard.invalid";
+  const signIn = await session.POST(new Request(`${origin}/api/session`, {
+    method: "POST", body: JSON.stringify({ code: "view-fixture" }),
+  }));
+  const cookie = signIn.headers.get("set-cookie").split(";")[0];
+  return {
+    session,
+    push: (body) => ingest.POST(new Request(`${origin}/api/ingest`, {
+      method: "POST", headers: { authorization: "Bearer ingest-fixture" }, body: JSON.stringify(body),
+    })),
+    usage: () => usage.GET(new Request(`${origin}/api/usage`, { headers: { cookie } })),
+    history: (query = "") => history.GET(new Request(`${origin}/api/history${query}`, { headers: { cookie } })),
+  };
+};
+const recent = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+test("ingest stores dated readings and leaves undated uploads stale and out of history", async (t) => {
+  const site = await hosted(t);
+  const capturedAt = recent(30);
   for (const updatedAt of [capturedAt, undefined]) {
-    const response = await POST(new Request("https://dashboard.invalid/api/ingest", {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        generatedAt: "2024-01-01T00:05:00.000Z",
-        providers: [provider("codex", { updatedAt })],
-      }),
-    }));
+    const response = await site.push({ generatedAt: recent(25), providers: [provider("codex", { updatedAt })] });
     assert.equal(response.status, 202);
-    const reading = JSON.parse(snapshots.get("codex").payload);
+    const [reading] = (await (await site.usage()).json()).providers;
     assert.equal(reading.updatedAt, updatedAt ?? "");
     assert.equal(isProviderStale(reading, Date.parse(capturedAt)), updatedAt === undefined);
-    assert.deepEqual(history.map((row) => row.capturedAt), [capturedAt]);
+    const { points } = await (await site.history()).json();
+    assert.deepEqual(points.map((point) => point.capturedAt), [capturedAt]);
   }
+});
+
+test("a late or replayed push does not put an older reading over a newer one", async (t) => {
+  const site = await hosted(t);
+  const reading = (minutes, usedPercent) => ({
+    generatedAt: recent(minutes),
+    providers: [provider("codex", { updatedAt: recent(minutes), windows: [weekly({ usedPercent })] })],
+  });
+  const shown = async () => (await (await site.usage()).json()).providers[0].windows[0].usedPercent;
+  await site.push(reading(5, 60));
+  assert.equal((await site.push(reading(50, 10))).status, 202);
+  assert.equal(await shown(), 60);
+  await site.push(reading(1, 61));
+  assert.equal(await shown(), 61);
+});
+
+test("a full push is one round trip to the database, within D1's limit on bound values", async (t) => {
+  const site = await hosted(t);
+  const windows = Array.from({ length: 8 }, (_, index) => weekly({ id: `w${index}` }));
+  const providers = Array.from({ length: 32 }, (_, index) => provider(`source-${index}`, { updatedAt: recent(1), windows }));
+  const before = d1.roundTrips;
+  assert.equal((await site.push({ generatedAt: recent(0), providers })).status, 202);
+  assert.equal(d1.roundTrips - before, 1);
+  assert.equal((await (await site.usage()).json()).providers.length, 32);
+  assert.equal((await (await site.history()).json()).points.length, 32 * 8);
+});
+
+test("a source nobody has pushed for a week leaves the hosted page", async (t) => {
+  const site = await hosted(t);
+  const days = (count) => new Date(Date.now() - count * 86_400_000).toISOString();
+  const row = sqlite.prepare("INSERT INTO remote_snapshots VALUES (?, ?, ?, ?)");
+  row.run("retired", JSON.stringify(provider("retired")), days(8), days(8));
+  row.run("resting", JSON.stringify(provider("resting")), days(6), days(6));
+  await site.push({ generatedAt: recent(0), providers: [provider("codex", { updatedAt: recent(0) })] });
+  const { providers } = await (await site.usage()).json();
+  assert.deepEqual(providers.map((card) => card.id).sort(), ["codex", "resting"]);
+});
+
+test("history can be asked for from a given moment on", async (t) => {
+  const site = await hosted(t);
+  for (const minutes of [50, 30, 10]) {
+    await site.push({ generatedAt: recent(minutes), providers: [provider("codex", { updatedAt: recent(minutes) })] });
+  }
+  const points = async (query) => (await (await site.history(query)).json()).points.length;
+  assert.equal(await points("?hours=168"), 3);
+  assert.equal(await points(`?hours=168&since=${encodeURIComponent(recent(20))}`), 1);
+  // No way to reach behind the period, and nonsense is the whole period.
+  assert.equal(await points(`?hours=1&since=${encodeURIComponent("2000-01-01T00:00:00Z")}`), 3);
+  assert.equal(await points("?hours=168&since=yesterday"), 3);
+});
+
+test("a database that cannot answer is reported as such, never as a missing collector", async (t) => {
+  const site = await hosted(t);
+  d1.failing = true;
+  t.mock.method(console, "error", () => {});
+  for (const response of [
+    await site.usage(), await site.history(),
+    await site.push({ providers: [provider("codex")] }),
+  ]) {
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "database_unavailable" });
+  }
+  d1.failing = false;
+  assert.deepEqual(await (await site.usage()).json(), { error: "waiting_for_first_snapshot" });
+});
+
+test("the sign-in says why it cannot work, apart from a wrong code", async (t) => {
+  const { session } = await hosted(t);
+  const signIn = async (url, code = "view-fixture") => {
+    const response = await session.POST(new Request(url, { method: "POST", body: JSON.stringify({ code }) }));
+    return [response.status, (await response.json()).error];
+  };
+  assert.deepEqual(await signIn("https://dashboard.invalid/api/session", "wrong"), [401, "invalid_view_code"]);
+  // A Secure cookie set over plain http is thrown away by the browser.
+  assert.deepEqual(await signIn("http://dashboard.invalid/api/session"), [400, "https_required"]);
+  assert.deepEqual(await signIn("http://dash.localhost:3000/api/session"), [200, undefined]);
+  delete process.env.VIEW_TOKEN;
+  assert.deepEqual(await signIn("https://dashboard.invalid/api/session"), [503, "view_code_not_configured"]);
 });

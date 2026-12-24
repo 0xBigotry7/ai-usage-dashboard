@@ -6,6 +6,7 @@ export const WARNING_LEVELS = [60, 70, 80];
 type DashboardPreferences = {
   warningThreshold: number;
   hiddenProviders: string[];
+  shortcutsEnabled: boolean;
 };
 
 function savePreferences(next: DashboardPreferences) {
@@ -20,6 +21,7 @@ function savePreferences(next: DashboardPreferences) {
 export function usePreferences() {
   const [warningThreshold, setWarningThreshold] = useState(70);
   const [hiddenProviders, setHiddenProviders] = useState<string[]>([]);
+  const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
 
   useEffect(() => {
     // Defer the localStorage read past hydration so the server-rendered
@@ -39,6 +41,7 @@ export function usePreferences() {
             ),
           );
         }
+        if (preferences.shortcutsEnabled === false) setShortcutsEnabled(false);
       } catch {
         // Invalid local preferences should not block live usage data.
       }
@@ -48,7 +51,7 @@ export function usePreferences() {
 
   function chooseWarningThreshold(value: number) {
     setWarningThreshold(value);
-    savePreferences({ warningThreshold: value, hiddenProviders });
+    savePreferences({ warningThreshold: value, hiddenProviders, shortcutsEnabled });
   }
 
   function toggleProvider(providerId: string) {
@@ -56,13 +59,20 @@ export function usePreferences() {
       ? hiddenProviders.filter((id) => id !== providerId)
       : [...hiddenProviders, providerId];
     setHiddenProviders(next);
-    savePreferences({ warningThreshold, hiddenProviders: next });
+    savePreferences({ warningThreshold, hiddenProviders: next, shortcutsEnabled });
+  }
+
+  function toggleShortcuts(enabled: boolean) {
+    setShortcutsEnabled(enabled);
+    savePreferences({ warningThreshold, hiddenProviders, shortcutsEnabled: enabled });
   }
 
   return {
     warningThreshold,
     hiddenProviders,
+    shortcutsEnabled,
     chooseWarningThreshold,
     toggleProvider,
+    toggleShortcuts,
   };
 }

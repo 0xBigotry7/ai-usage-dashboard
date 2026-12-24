@@ -308,6 +308,57 @@ the version links below resolve once their tags are pushed.
   - the conversion of a weekly percentage to tokens
     (`USAGE_HUB_*_WEEKLY_TOKEN_CAPACITY`) is also made for Codex and Kimi
     Code readings taken with the Passive or Hybrid method.
+- The web dashboard writes its figures and dates in English whatever the browser
+  language, keeping the reader's 12- or 24-hour clock, and money always shows
+  its cents: `$1.52` no longer reads `$1.5` on plan cards, on `/display` and in
+  the copied summary. `npm test` passes under any system language.
+- Hosted dashboard: an open page reads the week of history once and then only
+  what is new, every five minutes, where it re-read all of it every minute and
+  used up the D1 free plan's daily reads in about two hours. A push is stored in
+  one database round trip, and an older or replayed push no longer overwrites a
+  newer reading.
+- Hosted dashboard: a source nobody has pushed for seven days leaves the page.
+  The sign-in says when no view code is set, when the address is plain http, or
+  when the server cannot be reached, where it said "Incorrect view code" for all
+  of them. A database that cannot answer is reported as that.
+- Hosted dashboard: Antigravity keeps its two pools of limits on a Mac that
+  reads the hosted copy, and credentials, paths, addresses and host names are
+  taken out of the free text a collector uploads.
+- Web dashboard: usage cards no longer wait for the history request, and every
+  request has a time limit, so a refresh that never answers no longer freezes
+  the page. A failed load says which of five things went wrong and what to do;
+  an answer of the wrong shape shows that message, or drops the one bad card,
+  where it replaced the page with a framework error.
+- Web dashboard: the status line counts sources that are low on quota beside
+  those that are stale or unavailable, and its dot is amber or red when
+  something is wrong. The loading state names no source, and the page no longer
+  jumps when the first reading arrives. An empty collector says "No sources
+  connected".
+- Web dashboard: the token tiles name the sources they count, and list a source
+  that counts over another period with that period, where they said it had no
+  data. A "today" count from an earlier day is left out. A limit with a count
+  reads "630 of 1,000 used".
+- Web dashboard: the copied summary reports the limit closest to running out
+  beside the weekly one, and a prepaid source by its balance.
+- `/display`: at 480×320 every tile keeps its full name, its state and a reset
+  countdown for each limit, and a low-quota or unavailable state no longer
+  covers the name. The view scales up on larger screens, stacks on a portrait
+  one and keeps its buttons down to 320 px wide. Page turning can be paused,
+  holds while a page is chosen and stops under reduced motion; page dots are 24
+  px targets. Tiles say LAST KNOWN when the collector is gone and UNAVAILABLE in
+  red, and an empty or all-hidden display says so.
+- Web dashboard: keyboard shortcuts can be switched off under Manage, and no
+  longer fire on a held key or with Shift. Small grey text is larger and meets
+  4.5:1 contrast, and panels, meters, logos and selected states stay visible in
+  forced-colours mode.
+- Hosted dashboard: the page speaks for itself where it used the local wording
+  ("Last upload", "Dashboard not reachable", "the collector's device only"),
+  offers Sign out under Manage, and no longer offers the League, which needs the
+  collector on the same computer. The sign-in panel fits a 480×320 screen.
+- Web dashboard: Share and Copy work inside the embedded League, which shows a
+  plain message when the collector is not running. Manage says that opening the
+  League starts a daily download from tokscale.ai, and switching the League off
+  asks the collector to stop it.
 
 ### Security
 

@@ -64,11 +64,16 @@ test("built Workers runtime renders both views and rejects unauthorized requests
     assert.match(response.headers.get("cache-control"), /no-store/);
     await response.arrayBuffer();
   }
-  for (const [route, body] of [["/api/ingest", {}], ["/api/session", { code: "synthetic-invalid-code" }]]) {
+  // No secret is set here, so neither side opens; the sign-in says so rather
+  // than calling the code wrong.
+  for (const [route, body, status] of [
+    ["/api/ingest", {}, 401],
+    ["/api/session", { code: "synthetic-invalid-code" }, 503],
+  ]) {
     const response = await fetch(origin + route, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    assert.equal(response.status, 401, route);
+    assert.equal(response.status, status, route);
     await response.arrayBuffer();
   }
 });

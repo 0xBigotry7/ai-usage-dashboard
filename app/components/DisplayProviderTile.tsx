@@ -2,14 +2,13 @@ import { memo } from "react";
 import {
   clamp,
   formatAge,
+  formatCountdown,
   formatPercent,
   formatProviderBalance,
-  formatQuotaReset,
   formatResetDate,
   formatTokens,
 } from "../../lib/format";
 import {
-  getPeakWindow,
   getPreferredTokenUsage,
   getTightestWindows,
   isWindowExpired,
@@ -17,24 +16,72 @@ import {
   providerHealth,
   providerRisk,
   providerStateLabel,
+  tokenPeriodLabel,
+  windowRisk,
   type ResetLookup,
 } from "../../lib/provider-selectors";
-import type { Provider } from "../../lib/usage-types";
+import type { Provider, WindowUsage } from "../../lib/usage-types";
 import { ProviderLogo, brandAccent } from "../provider-logo";
 
 // As many meters as fit a tile on a 480×320 screen.
 const TILE_WINDOWS = 3;
+
+// "Claude and GPT models · 5 hours" and "… · Weekly" differ only at the end,
+// which is the part a narrow tile cuts off. Lead with it.
+function tileLabel(label: string) {
+  return label.split(" · ").reverse().join(" · ");
+}
+
+// A countdown, not a date: it fits a narrow tile, and a screen across the
+// room is read at a glance. The words in <i> go first when the tile is too
+// narrow for all of it; what stays still reads true beside "62% left".
+function TileReset({
+  window,
+  reset,
+  now,
+}: {
+  window: WindowUsage;
+  reset: { resetsAt: string | null; estimated: boolean };
+  now: number;
+}) {
+  if (isWindowExpired(window, now)) return <small>reset passed</small>;
+  if (window.resetDate) {
+    return (
+      <small>
+        <i>resets </i>
+        {formatResetDate(window.resetDate)}
+      </small>
+    );
+  }
+  if (!reset.resetsAt) {
+    return (
+      <small>
+        no reset<i> time</i>
+      </small>
+    );
+  }
+  return (
+    <small>
+      {reset.estimated ? "est. " : ""}
+      <i>resets </i>
+      {formatCountdown(reset.resetsAt, now)}
+    </small>
+  );
+}
 
 /** One provider on the always-on display, sized to be read across a desk. */
 export const DisplayProviderTile = memo(function DisplayProviderTile({
   provider,
   resets,
   warningThreshold,
+  unreachable,
   now,
 }: {
   provider: Provider;
   resets: ResetLookup;
   warningThreshold: number;
+  /** The last load failed: the tile shows what was read before. */
+  unreachable: boolean;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
 }) {
@@ -43,43 +90,59 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
   const models = usage?.models.slice(0, 2) || [];
   const risk = providerRisk(provider, warningThreshold);
   const health = providerHealth(provider, now);
-  const stale = health === "stale";
-  const peak = getPeakWindow(provider);
+  // One word for the tile, worst news first.
+  const [state, tone] =
+    health === "unavailable"
+      ? ["UNAVAILABLE", "danger"]
+      : health === "stale"
+        ? ["STALE", "warning"]
+        : unreachable
+          ? ["LAST KNOWN", "warning"]
+          : risk !== "normal"
+            ? ["LOW QUOTA", risk === "critical" ? "danger" : "warning"]
+            : ["LIVE", "live"];
 
   return (
     <article
-      className={`display-provider display-provider--${risk} ${stale ? "display-provider--stale" : ""}`}
+      className={`display-provider display-provider--${risk} ${health === "stale" ? "display-provider--stale" : ""}`}
       data-provider={provider.id}
       style={{ "--provider-accent": brandAccent(provider) } as React.CSSProperties}
     >
       <header className="display-provider__header">
+        <ProviderLogo provider={provider} className="provider-logo--display" />
         <div>
-          <ProviderLogo provider={provider} className="provider-logo--display" />
-          <span>
-            <strong>{provider.name}</strong>
-            <small>{provider.plan || providerStateLabel(provider, now)}</small>
-          </span>
+          <strong>{provider.name}</strong>
+          <small>
+            <b className={`display-provider__state display-provider__state--${tone}`}>
+              {state}
+            </b>
+            {provider.plan ? ` · ${provider.plan}` : ""}
+          </small>
         </div>
-        <span className="display-provider__state">
-          {health === "unavailable"
-            ? "UNAVAILABLE"
-            : stale
-              ? "STALE"
-              : peak && risk !== "normal"
-                ? `${peak.label} · low quota`
-                : "LIVE"}
-        </span>
       </header>
 
       {windows.length ? (
-        <div className="display-windows">
+        <div
+          className={`display-windows ${windows.length > 1 ? "display-windows--rows" : ""}`}
+        >
           {windows.map((window) => {
-            const reset = lookupReset(resets, provider.id, window);
             const remaining = clamp(100 - (window.usedPercent ?? 0));
             return (
-              <div className="display-window" key={window.id}>
-                <span title={window.label}>{window.label}</span>
-                <strong>{formatPercent(remaining)} <small>remaining</small></strong>
+              <div
+                className={`display-window display-window--${windowRisk(window, warningThreshold)}`}
+                key={window.id}
+              >
+                <span>{tileLabel(window.label)}</span>
+                <p>
+                  <strong>
+                    {formatPercent(remaining)} <small>left</small>
+                  </strong>
+                  <TileReset
+                    window={window}
+                    reset={lookupReset(resets, provider.id, window)}
+                    now={now}
+                  />
+                </p>
                 <div
                   className="display-meter"
                   role="progressbar"
@@ -90,11 +153,6 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
                 >
                   <i style={{ width: `${remaining}%` }} />
                 </div>
-                <small>
-                  {isWindowExpired(window, now) ? "Reset passed · awaiting refresh" : window.resetDate ? `Resets ${formatResetDate(window.resetDate)}` : reset.resetsAt
-                    ? `${reset.estimated ? "Est. reset" : "Resets"} ${formatQuotaReset(reset.resetsAt)}`
-                    : "No reset reported"}
-                </small>
               </div>
             );
           })}
@@ -133,6 +191,9 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
           <span className="display-models__empty">No per-model stats yet</span>
         )}
         <span className="display-provider__freshness">
+          {/* Which period the token figures cover: the collector falls back
+              from today to the week, and the number jumps with it. */}
+          {models.length && usage ? <b>{tokenPeriodLabel(usage)}</b> : null}
           {formatAge(provider.updatedAt, now)}
         </span>
       </footer>

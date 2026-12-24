@@ -22,12 +22,12 @@ function tokenEstimateKey(usage: TokenUsage, index: number) {
   ].join(":");
 }
 
-function tokenUsageContext(usage: TokenUsage) {
+function tokenUsageContext(usage: TokenUsage, relayed: boolean) {
   if (usage.basis === "quota_percentage") {
     return usage.capacityTokens
       ? `${formatPercent(usage.usedPercent ?? null)} × ${formatTokens(
           usage.capacityTokens,
-        )} · ${tokenScopeLabel(usage)}`
+        )} · ${tokenScopeLabel(usage, relayed)}`
       : "No capacity calibration configured; showing quota percentage only";
   }
   const period = `${tokenPeriodLabel(usage)}${
@@ -40,7 +40,7 @@ function tokenUsageContext(usage: TokenUsage) {
       ? [usage.requestCount, "requests"]
       : [usage.sessionCount, "sessions"];
   const activity = count === undefined ? "" : ` · ${formatNumber(count)} ${noun}`;
-  return `${period} · ${tokenScopeLabel(usage)}${activity}`;
+  return `${period} · ${tokenScopeLabel(usage, relayed)}${activity}`;
 }
 
 // What was counted comes first, what was converted from a percentage last.
@@ -62,9 +62,12 @@ function tokenUsageOrder(usage: TokenUsage) {
 export function ProviderTokenPanel({
   estimates,
   preferred,
+  relayed,
 }: {
   estimates: TokenUsage[];
   preferred: TokenUsage | null;
+  /** The counts were taken on another machine than the one showing them. */
+  relayed: boolean;
 }) {
   const matchesPreferred = (usage: TokenUsage) =>
     usage === preferred ||
@@ -106,7 +109,7 @@ export function ProviderTokenPanel({
                   </strong>
                 )}
               </div>
-              <small>{tokenUsageContext(usage)}</small>
+              <small>{tokenUsageContext(usage, relayed)}</small>
             </header>
             <TokenComposition
               inputTokens={usage.inputTokens}

@@ -14,6 +14,7 @@ import { Topbar } from "./components/Topbar";
 import { useDashboardModel } from "./hooks/use-dashboard-model";
 import { useDashboardShortcuts } from "./hooks/use-dashboard-shortcuts";
 import { usePreferences } from "./hooks/use-preferences";
+import { LOCAL_COLLECTOR, stopLeagueDownloads } from "../lib/usage-load";
 import { useUsageData } from "./hooks/use-usage-data";
 
 /**
@@ -29,23 +30,27 @@ export function UsageDashboard({
   const {
     warningThreshold,
     hiddenProviders,
+    shortcutsEnabled,
     chooseWarningThreshold,
     toggleProvider,
+    toggleShortcuts,
   } = usePreferences();
   const {
     data,
     history,
     historyTruncated,
-    error,
+    failure,
+    hosted,
     refreshing,
     refreshSignal,
     now,
     locked,
-    setLocked,
     load,
+    signOut,
   } = useUsageData();
   const [leagueEnabled, setLeagueEnabled] = useState(false);
   const [leagueOpen, setLeagueOpen] = useState(false);
+  const [leagueDownloadsLeftOn, setLeagueDownloadsLeftOn] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try { setLeagueEnabled(localStorage.getItem("dashboard.league") === "on"); }
@@ -70,12 +75,26 @@ export function UsageDashboard({
     [],
   );
   const openControls = useCallback(() => setControlsOpen(true), []);
-  const handleUnlocked = useCallback(async () => {
-    setLocked(false);
-    await load();
-  }, [load, setLocked]);
+  const toggleLeague = useCallback((enabled: boolean) => {
+    setLeagueEnabled(enabled);
+    setLeagueOpen(false);
+    try { localStorage.setItem("dashboard.league", enabled ? "on" : "off"); }
+    catch { /* Session only. */ }
+    setLeagueDownloadsLeftOn(false);
+    if (enabled) return;
+    // The League's first view starts a daily download of public standings in
+    // the collector. With the League put away, nothing on this page could
+    // stop it again, so putting it away stops it.
+    void stopLeagueDownloads().then((stopped) =>
+      setLeagueDownloadsLeftOn(!stopped),
+    );
+  }, []);
+  // The League is served by the collector on this computer; a hosted copy
+  // has nothing to frame.
+  const leagueAvailable = leagueEnabled && !hosted;
 
   useDashboardShortcuts({
+    enabled: shortcutsEnabled,
     displayMode,
     onRefresh: refresh,
     onToggleControls: toggleControls,
@@ -90,7 +109,7 @@ export function UsageDashboard({
       <div className="ambient ambient--two" />
 
       <div className="dashboard__shell">
-        {locked ? <AccessGate onUnlocked={handleUnlocked} /> : null}
+        {locked ? <AccessGate onUnlocked={load} /> : null}
 
         <div
           className={
@@ -105,8 +124,11 @@ export function UsageDashboard({
             <DedicatedDisplay
               data={data}
               providers={visibleProviders}
+              hasProviders={Boolean(data?.providers.length)}
               resets={resolvedResets}
-              error={error}
+              failure={failure}
+              hosted={hosted}
+              shortcutsEnabled={shortcutsEnabled}
               now={now}
               refreshSignal={refreshSignal}
               warningThreshold={warningThreshold}
@@ -116,10 +138,10 @@ export function UsageDashboard({
             <>
               <Topbar
                 leagueOpen={leagueOpen}
-                onLeague={leagueEnabled ? () => { setLeagueOpen(!leagueOpen); setControlsOpen(false); } : undefined}
+                onLeague={leagueAvailable ? () => { setLeagueOpen(!leagueOpen); setControlsOpen(false); } : undefined}
                 summary={summary}
                 shortcuts={data?.desktopShortcuts}
-                canUpdateMuse={data?.providers.some((provider) => provider.id === "muse" && provider.sourceKind === "manual") ?? false}
+                canUpdateMuse={!hosted && (data?.providers.some((provider) => provider.id === "muse" && provider.sourceKind === "manual") ?? false)}
                 controlsOpen={controlsOpen}
                 onToggleControls={toggleControls}
                 refreshing={refreshing}
@@ -135,20 +157,33 @@ export function UsageDashboard({
                   riskCount={riskCount}
                   onToggleProvider={toggleProvider}
                   onChooseWarningThreshold={chooseWarningThreshold}
-                  leagueEnabled={leagueEnabled}
-                  onToggleLeague={(enabled) => {
-                    setLeagueEnabled(enabled);
-                    setLeagueOpen(false);
-                    try { localStorage.setItem("dashboard.league", enabled ? "on" : "off"); }
-                    catch { /* Session only. */ }
-                  }}
+                  shortcutsEnabled={shortcutsEnabled}
+                  onToggleShortcuts={toggleShortcuts}
+                  leagueEnabled={hosted ? undefined : leagueEnabled}
+                  // The answer to "off" can arrive after the League is on again.
+                  leagueDownloadsLeftOn={leagueDownloadsLeftOn && !leagueEnabled}
+                  onToggleLeague={toggleLeague}
+                  onSignOut={hosted ? signOut : undefined}
                 />
               ) : null}
 
-              {!locked && leagueEnabled && leagueOpen ? (
-                <iframe title="AI Usage League" referrerPolicy="no-referrer" allow="clipboard-write; web-share"
-                  style={{ width: "100%", height: "calc(100dvh - 110px)", border: 0, borderRadius: 16 }}
-                  src={window.location.hostname === "localhost" ? "http://localhost:4317/league/#dashboard" : "http://127.0.0.1:4317/league/#dashboard"} />
+              {leagueAvailable && leagueOpen ? (
+                // The frame lives on the collector. When that is not there, a
+                // browser draws its own broken-page icon; say what is wrong.
+                failure ? (
+                  <ConnectionAlert failure={failure} hosted={hosted} onRetry={refresh} />
+                ) : (
+                  <iframe
+                    className="league-frame"
+                    title="AI Usage League"
+                    referrerPolicy="no-referrer"
+                    // Share and Copy inside the League need these two.
+                    allow="clipboard-write; web-share"
+                    // The League keeps its settings and circle keys by address,
+                    // so it stays on the name this page was opened with.
+                    src={`http://${window.location.hostname === "localhost" ? "localhost" : "127.0.0.1"}:4317/league/#dashboard`}
+                  />
+                )
               ) : <>
               <OverviewStrip
                 data={data}
@@ -156,12 +191,18 @@ export function UsageDashboard({
                 resets={resolvedResets}
                 riskCount={riskCount}
                 now={now}
-                unreachable={Boolean(error) && Boolean(data)}
+                failure={failure}
+                hosted={hosted}
               />
 
-              <TokenOverview providers={visibleProviders} />
+              <TokenOverview
+                providers={visibleProviders}
+                loading={!data}
+                remote={hosted}
+                now={now}
+              />
 
-              <ConnectionAlert error={error} onRetry={refresh} />
+              <ConnectionAlert failure={failure} hosted={hosted} onRetry={refresh} />
 
               {/* With only prepaid sources on screen the grid has nothing to
                   show, and its empty state would claim they are hidden. */}
@@ -169,7 +210,9 @@ export function UsageDashboard({
                 <ProviderGrid
                   providers={planProviders}
                   hasProviders={Boolean(data?.providers.length)}
-                  error={error}
+                  loading={!data?.generatedAt}
+                  failed={Boolean(failure)}
+                  remote={hosted}
                   history={history}
                   resets={resolvedResets}
                   warningThreshold={warningThreshold}
@@ -188,7 +231,7 @@ export function UsageDashboard({
               <BalanceStrip providers={prepaidProviders} now={now} />
 
               </>}
-              <DashboardFooter collectorVersion={data?.collector.version} />
+              <DashboardFooter version={data?.collector.version} hosted={hosted} />
             </>
           )}
         </div>

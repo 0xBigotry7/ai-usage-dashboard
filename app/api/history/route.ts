@@ -1,5 +1,5 @@
 import { desc, gte } from "drizzle-orm";
-import { getDb } from "../../../db";
+import { databaseUnavailable, getDb } from "../../../db";
 import { remoteUsageHistory } from "../../../db/schema";
 import { isViewerAuthorized } from "../../../lib/remote-auth";
 import type { HistoryPoint } from "../../../lib/usage-types";
@@ -78,21 +78,34 @@ export async function GET(request: Request) {
     1,
     Math.min(24 * 31, Number(url.searchParams.get("hours")) || 24),
   );
-  const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+  const periodStart = new Date(Date.now() - hours * 3_600_000).toISOString();
+  // A page that already holds the period asks only for what came after its
+  // newest point. Every row read counts against D1's daily allowance, and an
+  // open page asks all day.
+  const requested = new Date(url.searchParams.get("since") || "");
+  const since =
+    requested.getTime() > Date.parse(periodStart)
+      ? requested.toISOString()
+      : periodStart;
   // Take the newest rows first so a limit hit drops the oldest samples
   // instead of freezing the trend days in the past, then restore
   // chronological order for the response.
-  const rows = await getDb()
-    .select({
-      providerId: remoteUsageHistory.providerId,
-      windowId: remoteUsageHistory.windowId,
-      usedPercent: remoteUsageHistory.usedPercent,
-      capturedAt: remoteUsageHistory.capturedAt,
-    })
-    .from(remoteUsageHistory)
-    .where(gte(remoteUsageHistory.capturedAt, since))
-    .orderBy(desc(remoteUsageHistory.capturedAt))
-    .limit(RAW_FETCH_LIMIT + 1);
+  let rows;
+  try {
+    rows = await getDb()
+      .select({
+        providerId: remoteUsageHistory.providerId,
+        windowId: remoteUsageHistory.windowId,
+        usedPercent: remoteUsageHistory.usedPercent,
+        capturedAt: remoteUsageHistory.capturedAt,
+      })
+      .from(remoteUsageHistory)
+      .where(gte(remoteUsageHistory.capturedAt, since))
+      .orderBy(desc(remoteUsageHistory.capturedAt))
+      .limit(RAW_FETCH_LIMIT + 1);
+  } catch (error) {
+    return databaseUnavailable(error);
+  }
   let truncated = rows.length > RAW_FETCH_LIMIT;
   const chronological = rows.slice(0, RAW_FETCH_LIMIT).reverse();
 

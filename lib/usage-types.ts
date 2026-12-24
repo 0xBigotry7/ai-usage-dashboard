@@ -18,6 +18,10 @@ export type WindowUsage = {
   remaining: number | null;
   resetsAt: string | null;
   resetDate?: string;
+  /** Set where one card holds separate pools of limits (Antigravity). */
+  group?: string;
+  groupBrand?: string;
+  groupRank?: number;
 };
 
 export type ModelTokenUsage = {

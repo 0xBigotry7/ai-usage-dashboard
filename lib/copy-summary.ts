@@ -5,13 +5,17 @@ import {
   formatCountdown,
   formatPercent,
   formatProviderBalance,
+  formatTokens,
   formatUpdated,
 } from "./format";
 import {
+  getPeakWindow,
+  getPreferredTokenUsage,
   getPrimaryWindow,
   lookupReset,
   providerHealth,
   providerStateLabel,
+  tokenPeriodLabel,
   type ResetLookup,
 } from "./provider-selectors";
 import type { Provider } from "./usage-types";
@@ -23,6 +27,43 @@ export type CopySummaryInput = {
   resets: ResetLookup;
 };
 
+/**
+ * What one source has to say, in the order the page ranks it: a prepaid
+ * balance, then its limits, then any other balance, then a token count.
+ */
+function usageText(provider: Provider, resets: ResetLookup) {
+  const balance = provider.balance
+    ? `${provider.balance.label} ${formatProviderBalance(provider.balance)}`
+    : null;
+  if (provider.billing === "prepaid" && balance) return balance;
+
+  // The headline limit, and the one closest to running out when that is
+  // another: a spent 5-hour limit must not be copied as "Weekly 100%".
+  const primary = getPrimaryWindow(provider);
+  const tightest = getPeakWindow(provider);
+  const limits = [primary, tightest === primary ? null : tightest].flatMap(
+    (window) => {
+      if (!window || window.usedPercent === null) return [];
+      const reset = lookupReset(resets, provider.id, window);
+      // The same figure the cards show: what is left, not what is used.
+      return `${window.label} ${formatPercent(clamp(100 - window.usedPercent))} remaining${
+        // Same mark as on the card when the time is inferred from history.
+        reset.resetsAt
+          ? ` · resets ${reset.estimated ? "≈ " : ""}${formatCountdown(reset.resetsAt)}`
+          : ""
+      }`;
+    },
+  );
+  if (limits.length) return limits.join("; ");
+  if (balance) return balance;
+
+  const tokens = getPreferredTokenUsage(provider);
+  if (tokens) {
+    return `${tokenPeriodLabel(tokens)} ${tokens.estimated ? "≈" : ""}${formatTokens(tokens.totalTokens)} tokens`;
+  }
+  return providerStateLabel(provider);
+}
+
 export function buildCopySummary({
   generatedAt,
   providers,
@@ -31,27 +72,14 @@ export function buildCopySummary({
   const lines = [
     `AI Usage Dashboard · ${formatUpdated(generatedAt)}`,
     ...providers.map((provider) => {
-      const primary = getPrimaryWindow(provider);
-      const reset = lookupReset(resets, provider.id, primary);
-      // The same figure the cards show: what is left, not what is used.
-      const usage = primary?.usedPercent != null
-        ? `${primary.label} ${formatPercent(clamp(100 - primary.usedPercent))} remaining`
-        : provider.balance
-          ? `${provider.balance.label} ${formatProviderBalance(provider.balance)}`
-          : providerStateLabel(provider);
       const health = providerHealth(provider);
       const caveat =
         health === "stale"
           ? ` · stale, read ${formatAge(provider.updatedAt)}`
-          : health === "unavailable" && primary
+          : health === "unavailable" && getPrimaryWindow(provider)
             ? ` · ${providerStateLabel(provider)}`
             : "";
-      return `${provider.name}: ${usage}${
-        // Same mark as on the card when the time is inferred from history.
-        reset.resetsAt
-          ? ` · resets ${reset.estimated ? "≈ " : ""}${formatCountdown(reset.resetsAt)}`
-          : ""
-      }${caveat}`;
+      return `${provider.name}: ${usageText(provider, resets)}${caveat}`;
     }),
   ];
   return lines.join("\n");

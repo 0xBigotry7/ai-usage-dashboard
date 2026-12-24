@@ -55,8 +55,9 @@ export function WindowRow({
           </time>
         </span> : null}
         {window.limit !== null ? (
+          // Named, because the figures above it say what is left.
           <span>
-            {formatNumber(window.used)} / {formatNumber(window.limit)}
+            {formatNumber(window.used)} of {formatNumber(window.limit)} used
           </span>
         ) : null}
       </div> : null}
