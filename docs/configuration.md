@@ -423,7 +423,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_D1_DATABASE_ID` | build | D1 database UUID |
 | `USAGE_HUB_D1_DATABASE_NAME` | build | D1 database name |
 | `USAGE_HUB_R2_BUCKET_NAME` | build | R2 bucket name, used only when `.openai/hosting.json` asks for a bucket; see below |
-| `USAGE_HUB_PUSH_TOKEN`, `USAGE_HUB_VIEW_TOKEN` | `npm run configure:cloud` | The two secrets, when they are not read from `.env.cloud.local` |
+| `USAGE_HUB_PUSH_TOKEN`, `USAGE_HUB_VIEW_TOKEN` | `npm run configure:cloud` | The two secrets, for a machine without `~/.usage-hub/cloud-secrets.json` |
 | `USAGE_HUB_ALLOW_INCOMPLETE_PACK` | `npm pack` | Set to `1` to pack without the prebuilt macOS app, for an experiment. Never for a release |
 | `USAGE_HUB_NODE` | macOS app | Node.js executable that runs the bundled collector; found automatically when unset |
 | `USAGE_HUB_UPDATE_REPO` | macOS build | `owner/name` of the GitHub repository whose releases the app follows |
