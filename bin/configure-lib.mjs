@@ -95,8 +95,9 @@ export const PROVIDER_CONFIGS = {
         key: "GITHUB_COPILOT_USERNAME",
         label: "GitHub username",
         secret: false,
-        accepts: /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i,
-        expects: "a GitHub user name: letters, digits and hyphens",
+        // An account an enterprise manages ends in "_" and its short code.
+        accepts: /^[a-z\d](?:[a-z\d_-]{0,37}[a-z\d])?$/i,
+        expects: "a GitHub user name: letters, digits, hyphens and underscores",
       },
       {
         key: "GITHUB_COPILOT_TOKEN",

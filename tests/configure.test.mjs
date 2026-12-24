@@ -119,6 +119,10 @@ test("Copilot answers are checked, a blank limit keeps the saved one and none re
 
   assert.equal((await run("mira-quill\nsynthetic-token\nnone\n")).code, 0);
   assert.equal(await readFile(envPath, "utf8"), saved);
+
+  // The name of an account that an enterprise manages.
+  assert.equal((await run("mira-quill_northwind\nsynthetic-token\n\n")).code, 0);
+  assert.match(await readFile(envPath, "utf8"), /^GITHUB_COPILOT_USERNAME=mira-quill_northwind$/m);
 });
 
 test("a linked env file keeps its link, and the file it points to gets the key", async () => {
