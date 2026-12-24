@@ -137,6 +137,11 @@ the version links below resolve once their tags are pushed.
   address, exits with a failure status when the collector stops by itself
   (Ctrl-C is still a clean exit), and keeps running when no browser can be
   opened.
+- `ai-usage-hub` also stops with one line, before anything is started, when
+  `PORT` is not a port from 1 to 65535, when `HOST` cannot be listened on, and
+  when the built pages are missing, as in a source checkout that was never
+  built. `/display/` now leads to `/display`, as it does on the hosted
+  dashboard.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer

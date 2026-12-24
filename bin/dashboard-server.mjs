@@ -10,7 +10,7 @@
  * as data. Here it gets the page itself, and the browser then loads it whole,
  * which is what the page's own code does with any answer that is not data.
  */
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,15 +57,23 @@ async function answer(request, response) {
     response.writeHead(405, { Allow: "GET, HEAD" }).end();
     return;
   }
-  let pathname;
-  let file;
+  // No name that is served needs decoding, so the address is used as sent.
+  const [pathname, query] = request.url.split("?", 2);
+  // The hosted app sends a page asked for with a closing slash to its address
+  // without one, and a bookmark made there is expected to work here.
+  if (pathname.endsWith("/") && PAGES.has(pathname.slice(0, -1))) {
+    const page = pathname.slice(0, -1);
+    response
+      .writeHead(308, { Location: query === undefined ? page : `${page}?${query}` })
+      .end();
+    return;
+  }
+  const file = fileFor(pathname);
   let body;
   try {
-    pathname = decodeURIComponent(request.url.split("?", 1)[0]);
-    file = fileFor(pathname);
     if (file) body = await readFile(file);
   } catch {
-    // No such file, a folder, or an address that is not valid text.
+    // No such file, or a folder.
   }
   if (!body) {
     response
@@ -86,8 +94,15 @@ async function answer(request, response) {
     .end(body);
 }
 
-/** Resolves once the port is held; rejects when it cannot be. */
-export function serveDashboard({ host, port }) {
+/**
+ * Resolves once the port is held. Rejects when it cannot be, and before it is
+ * asked for when a page is missing (ENOENT): a checkout that was never built
+ * would otherwise answer every address with "Not found".
+ */
+export async function serveDashboard({ host, port }) {
+  await Promise.all(
+    [...PAGES.values()].map((page) => access(path.join(pagesRoot, page))),
+  );
   const server = createServer((request, response) => {
     void answer(request, response);
   });

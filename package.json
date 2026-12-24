@@ -10,6 +10,9 @@
     "bin/",
     "collector/",
     "dist/client/",
+    "!dist/client/_headers",
+    "!dist/client/.assetsignore",
+    "!dist/client/.vite/",
     "dist/server/prerendered-routes/index.html",
     "dist/server/prerendered-routes/display.html",
     "prebuilt/"

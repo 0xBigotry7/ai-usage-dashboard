@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -30,6 +30,13 @@ const { stdout: packed } = await run(
 );
 await run("tar", ["-xzf", path.join(scratch, JSON.parse(packed)[0].filename), "-C", scratch]);
 const installed = path.join(scratch, "package");
+
+// A second copy of the package, for a test that has to damage it.
+async function copyOfPackage() {
+  const copy = await mkdtemp(path.join(scratch, "copy-"));
+  await cp(installed, copy, { recursive: true });
+  return copy;
+}
 
 // Stands in for the system's command that opens a browser, and keeps the
 // address it was given.
@@ -74,9 +81,9 @@ const listening = (port) => new Promise((resolve) => {
 
 // The home directory is empty and the one source left on is typed in by hand,
 // so no sign-in is read and no vendor is asked.
-async function start(t, { port, collectorPort, PATH = scratch }) {
+async function start(t, { port, collectorPort, PATH = scratch, from = installed, HOST }) {
   await rm(opened, { force: true });
-  const child = spawn(process.execPath, [path.join(installed, "bin", "cli.mjs")], {
+  const child = spawn(process.execPath, [path.join(from, "bin", "cli.mjs")], {
     env: {
       HOME: await mkdtemp(path.join(scratch, "home-")),
       PATH,
@@ -84,6 +91,7 @@ async function start(t, { port, collectorPort, PATH = scratch }) {
       PORT: String(port),
       USAGE_HUB_PORT: String(collectorPort),
       USAGE_HUB_PROVIDERS: "muse",
+      ...(HOST && { HOST }),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -157,6 +165,12 @@ test("the packed package serves both pages and every file they use, then stops o
   assert.equal(head.body.length, 0);
   // A link on the page asks for the other page with a query; it gets the page.
   assert.deepEqual((await ask(port, "/display?_rsc=abc")).body, (await ask(port, "/display")).body);
+  // The hosted app answers a closing slash the same way.
+  for (const [target, location] of [["/display/", "/display"], ["/display/?_rsc=abc", "/display?_rsc=abc"]]) {
+    const moved = await ask(port, target);
+    assert.equal(moved.status, 308, target);
+    assert.equal(moved.headers.location, location, target);
+  }
 
   for (const target of [
     "/nope",
@@ -164,8 +178,12 @@ test("the packed package serves both pages and every file they use, then stops o
     // Both of these are in the package, outside the folder that is served.
     "/../../package.json",
     "/..%2f..%2fpackage.json",
-    // In the folder, and the build's own.
+    // The build's own notes: the first is refused, the second is not packed.
     "/.vite/manifest.json",
+    "/_headers",
+    // No page, so nowhere to send it; and never to another site.
+    "/brands/",
+    "//example.com/",
     "/%E0%A4%A",
   ]) {
     const { status, body } = await ask(port, target);
@@ -193,6 +211,59 @@ test("a taken dashboard port is one plain line and a failure, with nothing start
   assert.equal(output.stdout, "");
   assert.equal(await listening(collectorPort), false);
   await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("a PORT that is not a port, and one the system would choose, are refused in one line", { timeout: 30_000 }, async (t) => {
+  for (const port of ["abc", "0", "3170.5", "65536"]) {
+    const collectorPort = await freePort();
+    const { exited, output } = await start(t, { port, collectorPort });
+    assert.equal(await exited, 1, port);
+    assert.equal(output.stderr, `PORT must be a whole number from 1 to 65535, not "${port}".\n`);
+    assert.equal(output.stdout, "", port);
+    assert.equal(await listening(collectorPort), false, port);
+  }
+  await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("an address this computer does not have is one plain line and a failure", { timeout: 30_000 }, async (t) => {
+  const port = await freePort();
+  const collectorPort = await freePort();
+  // Set aside for documentation (RFC 5737), so no computer has it.
+  const { exited, output } = await start(t, { port, collectorPort, HOST: "192.0.2.1" });
+  assert.equal(await exited, 1);
+  assert.match(output.stderr, new RegExp(`^Cannot serve the dashboard on 192\\.0\\.2\\.1:${port}: .*EADDRNOTAVAIL.*\\n$`));
+  assert.equal(output.stdout, "");
+  assert.equal(await listening(collectorPort), false);
+  await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("a package without its pages says so and starts nothing", { timeout: 30_000 }, async (t) => {
+  const from = await copyOfPackage();
+  const missing = path.join(from, "dist", "server", "prerendered-routes", "display.html");
+  await rm(missing);
+  const port = await freePort();
+  const collectorPort = await freePort();
+  const { exited, output } = await start(t, { port, collectorPort, from });
+  assert.equal(await exited, 1);
+  assert.match(output.stderr, /^The web dashboard's pages are missing \(.*display\.html\)\. .*npm run build.*\n$/);
+  assert.equal(output.stdout, "");
+  assert.equal(await listening(port), false);
+  assert.equal(await listening(collectorPort), false);
+  await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("Ctrl-C does not wait for a collector that will not stop", { timeout: 30_000 }, async (t) => {
+  const from = await copyOfPackage();
+  // Says it is up as the collector does, ignores the request to stop, and
+  // goes only when the process that started it has gone.
+  await writeFile(
+    path.join(from, "collector", "server.mjs"),
+    'process.on("SIGTERM", () => {});\nprocess.on("disconnect", () => process.exit());\nprocess.send("listening");\n',
+  );
+  const started = await start(t, { port: await freePort(), collectorPort: await freePort(), from });
+  await shown(started, "Press Ctrl-C");
+  started.child.kill("SIGINT");
+  assert.equal(await started.exited, 0);
 });
 
 test("a collector that cannot start is a failure, and no address is shown", { timeout: 30_000 }, async (t) => {

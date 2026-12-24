@@ -104,21 +104,33 @@ function openBrowser(url) {
 }
 
 async function runStart() {
+  const dashboardHost = process.env.HOST || "127.0.0.1";
   const dashboardPort = Number(process.env.PORT || 3000);
   const collectorPort = Number(process.env.USAGE_HUB_PORT || 4317);
 
-  // The page is served from this process, so a taken port is known here,
+  // Port 0 asks the system for any free port, and the address shown below
+  // would then be one nothing answers on.
+  if (!Number.isInteger(dashboardPort) || dashboardPort < 1 || dashboardPort > 65535) {
+    console.error(
+      `PORT must be a whole number from 1 to 65535, not "${process.env.PORT}".`,
+    );
+    process.exit(1);
+  }
+
+  // The page is served from this process, so whether it can be is known here,
   // before a collector is started or an address is shown.
   try {
-    await serveDashboard({
-      host: process.env.HOST || "127.0.0.1",
-      port: dashboardPort,
-    });
+    await serveDashboard({ host: dashboardHost, port: dashboardPort });
   } catch (error) {
-    if (error?.code !== "EADDRINUSE") throw error;
     console.error(
-      `Port ${dashboardPort} is already in use. Stop the program that holds ` +
-        "it, or set PORT to a free port and retry.",
+      error.code === "EADDRINUSE"
+        ? `Port ${dashboardPort} is already in use. Stop the program that ` +
+            "holds it, or set PORT to a free port and retry."
+        : error.code === "ENOENT"
+          ? `The web dashboard's pages are missing (${error.path}). In a ` +
+            'source checkout, run "npm run build"; otherwise install ' +
+            "ai-usage-hub again."
+          : `Cannot serve the dashboard on ${dashboardHost}:${dashboardPort}: ${error.message}`,
     );
     process.exit(1);
   }
