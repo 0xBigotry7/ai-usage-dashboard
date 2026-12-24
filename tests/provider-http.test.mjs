@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { collectAntigravityUsage, normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
-import { usagePayloadFromRateLimits } from "../collector/codex-app-server.mjs";
+import { cloudChannel } from "../collector/cloud-channel.mjs";
+import { readCodexRateLimits, usagePayloadFromRateLimits } from "../collector/codex-app-server.mjs";
 import { collectCodexUsage, normalizeCodexUsage } from "../collector/providers/codex.mjs";
 import { collectRemoteSnapshotProviders } from "../collector/providers/remote-snapshot.mjs";
 import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
@@ -12,6 +14,7 @@ import { collectGitHubCopilotUsage } from "../collector/providers/github-copilot
 import { collectGrokUsage, normalizeGrokBilling } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
 import { collectOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
+import { collectOpenCodeGoUsage } from "../collector/providers/opencode-go.mjs";
 import { collectOpenRouterUsage } from "../collector/providers/openrouter.mjs";
 
 function mockFetch(handler) {
@@ -83,6 +86,98 @@ test("Antigravity reads the tab-separated limits its own usage command prints", 
   assert.throws(() => normalizeAntigravityUsage("Sign in required\n"));
 });
 
+test("a tool that does not answer is stopped for good, with what it started", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-stuck-tool-"));
+  const tool = join(dir, "codex");
+  // A wrapper script, as installers leave them: it ignores the polite signal,
+  // and the program that does the work is a process of its own.
+  await writeFile(tool, `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+trap '' TERM
+sleep 30 &
+echo "$$ $!" > "${dir}/pids"
+wait
+`, { mode: 0o755 });
+  // macOS checks a script it has not seen before, which can take longer than
+  // the time limit below. Run it once so that this is over.
+  execFileSync(tool, ["--version"]);
+  await assert.rejects(readCodexRateLimits(tool, { PATH: process.env.PATH }, 1_500), /timed out/);
+
+  const pids = (await readFile(join(dir, "pids"), "utf8")).trim().split(" ").map(Number);
+  assert.equal(pids.length, 2);
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // The kill is sent at the time limit; the processes are gone a moment later.
+  for (let waited = 0; pids.some(running) && waited < 2_000; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.deepEqual(pids.filter(running), []);
+});
+
+test("Antigravity asks for a sign-in only when its tool does", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-agy-"));
+  const tool = join(dir, "agy");
+  const reading = async (script) => {
+    await writeFile(tool, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return collectAntigravityUsage({ USAGE_HUB_AGY_BIN: tool, PATH: process.env.PATH });
+  };
+  for (const script of [
+    "echo 'Error: not signed in' >&2; exit 1",
+    "echo 'Please sign in to continue: run agy to finish onboarding.' >&2; exit 1",
+    // The prompt can come with exit code 0, in place of the limits.
+    "echo 'Login required. Open agy to continue.'",
+  ]) {
+    const result = await reading(script);
+    assert.equal(result.state, "auth_error", script);
+    assert.equal(result.retryable, false);
+  }
+  // These hold "auth", "signed" and "login" too, and are no sign-in matter.
+  for (const [script, said] of [
+    ["echo 'tls: failed to verify certificate: x509: certificate signed by unknown authority' >&2; exit 1", /agy usage failed: tls: .*unknown authority/],
+    ["echo 'failed to load author metadata' >&2; exit 1", /^agy usage failed: failed to load author metadata$/],
+    ["echo 'open oauth_creds.json: permission denied' >&2; exit 1", /permission denied/],
+    ["echo 'No limits to show'", /^agy usage did not report any quota limits\.$/],
+  ]) {
+    const result = await reading(script);
+    assert.equal(result.state, "error", script);
+    assert.match(result.message, said);
+  }
+});
+
+test("Grok Build signed out asks for a sign-in instead of retrying as a connection error", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-grok-"));
+  const tool = join(dir, "grok");
+  const signedOut = async (script) => {
+    await writeFile(tool, script, { mode: 0o755 });
+    return collectGrokUsage({ USAGE_HUB_GROK_BIN: tool, PATH: process.env.PATH });
+  };
+  // The two ways the tool has of saying it: in its reply, and on its way out.
+  for (const script of [
+    `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id } = JSON.parse(line);
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: "Not logged in. Run grok login" } }) + "\\n");
+});
+`,
+    "#!/bin/sh\necho 'Error: Not logged in. Run grok login' >&2\nexit 1\n",
+  ]) {
+    const result = await signedOut(script);
+    assert.equal(result.state, "auth_error");
+    assert.equal(result.retryable, false);
+    assert.match(result.message, /grok login/);
+  }
+  // Any other way of failing is still a fault that may pass.
+  const crashed = await signedOut("#!/bin/sh\necho 'panic: out of memory' >&2\nexit 1\n");
+  assert.equal(crashed.state, "error");
+  assert.equal(crashed.retryable, true);
+});
+
 test("Codex prefers the CLI's own rate-limit answer and falls back to the stored sign-in", async () => {
   const dir = await mkdtemp(join(tmpdir(), "usage-hub-codex-cli-"));
   const fake = join(dir, "codex");
@@ -132,6 +227,60 @@ test("Codex leaves out what the CLI did not report instead of showing zero", () 
   assert.equal(spent.windows[0].usedPercent, 0);
 });
 
+test("a hosted dashboard that keeps failing is asked less often, said once, and tried at once on a manual refresh", async () => {
+  let clock = Date.parse("2031-05-30T08:00:00.000Z");
+  let attempts = 0;
+  let failure = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  const warnings = [];
+  const channel = cloudChannel("Cloud sync", async () => {
+    attempts += 1;
+    if (failure) throw failure;
+  }, { now: () => clock, warn: (line) => warnings.push(line) });
+  const minutes = (count) => { clock += count * 60_000; };
+
+  await channel.run();
+  assert.equal(channel.status.error, "no answer within 15 seconds");
+  assert.equal(channel.status.okAt, null);
+  // The rounds go on every minute; the hosted dashboard is left alone.
+  minutes(1);
+  await channel.run();
+  assert.equal(attempts, 1);
+  minutes(1);
+  await channel.run();
+  assert.equal(attempts, 2);
+  // The same reason again is not a second line in the log.
+  assert.deepEqual(warnings, ["Cloud sync failed: no answer within 15 seconds"]);
+
+  // The wait has grown to four minutes. The user corrects the token and
+  // presses Refresh: that is not made to sit the wait out.
+  failure = new Error("Cloud sync returned HTTP 401");
+  minutes(1);
+  await channel.run({ force: true });
+  assert.equal(attempts, 3);
+  assert.equal(warnings.length, 2);
+  failure = null;
+  await channel.run({ force: true });
+  assert.deepEqual(channel.status, { okAt: new Date(clock).toISOString(), error: null });
+  // Mended: the next round uploads as usual.
+  minutes(1);
+  await channel.run();
+  assert.equal(attempts, 5);
+});
+
+test("an upload still under way is not started a second time", async () => {
+  let attempts = 0;
+  let finish;
+  const channel = cloudChannel("Cloud sync", (snapshot) => {
+    attempts += 1;
+    return new Promise((resolve) => { finish = () => resolve(snapshot); });
+  });
+  const first = channel.run({}, "snapshot");
+  await channel.run({ force: true }, "snapshot");
+  finish();
+  await first;
+  assert.equal(attempts, 1);
+});
+
 test("a hosted dashboard that stops halfway through its answer does not hold up the refresh", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "usage-hub-view-code-"));
   const viewCode = join(home, "view-code");
@@ -155,7 +304,10 @@ test("a hosted dashboard that stops halfway through its answer does not hold up 
   try {
     const answer = collectRemoteSnapshotProviders({ USAGE_HUB_CLOUD_URL: "https://dashboard.example/", USAGE_HUB_VIEW_CODE_FILE: viewCode });
     const late = new Promise((resolve) => { deadline = setTimeout(resolve, 2_000, "still waiting"); });
-    assert.deepEqual(await Promise.race([answer, late]), []);
+    const { providers, error } = await Promise.race([answer, late]);
+    assert.deepEqual(providers, []);
+    // The caller is told, so that it can say the hosted copy was not read.
+    assert.match(error.message, /too slow/);
   } finally {
     clearTimeout(deadline);
     mock.restore();
@@ -361,6 +513,31 @@ test("openai adapter stops following pagination after a hard page cap", async ()
     assert.equal(result.tokenUsage.totalTokens, 75);
   } finally {
     mock.restore();
+  }
+});
+
+test("an answer that is not the usage document is an error, not a healthy source with nothing in it", async () => {
+  const sources = [
+    [collectKimiUsage, { KIMI_CODE_API_KEY: "synthetic-key" }],
+    [collectDeepSeekBalance, { DEEPSEEK_API_KEY: "synthetic-key" }],
+    [collectOpenRouterUsage, { OPENROUTER_API_KEY: "synthetic-key" }],
+    [collectOpenAIAdminUsage, { OPENAI_ADMIN_KEY: "synthetic-key" }],
+    [collectGitHubCopilotUsage, { GITHUB_COPILOT_TOKEN: "synthetic-token", GITHUB_COPILOT_USERNAME: "octocat" }],
+    [collectOpenCodeGoUsage, { OPENCODE_GO_API_KEY: "synthetic-key" }],
+  ];
+  // All sent with HTTP 200: nothing, a list, a word, and an error in an
+  // envelope, which is how some vendors turn a bad key down.
+  for (const answer of [{}, [], "ok", { code: 401, message: "invalid api key", data: null }]) {
+    const mock = mockFetch(() => jsonResponse(200, answer));
+    try {
+      for (const [collect, env] of sources) {
+        const result = await collect(env);
+        assert.equal(result.state, "error", `${result.id} given ${JSON.stringify(answer)}`);
+        assert.match(result.message, /unexpected answer/);
+      }
+    } finally {
+      mock.restore();
+    }
   }
 });
 

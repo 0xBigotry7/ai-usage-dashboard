@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import {
   clampPercent,
+  expectAnswer,
   fetchJson,
   HUB_VERSION,
   numberOrNull,
@@ -39,11 +40,12 @@ export function normalizeOpenCodeGoUsage(
   payload,
   updatedAt = new Date().toISOString(),
 ) {
-  const usage = payload?.usage ?? payload ?? {};
+  const usage = payload?.usage ?? payload;
+  expectAnswer(METERS.some(({ key }) => usage?.[key] && typeof usage[key] === "object"));
   const windows = [];
   const limited = [];
   for (const meter of METERS) {
-    const entry = usage?.[meter.key];
+    const entry = usage[meter.key];
     const usedPercent = clampPercent(numberOrNull(entry?.percent));
     if (usedPercent === null) continue;
     const status = typeof entry?.status === "string" ? entry.status : null;

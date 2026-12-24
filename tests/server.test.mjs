@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { connect, createServer } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,12 +23,10 @@ async function freePort() {
   return port;
 }
 
-async function startCollector(t, { desktop, env = {} } = {}) {
+async function startCollector(t, { desktop, settings = desktop && JSON.stringify({ version: 1, ...desktop }), env = {} } = {}) {
   const home = await mkdtemp(join(tmpdir(), "usage-hub-server-"));
   await mkdir(join(home, ".usage-hub"));
-  if (desktop) {
-    await writeFile(join(home, ".usage-hub", "desktop-connections.json"), JSON.stringify({ version: 1, ...desktop }));
-  }
+  if (settings) await writeFile(join(home, ".usage-hub", "desktop-connections.json"), settings);
   const port = await freePort();
   const child = spawn(process.execPath, ["--import", closedLid, serverPath], {
     env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse", ...env },
@@ -56,8 +55,48 @@ async function startCollector(t, { desktop, env = {} } = {}) {
     child.once("message", resolve);
     child.send(milliseconds);
   });
-  return { ask, port, sleep };
+  return { ask, child, home, port, sleep };
 }
+
+test("the collector does not start on a port another program answers on", async (t) => {
+  // On every address, as an OpenTelemetry collector holds its port (4317 too).
+  // macOS would still let 127.0.0.1 be bound, and this program's local
+  // traffic would then arrive at the collector.
+  const other = createServer();
+  await new Promise((resolve) => other.listen(0, "0.0.0.0", resolve));
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-server-"));
+  t.after(() => {
+    other.close();
+    return rm(home, { recursive: true, force: true });
+  });
+  const child = spawn(process.execPath, [serverPath], {
+    env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(other.address().port), USAGE_HUB_PROVIDERS: "none" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+  let said = "";
+  child.stderr.setEncoding("utf8").on("data", (text) => { said += text; });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 1);
+  assert.match(said, new RegExp(`Port ${other.address().port} is already in use`));
+});
+
+test("the collector stops when asked, even with a request half sent", async (t) => {
+  const { child, port } = await startCollector(t);
+  const stalled = connect(port, "127.0.0.1");
+  t.after(() => stalled.destroy());
+  await once(stalled, "connect");
+  stalled.write(`GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX-Slow: `);
+  // Give the collector the time to see the bytes.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  let timer;
+  const tooLong = new Promise((resolve) => { timer = setTimeout(resolve, 6_000, ["still running"]); });
+  const [code] = await Promise.race([exited, tooLong]);
+  clearTimeout(timer);
+  assert.equal(code, 0);
+});
 
 test("a request with a malformed target is refused and the collector keeps running", async (t) => {
   const { ask } = await startCollector(t);
@@ -87,6 +126,54 @@ test("only this machine's own names and the dashboard's own page are served", as
   assert.equal((await ask("/api/sources")).status, 200);
 });
 
+test("another computer is refused, whatever Host it sends", async (t) => {
+  const lan = Object.values(networkInterfaces()).flat().find(({ family, internal }) => family === "IPv4" && !internal)?.address;
+  if (!lan) return t.skip("this machine has no network address to call from");
+  const { port } = await startCollector(t, { env: { USAGE_HUB_HOST: "0.0.0.0" } });
+  // Through the network address the request arrives as from another machine.
+  const status = await new Promise((resolve, reject) => {
+    request({ host: lan, port, path: "/api/usage", headers: { Host: `127.0.0.1:${port}` } }, (answer) => {
+      answer.resume();
+      resolve(answer.statusCode);
+    }).on("error", reject).end();
+  });
+  assert.equal(status, 403);
+});
+
+test("a settings file that cannot be read is reported to every client until it is mended", async (t) => {
+  const file = join(await mkdtemp(join(tmpdir(), "usage-hub-muse-")), "muse.json");
+  t.after(() => rm(join(file, ".."), { recursive: true, force: true }));
+  await writeFile(file, JSON.stringify({
+    weeklyRemaining: 80, resetDate: "2031-06-01", bonusTokens: 0, updatedAt: "2031-05-30T08:00:00.000Z",
+  }));
+  const settings = JSON.stringify({ version: 1, sources: { muse: { mode: "on", values: { USAGE_HUB_MUSE_FILE: file } } } });
+  // Broken from the start, as after an edit by hand that lost a bracket.
+  const { ask, home } = await startCollector(t, { settings: settings.slice(0, -1) });
+  const read = async (path, options) => JSON.parse((await ask(path, options)).text);
+  const refreshed = await read("/api/refresh", { method: "POST" });
+  assert.equal(refreshed.collector.state, "error");
+  assert.match(refreshed.collector.message, /~\/\.usage-hub\/desktop-connections\.json.*not valid JSON/);
+  // The web page reads this, and it is refused the paths in /api/sources.
+  assert.ok(!refreshed.collector.message.includes(home));
+  assert.deepEqual(refreshed.providers, []);
+  const health = await read("/healthz");
+  assert.deepEqual([health.ok, health.state, health.message], [true, "error", refreshed.collector.message]);
+
+  await writeFile(join(home, ".usage-hub", "desktop-connections.json"), settings);
+  const mended = await read("/api/refresh", { method: "POST" });
+  assert.equal(mended.collector.state, "online");
+  assert.equal(mended.collector.message, undefined);
+  assert.deepEqual(mended.providers.map(({ id }) => id), ["muse"]);
+
+  // Broken while running: the reading stays, and so does the reason.
+  await writeFile(join(home, ".usage-hub", "desktop-connections.json"), "{}");
+  const stopped = await read("/api/refresh", { method: "POST" });
+  assert.equal(stopped.collector.state, "error");
+  assert.match(stopped.collector.message, /version/);
+  assert.deepEqual(stopped.providers.map(({ id }) => id), ["muse"]);
+  assert.equal((await read("/api/usage")).collector.state, "error");
+});
+
 test("the manual Muse form is taken only from its own page", async (t) => {
   const file = join(await mkdtemp(join(tmpdir(), "usage-hub-muse-")), "not-there-yet", "muse.json");
   t.after(() => rm(join(file, "..", ".."), { recursive: true, force: true }));
@@ -107,6 +194,37 @@ test("the manual Muse form is taken only from its own page", async (t) => {
   assert.equal((await post(`http://127.0.0.1:${port}`)).status, 303);
   const { providers } = JSON.parse((await ask("/api/usage")).text);
   assert.equal(providers.find(({ id }) => id === "muse").windows[0].usedPercent, 20);
+});
+
+test("a source that is slow to answer does not hold back the others", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "usage-hub-slow-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, "muse.json");
+  await writeFile(file, JSON.stringify({
+    weeklyRemaining: 80, resetDate: "2031-06-01", bonusTokens: 0, updatedAt: "2031-05-30T08:00:00.000Z",
+  }));
+  // Stands in for a vendor's tool on a bad day: no answer until it is let go.
+  const tool = join(folder, "agy");
+  const go = join(folder, "go");
+  await writeFile(tool, `#!/bin/sh
+while [ ! -f "${go}" ]; do sleep 0.1; done
+printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
+`, { mode: 0o755 });
+  const { ask } = await startCollector(t, {
+    env: { USAGE_HUB_PROVIDERS: "muse,antigravity", USAGE_HUB_MUSE_FILE: file, USAGE_HUB_AGY_BIN: tool },
+  });
+  // The next round is at least half a minute away, so what shows up within
+  // this time was not waiting for one.
+  const shown = async (count) => {
+    for (const deadline = Date.now() + 15_000; ;) {
+      const ids = JSON.parse((await ask("/api/usage")).text).providers.map(({ id }) => id);
+      if (ids.length >= count || Date.now() > deadline) return ids;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  assert.deepEqual(await shown(1), ["muse"]);
+  await writeFile(go, "");
+  assert.deepEqual(await shown(2), ["muse", "antigravity"]);
 });
 
 test("a source that cannot be read when the Mac wakes keeps its reading", async (t) => {

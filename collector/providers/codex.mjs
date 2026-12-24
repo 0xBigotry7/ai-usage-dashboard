@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   clampPercent,
   durationToWindow,
+  expectAnswer,
   fetchJson,
   HUB_VERSION,
   numberOrNull,
@@ -23,7 +24,7 @@ const CODEX = {
   authMessage: "Codex sign-in has expired. Run codex on this machine to sign in again.",
 };
 
-const DEFAULT_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
+const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 
 // Tolerate modest clock drift before declaring a stored login expired.
 const EXPIRY_CLOCK_SKEW_MS = 60_000;
@@ -42,9 +43,10 @@ export function normalizeCodexUsage(
   updatedAt = new Date().toISOString(),
   { source = "Local Codex OAuth", sourceKind = "oauth" } = {},
 ) {
+  expectAnswer(payload?.rate_limit || typeof payload?.plan_type === "string");
   const rawWindows = [
-    payload?.rate_limit?.primary_window,
-    payload?.rate_limit?.secondary_window,
+    payload.rate_limit?.primary_window,
+    payload.rate_limit?.secondary_window,
   ].filter(Boolean);
 
   const windows = rawWindows
@@ -90,6 +92,62 @@ export function normalizeCodexUsage(
   };
 }
 
+// A reason the stored sign-in cannot be used, in words for the card. Only the
+// user can change any of them, so none is retried.
+function signInProblem(message) {
+  return Object.assign(new Error(message), { status: 401, authMessage: message });
+}
+
+const NOT_SIGNED_IN = "Codex is not signed in on this machine. Run codex to sign in.";
+
+async function readStoredSignIn(authPath) {
+  let auth;
+  try {
+    auth = await readJson(authPath);
+  } catch (error) {
+    if (error.code === "ENOENT") throw signInProblem(NOT_SIGNED_IN);
+    // Never the parser's own message: it quotes the file around the fault,
+    // and that can be part of a token.
+    if (error instanceof SyntaxError) {
+      throw signInProblem("The Codex sign-in file is damaged. Run codex on this machine to sign in again.");
+    }
+    throw error;
+  }
+  const accessToken = auth?.tokens?.access_token;
+  if (!accessToken) {
+    throw signInProblem(auth?.OPENAI_API_KEY
+      ? "Codex is signed in with an API key, which has no plan limits to show. Run codex login to sign in with ChatGPT."
+      : NOT_SIGNED_IN);
+  }
+  // The access token is a JWT; decode its exp locally so an expired login
+  // gets a precise, actionable message instead of a doomed network call.
+  // Deliberately no auto-refresh: Codex refresh tokens are single-use
+  // (rotating), so refreshing outside the CLI would invalidate the CLI's
+  // stored session (see collector/jwt.mjs and docs/security.md).
+  const expiresAtMs = jwtExpiresAtMs(accessToken);
+  if (expiresAtMs !== null && expiresAtMs + EXPIRY_CLOCK_SKEW_MS < Date.now()) {
+    throw signInProblem(
+      `Codex sign-in expired ${describeDurationAgo(Date.now() - expiresAtMs)}. Run codex on this machine to sign in again.`,
+    );
+  }
+  return { accessToken, accountId: auth.tokens.account_id };
+}
+
+// Every Codex reading carries the same estimates, whichever way its weekly
+// percentage was read.
+function withTokenEstimates(provider, logEstimates, env) {
+  const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
+    id: "codex-subscription",
+    label: "Codex subscription (combined)",
+    capacityTokens: env.USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY,
+  });
+  provider.tokenUsage =
+    logEstimates.find((estimate) => estimate.periodId === "today") ||
+    quotaEstimate;
+  provider.tokenEstimates = [...logEstimates, quotaEstimate].filter(Boolean);
+  return provider;
+}
+
 export async function readCodexSessionQuota(env, now = Date.now()) {
   const quota = {};
   const estimates = await estimateCodexSessionLogTokenEstimates(env, now, quota);
@@ -107,7 +165,7 @@ export async function readCodexSessionQuota(env, now = Date.now()) {
     new Date(quota.latest.timestamp).toISOString(),
     { source: "Codex session events", sourceKind: "session_logs" },
   );
-  return { ...provider, tokenEstimates: estimates, tokenUsage: estimates.find(e => e.periodId === "today") ?? null };
+  return withTokenEstimates(provider, estimates, env);
 }
 
 export async function collectCodexUsage(env = process.env) {
@@ -124,19 +182,6 @@ export async function collectCodexUsage(env = process.env) {
     );
   }
 
-  const withTokenEstimates = (provider) => {
-    const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
-      id: "codex-subscription",
-      label: "Codex subscription (combined)",
-      capacityTokens: env.USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY,
-    });
-    provider.tokenUsage =
-      logEstimates.find((estimate) => estimate.periodId === "today") ||
-      quotaEstimate;
-    provider.tokenEstimates = [...logEstimates, quotaEstimate].filter(Boolean);
-    return provider;
-  };
-
   // Preferred route: let the Codex CLI fetch its own rate limits. It renews
   // its sign-in as part of the call, so the reading does not stop when the
   // stored access token runs out. The stored-token route below remains for
@@ -147,6 +192,8 @@ export async function collectCodexUsage(env = process.env) {
       const payload = usagePayloadFromRateLimits(await readCodexRateLimits(binary, env));
       return withTokenEstimates(
         normalizeCodexUsage(payload, updatedAt, { source: "Codex CLI", sourceKind: "cli" }),
+        logEstimates,
+        env,
       );
     } catch (error) {
       console.warn(`Codex CLI rate-limit request failed; using the stored sign-in: ${error?.message || error}`);
@@ -154,31 +201,8 @@ export async function collectCodexUsage(env = process.env) {
   }
 
   try {
-    const auth = await readJson(authPath);
-    const accessToken = auth?.tokens?.access_token;
-    const accountId = auth?.tokens?.account_id;
-    if (!accessToken) {
-      const error = new Error("No usable Codex sign-in on this machine");
-      error.status = 401;
-      throw error;
-    }
-
-    // The access token is a JWT; decode its exp locally so an expired login
-    // gets a precise, actionable message instead of a doomed network call.
-    // Deliberately no auto-refresh: Codex refresh tokens are single-use
-    // (rotating), so refreshing outside the CLI would invalidate the CLI's
-    // stored session (see collector/jwt.mjs and docs/security.md).
-    const expiresAtMs = jwtExpiresAtMs(accessToken);
-    if (expiresAtMs !== null && expiresAtMs + EXPIRY_CLOCK_SKEW_MS < Date.now()) {
-      const ago = describeDurationAgo(Date.now() - expiresAtMs);
-      const error = new Error(`Codex login expired ${ago}`);
-      error.status = 401;
-      error.authMessage =
-        `Codex login expired ${ago} — run any codex command on this machine to re-login.`;
-      throw error;
-    }
-
-    const payload = await fetchJson(env.CODEX_USAGE_URL || DEFAULT_USAGE_URL, {
+    const { accessToken, accountId } = await readStoredSignIn(authPath);
+    const payload = await fetchJson(USAGE_URL, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: "application/json",
@@ -186,11 +210,8 @@ export async function collectCodexUsage(env = process.env) {
         ...(accountId ? { "ChatGPT-Account-Id": accountId } : {}),
       },
     });
-    return withTokenEstimates(normalizeCodexUsage(payload, updatedAt));
+    return withTokenEstimates(normalizeCodexUsage(payload, updatedAt), logEstimates, env);
   } catch (error) {
-    if (error?.code === "ENOENT") {
-      error.status = 401;
-    }
     const descriptor =
       typeof error?.authMessage === "string" && error.authMessage
         ? { ...CODEX, authMessage: error.authMessage }

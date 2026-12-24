@@ -47,7 +47,7 @@ async function executableVersion(path, ask, env) {
 
 export async function describeSources(desktop, env, { ask = askVersion } = {}) {
   return Promise.all(sources.map(async (source) => {
-    const { mode, method, env: resolved } = sourceConfiguration(source.id, desktop, env);
+    const { mode, method, env: resolved, problem } = sourceConfiguration(source.id, desktop, env);
     const own = mode === "on" ? desktop?.sources?.[source.id]?.values ?? {} : {};
     let executable = null;
     const fields = source.fields.map(({ key, kind }) => {
@@ -64,6 +64,7 @@ export async function describeSources(desktop, env, { ask = askVersion } = {}) {
       return field;
     });
     const version = executable && mode !== "off" && method !== "passive" && method !== "hybrid" ? await executableVersion(executable, ask, env) : null;
-    return { id: source.id, mode, fields, version };
+    // What the Sources page needs to explain why a source is off.
+    return { id: source.id, mode, fields, version, ...(problem ? { problem } : {}) };
   }));
 }

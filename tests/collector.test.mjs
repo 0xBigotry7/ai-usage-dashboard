@@ -178,6 +178,28 @@ test("normalizes official OpenAI organization usage by model", () => {
   );
 });
 
+test("a source still being asked is not asked a second time", async () => {
+  let asked = 0;
+  let answer;
+  const adapter = {
+    id: "slow",
+    name: "Slow",
+    collect: () => {
+      asked += 1;
+      return new Promise((resolve) => { answer = resolve; });
+    },
+  };
+  const coordinator = createProviderRefreshCoordinator();
+  // The collector stops waiting for a slow source after a few seconds, and
+  // its next round begins while the first request is still out.
+  const first = coordinator.collect([adapter], {});
+  const second = coordinator.collect([adapter], {}, { force: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  answer({ id: "slow", state: "ready", windows: [] });
+  assert.deepEqual(await first, await second);
+  assert.equal(asked, 1);
+});
+
 test("normalizes OpenRouter key limits for the platform reset period", () => {
   const result = normalizeOpenRouterUsage({
     data: {
@@ -218,6 +240,19 @@ test("measures an OpenRouter limit that never resets against all of the key's sp
   assert.equal(spend.usedPercent, null);
 });
 
+test("an OpenRouter key without a limit says what it spent this month", () => {
+  // The key OpenRouter issues by default. It has no balance to draw, so the
+  // figure has to be in the text.
+  const unlimited = normalizeOpenRouterUsage({
+    data: { limit: null, limit_remaining: null, limit_reset: null, usage: 412.6, usage_monthly: 38.019 },
+  });
+  assert.equal(unlimited.balance, null);
+  assert.match(unlimited.message, /\$38\.02/);
+
+  const unreported = normalizeOpenRouterUsage({ data: { limit: null } });
+  assert.doesNotMatch(unreported.message, /\$|null|NaN/);
+});
+
 test("normalizes DeepSeek balance without inventing a quota window", () => {
   const result = normalizeDeepSeekBalance({
     is_available: true,
@@ -231,7 +266,25 @@ test("normalizes DeepSeek balance without inventing a quota window", () => {
   assert.deepEqual(result.windows, []);
   assert.equal(result.balance.value, 110);
   assert.equal(result.balance.unit, "CNY");
-  assert.match(result.message, /CNY \/ USD/);
+  assert.match(result.message, /8\.5 USD/);
+});
+
+test("DeepSeek shows the balance that holds the money", () => {
+  // Topped up in dollars: the CNY line is still listed, at zero.
+  const { balance, message } = normalizeDeepSeekBalance({
+    is_available: true,
+    balance_infos: [
+      { currency: "CNY", total_balance: "0.00" },
+      { currency: "USD", total_balance: "3.50" },
+    ],
+  });
+  assert.deepEqual([balance.value, balance.unit], [3.5, "USD"]);
+  // An empty balance is not worth a note.
+  assert.doesNotMatch(message, /CNY/);
+
+  // Nothing anywhere: still a balance, of zero.
+  const empty = normalizeDeepSeekBalance({ balance_infos: [{ currency: "USD", total_balance: "0" }] });
+  assert.deepEqual([empty.balance.value, empty.balance.unit], [0, "USD"]);
 });
 
 test("normalizes GitHub Copilot AI Credits with an optional monthly limit", () => {
@@ -719,7 +772,7 @@ test("only the prepaid adapters are marked, on good and failed readings alike", 
     assert.equal(result.state, "needs_configuration");
     assert.equal(result.billing, "prepaid");
   }
-  assert.equal(normalizeCodexUsage({}).billing, undefined);
+  assert.equal(normalizeCodexUsage({ plan_type: "plus" }).billing, undefined);
   assert.equal(syntheticProvider().billing, undefined);
 });
 
@@ -1365,4 +1418,13 @@ test("USAGE_HUB_DISABLE_PROVIDERS pins providers off across modes", async () => 
   });
   assert.equal(spaced.find((p) => p.id === "codex").enabled, false);
   assert.equal(spaced.find((p) => p.id === "claude").enabled, false);
+
+  // Fable is read through Claude Code, under an id no document names. With
+  // Claude Code off it would still start the claude tool for a card of its own.
+  const withTool = { ...base, USAGE_HUB_CLAUDE_BIN: "/nonexistent-usage-hub-test/claude" };
+  assert.equal(providerCatalog(withTool).find((p) => p.id === "claude-fable").enabled, true);
+  const claudeOff = providerCatalog({ ...withTool, USAGE_HUB_DISABLE_PROVIDERS: "claude" });
+  assert.equal(claudeOff.find((p) => p.id === "claude-fable").enabled, false);
+  const fableOff = providerCatalog({ ...withTool, USAGE_HUB_DISABLE_PROVIDERS: "claude-fable" });
+  assert.equal(fableOff.find((p) => p.id === "claude").enabled, true);
 });

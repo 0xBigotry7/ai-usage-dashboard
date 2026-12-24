@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
-import { clampPercent, clientEnvironment, HUB_VERSION, providerError, toIsoTime } from "../shared.mjs";
+import {
+  clampPercent, clientEnvironment, HUB_VERSION, killTool, providerError, toIsoTime, TOOL_PROCESS,
+} from "../shared.mjs";
 
 // One card for the Grok subscription. The desktop product formerly called
 // Cursor is now Grok Build and draws on this same allowance, so it has no
@@ -11,8 +13,18 @@ const GROK = {
   name: "Grok Build",
   shortName: "GB",
   accent: "#d7d9e0",
+  authMessage: "Grok Build is not signed in. Run grok login in a terminal.",
 };
 const SOURCE = "Grok Build usage";
+
+// How the tool says that nobody is signed in, in a reply or on its way out.
+const NOT_SIGNED_IN = /not logged in|not signed in|grok login|unauthenticated/i;
+
+// A failure, marked as a sign-in matter when the tool's own words say so:
+// only the user can mend that, so it is not retried.
+function failure(message, said) {
+  return Object.assign(new Error(message), NOT_SIGNED_IN.test(said) ? { status: 401 } : {});
+}
 
 // The local ACP billing extension is the same read-only request used by the
 // official /usage panel. Grok manages login and sends the upstream request.
@@ -22,9 +34,15 @@ function getBilling(binary, env) {
       cwd: tmpdir(),
       // GROK_HOME picks the sign-in when a second account has its own.
       env: clientEnvironment(env, ["GROK_HOME"]),
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
+      ...TOOL_PROCESS,
     });
     const lines = createInterface({ input: child.stdout });
+    // Only read for the reason the tool gives up; the first lines hold it.
+    let complaint = "";
+    child.stderr.setEncoding("utf8").on("data", (text) => {
+      if (complaint.length < 2_000) complaint += text;
+    });
     const timeout = setTimeout(() => {
       finish(new Error("Grok Build usage request timed out."));
     }, 12_000);
@@ -36,7 +54,7 @@ function getBilling(binary, env) {
       clearTimeout(timeout);
       lines.close();
       child.stdin.destroy();
-      child.kill();
+      killTool(child);
       if (error) reject(error);
       else resolve(result);
     }
@@ -46,8 +64,9 @@ function getBilling(binary, env) {
     }
 
     child.on("error", finish);
-    child.stdin.on("error", () => finish(new Error("Grok Build stopped before returning usage.")));
-    child.on("close", () => finish(new Error("Grok Build exited before returning usage.")));
+    // The tool has gone. Its exit, which follows, has the reason with it.
+    child.stdin.on("error", () => {});
+    child.on("close", () => finish(failure("Grok Build exited before returning usage.", complaint)));
     lines.on("line", (line) => {
       let reply;
       try {
@@ -57,7 +76,7 @@ function getBilling(binary, env) {
       }
       if (reply?.id !== 1 && reply?.id !== 2) return;
       if (reply.error || !reply.result) {
-        finish(new Error("Grok Build could not return subscription usage."));
+        finish(failure("Grok Build could not return subscription usage.", reply.error?.message));
       } else if (reply.id === 1) {
         send(2, "_x.ai/billing", {});
       } else {

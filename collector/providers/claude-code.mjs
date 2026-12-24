@@ -16,7 +16,7 @@ import {
   claudeProjectsDir,
   estimateClaudeSessionLogTokenEstimates,
 } from "../claude-session-log.mjs";
-import { SERVER_ANSWERED } from "../shared.mjs";
+import { NOT_ON_THIS_ACCOUNT, SERVER_ANSWERED } from "../shared.mjs";
 
 const CLAUDE = {
   id: "claude",
@@ -229,6 +229,7 @@ export async function collectClaudeFableUsage(env = process.env) {
       ...base,
       state: "needs_configuration",
       message: "This Claude account reports no separate Fable weekly limit.",
+      [NOT_ON_THIS_ACCOUNT]: true,
     };
   }
   return {

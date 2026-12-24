@@ -7,10 +7,12 @@ import sources from "./desktop-sources.json" with { type: "json" };
 const catalog = new Map(sources.map(source => [source.id, source]));
 const defaults = { widgetEnabled: true, language: null, shortcuts: {}, sources: {} };
 
-export async function readDesktopPreferences(path = join(homedir(), ".usage-hub", "desktop-connections.json")) {
+const SETTINGS_FILE = join(".usage-hub", "desktop-connections.json");
+
+export async function readDesktopPreferences(path = join(homedir(), SETTINGS_FILE)) {
   try {
     const data = JSON.parse(await readFile(path, "utf8"));
-    if (data.version !== 1) throw new Error("Unsupported desktop configuration version");
+    if (data?.version !== 1) throw new Error('it does not say "version": 1');
     return {
       widgetEnabled: data.widgetEnabled !== false,
       // The language picked in the macOS app; null while it follows the system.
@@ -19,19 +21,35 @@ export async function readDesktopPreferences(path = join(homedir(), ".usage-hub"
     };
   } catch (error) {
     if (error.code === "ENOENT") return defaults;
-    // A broken file must not silently resume account access.
-    throw new Error("Cannot read desktop connection settings");
+    // A broken file must not silently resume account access. The reason is
+    // shown to the user, who may have edited the file by hand. The file is
+    // named from the home folder: the message is part of the snapshot, which
+    // the dashboard's page reads, and a full path starts with a login name.
+    const reason = error instanceof SyntaxError ? "it is not valid JSON" : error.code ?? error.message;
+    throw new Error(`Cannot read the connection settings in ~/${SETTINGS_FILE}: ${reason}. No source is read until this is fixed.`);
   }
+}
+
+const SETTINGS = { mode: ["auto", "on", "off"], method: ["default", "active", "passive", "hybrid"] };
+
+// What is wrong with a source's own entry, in words for its card.
+function unknownSetting(record) {
+  for (const [name, known] of Object.entries(SETTINGS)) {
+    if (record?.[name] !== undefined && !known.includes(record[name])) {
+      return `"${name}" must be ${known.slice(0, -1).join(", ")} or ${known.at(-1)} in ~/${SETTINGS_FILE}. This source is off until that is corrected.`;
+    }
+  }
+  return null;
 }
 
 export function sourceConfiguration(id, desktop, base) {
   const record = desktop?.sources?.[id];
-  const mode = record?.mode ?? "auto";
-  // An unknown method must never silently enable an account request.
-  const method = record?.method === undefined ? "default" : record.method;
-  if (!["default", "active", "passive", "hybrid"].includes(method)) {
-    throw new Error("Unknown quota collection method");
-  }
+  // A word this version does not know must never switch a source on or widen
+  // what is asked of an account. That source is off and says why; the others
+  // carry on.
+  const problem = unknownSetting(record);
+  const mode = problem ? "off" : record?.mode ?? "auto";
+  const method = problem ? "default" : record?.method ?? "default";
   const overrides = {};
   if (mode === "on") {
     for (const {key, kind} of catalog.get(id)?.fields ?? []) {
@@ -44,13 +62,13 @@ export function sourceConfiguration(id, desktop, base) {
   // Fable is read with Claude's own account query, so it follows Claude: not
   // asked while Claude is off, or is read without asking.
   const parent = desktop?.sources?.claude;
-  const blocked = id === "claude-fable" && (parent?.mode === "off" ||
-    (parent?.method !== undefined && !["default", "active"].includes(parent.method)));
+  const blocked = id === "claude-fable" && (parent?.mode === "off" || unknownSetting(parent) ||
+    !["default", "active"].includes(parent?.method ?? "default"));
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
   const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key])])).digest("hex");
-  return {mode: blocked ? "off" : mode, method, env, revision};
+  return {mode: blocked ? "off" : mode, method, env, revision, problem};
 }
 
 const STALE_AFTER_MS = 10 * 60_000;

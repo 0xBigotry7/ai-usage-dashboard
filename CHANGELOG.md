@@ -233,6 +233,81 @@ the version links below resolve once their tags are pushed.
   of installing one that can't start on an Intel Mac.
 - The Claude executable must be an absolute path, and cloud push credentials are
   kept paired by source.
+- OpenRouter: a key without a spending limit, which is what OpenRouter issues by
+  default, says what it spent this month instead of promising a figure that was
+  shown nowhere.
+- One source that is slow to answer no longer holds back the others. A round is
+  shown after three seconds at the latest, and a late source is shown when it
+  answers. Before, a vendor that timed out kept a newly started collector empty
+  for up to a minute and made **Refresh** wait as long.
+- Cloud sync no longer delays local readings: the upload and the read-back run
+  beside the round. A failure is logged once instead of every cycle, is retried
+  less and less often until **Refresh** is pressed, and is reported in the
+  snapshot (`collector.cloud`).
+- A vendor's tool that does not answer in time is ended for good, together with
+  anything it started. A tool behind a wrapper script, or one that ignored the
+  request to stop, was left running after every attempt, and an `agy` that
+  ignored it stopped every source from being read again until a restart.
+- When its port is taken, the collector no longer advises moving to another
+  port, where neither the web dashboard nor the macOS app would look. It also
+  refuses to start when another program holds the port on every address:
+  macOS allowed that, and the collector then received that program's local
+  traffic.
+- The collector stops within two seconds of being asked. A client that stalled
+  in the middle of a request kept it alive without limit, beside the collector
+  started to replace it.
+- A mistake in `~/.usage-hub/desktop-connections.json` no longer goes unseen.
+  An unknown `mode` or `method` turns off that one source, whose card says
+  what to correct; before, a wrong `method` stopped every source and a wrong
+  `mode` was read as automatic, so a source meant to be off was still read.
+  When the whole file cannot be read, the snapshot and `/healthz` say so
+  (`collector.state` is `error`, with a message) instead of "online" or
+  "starting".
+- Codex says why its stored sign-in cannot be used. A machine where Codex was
+  never signed in, and one signed in with an API key, were both told that the
+  sign-in had expired; an expired one had a second wording.
+- An answer that is not the usage document (an empty object, an error sent with
+  HTTP 200) is an error on the card. It was shown as a live source with nothing
+  to report, for Kimi Code, DeepSeek, OpenRouter, OpenAI API, GitHub Copilot,
+  OpenCode Go and Codex.
+- DeepSeek: an account whose money is in the USD balance showed "¥0". The
+  balance with money in it is shown, and the note gives the amount of any
+  other balance that holds money.
+- Grok Build signed out says so and asks for `grok login`. It was reported as a
+  connection error and the tool was started again and again.
+- Antigravity asks for a sign-in only when `agy` does. A certificate fault
+  ("signed by unknown authority") was also called "sign-in required", and a
+  sign-in prompt that came without an error code was not.
+- Claude's stored-token route asks again after a failed request on the usual
+  schedule. One dropped request silenced it for 15 minutes, through Refresh
+  and a wake; only a rate limit (HTTP 429) waits that long now. A page or an
+  empty body in place of the usage is called an unexpected answer, not a
+  network error.
+- `USAGE_HUB_DISABLE_PROVIDERS=claude` turns off the Fable reading too. It
+  still started Claude Code and showed a Fable card on its own.
+- Antigravity with the Hybrid method and an Orca file keeps one set of limits.
+  The two readings named the same limits differently, so rows came and went
+  and their history was split in two.
+- A Claude account whose plan has no separate Fable limit no longer gets a
+  "Needs setup" Fable card that nothing could clear.
+- Token totals from local logs:
+  - one damaged log line with an impossible count (50 trillion tokens in one
+    answer) is skipped and the total marked approximate; it was shown as the
+    day's total and made the League read fail;
+  - a line over 4 MB marks a total approximate, and a League scan partial, only
+    when it may have carried usage; a pasted image or a tool's output no
+    longer does;
+  - archiving a Codex thread no longer lowers "today" and the weekly total on
+    the dashboard, which now reads `archived_sessions` as the League does;
+  - an answer that a resumed Claude Code session repeats stays with the session
+    that logged it first, so the League's saved history no longer counts it
+    under both;
+  - when the Codex logs name no current subscription cycle, the 7-day sum is
+    reported as `rolling_7d` ("Past 7 days") and no longer as the subscription
+    cycle;
+  - the conversion of a weekly percentage to tokens
+    (`USAGE_HUB_*_WEEKLY_TOKEN_CAPACITY`) is also made for Codex and Kimi
+    Code readings taken with the Passive or Hybrid method.
 
 ### Security
 
@@ -242,6 +317,17 @@ the version links below resolve once their tags are pushed.
   collector's environment, with every other provider's keys in it.
 - Local paths and email addresses are taken out of error messages before a
   snapshot is pushed to a hosted dashboard.
+- With `USAGE_HUB_HOST` set to a network address, the collector answered any
+  computer that sent `127.0.0.1` as its Host header: usage, local paths, and the
+  Muse form. It now answers this computer only, and says so when it starts.
+- A damaged Codex `auth.json` could put a few characters of the file, taken
+  from around the fault, on the card, in the log and in cloud sync. The card now
+  says that the file is damaged and nothing else.
+- Cloud sync also removes a key or token that a vendor's tool quoted in its
+  error (`sk-…`, `ghp_…`, `github_pat_…`, `Bearer …`, a JWT) from every text
+  before it is sent.
+- The undocumented `CODEX_USAGE_URL` is gone. It sent the Codex sign-in token
+  to whatever address the environment named, plain HTTP included.
 - Vulnerable web and build dependencies are upgraded or overridden, and CI has
   an audit gate for high and critical advisories. See
   [dependency security](docs/dependency-security.md).

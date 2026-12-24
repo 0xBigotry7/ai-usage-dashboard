@@ -1,5 +1,5 @@
 import { hostname } from "node:os";
-import { fetchJson, HUB_VERSION, providerError } from "../shared.mjs";
+import { expectAnswer, fetchJson, HUB_VERSION, providerError } from "../shared.mjs";
 
 const OPENAI_API = {
   id: "openai-api",
@@ -149,7 +149,8 @@ export async function collectOpenAIAdminUsage(env = process.env) {
       const pageUrl = new URL(endpoint);
       if (pageCursor) pageUrl.searchParams.set("page", pageCursor);
       const payload = await fetchJson(pageUrl, { headers });
-      if (Array.isArray(payload?.data)) data.push(...payload.data);
+      expectAnswer(Array.isArray(payload?.data));
+      data.push(...payload.data);
       if (!payload?.has_more || !payload?.next_page) break;
       pageCursor = String(payload.next_page);
     }

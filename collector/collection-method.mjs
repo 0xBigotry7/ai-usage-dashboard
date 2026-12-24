@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { normalizeAntigravityUsage } from "./providers/antigravity.mjs";
 import { readClaudeStatusLine } from "./providers/claude-code.mjs";
 import { readCodexSessionQuota } from "./providers/codex.mjs";
-import { normalizeKimiUsage } from "./providers/kimi.mjs";
+import { normalizeKimiUsage, withQuotaEstimate } from "./providers/kimi.mjs";
 import { clampPercent, durationToWindow, toIsoTime } from "./shared.mjs";
 
 async function snapshot(path, maxSize = 256 * 1024) {
@@ -68,7 +68,7 @@ async function localReading(id, env, now, extraAccount) {
       const updatedAt = toIsoTime(data?.capturedAt);
       if (!updatedAt || Date.parse(updatedAt) > now) return null;
       const card = id === "kimi"
-        ? normalizeKimiUsage(data.report, { updatedAt })
+        ? withQuotaEstimate(normalizeKimiUsage(data.report, { updatedAt }), env)
         : normalizeAntigravityUsage(data.report, updatedAt);
       return { ...card, source: "Local usage snapshot", sourceKind: "local_cache" };
     }

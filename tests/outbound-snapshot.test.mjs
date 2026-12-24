@@ -28,6 +28,21 @@ test("paths and account addresses stay on this Mac, the rest of a message does n
   assert.equal(withoutLocalDetails("spawn /Volumes/Some One/bin/claude ENOENT", "/Volumes/Some One"), "spawn [path] ENOENT");
 });
 
+test("a key or token quoted in an error does not leave this Mac", () => {
+  const cases = {
+    "codex: invalid api key sk-proj-FAKE0123456789abcdef": "codex: invalid api key [credential]",
+    "rejected sk-ant-api03-FAKE_0123-456789": "rejected [credential]",
+    "401 for Authorization: Bearer abcdef0123456789.xyz": "401 for Authorization: [credential]",
+    "bad token ghp_FAKE0123456789abcdefFAKE and github_pat_11FAKE0123_456": "bad token [credential] and [credential]",
+    "token eyJhbGciOiJub25lIn0.eyJleHAiOjE3MDAwMDAwMDB9.c2lnbmF0dXJl expired": "token [credential] expired",
+    // Names and ids keep their shape.
+    "gpt-6.2-sol · claude-fable-5-2 · task-ask-01": "gpt-6.2-sol · claude-fable-5-2 · task-ask-01",
+    "Bearer token missing": "Bearer token missing",
+    "codex-log-gpt-5-2-codex": "codex-log-gpt-5-2-codex",
+  };
+  for (const [text, sent] of Object.entries(cases)) assert.equal(withoutLocalDetails(text), sent);
+});
+
 test("a pushed snapshot has no host, account key or path in it, nested readings included", () => {
   const card = {
     id: "codex", name: "OpenAI Codex", state: "error", source: "Codex CLI", host: "someones-mac", account: "Work",

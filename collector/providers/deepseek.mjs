@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import {
+  expectAnswer,
   fetchJson,
   HUB_VERSION,
   numberOrNull,
@@ -25,14 +26,22 @@ export function normalizeDeepSeekBalance(
   payload,
   updatedAt = new Date().toISOString(),
 ) {
-  const balances = (payload?.balance_infos || [])
+  expectAnswer(Array.isArray(payload?.balance_infos));
+  const balances = payload.balance_infos
     .map((item) => ({
       currency: String(item?.currency || "").toUpperCase().slice(0, 8),
       total: numberOrNull(item?.total_balance),
     }))
     .filter((item) => item.currency && item.total !== null);
+  // An account topped up in dollars still lists a CNY balance, at zero. The
+  // one with money in it is the balance; CNY first when both have.
+  const funded = balances.filter((item) => item.total > 0);
+  const candidates = funded.length ? funded : balances;
   const primary =
-    balances.find((item) => item.currency === "CNY") || balances[0] || null;
+    candidates.find((item) => item.currency === "CNY") || candidates[0] || null;
+  const others = funded
+    .filter((item) => item !== primary)
+    .map((item) => `${item.total} ${item.currency}`);
 
   return {
     id: DEEPSEEK.id,
@@ -57,8 +66,8 @@ export function normalizeDeepSeekBalance(
     message:
       payload?.is_available === false
         ? "Account balance is currently not usable for API calls."
-        : balances.length > 1
-          ? `Account returned balances in multiple currencies: ${balances.map((item) => item.currency).join(" / ")}.`
+        : others.length
+          ? `The account also holds ${others.join(" and ")}.`
           : "From DeepSeek's official balance API.",
     tokenUsage: null,
     tokenEstimates: [],

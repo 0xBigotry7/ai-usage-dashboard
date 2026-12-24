@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { resetTime, weeklyWindow } from "./claude-oauth-usage.mjs";
-import { clampPercent, clientEnvironment, numberOrNull } from "./shared.mjs";
+import { clampPercent, clientEnvironment, killTool, numberOrNull, TOOL_PROCESS } from "./shared.mjs";
 
 // The preferred route to Claude's plan usage: Claude Code fetches it. The
 // collector starts the CLI in its stream mode and sends one control request,
@@ -47,6 +47,7 @@ export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000
       cwd: tmpdir(),
       env: { ...clientEnvironment(env), ...(signInDir ? { CLAUDE_CONFIG_DIR: signInDir } : {}) },
       stdio: ["pipe", "pipe", "ignore"],
+      ...TOOL_PROCESS,
     });
     const lines = createInterface({ input: child.stdout });
     const timeout = setTimeout(() => finish(new Error("Claude Code did not answer in time.")), timeoutMs);
@@ -58,7 +59,7 @@ export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000
       clearTimeout(timeout);
       lines.close();
       child.stdin.destroy();
-      child.kill();
+      killTool(child);
       if (error) reject(error);
       else resolve(result);
     }

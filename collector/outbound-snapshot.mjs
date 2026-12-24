@@ -1,17 +1,22 @@
 import { homedir } from "node:os";
 import { canPublish, publishedName } from "./account-cards.mjs";
 
-// What a message can quote from this Mac: a path ("spawn /Users/…/claude
+// What a message can quote from this Mac and must not leave it: a path ("spawn /Users/…/claude
 // ENOENT"), which usually starts with someone's login name, or the address a
 // command line says it is signed in with. "/api/v1/key" and the like stay.
 const LOCAL_PATH = /(?:file:\/\/|(?<![\w./~-]))(?:~|\/(?:Users|home|root|private|var|tmp|opt|usr|mnt|Volumes|Applications|Library|System))\/[^\s"'`,;:)]*|\b[A-Za-z]:\\[^\s"'`,;)]*/g;
 const ADDRESS = /[^\s"'<>(=:/]+@[^\s"'<>)=:/]+\.[A-Za-z]{2,}/g;
+// A vendor's command line can quote the key or token it was given when it
+// says why it failed. Only shapes that are certainly one: a rule for any long
+// run of letters and digits would also take model names and ids.
+const CREDENTIAL = /\b(?:sk-|ghp_|gho_|github_pat_)[\w-]{8,}|\bBearer\s+[\w.~+/=-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
 
 // The home folder goes first, by its own name: with a space in it, nothing in
 // the text would say where the path ends.
 export function withoutLocalDetails(text, home = homedir()) {
   const own = new RegExp(`(?<![\\w.-])${home.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w.-])`, "g");
   return (home.length > 1 ? text.replace(own, "~") : text)
+    .replace(CREDENTIAL, "[credential]")
     .replace(LOCAL_PATH, "[path]")
     .replace(ADDRESS, "[account]");
 }

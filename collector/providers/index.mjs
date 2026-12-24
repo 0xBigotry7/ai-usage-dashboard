@@ -19,6 +19,7 @@ import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { collectByMethod } from "../collection-method.mjs";
+import { NOT_ON_THIS_ACCOUNT } from "../shared.mjs";
 import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, extraAccounts, withAccount,
 } from "../accounts.mjs";
@@ -153,7 +154,8 @@ function enabledAdapters(env) {
   // reported by another machine via cloud sync).
   const disabled = parseProviderList(env.USAGE_HUB_DISABLE_PROVIDERS);
   return providerAdapters.filter((adapter) => {
-    if (disabled?.has(adapter.id)) return false;
+    // Fable is asked for through Claude Code, so it goes with it.
+    if (disabled?.has(adapter.id) || disabled?.has(accountOwner(adapter.id))) return false;
     if (selected) return selected.has(adapter.id);
     return adapter.defaultEnabled || adapter.configured?.(env);
   });
@@ -169,6 +171,28 @@ export function providerCatalog(env = process.env) {
   }));
 }
 
+// In place of a reading, for a source whose entry in the settings file cannot
+// be followed. It is not read, and the card is where the user will look.
+function settingsProblem(adapter, problem) {
+  return {
+    id: adapter.id, name: adapter.name, shortName: adapter.id.slice(0, 2).toUpperCase(),
+    accent: "#888888", updatedAt: null, state: "needs_configuration", windows: [],
+    source: "Connection settings", balance: null, plan: null, message: problem,
+  };
+}
+
+// What each run answered last, in the order of the newest round. The
+// collector publishes a round before its slowest source has answered; that
+// source then still shows the reading it gave before.
+const shown = new Map();
+let order = [];
+
+export function shownLocalProviders() {
+  return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
+}
+
+// Resolves once every source has answered. `onProgress` is called as each
+// one does, for a caller that will not wait that long.
 export async function collectLocalProviders(env = process.env, options = {}) {
   const automatic = new Set(enabledAdapters(env).map(adapter => adapter.id));
   // Each run has its own refresh clock, so one account backing off never
@@ -178,40 +202,54 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     if (cache?.revision !== revision) {
       cache = { revision, coordinator: createProviderRefreshCoordinator({ sleptSince: sleepWatch.sleptSince }) };
       coordinators.set(clockId, cache);
+      // Read with other settings, perhaps from another account.
+      shown.delete(clockId);
     }
     // Only active attempts use the retry/backoff clock. A new local reading
     // must be visible on the next cycle, including during an outage.
     return collectByMethod(adapter, method, sourceEnv, (activeEnv) =>
       cache.coordinator.collect([adapter], activeEnv, options), Date.now(), clockId !== adapter.id);
   }
-  const live = new Set();
-  const results = await Promise.all(providerAdapters.map(async adapter => {
+  const runs = new Map();
+  for (const adapter of providerAdapters) {
     const source = sourceConfiguration(adapter.id, options.desktop, env);
     const { mode } = source;
     const ownerOff = sourceConfiguration(accountOwner(adapter.id), options.desktop, env).mode === "off";
-    const runs = [];
-    if (mode !== "off" && (mode === "on" || automatic.has(adapter.id))) {
-      live.add(adapter.id);
-      runs.push(run(adapter, adapter.id, source));
-    }
     const extras = mode === "off" || ownerOff ? [] : extraAccounts(adapter.id, options.desktop);
+    if (source.problem) {
+      runs.set(adapter.id, Promise.resolve([settingsProblem(adapter, source.problem)]));
+    } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id))) {
+      const alias = defaultAlias(adapter.id, options.desktop);
+      runs.set(adapter.id, run(adapter, adapter.id, source).then(cards =>
+        extras.length ? cards.map(card => withAccount(card, 1, alias)) : cards));
+    }
     for (const account of extras) {
       const clockId = `${adapter.id}--${account.key}`;
       const own = sourceConfiguration(adapter.id, accountSettings(adapter.id, account, options.desktop),
         accountEnvironment(adapter.id, env, account));
-      if (own.mode === "off") continue;
-      live.add(clockId);
-      runs.push(run(adapter, clockId, own).then(cards => cards.map(card => asAccountCard(card, account))));
+      // An account's method is its owner's to report: Fable only follows it.
+      if (own.problem && accountOwner(adapter.id) === adapter.id) {
+        runs.set(clockId, Promise.resolve([asAccountCard(settingsProblem(adapter, own.problem), account)]));
+      } else if (own.mode !== "off") {
+        runs.set(clockId, run(adapter, clockId, own).then(cards => cards.map(card => asAccountCard(card, account))));
+      }
     }
-    const cards = (await Promise.all(runs)).flat();
-    if (!extras.length) return cards;
-    const alias = defaultAlias(adapter.id, options.desktop);
-    return cards.map(card => card.accountKey ? card : withAccount(card, 1, alias));
-  }));
-  for (const id of coordinators.keys()) {
-    if (!live.has(id)) coordinators.delete(id);
   }
-  const providers = results.flat();
+  for (const id of coordinators.keys()) {
+    if (runs.has(id)) continue;
+    coordinators.delete(id);
+    shown.delete(id);
+  }
+  order = [...runs.keys()];
+  await Promise.all([...runs].map(async ([clockId, answer]) => {
+    const clock = coordinators.get(clockId);
+    const cards = await answer;
+    // The settings changed while this was on its way: it answers the old ones.
+    if (coordinators.get(clockId) !== clock) return;
+    shown.set(clockId, cards);
+    options.onProgress?.();
+  }));
+  const providers = shownLocalProviders();
   logTransitions(providers);
   return providers;
 }

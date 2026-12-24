@@ -163,6 +163,30 @@ echo '{"type":"control_response","response":{"request_id":"usage","subtype":"suc
   ]);
 });
 
+test("a Claude account without a Fable limit of its own has no Fable card", async (t) => {
+  const dir = await folder(t);
+  for (const name of ["main", "work"]) await mkdir(join(dir, name));
+  const binary = await commandLine(dir, "claude", `read -r request
+case "$CLAUDE_CONFIG_DIR" in */work) scoped='{"display_name":"Fable","utilization":40}';; *) scoped='';; esac
+echo '{"type":"control_response","response":{"request_id":"usage","subtype":"success","response":{"subscription_type":"pro","rate_limits":{"seven_day":{"utilization":10},"model_scoped":['$scoped']}}}}'`);
+  const cards = await collectLocalProviders({ PATH: process.env.PATH, USAGE_HUB_PROVIDERS: "claude,claude-fable" }, {
+    force: true,
+    desktop: { sources: {
+      claude: {
+        mode: "on",
+        values: { USAGE_HUB_CLAUDE_BIN: binary, CLAUDE_CONFIG_DIR: join(dir, "main") },
+        accounts: [{ key: "c2", values: { CLAUDE_CONFIG_DIR: join(dir, "work") } }],
+      },
+      "claude-fable": { mode: "on", values: { USAGE_HUB_CLAUDE_BIN: binary } },
+    } },
+  });
+  // Nothing is wrong with the first account and nothing can be set up: a
+  // "Needs setup" card for it would only be counted among the unavailable.
+  assert.deepEqual(cards.map(card => [card.id, card.state]), [
+    ["claude", "ready"], ["claude--c2", "ready"], ["claude-fable--c2", "ready"],
+  ]);
+});
+
 test("an account known only by a file of readings is never queried", async (t) => {
   const dir = await folder(t);
   const reading = join(dir, "reading.json");

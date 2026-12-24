@@ -1,9 +1,14 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import pkg from "../package.json" with { type: "json" };
 
-export const HUB_VERSION = pkg.version;
+// Read, and not imported with an attribute: the command line loads this file
+// before it checks the Node version, and a Node too old for that syntax would
+// stop on it without ever saying which version is needed.
+export const HUB_VERSION = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
 
 // How often the collector looks at its sources. How often a source is really
 // contacted is up to provider-refresh.mjs.
@@ -136,6 +141,11 @@ function detailedNetworkError(error) {
 // so it is the collector's own and never part of the JSON a client is sent.
 export const SERVER_ANSWERED = Symbol("serverAnswered");
 
+// On an answer that says the account has no such thing to show, a limit its
+// plan does not include. The refresh clock keeps it as the answer it is, and
+// no card is made of it: nothing is wrong and the user has nothing to set up.
+export const NOT_ON_THIS_ACCOUNT = Symbol("notOnThisAccount");
+
 export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -175,6 +185,14 @@ export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
   }
 }
 
+// For an answer that parsed but is not the document asked for: an error sent
+// with HTTP 200, a proxy's page, an empty object. Each normalizer names the
+// field that proves the document. Read with defaults instead, such an answer
+// would show as a healthy source that has nothing to report.
+export function expectAnswer(proof) {
+  if (!proof) throw new Error("The service returned an unexpected answer.");
+}
+
 // The environment handed to a vendor's own CLI: enough to find its sign-in
 // and reach the network, and nothing else. Keys loaded from the private env
 // file for other providers never reach it.
@@ -190,6 +208,23 @@ export function clientEnvironment(env = process.env, extraKeys = []) {
     if (typeof env[key] === "string" && env[key].trim()) result[key] = env[key];
   }
   return result;
+}
+
+// How a vendor's tool is started and stopped. It leads a process group of its
+// own, and the whole group is killed: a signal to the tool alone leaves
+// running whatever it started (behind a wrapper script, the real program),
+// and a polite signal can be ignored. Either way one more process would be
+// left behind on every round.
+export const TOOL_PROCESS = { detached: process.platform !== "win32" };
+
+export function killTool(child) {
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    // No such group: the tool never started or is gone, or this is Windows,
+    // which has none.
+    child.kill();
+  }
 }
 
 // The card of a source that could not be read. `retryable` drives the refresh

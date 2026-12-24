@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clampPercent, HUB_VERSION, numberOrNull, toIsoTime } from "./shared.mjs";
-import { sleepWatch, WAKE_GRACE_MS } from "./sleep-watch.mjs";
 
 // The stored-token route to Claude's plan usage. The collector reads the
 // access token Claude Code keeps and calls the usage endpoint with it. That
@@ -20,7 +19,8 @@ import { sleepWatch, WAKE_GRACE_MS } from "./sleep-watch.mjs";
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 const CACHE_MS = 5 * 60_000;
-const FAILURE_BACKOFF_MS = 15 * 60_000;
+// The endpoint's rate limit is strict, and asking again early extends it.
+const RATE_LIMIT_WAIT_MS = 15 * 60_000;
 // A token this close to its expiry is treated as expired, so a request is
 // never sent with a token that lapses on the way.
 const EXPIRY_MARGIN_MS = 60_000;
@@ -157,14 +157,6 @@ export function resetClaudeOAuthUsageCache() {
   readings.clear();
 }
 
-// The long wait after a failure is there for an endpoint with a strict rate
-// limit. A request that sleep cut off, or that went out before the network was
-// back, got no answer from it. Handed out again, that failure would leave the
-// cards without a request for a quarter of an hour after the lid is opened.
-function cutOffBySleep(record, sleptSince) {
-  return record.result.reason === "network" && sleptSince(record.sentAt - WAKE_GRACE_MS);
-}
-
 function isExpired(credentials, now) {
   return Boolean(credentials?.expiresAt) && credentials.expiresAt - EXPIRY_MARGIN_MS <= now;
 }
@@ -190,18 +182,35 @@ async function fetchUsage(credentials, fetchImpl) {
       message: `Claude usage endpoint answered HTTP ${response.status}.`,
     };
   }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  // A page from a proxy or an empty body: an answer, only not the usage.
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return {
+      ok: false,
+      reason: "unexpected_answer",
+      subscriptionType: credentials.subscriptionType,
+      message: "Claude usage endpoint returned an unexpected answer.",
+    };
+  }
   return {
     ok: true,
     subscriptionType: credentials.subscriptionType,
-    ...normalizeClaudeOAuthUsage(await response.json()),
+    ...normalizeClaudeOAuthUsage(payload),
   };
 }
 
 // Shared by the Claude and Claude-per-model cards: one request per cache
-// period no matter how many cards read it.
+// period no matter how many cards read it. Only a reading and a rate limit
+// are kept. When to ask again after any other failure is for the refresh
+// coordinator, which knows about Refresh, a wake and its own retry schedule.
 export async function getClaudeOAuthUsage(
   env = process.env,
-  { fetchImpl = fetch, now = Date.now(), sleptSince = sleepWatch.sleptSince } = {},
+  { fetchImpl = fetch, now = Date.now() } = {},
 ) {
   if (!claudeOAuthUsageEnabled(env)) return null;
   const credentials = await readClaudeOAuthCredentials(env);
@@ -220,11 +229,11 @@ export async function getClaudeOAuthUsage(
   const key = createHash("sha256").update(JSON.stringify([claudeConfigDir(env),
     credentials?.accessToken, credentials?.expiresAt])).digest("hex");
   for (const [id, record] of readings) {
-    if (!record.pending && (record.until <= now || cutOffBySleep(record, sleptSince))) readings.delete(id);
+    if (!record.pending && record.until <= now) readings.delete(id);
   }
   const previous = readings.get(key);
   if (previous) return previous.pending ?? previous.result;
-  const record = { sentAt: now };
+  const record = {};
   readings.set(key, record);
   record.pending = (async () => {
     let result;
@@ -239,7 +248,7 @@ export async function getClaudeOAuthUsage(
     }
     result.fetchedAt = new Date().toISOString();
     record.result = result;
-    record.until = now + (result.ok ? CACHE_MS : FAILURE_BACKOFF_MS);
+    record.until = result.ok ? now + CACHE_MS : result.reason === "http_429" ? now + RATE_LIMIT_WAIT_MS : now;
     record.pending = null;
     return result;
   })();

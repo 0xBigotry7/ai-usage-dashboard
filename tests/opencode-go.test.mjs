@@ -30,10 +30,12 @@ test("accepts an unwrapped payload and flags a reached limit", () => {
   assert.match(result.message, /Limit reached: 5-hour/);
 });
 
-test("does not invent meters from an empty payload", () => {
-  const result = normalizeOpenCodeGoUsage({ usage: {} });
+test("does not invent meters from a payload without figures", () => {
+  const result = normalizeOpenCodeGoUsage({ usage: { weekly: {} } });
   assert.equal(result.windows.length, 0);
   assert.match(result.message, /no usage meters/);
+  // Without a single meter it is not the usage document at all.
+  assert.throws(() => normalizeOpenCodeGoUsage({ usage: {} }));
 });
 
 test("asks for configuration without a key", async () => {

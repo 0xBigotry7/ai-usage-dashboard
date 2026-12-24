@@ -4,9 +4,12 @@ export function orcaAntigravity(data, now = Date.now()) {
   if (data?.version !== 1 || !data.series) return null;
   const windows = [];
   const times = [];
+  // Named as the command line names the same two limits (providers/
+  // antigravity.mjs): with Hybrid both readings take turns on one card, and
+  // history and alerts follow a window by its id.
   for (const [key, id, minutes, label] of [
-    ["gemini-5h", "ag_gemini_5h", 300, "Gemini · 5 hours"],
-    ["gemini-weekly", "weekly", 10080, "Gemini · Weekly"],
+    ["gemini-5h", "gemini_5h", 300, "Gemini models · 5 hours"],
+    ["gemini-weekly", "gemini_weekly", 10080, "Gemini models · Weekly"],
   ]) {
     const series = data.series["local|antigravity|default|" + key];
     if (series?.windowMinutes !== minutes || !Array.isArray(series.points)) continue;
@@ -18,7 +21,7 @@ export function orcaAntigravity(data, now = Date.now()) {
         !Number.isSafeInteger(end) || end * 1000 <= now || end > time + minutes * 60 + 300) continue;
     times.push(time * 1000);
     windows.push({ id, label, durationSeconds: minutes * 60, usedPercent, group: "Gemini",
-      groupRank: 0, resetsAt: new Date(end * 1000).toISOString(), used: null, limit: null, remaining: null });
+      groupBrand: null, groupRank: 0, resetsAt: new Date(end * 1000).toISOString(), used: null, limit: null, remaining: null });
   }
   if (!windows.length) return null;
   return { id: "antigravity", name: "Antigravity", shortName: "AG", accent: "#94b9ff",

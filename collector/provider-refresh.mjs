@@ -106,7 +106,7 @@ export function createProviderRefreshCoordinator({
     return result;
   }
 
-  async function collectAdapter(adapter, env, force) {
+  async function readAdapter(adapter, env, force) {
     const state = providerState.get(adapter.id) || {
       failureCount: 0,
       failureAnswered: false,
@@ -202,6 +202,20 @@ export function createProviderRefreshCoordinator({
 
     state.lastResult = result;
     return result;
+  }
+
+  // The collector publishes a round without waiting for its slowest source,
+  // so the next round can begin while that source is still being asked. It
+  // joins the request then, instead of sending a second one.
+  const pending = new Map();
+  function collectAdapter(adapter, env, force) {
+    if (!pending.has(adapter.id)) {
+      pending.set(
+        adapter.id,
+        readAdapter(adapter, env, force).finally(() => pending.delete(adapter.id)),
+      );
+    }
+    return pending.get(adapter.id);
   }
 
   return {

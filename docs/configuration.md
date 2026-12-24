@@ -52,11 +52,13 @@ Log in with the official Codex CLI. There are two ways to read the limits:
   adapter reads the existing `~/.codex/auth.json` and never modifies it. This
   works until that access token expires, and again once Codex has renewed it.
 
-The local Token estimate scans `~/.codex/sessions/**/*.jsonl`, but parses only
+The local Token estimate scans `~/.codex/sessions/**/*.jsonl` and the archived
+threads in `~/.codex/archived_sessions`, but parses only
 `token_count`, `turn_context` model metadata, and the `session_meta` IDs and
 relationship fields needed for fork/resume deduplication. The counting window
 is reported twice: once from local midnight and once for the subscription quota
-cycle embedded in the log events (falling back to the trailing seven days).
+cycle embedded in the log events (or, when the logs name no current cycle, for
+the trailing seven days, reported as such).
 Replayed ancestor prefixes in resumed or forked rollouts are removed before
 novel child turns are counted. Input and output form the total; cached input and
 reasoning output are retained only as non-additive breakdowns.

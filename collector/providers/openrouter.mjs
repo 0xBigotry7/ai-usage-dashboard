@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import {
+  expectAnswer,
   fetchJson,
   HUB_VERSION,
   numberOrNull,
@@ -64,11 +65,13 @@ export function normalizeOpenRouterUsage(
   payload,
   updatedAt = new Date().toISOString(),
 ) {
-  const data = payload?.data || {};
+  const data = payload?.data;
+  expectAnswer(data && typeof data === "object" && !Array.isArray(data));
   const limit = numberOrNull(data.limit);
   // A limit with no reset lasts as long as the key does, so it is measured
   // against everything the key has spent. Without a limit there is nothing to
-  // measure; the card then shows this month's spend.
+  // measure and no credit to show as a balance: the message then carries this
+  // month's spend, since it is the one text every client shows for such a key.
   const reset = PERIODS[data.limit_reset]
     ? data.limit_reset
     : limit !== null ? "lifetime" : "monthly";
@@ -108,7 +111,9 @@ export function normalizeOpenRouterUsage(
         : null,
     message:
       limit === null
-        ? "This key has no spending limit; showing actual spend reported by the platform."
+        ? used === null
+          ? "This key has no spending limit, and OpenRouter reported no spend for this month."
+          : `This key has no spending limit. Spent this month: $${used.toFixed(2)}.`
         : reset === "lifetime"
           ? "Shown against this API key's total spending limit, which does not reset."
           : "Shown against this API key's spending limit and reset cycle.",
