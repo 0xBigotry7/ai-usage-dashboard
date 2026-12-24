@@ -77,7 +77,14 @@ export const Topbar = memo(function Topbar({
 
       <div className="topbar__actions">
         {onLeague && <button type="button" className="utility-button" onClick={onLeague}>
-          <span aria-hidden="true">{leagueOpen ? "←" : "✦"}</span>
+          {/* Drawn, not typed: Safari's font has this star no bigger than a dot. */}
+          <span aria-hidden="true">
+            {leagueOpen ? "←" : (
+              <svg viewBox="0 0 12 12" width="11" height="11" fill="currentColor">
+                <path d="M6 0c.5 3.6 2.4 5.5 6 6-3.6.5-5.5 2.4-6 6-.5-3.6-2.4-5.5-6-6 3.6-.5 5.5-2.4 6-6Z" />
+              </svg>
+            )}
+          </span>
           {leagueOpen ? "Overview" : "League"}
         </button>}
         {shortcuts?.gemini && <a className="utility-button gemini-launch" href="https://gemini.google.com/" target="_blank" rel="noreferrer"
