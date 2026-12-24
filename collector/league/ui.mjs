@@ -37,15 +37,30 @@ function changeMode() {
   for (const c of community) c.abort();
   pending = null;
   $('remote').hidden = $('remote').disabled = false;
-  put('joinNote', mode() === 'join'
-    ? 'Review and confirm each score. No automatic uploads. Withdraw before leaving to delete past entries.'
-    : 'Read only. View the distribution without sending a score or credential.');
-  $('payload').hidden = mode() !== 'join';
-  $('submit').hidden = $('delete').hidden = mode() !== 'join';
+  if (mode() === 'join')
+    put('joinNote', 'Review and confirm each score. No automatic uploads. Withdraw before leaving to delete past entries.');
+  $('payload').hidden = $('submit').hidden = mode() !== 'join';
+  offerWithdrawal();
   resetBoard();
   paint();
 }
+// Entries stay on a server until withdrawn, whatever the switch says now, so
+// Withdraw shows wherever this browser holds the credential that removes them.
+function offerWithdrawal() {
+  let held = false;
+  try {
+    held = Boolean(credential(endpoint()));
+  } catch {
+    /* No valid server address, or no storage to hold a credential. */
+  }
+  $('delete').hidden = mode() !== 'join' && !held;
+  if (mode() !== 'join')
+    put('joinNote', held
+      ? 'Read only: viewing sends no score or credential. This browser has submitted to this server before; Withdraw deletes those entries.'
+      : 'Read only. View the distribution without sending a score or credential.');
+}
 $('mode').onchange = changeMode;
+put('client', location.host);
 function example() {
   const rows = [];
   const split = (n, count, i) => Math.floor(n / count) + Number(i < n % count);
@@ -213,6 +228,9 @@ function render() {
       ? (value / fee).toFixed(2) + '×'
       : '—',
   );
+  const unlisted = Object.keys(report.byModel)
+    .filter((model) => !rates.has(model))
+    .map((model) => (model === 'other' ? 'Other / unrecognized' : model));
   put(
     'coverage',
     total
@@ -222,6 +240,7 @@ function render() {
             format(total) +
             ' tokens priced at standard rates. '
           : 'No matching price breakdown. ') +
+          (unlisted.length ? 'No list price here for ' + unlisted.join(', ') + '. ' : '') +
           (index
             ? 'Multiplier requires full price coverage and monthly fee.'
             : 'Switch to a month for the fee comparison.')
@@ -342,6 +361,12 @@ $('eraseHistory').onclick = async () => {
     put('notice','Selected history deleted. Read logs again to rebuild.');
   } catch { put('notice','Could not delete all selected history.'); }
 };
+// Why the collector did not read a source, by its answer.
+const refusals = {
+  403: ' is switched off in the dashboard’s source settings.',
+  429: ' was not read: another read is running. Try again in a moment.',
+  500: ' could not be read. Untick Keep daily counters and read again: if that works, its saved history is damaged and can be deleted in this dialog.',
+};
 $('read').onclick = async () => {
   const sources = Object.keys(labels).filter((id) => $(id).checked);
   if (!sources.length) return;
@@ -349,36 +374,45 @@ $('read').onclick = async () => {
   $('scan').disabled = true;
   $('files').disabled = true;
   put('notice', 'Reading selected local logs…');
+  const all = $('fullHistory').checked, failed = [];
   try {
     const files = [];
     for (const source of sources) {
       const res = await fetch('./scan/' + source, {
         method: 'POST',
-        headers: { 'X-League-Local': 'scan', ...($('keepHistory').checked ? {'X-League-Retain':'local'} : {}), ...($('fullHistory').checked ? {'X-League-History':'all'} : {}) },
+        headers: { 'X-League-Local': 'scan', ...($('keepHistory').checked ? {'X-League-Retain':'local'} : {}), ...(all ? {'X-League-History':'all'} : {}) },
         credentials: 'omit',
         redirect: 'error',
-      });
-      if (!res.ok) throw Error();
-      files.push(await res.json());
+      }).catch(() => null);
+      if (!res) {
+        failed.push('The collector did not answer. Check that it is running.');
+        break;
+      }
+      if (res.ok) files.push(await res.json());
+      else failed.push(labels[source] + (refusals[res.status] ?? ' could not be read.'));
     }
+    // One source that fails does not cost the others their result.
+    if (!files.length) throw Error();
     const next = merge(files);
     merge([next, imported]);
     local = next;
     local.retainedDates = files.flatMap(x=>x.retainedDates??[]);
+    // The first day a read without full history covers.
+    local.since = all ? undefined : periods(Date.now())[2] + '-01';
     sample = false;
     render();
     put(
       'notice',
-      !local.rows.length
+      [!local.rows.length
         ? 'No matching counters found. Check source and log settings.'
         : local.retainedDates.length ? 'Includes saved counters for incomplete days. See History.' : local.partial
           ? 'Some files were unreadable. Results are partial.'
-          : 'Local scan complete. Nothing sent.',
+          : failed.length ? 'Only some sources were read. Nothing sent.' : 'Local scan complete. Nothing sent.', ...failed].join(' '),
     );
   } catch {
     put(
       'notice',
-      'Scan unavailable. Check that selected sources are enabled. Previous report retained.',
+      [...(failed.length ? failed : ['Scan unavailable.']), 'Previous report retained.'].join(' '),
     );
   } finally {
     $('scan').disabled = false;
@@ -471,8 +505,8 @@ function credential(server, create = false) {
   return token;
 }
 async function request(server, method, body, tier) {
-  if (mode() !== 'join' && method !== 'GET') throw Error();
-  const token = mode() === 'join' ? credential(server, method === 'PUT') : null;
+  if (mode() !== 'join' && !['GET', 'DELETE'].includes(method)) throw Error();
+  const token = mode() === 'join' || method === 'DELETE' ? credential(server, method === 'PUT') : null;
   if (method === 'DELETE' && !token) throw Error();
   const headers = token ? { Authorization: 'Bearer ' + token } : {};
   if (body) headers['Content-Type'] = 'application/json';
@@ -583,6 +617,7 @@ async function browse() {
 $('browse').onclick = browse;
 for (const id of ['server', 'tier'])
   $(id).oninput = () => {
+    offerWithdrawal();
     resetBoard();
     paint();
   };
@@ -647,7 +682,7 @@ $('delete').onclick = () => {
   }
 };
 $('erase').onclick = async () => {
-  if (mode() !== 'join' || !pending?.remove) return;
+  if (!pending?.remove) return;
   const { server } = pending;
   pending = null;
   $('sheet').close();
@@ -655,6 +690,7 @@ $('erase').onclick = async () => {
     if (!(await request(server, 'DELETE')).deleted) throw Error();
     localStorage.removeItem('league/v1/' + server);
     localStorage.removeItem('league/last');
+    offerWithdrawal();
     resetBoard();
     paint();
     put('network', 'Entries deleted.');
@@ -677,7 +713,13 @@ try {
 } catch {
   /* private browsing */
 }
-$('explore').onclick = () => {
+$('explore').onclick = async () => {
+  // A frame whose page cannot be fetched shows the browser's error page.
+  const reachable = await fetch('./atlas/index.html', { credentials: 'omit' }).then((res) => res.ok, () => false);
+  if (!reachable) {
+    put('notice', 'The local collector is not answering, so the League view cannot open. Start it again, then reload this page.');
+    return;
+  }
   $('explorer').hidden=false;
   document.body.classList.add('exploring');
   window.scrollTo(0,0);
@@ -701,7 +743,7 @@ window.addEventListener('message', e=>{
     return {date,total,source,model,cache,write,output,reasoning,check:x.check,
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
-  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial});
+  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,sample});
 });
 tab(0);
 render();

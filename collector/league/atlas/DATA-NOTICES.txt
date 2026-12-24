@@ -1,6 +1,6 @@
 Data: Tokscale https://tokscale.ai · CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 From https://github.com/junhoyeo/tokscale/tree/fa4556adde26cad9631d6f888556d4ff27306977/packages/frontend/src/content
-Model prices: models.dev (MIT). Benchmarks: Epoch AI and LMArena (CC BY 4.0), filtered to numeric scores. Provenance and dates in catalog.json. No Terminal-Bench feed, candidate inbox or user records.
+Model prices: models.dev (MIT). Benchmarks: Epoch AI and LMArena (CC BY 4.0), filtered to numeric scores of identified models. A run published without a name carries the catalog name or the key of its model. Provenance and dates in catalog.json. No Terminal-Bench feed, candidate inbox or user records.
 # Data license
 
 Data that Tokscale compiled in this directory is licensed under the

@@ -30,6 +30,7 @@ nav button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
 .tools button{font-size:13px}.tools input[type=search]{flex:1;min-width:160px}
 .block,dialog{border:1px solid var(--edge);border-radius:16px;padding:20px;background:var(--panel);display:grid;gap:13px;min-width:0}
 dialog:not([open]){display:none}dialog{width:min(600px,96vw);max-height:88vh;color:var(--ink);box-shadow:0 26px 120px #000b;overflow:auto}
+dialog>.line{display:grid;grid-template-columns:1fr auto;align-items:start}
 dialog::backdrop{background:#040711cb}article{display:grid;gap:12px;min-width:0}
 .row{display:grid;align-items:center;grid-template-columns:40px minmax(0,1.5fr) minmax(60px,1fr) minmax(76px,auto);gap:16px;border-top:1px solid var(--edge);padding:13px 1px;min-height:58px}
 .row b,.row strong,.row span{overflow-wrap:anywhere}.row b{font-weight:570}.row strong{text-align:end;font-size:16px;font-weight:550}
@@ -134,6 +135,7 @@ nav button:active{transform:scale(.97)}
 }
 #scope .quick[aria-pressed=true]{background:rgba(255,255,255,.1);color:#f3f6ff;border-color:rgba(255,255,255,.14);font-weight:580}
 #scope small{font:11px ui-monospace,monospace}
+#scope .advice{flex-basis:100%;margin:0;font:inherit;font-size:12px;color:var(--ink)}
 .rangeMenu{width:32px;color:transparent;background:#151923;appearance:auto}
 .rangeMenu option{color:var(--ink)}
 #hero{margin:12px 0;padding:18px 20px;border-radius:14px;background:linear-gradient(120deg,#12151f,#141826);border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
@@ -207,9 +209,10 @@ h2,.item b,.metric b,.series,.record,.versus,.modelRow,.tools button{overflow-wr
 .row:has(.person):hover{background:#181c27}
 .calScroll{overflow-x:auto;overflow-y:visible;padding:4px 6px 4px 2px;min-width:0}
 .calendar{overflow:visible;width:max-content;min-width:100%;gap:2.5px;grid-auto-columns:9.5px;grid-template-rows:repeat(7,9.5px)}
-.calendar.compact{display:flex;gap:4px;flex-wrap:wrap;width:100%}
-.compact .cell{flex:1 0 21px;max-width:47px;height:31px;width:auto}
-.calendar .cell{min-height:0;min-width:0;width:9.5px;height:9.5px;padding:0;position:relative;border:0;border-radius:2.5px}
+.calendar.compact{grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(auto-fill,minmax(26px,1fr));gap:4px;width:100%}
+.compact .cell{height:31px;width:auto}
+.calendar .cell{min-height:0;min-width:0;padding:0;position:relative;border:0}
+.calendar:not(.compact) .cell{width:9.5px;height:9.5px;border-radius:2.5px}
 .calendar .cell[aria-pressed=true]{outline:1.5px solid #fff;outline-offset:1px;z-index:2;color:#fff}
 .calendar[data-palette=blue] .cell[data-level="1"]{background:#16335e}
 .calendar[data-palette=blue] .cell[data-level="2"]{background:#1f4e96}
@@ -524,6 +527,7 @@ article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;just
    and joined letters must not be spaced apart. */
 [dir=rtl] *{letter-spacing:normal!important}
 [dir=rtl] :is(.plot,.calendar,.axis,pre){direction:ltr}
-[dir=rtl] .eyebrow{font-family:inherit}
+[dir=rtl] :is(.eyebrow,#scope small,.day-tag,.monthTag,.milestone strong,.client-head small,.compact .cell,.row em,.scoreRow em){font-family:inherit}
+[dir=rtl] pre{font-family:ui-monospace,Menlo,Consolas,system-ui}
 [dir=rtl] .scoreRow.mine{box-shadow:inset -3px 0 var(--mint)}
 [dir=rtl] .auditTable details[open] b:before{transform:rotate(-90deg)}

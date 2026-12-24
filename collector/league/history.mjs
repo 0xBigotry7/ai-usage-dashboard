@@ -4,9 +4,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { merge, periods, sources } from './stats.mjs';
+import { merge, periods, rates, sources } from './stats.mjs';
 
 const directory = join(homedir(), '.usage-hub', 'league-history');
+// Marks a file whose rows were named by the present modelBucket().
+const nameSet = 2;
 const digest = value => createHash('sha256').update(value).digest('hex');
 function files(source, env, dir) {
   if (!Object.hasOwn(sources, source)) throw Error('Unknown source');
@@ -18,6 +20,24 @@ function files(source, env, dir) {
     : home;
   const path = join(dir, source + '-' + digest(scope).slice(0, 24) + '.json');
   return [path, path + '.bak'];
+}
+
+// The names a model kept in history saved before more of them were recognised.
+// Every other model was saved as 'other'.
+const formerly = /^(?:gpt-\d+(?:\.\d+)?(?:-codex|-sol|-astra)?|claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?|gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-n|-r|-tiered-high)?|kimi-k\d+(?:\.\d+)?(?:-pro)?)$/;
+const wasOther = row => !rates.has(row.model) && !formerly.test(row.model);
+// A saved 'other' row and the scan's rows for the same session and day that
+// were 'other' then are two readings of the same turns. Side by side they
+// would count twice, so the larger reading stands, as it does for any row
+// read twice. Returns what remains of the saved history and of the scan.
+function reconcile(saved, scan) {
+  const read = new Map();
+  for (const row of scan.rows) if (wasOther(row)) read.set(row.key, (read.get(row.key) ?? 0) + row.total);
+  const larger = new Set(saved.rows.filter(row => row.model === 'other' && row.total > (read.get(row.key) ?? 0)).map(row => row.key));
+  return [
+    { ...saved, rows: saved.rows.filter(row => row.model !== 'other' || larger.has(row.key)) },
+    { ...scan, rows: scan.rows.filter(row => !wasOther(row) || !larger.has(row.key)) },
+  ];
 }
 
 async function replace(path, body) {
@@ -37,21 +57,23 @@ export async function clearHistory(source, env, dir = directory) {
 
 export async function retainHistory(source, env, scan, now, all, dir = directory) {
   const paths = files(source, env, dir);
-  let previous, damage;
+  let previous, damage, names;
   for (const path of paths) {
     try {
-      const { report, checksum } = JSON.parse(await readFile(path, 'utf8'));
+      const { report, checksum, names: saved } = JSON.parse(await readFile(path, 'utf8'));
       if (checksum !== digest(JSON.stringify(report)) || report.rows.some(x => x.source !== source))
         throw Error('Invalid history');
       previous = merge([report], now);
+      names = saved;
       break;
     } catch (error) {
       if (error.code !== 'ENOENT') damage = error;
     }
   }
   if (!previous && damage) throw damage;
-  const current = merge([scan], now);
+  let current = merge([scan], now);
   if (current.rows.some(x => x.source !== source)) throw Error('Mixed sources');
+  if (previous && names !== nameSet) [previous, current] = reconcile(previous, current);
   const merged = previous ? merge([current, previous], now) : current;
   const since = all ? '' : periods(now)[2] + '-01';
   const visible = merged.rows.filter(row => row.date >= since);
@@ -61,7 +83,7 @@ export async function retainHistory(source, env, scan, now, all, dir = directory
   if (merged.rows.length) {
     // Never write a checkpoint that the validator cannot reopen.
     const report = merge([{ ...merged, partial: false }], now);
-    const body = JSON.stringify({ report, checksum: digest(JSON.stringify(report)) });
+    const body = JSON.stringify({ report, checksum: digest(JSON.stringify(report)), names: nameSet });
     await mkdir(dir, { recursive: true, mode: 0o700 });
     for (const path of paths) await replace(path, body);
   }

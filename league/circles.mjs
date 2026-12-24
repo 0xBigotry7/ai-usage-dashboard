@@ -1,15 +1,23 @@
-import { day, sources, modelBucket } from '../collector/league/stats.mjs';
+import { day, sources, modelBucket, label } from '../collector/league/stats.mjs';
 
-const validDay = d => /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && day(Date.parse(d))===d;
+// No tool that is counted here is older than this.
+const earliest = '2020-01-01';
+const validDay = d => /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && day(Date.parse(d))===d && d>=earliest;
+// One period has one key: a single day is never also written as a range.
 export function validRange(key, now) {
   if (typeof key!=='string') return false;
   if (key==='all') return true;
   if (/^\d{4}-\d\d$/.test(key)) return validDay(key+'-01') && key<=day(now).slice(0,7);
-  const [start,end=start,...extra]=key.split('..');
-  return !extra.length && validDay(start) && validDay(end) && start<=end && end<=day(now);
+  const [start,end,...extra]=key.split('..');
+  if (end===undefined) return validDay(start) && start<=day(now);
+  return !extra.length && validDay(start) && validDay(end) && start<end && end<=day(now);
 }
+// Ninety daily boards before they expire, their months and a few ranges of one's own.
+const windows = 120;
+const page = 5000;
 const exact = (o,keys)=>!!o && typeof o==='object' && !Array.isArray(o) && Object.keys(o).sort().join(',')===keys;
-const label = s=>typeof s==='string' && /^[\p{L}\p{N}][\p{L}\p{N} _.\-]{0,23}$/u.test(s) && s===s.trim();
+// The page sends a name in the form it is kept in.
+const named = s=>s===label(s);
 const token = s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
 const between = (x,max)=>Number.isSafeInteger(x) && x>0 && x<=max;
 function split(value,max,accept) {
@@ -27,7 +35,8 @@ export function validEntry(body,now) {
     between(body.thousands,1e10) && split(body.models,body.thousands,k=>k.length<60 && modelBucket(k)===k) &&
     split(body.agents,body.thousands,k=>Object.hasOwn(sources,k));
 }
-function aggregate(rows,key) {
+// A cell with fewer contributors would be one member's own split.
+function aggregate(rows,key,least) {
   const map = new Map();
   for(const r of rows) for(const [name,value] of Object.entries(JSON.parse(r.dimensions)[key])) {
     const entry=map.get(name) ?? {name,users:0,thousands:0};
@@ -35,7 +44,7 @@ function aggregate(rows,key) {
     entry.thousands+=value;
     map.set(name,entry);
   }
-  return [...map.values()].sort((a,b)=>b.thousands-a.thousands);
+  return [...map.values()].filter(x=>x.users>=least).sort((a,b)=>b.thousands-a.thousands);
 }
 
 // No credentials or invite secrets in request URLs. A client generates a distinct key per circle.
@@ -61,11 +70,18 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       info.roster=(await q('SELECT alias FROM league_members WHERE room=? ORDER BY joined',room).all()).results.map(x=>x.alias);
     }
     if(pub) info.groups=(await q('SELECT r.title AS name,COUNT(*) AS users,SUM(s.thousands) AS thousands FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=? GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100',period).all()).results;
-    const rows=(await q('SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=? ORDER BY s.thousands DESC,m.alias LIMIT 5001',room,period).all()).results;
-    if(rows.length>5000) return answer('Board capacity reached',503);
-    if(rows.length<min) return reply({...info,limited:true});
-    return reply({...info,humans:rows.map(({alias,thousands,dimensions})=>({name:alias,thousands,...(JSON.parse(dimensions).history ? {history:JSON.parse(dimensions).history} : {})})),
-      models:aggregate(rows,'models'),agents:aggregate(rows,'agents')});
+    const size=(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=?',room,period).first()).n;
+    if(size<min) return reply({...info,limited:true});
+    const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?';
+    const rows=(await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results;
+    const entry=({alias,thousands,dimensions})=>({name:alias,thousands,...(JSON.parse(dimensions).history ? {history:JSON.parse(dimensions).history} : {})});
+    const humans=rows.map(entry);
+    // A longer board shows its top, and a member below it still finds the own row.
+    if(me && size>page && !rows.some(x=>x.alias===me.alias)) {
+      const own=await q(scores+' AND s.member=?',room,period,owner).first();
+      if(own) humans.push({...entry(own),place:1+(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=? AND thousands>?',room,period,own.thousands).first()).n});
+    }
+    return reply({...info,size,humans,models:aggregate(rows,'models',pub?5:3),agents:aggregate(rows,'agents',pub?5:3)});
   }
   if (req.method!=='PUT' || !owner) return answer('Key required',401);
   if(req.headers.get('Content-Type')!=='application/json' ||
@@ -73,8 +89,9 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   const body=await req.json();
   if(!body || typeof body!=='object') return answer('Invalid request');
   if(!pub && action==='create' && exact(body,'alias,listed,title') &&
-    label(body.title) && label(body.alias) && typeof body.listed==='boolean') {
-    await db.batch([
+    named(body.title) && named(body.alias) && typeof body.listed==='boolean') {
+    // A page that lost the answer asks again with the same key.
+    if(!await q('SELECT 1 FROM league_rooms WHERE id=? AND owner=?',room,owner).first()) await db.batch([
       q('INSERT INTO league_rooms(id,title,owner,listed,created) VALUES(?,?,?,?,?)',room,body.title,owner,Number(body.listed),now),
       q('INSERT INTO league_members VALUES(?,?,?,?)',room,owner,body.alias,now)
     ]);
@@ -84,18 +101,23 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     const info=await q('SELECT title,listed,expires FROM league_rooms WHERE id=? AND invite=? AND remaining>0 AND expires>?',room,await hash(body.code),now).first();
     return info?reply(info):answer('Expired or invalid invitation',404);
   }
-  if(action==='join' && label(body.alias) && exact(body,pub?'alias':'alias,code') && (pub || token(body.code))) {
+  if(action==='join' && named(body.alias) && exact(body,pub?'alias':'alias,code') && (pub || token(body.code))) {
+    if(await member()) return reply({ok:true});
     const args=[owner,body.alias,now,room];
     if(!pub) args.push(await hash(body.code),now);
-    const result=await q('INSERT INTO league_members(room,member,alias,joined) SELECT id,?,?,? FROM league_rooms WHERE id=?'+
-      (pub?'':' AND invite=? AND remaining>0 AND expires>? AND (SELECT COUNT(*) FROM league_members WHERE room=id)<500'),...args).run();
-    return result.meta.changes===1?reply({ok:true}):answer('Expired or full',409);
+    // D1 counts the write of the league_claim trigger in meta.changes, so ask for the new row itself.
+    const joined=await q('INSERT INTO league_members(room,member,alias,joined) SELECT id,?,?,? FROM league_rooms WHERE id=?'+
+      (pub?'':' AND invite=? AND remaining>0 AND expires>? AND (SELECT COUNT(*) FROM league_members WHERE room=id)<500')+
+      ' RETURNING 1 AS ok',...args).first();
+    return joined?reply({ok:true}):answer('Expired or full',409);
   }
   const me=await member();
   if(!me) return answer('Members only',403);
   if(action==='score' && validEntry(body,now)) {
-    await q('INSERT INTO league_results VALUES(?,?,?,?,?,?) ON CONFLICT(room,member,period) DO UPDATE SET thousands=excluded.thousands,dimensions=excluded.dimensions,updated=excluded.updated',
-      room,owner,body.period,body.thousands,JSON.stringify({models:body.models,agents:body.agents,history:body.history}),now).run();
+    const kept=await q('INSERT INTO league_results SELECT ?1,?2,?3,?4,?5,?6 WHERE (SELECT COUNT(*) FROM league_results WHERE room=?1 AND member=?2 AND period<>?3)<'+windows+
+      ' ON CONFLICT(room,member,period) DO UPDATE SET thousands=excluded.thousands,dimensions=excluded.dimensions,updated=excluded.updated RETURNING 1 AS ok',
+      room,owner,body.period,body.thousands,JSON.stringify({models:body.models,agents:body.agents,history:body.history}),now).first();
+    if(!kept) return answer('Too many periods. Withdraw one first.',409);
   } else if(action==='withdraw' && exact(body,'period') && validRange(body.period,now)) {
     await q('DELETE FROM league_results WHERE room=? AND member=? AND period=?',room,owner,body.period).run();
   } else if(action==='leave' && me.owner!==owner && exact(body,'')) {
@@ -105,7 +127,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       await q('UPDATE league_rooms SET invite=?,remaining=?,expires=? WHERE id=? AND owner=?',await hash(body.code),body.uses,now+body.days*86400000,room,owner).run();
     } else if(action==='revoke' && exact(body,'')) {
       await q('UPDATE league_rooms SET invite=NULL,remaining=0,expires=0 WHERE id=? AND owner=?',room,owner).run();
-    } else if(action==='remove' && exact(body,'alias') && label(body.alias)) {
+    } else if(action==='remove' && exact(body,'alias') && named(body.alias)) {
       await q('DELETE FROM league_members WHERE room=? AND alias=? AND member<>?',room,body.alias,owner).run();
     } else if(action==='dissolve' && exact(body,'')) {
       await q('DELETE FROM league_rooms WHERE id=? AND owner=?',room,owner).run();
