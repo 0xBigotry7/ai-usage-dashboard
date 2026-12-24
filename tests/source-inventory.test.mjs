@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describeSources, versionFromOutput } from "../collector/source-inventory.mjs";
 
 test("source inventory names paths but never echoes a key, token or account name", async () => {
@@ -53,6 +55,9 @@ test("a vendor's command line is asked for its version without the keys of other
   const seen = join(dir, "environment");
   await writeFile(fake, `#!/bin/sh\nenv > "${seen}"\necho "grok 1.0.116"\n`);
   await chmod(fake, 0o755);
+  // macOS checks a new program the first time it runs, for longer than a version
+  // question may take when the computer is busy.
+  await promisify(execFile)(fake);
   process.env.DEEPSEEK_API_KEY = "synthetic-key";
   try {
     const sources = await describeSources({}, { ...process.env, USAGE_HUB_GROK_BIN: fake });

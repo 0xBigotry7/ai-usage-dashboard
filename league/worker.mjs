@@ -74,6 +74,14 @@ async function standings(db, period, tier, owner) {
     : null;
   return { size, personal, cuts: distribution(size, histogram.results) };
 }
+// One host or household holds a whole IPv6 /64, so the limit counts that and
+// not each of its addresses.
+export function limitKey(address) {
+  if (!address.includes(':') || address.includes('.')) return address;
+  const [head, tail] = address.split('::').map((part) => part.split(':').filter(Boolean));
+  const left = tail ? 8 - head.length - tail.length : 0;
+  return [...head, ...Array(left).fill('0'), ...(tail ?? [])].slice(0, 4).join(':');
+}
 const leagueWorker = {
   async scheduled(_, env) {
     await env.LEAGUE.prepare('DELETE FROM league_results WHERE updated < ?').bind(Date.now()-90*86400000).run();
@@ -108,7 +116,7 @@ const leagueWorker = {
     if (!circle && url.pathname !== '/v1/league') return reply({}, 404);
     if (!env.LEAGUE || !env.LIMIT) return reply({}, 503);
     const { success } = await env.LIMIT.limit({
-      key: req.headers.get('CF-Connecting-IP') || 'unknown',
+      key: limitKey(req.headers.get('CF-Connecting-IP') || 'unknown'),
     });
     if (!success) return reply({}, 429);
     const auth = req.headers.get('Authorization') || '';

@@ -90,7 +90,7 @@ the version links below resolve once their tags are pushed.
 - New share cards. Each level has its own aurora, drawn from your usage: one curtain of light per model, stronger with more tokens. Portrait, square and wide, in all eight languages, to copy, share or save. The Mac app opens the same card for the period you picked, and its levels now go up to Titan.
 - League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
 - Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
-- The League page speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back.
+- The League view (Token usage, History, Leaderboards, Model trends, Models and Circles) speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back. The report page around it at `/league/`, with the scan, the cards and the Community tab, is in English.
 - In the Mac app the League is turned on under Settings › General, in a group that says what it is and what it downloads.
 - League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
 - Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
@@ -359,6 +359,76 @@ the version links below resolve once their tags are pushed.
   plain message when the collector is not running. Manage says that opening the
   League starts a daily download from tokscale.ai, and switching the League off
   asks the collector to stop it.
+- AI Usage League: joining a private circle by invitation works on the reference
+  service. It used to answer "Expired or full" and leave a member nobody could
+  use.
+- AI Usage League service: Open League keeps answering past 5,000 scores (it
+  shows the top 5,000 and your own row), a model or tool total needs three
+  contributors in a circle and five on Open League, names may be written in any
+  script (Thai, Hindi, accents typed apart, `·` and apostrophes), a repeated
+  create or join with the same key succeeds, one member keeps up to 120 periods
+  on a board, and the rate limit counts an IPv6 /64 network. Operators: deploy
+  the Worker together with this release.
+- AI Usage League: on a circle or Open League board your own row shows its real
+  place and share, and the other members are ranked with your score counted. It
+  used to read "≈undefined".
+- AI Usage League circles: a failed request says what happened in your language
+  (no connection, service down, nickname taken, invitation used up) and one
+  message replaces the last; a board that cannot be read offers **Try again**,
+  and **Forget local key** only when the service no longer knows the key; the
+  key is saved before it is sent, so a lost answer loses neither a new circle
+  nor a membership; a key that Open League does not know as a member is no
+  longer shown as one; invitation days and uses are checked on the page; and a
+  period that moves with the date says that its board starts empty every UTC
+  day.
+- AI Usage League, Models: every benchmark result names its model (GPQA diamond,
+  FrontierMath, SimpleQA Verified and SWE-Bench verified showed nameless cards)
+  and can be found by name or model key; scores are rounded to four decimals and
+  context sizes read "1.05M" everywhere.
+- AI Usage League, Leaderboards: public standings that finish downloading appear
+  without closing and reopening the view. While they download the page says so
+  instead of "No verified snapshot", it says when downloads are paused, and a
+  day or month without a board yet offers **Refresh public standings**.
+- AI Usage League, public boards: a live page or profile that arrives in an
+  unexpected shape no longer blanks the view or prints "NaN" and "[object
+  Object]", and a page with no accounts says so. An opened profile requests its
+  GitHub portrait only after **Load GitHub avatars**, as the list does.
+- AI Usage League, local scan: more published model names keep their name
+  instead of falling under **Other / unrecognized** (`gpt-5.4-mini`,
+  `gpt-5.1-codex-max`, `gpt-4o`, `o3`, `o4-mini`, `claude-3-7-sonnet`,
+  `gemini-2.5-flash-lite`, `gemini-3-pro-preview`, `kimi-k3.2-flash`), without
+  counting saved history twice; and a source with several accounts is read in
+  full, not only its default account. Operators: a circle score with the model
+  breakdown needs the Worker of this release.
+- AI Usage League, reading local logs: a source that cannot be read no longer
+  costs the others their result, and the message names it and the cause
+  (switched off, another read running, damaged saved history, collector not
+  answering). **This year**, **All time** and older ranges say from which day
+  the logs were read and how to read the rest, and the League view says so when
+  only the sample is loaded.
+- AI Usage League, Community: **Withdraw** is offered whenever this browser
+  holds a credential for the server, also with **Join the community ranking**
+  off, and the note says that earlier entries exist. The value line names the
+  models that have no list price, and the League button reports a collector that
+  is not answering instead of opening a broken frame.
+- AI Usage League view: translations no longer say "this Mac" where the page
+  also runs in a browser on Linux; the headings "Open League / humans", "Models
+  / models.dev", "Local / Reconciliation" and "Circles / Read only" are
+  translated, and Open League has one name in each language; the month calendar shows whole, evenly sized day tiles; Arabic
+  labels are no longer set in a monospaced face; and a long dialog title keeps
+  the close button beside it.
+- AI Usage League, Day Breakdown: a tool lists each model once with the number
+  of sessions, instead of one identical line per session.
+- AI Usage League view, keyboard and screen readers: the focus stays on the
+  control just used when the page redraws (period, tab, sort, pager), moves to
+  **Back** on a profile and returns to the row it was opened from; every select
+  has a name, dialogs are named by their title, table headers are marked as
+  such and a loading profile is announced.
+- AI Usage League: the guide, the Community tab and an empty Circles tab now say
+  that each way of opening the League (`127.0.0.1`, `localhost`, another
+  browser, the Mac app sidebar, the Mac app’s Cards & settings) is a separate
+  client with its own credential and circle keys; the Community tab names the
+  client it is open in, and the guide says what to do if you have used several.
 
 ### Security
 

@@ -10,11 +10,29 @@ export const rates = new Map([
   ['claude-opus-4-6', [5, 0.5, 25, 6.25]],
 ]);
 export const sources = { codex: 'Codex', claude: 'Claude Code', kimi: 'Kimi Code', antigravity: 'Antigravity' };
-// Keep private aliases and custom route names out of exported counters.
+// Keep private aliases and custom route names out of exported counters: a name
+// passes only in the form its vendor publishes.
+const published = [
+  /^gpt-\d+(?:\.\d+)?o?(?:-(?:codex|sol|astra|mini|nano|pro|max)){0,2}$/,
+  /^o\d(?:-(?:mini|pro))?$/,
+  /^claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?$/,
+  /^claude-\d+(?:-\d+)?-(?:sonnet|opus|haiku)$/,
+  /^gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-lite)?(?:-preview|-n|-r|-tiered-high)?$/,
+  /^kimi-k\d+(?:\.\d+)?(?:-pro|-flash)?$/,
+];
 export function modelBucket(id) {
   if (typeof id !== 'string') return 'other';
   const name = id.toLowerCase().replace(/^kimi-code\/k/, 'kimi-k');
-  return rates.has(name) || /^(?:gpt-\d+(?:\.\d+)?(?:-codex|-sol|-astra)?|claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?|gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-n|-r|-tiered-high)?|kimi-k\d+(?:\.\d+)?(?:-pro)?)$/.test(name) ? name : 'other';
+  return rates.has(name) || published.some((form) => form.test(name)) ? name : 'other';
+}
+// A nickname or circle name as it is kept, or null: letters and digits of any
+// script with the marks that belong to them (Thai and Hindi vowels, an accent
+// typed apart), and the punctuation names are written with. One rule for the
+// page and the service.
+export function label(text) {
+  if (typeof text !== 'string') return null;
+  const name = text.normalize('NFC').replace(/\u3000/g, ' ').trim();
+  return /^[\p{L}\p{N}]\p{M}*(?:[\p{L}\p{N}]\p{M}*|[ _.'’·・-])*$/u.test(name) && [...name].length <= 24 ? name : null;
 }
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 export function periods(ms) {

@@ -41,6 +41,9 @@ export function countRows(data,r) {
 const by=id=>document.getElementById(id);
 const num=n=>n.toLocaleString('en-US');
 const short=n=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(n);
+// A benchmark score as its source means it: published fractions carry binary noise.
+const benchScore=n=>String(Number(n.toFixed(4)));
+const capacity=n=>n?short(n):'—';
 function el(parent,tag,text,cls) {
   const node=document.createElement(tag);
   if(text!==undefined)node.textContent=written(text);
@@ -61,6 +64,7 @@ function select(p,items,current,change) {
 function modal(title) {
   const dlg=document.querySelector('dialog'),body=dlg.querySelector('article');
   by('subject').textContent=written(title);body.replaceChildren();
+  dlg.setAttribute('aria-labelledby','subject');
   if(!dlg.open)dlg.showModal();
   dlg.scrollTop=0;
   return body;
@@ -117,7 +121,8 @@ function chart(p,days,t){
 }
 function hero(label,value,note,stats=[],seed=4) {
   const h=by('hero');h.replaceChildren();
-  ribbon(el(h,'canvas'),seed);el(h,'div',label,'eyebrow');
+  const art=el(h,'canvas');art.setAttribute('aria-hidden','true');
+  ribbon(art,seed);el(h,'div',label,'eyebrow');
   el(h,'h1',value);el(h,'p',note);
   const strip=div(h,'strip');
   for(const [k,v] of stats){const cell=div(strip,'metric');el(cell,'small',k);el(cell,'b',v);}
@@ -151,25 +156,48 @@ function portraits(service){
   }
   return {icon,toggle(){enabled=!enabled;return enabled;},on:()=>enabled};
 }
+// Rebuilding a block removes the control that holds the keyboard focus, and
+// the focus falls to the page. Call this before rebuilding: the function it
+// returns gives the focus to the control that reads the same afterwards, or
+// that stands in the same place.
+function holdFocus(...blocks){
+  const controls=block=>[...block.querySelectorAll('button,select,input,a[href],summary')];
+  const held=document.activeElement,block=blocks.find(b=>b.contains(held));
+  if(!block)return ()=>{};
+  const at=controls(block).indexOf(held);
+  return ()=>{
+    const now=controls(block),same=x=>x?.tagName===held.tagName&&x.textContent===held.textContent;
+    const next=same(now[at])?now[at]:now.find(same)??now[at];
+    if(next&&!next.disabled)next.focus({preventScroll:true});
+  };
+}
+// The place of every entry of a board and the sum its shares are taken from.
+// Ties share a place. A trial row (`mine`) is a guess laid beside the board:
+// it takes no place from the others and adds nothing to the shares.
+export function boardPlaces(rows){
+  const data=rows.filter(x=>!x.mine),places=new Map();
+  let position=1;
+  data.forEach((x,i)=>{
+    if(i&&data[i-1].value!==x.value)position=i+1;
+    places.set(x,x.place??position);
+  });
+  return {data,places,total:data.reduce((s,x)=>s+x.value,0)};
+}
 // A local sort is a view of the selected sample. Keep the original positions,
 // including ties and filtered-out accounts. Never add the trial score to shares.
+// The reader's own entry on a board (`self`) is lit like the trial row and pinned
+// to the page, but ranked and shared like any other.
 function standingsGrid(parent,items,t,kind,state={},universe=items){
   if(!items.length)return;
   const names={humans:t('Account','账号'),models:t('Model','模型'),agents:t('Agent','工具'),groups:t('Circle','圈子')};
-  const data=universe.filter(x=>!x.mine);
-  const total=data.reduce((s,x)=>s+x.value,0);
+  const {data,places:original,total}=boardPlaces(universe);
   const hasCost=data.some(x=>Number.isFinite(x.cost)),hasUsers=data.some(x=>Number.isFinite(x.users));
   const extra=hasUsers?'users':hasCost?'cost':'';
 
   const block=div(parent,'standings'+(extra?' extended':''));
-  const original=new Map();
-  let position=1;
-  data.forEach((x,i)=>{
-    if(i&&data[i-1].value!==x.value)position=i+1;
-    original.set(x,x.place??position);
-  });
   const limit=20;
   function draw(scroll=false){
+    const refocus=holdFocus(block);
     block.replaceChildren();
     const head=div(block,'scoreRow scoreHead');
     const sort=state.sort===extra&&extra?extra:'value';
@@ -184,11 +212,11 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
     const list=sort==='value'?items:[...items].sort((a,b)=>(b[sort]??-1)-(a[sort]??-1));
     const pages=Math.ceil(list.length/limit),page=Math.min(state.page||0,pages-1);
     const shown=list.slice(page*limit,(page+1)*limit);
-    const mine=items.find(x=>x.mine);
+    const mine=items.find(x=>x.mine||x.self);
     if(mine&&!shown.includes(mine))shown.push(mine);
     for(const x of shown){
       const rank=x.place??original.get(x);
-      const line=div(block,'scoreRow'+(x.mine?' mine':''));
+      const line=div(block,'scoreRow'+(x.mine||x.self?' mine':''));
       const badge=el(line,'em',(x.mine?'≈':'')+rank);
       if(!x.mine&&rank<=3)badge.className='podium p'+rank;
       const title=div(line,x.portrait?'handle':'');
@@ -218,6 +246,7 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
       btn(foot,'›',()=>go(page+1)).disabled=page===pages-1;
     }
     if(scroll)block.scrollIntoView({block:'start'});
+    refocus();
   }
   draw();
 }
@@ -301,9 +330,10 @@ function matrix(host,columns,rows,open,t){
   search.type='search';search.placeholder=t('Filter models','筛选模型');
   const wrap=div(host,'matrix'),table=el(wrap,'table'),head=el(el(table,'thead'),'tr'),body=el(table,'tbody');
   let sort=1,desc=true,limit=25;
-  const buttons=columns.map(([,label],i)=>btn(el(head,'th'),label,()=>{
-    desc=sort===i?!desc:i!==0;sort=i;draw();
-  }));
+  const buttons=columns.map(([,label],i)=>{
+    const cell=el(head,'th');cell.scope='col';
+    return btn(cell,label,()=>{desc=sort===i?!desc:i!==0;sort=i;draw();});
+  });
   function draw(){
     const key=columns[sort][0];
     const visible=rows.filter(x=>x.name.toLowerCase().includes(search.value.trim().toLowerCase()));
@@ -324,7 +354,7 @@ function matrix(host,columns,rows,open,t){
         const td=el(tr,'td'),value=x[id];
         if(!i){btn(td,value,()=>open(x),'person');return;}
         td.textContent=written(value==null?'—':format?format(value):String(value));
-        if(value!=null)td.title=String(value);
+        if(typeof value==='number')td.title=value.toLocaleString('en-US',{maximumFractionDigits:20});
       });
     }
     if(limit<visible.length){
@@ -349,9 +379,9 @@ function modelGrid(root,db,model,t){
   ];
   const benchmarks=db.benchmarks.map((b,i)=>{
     const hits=new Map();
-    for(const score of b.results)if(score.modelKey&&Number.isFinite(score.score))hits.set(score.modelKey,Math.max(hits.get(score.modelKey)??-Infinity,score.score));
+    for(const run of b.results)if(run.modelKey&&Number.isFinite(run.score))hits.set(run.modelKey,Math.max(hits.get(run.modelKey)??-Infinity,run.score));
     for(const x of rows)x['score'+i]=hits.get(x.modelKey);
-    return ['score'+i,b.name==='Epoch Capabilities Index'?'ECI':b.name,n=>Number(n.toFixed(4))];
+    return ['score'+i,b.name==='Epoch Capabilities Index'?'ECI':b.name,benchScore];
   });
   groups.push(benchmarks);
   const titles=t(['Capability','Pricing','Benchmark scores'],['能力','价格','基准得分']);
@@ -377,7 +407,7 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
   if(pool?.names.length&&service?.profile){
     const picker=div(root,'tools');
     const input=el(picker,'input');input.type='search';input.placeholder=t('Find cached handle','查找缓存昵称');
-    const names=el(picker,'select');
+    const names=el(picker,'select');names.setAttribute('aria-label',t('Account','账号'));
     function filter(){
       const needle=input.value.trim().replace(/^@/,'').toLowerCase();
       names.replaceChildren();
@@ -408,6 +438,7 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
   const header=div(box,'line');
   el(header,'h3',t('Adoption','使用率'));
   const choice=select(header,[['model',t('Models','模型')],['source',t('Agents','工具')]],'model',draw);
+  choice.setAttribute('aria-label',t('Group by','分组方式'));
   const host=div(box);
   function draw(){
     const tools=choice.value==='source';
@@ -425,7 +456,7 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
 function library(root,db,t) {
   const tabs=['models','benchmarks','matrix'];
   const labels=[t('Model catalog','模型库'),t('Benchmarks','基准测试'),t('Model matrix','模型数据表')];
-  hero('Models  /  models.dev',db.models.length+' '+t('models','个模型'),
+  hero(t('Models','模型')+'  /  models.dev',db.models.length+' '+t('models','个模型'),
       t('List prices in USD per million tokens. Check the snapshot date.','每百万 Token 的美元标价，注意快照日期。'),
       [[t('Benchmarks','基准'),db.benchmarks.length],[t('Price snapshot','价格快照'),db.pricesAt.slice(0,10)]],5);
   const tools=div(root,'tools'),filter=div(root,'tools'),grid=div(root,'grid');
@@ -445,7 +476,7 @@ function library(root,db,t) {
   function scores(p,m){
     for(const b of db.benchmarks){
       const hits=b.results.filter(r=>r.modelKey===m.modelKey);
-      if(hits.length)el(p,'p',b.name+' · '+b.date+' · '+hits.map(x=>[x.score,x.effort,x.agent].filter(v=>v!=null).join(' ')).join(' / '));
+      if(hits.length)el(p,'p',b.name+' · '+b.date+' · '+hits.map(x=>[benchScore(x.score),x.effort,x.agent].filter(v=>v!=null).join(' ')).join(' / '));
     }
   }
   function compareTools(){
@@ -453,13 +484,13 @@ function library(root,db,t) {
     for(const m of compare)btn(compareBar,m.name+' ×',()=>{compare=compare.filter(x=>x!==m);compareTools();});
     if(compare.length>1)btn(compareBar,t('Compare','对比'),()=>{
       const p=modal(t('Model comparison','模型对比'));
-      for(const m of compare){el(p,'h2',m.name);el(p,'p',t('Context','上下文')+' '+(m.context??'—')+' · '+t('Output','输出')+' '+(m.maxOutput??'—'));scores(p,m);prices(p,m);}
+      for(const m of compare){el(p,'h2',m.name);el(p,'p',t('Context','上下文')+' '+capacity(m.context)+' · '+t('Output','输出')+' '+capacity(m.maxOutput));scores(p,m);prices(p,m);}
     },'primary');
   }
   function model(m){
     const p=modal(m.name);
     el(p,'p',m.modelKey+' · '+(m.releaseDate??'—'));
-    el(p,'h3',t('Context','上下文')+' '+(m.context??'—')+' · '+t('Output','输出')+' '+(m.maxOutput??'—'));
+    el(p,'h3',t('Context','上下文')+' '+capacity(m.context)+' · '+t('Output','输出')+' '+capacity(m.maxOutput));
     btn(p,t('Add to comparison (up to 3)','加入对比（最多 3 个）'),()=>{
       if(!compare.includes(m) && compare.length<3)compare.push(m);
       compareTools();document.querySelector('dialog').close();
@@ -469,7 +500,7 @@ function library(root,db,t) {
   function draw(){
     grid.replaceChildren();
     const needle=input.value.trim().toLowerCase();
-    const hits=items.filter(x=>x.slice(0,3).join(' ').toLowerCase().includes(needle));
+    const hits=items.filter(([name,kicker,desc,,key])=>[name,kicker,desc,key].join(' ').toLowerCase().includes(needle));
     for(const [name,kicker,desc,open] of hits.slice(0,limit)){
       const card=btn(grid,'',open,'item');
       el(card,'small',kicker,'eyebrow');el(card,'b',name);el(card,'p',desc);
@@ -491,20 +522,21 @@ function library(root,db,t) {
         if(order==='context')rows.sort((a,b)=>b.context-a.context);
         else rows.sort((a,b)=>(b.releaseDate??'').localeCompare(a.releaseDate??''));
         items=rows.map(m=>[m.name,m.releaseDate??m.modelKey,
-          (m.context?short(m.context):'—')+' '+t('context','上下文')+' · '+m.offerings.length+' '+t('offers','种报价')+' · '+(m.offerings[0]?.provider??''),()=>model(m)]);
+          capacity(m.context)+' '+t('context','上下文')+' · '+m.offerings.length+' '+t('offers','种报价')+' · '+(m.offerings[0]?.provider??''),()=>model(m)]);
         draw();
       };
       const sort=select(options,[['new',t('Newest','最新')],['context',t('Context size','上下文长度')]] ,'new',update);
-      select(options,[['',t('All capabilities','全部能力')],['reasoning',t('Reasoning','推理')],['toolCall',t('Tool calling','工具调用')],['openWeights',t('Open weights','开放权重')]],'',v=>{capability=v;limit=24;update(sort.value);});
+      sort.setAttribute('aria-label',t('Sort by','排序方式'));
+      select(options,[['',t('All capabilities','全部能力')],['reasoning',t('Reasoning','推理')],['toolCall',t('Tool calling','工具调用')],['openWeights',t('Open weights','开放权重')]],'',v=>{capability=v;limit=24;update(sort.value);}).setAttribute('aria-label',t('Capability','能力'));
       update('new');
     }else if(tab==='benchmarks'){
       const update=key=>{
         const b=db.benchmarks.find(x=>x.id===key);
-        items=b.results.map(r=>[r.name,b.source+' · '+b.date,[r.score,r.effort,r.agent].filter(x=>x!=null).join(' · '),()=>{
-          const p=modal(b.name);el(p,'b',r.name+' · '+r.score);el(p,'p',[r.modelKey,r.mapping,b.date].filter(Boolean).join(' / '));b.urls.forEach(u=>linkText(p,u));
-        }]);draw();
+        items=b.results.map(r=>[r.name,b.source+' · '+b.date,[benchScore(r.score),r.effort,r.agent].filter(x=>x!=null).join(' · '),()=>{
+          const p=modal(b.name);el(p,'b',r.name+' · '+benchScore(r.score));el(p,'p',[r.modelKey,r.mapping,b.date].filter(Boolean).join(' / '));b.urls.forEach(u=>linkText(p,u));
+        },r.modelKey]);draw();
       };
-      select(options,db.benchmarks.map(b=>[b.id,b.name]),db.benchmarks[0].id,update);update(db.benchmarks[0].id);
+      select(options,db.benchmarks.map(b=>[b.id,b.name]),db.benchmarks[0].id,update).setAttribute('aria-label',t('Benchmark','基准测试'));update(db.benchmarks[0].id);
     }
     draw();
   }
@@ -998,8 +1030,20 @@ function modelPanel(root,rows,t,group='model',initialLimit=10){
       btn(body,t('Show more','查看更多')+' ('+list.length+')',()=>{limit+=40;draw(metric);});
     }
   }
-  if(cost)select(head,[['total',t('Tokens','Tokens')],['cost',t('Cost','成本')]],'total',draw);
+  if(cost)select(head,[['total',t('Tokens','Tokens')],['cost',t('Cost','成本')]],'total',draw).setAttribute('aria-label',t('Measure','度量'));
   draw('total');
+}
+// The rows of one tool on one day, a line per model and device. A row is one
+// session, so forty sessions on a model would be forty lines that read alike.
+export function modelLines(items){
+  const lines=new Map();
+  for(const x of items){
+    const id=x.model+'\n'+(x.device??'');
+    const line=lines.get(id)??{model:x.model,device:x.device,rows:[],total:0};
+    line.rows.push(x);line.total+=x.total;
+    lines.set(id,line);
+  }
+  return [...lines.values()].sort((a,b)=>b.total-a.total);
 }
 function dayDetails(box,input,d,t){
   box.replaceChildren();
@@ -1036,7 +1080,6 @@ function dayDetails(box,input,d,t){
     const total=items.reduce((sum,x)=>sum+x.total,0);
     const hasCost=items.every(x=>Number.isFinite(x.cost));
     const cost=hasCost?items.reduce((sum,x)=>sum+x.cost,0):null;
-    items.sort((a,b)=>b.total-a.total);
     return {source,items,total,cost};
   }).sort((a,b)=>b.total-a.total);
   const listWrap=div(box,'client-list');
@@ -1047,15 +1090,18 @@ function dayDetails(box,input,d,t){
     const dot=el(cLeft,'span',undefined,'client-dot');dot.style.background=clientColor(group.source);
     el(cLeft,'b',sourceName(group.source));
     el(cHead,'small',short(group.total)+(group.cost!=null?' · '+money(group.cost):''));
-    for(const x of group.items){
+    for(const x of modelLines(group.items)){
+      const sum=key=>x.rows.every(y=>Number.isFinite(y[key]))?x.rows.reduce((a,y)=>a+y[key],0):null;
+      const cost=sum('cost'),messages=sum('messages');
       const mRow=div(card,'client-model');
       const top=div(mRow,'client-model-top');
       el(top,'span',x.model);
-      el(top,'strong',Number.isFinite(x.cost)?money(x.cost):short(x.total)).title=num(x.total);
+      el(top,'strong',cost!=null?money(cost):short(x.total)).title=num(x.total);
       const parts=[short(x.total)+t(' tokens',' tokens')];
-      const m=breakdown([x],r,x.total);
+      const m=breakdown(x.rows,r,x.total);
       if(m)parts.push(...shortLabels.map((lbl,i)=>(i===4&&!m.known)?'':(m.parts[i]>0?lbl+' '+short(m.parts[i]):'')).filter(Boolean));
-      if(Number.isFinite(x.messages)&&x.messages>0)parts.push(num(x.messages)+' '+t('messages','条消息'));
+      if(messages>0)parts.push(num(messages)+' '+t('messages','条消息'));
+      if(x.rows.length>1)parts.push(x.rows.length+' '+t('sessions','个会话'));
       if(x.device)parts.push(x.device==='local'?t('Local','本机'):x.device);
       el(mRow,'small',parts.join(' · '));
     }
@@ -1138,7 +1184,7 @@ function devicesTable(root,deviceList,t){
   const wrap=div(box,'devices-wrap');
   const tbl=el(wrap,'table',undefined,'devices-table');
   const thead=el(el(tbl,'thead'),'tr');
-  for(const col of [t('Device','设备'),t('Tokens','Tokens'),t('Cost','成本'),t('Active days','活跃天数')])el(thead,'th',col);
+  for(const col of [t('Device','设备'),t('Tokens','Tokens'),t('Cost','成本'),t('Active days','活跃天数')])el(thead,'th',col).scope='col';
   const tbody=el(tbl,'tbody');
   for(const d of [...deviceList].sort((a,b)=>b.totalTokens-a.totalTokens)){
     const tr=el(tbody,'tr');
@@ -1161,12 +1207,12 @@ function trend(root,rows,t,open,comparison=false){
   const uniqueDates=new Set(rows.map(x=>x.date)).size;
   let key=comparison?'source':'model',windowSize=(!comparison&&uniqueDates>90)?30:1,metric='total',filter='',reverse=false;
   if(!comparison){
-    select(tools,[['model',t('By model','按模型')],['source',t('By tool','按工具')]],key,v=>{key=v;draw();});
+    select(tools,[['model',t('By model','按模型')],['source',t('By tool','按工具')]],key,v=>{key=v;draw();}).setAttribute('aria-label',t('Group by','分组方式'));
     const providers=[...new Set(rows.map(x=>x.source))];
-    select(tools,[['',t('All tools','全部工具')],...providers.map(x=>[x,sourceName(x)])],'',v=>{filter=v;draw();});
-    if(rows.every(x=>Number.isFinite(x.cost)))select(tools,[['total',t('Tokens','Tokens')],['cost',t('Cost','成本')]],metric,v=>{metric=v;draw();});
+    select(tools,[['',t('All tools','全部工具')],...providers.map(x=>[x,sourceName(x)])],'',v=>{filter=v;draw();}).setAttribute('aria-label',t('Tool','工具'));
+    if(rows.every(x=>Number.isFinite(x.cost)))select(tools,[['total',t('Tokens','Tokens')],['cost',t('Cost','成本')]],metric,v=>{metric=v;draw();}).setAttribute('aria-label',t('Measure','度量'));
   }
-  select(tools,[['1',t('Daily','每日')],['7',t('7d average','7 日均值')],['30',t('30d average','30 日均值')]],String(windowSize),v=>{windowSize=Number(v);draw();});
+  select(tools,[['1',t('Daily','每日')],['7',t('7d average','7 日均值')],['30',t('30d average','30 日均值')]],String(windowSize),v=>{windowSize=Number(v);draw();}).setAttribute('aria-label',t('Averaging','平均方式'));
   const flip=btn(tools,'⇄',()=>{reverse=!reverse;flip.setAttribute('aria-pressed',reverse);draw();});
   flip.title=t('Reverse time','反转时间顺序');
   function draw(){
@@ -1581,7 +1627,7 @@ export function auditRows(rows,graph,r,filter=''){
 
 function auditPanel(root,input,r,t,state){
   const box=div(root,'block audit'),top=div(box,'line'),title=div(top);
-  el(title,'small','LOCAL   /   RECONCILIATION','eyebrow');
+  el(title,'small',t('Local','本机')+'   /   '+t('Reconciliation','对账'),'eyebrow');
   el(title,'h3',t('Check token counts','用量对账'));
   const tools=div(top,'tools'),error=el(box,'small');
   error.setAttribute('role','status');error.hidden=true;
@@ -1611,7 +1657,7 @@ function auditPanel(root,input,r,t,state){
     if(state.graph)btn(tools,t('Clear report','移除报告'),()=>{state.graph=null;state.filter='';state.external=false;draw();});
     if(graph){
       const panel=div(body,'tools');
-      select(panel,[['',t('All supported tools','全部已支持工具')],...Object.entries(auditNames)],state.filter,v=>{state.filter=v;draw();});
+      select(panel,[['',t('All supported tools','全部已支持工具')],...Object.entries(auditNames)],state.filter,v=>{state.filter=v;draw();}).setAttribute('aria-label',t('Tool','工具'));
       el(panel,'small',t('Compare dates as recorded. Check timezone, devices and tools before interpreting differences.','按报告原日期匹配。请核对时区、设备范围和工具。'));
       if(graph.ignored)el(panel,'small',t('Excluded unsupported tokens in file · ','文件中未支持工具的用量已排除 · ')+num(graph.ignored));
     }
@@ -1735,7 +1781,8 @@ function profileView(root,input,r,t,mode,s,ctx){
       }
       page();
     }
-    const order=select(top,[['new',t('Newest','最近')],['peak',t('Most tokens','用量最高')]],'new',draw);search.oninput=()=>draw(order.value);draw('new');return;
+    const order=select(top,[['new',t('Newest','最近')],['peak',t('Most tokens','用量最高')]],'new',draw);
+    order.setAttribute('aria-label',t('Sort by','排序方式'));search.oninput=()=>draw(order.value);draw('new');return;
   }
   const part=div(root,'tokscale-grid'),leftCol=div(part,'stack'),rightCol=div(part,'stack');
   const inspect=d=>{
@@ -1758,6 +1805,8 @@ function profileView(root,input,r,t,mode,s,ctx){
   }
 }
 
+// Returns the function that redraws the page once the collector has other
+// public standings, or has begun or ended a download of them.
 export function mount(data,db,service) {
   const scope=by('scope'),root=by('view'),nav=by('nav');
   // The app names the language. A browser lists what its user reads.
@@ -1797,7 +1846,8 @@ export function mount(data,db,service) {
     const seed=Array.from(name||'@').reduce((n,ch)=>(n*31+ch.codePointAt(0))>>>0,0);
     tile.style.setProperty('--h',String(160+seed%118));
     tile.textContent=(name||'??').replace(/^@/,'').slice(0,2).toUpperCase();
-    if(!avatarId||!/^\d{1,16}$/.test(avatarId)||!service?.avatar)return;
+    // A portrait is a request to GitHub: only after "Load GitHub avatars".
+    if(!portraitsUI.on()||!avatarId||!/^\d{1,16}$/.test(avatarId)||!service?.avatar)return;
     const apply=url=>{
       if(tile.isConnected&&url?.startsWith('data:image/')){
         const img=el(tile,'img');img.alt='';img.src=url;img.onerror=()=>img.remove();
@@ -1834,17 +1884,26 @@ export function mount(data,db,service) {
     mode='usage';
     if(!person.input&&!person.member&&service?.profile)loadPublicProfile(person);
     render();window.scrollTo(0,0);
+    // A profile is another view: the keyboard starts at its first control, Back.
+    nav.querySelector('button').focus({preventScroll:true});
   }
   function back(){
-    const prev=person.previous,restore=person.restore;
+    const prev=person.previous,restore=person.restore,opened=person.name+'  ›';
     [preset,start,end,remote]=prev;
     person=null;mode="usage";render(restore);window.scrollTo(0,prev[4]);
+    // The keyboard returns to the row the profile was opened from, if it is drawn again.
+    [...root.querySelectorAll('button.person')].find(row=>row.textContent===opened)?.focus({preventScroll:true});
   }
   function member(x,restore){
     const utc=Object.fromEntries(Object.entries(x.history??{}).map(([d,v])=>[d,v*1000]));
     enter({name:x.name,score:x.thousands*1000,input:{rows:[],utc,mix:[]},member:true,restore});
   }
   function render(restore){
+    const refocus=holdFocus(nav,scope,root);
+    paint(restore);
+    refocus();
+  }
+  function paint(restore){
     const version=++revision;
     document.documentElement.lang=language;
     document.documentElement.dir=language==='ar'?'rtl':'ltr';
@@ -1885,6 +1944,9 @@ export function mount(data,db,service) {
     const {total,days}=stats;
     const coverage=days.length?days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
+    // The names in quotation marks are controls of the report page, which is in English.
+    if(!person&&data.sample&&!data.rows.length)el(scope,'small',t('The sample stays on the report page. Use “Read local logs” there to fill this view.','示例数据只显示在报告页。请在报告页点击“Read local logs”，这里才会有数据。'),'advice');
+    else if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
     const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+t('Observed dates ','实际记录 ')+coverage;
 
     const own={audit,self:true,local:data,switch:switchMode,note};
@@ -1897,6 +1959,7 @@ export function mount(data,db,service) {
             :t('Loading full Tokscale profile, contribution graph, models and devices…','正在加载 Tokscale 完整资料、贡献热力图、模型与设备明细…'));
         if(p.fetching){
           const sk=div(root,'block');
+          sk.setAttribute('role','status');sk.setAttribute('aria-label',t('Reading…','读取中…'));
           el(sk,'div',undefined,'skeleton skeleton-big');
           el(sk,'div',undefined,'skeleton skeleton-bar');
         }else{
@@ -1932,18 +1995,19 @@ export function mount(data,db,service) {
     const api={restore,member,root,btn,el,div,select,modal,close,t,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision};
     if(tab==='circles'){
       if(service?.manage && !data.readOnly)return service.manage(api);
-      hero('Circles  /  Read only',t('Private mode','私人只读模式'),t('No membership or submission key on this client.','此客户端不创建成员身份，不提交用量。'));
+      hero(t('Circles','我的圈子')+'  /  '+t('Read only','只读'),t('Private mode','私人只读模式'),t('No membership or submission key on this client.','此客户端不创建成员身份，不提交用量。'));
       el(root,'p',t('View listed circle totals under Leaderboards → Groups. Private leaderboards require membership.','在「排行榜 → 圈子」查看自愿公开的圈子总榜。私密榜只向成员开放。'));return;
     }
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
     if(tab==='tracker'||tab==='history')return profileView(root,data,r,t,mode,stats,own);
     const bar=div(root,'tools');
-    for(const [k,title] of [['humans',t('Humans','用户')],['models',t('Models','模型')],['agents',t('Agents','工具')],['groups',t('Groups','圈子')]]){
+    const kinds={humans:t('Humans','用户'),models:t('Models','模型'),agents:t('Agents','工具'),groups:t('Groups','圈子')};
+    for(const [k,title] of Object.entries(kinds)){
       btn(bar,title,()=>{kind=k;if(k==='groups')board='open';render();}).setAttribute('aria-pressed',kind===k);
     }
     const choices=[['open',t('Open League · voluntary','公开联赛 · 自愿参加')]];
     if(kind!=='groups')choices.unshift(['local',kind==='humans'?t('Tokscale · cached','Tokscale · 已缓存'):t('My usage','我的用量')]);
-    select(bar,choices,board,v=>{board=v;render();});
+    select(bar,choices,board,v=>{board=v;render();}).setAttribute('aria-label',t('Board','榜单'));
     if(kind==='groups'&&!data.readOnly)btn(bar,t('My circles','我的圈子'),()=>{tab='circles';render();});
     if(board==='local' && kind!=='humans'){
       const rows=rowsFor(kind);
@@ -1983,6 +2047,7 @@ export function mount(data,db,service) {
         btn(controls,'‹',()=>browse(page-1)).disabled=loading||page<=1;
         el(controls,'span',page+' / '+Math.max(1,totalPages));
         btn(controls,'›',()=>browse(page+1)).disabled=loading||page>=totalPages||page>=999;
+        if(!live.users.length)el(root,'p',t('No accounts on this page.','这一页没有账号。'));
         standingsGrid(root,live.users.map(({username,totalTokens,totalCost},i)=>({cost:totalCost,place:100*(page-1)+i+1,name:'@'+username,
           value:totalTokens,open:()=>enter({name:'@'+username,score:totalTokens,live:true,fetched:live.fetched,place:100*(page-1)+i+1,key:r.key})})),t,kind);
         return;
@@ -1990,9 +2055,20 @@ export function mount(data,db,service) {
       const b=data.boards?.find(b=>b.period===r.key);
       const size=b?.scores.length;
       const rank=total && size ? 1+b.scores.filter(v=>v>total).length:null;
+      // The collector keeps a board for today, this month and last month.
+      const kept=['today','month','previous'].includes(r.id),source=data.downloads;
       hero('Tokscale  /  '+t('local estimate','本地试排'),rank?'#'+rank+' / '+(size+1):'—',
-        size?note:t('No verified snapshot for this range. Select Open League or use a cached day or month.','该区间没有完整快照。可选公开联赛或已缓存的日榜、月榜。'),
+        size?note:source?.busy?t('Downloading public standings…','正在下载公开榜单…'):
+        !kept?t('No verified snapshot for this range. Select Open League or use a cached day or month.','该区间没有完整快照。可选公开联赛或已缓存的日榜、月榜。'):
+        source?.enabled===false?t('Public downloads are paused, so there is no snapshot.','公开榜单下载已暂停，因此没有快照。'):
+        t('No snapshot for this period yet. Public standings are downloaded once a day.','该周期暂无快照。公开榜单每天下载一次。'),
         [[t('Local tokens','本机用量'),total?short(total):'—'],[t('Public accounts','公开账号'),size??'—'],[t('Board tokens','全榜用量'),size?short(b.scores.reduce((sum,n)=>sum+n,0)):'—']]);
+      if(!size&&kept&&source?.enabled&&!source.busy){
+        // The collector does not carry out a refresh within two minutes of the last one.
+        const rest=source.last+120000-Date.now();
+        btn(root,t('Refresh public standings','刷新公开榜单'),data.refresh,'primary').disabled=rest>0;
+        if(rest>0)setTimeout(()=>{if(version===revision)render();},rest);
+      }
       if(size){
         const rows=snapshotRows(b).map(({name,value,place})=>({
           name:name?'@'+name:t('Name not cached','未缓存昵称'),value,place,
@@ -2050,7 +2126,7 @@ export function mount(data,db,service) {
       remote.limited?t('Waiting for 20 entries for this exact period.','此区间不足 20 份公开成绩。'):t('No volunteered breakdowns.','尚无自愿公开的分类数据。'));
     const localK=Math.floor(total/1000);
     const trial=kind==='humans' && localK && entries.length ? 1+entries.filter(x=>x.value>localK*1000).length:null;
-    hero('Open League   /   '+kind,trial?'#'+trial+' / '+(entries.length+1):entries.length?entries[0].name:'—',hint,
+    hero(t('Open League','公开联赛')+'   /   '+kinds[kind],trial?'#'+trial+' / '+(entries.length+1):entries.length?entries[0].name:'—',hint,
       entries.length?[[t('Entries','条目'),entries.length],[t('Tokens','Tokens'),short(entries.reduce((s,x)=>s+x.value,0))],
         ...(trial?[[t('Trial rank','试排'),t('Local only','仅本机')]]:[])]:[]);
     standingsGrid(root,entries,t,kind);
@@ -2058,4 +2134,10 @@ export function mount(data,db,service) {
   }
   render();
   if(data.card)by('share-card')?.click();
+  return downloads=>{
+    data.downloads=downloads;data.boards=downloads.boards;
+    // Models and Circles show no public standings: a redraw there would only
+    // empty a search box, or ask the League service for the open board again.
+    if(person||!['library','circles'].includes(tab))render();
+  };
 }

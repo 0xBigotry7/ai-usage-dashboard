@@ -6,9 +6,11 @@ import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { scan, serveLeague } from '../collector/league/route.mjs';
 import {
   merge,
+  modelBucket,
   periods,
   submission,
   summarize,
@@ -180,6 +182,96 @@ test('League scanner rejects ambient requests and foreign origins before file ac
   }
 });
 
+// One request to the League route as the page sends it, answered by `get` in
+// place of the public services.
+async function leagueRoute(path, get, board = { command: async () => ({ enabled: true, boards: [] }) }) {
+  const url = new URL('http://127.0.0.1:4317/league/' + path);
+  const reply = { status: 0, body: '' };
+  await serveLeague(
+    { headers: { origin: url.origin, 'x-league-local': 'scan' }, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
+    { setHeader() {}, writeHead(status) { reply.status = status; }, end(body = '') { reply.body = String(body); } },
+    url,
+    { board, get },
+  );
+  return { status: reply.status, json: reply.body ? JSON.parse(reply.body) : null };
+}
+
+test('A live board page is passed on only with whole page counts', async () => {
+  const users = [{ username: 'ada', totalTokens: 9000, totalCost: 1.5 }, { username: 'bo', totalTokens: 4000, totalCost: 'free' }];
+  const page = (pagination) => leagueRoute('page/all/1', async () =>
+    Response.json({ users, pagination, period: 'all', sortBy: 'tokens' }));
+  const whole = { page: 1, limit: 100, totalUsers: 2, totalPages: 1 };
+  assert.deepEqual((await page({ ...whole, hasNext: false })).json, {
+    users: [{ username: 'ada', totalTokens: 9000, totalCost: 1.5 }, { username: 'bo', totalTokens: 4000 }],
+    pagination: whole, period: 'all', sortBy: 'tokens',
+  });
+  for (const pagination of [undefined, { page: 1, limit: 100, totalPages: 1 }, { ...whole, totalUsers: '2' },
+    { ...whole, totalPages: '1' }, { ...whole, totalUsers: -1 }, { ...whole, totalPages: 1.5 }])
+    assert.equal((await page(pagination)).status, 502, JSON.stringify(pagination));
+  const paused = await leagueRoute('page/all/1', () => assert.fail('A paused download asked the public board'),
+    { command: async () => ({ enabled: false, boards: [] }) });
+  assert.equal(paused.status, 403);
+});
+
+test('A public profile reaches the page with every field in the type it draws', async () => {
+  const day = { date: '2026-05-01', totals: { tokens: 1200 } };
+  const profile = (body) => leagueRoute('profile/ada', async (address) => address.endsWith('/devices')
+    ? Response.json({ devices: [] }) : Response.json(body),
+  { command: async () => ({ enabled: true, boards: [{ names: ['ada'] }] }) });
+  const sound = await profile({
+    contributions: [day], updatedAt: '2026-05-02T00:00:00Z',
+    user: { username: 'ada', displayName: 'Ada L.', createdAt: '2025-01-01T00:00:00Z', rank: 7,
+      avatarUrl: 'https://avatars.githubusercontent.com/u/42?v=4' },
+    stats: { totalTokens: 1200, totalCost: 0.5, activeDays: 1, sessionCount: 3, submissionCount: 2 },
+  });
+  assert.equal(sound.status, 200);
+  assert.deepEqual(sound.json.user, { username: 'ada', displayName: 'Ada L.', avatarId: '42', createdAt: '2025-01-01T00:00:00Z', rank: 7 });
+  assert.deepEqual([sound.json.stats.totalTokens, sound.json.stats.totalCost, sound.json.stats.sessionCount, sound.json.stats.submissionCount], [1200, 0.5, 3, 2]);
+  const bent = await profile({
+    contributions: [day], updatedAt: { at: 1 },
+    user: { username: 'ada', displayName: { name: 'Ada' }, createdAt: 5, rank: { place: 1 }, avatarUrl: 'https://example.com/u/42' },
+    stats: { totalTokens: '1200', totalCost: -1, activeDays: 1.5, sessionCount: [3], submissionCount: {} },
+  });
+  assert.equal(bent.status, 200);
+  assert.deepEqual(bent.json.user, { username: 'ada', displayName: null, avatarId: null, createdAt: null, rank: null });
+  assert.equal(bent.json.updatedAt, null);
+  assert.deepEqual(Object.values(bent.json.stats), Array(10).fill(null));
+  assert.equal((await profile({ contributions: 'none' })).status, 502);
+  const unseen = await leagueRoute('profile/stranger', () => assert.fail('A name from no board was looked up'));
+  assert.equal(unseen.status, 403);
+});
+
+test('A League scan reads every account of the source and names no account', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'league-accounts-'));
+  const before = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  t.after(async () => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  process.env.HOME = home;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  const turn = (id, output_tokens) => JSON.stringify({
+    timestamp: new Date(now).toISOString(), type: 'assistant', sessionId: id, requestId: id,
+    message: { id, model: 'claude-sonnet-4-6', usage: { input_tokens: 100, output_tokens } },
+  });
+  for (const [folder, id, output] of [['.claude', 'own', 200], ['.claude-team', 'team', 700]]) {
+    await mkdir(join(home, folder, 'projects'), { recursive: true });
+    await writeFile(join(home, folder, 'projects', id + '.jsonl'), turn(id, output));
+  }
+  await mkdir(join(home, '.usage-hub'));
+  await writeFile(join(home, '.usage-hub', 'desktop-connections.json'), JSON.stringify({ version: 1, sources: {
+    claude: { accounts: [{ key: 'team', alias: 'Northwind', values: { CLAUDE_CONFIG_DIR: join(home, '.claude-team') } }] },
+  } }));
+  const { status, json } = await leagueRoute('scan/claude', () => assert.fail('A scan asked a public service'));
+  assert.equal(status, 200);
+  assert.deepEqual(json.rows.map((row) => row.total).sort(), [300, 800]);
+  assert.equal(new Set(json.rows.map((row) => row.key)).size, 2);
+  assert.doesNotMatch(JSON.stringify(json), /Northwind|team|claude-team/);
+});
+
 test('League SQL enforces self-only replacement, ties, minimum population, group isolation and withdrawal', async (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -345,6 +437,17 @@ function publicPage(url) {
   return {period:params.get('period'),sortBy:'tokens',users,
     pagination:{page,limit:100,totalPages:2,totalUsers:101}};
 }
+
+test('The bundled catalog names every model and every benchmark run', async () => {
+  const catalog = JSON.parse(await readFile(new URL('../collector/league/atlas/catalog.json', import.meta.url), 'utf8'));
+  const named = (x) => typeof x.name === 'string' && x.name.trim() !== '';
+  assert.ok(catalog.models.length > 100 && catalog.benchmarks.length > 5);
+  assert.deepEqual(catalog.models.filter((m) => !named(m) || !m.modelKey), []);
+  for (const benchmark of catalog.benchmarks) {
+    assert.ok(named(benchmark) && benchmark.results.length, benchmark.id);
+    assert.deepEqual(benchmark.results.filter((r) => !named(r) || !Number.isFinite(r.score)), [], benchmark.id);
+  }
+});
 
 test('Tokscale reads every public page independently of local rank and preserves ties', async () => {
   const calls = [];
@@ -606,6 +709,37 @@ test('Local history retains high-water counters across rotation, rollback and co
   await kimi([{...fixture,source:'kimi'}],{});
   assert.deepEqual((await kimi([],{KIMI_CODE_HOME:'moved'})).rows,[]);
   assert.equal((await kimi([],{KIMI_CODE_HOME:join('home','.kimi-code')})).rows.length,1);
+});
+
+test('Model names keep their published form, and anything else stays out', () => {
+  for (const name of ['gpt-5', 'gpt-5.4-mini', 'gpt-5.1-codex-max', 'gpt-5.1-codex-mini', 'gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini',
+    'claude-haiku-4-5', 'claude-3-7-sonnet', 'claude-3-5-haiku', 'gemini-2.5-flash', 'gemini-2.5-flash-lite',
+    'gemini-3-pro-preview', 'kimi-k3.1-pro', 'kimi-k3.2-flash'])
+    assert.equal(modelBucket(name), name);
+  assert.equal(modelBucket('kimi-code/k3.2-flash'), 'kimi-k3.2-flash');
+  for (const name of ['acme-internal-gpt', 'gpt-5-acme', 'o3-acme', 'my-claude-3-7-sonnet', 'router/gpt-5', 'gemini-pro-team', 7])
+    assert.equal(modelBucket(name), 'other');
+});
+
+test('History saved before a model had a name is not counted beside its named rows', async t => {
+  const {retainHistory}=await import('../collector/league/history.mjs');
+  const home=await mkdtemp(join(tmpdir(),'league-history-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const env={HOME:'home'},digest=x=>createHash('sha256').update(x).digest('hex');
+  const row=(key,model,total)=>({date:today,source:'kimi',key:key.repeat(32),model,total,cache:0,output:0,write:0});
+  // As an earlier release saved it: three sessions whose flash turns were 'other'.
+  const report=merge([{version:1,rows:[row('a','other',500),row('b','other',900),row('c','other',300),row('a','kimi-k3.1-pro',100)]}],now);
+  const file=join(home,'kimi-'+digest('home').slice(0,24)+'.json');
+  const body=JSON.stringify({report,checksum:digest(JSON.stringify(report))});
+  await writeFile(file,body);await writeFile(file+'.bak',body);
+  const totals=async rows=>Object.fromEntries((await retainHistory('kimi',env,{version:1,rows},now,true,home)).rows
+    .map(x=>[x.key[0]+' '+x.model,x.total]).sort());
+  // a: read again in full. b: its log has shrunk since. c: its log is gone.
+  const scan=[row('a','kimi-k3.2-flash',450),row('a','other',50),row('a','kimi-k3.1-pro',100),row('b','kimi-k3.2-flash',400)];
+  const expected={'a kimi-k3.1-pro':100,'a kimi-k3.2-flash':450,'a other':50,'b other':900,'c other':300};
+  assert.deepEqual(await totals(scan),expected);
+  // Once saved under the present names, a shrunken log keeps both of its rows.
+  assert.deepEqual(await totals([row('a','kimi-k3.2-flash',200)]),expected);
 });
 
 test('Profile compares adjacent equal UTC spans without inventing inactive days',async()=>{

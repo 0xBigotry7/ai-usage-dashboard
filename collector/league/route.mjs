@@ -6,6 +6,7 @@ import {
   readDesktopPreferences,
   sourceConfiguration,
 } from '../desktop-preferences.mjs';
+import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.mjs';
 import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mjs';
 import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
 import { antigravity, kimi } from './local-logs.mjs';
@@ -92,15 +93,19 @@ let busy = false;
 const viewedNames=new Set();
 const viewedAvatars=new Set();
 const githubAvatarId=url=>typeof url==='string'?(/^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(url)?.[1]??null):null;
-export async function serveLeague(req, res, url) {
+// Tokscale's answers are another party's data. The page gets a field only in
+// the type it draws: anything else is left out as null, which it shows as absent.
+const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null);
+const amount = (n) => (Number.isFinite(n) && n >= 0 ? n : null);
+const text = (s, limit) => (typeof s === 'string' ? s.slice(0, limit) : null);
+export async function serveLeague(req, res, url, { board = tokScale, get = fetch } = {}) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const framePorts = [...new Set([3000, Number(process.env.PORT) || 3000])];
-  const frameOrigins = framePorts
-    .flatMap((port) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`])
-    .join(' ');
+  const dashboards = framePorts.flatMap((port) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+  const frameOrigins = dashboards.join(' ');
   res.setHeader(
     'Content-Security-Policy',
     url.pathname === '/league/atlas/index.html'
@@ -137,17 +142,21 @@ export async function serveLeague(req, res, url) {
   const tok = /^tokscale\/(open|status|on|off|refresh)$/.exec(path);
   if (req.method !== 'POST' || (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)))
     return fail(404);
+  // The dashboard's League switch is outside this page's origin, and stopping
+  // the downloads is the one thing it may ask for.
+  const fromDashboard = path === 'tokscale/off' && dashboards.includes(req.headers.origin);
+  if (fromDashboard) res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
   if (
-    req.headers.origin !== url.origin ||
+    (req.headers.origin !== url.origin && !fromDashboard) ||
     req.headers['x-league-local'] !== 'scan' ||
     !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
   )
     return fail(403);
   if (avatar) {
     try {
-      const state=await tokScale.command('status');
+      const state=await board.command('status');
       if (!state.enabled || (!viewedAvatars.has(avatar[1]) && !state.boards.some(b=>Object.values(b.avatars??{}).includes(avatar[1])))) return fail(403);
-      const response=await fetch('https://avatars.githubusercontent.com/u/'+avatar[1]+'?s=80',{
+      const response=await get('https://avatars.githubusercontent.com/u/'+avatar[1]+'?s=80',{
         credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000),
       });
       const type=response.headers.get('content-type');
@@ -166,7 +175,7 @@ export async function serveLeague(req, res, url) {
   }
   if (page) {
     try {
-      if (!(await tokScale.command('status')).enabled) return fail(403);
+      if (!(await board.command('status')).enabled) return fail(403);
       const period=page[1]==='all'?'all':'custom';
       const params=new URLSearchParams({period,sortBy:'tokens',limit:'100',page:page[2]});
       if(period==='custom'){
@@ -174,12 +183,15 @@ export async function serveLeague(req, res, url) {
         params.set('from',from);
         params.set('to',to);
       }
-      const upstream=await fetch('https://tokscale.ai/api/leaderboard?'+params,{
+      const upstream=await get('https://tokscale.ai/api/leaderboard?'+params,{
         redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000),
       });
       if(!upstream.ok)return fail(502);
       const {users,pagination,period:actual,sortBy}=await upstream.json();
       if(actual!==period||sortBy!=='tokens'||!Array.isArray(users)||users.length>100)return fail(502);
+      // The page counts and turns pages with these four.
+      const {page:at,limit,totalUsers,totalPages}=pagination??{};
+      if([at,limit,totalUsers,totalPages].some(n=>count(n)===null))return fail(502);
       const list=users.map(({username,totalTokens,totalCost})=>({username,totalTokens,
         ...(Number.isFinite(totalCost) && totalCost >= 0 ? {totalCost} : {})}));
       for(const {username} of list){
@@ -187,19 +199,19 @@ export async function serveLeague(req, res, url) {
         viewedNames.add(username);
       }
       res.writeHead(200, { 'Content-Type':'application/json' });
-      res.end(JSON.stringify({users:list,pagination,period,sortBy}));
+      res.end(JSON.stringify({users:list,pagination:{page:at,limit,totalUsers,totalPages},period,sortBy}));
     } catch {fail(502);}
     return;
   }
   if (profile) {
     try {
-      const state = await tokScale.command('status');
+      const state = await board.command('status');
       if (!state.enabled || (!viewedNames.has(profile[1]) && !state.boards.some(b=>b.names.includes(profile[1])))) return fail(403);
       const [upstream, devicesResp] = await Promise.all([
-        fetch('https://tokscale.ai/api/users/'+profile[1]+'?period=all', {
+        get('https://tokscale.ai/api/users/'+profile[1]+'?period=all', {
           redirect:'error', credentials:'omit', signal:AbortSignal.timeout(12000),
         }),
-        fetch('https://tokscale.ai/api/users/'+profile[1]+'/devices', {
+        get('https://tokscale.ai/api/users/'+profile[1]+'/devices', {
           redirect:'error', credentials:'omit', signal:AbortSignal.timeout(8000),
         }).catch(()=>null),
       ]);
@@ -244,27 +256,27 @@ export async function serveLeague(req, res, url) {
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify({
         contributions,
-        updatedAt,
+        updatedAt: text(updatedAt, 40),
         dateRange: dateRange && typeof dateRange === 'object' ? { start: dateRange.start, end: dateRange.end } : null,
         chartRange: chartRange && typeof chartRange === 'object' ? { start: chartRange.start, end: chartRange.end } : null,
         user: {
           username: typeof user?.username === 'string' ? user.username : profile[1],
-          displayName: user?.displayName,
+          displayName: text(user?.displayName, 80),
           avatarId,
-          createdAt: user?.createdAt,
-          rank: user?.rank,
+          createdAt: text(user?.createdAt, 40),
+          rank: count(user?.rank),
         },
         stats: {
-          totalTokens: stats?.totalTokens,
-          totalCost: stats?.totalCost,
-          inputTokens: stats?.inputTokens,
-          outputTokens: stats?.outputTokens,
-          cacheReadTokens: stats?.cacheReadTokens,
-          cacheWriteTokens: stats?.cacheWriteTokens,
-          reasoningTokens: stats?.reasoningTokens,
-          activeDays: stats?.activeDays,
-          sessionCount: stats?.sessionCount,
-          submissionCount: stats?.submissionCount,
+          totalTokens: count(stats?.totalTokens),
+          totalCost: amount(stats?.totalCost),
+          inputTokens: count(stats?.inputTokens),
+          outputTokens: count(stats?.outputTokens),
+          cacheReadTokens: count(stats?.cacheReadTokens),
+          cacheWriteTokens: count(stats?.cacheWriteTokens),
+          reasoningTokens: count(stats?.reasoningTokens),
+          activeDays: count(stats?.activeDays),
+          sessionCount: count(stats?.sessionCount),
+          submissionCount: count(stats?.submissionCount),
         },
         clients: cleanStrings(clients, 50),
         models: cleanStrings(models, 300),
@@ -277,7 +289,7 @@ export async function serveLeague(req, res, url) {
   }
   if (tok) {
     try {
-      const state = await tokScale.command(tok[1]);
+      const state = await board.command(tok[1]);
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify(state));
     } catch { fail(500); }
@@ -287,14 +299,16 @@ export async function serveLeague(req, res, url) {
   busy = true;
   try {
     const source = path.split('/')[1];
-    const settings = sourceConfiguration(
-      source,
-      await readDesktopPreferences(),
-      process.env,
-    );
+    const desktop = await readDesktopPreferences();
+    const settings = sourceConfiguration(source, desktop, process.env);
+    // Every account of the source on this machine has its own logs, and its
+    // own saved history beside them.
+    const accounts = [settings.env, ...extraAccounts(source, desktop).map((account) =>
+      sourceConfiguration(source, accountSettings(source, account, desktop),
+        accountEnvironment(source, process.env, account)).env)];
     const retention = req.headers['x-league-retain'];
     if (retention === 'erase') {
-      await clearHistory(source, settings.env);
+      for (const env of accounts) await clearHistory(source, env);
       res.writeHead(204);
       res.end();
       return;
@@ -307,12 +321,16 @@ export async function serveLeague(req, res, url) {
     )
       return fail(403);
     const now = Date.now(), all = req.headers['x-league-history'] === 'all';
-    const current = await scan(source, settings.env, now, all);
-    const data = retention === 'local'
-      ? await retainHistory(source, settings.env, current, now, all)
-      : current;
+    const reports = [];
+    for (const env of accounts) {
+      const current = await scan(source, env, now, all);
+      reports.push(retention === 'local' ? await retainHistory(source, env, current, now, all) : current);
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(data));
+    res.end(JSON.stringify({
+      ...merge(reports, now),
+      retainedDates: [...new Set(reports.flatMap((report) => report.retainedDates ?? []))].sort(),
+    }));
   } catch {
     fail(500);
   } finally {

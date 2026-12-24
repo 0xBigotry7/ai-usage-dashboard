@@ -1,21 +1,41 @@
 import { writeOn } from './language.mjs';
 import qr from './qr.vendor';
+import { label } from '../stats.mjs';
 const base='https://league-api.sailinglabs.ai';
 const storageKey='league/circles/v1';
 const random=bytes=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-const accepted=/^[\p{L}\p{N}][\p{L}\p{N} _.\-]{0,23}$/u;
 const invitation=/^([a-f0-9]{32})\.([a-f0-9]{64})$/;
+// A request that the service did not grant: its HTTP status, or none when no
+// usable answer came. The page words it; a browser's own message is in the
+// browser's language and names no cause.
+class Failure extends Error{
+  constructor(action,status){super();this.action=action;this.status=status;}
+}
 async function request(room,action,key,body,period){
   if(!/^(open|[a-f0-9]{32})$/.test(room))throw Error('Invalid room');
   const headers=key?{Authorization:'Bearer '+key}:{};
   if(body)headers['Content-Type']='application/json';
   const url=base+'/v1/circles/'+room+'/'+action+(period?'?'+new URLSearchParams({period}):'');
   const res=await fetch(url,{method:body?'PUT':'GET',headers,body:body?JSON.stringify(body):undefined,
-    mode:'cors',referrerPolicy:'no-referrer',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)});
-  const result=await res.json();
-  if(!res.ok)throw Error(result.error??'Request failed ('+res.status+')');
-  return result;
+    mode:'cors',referrerPolicy:'no-referrer',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
+    .catch(()=>{throw new Failure(action);});
+  if(!res.ok)throw new Failure(action,res.status);
+  return res.json().catch(()=>{throw new Failure(action);});
 }
+function explain(e,t){
+  if(!(e instanceof Failure))return e.message;
+  const {action,status}=e;
+  if(!status)return t('No answer from the League service. Check the connection and try again.','联赛服务没有回应。请检查网络后重试。');
+  if(status===429)return t('Too many requests. Wait a minute and try again.','请求过于频繁，请一分钟后再试。');
+  if(status>=500)return t('The League service is unavailable. Try again later.','联赛服务暂时不可用，请稍后再试。');
+  if(action==='preview')return t('This invitation has expired or is not valid.','邀请已过期或无效。');
+  if(status===409&&action==='join')return t('That nickname is taken here, or the invitation has expired or is used up.','该昵称在这里已被使用，或邀请已过期、次数已用完。');
+  if(status===409&&action==='score')return t('You hold too many periods on this board. Withdraw one first.','你在本榜保留的周期过多，请先撤回一个。');
+  if(lost(e))return t('This key is not a member of this board. You may have been removed, or the circle dissolved.','此密钥不是该榜成员。你可能已被移除，或圈子已解散。');
+  return t('The service refused this request.','服务拒绝了这次请求。');
+}
+// The service no longer knows this key, so trying again cannot help.
+const lost=e=>e instanceof Failure&&[401,403,404].includes(e.status);
 export function read(period){return request('open','board',null,null,period);}
 function load(){
   const state=JSON.parse(localStorage.getItem(storageKey)??'{}');
@@ -73,6 +93,9 @@ export function manage(api){
   hero(t('Circles   /   invitation only','圈子   /   邀请制'),t('Your circles','我的圈子'),
     t('Every board has its own key. Joining does not share a score.','每个榜使用独立随机凭据。加入不会发送成绩。'),
     [[t('Private circles','私人圈子'),privateCount],[t('Joined boards','已加入榜单'),roomEntries.length],[t('UTC period','UTC 周期'),r.key]]);
+  // The service keeps one board per exact period, and these four end today.
+  if(['week','seven','thirty','year'].includes(r.id)&&r.start!==r.end)
+    el(root,'small',t('This period moves with the date, so it is a new, empty board every UTC day. Today, a month, All time or a custom range keep their scores.','此周期随日期变动，每个 UTC 日都是一个新的空榜。今天、月份、全部历史或自定义区间的榜单会保留成绩。'));
   const actions=div(root,'tools');
   const switcher=div(root,'circle-pills');
   const body=div(root,'block');
@@ -81,10 +104,17 @@ export function manage(api){
     const label=el(p,'label',title);const input=el(label,'input');input.type=type;input.value=value;
     return input;
   }
-  function error(p,e){el(p,'p',String(e.message),'mint');}
-  function run(b,p,fn){
-    b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){error(p,e);}finally{b.disabled=false;}};
+  function error(p,e){
+    const note=el(p,'p',explain(e,t),'mint');
+    note.setAttribute('role','alert');
+    return note;
   }
+  // One message per button: the next press replaces it.
+  function run(b,p,fn){
+    let note;
+    b.onclick=async()=>{b.disabled=true;note?.remove();try{await fn();}catch(e){note=error(p,e);}finally{b.disabled=false;}};
+  }
+  const titleOf=(id,title)=>id==='open'?t('Open League','公开联赛'):title;
   function review(title,info,action,danger=false) {
     const p=modal(title);
     el(p,'pre',info);
@@ -117,12 +147,22 @@ export function manage(api){
     const alias=identity(p);
     const join=btn(p,create?t('Create circle','确认创建'):t('Confirm membership','确认加入'),null,'primary');
     run(join,p,async()=>{
-      const name=alias.value.trim(),roomTitle=create?title.value.trim():title;
-      if(!accepted.test(name)||!accepted.test(roomTitle))throw Error(t('Use letters, numbers, spaces or . _ -','请使用文字、数字、空格或 . _ -'));
-      const key=random(32);
+      const name=label(alias.value),roomTitle=create?label(title.value):title;
+      if(!name||!roomTitle)throw Error(t('Use letters, numbers, spaces or . _ - \' ·','请使用文字、数字、空格或 . _ - \' ·'));
       const payload=create?{title:roomTitle,alias:name,listed:listed.checked}:code?{alias:name,code}:{alias:name};
-      if(load()[id])throw Error(t('Already joined','已加入'));
-      await request(id,create?'create':'join',key,payload);
+      const saved=load()[id];
+      if(saved&&!saved.pending)throw Error(t('Already joined','已加入'));
+      // The key is kept before it is sent. If the answer is lost, the next
+      // attempt repeats the request with the same key and the service agrees.
+      const key=saved?.key??random(32);
+      remember(id,{title:roomTitle,key,pending:true});
+      try{await request(id,create?'create':'join',key,payload);}
+      catch(e){
+        // A refusal is final and leaves nothing to keep. "Too many requests" refuses
+        // only this attempt: an earlier one may have been carried out.
+        if(e.status>=400&&e.status<500&&e.status!==429)remember(id,null);
+        throw e;
+      }
       remember(id,{title:roomTitle,key});
       close();render(id);
     });
@@ -144,7 +184,7 @@ export function manage(api){
       const parsed=invitation.exec(link.value.trim().split('#').at(-1));
       if(!parsed)throw Error(t('Invalid invitation','无效邀请'));
       const [,id,code]=parsed;
-      if(rooms[id])throw Error(t('Already joined','已加入'));
+      if(rooms[id]&&!rooms[id].pending)throw Error(t('Already joined','已加入'));
       const info=await request(id,'preview',random(32),{code});
       const join=modal(info.title);
       el(join,'p',info.listed?t('Circle totals are public at three scores.','满三人后公开圈名和总量。'):t('Members only','仅成员可见'));
@@ -162,7 +202,7 @@ export function manage(api){
   if(!rooms.open)btn(actions,t('Join Open League','加入公开联赛'),openLeagueModal);
   function score(id,room,info){
     const p=modal(t('Review one score','预览单次投稿'));
-    el(p,'b',info.title+' · '+info.alias);
+    el(p,'b',titleOf(id,info.title)+' · '+info.alias);
     el(p,'p',id==='open'?t('Public alias and rounded total at 20 entries.','满 20 人公开化名与千位取整总量。'):
       t('Members see your alias and rounded score at 3 entries.','满 3 人后成员可见你的化名和千位取整用量。')+
       (info.listed?t(' Circle totals will be public.',' 本圈汇总将公开。'):''));
@@ -197,10 +237,13 @@ export function manage(api){
     body.replaceChildren();el(body,'p',t('Reading…','读取中…'));
     try{
       const info=await request(id,'board',room.key,null,r.key);
+      // Open League answers every reader, and names the alias only of a member.
+      if(info.alias===undefined)throw new Failure('board',403);
+      if(room.pending){delete room.pending;remember(id,room);}
       if(!valid()||seq!==serial)return;
       body.replaceChildren();
       const head=div(body,'circle-head'),headLeft=div(head);
-      el(headLeft,'h2',info.title);
+      el(headLeft,'h2',titleOf(id,info.title));
       const badges=div(headLeft,'circle-badges');
       el(badges,'span',info.alias,'circle-badge');
       el(badges,'span',info.members+' '+t('members','成员'),'circle-badge');
@@ -211,7 +254,7 @@ export function manage(api){
       const row=div(head,'tools');
       const publish=btn(row,t('Review my score','预览成绩'),()=>score(id,room,info),'primary');
       publish.disabled=partial || stats.total<1000 || stats.total>1e13;
-      const act=(name,action,payload,remove=false)=>btn(row,name,()=>review(name,info.title+' · '+(payload.alias??payload.period??info.alias),async()=>{
+      const act=(name,action,payload,remove=false)=>btn(row,name,()=>review(name,titleOf(id,info.title)+' · '+(payload.alias??payload.period??info.alias),async()=>{
         await request(id,action,room.key,payload);if(remove)remember(id,null);
       },true));
       act(t('Withdraw this score','撤回本期成绩'),'withdraw',{period:r.key});
@@ -227,11 +270,15 @@ export function manage(api){
           for(const name of info.roster)el(chips,'span',name,'chip');
         }
       }else{
-        const ranked=info.humans.map(x=>({...x,value:x.thousands*1000,mine:x.name===info.alias,open:()=>api.member(x,id)}));
-        const mine=ranked.find(x=>x.mine);
-        if(mine){
-          const place=1+ranked.filter(x=>x.value>mine.value).length;
-          btn(row,t('Challenge card','挑战卡'),()=>card(id==='open'?'Open League':t('Private circle','私人圈子'),null,place+'/'+ranked.length));
+        // The member's own entry is a real row of the board: `self` marks it, and
+        // it keeps its place and its share. `mine` is for a trial row beside a board.
+        const ranked=info.humans.map(x=>({...x,value:x.thousands*1000,self:x.name===info.alias,open:()=>api.member(x,id)}));
+        const own=ranked.find(x=>x.self);
+        if(own){
+          // A board longer than one answer sends the place of a row below its top.
+          const place=own.place??1+ranked.filter(x=>x.value>own.value).length;
+          // A service that has not been updated yet sends no size.
+          btn(row,t('Challenge card','挑战卡'),()=>card(id==='open'?'Open League':t('Private circle','私人圈子'),null,place+'/'+(info.size??ranked.length)));
         }
         const sub=div(body,'tools subtabs');
         const list=div(body);
@@ -262,8 +309,10 @@ export function manage(api){
           const p=modal(t('Replace previous link','替换原有链接'));
           const days=field(p,t('Days (1–30)','有效天数（1–30）'),'7','number');
           const uses=field(p,t('Uses (1–500)','次数（1–500）'),'10','number');
+          days.min=uses.min=1;days.max=30;uses.max=500;days.required=uses.required=true;
           const create=btn(p,t('Generate','生成'),null,'primary');
           run(create,p,async()=>{
+            if(!days.checkValidity()||!uses.checkValidity())throw Error(t('Use 1 to 30 days and 1 to 500 uses, in whole numbers.','天数须为 1–30，次数须为 1–500，且为整数。'));
             const code=random(32);
             await request(id,'invite',room.key,{code,days:+days.value,uses:+uses.value});
             const url=base+'/join#'+id+'.'+code;
@@ -282,20 +331,26 @@ export function manage(api){
         const others=info.roster.filter(a=>a!==info.alias);
         if(others.length){
           const who=select(line,others.map(x=>[x,x]),others[0],()=>{});
+          who.setAttribute('aria-label',t('Member','成员'));
           btn(line,t('Remove member','移除成员'),()=>review(t('Remove member & scores?','删除成员和成绩？'),who.value,()=>request(id,'remove',room.key,{alias:who.value}),true),'danger');
         }
         act(t('Dissolve circle & delete scores','解散圈子并删除成绩'),'dissolve',{},true);
       }else act(t('Leave & delete my scores','退出并删除我的成绩'),'leave',{},true);
     }catch(e){
       if(seq!==serial)return;
+      // The join this key was saved for never reached the service.
+      if(room.pending&&lost(e)){remember(id,null);render();return;}
       body.replaceChildren();error(body,e);
-      btn(body,t('Forget local key','忘记本地密钥'),()=>review(t('Lose access? This does not delete remote scores.','确认放弃访问？不会删除远端成绩。'),room.title,()=>remember(id,null),true),'danger');
+      // The key is the only way back to this board and to the scores on it.
+      // Giving it up is offered only once the service has said it is no use.
+      if(lost(e))btn(body,t('Forget local key','忘记本地密钥'),()=>review(t('Lose access? This does not delete remote scores.','确认放弃访问？不会删除远端成绩。'),titleOf(id,room.title),()=>remember(id,null),true),'danger');
+      else btn(body,t('Try again','重试'),()=>open(id),'primary');
     }
   }
   for(const [id,room] of roomEntries){
     const pill=btn(switcher,'',()=>open(id),'circle-pill');
     pill.dataset.room=id;
-    el(pill,'span',room.title);
+    el(pill,'span',titleOf(id,room.title));
     el(pill,'small',id==='open'?t('Public','公开'):t('Private','私密'));
   }
   if(!roomEntries.length)switcher.hidden=true;
@@ -318,6 +373,8 @@ export function manage(api){
   el(c3Top,'h3',t('Open League','公开联赛'));
   el(c3Top,'p',t('Join the public pseudonymous board under a chosen nickname. Scores are always submitted manually.','以自选化名加入公开榜，每次成绩均需手动确认后提交。'));
   btn(c3,t('Join Open League','加入公开联赛'),openLeagueModal);
+  // Keys stay in the storage of the place the League was opened from.
+  el(body,'small',t('Circles joined in the Mac app, in another browser or under another address (localhost instead of 127.0.0.1, or the reverse) are kept there and do not appear here.','在 Mac 应用、其他浏览器或其他地址（localhost 与 127.0.0.1 互不相通）加入的圈子保存在那里，不会显示在这里。'));
   el(body,'small',t('Choose a board to view. Membership, scores and optional breakdowns are independent of the anonymous community. Leave before clearing app storage.','点选圈名查看。成员身份、成绩和可选分类独立于匿名社区。清除本机存储前请先退出。'));
 }
 

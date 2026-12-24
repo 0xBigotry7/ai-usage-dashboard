@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {DatabaseSync} from 'node:sqlite';
-import worker from '../league/worker.mjs';
-import {rangeFor,countRows} from '../collector/league/atlas/atlas.mjs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import zlib from 'node:zlib';
+import worker,{limitKey} from '../league/worker.mjs';
+import {register} from 'node:module';
+import {rangeFor,countRows,boardPlaces,modelLines} from '../collector/league/atlas/atlas.mjs';
 import {validRange,validEntry} from '../league/circles.mjs';
+import {label} from '../collector/league/stats.mjs';
 
 test('UTC periods distinguish calendar and rolling weeks, leap days, incomplete coverage and exact bounds',()=>{
   const now=Date.parse('2024-03-04T23:59:59Z');
@@ -18,28 +24,50 @@ test('UTC periods distinguish calendar and rolling weeks, leap days, incomplete 
   const range=rangeFor('custom',now,'2024-02-29','2024-03-01');
   assert.equal(validRange(range.key,now),true);
   assert.equal(validRange('2024-02-30',now),false);
+  // One period, one board: a day is not also a range, and nothing predates the tools.
+  assert.equal(validRange('2024-03-04',now),true);
+  assert.equal(validRange('2024-03-04..2024-03-04',now),false);
+  assert.equal(validRange('1000-01',now),false);
+  assert.equal(validRange('0001-01-01..2024-03-04',now),false);
   const result=countRows({rows:['2024-02-28','2024-02-29','2024-03-01','2024-03-02'].map(date=>({date,total:123,source:'codex',model:'other'}))},range);
   assert.equal(result.total,246);
   assert.deepEqual(result.agents,[{name:'codex',value:246}]);
   assert.equal(validEntry({period:'all',models:{'private route':1},agents:{},thousands:5},now),false);
 });
 
-test('Circles isolate membership, consume invites once, enforce minimums and remove scores',async t=>{
-  const db=new DatabaseSync(':memory:');
-  t.after(()=>db.close());
-  db.exec('PRAGMA foreign_keys=ON');
-  for(const file of ['schema','circles','circles'])db.exec(readFileSync(new URL('../league/'+file+'.sql',import.meta.url),'utf8'));
-  const env={LIMIT:{limit:async()=>({success:true})},LEAGUE:{
-    prepare(sql){return {bind(...args){
-      const stmt=db.prepare(sql);
-      return {run:()=>({meta:stmt.run(...args)}),first:()=>stmt.get(...args),all:()=>({results:stmt.all(...args)})};
-    }};},
-    batch(rows){db.exec('BEGIN');try{const out=rows.map(r=>r.run());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}
-  }};
+// wrangler cannot be loaded by a Node without zstd (before 22.15), and asks for 22.19. CI also runs a newer one.
+const needsWrangler={skip:typeof zlib.createZstdDecompress!=='function'&&'wrangler needs Node 22.19'};
+// The local D1 that `wrangler dev` runs. A plain SQLite stand-in reports
+// `meta.changes` without a trigger's writes, and so hid a join that failed.
+async function localLeague(t){
+  const scratch=await mkdtemp(join(tmpdir(),'league-d1-'));
+  process.env.WRANGLER_LOG_PATH=scratch;
+  process.env.WRANGLER_REGISTRY_PATH=scratch;
+  process.env.WRANGLER_SEND_METRICS='false';
+  const {getPlatformProxy}=await import('wrangler');
+  const proxy=await getPlatformProxy({configPath:fileURLToPath(new URL('../league/wrangler.example.jsonc',import.meta.url)),persist:false});
+  t.after(async()=>{await proxy.dispose();await rm(scratch,{recursive:true,force:true});});
+  const db=proxy.env.LEAGUE;
+  // Applied twice, as an operator who updates a deployment does.
+  for(const file of ['schema','circles','circles']){
+    const sql=readFileSync(new URL('../league/'+file+'.sql',import.meta.url),'utf8');
+    for(const statement of sql.split(/;\n(?=CREATE|INSERT)/))await db.prepare(statement).run();
+  }
+  return db;
+}
+const allow={limit:async()=>({success:true})};
+// The service knows a member by the digest of the whole Authorization value.
+const bearer=who=>'Bearer '+who.toString(16).padStart(64,'0');
+const digest=async who=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(bearer(who)))).toString('hex');
+
+test('Circles isolate membership, consume invites once, enforce minimums and remove scores',needsWrangler,async t=>{
+  const db=await localLeague(t);
+  const env={LIMIT:allow,LEAGUE:db};
+  const count=table=>db.prepare('SELECT COUNT(*) AS n FROM '+table).first('n');
   const id='a'.repeat(32),alt='b'.repeat(32),code='c'.repeat(64),period='2026-01';
   async function call(who,action,payload,expected=200,room=id,key=period){
     const headers={Origin:'http://localhost:4317'};
-    if(who)headers.Authorization='Bearer '+who.toString(16).padStart(64,'0');
+    if(who)headers.Authorization=bearer(who);
     const body=payload?JSON.stringify(payload):undefined;
     if(body){headers['Content-Type']='application/json';headers['Content-Length']=String(Buffer.byteLength(body));}
     const res=await worker.fetch(new Request('https://example.org/v1/circles/'+room+'/'+action+'?period='+key,
@@ -50,12 +78,17 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   }
   const entry={period,thousands:41,agents:{codex:41},models:{other:40}};
   await call(1,'create',{title:'Alpha',alias:'Sun',listed:true});
+  // The answer was lost and the page asks again: same key, same result, and nobody else's circle.
+  await call(1,'create',{title:'Alpha',alias:'Sun',listed:true});
+  await call(5,'create',{title:'Alpha',alias:'Sun',listed:true},409);
   await call(4,'create',{title:'Beta',alias:'Moon',listed:false},200,alt);
   await call(1,'board',null,403,alt);
   await call(0,'board',null,403);
   await call(1,'invite',{code,days:7,uses:2});
   assert.equal((await call(2,'preview',{code})).title,'Alpha');
   await call(2,'join',{alias:'Earth',code});
+  await call(2,'join',{alias:'Earth',code});
+  assert.equal((await call(1,'board')).remaining,1);
   await call(3,'join',{alias:'Earth',code},409);
   await call(2,'invite',{code,days:1,uses:2},403);
   await call(3,'join',{alias:'Mars',code});
@@ -65,7 +98,7 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   await call(2,'score',entry);
   assert.equal((await call(3,'board')).limited,true);
   await call(3,'score',entry);
-  await call(3,'score',{...entry,thousands:60,history:{'2026-01-01':37}});
+  await call(3,'score',{...entry,thousands:60,models:{other:40,'gpt-5.5':20},history:{'2026-01-01':37}});
   const board=await call(2,'board');
   assert.equal(board.humans.length,3);
   assert.equal(board.humans[0].name,'Mars');
@@ -73,7 +106,9 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   assert.equal(board.humans[1].history,undefined);
   await call(3,'score',{...entry,thousands:60});
   assert.equal((await call(2,'board')).humans[0].history,undefined);
-  assert.equal(board.models[0].users,3);
+  // A model that one member reports is that member's own split, not an aggregate.
+  assert.deepEqual(board.models,[{name:'other',users:3,thousands:120}]);
+  assert.equal(board.size,3);
   assert.equal(board.agents[0].thousands,123);
   assert.equal(board.roster,undefined);
   assert.equal((await call(2,'board',null,200,id,'all')).limited,true);
@@ -87,7 +122,7 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   await call(1,'revoke',{});
   await call(2,'preview',{code},404);
   await call(1,'dissolve',{});
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM league_results').get().n,0);
+  assert.equal(await count('league_results'),0);
   assert.equal((await call(4,'board',null,200,alt)).members,1);
   for(let i=1;i<=20;i++){
     await call(i,'join',{alias:'Star'+i},200,'open');
@@ -95,7 +130,221 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
     if(i===19)assert.equal((await call(0,'board',null,200,'open')).limited,true);
   }
   assert.equal((await call(0,'board',null,200,'open')).humans.length,20);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM standings').get().n,0);
+  assert.equal(await count('standings'),0);
+
+  // A member can hold only so many periods on one board, but can always replace one.
+  await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<119)
+    INSERT INTO league_results SELECT 'open',?,'2025-01-01..2025-01-'||(100+i),1,'{}',? FROM n`).bind(await digest(1),Date.now()).run();
+  await call(1,'score',{...entry,period:'all'},409,'open');
+  await call(1,'score',{...entry,thousands:42},200,'open');
+
+  // A board longer than one answer still answers, and still shows a member the own row.
+  await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+    INSERT INTO league_members SELECT 'open','bulk'||i,'Bulk '||i,0 FROM n`).run();
+  await db.prepare("INSERT INTO league_results SELECT 'open',member,?,1000,?,0 FROM league_members WHERE member LIKE 'bulk%'")
+    .bind(period,JSON.stringify({models:{},agents:{}})).run();
+  const long=await call(2,'board',null,200,'open');
+  assert.equal(long.size,5020);
+  assert.equal(long.humans.length,5001);
+  assert.deepEqual(long.humans.at(-1),{name:'Star2',thousands:41,place:5002});
+  assert.equal((await call(0,'board',null,200,'open')).humans.length,5000);
+});
+
+test('Names may be written in any script, in one normal form',needsWrangler,async t=>{
+  for(const name of ['น้ำ','टीम','コア・チーム',"L'équipe",'Zoë 2']) assert.equal(label(name),name);
+  assert.equal(label('Cafe\u0301'),'Café');
+  assert.equal(label(' 核心\u3000小队 '),'核心 小队');
+  for(const name of ['','-x','\u0301a','a\u200bb','a\nb','x'.repeat(25),7]) assert.equal(label(name),null);
+
+  const db=await localLeague(t);
+  const send=(alias,title)=>{
+    const body=JSON.stringify({title,alias,listed:false});
+    return worker.fetch(new Request('https://example.org/v1/circles/'+'d'.repeat(32)+'/create',{method:'PUT',body,
+      headers:{Origin:'http://localhost:4317',Authorization:'Bearer '+'1'.repeat(64),'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(body))}}),
+      {LIMIT:allow,LEAGUE:db});
+  };
+  assert.equal((await send('Cafe\u0301','Team')).status,403);
+  assert.equal((await send("L'équipe",'コア・チーム')).status,200);
+});
+
+test('The rate limit counts an IPv6 network, not each of its addresses',()=>{
+  assert.equal(limitKey('203.0.113.7'),'203.0.113.7');
+  assert.equal(limitKey('2001:db8:1:2:3:4:5:6'),limitKey('2001:db8:1:2::9'));
+  assert.notEqual(limitKey('2001:db8:1:2::9'),limitKey('2001:db8:1:3::9'));
+  assert.equal(limitKey('2001:db8::1'),'2001:db8:0:0');
+});
+
+test('The Worker expires old scores, answers a preflight and refuses a flood or a foreign page',needsWrangler,async t=>{
+  const db=await localLeague(t);
+  const env={LIMIT:allow,LEAGUE:db};
+  const ask=(method,headers,limit=allow)=>worker.fetch(new Request('https://example.org/v1/circles/open/board?period=all',{method,headers}),{...env,LIMIT:limit});
+  const origin={Origin:'http://127.0.0.1:4317'};
+  const preflight=await ask('OPTIONS',origin);
+  assert.equal(preflight.status,204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),origin.Origin);
+  assert.match(preflight.headers.get('Access-Control-Allow-Methods'),/PUT/);
+  assert.equal((await ask('GET',{Origin:'https://elsewhere.example'})).status,403);
+  assert.equal((await ask('GET',origin,{limit:async()=>({success:false})})).status,429);
+  assert.equal((await ask('GET',origin)).status,200);
+
+  const day=86400000,now=Date.now();
+  await db.prepare('INSERT INTO league_members VALUES(?,?,?,?)').bind('open','m','Old',0).run();
+  const score=db.prepare('INSERT INTO league_results VALUES(?,?,?,?,?,?)');
+  await score.bind('open','m','all',5,'{}',now-91*day).run();
+  await score.bind('open','m','2026-01',5,'{}',now-89*day).run();
+  const standing=db.prepare('INSERT INTO standings VALUES(?,?,?,?)');
+  await standing.bind('m','2001-01',5,'Private').run();
+  await standing.bind('m',new Date(now).toISOString().slice(0,7),5,'Private').run();
+  await worker.scheduled(null,env);
+  assert.deepEqual((await db.prepare('SELECT period FROM league_results').all()).results,[{period:'2026-01'}]);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM standings').first('n'),1);
+});
+
+// The Circles tab draws through the functions it is handed, so a page that only
+// remembers what was put on it is enough to press its buttons and read its texts.
+// The page loads its QR code library under a name that Node does not take for a module.
+register('data:text/javascript,'+encodeURIComponent(
+  "export const load=(url,context,next)=>next(url,url.endsWith('.vendor')?{...context,format:'module'}:context);"));
+class Piece{
+  constructor(tag,text=''){this.tag=tag;this.text=text;this.children=[];this.dataset={};this.attributes={};this.value='';}
+  append(child){this.children.push(child);child.parent=this;}
+  remove(){this.parent.children=this.parent.children.filter(x=>x!==this);}
+  replaceChildren(){this.children=[];}
+  setAttribute(name,value){this.attributes[name]=String(value);}
+  checkValidity(){return /^\d+$/.test(this.value)&&+this.value>=this.min&&+this.value<=this.max;}
+  all(){return [this,...this.children.flatMap(x=>x.all())];}
+  querySelectorAll(tag){return this.all().filter(x=>x.tag===tag);}
+  find(text){return this.all().find(x=>x.text===text);}
+  alerts(){return this.all().filter(x=>x.attributes.role==='alert').map(x=>x.text);}
+}
+async function circlesPage(t,{rooms={},range='month'}={}){
+  const {manage}=await import('../collector/league/atlas/circles.mjs');
+  const store=new Map([['league/circles/v1',JSON.stringify(rooms)]]);
+  globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+  const fetched=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=fetched;delete globalThis.localStorage;});
+  const el=(parent,tag,text,cls)=>{const piece=new Piece(tag,text);piece.className=cls;parent.append(piece);return piece;};
+  const page={root:new Piece('main'),boards:[],sent:[],saved:()=>JSON.parse(store.get('league/circles/v1'))};
+  page.answer=answer=>{globalThis.fetch=async(url,options)=>{page.sent.push({url,...options});return answer();};};
+  page.press=text=>[page.dialog,page.root].find(x=>x?.find(text)).find(text).onclick();
+  page.open=()=>manage({root:page.root,el,div:(p,c)=>el(p,'div',undefined,c),
+    btn:(p,text,click,cls)=>Object.assign(el(p,'button',text,cls),{onclick:click}),
+    select:(p,items,value)=>Object.assign(el(p,'select'),{value}),
+    modal:title=>page.dialog=new Piece('dialog',title),close(){},hero(){},render(){},valid:()=>true,member(){},
+    t:english=>english,standings:(list,entries)=>page.boards.push(entries),
+    r:rangeFor(range,Date.now()),stats:{total:5e6,days:[],models:[],agents:[]},partial:false});
+  return page;
+}
+const json=(body,status=200)=>()=>new Response(JSON.stringify(body),{status});
+
+test('A member sees the own row ranked and counted like every other',async t=>{
+  const page=await circlesPage(t,{rooms:{open:{title:'Open League',key:'k'}}});
+  page.answer(json({title:'Open League',alias:'Vega',minimum:20,members:4,size:4,models:[],agents:[],
+    humans:[['Alder',50],['Vega',30],['Birch',30],['Cedar',10]].map(([name,thousands])=>({name,thousands}))}));
+  await page.open();
+  const [board]=page.boards,{places,total}=boardPlaces(board);
+  assert.deepEqual(board.map(x=>[x.name,places.get(x),x.self]),[['Alder',1,false],['Vega',2,true],['Birch',2,false],['Cedar',4,false]]);
+  assert.equal(total,120000);
+  // A trial row beside a board keeps out of the others' places and shares.
+  const trial=boardPlaces([{value:9,mine:true,place:1},{value:8},{value:8}]);
+  assert.deepEqual([...trial.places.values()],[1,1]);
+  assert.equal(trial.total,16);
+});
+
+test('A board that cannot be read says why, and only a refused key is offered for forgetting',async t=>{
+  const page=await circlesPage(t,{rooms:{open:{title:'Open League',key:'k'}}});
+  page.answer(()=>{throw new TypeError('Failed to fetch');});
+  await page.open();
+  assert.deepEqual(page.root.alerts(),['No answer from the League service. Check the connection and try again.']);
+  assert.ok(page.root.find('Try again'));
+  assert.equal(page.root.find('Forget local key'),undefined);
+  page.answer(()=>new Response('<html>bad gateway',{status:502}));
+  await page.press('Try again');
+  assert.deepEqual(page.root.alerts(),['The League service is unavailable. Try again later.']);
+  page.answer(json({error:'Members only'},403));
+  await page.press('Try again');
+  assert.match(page.root.alerts()[0],/not a member/);
+  assert.ok(page.root.find('Forget local key'));
+  assert.equal(page.root.find('Try again'),undefined);
+});
+
+test('A key is kept before it is sent, so a lost answer loses neither circle nor membership',async t=>{
+  const page=await circlesPage(t);
+  await page.open();
+  page.press('Join Open League');
+  page.answer(()=>{throw new TypeError('Load failed');});
+  await page.press('Confirm membership');
+  const kept=page.saved().open;
+  assert.equal(kept.pending,true);
+  await page.press('Confirm membership');
+  assert.equal(page.dialog.alerts().length,1);
+  // Refused for now only: the lost attempt may have made the member.
+  page.answer(json({},429));
+  await page.press('Confirm membership');
+  assert.deepEqual(page.dialog.alerts(),['Too many requests. Wait a minute and try again.']);
+  assert.deepEqual(page.saved().open,kept);
+  page.answer(json({ok:true}));
+  await page.press('Confirm membership');
+  assert.deepEqual(page.sent.map(x=>x.headers.Authorization),Array(4).fill('Bearer '+kept.key));
+  assert.deepEqual(page.saved().open,{title:'Open League',key:kept.key});
+
+  const refused=await circlesPage(t);
+  await refused.open();
+  refused.press('Join Open League');
+  refused.answer(json({error:'Alias or membership already in use'},409));
+  await refused.press('Confirm membership');
+  assert.deepEqual(refused.dialog.alerts(),['That nickname is taken here, or the invitation has expired or is used up.']);
+  assert.deepEqual(refused.saved(),{});
+});
+
+test('A key that Open League does not know as a member is not shown as one',async t=>{
+  const stranger=json({title:'Open League',minimum:20,members:7,limited:true,groups:[]});
+  // Saved for a join that never arrived: nothing to keep, and joining is offered again.
+  const unsent=await circlesPage(t,{rooms:{open:{title:'Open League',key:'k',pending:true}}});
+  unsent.answer(stranger);
+  await unsent.open();
+  assert.deepEqual(unsent.saved(),{});
+  // A member the operator took off the board: the key stays until the reader gives it up.
+  const removed=await circlesPage(t,{rooms:{open:{title:'Open League',key:'k'}}});
+  removed.answer(stranger);
+  await removed.open();
+  assert.match(removed.root.alerts()[0],/not a member/);
+  assert.ok(removed.root.find('Forget local key'));
+  assert.equal(removed.root.find('Review my score'),undefined);
+  assert.deepEqual(removed.saved(),{open:{title:'Open League',key:'k'}});
+});
+
+test('An invitation outside its limits is stopped on the page',async t=>{
+  const page=await circlesPage(t,{rooms:{['a'.repeat(32)]:{title:'Alpha',key:'k'}}});
+  page.answer(json({title:'Alpha',alias:'Sun',admin:true,limited:true,minimum:3,members:1,remaining:0,expires:0,roster:['Sun']}));
+  await page.open();
+  page.press('New invitation');
+  page.sent.length=0;
+  for(const [days,uses] of [['0','10'],['31','10'],['1.5','10'],['7','501'],['','10']]){
+    const [d,u]=page.dialog.querySelectorAll('input');
+    d.value=days;u.value=uses;
+    await page.press('Generate');
+    assert.deepEqual(page.dialog.alerts(),['Use 1 to 30 days and 1 to 500 uses, in whole numbers.']);
+  }
+  assert.equal(page.sent.length,0);
+});
+
+test('A period that moves with the date says that its board starts empty every day',async t=>{
+  const note=/new, empty board every UTC day/;
+  const moving=await circlesPage(t,{range:'thirty'});
+  await moving.open();
+  assert.ok(moving.root.all().some(x=>note.test(x.text)));
+  const fixed=await circlesPage(t,{range:'previous'});
+  await fixed.open();
+  assert.ok(!fixed.root.all().some(x=>note.test(x.text)));
+});
+
+test('A day lists each model of a tool once, however many sessions used it', () => {
+  const row=(model,total,more)=>({date:'2026-05-01',source:'antigravity',model,total,...more});
+  const lines=modelLines([row('gemini-4-neon',100,{device:'local'}),row('gemini-3.5-pro',900,{device:'local'}),
+    row('gemini-4-neon',300,{device:'local'}),row('gemini-4-neon',50,{device:'Import 1'})]);
+  assert.deepEqual(lines.map(x=>[x.model,x.device,x.total,x.rows.length]),
+    [['gemini-3.5-pro','local',900,1],['gemini-4-neon','local',400,2],['gemini-4-neon','Import 1',50,1]]);
 });
 
 test('Shared history is opt-in, rounded and confined to the exact period',()=>{
