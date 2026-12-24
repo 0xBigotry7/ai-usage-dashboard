@@ -62,9 +62,10 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一�
   主机名、文件路径、提示词或原始日志的字段（`lib/remote-usage.ts`，有测试
   守护）；错误信息里的本机路径和邮箱地址，发出之前就会去掉
   （`collector/outbound-snapshot.mjs`）。
-- **MIT 开源、体量小。** `grep -rnE "fetch|https://" collector/` 就能看到
-  采集器发出请求的每一处代码，以及它知道的每一个地址；各家自己的工具另有它们的
-  请求。一个下午就能审计完。
+- **MIT 开源、体量小。**
+  `grep -rn "https://" collector/ --include="*.mjs"` 会列出采集器和它的 League
+  页面知道的每一个地址，一共二十多行；各家自己的工具另有它们的请求。一个下午就能
+  审计完。
 
 ## 快速开始
 

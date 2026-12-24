@@ -92,16 +92,25 @@ its plan's card and its own source is marked `mergedInto`.
 
 | Route | For | Returns |
 | --- | --- | --- |
-| `GET /api/usage` | every client | the latest snapshot of all sources |
-| `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise |
+| `GET /api/usage` | every client | the latest snapshot of all sources, with the computer's name. The name is removed before a snapshot is synced |
+| `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
 | `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
 | `GET /api/widget` | the desktop widget | a short list: name, percentage left, reset, staleness, and the language to use |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
-| `/league/` | AI Usage League | its web page and downloaded public standings. A scan of the local logs is refused unless it comes from that page or the macOS app |
-| `GET /healthz` | the macOS app | version and the time of the last snapshot |
+| `GET /league/…` | AI Usage League | its web page, scripts and the offline model catalog |
+| `POST /league/scan/<source>` | AI Usage League | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
+| `POST /league/tokscale/<open\|status\|on\|off\|refresh>` | AI Usage League | the downloaded public standings, and the switch that pauses the download |
+| `POST /league/page/…`, `/league/profile/<name>`, `/league/avatar/<id>` | AI Usage League | one page of public standings, a public profile, and a picture, fetched from Tokscale and GitHub while downloads are on |
+| `GET /healthz` | the macOS app and `ai-usage-hub` | version, the computer's name and the time of the last snapshot |
 
-No route changes a connection setting. The macOS app writes
+Every `POST /league/…` request is refused unless it comes from this computer,
+names the collector's own address as its `Origin`, and carries
+`X-League-Local: scan`. A web page elsewhere can do none of that.
+
+No route changes a connection setting. Three change what the collector keeps:
+the Muse form saves a reading, the Tokscale switch turns the public download
+on or off, and a scan can keep or erase its daily counters. The macOS app writes
 `~/.usage-hub/desktop-connections.json` itself, and the collector reads it at
 the start of every cycle. If that file is broken, collection stops with an error
 rather than falling back to defaults that might contact an account.
@@ -128,6 +137,10 @@ and rollout relationships. It emits a `today` record and a `weekly_cycle`
 record, which aligns with the weekly quota cycle embedded in log events. When
 the logs name no current cycle, the second record covers the trailing seven
 days and is named `rolling_7d`.
+
+Claude Code's logs are read the same way, from `projects/` under its config
+folder, into `today` and `rolling_7d` records: its logs carry no quota cycle,
+so the second is always the trailing seven days.
 
 Each rollout is a cumulative counter stream. Before delta accounting, a child
 rollout's leading sequence of cumulative token vectors is matched against its
@@ -306,6 +319,12 @@ adds `gauge` (the rings) and, for extra accounts, `accountKey`, `accountNumber`
 and `accountAlias`. Those fields are for clients on this Mac and are not sent to
 the cloud. [`lib/usage-types.ts`](../lib/usage-types.ts) describes the synced
 shape in full.
+
+Around the providers, the local `/api/usage` answer carries `generatedAt`,
+`collector` (host, version, state) and, once the first round has finished,
+`branding` (the installation's name and mark) and `desktopShortcuts` (whether
+the Gemini and Muse launchers are on). Before that, `generatedAt` is `null` and
+those two are absent.
 
 The sanitizer accepts up to 32 providers per upload. A provider ID must match
 `^[a-z0-9][a-z0-9_-]{0,31}$`, or the provider is refused. Display fields are cut

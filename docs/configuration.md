@@ -422,6 +422,9 @@ and only credential-free normalized values are stored.
 | `VIEW_TOKEN` | hosted Worker | Code used to create a viewer session |
 | `USAGE_HUB_D1_DATABASE_ID` | build | D1 database UUID |
 | `USAGE_HUB_D1_DATABASE_NAME` | build | D1 database name |
+| `USAGE_HUB_R2_BUCKET_NAME` | build | R2 bucket name, used only when `.openai/hosting.json` asks for a bucket; see below |
+| `USAGE_HUB_PUSH_TOKEN`, `USAGE_HUB_VIEW_TOKEN` | `npm run configure:cloud` | The two secrets, when they are not read from `.env.cloud.local` |
+| `USAGE_HUB_ALLOW_INCOMPLETE_PACK` | `npm pack` | Set to `1` to pack without the prebuilt macOS app, for an experiment. Never for a release |
 | `USAGE_HUB_NODE` | macOS app | Node.js executable that runs the bundled collector; found automatically when unset |
 | `USAGE_HUB_UPDATE_REPO` | macOS build | `owner/name` of the GitHub repository whose releases the app follows |
 | `USAGE_HUB_DASHBOARD_URL` | macOS build | Web dashboard the app links to |
@@ -435,6 +438,15 @@ move a tool's own data: `USAGE_HUB_ENV_FILE`, `USAGE_HUB_HOST`,
 `CLAUDE_CONFIG_DIR` and `GROK_HOME`. Lines the collector does not know are
 ignored. `USAGE_HUB_DB` is read from the file too, but only at startup. A path in
 the file may start with `~/`.
+
+`.env.example` in the repository lists the same settings, grouped by where
+each is read.
+
+`.openai/hosting.json` is an optional, untracked file for a hosting service
+that supplies the bindings itself. `{"d1": "DB", "r2": null}` is what the build
+assumes without it: `d1` names the database binding, which the code expects to
+be `DB`, and `r2` names a bucket binding or is `null` for none. Nothing in this
+project stores anything in a bucket.
 
 ## Disabling specific providers
 

@@ -152,8 +152,9 @@ Today, for an ad-hoc release:
 - [ ] `package.json` has the intended version. The app takes its version from
       there when it is built.
 - [ ] `CHANGELOG.md` has a section for that version.
-- [ ] The pictures in `docs/images` match the app
-      (`node scripts/capture-menu-bar-preview.mjs`).
+- [ ] The pictures in `docs/images` match the app.
+      `node scripts/capture-menu-bar-preview.mjs` draws the five of the app;
+      `league-cards.png` is not one of them and is replaced by hand.
 - [ ] CI, the macOS app workflow and the macOS package proof pass on the commit
       to be tagged.
 - [ ] After the workflow finishes: the zip downloaded from the GitHub release,

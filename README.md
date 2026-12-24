@@ -73,9 +73,10 @@ built so it structurally cannot:
   prompts, or raw logs (`lib/remote-usage.ts`, enforced by tests), and local
   paths and email addresses are taken out of error messages before they are
   sent (`collector/outbound-snapshot.mjs`).
-- **It's MIT-licensed and small.** `grep -rnE "fetch|https://" collector/`
-  shows every place the collector sends a request from, and every address it
-  knows; the vendors' own tools make theirs. Audit it in an afternoon.
+- **It's MIT-licensed and small.**
+  `grep -rn "https://" collector/ --include="*.mjs"` lists every address the
+  collector and its League page know, in about 25 lines; the vendors' own
+  tools make their own requests. Audit it in an afternoon.
 
 ## Quick start
 

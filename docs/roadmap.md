@@ -16,9 +16,12 @@ logos backed by fragile scraping is not a product goal.
 - Default, passive, hybrid, and active quota methods, chosen per source.
 - Several accounts of one source on one Mac.
 - Observed spend, pace, and days left for prepaid balances.
+- [AI Usage League](league.md): an optional page of local token totals, public
+  standings to compare with, and opt-in community standings.
 
 ## Shipped in 0.9.0 to 0.10.2
 
+- Claude Code as a source: token totals from its local session logs.
 - `npx ai-usage-hub`, with the web dashboard and the macOS app prebuilt.
 - `configure` commands for keys and capacities, without cloning the repository.
 - Automatic Node.js discovery in the macOS app, and a precise message when a
