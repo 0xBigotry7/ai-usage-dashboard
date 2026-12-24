@@ -87,7 +87,7 @@ the version links below resolve once their tags are pushed.
 
 **AI Usage League**
 
-- New share cards. Each level has its own aurora, drawn from your usage: one curtain of light per model, stronger with more tokens. Portrait, square and wide, in all eight languages, to copy, share or save.
+- New share cards. Each level has its own aurora, drawn from your usage: one curtain of light per model, stronger with more tokens. Portrait, square and wide, in all eight languages, to copy, share or save. The Mac app opens the same card for the period you picked, and its levels now go up to Titan.
 - League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
 - Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
 - The League page speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back.

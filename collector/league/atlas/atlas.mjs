@@ -751,7 +751,7 @@ function identity(input,s,r,t,ctx){
   }
   pulse(line,input,r,t);
   const headerActions=div(line,'tools');
-  if((ctx.self||ctx.compare)&&s.total&&s.days.length)btn(headerActions,t('Share card','分享卡'),()=>shareCard(s,r,ctx,t));
+  if((ctx.self||ctx.compare)&&s.total&&s.days.length)btn(headerActions,t('Share card','分享卡'),()=>shareCard(s,r,ctx,t)).id='share-card';
   if(ctx.compare)btn(headerActions,ctx.comparing?t('Back to usage','返回用量'):t('Compare with me','与我对比'),ctx.compare,'primary');
   else if(ctx.self){
     const track=div(line,'milestone');
@@ -1765,7 +1765,8 @@ export function mount(data,db,service) {
   let language=home;
   const t=(a,b)=>translator(language)(a,b);
   const today=day(Date.now());
-  let preset='month',start=today.slice(0,7)+'-01',end=today,tab=data.initialTab??'tracker',board='local';
+  // The app opens the card of a period straight away; otherwise the month comes first.
+  let preset=data.card??'month',start=today.slice(0,7)+'-01',end=today,tab=data.initialTab??'tracker',board='local';
   let kind='humans',remote,revision=0,loading=false,message='';
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
@@ -2056,4 +2057,5 @@ export function mount(data,db,service) {
     if(!data.readOnly)btn(root,t('Join or manage participation','参加或管理投稿'),()=>{tab='circles';render();});
   }
   render();
+  if(data.card)by('share-card')?.click();
 }

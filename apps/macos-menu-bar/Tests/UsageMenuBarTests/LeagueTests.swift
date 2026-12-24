@@ -37,16 +37,6 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(board.rows(0).count, 3)
     }
 
-    @MainActor
-    func testCardRendersAtExportResolution() throws {
-        let card = LeagueCard(total: 1_234_567_890, cache: 900_000_000, period: "2026-01  UTC", awards: LeagueAwards(rows: [LeagueRow(date:"2026-01-01",source:"codex",model:"other",total:1_234_567_890,cache:900_000_000)]), partial: false)
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = 5
-        let image = try XCTUnwrap(renderer.cgImage)
-        XCTAssertEqual(image.width, 1200)
-        XCTAssertEqual(image.height, 1500)
-    }
-
     func testReadOnlyComparisonUsesHalfOpenBuckets() {
         let result = LeagueDistribution(limited: false, size: 20, cuts: [
             .init(lessThan: 10, below: 5), .init(lessThan: 20, below: 15)
@@ -66,6 +56,9 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(LeagueAwards(rows: [row(99_999_999)]).level, 1)
         XCTAssertEqual(LeagueAwards(rows: [row(100_000_000)]).level, 2)
         XCTAssertEqual(LeagueAwards(rows: [row(1_000_000_000)]).level, 3)
+        XCTAssertEqual(LeagueAwards(rows: [row(9_999_999_999)]).remaining, 1)
+        XCTAssertEqual(LeagueAwards(rows: [row(10_000_000_000)]).level, 4)
+        XCTAssertEqual(LeagueAwards(rows: [row(10_000_000_000)]).remaining, 0)
         XCTAssertEqual(LeagueAwards(rows: (1...7).map { row(1,$0) }).count, 1)
         XCTAssertEqual(LeagueAwards(rows: (1...8).filter { $0 != 4 }.map { row(1,$0) }).count, 0)
     }
