@@ -1069,7 +1069,6 @@ private struct MenuBarPanel: View {
         .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         .environment(\.locale, AppLanguage.current.locale)
         .id(language)
-        .onExitCommand { page = .overview }
         .onChange(of: store.requestedPage, initial: true) {
             guard style == .window, let requested = store.requestedPage else { return }
             if let section = store.requestedSection { settingsSection = section }
@@ -1173,6 +1172,7 @@ private struct MenuBarPanel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .keyboardShortcut(.cancelAction)
                 .help(tr("Back to every plan"))
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -2520,7 +2520,9 @@ struct ProviderRow: View {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(readings) { reading in SourceReadingView(reading: reading) }
                     }.padding(.top, 8)
-                }.font(.system(size: 10))
+                }
+                .disclosureGroupStyle(WholeLineDisclosure())
+                .font(.system(size: 10))
             }
 
             if let message = provider.message, !message.isEmpty {

@@ -22,15 +22,22 @@ async function follow(action){
   timer=setTimeout(follow,wait,'status');
 }
 await follow('open');
-// Reading logs belongs to the report page, which holds the choice of tools. The
-// Mac app has controls of its own for it.
-const readLogs=window.parent!==window?()=>window.parent.postMessage('league-read',location.origin):
-  window.webkit?.messageHandlers?.atlas?undefined:()=>window.open('../','_self');
-window.atlasReceive=input=>{redraw=mount({...input,readLogs,boards:standings.boards,downloads:standings,refresh:()=>follow('refresh')},db,service);};
+// Reading logs belongs to whatever holds the choice of tools: the report page,
+// or the Mac app, which says so when it can open its own from here.
+const native=window.webkit?.messageHandlers?.atlas;
+function readLogs(){
+  if(native)native.postMessage('read');
+  else if(window.parent===window)window.open('../','_self');
+  // A statement, never the value of an arrow function: Safari drops the caller
+  // of a call in tail position, and the message then comes from no known frame.
+  else window.parent.postMessage('league-read',location.origin);
+  return undefined;
+}
+window.atlasReceive=input=>{redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,refresh:()=>follow('refresh')},db,service);};
 if (window.parent!==window) {
   window.parent.postMessage('league-ready',location.origin);
-} else if (window.webkit?.messageHandlers?.atlas) {
-  window.webkit.messageHandlers.atlas.postMessage('ready');
+} else if (native) {
+  native.postMessage('ready');
 } else {
   window.atlasReceive({rows:[]});
 }

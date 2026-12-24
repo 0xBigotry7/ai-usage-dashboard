@@ -402,7 +402,23 @@ struct OverviewStatusStrip: View {
         }
     }
 
+    // One row that fills the strip where four cells fit, as many as fit to a
+    // row where they don't.
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) { cells }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cellWidth), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 12) { cells }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(tint: glassTint))
+        .overlay(GlassSheen())
+    }
+
+    private static let cellWidth: CGFloat = 180
+
+    @ViewBuilder private var cells: some View {
         let health = CollectorHealth(store: store)
         let limits = limits
         let now = Date()
@@ -414,37 +430,30 @@ struct OverviewStatusStrip: View {
         let alerts = limits.filter { $0.ring.usedPercent >= threshold }
         let alertPlans = Set(alerts.map(\.provider.id)).count
         let sources = plans.count + prepaid.count
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 12) {
-            let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
-            cell(tr("Collector"), value: health.word, valueColor: health.color == .green || health.stopped ? .primary : health.color,
-                 caption: health.stopped ? time.map { tr("Data from %@", $0) } ?? health.long
-                    : time.map { sources == 1 ? tr("1 source · round done at %@", $0) : tr("%d sources · round done at %@", sources, $0) } ?? health.long,
-                 dot: health.color)
-            if let (limit, date) = next {
-                cell(tr("Next weekly reset"), value: limit.provider.name,
-                     caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)), ringResetWhen(limit.ring) ?? "—"))
-            } else {
-                cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
-            }
-            let alertLines = alerts.map { tr("%@ at %d%% used", "\($0.provider.name) \($0.caption)", Int($0.ring.usedPercent.rounded())) }
-            cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
-                 caption: alerts.isEmpty ? tr("Every plan has room") : nil, lines: alertLines)
-                .help(alertLines.joined(separator: "\n"))
-            if store.collectionStopped {
-                cell(tr("Auto refresh"), value: tr("Off"), caption: tr("Turn it on at the bottom of the sidebar"))
-            } else {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let seconds = store.nextTimedRead.map { max(0, Int($0.timeIntervalSince(context.date).rounded())) }
-                    cell(tr("Auto refresh"), value: tr("Every 60 seconds"),
-                         caption: seconds.map { tr("Next read in %ds", $0) } ?? "")
-                }
+        let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
+        cell(tr("Collector"), value: health.word, valueColor: health.color == .green || health.stopped ? .primary : health.color,
+             caption: health.stopped ? time.map { tr("Data from %@", $0) } ?? health.long
+                : time.map { sources == 1 ? tr("1 source · round done at %@", $0) : tr("%d sources · round done at %@", sources, $0) } ?? health.long,
+             dot: health.color)
+        if let (limit, date) = next {
+            cell(tr("Next weekly reset"), value: limit.provider.name,
+                 caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)), ringResetWhen(limit.ring) ?? "—"))
+        } else {
+            cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
+        }
+        let alertLines = alerts.map { tr("%@ at %d%% used", "\($0.provider.name) \($0.caption)", Int($0.ring.usedPercent.rounded())) }
+        cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
+             caption: alerts.isEmpty ? tr("Every plan has room") : nil, lines: alertLines)
+            .help(alertLines.joined(separator: "\n"))
+        if store.collectionStopped {
+            cell(tr("Auto refresh"), value: tr("Off"), caption: tr("Turn it on at the bottom of the sidebar"))
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let seconds = store.nextTimedRead.map { max(0, Int($0.timeIntervalSince(context.date).rounded())) }
+                cell(tr("Auto refresh"), value: tr("Every 60 seconds"),
+                     caption: seconds.map { tr("Next read in %ds", $0) } ?? "")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GlassCardBackground(tint: glassTint))
-        .overlay(GlassSheen())
     }
 
     private func cell(_ title: String, value: String, valueColor: Color = .primary, caption: String?, lines: [String] = [], dot: Color? = nil) -> some View {
@@ -464,7 +473,7 @@ struct OverviewStatusStrip: View {
                     .lineLimit(1).truncationMode(.middle)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: Self.cellWidth, idealWidth: Self.cellWidth, maxWidth: .infinity, alignment: .leading)
     }
 }
 

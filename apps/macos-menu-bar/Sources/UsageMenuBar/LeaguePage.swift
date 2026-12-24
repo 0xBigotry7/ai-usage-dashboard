@@ -135,6 +135,28 @@ private struct LeagueBadges: View {
     }
 }
 
+/// A disclosure whose title opens it too, not only its small arrow.
+struct WholeLineDisclosure: DisclosureGroupStyle {
+    @Environment(\.layoutDirection) private var direction
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 9, weight: .bold)).frame(width: 10)
+                        .rotationEffect(.degrees(configuration.isExpanded ? (direction == .rightToLeft ? -90 : 90) : 0))
+                    configuration.label
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if configuration.isExpanded { configuration.content }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct LeaguePage: View {
     @AppStorage("league.retain") private var retain = true
     @State private var confirmErase = false
@@ -148,6 +170,7 @@ struct LeaguePage: View {
     @State private var revision = UUID()
     @State private var busy = false
     @State private var showSources = false
+    @State private var scanned = false
     @State private var message = ""
     @State private var range = 1
     @State private var models = false
@@ -163,7 +186,7 @@ struct LeaguePage: View {
 
     var body: some View {
         VStack(spacing:8) {
-            HStack {
+            HStack(alignment:.top) {
                 if !classic {
                     DisclosureGroup(tr("Local logs"),isExpanded:$showSources) {
                         controls
@@ -176,10 +199,12 @@ struct LeaguePage: View {
             if classic {
                 ScrollView { reportBody.padding(14) }
             } else {
-                LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card)
+                LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card,
+                               scanned:scanned,openReading:{ showSources=true })
                     .id(revision).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .disclosureGroupStyle(WholeLineDisclosure())
     }
 
     @ViewBuilder private var reportBody: some View {
@@ -239,7 +264,7 @@ struct LeaguePage: View {
                 Button(tr("Import device…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
                 Button(tr("Clear view")) {
-                    report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
+                    report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""; scanned = false
                 }.disabled(busy)
             }
         }
@@ -293,6 +318,7 @@ struct LeaguePage: View {
         defer { busy = false }
         do {
             report = try await LeagueReader.read(selected,history:fullHistory,retain:retain,erase:erase)
+            scanned = !erase
             revision = UUID()
             showSources=false
             date = Date()
