@@ -58,8 +58,12 @@ struct LeagueAwards {
     let level: Int
     let badges: [Badge]
     let remaining: Int
-    var theme: Int { [2, 2, 0, 1][level] }
-    var name: String { ["Unranked", "Ice", "Aurora", "Solar"][level] }
+    var name: String { [tr("Unranked"), tr("Ice"), tr("Aurora"), tr("Solar"), tr("Titan")][level] }
+    /// The first colour of the level's sky on the share card, see tiers in card.mjs.
+    var color: Color {
+        [Color.secondary, Color(red: 0.50, green: 0.86, blue: 1), Color(red: 0.24, green: 1, blue: 0.66),
+         Color(red: 0.94, green: 0.64, blue: 0.38), Color(red: 0.85, green: 0.45, blue: 0.78)][level]
+    }
     var count: Int { badges.filter(\.earned).count }
 
     struct Badge {
@@ -72,8 +76,8 @@ struct LeagueAwards {
     init(rows: [LeagueRow]) {
         let used = rows.filter { $0.total > 0 }
         let total = used.reduce(0) { $0 + $1.total }
-        level = total >= 1_000_000_000 ? 3 : total >= 100_000_000 ? 2 : total > 0 ? 1 : 0
-        remaining = max(0, [1, 100_000_000, 1_000_000_000, 0][level] - total)
+        level = total >= 10_000_000_000 ? 4 : total >= 1_000_000_000 ? 3 : total >= 100_000_000 ? 2 : total > 0 ? 1 : 0
+        remaining = max(0, [1, 100_000_000, 1_000_000_000, 10_000_000_000, 0][level] - total)
         let models = Set(used.map(\.model)).subtracting(["other"])
         let sources = Set(used.map(\.source))
         let days = Dictionary(grouping: used, by: \.date).mapValues { $0.reduce(0) { $0 + $1.total } }
@@ -105,6 +109,7 @@ private struct LeagueBadges: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("LV " + String(awards.level) + "  /  " + awards.name.uppercased()).bold()
+                Text(tr("%d / 6 badges", awards.count)).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if awards.remaining > 0 {
                     Text(tr("Next level in %@ tokens", awards.remaining.formatted()))
@@ -117,7 +122,7 @@ private struct LeagueBadges: View {
                 ForEach(awards.badges, id: \.icon) { badge in
                     HStack {
                         Image(systemName: badge.earned ? badge.icon : "lock")
-                            .frame(width: 24).foregroundStyle(badge.earned ? LeagueCard.colors[awards.theme] : Color.secondary)
+                            .frame(width: 24).foregroundStyle(badge.earned ? awards.color : Color.secondary)
                         VStack(alignment: .leading) {
                             Text(badge.title).fontWeight(.semibold)
                             Text(badge.goal).font(.caption).foregroundStyle(.secondary)
@@ -138,6 +143,8 @@ struct LeaguePage: View {
     @Binding var report: LeagueReport
     var initialTab = "boards"
     @State private var classic = false
+    /// The period whose card the League view opens, once.
+    @State private var card: String?
     @State private var revision = UUID()
     @State private var busy = false
     @State private var showSources = false
@@ -164,12 +171,12 @@ struct LeaguePage: View {
                     }
                 }
                 Spacer()
-                Button(classic ? tr("Back") : tr("Cards & settings")) { classic.toggle() }
+                Button(classic ? tr("Back") : tr("Cards & settings")) { card = nil; classic.toggle() }
             }.padding(.horizontal,14)
             if classic {
                 ScrollView { reportBody.padding(14) }
             } else {
-                LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:initialTab)
+                LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card)
                     .id(revision).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
@@ -178,8 +185,6 @@ struct LeaguePage: View {
     @ViewBuilder private var reportBody: some View {
         let rows = report.rows.filter { $0.date.hasPrefix(period) }
         let total = rows.reduce(0) { $0 + $1.total }
-        let cached = rows.reduce(0) { $0 + ($1.cache ?? 0) }
-        let split = rows.allSatisfy { $0.cache != nil }
         let groups = Dictionary(grouping: rows) { models ? $0.model : (LeagueReader.labels[$0.source] ?? $0.source) }
             .mapValues { $0.reduce(0) { $0 + $1.total } }
         VStack(alignment: .leading, spacing: 16) {
@@ -197,15 +202,11 @@ struct LeaguePage: View {
             LeagueCommunity(period:period,tokens:total,partial:report.partial)
             if total > 0 {
                 let awards = LeagueAwards(rows: rows)
-                let card = LeagueCard(total: total, cache: split ? cached : nil, period: period + "  " + LeagueReader.zone,
-                                      awards: awards, partial: report.partial)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        ranking(groups, total).frame(minWidth: 254)
-                        preview(card)
-                    }
-                    VStack(spacing: 20) { ranking(groups, total); preview(card) }
-                }
+                ranking(groups, total)
+                Button(tr("Share card")) {
+                    card = ["today", "month", "previous"][range]
+                    classic = false
+                }.buttonStyle(.borderedProminent)
                 LeagueBadges(awards: awards)
             } else {
                 ContentUnavailableView(tr("No counters for this period"), systemImage: "chart.bar",
@@ -318,80 +319,5 @@ struct LeaguePage: View {
                 }
             }
         }
-    }
-
-    private func preview(_ card: LeagueCard) -> some View {
-        VStack(spacing: 12) {
-            card
-            HStack {
-                Text(tr("%d / 6 badges", card.awards.count)).font(.caption)
-                Spacer()
-                Button(tr("Save PNG…")) { save(card) }
-            }
-        }.frame(width: 240)
-    }
-
-    private func save(_ card: LeagueCard) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "AI-Usage-League-" + period + ".png"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = 5
-        do {
-            guard let image = renderer.cgImage,
-                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-            else { throw CocoaError(.fileWriteUnknown) }
-            try png.write(to: url, options: .atomic)
-        } catch { message = tr("Could not save PNG") }
-    }
-}
-
-struct LeagueCard: View {
-    let total: Int
-    let cache: Int?
-    let period: String
-    let awards: LeagueAwards
-    private var levelLabel: String {
-        let name = awards.name.uppercased()
-        let unit = awards.count == 1 ? "BADGE" : "BADGES"
-        return "LV \(awards.level) · \(name) / \(awards.count) \(unit)" + (partial ? " · PARTIAL" : "")
-    }
-    private var theme: Int { awards.theme }
-    let partial: Bool
-    static let colors = [Color.mint, .orange, .cyan]
-
-    var body: some View {
-        let accent = Self.colors[theme]
-        let secondary = [Color.indigo, .pink, .blue][theme]
-        let petals = 5 + Int(5 * Double(cache ?? 0) / Double(max(total,1)))
-        VStack(spacing: 6) {
-            HStack {
-                Text("✳ AI Usage League").bold()
-                Spacer()
-                Text(period).font(.system(size: 8, design: .monospaced)).foregroundStyle(accent)
-            }
-            Canvas { context, size in
-                context.translateBy(x: size.width/2, y: size.height/2)
-                for i in 0..<60 {
-                    var path = Path()
-                    let phase = Double(i) / 60
-                    for j in 0...240 {
-                        let angle = Double(j) * .pi / 120
-                        let r = 42 + 11*sin(Double(petals)*angle+phase*3) + 8*cos(3*angle+phase*6)
-                        let point = CGPoint(x: r*cos(angle+phase), y: r*sin(angle+phase))
-                        if j == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                    }
-                    context.stroke(path, with: .color((i < 30 ? accent : secondary).opacity(0.58)), lineWidth: 0.5)
-                }
-            }.frame(height: 126)
-            Text(levelLabel).font(.system(size: 9, design: .monospaced)).foregroundStyle(accent)
-            Text(total.formatted(.number.notation(.compactName).precision(.fractionLength(0...2))))
-                .font(.system(size: 38, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.55)
-            Text(total.formatted() + " TOKENS · INCL. CACHE").monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            if let cache { Text("CACHE READS   " + cache.formatted()).font(.system(size: 10)).foregroundStyle(accent) }
-        }.font(.system(size: 11)).foregroundStyle(.white).padding(16).frame(width: 240,height: 300)
-            .background(RadialGradient(colors: [secondary.opacity(0.35), .clear], center: .top, startRadius: 0, endRadius: 250))
-            .background(Color(red: 0.05, green: 0.08, blue: 0.14)).clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
