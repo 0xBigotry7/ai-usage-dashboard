@@ -107,7 +107,7 @@ main,header{width:min(1380px,96%)}
 header{padding:13px 0 8px}
 .native header{float:inline-end;justify-content:end;width:auto;margin-inline-end:2%;padding:10px 0 8px;position:relative;z-index:2}
 .native .brand{display:none}
-.native nav{padding-top:6px}
+.native nav{padding-top:6px;border-bottom-color:transparent}
 nav{gap:4px;padding:6px 0 10px;border-bottom:1px solid var(--edge)}
 .native #mode{font-size:11px;color:var(--low)}
 #lang,#credits{min-height:28px;padding:4px 10px;border-radius:999px;border:1px solid var(--edge);background:rgba(255,255,255,.03)}

@@ -8,8 +8,12 @@ struct LeagueExplorer: NSViewRepresentable {
     var tab = "tracker"
     /// The period whose share card opens with the page: today, month or previous.
     var card: String?
+    /// Whether logs were read, so that an empty page says it found none.
+    var scanned = false
+    /// Opens the choice of tools to read, from the button on an empty page.
+    var openReading: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(report:report,language:language,tab:tab,card:card) }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context:Context) -> WKWebView {
         let config=WKWebViewConfiguration()
         config.userContentController.add(context.coordinator,name:"atlas")
@@ -27,11 +31,8 @@ struct LeagueExplorer: NSViewRepresentable {
 
     @MainActor final class Coordinator:NSObject,WKScriptMessageHandler,WKNavigationDelegate,WKUIDelegate {
         static let home=URL(string:"http://127.0.0.1:4317/league/atlas/index.html")!
-        let report:LeagueReport
-        let language:String
-        let tab:String
-        let card:String?
-        init(report:LeagueReport,language:String,tab:String,card:String?) { self.tab=tab; self.card=card; self.report=report; self.language=language }
+        let page:LeagueExplorer
+        init(_ page:LeagueExplorer) { self.page=page }
         func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction) async -> WKNavigationActionPolicy {
             navigationAction.request.url == Self.home ? .allow : .cancel
         }
@@ -68,10 +69,12 @@ struct LeagueExplorer: NSViewRepresentable {
                 }
                 return
             }
+            if body=="read" { return page.openReading() }
             guard body=="ready" else { return }
+            let report=page.report
             let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"check":($0.check as Any?) ?? NSNull(),"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
-            var input:[String:Any]=["native":true,"pictures":true,"initialTab":tab,"retainedDates":report.retainedDates ?? [],"rows":rows,"partial":report.partial,"language":language]
-            if let card { input["card"]=card }
+            var input:[String:Any]=["native":true,"pictures":true,"opensReading":true,"scanned":page.scanned,"initialTab":page.tab,"retainedDates":report.retainedDates ?? [],"rows":rows,"partial":report.partial,"language":page.language]
+            if let card=page.card { input["card"]=card }
             view.callAsyncJavaScript("window.atlasReceive(input)",arguments:["input":input],in:nil,in:.page,completionHandler:nil)
         }
     }
