@@ -20,6 +20,8 @@ const exact = (o,keys)=>!!o && typeof o==='object' && !Array.isArray(o) && Objec
 const named = s=>s===label(s);
 const token = s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
 const between = (x,max)=>Number.isSafeInteger(x) && x>0 && x<=max;
+// A browser may name the character set after the type.
+export const sendsJson = req=>/^application\/json\s*(;|$)/i.test(req.headers.get('Content-Type') ?? '');
 function split(value,max,accept) {
   return !!value && typeof value==='object' && !Array.isArray(value) &&
     Object.keys(value).length<=40 && Object.entries(value).every(([k,v])=>accept(k) && between(v,max)) &&
@@ -38,7 +40,7 @@ export function validEntry(body,now) {
 // A cell with fewer contributors would be one member's own split.
 function aggregate(rows,key,least) {
   const map = new Map();
-  for(const r of rows) for(const [name,value] of Object.entries(JSON.parse(r.dimensions)[key])) {
+  for(const r of rows) for(const [name,value] of Object.entries(r.dimensions[key])) {
     const entry=map.get(name) ?? {name,users:0,thousands:0};
     entry.users++;
     entry.thousands+=value;
@@ -50,7 +52,7 @@ function aggregate(rows,key,least) {
 // No credentials or invite secrets in request URLs. A client generates a distinct key per circle.
 export async function circles({req,url,db,reply,owner,hash,now}) {
   const [, , ,room,action,extra] = url.pathname.split('/');
-  if (extra!==undefined || !/^(open|[a-f0-9]{32})$/.test(room ?? '')) return reply({},404);
+  if (extra!==undefined || !/^(open|[a-f0-9]{32})$/.test(room ?? '')) return reply({error:'Not found'},404);
   const pub=room==='open';
   const q=(sql,...args)=>db.prepare(sql).bind(...args);
   const answer=(error,status=400)=>reply({error},status);
@@ -71,37 +73,46 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     }
     if(pub) info.groups=(await q('SELECT r.title AS name,COUNT(*) AS users,SUM(s.thousands) AS thousands FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=? GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100',period).all()).results;
     const size=(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=?',room,period).first()).n;
-    if(size<min) return reply({...info,limited:true});
     const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?';
-    const rows=(await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results;
-    const entry=({alias,thousands,dimensions})=>({name:alias,thousands,...(JSON.parse(dimensions).history ? {history:JSON.parse(dimensions).history} : {})});
+    const parsed=row=>({...row,dimensions:JSON.parse(row.dimensions)});
+    // A board that shows no rows yet still tells a member that the own score arrived.
+    if(size<min) return reply({...info,limited:true,size,
+      ...(me ? {thousands:(await q(scores+' AND s.member=?',room,period,owner).first())?.thousands ?? null} : {})});
+    const rows=(await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
+    const entry=({alias,thousands,dimensions:{history}})=>({name:alias,thousands,...(history ? {history} : {})});
     const humans=rows.map(entry);
     // A longer board shows its top, and a member below it still finds the own row.
     if(me && size>page && !rows.some(x=>x.alias===me.alias)) {
       const own=await q(scores+' AND s.member=?',room,period,owner).first();
-      if(own) humans.push({...entry(own),place:1+(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=? AND thousands>?',room,period,own.thousands).first()).n});
+      if(own) humans.push({...entry(parsed(own)),place:1+(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=? AND thousands>?',room,period,own.thousands).first()).n});
     }
     return reply({...info,size,humans,models:aggregate(rows,'models',pub?5:3),agents:aggregate(rows,'agents',pub?5:3)});
   }
-  if (req.method!=='PUT' || !owner) return answer('Key required',401);
-  if(req.headers.get('Content-Type')!=='application/json' ||
-    !between(Number(req.headers.get('Content-Length')),8192)) return answer('Invalid payload');
+  if (req.method==='GET') return answer('Unknown action',404);
+  if (req.method!=='PUT') return reply({error:'Method not allowed'},405,{Allow:'GET, PUT'});
+  if (!owner) return answer('Key required',401);
+  if(!sendsJson(req) || !between(Number(req.headers.get('Content-Length')),8192)) return answer('Invalid payload');
   const body=await req.json();
   if(!body || typeof body!=='object') return answer('Invalid request');
-  if(!pub && action==='create' && exact(body,'alias,listed,title') &&
-    named(body.title) && named(body.alias) && typeof body.listed==='boolean') {
+  if(action==='create') {
+    if(pub || !exact(body,'alias,listed,title') || !named(body.title) || !named(body.alias) || typeof body.listed!=='boolean')
+      return answer('Invalid circle name, nickname or listing');
+    const held=await q('SELECT owner FROM league_rooms WHERE id=?',room).first();
+    if(held && held.owner!==owner) return answer('Circle id already in use',409);
     // A page that lost the answer asks again with the same key.
-    if(!await q('SELECT 1 FROM league_rooms WHERE id=? AND owner=?',room,owner).first()) await db.batch([
+    if(!held) await db.batch([
       q('INSERT INTO league_rooms(id,title,owner,listed,created) VALUES(?,?,?,?,?)',room,body.title,owner,Number(body.listed),now),
       q('INSERT INTO league_members VALUES(?,?,?,?)',room,owner,body.alias,now)
     ]);
     return reply({ok:true});
   }
-  if(action==='preview' && !pub && exact(body,'code') && token(body.code)) {
+  if(action==='preview') {
+    if(pub || !exact(body,'code') || !token(body.code)) return answer('Invalid invitation');
     const info=await q('SELECT title,listed,expires FROM league_rooms WHERE id=? AND invite=? AND remaining>0 AND expires>?',room,await hash(body.code),now).first();
-    return info?reply(info):answer('Expired or invalid invitation',404);
+    return info?reply({...info,listed:!!info.listed}):answer('Expired or invalid invitation',404);
   }
-  if(action==='join' && named(body.alias) && exact(body,pub?'alias':'alias,code') && (pub || token(body.code))) {
+  if(action==='join') {
+    if(!named(body.alias) || !exact(body,pub?'alias':'alias,code') || !(pub || token(body.code))) return answer('Invalid nickname or invitation');
     if(await member()) return reply({ok:true});
     const args=[owner,body.alias,now,room];
     if(!pub) args.push(await hash(body.code),now);
@@ -113,25 +124,34 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   }
   const me=await member();
   if(!me) return answer('Members only',403);
-  if(action==='score' && validEntry(body,now)) {
+  if(action==='score') {
+    if(!validEntry(body,now)) return answer('Invalid score');
     const kept=await q('INSERT INTO league_results SELECT ?1,?2,?3,?4,?5,?6 WHERE (SELECT COUNT(*) FROM league_results WHERE room=?1 AND member=?2 AND period<>?3)<'+windows+
       ' ON CONFLICT(room,member,period) DO UPDATE SET thousands=excluded.thousands,dimensions=excluded.dimensions,updated=excluded.updated RETURNING 1 AS ok',
       room,owner,body.period,body.thousands,JSON.stringify({models:body.models,agents:body.agents,history:body.history}),now).first();
     if(!kept) return answer('Too many periods. Withdraw one first.',409);
-  } else if(action==='withdraw' && exact(body,'period') && validRange(body.period,now)) {
+  } else if(action==='withdraw') {
+    if(!exact(body,'period') || !validRange(body.period,now)) return answer('Invalid UTC period');
     await q('DELETE FROM league_results WHERE room=? AND member=? AND period=?',room,owner,body.period).run();
-  } else if(action==='leave' && me.owner!==owner && exact(body,'')) {
+  } else if(action==='leave') {
+    if(me.owner===owner) return answer('The owner dissolves the circle instead',403);
+    if(!exact(body,'')) return answer('Invalid request');
     await q('DELETE FROM league_members WHERE room=? AND member=?',room,owner).run();
-  } else if(!pub && me.owner===owner) {
-    if(action==='invite' && exact(body,'code,days,uses') && token(body.code) && between(body.days,30) && between(body.uses,500)) {
+  } else if(['invite','revoke','remove','dissolve'].includes(action)) {
+    if(pub || me.owner!==owner) return answer('Owner only',403);
+    const revoke=q('UPDATE league_rooms SET invite=NULL,remaining=0,expires=0 WHERE id=? AND owner=?',room,owner);
+    if(action==='invite') {
+      if(!exact(body,'code,days,uses') || !token(body.code) || !between(body.days,30) || !between(body.uses,500)) return answer('Invalid invitation');
       await q('UPDATE league_rooms SET invite=?,remaining=?,expires=? WHERE id=? AND owner=?',await hash(body.code),body.uses,now+body.days*86400000,room,owner).run();
-    } else if(action==='revoke' && exact(body,'')) {
-      await q('UPDATE league_rooms SET invite=NULL,remaining=0,expires=0 WHERE id=? AND owner=?',room,owner).run();
-    } else if(action==='remove' && exact(body,'alias') && named(body.alias)) {
-      await q('DELETE FROM league_members WHERE room=? AND alias=? AND member<>?',room,body.alias,owner).run();
-    } else if(action==='dissolve' && exact(body,'')) {
-      await q('DELETE FROM league_rooms WHERE id=? AND owner=?',room,owner).run();
-    } else return answer('Invalid action');
-  } else return answer('Invalid action or insufficient role',403);
+    } else if(action==='remove') {
+      // Any alias on the roster can be removed, also one that today's rule for names would refuse.
+      if(!exact(body,'alias') || typeof body.alias!=='string') return answer('Invalid request');
+      // The removed member may still hold the invitation, and could join again with it.
+      await db.batch([q('DELETE FROM league_members WHERE room=? AND alias=? AND member<>?',room,body.alias,owner),revoke]);
+    } else {
+      if(!exact(body,'')) return answer('Invalid request');
+      await (action==='revoke' ? revoke : q('DELETE FROM league_rooms WHERE id=? AND owner=?',room,owner)).run();
+    }
+  } else return answer('Unknown action',404);
   return reply({ok:true});
 }

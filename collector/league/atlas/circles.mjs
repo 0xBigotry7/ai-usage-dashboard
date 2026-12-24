@@ -85,7 +85,7 @@ function drawInvite(canvas,code,title,period,rank,t){
 }
 
 export function manage(api){
-  const {root,btn,el,div,select,modal,close,t,hero,table,standings,r,stats,partial,render,valid}=api;
+  const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,stats,partial,render,valid}=api;
   let rooms;
   try{rooms=load();}catch{el(root,'p',t('Local storage required for membership keys.','成员密钥需要本机存储。'));return;}
   const roomEntries=Object.entries(rooms);
@@ -105,7 +105,7 @@ export function manage(api){
     return input;
   }
   function error(p,e){
-    const note=el(p,'p',explain(e,t),'mint');
+    const note=el(p,'p',explain(e,t));
     note.setAttribute('role','alert');
     return note;
   }
@@ -115,9 +115,10 @@ export function manage(api){
     b.onclick=async()=>{b.disabled=true;note?.remove();try{await fn();}catch(e){note=error(p,e);}finally{b.disabled=false;}};
   }
   const titleOf=(id,title)=>id==='open'?t('Open League','公开联赛'):title;
-  function review(title,info,action,danger=false) {
+  function review(title,info,action,danger=false,note) {
     const p=modal(title);
     el(p,'pre',info);
+    if(note)el(p,'p',note);
     const yes=btn(p,t('Confirm once','仅确认本次'),null,danger?'danger':'primary');
     run(yes,p,async()=>{if(!valid())return;await action();close();render();});
   }
@@ -129,7 +130,7 @@ export function manage(api){
       if(window.webkit?.messageHandlers?.atlas){
         window.webkit.messageHandlers.atlas.postMessage('png:'+canvas.toDataURL().split(',')[1]);return;
       }
-      const a=document.createElement('a');a.download=url?'League-Invite.png':'League-Challenge.png';a.href=canvas.toDataURL();a.click();
+      const a=document.createElement('a');a.download=url?'AI-Usage-League-circle-invite.png':'AI-Usage-League-circle-challenge-'+r.key.replace('..','_')+'.png';a.href=canvas.toDataURL();a.click();
     });
     if(url){
       el(p,'p',t('Share only with intended members. The next link replaces this one.','仅分享给受邀者，新链接会替换此链接。'));
@@ -148,7 +149,8 @@ export function manage(api){
     const join=btn(p,create?t('Create circle','确认创建'):t('Confirm membership','确认加入'),null,'primary');
     run(join,p,async()=>{
       const name=label(alias.value),roomTitle=create?label(title.value):title;
-      if(!name||!roomTitle)throw Error(t('Use letters, numbers, spaces or . _ - \' ·','请使用文字、数字、空格或 . _ - \' ·'));
+      if(!roomTitle)throw Error(t('The circle name takes 1–24 letters, numbers, spaces or . _ - \' ·','圈名须为 1–24 个文字、数字、空格或 . _ - \' ·'));
+      if(!name)throw Error(t('The nickname takes 1–24 letters, numbers, spaces or . _ - \' ·','昵称须为 1–24 个文字、数字、空格或 . _ - \' ·'));
       const payload=create?{title:roomTitle,alias:name,listed:listed.checked}:code?{alias:name,code}:{alias:name};
       const saved=load()[id];
       if(saved&&!saved.pending)throw Error(t('Already joined','已加入'));
@@ -169,7 +171,7 @@ export function manage(api){
   }
   function openCreateModal(){
     const p=modal(t('New private circle','新建私人圈子'));
-    const title=field(p,t('Name','圈名'));
+    const title=field(p,t('Name · 1–24 characters','圈名 · 1–24 字符'));
     title.placeholder=t('e.g. Core AI Team','例如：核心研发小队');
     const listed=field(p,t('List the name and summed scores in Groups after 3 entries','满 3 人后在圈子总榜公开圈名和总量'),'', 'checkbox');
     el(p,'p',t('Only members see individual scores. Listing is fixed at creation.','个人成绩仅成员可见。是否公开汇总在创建时确定。'));
@@ -188,7 +190,7 @@ export function manage(api){
       const info=await request(id,'preview',random(32),{code});
       const join=modal(info.title);
       el(join,'p',info.listed?t('Circle totals are public at three scores.','满三人后公开圈名和总量。'):t('Members only','仅成员可见'));
-      el(join,'p',t('Expires ','过期时间 ')+new Date(info.expires).toISOString());
+      el(join,'p',t('Expires ','过期时间 ')+new Date(info.expires).toISOString().slice(0,16).replace('T',' ')+' UTC');
       enroll(join,id,code,info.title,false,false);
     });
   }
@@ -246,7 +248,7 @@ export function manage(api){
       el(headLeft,'h2',titleOf(id,info.title));
       const badges=div(headLeft,'circle-badges');
       el(badges,'span',info.alias,'circle-badge');
-      el(badges,'span',info.members+' '+t('members','成员'),'circle-badge');
+      el(badges,'span',info.members+' '+(single(info.members)?t('member','名成员'):t('members','名成员')),'circle-badge');
       el(badges,'span',r.key+' UTC','circle-badge');
       if(info.admin)el(badges,'span',t('Admin','管理员'),'circle-badge admin');
       if(id==='open')el(badges,'span',t('Public','公开'),'circle-badge listed');
@@ -263,8 +265,12 @@ export function manage(api){
         const prog=div(body,'circle-progress');
         const pline=div(prog,'line');
         el(pline,'strong',t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
-        el(pline,'small',info.members+' '+t('members','成员'));
-        const m=el(prog,'meter');m.max=info.minimum;m.value=Math.min(info.members,info.minimum);
+        // A service that has not been updated yet does not say how many scores it holds.
+        if(info.size!==undefined){
+          el(pline,'small',info.size+' / '+info.minimum);
+          const m=el(prog,'meter');m.max=info.minimum;m.value=info.size;
+          el(prog,'small',info.thousands?t('Your score has arrived · ','你的成绩已收到 · ')+num(info.thousands*1000):t('No score from you for this period yet.','你还没有提交本期成绩。'));
+        }
         if(info.admin&&info.roster?.length){
           const chips=div(prog,'chips');
           for(const name of info.roster)el(chips,'span',name,'chip');
@@ -296,6 +302,10 @@ export function manage(api){
       }
       if(info.admin){
         const activeInvite=info.expires>Date.now()?info.remaining:0;
+        const forgetInvitation=()=>{
+          const latest=load()[id];
+          if(latest){delete latest.inviteUrl;remember(id,latest);}
+        };
         if(room.inviteUrl&&activeInvite>0){
           const bar=div(body,'circle-invite-bar');
           el(bar,'code',room.inviteUrl);
@@ -323,16 +333,16 @@ export function manage(api){
         },'primary');
         if(activeInvite>0){
           btn(line,t('Revoke invitation','撤销邀请'),()=>review(t('Revoke invitation','撤销邀请'),info.title,async()=>{
-            await request(id,'revoke',room.key,{});
-            const latest=load()[id];
-            if(latest){delete latest.inviteUrl;remember(id,latest);}
+            await request(id,'revoke',room.key,{});forgetInvitation();
           },true),'danger');
         }
         const others=info.roster.filter(a=>a!==info.alias);
         if(others.length){
           const who=select(line,others.map(x=>[x,x]),others[0],()=>{});
           who.setAttribute('aria-label',t('Member','成员'));
-          btn(line,t('Remove member','移除成员'),()=>review(t('Remove member & scores?','删除成员和成绩？'),who.value,()=>request(id,'remove',room.key,{alias:who.value}),true),'danger');
+          btn(line,t('Remove member','移除成员'),()=>review(t('Remove member & scores?','删除成员和成绩？'),who.value,async()=>{
+            await request(id,'remove',room.key,{alias:who.value});forgetInvitation();
+          },true,activeInvite>0&&t('The active invitation is revoked as well, so that it cannot be used to come back.','当前邀请也会一并撤销，以免对方凭它重新加入。')),'danger');
         }
         act(t('Dissolve circle & delete scores','解散圈子并删除成绩'),'dissolve',{},true);
       }else act(t('Leave & delete my scores','退出并删除我的成绩'),'leave',{},true);
@@ -375,7 +385,7 @@ export function manage(api){
   btn(c3,t('Join Open League','加入公开联赛'),openLeagueModal);
   // Keys stay in the storage of the place the League was opened from.
   el(body,'small',t('Circles joined in the Mac app, in another browser or under another address (localhost instead of 127.0.0.1, or the reverse) are kept there and do not appear here.','在 Mac 应用、其他浏览器或其他地址（localhost 与 127.0.0.1 互不相通）加入的圈子保存在那里，不会显示在这里。'));
-  el(body,'small',t('Choose a board to view. Membership, scores and optional breakdowns are independent of the anonymous community. Leave before clearing app storage.','点选圈名查看。成员身份、成绩和可选分类独立于匿名社区。清除本机存储前请先退出。'));
+  el(body,'small',t('Membership, scores and optional breakdowns are independent of the anonymous community. Leave before clearing app storage.','成员身份、成绩和可选分类独立于匿名社区。清除本机存储前请先退出。'));
 }
 
 // Only a deliberate selection of a cached public name can request a profile.

@@ -138,6 +138,8 @@ small,
 #range {
   font:
     600 11px/1.5 ui-monospace,
+    Menlo,
+    Consolas,
     monospace;
   letter-spacing: 1.1px;
   color: var(--muted);
@@ -287,8 +289,8 @@ label {
   margin: 9px 0;
 }
 .benchmark {
-  border-left: 2px solid #8995bb;
-  padding-left: 18px;
+  border-inline-start: 2px solid #8995bb;
+  padding-inline-start: 18px;
   margin: 23px 0;
 }
 .benchmark h3 {
@@ -322,21 +324,29 @@ dialog::backdrop {
   background: #030608bd;
 }
 #close {
-  float: right;
+  float: inline-end;
   padding: 2px;
   width: 36px;
   min-height: 36px;
   font-size: 22px;
 }
 dialog label {
+  display: flex;
+  gap: 10px;
   font-size: 16px;
   padding: 9px 0;
 }
 input[type='checkbox'] {
   accent-color: var(--mint);
+  flex: none;
   width: 17px;
   height: 17px;
+  min-height: 0;
+  padding: 0;
   vertical-align: middle;
+}
+dialog input[type='checkbox'] {
+  margin-top: 3px;
 }
 dialog .row {
   margin-top: 20px;
@@ -499,7 +509,7 @@ pre {
 #awards[data-level="3"]{--tone:#ffca7e}
 #awards strong{color:var(--tone);letter-spacing:.06em}
 #awards small{display:block;color:#aeb6c4;font-size:11px;margin:3px 0 0}
-#awards>small{text-align:right}
+#awards>small{text-align:end}
 #awards div{border:1px solid #ffffff16;border-radius:10px;padding:8px 10px;font-weight:600}
 #awards .earned{color:var(--tone);background:color-mix(in srgb,var(--tone) 7%, transparent)}
 #awards .locked{color:#a5abb5}
@@ -535,6 +545,7 @@ pre {
 }
 #mode:checked { background: var(--mint) }
 #mode:checked::before { transform: translateX(18px); background: #112022 }
+[dir=rtl] #mode:checked::before { transform: translateX(-18px) }
 #tokscale details { margin-top: 16px }
 .challenge {
   margin-top: 24px;
@@ -551,6 +562,15 @@ pre {
 .challenge details[open] { max-height: 300px; overflow-y: auto }
 body.exploring > :is(header,main) { display:none }
 #explorer:not([hidden]) { display:flex;flex-direction:column;background:#090d17;height:100dvh }
-#backToReport { margin:8px 16px; align-self:flex-start; padding:5px 12px; min-height:34px }
+#viewBar { display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:8px 16px }
+#backToReport { margin:0; padding:5px 12px; min-height:34px }
+#viewNotice { color:#9caeca;font-size:13px }
 #leagueView { flex:1; width:100%; border:0; min-height:0 }
 #explore { margin: 6px 0 15px }
+.intro .lead { margin-top: 0 }
+#language { width: auto; margin: 0; min-height: 34px; padding: 5px 10px; font-size: 13px; background: none; color: var(--muted) }
+/* Arabic letters join, and Chinese, Japanese and Korean fill their squares: no
+   spacing between them, and no typeface made for Latin. */
+[dir=rtl] * { letter-spacing: normal !important }
+:is([dir=rtl], :lang(zh), :lang(ja), :lang(ko)) small { font-family: inherit; letter-spacing: normal }
+[dir=rtl] pre { direction: ltr; text-align: left }

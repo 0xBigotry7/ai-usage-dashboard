@@ -93,10 +93,17 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   await call(2,'invite',{code,days:1,uses:2},403);
   await call(3,'join',{alias:'Mars',code});
   await call(4,'join',{alias:'Neptune',code},409);
-  await call(2,'score',{...entry,prompt:'private'},403);
+  // What is wrong with a request is told apart from who may send it.
+  await call(2,'score',{...entry,prompt:'private'},400);
+  await call(2,'revoke',{},403);
+  await call(1,'leave',{},403);
+  await call(1,'rename',{},404);
   await call(1,'score',entry);
   await call(2,'score',entry);
-  assert.equal((await call(3,'board')).limited,true);
+  // A board below its minimum shows no rows, but counts the scores and confirms the member's own.
+  const waiting=await call(3,'board');
+  assert.deepEqual([waiting.limited,waiting.size,waiting.thousands,waiting.humans],[true,2,null,undefined]);
+  assert.equal((await call(2,'board')).thousands,41);
   await call(3,'score',entry);
   await call(3,'score',{...entry,thousands:60,models:{other:40,'gpt-5.5':20},history:{'2026-01-01':37}});
   const board=await call(2,'board');
@@ -116,8 +123,12 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   await call(2,'withdraw',{period});
   assert.equal((await call(0,'board',null,200,'open')).groups.length,0);
   await call(2,'leave',{});
+  // Whoever is removed cannot come back with the invitation that is still open.
+  assert.equal((await call(1,'board')).remaining,0);
+  await call(1,'invite',{code,days:7,uses:5});
   await call(1,'remove',{alias:'Mars'});
   await call(3,'board',null,403);
+  await call(3,'join',{alias:'Mars',code},409);
   await call(1,'invite',{code,days:1,uses:1});
   await call(1,'revoke',{});
   await call(2,'preview',{code},404);
@@ -154,7 +165,9 @@ test('Names may be written in any script, in one normal form',needsWrangler,asyn
   for(const name of ['น้ำ','टीम','コア・チーム',"L'équipe",'Zoë 2']) assert.equal(label(name),name);
   assert.equal(label('Cafe\u0301'),'Café');
   assert.equal(label(' 核心\u3000小队 '),'核心 小队');
-  for(const name of ['','-x','\u0301a','a\u200bb','a\nb','x'.repeat(25),7]) assert.equal(label(name),null);
+  assert.equal(label('A  \u3000B'),'A B');
+  // The Hangul fillers are letters that show nothing.
+  for(const name of ['','-x','\u0301a','a\u200bb','a\nb','x'.repeat(25),7,'\u3164','a\u3164b','\uffa0']) assert.equal(label(name),null);
 
   const db=await localLeague(t);
   const send=(alias,title)=>{
@@ -163,7 +176,7 @@ test('Names may be written in any script, in one normal form',needsWrangler,asyn
       headers:{Origin:'http://localhost:4317',Authorization:'Bearer '+'1'.repeat(64),'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(body))}}),
       {LIMIT:allow,LEAGUE:db});
   };
-  assert.equal((await send('Cafe\u0301','Team')).status,403);
+  assert.equal((await send('Cafe\u0301','Team')).status,400);
   assert.equal((await send("L'équipe",'コア・チーム')).status,200);
 });
 
@@ -183,9 +196,22 @@ test('The Worker expires old scores, answers a preflight and refuses a flood or 
   assert.equal(preflight.status,204);
   assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),origin.Origin);
   assert.match(preflight.headers.get('Access-Control-Allow-Methods'),/PUT/);
-  assert.equal((await ask('GET',{Origin:'https://elsewhere.example'})).status,403);
-  assert.equal((await ask('GET',origin,{limit:async()=>({success:false})})).status,429);
+  assert.equal(preflight.headers.get('Access-Control-Max-Age'),'86400');
+  const foreign=await ask('GET',{Origin:'https://elsewhere.example'});
+  assert.deepEqual([foreign.status,await foreign.json()],[403,{error:'Origin not allowed'}]);
+  const flood=await ask('GET',origin,{limit:async()=>({success:false})});
+  assert.deepEqual([flood.status,flood.headers.get('Retry-After'),await flood.json()],[429,'60',{error:'Too many requests'}]);
   assert.equal((await ask('GET',origin)).status,200);
+  const refused=await ask('DELETE',origin);
+  assert.deepEqual([refused.status,refused.headers.get('Allow')],[405,'GET, PUT']);
+  // A browser may name the character set with the type.
+  const body=JSON.stringify({alias:'Vega'});
+  const joined=await worker.fetch(new Request('https://example.org/v1/circles/open/join',{method:'PUT',body,
+    headers:{...origin,Authorization:bearer(9),'Content-Type':'application/json; charset=utf-8','Content-Length':String(body.length)}}),env);
+  assert.equal(joined.status,200);
+  // The pages answer a HEAD as they answer a GET.
+  for(const path of ['/','/join'])
+    assert.equal((await worker.fetch(new Request('https://example.org'+path,{method:'HEAD'}),env)).status,200);
 
   const day=86400000,now=Date.now();
   await db.prepare('INSERT INTO league_members VALUES(?,?,?,?)').bind('open','m','Old',0).run();
@@ -197,6 +223,12 @@ test('The Worker expires old scores, answers a preflight and refuses a flood or 
   await standing.bind('m',new Date(now).toISOString().slice(0,7),5,'Private').run();
   await worker.scheduled(null,env);
   assert.deepEqual((await db.prepare('SELECT period FROM league_results').all()).results,[{period:'2026-01'}]);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM standings').first('n'),1);
+
+  // A database from before the circles still loses its old standings.
+  await standing.bind('n','2001-01',5,'Private').run();
+  await db.exec('DROP TABLE league_results');
+  await assert.rejects(worker.scheduled(null,env));
   assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM standings').first('n'),1);
 });
 
@@ -231,7 +263,7 @@ async function circlesPage(t,{rooms={},range='month'}={}){
     btn:(p,text,click,cls)=>Object.assign(el(p,'button',text,cls),{onclick:click}),
     select:(p,items,value)=>Object.assign(el(p,'select'),{value}),
     modal:title=>page.dialog=new Piece('dialog',title),close(){},hero(){},render(){},valid:()=>true,member(){},
-    t:english=>english,standings:(list,entries)=>page.boards.push(entries),
+    t:english=>english,single:count=>count===1,num:String,standings:(list,entries)=>page.boards.push(entries),
     r:rangeFor(range,Date.now()),stats:{total:5e6,days:[],models:[],agents:[]},partial:false});
   return page;
 }
@@ -326,6 +358,43 @@ test('An invitation outside its limits is stopped on the page',async t=>{
     await page.press('Generate');
     assert.deepEqual(page.dialog.alerts(),['Use 1 to 30 days and 1 to 500 uses, in whole numbers.']);
   }
+  assert.equal(page.sent.length,0);
+});
+
+test('A board below its minimum counts scores, not members, and confirms the reader\'s own',async t=>{
+  const waiting={title:'Alpha',alias:'Sun',limited:true,minimum:3,members:1,size:1,thousands:41};
+  const page=await circlesPage(t,{rooms:{['a'.repeat(32)]:{title:'Alpha',key:'k'}}});
+  page.answer(json(waiting));
+  await page.open();
+  const texts=()=>page.root.all().map(x=>x.text);
+  assert.ok(texts().includes('1 member'));
+  assert.ok(texts().includes('1 / 3'));
+  assert.deepEqual(page.root.querySelectorAll('meter').map(x=>[x.value,x.max]),[[1,3]]);
+  assert.ok(texts().includes('Your score has arrived · 41000'));
+  page.answer(json({...waiting,members:4,size:2,thousands:null}));
+  await page.open();
+  assert.ok(texts().includes('4 members'));
+  assert.ok(texts().includes('No score from you for this period yet.'));
+});
+
+test('Removing a member tells the owner that the invitation goes too, and forgets its link',async t=>{
+  const id='a'.repeat(32);
+  const page=await circlesPage(t,{rooms:{[id]:{title:'Alpha',key:'k',inviteUrl:'https://league.example/join#'+id+'.'+'c'.repeat(64)}}});
+  page.answer(json({title:'Alpha',alias:'Sun',admin:true,limited:true,minimum:3,members:2,size:0,thousands:null,
+    remaining:3,expires:Date.now()+86400000,roster:['Sun','Mars']}));
+  await page.open();
+  page.press('Remove member');
+  assert.ok(page.dialog.all().some(x=>/invitation is revoked as well/.test(x.text)));
+  await page.press('Confirm once');
+  assert.deepEqual(page.saved()[id],{title:'Alpha',key:'k'});
+});
+
+test('A circle without a name is refused with the rule for names',async t=>{
+  const page=await circlesPage(t);
+  await page.open();
+  page.press('Create circle');
+  await page.press('Create circle');
+  assert.match(page.dialog.alerts()[0],/^The circle name takes 1–24/);
   assert.equal(page.sent.length,0);
 });
 

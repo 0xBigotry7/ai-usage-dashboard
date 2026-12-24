@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { keepOrder, languages, pickLanguage, translator } from '../collector/league/atlas/language.mjs';
+import { chosenLanguage, keepOrder, languageMenu, languages, pickLanguage, translator } from '../collector/league/atlas/language.mjs';
 import { words } from '../collector/league/atlas/words.mjs';
 
 const folder = new URL('../collector/league/atlas/', import.meta.url);
 const text = /'(?:[^'\\]|\\.)*'/g;
 
-/** The English side of every `t('…','…')` and `t(['…'],['…'])` call. */
+/** The English side of every `t('…','…')` and `t(['…'],['…'])` call, and of every text the report page carries. */
 async function englishTexts() {
   const found = new Set();
-  for (const file of ['atlas.mjs', 'circles.mjs', '../card.mjs']) {
+  const page = await readFile(new URL('../index.html', folder), 'utf8');
+  const carried = [...page.matchAll(/\sdata-zh="([^"]*)"\s*>([^<]*)</g)];
+  assert.equal(carried.length, page.match(/\sdata-zh=/g).length, 'index.html: data-zh is the last attribute of an element that holds text only');
+  for (const [, chinese, english] of carried) {
+    assert.ok(chinese.trim(), `index.html: no Chinese for “${english.trim()}”`);
+    found.add(english.replace(/\s+/g, ' ').trim().replaceAll('&amp;', '&'));
+  }
+  for (const file of ['atlas.mjs', 'circles.mjs', '../card.mjs', '../ui.mjs', '../awards.mjs', '../challenge.mjs', '../tokscale-view.mjs']) {
     const code = await readFile(new URL(file, folder), 'utf8');
     const calls = [...code.matchAll(/(?<![\w.])t\((?=['"`[\w])/g)];
     const read = [...code.matchAll(/(?<![\w.])t\((\[[^\]]*\]|'(?:[^'\\]|\\.)*'),/g)];
@@ -64,4 +71,33 @@ test('dates, signed numbers and names keep their order in Arabic lines', () => {
   assert.equal(keepOrder('Fern · 6 من الأعضاء'), 'Fern · \u200f6 من الأعضاء');
   // A model name is one piece already.
   assert.equal(keepOrder('gpt-5.2-codex'), 'gpt-5.2-codex');
+});
+
+test('a language chosen on one League page is remembered and taken up by the other', (t) => {
+  const store = new Map(), heard = [], spoken = [];
+  Object.assign(globalThis, {
+    document: { createElement: () => ({}) },
+    localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
+    addEventListener: (type, listener) => heard.push(listener),
+  });
+  t.after(() => { for (const name of ['document', 'localStorage', 'addEventListener']) delete globalThis[name]; });
+  const menu = { replaceChildren(...options) { this.options = options; } };
+  assert.equal(chosenLanguage(), null);
+  languageMenu(menu, 'en', true, (code) => spoken.push(code));
+  assert.deepEqual(menu.options.map((option) => option.value), Object.keys(languages));
+  menu.value = 'fr';
+  menu.onchange();
+  assert.deepEqual([chosenLanguage(), spoken], ['fr', ['fr']]);
+  // The other page hears of the choice through the storage they share.
+  for (const listener of heard) listener({ key: 'league-language', newValue: 'ja' });
+  assert.deepEqual([menu.value, spoken], ['ja', ['fr', 'ja']]);
+  for (const listener of heard) listener({ key: 'league-language', newValue: 'xx' });
+  for (const listener of heard) listener({ key: 'league/last', newValue: 'ko' });
+  assert.deepEqual(spoken, ['fr', 'ja']);
+  // The Mac app names the language itself: nothing is kept, nothing is listened for.
+  const fixedMenu = { replaceChildren() {} }, before = heard.length;
+  languageMenu(fixedMenu, 'ko', false, () => {});
+  fixedMenu.value = 'es';
+  fixedMenu.onchange();
+  assert.deepEqual([chosenLanguage(), heard.length], ['fr', before]);
 });

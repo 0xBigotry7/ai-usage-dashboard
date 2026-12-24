@@ -4,11 +4,20 @@ import {awards, showAwards} from './awards.mjs';
 import { compact, sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
 import { cardWords, drawCard } from './card.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from './share.mjs';
-import { translator } from './atlas/language.mjs';
+import { chosenLanguage, languageMenu, pickLanguage, single, translator, written } from './atlas/language.mjs';
 const $ = (id) => document.getElementById(id);
 const put = (id, value) => {
-  $(id).textContent = value;
+  $(id).textContent = written(value);
+  // The League view covers the report and its notice, so it repeats it.
+  if (id === 'notice') $('viewNotice').textContent = $(id).textContent;
 };
+// The language chosen on a League page before, or else the first that the reader lists.
+let language = chosenLanguage() ?? pickLanguage(navigator.languages);
+let t = translator(language);
+// Sentences in one line. Chinese and Japanese put no space after a full stop.
+const sentences = (...parts) => parts.filter(Boolean).join(/^(zh|ja)/.test(language) ? '' : ' ');
+// The texts that the page itself carries: English as written there, Chinese beside it.
+const fixed = Array.from(document.querySelectorAll('[data-zh]'), (el) => [el, el.textContent.replace(/\s+/g, ' ').trim()]);
 const format = (n) => n.toLocaleString('en-US');
 const money = (n) =>
   n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -16,7 +25,7 @@ const group = (id, n) =>
   Array.from($(id).querySelectorAll('button')).forEach((b, i) =>
     b.setAttribute('aria-pressed', String(i === n)),
   );
-const tok = setupTokscale();
+const tok = setupTokscale(() => t);
 const tabs = ['insights', 'standings', 'method', 'tokscale'];
 const empty = () => ({ version: 1, rows: [] });
 const originOf=new WeakMap();
@@ -24,6 +33,7 @@ let deviceNumber=0;
 let local = empty(),
   imported = empty(),
   sample = false,
+  scanned = false,
   index = 0,
   report,
   rank = '',
@@ -37,8 +47,6 @@ function changeMode() {
   for (const c of community) c.abort();
   pending = null;
   $('remote').hidden = $('remote').disabled = false;
-  if (mode() === 'join')
-    put('joinNote', 'Review and confirm each score. No automatic uploads. Withdraw before leaving to delete past entries.');
   $('payload').hidden = $('submit').hidden = mode() !== 'join';
   offerWithdrawal();
   resetBoard();
@@ -54,10 +62,11 @@ function offerWithdrawal() {
     /* No valid server address, or no storage to hold a credential. */
   }
   $('delete').hidden = mode() !== 'join' && !held;
-  if (mode() !== 'join')
-    put('joinNote', held
-      ? 'Read only: viewing sends no score or credential. This browser has submitted to this server before; Withdraw deletes those entries.'
-      : 'Read only. View the distribution without sending a score or credential.');
+  put('joinNote', mode() === 'join'
+    ? t('Review and confirm each score. No automatic uploads. Withdraw before leaving to delete past entries.', '每份成绩都由你预览并确认，不会自动上传。离开之前请先撤回，以删除以前的成绩。')
+    : held
+      ? t('Read only: viewing sends no score or credential. This browser has submitted to this server before; Withdraw deletes those entries.', '只读：查看不会发送成绩或凭据。这个浏览器以前向此服务器提交过成绩，撤回可以删除它们。')
+      : t('Read only. View the distribution without sending a score or credential.', '只读。查看分布，不发送成绩或凭据。'));
 }
 $('mode').onchange = changeMode;
 put('client', location.host);
@@ -99,31 +108,45 @@ function example() {
 function modal(id) {
   for (const el of $('sheet').querySelectorAll('section'))
     el.hidden = el.id !== id;
+  $('sheet').setAttribute('aria-label', $(id).querySelector('h3').textContent);
   $('sheet').showModal();
+}
+// The fee as far as the field accepts it.
+const monthlyFee = () => ($('fee').checkValidity() ? $('fee').valueAsNumber : NaN);
+// Jellyfish, AI Engineering Trends, December 2026 edition: "The median developer
+// consumed 61M tokens per week in November".
+const weeklyMedian = 61e6;
+/** What a month comes to per week: so far for the running month, whole for the last. */
+function weekly() {
+  const [year, month] = report.period.split('-').map(Number);
+  const days = index === 1 ? new Date().getUTCDate() : new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return (report.total / days) * 7;
 }
 // What the last line says instead of the active days.
 function cardNote() {
-  const daily = report.period.length > 7, fee = $('fee').valueAsNumber;
+  const daily = report.period.length > 7, fee = monthlyFee();
   if ($('focus').value === 'value')
-    return 'About ' + money(report.value) + ' at list prices' + (!daily && fee > 0 ? ' · ' + (report.value / fee).toFixed(2) + '× the fee' : '');
+    return t('About # at list prices', '按目录价约 #').replace('#', money(report.value)) +
+      (!daily && fee > 0 ? ' · ' + t('#× the fee', '月费的 # 倍').replace('#', (report.value / fee).toFixed(2)) : '');
   if ($('focus').value === 'benchmark')
     return daily
-      ? 'About ' + money(report.value) + ' · median $29 · Viberank 2026'
-      : (report.total / 51e6).toFixed(2) + '× the 51M median · Jellyfish Q1 2026';
+      ? t('About # · median $29 · Viberank 2026', '约 # · 中位数 $29 · Viberank 2026').replace('#', money(report.value))
+      : t('#× the 61M weekly median · Jellyfish Nov 2026', '每周中位数 6100 万的 # 倍 · Jellyfish 2026 年 11 月').replace('#', (weekly() / weeklyMedian).toFixed(2));
   return rank;
 }
 function drawPoster() {
   const { period, total, awards: earned, partial } = report, month = period.length === 7;
   drawCard($('poster'), {
     title: 'AI Usage League',
-    period: (month ? new Date(period).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : period) + ' · UTC',
+    // Latin digits, like the totals beside the date.
+    period: (month ? new Date(period).toLocaleDateString(language, { month: 'long', year: 'numeric', timeZone: 'UTC', numberingSystem: 'latn' }) : period) + ' · UTC',
     start: month ? period + '-01' : period,
     span: month ? new Date(Date.UTC(+period.slice(0, 4), +period.slice(5), 0)).getUTCDate() : 1,
     total, days: earned.days, activeDays: earned.days.length, run: earned.longest,
     models: Object.entries(report.byModel).map(([name, tokens]) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens),
-    badges: earned.badges.map((badge) => badge[3]),
+    badges: earned.badges.map(([, won]) => won),
     note: cardNote(), sample, partial,
-  }, { format: $('format').value, words: cardWords(translator('en')) });
+  }, { format: $('format').value, language, words: cardWords(t) });
 }
 function paint() {
   const focus = $('focus');
@@ -135,15 +158,15 @@ function paint() {
     (!index && report.priced !== report.total);
   if (focus.selectedOptions[0].disabled) focus.value = 'raw';
   drawPoster();
-  showAwards($('awards'), report.awards, report.total);
+  showAwards($('awards'), report.awards, report.total, t);
   $('copy').disabled = $('download').disabled = $('share').disabled = !report.total;
   put(
     'shareStatus',
     sample
-      ? 'Sample watermark included. No ranking.'
+      ? t('Sample watermark included. No ranking.', '带有示例水印。不含排名。')
       : focus.value === 'value'
-        ? 'This card can reveal your fee through the multiplier.'
-        : 'Only the preview is shared. No account details.',
+        ? t('This card can reveal your fee through the multiplier.', '这张卡片上的倍数可能让人推算出你的月费。')
+        : t('Only the preview is shared. No account details.', '分享的只有这张预览图，不含账号信息。'),
   );
 }
 function resetBoard() {
@@ -182,34 +205,36 @@ function render() {
     const row = document.createElement('div');
     const amount = document.createElement('strong');
     amount.textContent = format(count);
-    row.append(model === 'other' ? 'Other / unrecognized' : model, amount);
+    row.append(model === 'other' ? t('Other / unrecognized', '其他 / 未识别') : model, amount);
     $('modelList').append(row);
   }
   put(
     'mix',
     total
       ? [
-          sample ? 'SAMPLE' : partial ? 'PARTIAL LOGS' : '',
+          sample ? t('SAMPLE', '示例') : partial ? t('PARTIAL LOGS', '日志不完整') : '',
           ...breakdown,
           complete
-            ? ((100 * cache) / total).toFixed(1) + '% cache reads'
-            : compact(unknown) + ' without a complete split',
-          index ? days + ' active day' + (days === 1 ? '' : 's') : '',
+            ? ((100 * cache) / total).toFixed(1) + t('% cache reads', '% 为缓存读取')
+            : compact(unknown) + t(' without a complete split', ' 没有完整的构成'),
+          index ? days + (single(days) ? t(' active day', ' 天活跃') : t(' active days', ' 天活跃')) : '',
         ]
           .filter(Boolean)
           .join('  ·  ')
       : file.rows.length
-        ? 'No recorded tokens for this period. Try another date.'
-        : 'Select a source to begin. No logs have been read by League.',
+        ? t('No recorded tokens for this period. Try another date.', '这个周期没有记录到 Token。请换一个日期。')
+        : scanned
+          ? t('No tokens found in the logs that were read.', '读取的日志里没有找到 Token。')
+          : t('Select a source to begin. No logs have been read by League.', '请选择一个来源开始。League 还没有读取任何日志。'),
   );
   $('split').hidden = !total;
   $('counters').replaceChildren();
   for (const [label, count] of [
-    ['New input', report.fresh],
-    ['Cache reads', cache],
-    ['Cache writes', report.write],
-    ['Output incl. reasoning', output],
-    ['Unclassified', unknown],
+    [t('New input', '新输入'), report.fresh],
+    [t('Cache reads', '缓存读取'), cache],
+    [t('Cache writes', '缓存写入'), report.write],
+    [t('Output incl. reasoning', '输出（含推理）'), output],
+    [t('Unclassified', '未分类'), unknown],
   ]) {
     const item = document.createElement('div');
     item.textContent = label;
@@ -218,9 +243,9 @@ function render() {
     item.append(number);
     $('counters').append(item);
   }
-  put('demo', sample ? 'Exit sample' : 'Try a sample');
+  put('demo', sample ? t('Exit sample', '退出示例') : t('Try a sample', '看看示例'));
   put('value', priced ? money(value) : '—');
-  const fee = $('fee').valueAsNumber;
+  const fee = monthlyFee();
   $('fee').disabled = index === 0;
   put(
     'multiple',
@@ -230,69 +255,64 @@ function render() {
   );
   const unlisted = Object.keys(report.byModel)
     .filter((model) => !rates.has(model))
-    .map((model) => (model === 'other' ? 'Other / unrecognized' : model));
+    .map((model) => (model === 'other' ? t('Other / unrecognized', '其他 / 未识别') : model));
   put(
     'coverage',
     total
-      ? (priced
-          ? format(priced) +
-            ' of ' +
-            format(total) +
-            ' tokens priced at standard rates. '
-          : 'No matching price breakdown. ') +
-          (unlisted.length ? 'No list price here for ' + unlisted.join(', ') + '. ' : '') +
-          (index
-            ? 'Multiplier requires full price coverage and monthly fee.'
-            : 'Switch to a month for the fee comparison.')
-      : 'List-price estimate. Your actual bill may differ.',
+      ? sentences(
+          priced
+            ? t('# of % tokens priced at standard rates.', '% 个 Token 中有 # 个按标准价计价。').replace('#', format(priced)).replace('%', format(total))
+            : t('No matching price breakdown.', '没有能对上价格的构成。'),
+          // The names keep their own order inside an Arabic sentence.
+          unlisted.length && t('No list price here for #.', '这里没有 # 的目录价。').replace('#', '\u2066' + unlisted.join(', ') + '\u2069'),
+          index
+            ? t('Multiplier requires full price coverage and monthly fee.', '倍数需要全部 Token 都有价格，并填写月费。')
+            : t('Switch to a month for the fee comparison.', '切换到月份才能与月费比较。'),
+        )
+      : t('List-price estimate. Your actual bill may differ.', '按目录价估算。实际账单可能不同。'),
   );
-  const prefix = sample ? 'Sample · ' : '';
+  const prefix = sample ? t('Sample · ', '示例 · ') : '';
   if (index === 0) {
-    put('basis', 'DAILY API EQUIVALENT / 2026');
-    put('reference', '$29 median  /  $215 P90');
+    put('basis', t('DAILY API EQUIVALENT / 2026', '每日 API 等价金额 / 2026'));
+    put('reference', t('$29 median  /  $215 P90', '中位数 $29  /  P90 $215'));
     put(
       'context',
-      prefix +
-        (priced === total && total && !partial
-          ? 'Today so far · ' +
-            (value / 29).toFixed(2) +
-            '× the published median. '
-          : 'Full price coverage needed for comparison. ') +
-        'Voluntary coding days, not a population rank.',
+      prefix + sentences(
+        priced === total && total && !partial
+          ? t('Today so far · #× the published median.', '今天到目前为止 · 已公布中位数的 # 倍。').replace('#', (value / 29).toFixed(2))
+          : t('Full price coverage needed for comparison.', '全部 Token 都有价格才能比较。'),
+        t('Voluntary coding days, not a population rank.', '来自自愿记录的编码日，不是人群中的名次。'),
+      ),
     );
     $('study').href = 'https://www.viberank.app/blog/state-of-ai-coding-2026';
-    put('study', 'Viberank · 29,230 coding days across 792 developers ↗');
+    put('study', t('Viberank · 29,230 coding days across 792 developers ↗', 'Viberank · 792 名开发者的 29,230 个编码日 ↗'));
   } else {
-    put('basis', 'MONTHLY TOKENS / Q1 2026');
-    put('reference', '51M median  /  380M P90');
+    put('basis', t('WEEKLY TOKENS / NOVEMBER 2026', '每周 Token / 2026 年 11 月'));
+    put('reference', t('61M median per developer', '开发者中位数 6100 万'));
     put(
       'context',
       !total || partial
-        ? 'Monthly coding tokens including cache. No extrapolation or global rank.'
-        : prefix +
-            (index === 1 ? 'Month to date' : 'Last month') +
-            ' recorded ' +
-            (total / 51e6).toFixed(2) +
-            '× the published monthly median' +
-            (total >= 380e6 ? ' and reached the P90 threshold' : '') +
-            '. Historical reference only.',
+        ? t('Tokens per developer per week, summed over four coding tools. A reference, not a rank.', '每位开发者每周的 Token，四种编码工具合计。仅供参考，不是名次。')
+        : prefix + sentences(
+            (index === 1
+              ? t('This month so far averages # a week, %× the published median.', '本月到目前为止平均每周 #，是已公布中位数的 % 倍。')
+              : t('Last month averaged # a week, %× the published median.', '上月平均每周 #，是已公布中位数的 % 倍。'))
+              .replace('#', compact(Math.round(weekly()))).replace('%', (weekly() / weeklyMedian).toFixed(2)),
+            t('Other tools and another population: a reference, not a rank.', '工具和人群都不同：仅供参考，不是名次。'),
+          ),
     );
-    $('study').href =
-      'https://jellyfish.co/blog/is-tokenmaxxing-cost-effective-new-data-from-jellyfish-explains/';
-    put('study', 'Jellyfish · 12,000 developers at 200 companies ↗');
+    $('study').href = 'https://jellyfish.co/ai-engineering-trends/';
+    put('study', t('Jellyfish · AI Engineering Trends, December 2026 · 308K engineers at 1,300+ companies ↗', 'Jellyfish ·《AI Engineering Trends》2026 年 12 月版 · 1,300 多家公司的 30.8 万名工程师 ↗'));
   }
   put(
     'payload',
     sample
-      ? 'Samples cannot be submitted.'
+      ? t('Samples cannot be submitted.', '示例不能提交。')
       : partial
-        ? 'Incomplete scan. Submission disabled.'
+        ? t('Incomplete scan. Submission disabled.', '扫描不完整，不能提交。')
         : total >= 1000
-          ? 'Score to submit · ' +
-            format(Math.floor(total / 1000) * 1000) +
-            ' raw tokens · ' +
-            period
-          : 'At least 1,000 recorded tokens required.',
+          ? t('Score to submit · # raw tokens · ', '待提交成绩 · # 个原始 Token · ').replace('#', format(Math.floor(total / 1000) * 1000)) + period
+          : t('At least 1,000 recorded tokens required.', '至少需要记录到 1,000 个 Token。'),
   );
   $('submit').disabled = sample || partial || total < 1000 || total > 1e13;
   $('export').disabled = !local.rows.length;
@@ -321,6 +341,7 @@ $('privacy').onclick = () => modal('policy');
 $('scan').onclick = () => modal('choose');
 $('files').onclick = () => modal('transfer');
 $('close').onclick = () => $('sheet').close();
+for (const cancel of document.querySelectorAll('.cancel')) cancel.onclick = $('close').onclick;
 $('demo').onclick = () => {
   sample = !sample;
   put('notice', '');
@@ -328,12 +349,12 @@ $('demo').onclick = () => {
 };
 $('clear').onclick = () => {
   imported = local = empty();deviceNumber=0;
-  sample = false;
+  sample = scanned = false;
   $('fee').value = '';
   $('sheet').close();
   put(
     'notice',
-    'Local reports cleared. Published scores are managed under Community.',
+    t('Local reports cleared. Published scores are managed under Community.', '本机报告已清除。已发布的成绩在“社区”里管理。'),
   );
   render();
 };
@@ -344,10 +365,16 @@ $('keepHistory').onchange = () => {
   try { localStorage.setItem('league-keep-history', $('keepHistory').checked ? 'on' : 'off'); }
   catch { /* Only apply the current selection. */ }
 };
+// Reading and deleting both need a tool to work on.
+const selectedSources = () => Object.keys(labels).filter((id) => $(id).checked);
+function offerSources() {
+  $('read').disabled = $('eraseHistory').disabled = !selectedSources().length;
+}
+for (const id of Object.keys(labels)) $(id).onchange = offerSources;
+offerSources();
 $('eraseHistory').onclick = async () => {
-  const selected = Object.keys(labels).filter(id => $(id).checked);
-  if (!selected.length) return alert('Select tools first.');
-  if (!confirm('Delete local League history and backup for ' + selected.join(', ') + '? Original logs are untouched.')) return;
+  const selected = selectedSources(), names = selected.map((id) => labels[id]).join(', ');
+  if (!confirm(t('Delete local League history and backup for #? Original logs are untouched.', '删除 # 的本机 League 历史和备份？原始日志不受影响。').replace('#', names))) return;
   $('sheet').close();
   try {
     for (const source of selected) {
@@ -357,23 +384,25 @@ $('eraseHistory').onclick = async () => {
       });
       if (res.status !== 204) throw Error();
     }
-    $('clear').click();
-    put('notice','Selected history deleted. Read logs again to rebuild.');
-  } catch { put('notice','Could not delete all selected history.'); }
+    // What was read from these tools goes with their history. Imports and the fee stay.
+    local = { ...local, rows: local.rows.filter((row) => !selected.includes(row.source)) };
+    render();
+    put('notice', t('Saved history deleted for #. Read its logs again to rebuild.', '# 已保存的历史已删除。重新读取日志即可重建。').replace('#', names));
+  } catch { put('notice', t('Could not delete all selected history.', '未能删除所选的全部历史。')); }
 };
 // Why the collector did not read a source, by its answer.
-const refusals = {
-  403: ' is switched off in the dashboard’s source settings.',
-  429: ' was not read: another read is running. Try again in a moment.',
-  500: ' could not be read. Untick Keep daily counters and read again: if that works, its saved history is damaged and can be deleted in this dialog.',
-};
+const refusal = (name, status) =>
+  (status === 403
+    ? t('# is switched off in the dashboard’s source settings.', '# 已在仪表盘的来源设置里关闭。')
+    : status === 500
+      ? t('# could not be read. Untick Keep daily counters and read again: if that works, its saved history is damaged and can be deleted in this dialog.', '# 读取失败。取消勾选“保存每日统计”后再读一次：如果成功，说明它保存的历史已损坏，可以在这个对话框里删除。')
+      : t('# could not be read.', '# 读取失败。')).replace('#', name);
 $('read').onclick = async () => {
-  const sources = Object.keys(labels).filter((id) => $(id).checked);
-  if (!sources.length) return;
+  const sources = selectedSources();
   $('sheet').close();
   $('scan').disabled = true;
   $('files').disabled = true;
-  put('notice', 'Reading selected local logs…');
+  put('notice', t('Reading selected local logs…', '正在读取所选的本机日志…'));
   const all = $('fullHistory').checked, failed = [];
   try {
     const files = [];
@@ -385,11 +414,11 @@ $('read').onclick = async () => {
         redirect: 'error',
       }).catch(() => null);
       if (!res) {
-        failed.push('The collector did not answer. Check that it is running.');
+        failed.push(t('The collector did not answer. Check that it is running.', '采集器没有回应。请确认它正在运行。'));
         break;
       }
       if (res.ok) files.push(await res.json());
-      else failed.push(labels[source] + (refusals[res.status] ?? ' could not be read.'));
+      else failed.push(refusal(labels[source], res.status));
     }
     // One source that fails does not cost the others their result.
     if (!files.length) throw Error();
@@ -400,19 +429,21 @@ $('read').onclick = async () => {
     // The first day a read without full history covers.
     local.since = all ? undefined : periods(Date.now())[2] + '-01';
     sample = false;
+    scanned = true;
     render();
+    if (!$('explorer').hidden) $('leagueView').contentWindow.location.reload();
     put(
       'notice',
-      [!local.rows.length
-        ? 'No matching counters found. Check source and log settings.'
-        : local.retainedDates.length ? 'Includes saved counters for incomplete days. See History.' : local.partial
-          ? 'Some files were unreadable. Results are partial.'
-          : failed.length ? 'Only some sources were read. Nothing sent.' : 'Local scan complete. Nothing sent.', ...failed].join(' '),
+      sentences(!local.rows.length
+        ? t('No matching counters found. Check source and log settings.', '没有找到匹配的统计。请检查来源和日志设置。')
+        : local.retainedDates.length ? t('Includes saved counters for incomplete days. See History.', '包含不完整日期的已保存统计。详见“历史”。') : local.partial
+          ? t('Some files were unreadable. Results are partial.', '部分文件无法读取，结果不完整。')
+          : failed.length ? t('Only some sources were read. Nothing sent.', '只读取了部分来源。没有发送任何内容。') : t('Local scan complete. Nothing sent.', '本机扫描完成。没有发送任何内容。'), ...failed),
     );
   } catch {
     put(
       'notice',
-      [...(failed.length ? failed : ['Scan unavailable.']), 'Previous report retained.'].join(' '),
+      sentences(...(failed.length ? failed : [t('Scan unavailable.', '无法扫描。')]), t('Previous report retained.', '保留上一份报告。')),
     );
   } finally {
     $('scan').disabled = false;
@@ -430,7 +461,7 @@ function download(blob, name) {
 $('export').onclick = () =>
   download(
     new Blob([JSON.stringify(local,(k,v)=>k==='check'?undefined:v)], { type: 'application/json' }),
-    'private-league.json',
+    'AI-Usage-League-device-' + current[0] + '.json',
   );
 $('import').onchange = async (e) => {
   const files = Array.from(e.target.files);
@@ -449,18 +480,20 @@ $('import').onchange = async (e) => {
         ownership.set(id,{total:x.total,device:i?'Import '+(deviceNumber+i):originOf.get(x)});
     }
     for(const x of next.rows)originOf.set(x,ownership.get([x.source,x.key,x.date,x.model].join('/')).device);
-    merge([local, next]);
+    // A sum past what can be counted is refused here, before the page keeps the file.
+    const combined = merge([local, next]);
+    for (const period of current) summarize(combined, period);
     imported = next;deviceNumber+=reports.length;
     sample = false;
     render();
     put(
       'notice',
-      'Device reports combined locally. Overlapping session buckets count once.',
+      t('Device reports combined locally. Overlapping session buckets count once.', '设备报告已在本机合并。重叠的会话分组只计一次。'),
     );
   } catch {
     put(
       'notice',
-      'Invalid or oversized report. Import up to 10 files, 20 MB combined.',
+      t('Invalid or oversized report. Import up to 10 files, 20 MB combined.', '报告无效或过大。最多导入 10 个文件，合计 20 MB。'),
     );
   }
   e.target.value = '';
@@ -474,16 +507,16 @@ $('download').onclick = () => savePicture($('poster'), pictureName());
 $('copy').onclick = async () => {
   try {
     await copyPicture($('poster'));
-    put('shareStatus', 'Copied. Paste it into your post.');
+    put('shareStatus', t('Copied. Paste it into your post.', '已复制。粘贴到你的帖子里即可。'));
   } catch {
-    put('shareStatus', 'Copying did not work here. Save the PNG instead.');
+    put('shareStatus', t('Copying did not work here. Save the PNG instead.', '这里无法复制。请改为保存 PNG。'));
   }
 };
 $('share').onclick = async () => {
   try {
     await sharePicture($('poster'), pictureName());
   } catch {
-    put('shareStatus', 'Sharing did not work here. Save the PNG instead.');
+    put('shareStatus', t('Sharing did not work here. Save the PNG instead.', '这里无法分享。请改为保存 PNG。'));
   }
 };
 
@@ -526,13 +559,16 @@ async function request(server, method, body, tier) {
     referrerPolicy: 'no-referrer',
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
   });
-  if (!res.ok) throw Error();
+  if (!res.ok) throw Object.assign(Error(), { status: res.status });
   return await res.json();
   } finally { community.delete(controller); }
 }
+// A flood is told apart from the other failures: waiting helps there.
+const failure = (error, otherwise) =>
+  error.status === 429 ? t('Too many requests. Wait a minute and try again.', '请求过于频繁，请一分钟后再试。') : otherwise;
 function showBoard(result, tier) {
   const heading = document.createElement('h3');
-  const title = tier === 'Private' ? 'Overall' : tier + ' group';
+  const title = tier === 'Private' ? t('Overall', '总榜') : t('# group', '# 组').replace('#', tier);
   heading.textContent = title;
   $('board').append(heading);
   function line(s) {
@@ -541,7 +577,7 @@ function showBoard(result, tier) {
     $('board').append(p);
   }
   if (result.limited) {
-    line('Waiting for at least 20 entries. No rank published.');
+    line(t('Waiting for at least 20 entries. No rank published.', '至少要有 20 份成绩。暂不公布名次。'));
     return;
   }
   if (!Number.isSafeInteger(result.size) || result.size < 20) throw Error();
@@ -564,18 +600,16 @@ function showBoard(result, tier) {
       format(p.place) +
       ' / ' +
       format(result.size) +
-      ' · Top ' +
-      p.top +
-      '% · Community';
-    line(rank + (p.tied > 1 ? ' · tied with ' + (p.tied - 1) : ''));
+      ' · ' +
+      t('Top #% · Community', '前 #% · 社区').replace('#', p.top);
+    line(rank + (p.tied > 1 ? ' · ' + t('tied with #', '与 # 人并列').replace('#', p.tied - 1) : ''));
     if (tier === 'Private' && endpoint() === 'https://league-api.sailinglabs.ai') {
-      challenge($('board'),{period:report.period,rank:p.place,size:result.size,tied:p.tied,local:false});
+      challenge($('board'),{period:report.period,rank:p.place,size:result.size,tied:p.tied,local:false},t);
     }
   } else
     line(
-      format(result.size) +
-        ' entries' +
-        (p ? ' · Submitted score differs from this preview.' : ''),
+      t('# entries', '# 份成绩').replace('#', format(result.size)) +
+        (p ? ' · ' + t('Submitted score differs from this preview.', '已提交的成绩与这份预览不同。') : ''),
     );
   if (!p && report.total && Array.isArray(result.cuts)) {
     const score = Math.floor(report.total / 1000);
@@ -585,33 +619,33 @@ function showBoard(result, tier) {
       else { hi = below; break; }
     }
     line(lo === 0 && hi === result.size
-      ? 'Not enough separation to estimate a range.'
-      : 'Local comparison · about ' + Math.floor(100*lo/result.size) + '–' +
-        Math.ceil(100*hi/result.size) + '% of entries below this score. No exact rank.');
+      ? t('Not enough separation to estimate a range.', '成绩分布不够分散，无法估计范围。')
+      : t('Local comparison · about #% of entries below this score. No exact rank.', '本机对比 · 约 #% 的成绩低于这个分数。没有确切名次。')
+        .replace('#', Math.floor(100*lo/result.size) + '–' + Math.ceil(100*hi/result.size)));
   }
 }
 async function browse() {
   resetBoard();
   paint();
   const seq = revision;
-  put('network', 'Loading…');
+  put('network', t('Loading…', '加载中…'));
   try {
     const server = endpoint();
     const tier = $('tier').value;
-    for (const t of new Set(['Private', tier])) {
+    for (const group of new Set(['Private', tier])) {
       if (seq !== revision) return;
-      const data = await request(server, 'GET', undefined, t);
+      const data = await request(server, 'GET', undefined, group);
       if (seq !== revision) return;
-      showBoard(data, t);
+      showBoard(data, group);
     }
     put(
       'network',
-      new URL(server).hostname + ' · ' + report.period + ' UTC · self-reported',
+      new URL(server).hostname + ' · ' + report.period + ' UTC · ' + t('self-reported', '自行上报'),
     );
     paint();
-  } catch {
+  } catch (error) {
     if (seq === revision)
-      put('network', 'Check the HTTPS League server address and availability.');
+      put('network', failure(error, t('Check the HTTPS League server address and availability.', '请检查 League 服务器的 HTTPS 地址，以及它是否可用。')));
   }
 }
 $('browse').onclick = browse;
@@ -633,13 +667,13 @@ $('submit').onclick = () => {
         ' · ' +
         body.period +
         ' UTC · ' +
-        format(body.thousands * 1000) +
-        ' tokens · ' +
-        (body.tier === 'Private' ? 'no budget group' : body.tier),
+        t('# tokens', '# 个 Token').replace('#', format(body.thousands * 1000)) +
+        ' · ' +
+        (body.tier === 'Private' ? t('no budget group', '不分预算组') : body.tier),
     );
     modal('consent');
   } catch {
-    put('network', 'Check the HTTPS server and refresh your reporting period.');
+    put('network', t('Check the HTTPS server and refresh your reporting period.', '请检查 HTTPS 服务器地址，并刷新报告周期。'));
   }
 };
 $('send').onclick = async () => {
@@ -651,20 +685,20 @@ $('send').onclick = async () => {
   ) {
     $('sheet').close();
     render();
-    put('network', 'Period changed. Rescan before submitting.');
+    put('network', t('Period changed. Rescan before submitting.', '周期已变。请重新扫描后再提交。'));
     return;
   }
   const { server, body } = pending;
   pending = null;
   $('sheet').close();
   $('submit').disabled = true;
-  put('network', 'Submitting…');
+  put('network', t('Submitting…', '正在提交…'));
   try {
     const data = await request(server, 'PUT', body);
     if (!data.accepted) throw Error();
     if (server === endpoint()) await browse();
-  } catch {
-    put('network', 'Submission not confirmed. Check the board or retry.');
+  } catch (error) {
+    put('network', failure(error, t('Submission not confirmed. Check the board or retry.', '提交未得到确认。请查看榜单或重试。')));
   } finally {
     $('submit').disabled =
       sample || report.partial || report.total < 1000 || report.total > 1e13;
@@ -675,10 +709,10 @@ $('delete').onclick = () => {
     const server = endpoint();
     if (!credential(server)) throw Error();
     pending = { server, remove: true };
-    put('target', 'Remove every entry tied to this browser on ' + server + '?');
+    put('target', t('Remove every entry tied to this browser on #?', '删除这个浏览器在 # 上的全部成绩？').replace('#', server));
     modal('remove');
   } catch {
-    put('network', 'No browser credential for that server.');
+    put('network', t('No browser credential for that server.', '这个浏览器没有该服务器的凭据。'));
   }
 };
 $('erase').onclick = async () => {
@@ -693,46 +727,55 @@ $('erase').onclick = async () => {
     offerWithdrawal();
     resetBoard();
     paint();
-    put('network', 'Entries deleted.');
-  } catch {
+    put('network', t('Entries deleted.', '成绩已删除。'));
+  } catch (error) {
     put(
       'network',
-      'Deletion not confirmed. Your credential is retained to retry.',
+      failure(error, t('Deletion not confirmed. Your credential is retained to retry.', '删除未得到确认。凭据已保留，可以重试。')),
     );
   }
 };
-put(
-  'rates',
-  [
-    'Model · input / read / output / write',
-    ...Array.from(rates, ([k, v]) => k + '  ' + v.join(' / ')),
-  ].join('\n'),
-);
 try {
   $('server').value = localStorage.getItem('league/last') || 'https://league-api.sailinglabs.ai';
 } catch {
   /* private browsing */
 }
-$('explore').onclick = async () => {
+// The League view has an address of its own, so the browser's Back returns
+// from it to the report.
+async function showView() {
+  const open = location.hash === '#dashboard';
   // A frame whose page cannot be fetched shows the browser's error page.
-  const reachable = await fetch('./atlas/index.html', { credentials: 'omit' }).then((res) => res.ok, () => false);
-  if (!reachable) {
-    put('notice', 'The local collector is not answering, so the League view cannot open. Start it again, then reload this page.');
+  if (open && !(await fetch('./atlas/index.html', { credentials: 'omit' }).then((res) => res.ok, () => false))) {
+    put('notice', t('The local collector is not answering, so the League view cannot open. Start it again, then reload this page.', '本机采集器没有回应，League 视图打不开。请重新启动它，然后刷新本页。'));
+    leaveView();
     return;
   }
-  $('explorer').hidden=false;
-  document.body.classList.add('exploring');
-  window.scrollTo(0,0);
-  $('leagueView').src = './atlas/index.html';
+  matchLanguage();
+  $('viewNotice').textContent = '';
+  $('explorer').hidden = !open;
+  document.body.classList.toggle('exploring', open);
+  if (open) window.scrollTo(0,0);
+  // Replaced, not loaded anew: a frame that loads a second page adds a step to Back.
+  $('leagueView').contentWindow.location.replace(open ? new URL('./atlas/index.html', location.href) : 'about:blank');
+}
+// Opened from the report, the view goes back to it. Opened by its address,
+// it has nothing behind it.
+function leaveView() {
+  if (history.state?.report) return history.back();
+  history.replaceState(null, '', location.pathname);
+  showView();
+}
+$('explore').onclick = () => {
+  history.pushState({ report: true }, '', '#dashboard');
+  showView();
 };
-$('backToReport').onclick = () => {
-  $('explorer').hidden=true;
-  document.body.classList.remove('exploring');
-  $('leagueView').removeAttribute('src');
-};
+$('backToReport').onclick = leaveView;
+window.addEventListener('popstate', showView);
 window.addEventListener('message', e=>{
   if (e.origin!==location.origin || e.source!==$('leagueView').contentWindow ||
-      e.data!=='league-ready' || $('explorer').hidden) return;
+      $('explorer').hidden) return;
+  if (e.data==='league-read') { matchLanguage(); modal('choose'); return; }
+  if (e.data!=='league-ready') return;
   const result=merge([local,imported]);
   // Exclude demo records and session keys from the embedded dashboard.
   const id=x=>[x.source,x.key,x.date,x.model].join('/');
@@ -743,10 +786,40 @@ window.addEventListener('message', e=>{
     return {date,total,source,model,cache,write,output,reasoning,check:x.check,
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
-  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,sample});
+  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,scanned});
 });
+function speak() {
+  const translate = translator(language);
+  t = translate;
+  document.documentElement.lang = language;
+  document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+  for (const [el, english] of fixed) el.textContent = written(translate(english, el.dataset.zh));
+  $('periods').setAttribute('aria-label', t('Reporting period', '报告周期'));
+  $('close').setAttribute('aria-label', t('Close', '关闭'));
+  $('poster').setAttribute('aria-label', t('Share card preview', '分享卡片预览'));
+  $('language').setAttribute('aria-label', t('Language', '语言'));
+  $('rates').textContent = [
+    t('Model · input / read / output / write', '模型 · 输入 / 读取 / 输出 / 写入'),
+    ...Array.from(rates, ([k, v]) => k + '  ' + v.map((rate) => rate || '—').join(' / ')),
+  ].join('\n');
+}
+function changeLanguage(code) {
+  language = code;
+  speak();
+  put('notice', '');
+  offerWithdrawal();
+  render();
+}
+languageMenu($('language'), language, true, changeLanguage);
+// The League view has a language menu too, and both keep one choice.
+function matchLanguage() {
+  const chosen = chosenLanguage();
+  if (!chosen || chosen === language) return;
+  $('language').value = chosen;
+  changeLanguage(chosen);
+}
+speak();
 tab(0);
 render();
 changeMode();
-
-if(location.hash==='#dashboard')$('explore').click();
+showView();

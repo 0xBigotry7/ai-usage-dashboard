@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mkdir, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, readFile, symlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { scan, serveLeague } from '../collector/league/route.mjs';
 import {
@@ -14,6 +14,7 @@ import {
   periods,
   submission,
   summarize,
+  compact,
 } from '../collector/league/stats.mjs';
 import worker, { validScore } from '../league/worker.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -202,17 +203,32 @@ test('The dashboard can stop the public downloads, and ask for nothing else', as
 
 // One request to the League route as the page sends it, answered by `get` in
 // place of the public services.
-async function leagueRoute(path, get, board = { command: async () => ({ enabled: true, boards: [] }) }) {
+async function leagueRoute(path, get, board = { command: async () => ({ enabled: true, boards: [] }) }, method = 'POST') {
   const url = new URL('http://127.0.0.1:4317/league/' + path);
-  const reply = { status: 0, body: '' };
+  const reply = { status: 0, body: '', headers: {} };
   await serveLeague(
-    { headers: { origin: url.origin, 'x-league-local': 'scan' }, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
-    { setHeader() {}, writeHead(status) { reply.status = status; }, end(body = '') { reply.body = String(body); } },
+    { headers: { origin: url.origin, 'x-league-local': 'scan' }, method, socket: { remoteAddress: '127.0.0.1' } },
+    { setHeader() {}, writeHead(status, headers) { reply.status = status; reply.headers = headers; }, end(body = '') { reply.body = String(body); } },
     url,
     { board, get },
   );
-  return { status: reply.status, json: reply.body ? JSON.parse(reply.body) : null };
+  const json = reply.headers?.['Content-Type'] === 'application/json' && reply.body ? JSON.parse(reply.body) : null;
+  return { status: reply.status, headers: reply.headers, json };
 }
+
+test('A count is shortened by rounding, as the League view shortens it', () => {
+  assert.deepEqual([8249999, 999950, 999995, 9999, 999].map(compact), ['8.25M', '999.95K', '1M', '10K', '999']);
+});
+
+test('The League route answers HEAD for its files and names a wrong method or path', async () => {
+  const ask = (path, method) => leagueRoute(path, undefined, undefined, method);
+  for (const method of ['GET', 'HEAD']) assert.equal((await ask('style.css', method)).status, 200);
+  const posted = await ask('style.css', 'POST');
+  assert.deepEqual([posted.status, posted.headers.Allow, posted.json], [405, 'GET, HEAD', { error: 'method_not_allowed' }]);
+  const fetched = await ask('tokscale/status', 'GET');
+  assert.deepEqual([fetched.status, fetched.headers.Allow], [405, 'POST']);
+  assert.deepEqual([(await ask('scan/nothing', 'POST')).status, (await ask('nothing.css', 'GET')).json], [404, { error: 'not_found' }]);
+});
 
 test('A live board page is passed on only with whole page counts', async () => {
   const users = [{ username: 'ada', totalTokens: 9000, totalCost: 1.5 }, { username: 'bo', totalTokens: 4000, totalCost: 'free' }];
@@ -257,6 +273,21 @@ test('A public profile reaches the page with every field in the type it draws', 
   assert.equal((await profile({ contributions: 'none' })).status, 502);
   const unseen = await leagueRoute('profile/stranger', () => assert.fail('A name from no board was looked up'));
   assert.equal(unseen.status, 403);
+  assert.deepEqual(unseen.json, { error: 'forbidden' });
+});
+
+test('A public profile cannot turn its text round or claim a time that has not been', async () => {
+  const { json } = await leagueRoute('profile/ada', async (address) => address.endsWith('/devices')
+    ? Response.json({ devices: [{ displayName: '\u202egnp.exe', lastSubmittedAt: '2099-12-31T23:59:00Z' }] })
+    : Response.json({
+      contributions: [], updatedAt: '2099-12-31T23:59:00Z',
+      user: { username: 'ada', displayName: 'A\u202edmin\u0007', createdAt: '1969-01-01T00:00:00Z' },
+      modelUsage: [{ model: 'gpt\u2066-5.5', tokens: 10, percentage: 250 }],
+    }),
+  { command: async () => ({ enabled: true, boards: [{ names: ['ada'] }] }) });
+  assert.deepEqual([json.user.displayName, json.user.createdAt, json.updatedAt], ['Admin', null, null]);
+  assert.deepEqual(json.modelUsage, [{ model: 'gpt-5.5', tokens: 10, cost: null, percentage: null }]);
+  assert.deepEqual([json.devices[0].displayName, json.devices[0].lastSubmittedAt], ['gnp.exe', null]);
 });
 
 test('A League scan reads every account of the source and names no account', async (t) => {
@@ -285,6 +316,10 @@ test('A League scan reads every account of the source and names no account', asy
   } }));
   const { status, json } = await leagueRoute('scan/claude', () => assert.fail('A scan asked a public service'));
   assert.equal(status, 200);
+  // Scans asked for at the same moment wait their turn. None is refused.
+  const together = await Promise.all(['claude', 'claude', 'codex'].map((source) => leagueRoute('scan/' + source)));
+  assert.deepEqual(together.map((answer) => answer.status), [200, 200, 200]);
+  assert.deepEqual(together[1].json.rows, json.rows);
   assert.deepEqual(json.rows.map((row) => row.total).sort(), [300, 800]);
   assert.equal(new Set(json.rows.map((row) => row.key)).size, 2);
   assert.doesNotMatch(JSON.stringify(json), /Northwind|team|claude-team/);
@@ -370,6 +405,11 @@ test('Kimi and Antigravity count real components once and keep local labels off 
   }};
   await writeFile(join(root,'wire.jsonl'),[e,{...e,type:'context'}, {...e,model:'private-alias'}].map(x=>JSON.stringify(x)).join('\n'));
   const kimi = await scan('kimi',{HOME},now);
+  // Sessions behind a link are not read, and the report says that it is not whole.
+  const linked = join(HOME,'linked');
+  await mkdir(linked);
+  await symlink(join(HOME,'.kimi-code','sessions'),join(linked,'sessions'));
+  assert.deepEqual(await scan('kimi',{HOME,KIMI_CODE_HOME:linked},now),{version:1,rows:[],partial:true});
   assert.equal(kimi.partial,false);
   assert.equal(kimi.rows.length,2);
   assert(!JSON.stringify(kimi).includes('private'));
@@ -424,11 +464,11 @@ test('League levels use raw period tokens, badges require distinct sources, days
   const all = awards(rows,'2026-01');
   assert.equal(all.level,4);
   assert.equal(all.longest,7);
-  assert.equal(all.badges.filter(b=>b[3]).length,6);
+  assert.equal(all.badges.filter(b=>b[1]).length,6);
   const gap = awards(rows.filter((_,i)=>i!==3).map(r=>({...r,model:'other'})),'2026-01');
-  assert.equal(gap.badges.filter(b=>b[3]).length,4);
+  assert.equal(gap.badges.filter(b=>b[1]).length,4);
   assert.equal(awards(rows,'2026-02').level,0);
-  assert.equal(awards(rows,'2026-01-01').badges.filter(b=>b[3]).length,2);
+  assert.equal(awards(rows,'2026-01-01').badges.filter(b=>b[1]).length,2);
   assert.deepEqual(submission({...summarize(snapshot,month),awards:all},'Private'),{period:month,thousands:1234,tier:'Private'});
 });
 

@@ -53,35 +53,37 @@ function draw(canvas,board,total,partial) {
   canvas.setAttribute('aria-label',rows.map(r=>'#'+r.rank+' '+r.name+' '+r.score).join(', '));
 }
 
-export function setupTokscale() {
+/** `words` returns the page's present `t` from translator(). The card itself stays in English. */
+export function setupTokscale(words) {
   const el = id=>document.getElementById(id);
   const toggle=el('publicSwitch'),refresh=el('publicRefresh'),canvas=el('publicCard');
   let state,report,sample,active,timer,pending=false,error=false;
   let lastResult;
   function render() {
+    const t=words();
     const board=state?.boards.find(b=>b.period===report.period && b.scores.length);
     const enabled=!!state?.enabled;
     toggle.disabled=pending || !state;
-    toggle.textContent=enabled?'Pause downloads and clear cache':'Resume daily downloads';
+    toggle.textContent=!state?t('Checking settings…','正在检查设置…'):enabled?t('Pause downloads and clear cache','暂停下载并清除缓存'):t('Resume daily downloads','恢复每日下载');
     toggle.setAttribute('aria-pressed',String(enabled));
     refresh.hidden=!enabled;
     refresh.disabled=pending || state?.busy || Date.now()-state?.last<120000;
-    el('publicStatus').textContent=error?'Collector unavailable. Check settings again.':
-      state && !enabled?'Downloads paused. Resume in Download settings.':
-      state?.busy?'Downloading public scores…':state?.failed?'Incomplete refresh. Saved snapshots retained.':
-      enabled && !board?'No verified scores for this period.':
-      enabled && (sample || !report.total)?'Public scores only. Read local logs to compare.':'';
+    el('publicStatus').textContent=error?t('Collector unavailable. Check settings again.','采集器不可用。请再次检查设置。'):
+      state && !enabled?t('Downloads paused. Resume in Download settings.','下载已暂停。可在“下载设置”里恢复。'):
+      state?.busy?t('Downloading public scores…','正在下载公开成绩…'):state?.failed?t('Incomplete refresh. Saved snapshots retained.','刷新不完整。已保存的快照仍然保留。'):
+      enabled && !board?t('No verified scores for this period.','这个周期没有经过校验的成绩。'):
+      enabled && (sample || !report.total)?t('Public scores only. Read local logs to compare.','只有公开成绩。读取本机日志后才能对比。'):'';
     el('publicBoard').hidden=!enabled || !board;
     el('includeLocal').hidden=sample || !report.total;
     const total = enabled && board && !sample && el('insertMe').checked ? report.total : 0;
     const result = total ? {period:board.period,rank:standings(board,total).position,size:board.scores.length+1,
       tied:1+board.scores.filter(score=>score===total).length,local:true,partial:report.partial} : null;
-    const id = JSON.stringify(result);
+    const id = JSON.stringify([result,document.documentElement.lang]);
     if (id !== lastResult) {
       lastResult=id;
       const root = el('localChallenge');
       root.replaceChildren();
-      if (result) challenge(root,result);
+      if (result) challenge(root,result,t);
     }
     if(enabled && board) draw(canvas,board,total,report.partial);
     else canvas.getContext('2d').clearRect(0,0,1200,1500);
@@ -107,12 +109,12 @@ export function setupTokscale() {
   el('insertMe').onchange=render;
   el('publicSave').onclick=()=>{
     const link=document.createElement('a');
-    link.download='Tokscale-'+report.period+'.png';
+    link.download='AI-Usage-League-tokscale-'+report.period+'.png';
     link.href=canvas.toDataURL();
     link.click();
   };
   return {
-    update(r,demo) {report=r;sample=demo;if(state) render();},
+    update(r,demo) {report=r;sample=demo;render();},
     activate(value) {active=value;clearTimeout(timer);if(active) request('open');},
   };
 }

@@ -1,4 +1,4 @@
-import { circles } from './circles.mjs';
+import { circles, sendsJson } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
@@ -84,43 +84,47 @@ export function limitKey(address) {
 }
 const leagueWorker = {
   async scheduled(_, env) {
-    await env.LEAGUE.prepare('DELETE FROM league_results WHERE updated < ?').bind(Date.now()-90*86400000).run();
+    // Standings first: a database from before the circles has no league_results,
+    // and its standings must expire all the same.
     await env.LEAGUE.prepare('DELETE FROM standings WHERE period < ?')
       .bind(cutoff(Date.now()))
       .run();
+    await env.LEAGUE.prepare('DELETE FROM league_results WHERE updated < ?').bind(Date.now()-90*86400000).run();
   },
   async fetch(req, env) {
-    if (req.method === 'GET' && new URL(req.url).pathname === '/') return notice();
-    if (req.method === 'GET' && new URL(req.url).pathname === '/join') return invitationPage();
+    const reads = ['GET', 'HEAD'].includes(req.method);
+    if (reads && new URL(req.url).pathname === '/') return notice();
+    if (reads && new URL(req.url).pathname === '/join') return invitationPage();
     const origin = req.headers.get('Origin');
     const headers = {
       'Cache-Control': 'no-store',
       'Content-Type': 'application/json',
       Vary: 'Origin',
     };
-    const reply = (payload, status = 200) =>
-      new Response(JSON.stringify(payload), { status, headers });
+    const reply = (payload, status = 200, more) =>
+      new Response(JSON.stringify(payload), { status, headers: { ...headers, ...more } });
     if (
       !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}$/.test(
         origin ?? '',
       )
     )
-      return reply({}, 403);
+      return reply({ error: 'Origin not allowed' }, 403);
     headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
     headers['Access-Control-Allow-Methods'] = 'GET, PUT, DELETE, OPTIONS';
+    // A day, so that a read with a key is not preceded by a preflight every time.
     if (req.method === 'OPTIONS')
-      return new Response(null, { status: 204, headers });
+      return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Max-Age': '86400' } });
     const url = new URL(req.url);
     const circle = url.pathname.startsWith('/v1/circles/');
-    if (!circle && url.pathname !== '/v1/league') return reply({}, 404);
-    if (!env.LEAGUE || !env.LIMIT) return reply({}, 503);
+    if (!circle && url.pathname !== '/v1/league') return reply({ error: 'Not found' }, 404);
+    if (!env.LEAGUE || !env.LIMIT) return reply({ error: 'Service not configured' }, 503);
     const { success } = await env.LIMIT.limit({
       key: limitKey(req.headers.get('CF-Connecting-IP') || 'unknown'),
     });
-    if (!success) return reply({}, 429);
+    if (!success) return reply({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
     const auth = req.headers.get('Authorization') || '';
-    if (auth && !/^Bearer [a-f0-9]{64}$/.test(auth)) return reply({}, 401);
+    if (auth && !/^Bearer [a-f0-9]{64}$/.test(auth)) return reply({ error: 'Invalid key' }, 401);
     const owner = auth ? await ownerOf(auth) : '';
     const db = env.LEAGUE;
     const now = Date.now();
@@ -129,7 +133,7 @@ const leagueWorker = {
         try { return await circles({req,url,db,owner,hash:ownerOf,now,reply}); }
         catch (error) {
           if (String(error).includes('UNIQUE constraint')) return reply({error:'Alias or membership already in use'},409);
-          if (error instanceof SyntaxError) return reply({},400);
+          if (error instanceof SyntaxError) return reply({error:'Invalid payload'},400);
           return reply({error:'Circle unavailable'},503);
         }
       }
@@ -137,10 +141,10 @@ const leagueWorker = {
         const period = url.searchParams.get('period');
         const tier = url.searchParams.get('tier');
         if (!validPeriod(period, now) || !tiers.includes(tier))
-          return reply({}, 400);
+          return reply({ error: 'Invalid UTC period or budget group' }, 400);
         return reply(await standings(db, period, tier, owner));
       }
-      if (!owner) return reply({}, 401);
+      if (!owner) return reply({ error: 'Key required' }, 401);
       if (req.method === 'DELETE') {
         await db
           .prepare('DELETE FROM standings WHERE owner=?')
@@ -148,20 +152,20 @@ const leagueWorker = {
           .run();
         return reply({ deleted: true });
       }
-      if (req.method !== 'PUT') return reply({}, 405);
+      if (req.method !== 'PUT') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET, PUT, DELETE' });
       if (
-        req.headers.get('Content-Type') !== 'application/json' ||
+        !sendsJson(req) ||
         !/^\d+$/.test(req.headers.get('Content-Length') || '') ||
         Number(req.headers.get('Content-Length')) > 256
       )
-        return reply({}, 400);
+        return reply({ error: 'Invalid payload' }, 400);
       let s;
       try {
         s = await req.json();
       } catch {
-        return reply({}, 400);
+        return reply({ error: 'Invalid payload' }, 400);
       }
-      if (!validScore(s, now)) return reply({}, 400);
+      if (!validScore(s, now)) return reply({ error: 'Invalid score' }, 400);
       await db
         .prepare(
           'INSERT INTO standings(owner,period,thousands,tier) VALUES(?,?,?,?) ON CONFLICT(owner,period) DO UPDATE SET thousands=excluded.thousands,tier=excluded.tier',
@@ -170,7 +174,7 @@ const leagueWorker = {
         .run();
       return reply({ accepted: true });
     } catch {
-      return reply({}, 503);
+      return reply({ error: 'Standings unavailable' }, 503);
     }
   },
 };

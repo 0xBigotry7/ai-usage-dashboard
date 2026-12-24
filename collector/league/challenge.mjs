@@ -96,7 +96,8 @@ function draw(canvas,s,qr) {
   ctx.drawImage(qr,900,1200,225,225);
 }
 
-export function challenge(root,input) {
+/** Adds the season block for one result, in the words of `t` from translator(). The card stays in English. */
+export function challenge(root,input,t) {
   const s = seasonResult(input);
   if (!s) return;
   const section = document.createElement('section');
@@ -113,46 +114,48 @@ export function challenge(root,input) {
   const history = recordSeason(storage,s);
   const previous = history[s.period]?.previous;
   const best = Math.min(s.rank,...Object.keys(history).filter(k=>k<=s.period).map(k=>history[k].best));
-  const change = previous ? (previous>s.rank?'↑ ':'↓ ')+Math.abs(previous-s.rank) : 'First result';
-  const title = (s.day?'Daily':'Monthly')+' season · '+(s.medal?'Top '+s.medal+'%':'Challenger');
+  const top=percent=>t('Top #%','前 #%').replace('#',percent);
+  const change = previous ? (previous>s.rank?'↑ ':'↓ ')+Math.abs(previous-s.rank) : t('First result','首次成绩');
+  const title = (s.day?t('Daily season','日赛季'):t('Monthly season','月赛季'))+' · '+(s.medal?top(s.medal):t('Challenger','挑战者'));
   add('h3',title);
   const details = add('details','');
-  add('summary',change+'   ·   Best #'+best+'   ·   History',details);
+  add('summary',change+'   ·   '+t('Best #','最佳 #')+best+'   ·   '+t('History','历史'),details);
   for (const k of Object.keys(history).sort().reverse()) {
     const entry = history[k];
-    add('p',k+' UTC   ·   #'+entry.rank+' / '+entry.size+(entry.earned?'   ·   Top '+entry.earned+'%':''),details);
+    add('p',k+' UTC   ·   #'+entry.rank+' / '+entry.size+(entry.earned?'   ·   '+top(entry.earned):''),details);
   }
-  add('p','History shows the latest place and highest badge observed. Arrows compare the previous distinct place. Saved here for up to 90 daily or 24 monthly seasons.',details);
-  add('button','Clear this history',details).onclick=()=>{
+  add('p',t('History shows the latest place and highest badge observed. Arrows compare the previous distinct place. Saved here for up to 90 daily or 24 monthly seasons.','历史显示最近一次的名次和见到过的最高徽章。箭头与上一个不同的名次比较。在这里最多保存 90 个日赛季或 24 个月赛季。'),details);
+  add('button',t('Clear this history','清除这段历史'),details).onclick=()=>{
     try { storage?.removeItem(s.key); } catch { return; }
     details.replaceChildren();
-    add('summary','History cleared',details);
+    // The block records the season each time it is built.
+    add('summary',t('History cleared. This season is saved again when it is next shown.','历史已清除。本赛季下次显示时会再次保存。'),details);
   };
   const canvas = add('canvas','');
   canvas.width=1200;
   canvas.height=1500;
   canvas.hidden=true;
-  canvas.setAttribute('aria-label',title+' #'+s.rank+' / '+s.size+' · '+(s.local?'local estimate':'community'));
+  canvas.setAttribute('aria-label',title+' #'+s.rank+' / '+s.size+' · '+(s.local?t('local estimate','本机估算'):t('community','社区')));
   const row = add('div','');
   row.className='row';
-  const save = add('button','Save challenge PNG',row);
+  const save = add('button',t('Save challenge PNG','保存挑战卡 PNG'),row);
   save.disabled=true;
   save.onclick=()=>{
     const link=document.createElement('a');
-    link.download='League-Challenge-'+s.period+'.png';
+    link.download='AI-Usage-League-challenge-'+s.period+'.png';
     link.href=canvas.toDataURL();
     link.click();
   };
-  const copy = add('button','Copy invitation',row);
+  const copy = add('button',t('Copy invitation','复制邀请'),row);
   copy.onclick=async()=>{
     const label = s.local?'Tokscale local estimate':'AI Usage League community';
     const invitation = label+' · '+s.period+' UTC · #'+s.rank+'/'+s.size+
       (s.partial?' · Partial logs':'')+'\nTry AI Usage Dashboard\n'+install;
-    try { await navigator.clipboard.writeText(invitation); copy.textContent='Copied'; }
+    try { await navigator.clipboard.writeText(invitation); copy.textContent=t('Copied','已复制'); }
     catch { add('p',invitation); copy.disabled=true; }
   };
   const qr=new Image();
   qr.onload=()=>{draw(canvas,s,qr);canvas.hidden=false;save.disabled=false;};
-  qr.onerror=()=>{save.textContent='Card unavailable';};
+  qr.onerror=()=>{save.textContent=t('Card unavailable','卡片不可用');};
   qr.src='./install-qr.png';
 }

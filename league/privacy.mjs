@@ -30,6 +30,7 @@ export function invitationPage(){
 main{max-width:640px;margin:auto;padding:8vh 24px}small,b,a{color:#a4eedb}small{font:14px monospace;letter-spacing:2px}h1{font-size:clamp(32px,7vw,60px);line-height:1.1;letter-spacing:-.04em}p{color:#b8c7df}
 button,code{display:inline-block;padding:10px 16px;background:#172746;border-radius:10px;color:white}
 button{background:#a4eedb;color:#102036;border:none;font:600 16px system-ui;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
 textarea{width:100%;background:transparent;color:#e6efff;border:1px solid #495878;border-radius:10px;padding:12px;margin-bottom:12px}
 svg{display:block;margin-bottom:20px}
 </style>
@@ -38,14 +39,16 @@ ${Array.from({length:44},(_,i)=>'<ellipse rx="82" ry="40" transform="rotate('+i*
 <small>AI USAGE LEAGUE / CIRCLES</small>
 <h1>Join a private circle</h1><p>Install AI Usage Dashboard, turn on League in the web dashboard’s Manage panel or under Settings › General in the Mac app, then open League → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
 <p><code>npx ai-usage-hub</code> · <a href="https://github.com/0xBigotry7/ai-usage-dashboard#quick-start" rel="noreferrer">Installation guide</a></p>
+<noscript><p>This page shows the code with JavaScript. Without it, the code is the part of the link after #.</p></noscript>
+<p role="alert" hidden>Missing or invalid invitation. Request a fresh link.</p>
 <textarea rows="3" readonly aria-label="Invitation code"></textarea><button disabled>Copy invitation code</button>
-<p>请使用支持圈子的 Dashboard 版本。打开「探索联赛 → 我的圈子 → 通过邀请加入」，粘贴邀请码并预览。加入不等于投稿。</p>
+<p lang="zh-Hans">请使用支持圈子的 Dashboard 版本。打开「League → 我的圈子 → 通过邀请加入」，粘贴邀请码并预览。加入不等于投稿。</p>
 <p>Keep this code private. Joining sends a pseudonym. Scores require another confirmation. <a href="/">Privacy</a></p></main>
 <script>
 const code=location.hash.slice(1),box=document.querySelector('textarea'),button=document.querySelector('button');
 if(/^[a-f0-9]{32}[.][a-f0-9]{64}$/.test(code)){
  box.value=code;button.disabled=false;button.onclick=async()=>{try{await navigator.clipboard.writeText(code);button.textContent='Copied'}catch{box.select()}};
-}else box.value='Missing or invalid invitation. Request a fresh link.';
+}else document.querySelector('[role=alert]').hidden=false;
 </script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
     'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
 }

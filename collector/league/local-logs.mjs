@@ -9,7 +9,11 @@ import { setImmediate } from 'node:timers/promises';
 
 async function* files(root, league, recursive = false, depth = 0) {
   try {
-    if ((await lstat(root)).isSymbolicLink()) return;
+    // A linked folder is not followed, and the report says that something is missing.
+    if ((await lstat(root)).isSymbolicLink()) {
+      league.partial = true;
+      return;
+    }
     for (const entry of await readdir(root, { withFileTypes: true })) {
       const path = join(root, entry.name);
       if (recursive && entry.isDirectory() && depth < 12)

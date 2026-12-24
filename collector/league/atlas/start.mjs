@@ -22,7 +22,11 @@ async function follow(action){
   timer=setTimeout(follow,wait,'status');
 }
 await follow('open');
-window.atlasReceive=input=>{redraw=mount({...input,boards:standings.boards,downloads:standings,refresh:()=>follow('refresh')},db,service);};
+// Reading logs belongs to the report page, which holds the choice of tools. The
+// Mac app has controls of its own for it.
+const readLogs=window.parent!==window?()=>window.parent.postMessage('league-read',location.origin):
+  window.webkit?.messageHandlers?.atlas?undefined:()=>window.open('../','_self');
+window.atlasReceive=input=>{redraw=mount({...input,readLogs,boards:standings.boards,downloads:standings,refresh:()=>follow('refresh')},db,service);};
 if (window.parent!==window) {
   window.parent.postMessage('league-ready',location.origin);
 } else if (window.webkit?.messageHandlers?.atlas) {

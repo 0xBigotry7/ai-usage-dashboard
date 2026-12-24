@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS league_results (
   FOREIGN KEY(room,member) REFERENCES league_members(room,member) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS league_by_period ON league_results(period,room,thousands DESC);
+CREATE INDEX IF NOT EXISTS league_by_age ON league_results(updated);
 CREATE TRIGGER IF NOT EXISTS league_claim AFTER INSERT ON league_members
 WHEN NEW.member != (SELECT owner FROM league_rooms WHERE id=NEW.room)
 BEGIN
