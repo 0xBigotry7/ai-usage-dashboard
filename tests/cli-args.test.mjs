@@ -15,8 +15,20 @@ test("no arguments defaults to the start command", () => {
     commandArgs: [],
     help: false,
     version: false,
+    open: true,
     error: null,
   });
+});
+
+test("--no-open is recognized", () => {
+  assert.equal(parseCliArgs(["--no-open"]).open, false);
+  assert.equal(parseCliArgs(["start", "--no-open"]).open, false);
+});
+
+test("help and version written as commands mean the flags", () => {
+  assert.equal(parseCliArgs(["help"]).help, true);
+  assert.equal(parseCliArgs(["version"]).version, true);
+  assert.equal(parseCliArgs(["help"]).error, null);
 });
 
 test("every documented command parses", () => {
@@ -68,6 +80,8 @@ test("an unknown flag is an error", () => {
   const parsed = parseCliArgs(["--port=1234"]);
   assert.equal(parsed.command, null);
   assert.match(parsed.error, /--port/);
+  // Only what was wrong, without Node's advice about "--".
+  assert.doesNotMatch(parsed.error, /positional/);
 });
 
 test("extra positional arguments are an error outside configure", () => {

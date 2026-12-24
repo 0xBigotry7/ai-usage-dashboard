@@ -367,10 +367,10 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_VIEW_CODE_FILE` | local collector | Optional viewer-code path |
 | `USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY` | local collector | Optional Codex quota-conversion calibration; unset disables the converted estimate |
 | `USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY` | local collector | Optional Kimi quota-conversion calibration; unset disables the converted estimate |
-| `USAGE_HUB_HOST` | local collector | Optional bind address (default `127.0.0.1`) |
+| `USAGE_HUB_HOST` | local collector | Optional bind address (default `127.0.0.1`). It does not open the collector to other computers: a request must still name `127.0.0.1`, `localhost` or `[::1]` as its host |
 | `USAGE_HUB_PORT` | local collector | Optional bind port (default `4317`). For a collector run on its own: the web dashboard and the macOS app always look on `4317` |
 | `PORT` | web dashboard | Port of the local web page (default `3000`) |
-| `HOST` | web dashboard | Bind address of the local web page under `ai-usage-hub` (default `127.0.0.1`) |
+| `HOST` | web dashboard | Bind address of the local web page under `ai-usage-hub` (default: both loopback addresses, so `localhost` cannot lead to another program). The page shows usage only when a browser on the same computer opens it as `localhost` or `127.0.0.1`; under any other name it is the hosted copy and asks for a view code. For another device, use the [hosted dashboard](#optional-cloudflare-deployment) |
 | `USAGE_HUB_POLL_INTERVAL_MS` | local collector | Optional local scheduler tick in ms (default `60000`, minimum `30000`). It does not change how often a provider is asked: once every five minutes at most, with one quick retry after a failure |
 | `USAGE_HUB_DB` | local collector | Optional local history database path |
 | `USAGE_HUB_ENV_FILE` | local collector, `configure` commands | Optional private env file path |

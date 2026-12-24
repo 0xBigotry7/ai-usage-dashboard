@@ -150,6 +150,15 @@ the version links below resolve once their tags are pushed.
   when the built pages are missing, as in a source checkout that was never
   built. `/display/` now leads to `/display`, as it does on the hosted
   dashboard.
+- `ai-usage-hub` uses a collector that is already running, such as the macOS
+  app's, instead of giving up. Its own collector stops when the command is
+  killed or its terminal is closed. The page is served on both loopback
+  addresses, so a program that holds the port on the other one can no longer
+  answer `http://localhost:3000`. `--no-open` leaves the browser alone, a
+  `USAGE_HUB_PORT` that is not a port is one line, every line of the collector's
+  output carries its `[collector]` tag, and a `HOST` other than this computer's
+  gets a note that the page shows usage only as `localhost`. An unknown option
+  is named without Node's advice, and `help` and `version` work as commands.
 - `ai-usage-hub configure`: arrow keys and Ctrl-U now edit a hidden answer
   instead of being saved into the key, and answers pasted together reach their
   own questions. Without a terminal each answer is read as a line of input. The
