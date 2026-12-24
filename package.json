@@ -15,7 +15,8 @@
     "!dist/client/.vite/",
     "dist/server/prerendered-routes/index.html",
     "dist/server/prerendered-routes/display.html",
-    "prebuilt/"
+    "prebuilt/",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "repository": {
     "type": "git",

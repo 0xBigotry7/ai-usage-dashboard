@@ -23,12 +23,17 @@ test.after(() => rm(scratch, { recursive: true, force: true }));
 
 // The prepack guard wants the macOS app's zip, which CI does not build and
 // `start` does not use.
-const { stdout: packed } = await run(
-  "npm",
-  ["pack", "--ignore-scripts", "--json", "--pack-destination", scratch],
-  { cwd: root },
-);
-await run("tar", ["-xzf", path.join(scratch, JSON.parse(packed)[0].filename), "-C", scratch]);
+async function pack() {
+  const { stdout } = await run(
+    "npm",
+    ["pack", "--ignore-scripts", "--json", "--pack-destination", scratch],
+    { cwd: root },
+  );
+  return path.join(scratch, JSON.parse(stdout)[0].filename);
+}
+// The release workflow names the file it is about to publish, so that what is
+// tested is what people get.
+await run("tar", ["-xzf", process.env.USAGE_HUB_TARBALL || (await pack()), "-C", scratch]);
 const installed = path.join(scratch, "package");
 
 // A second copy of the package, for a test that has to damage it.
@@ -204,6 +209,16 @@ test("the packed package serves both pages and every file they use, then stops o
   started.child.kill("SIGINT");
   assert.equal(await started.exited, 0);
   assert.equal(await listening(collectorPort), false, "the collector is stopped too");
+});
+
+test("the package carries its licence and the notices of what it bundles", async () => {
+  for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+    assert.deepEqual(await readFile(path.join(installed, name)), await readFile(path.join(root, name)), name);
+  }
+  // Each notice the League keeps beside its data and its QR code library.
+  for (const name of ["DATA-NOTICES.txt", "QR-NOTICE.txt"]) {
+    assert.ok((await readFile(path.join(installed, "collector", "league", "atlas", name))).length > 0, name);
+  }
 });
 
 test("a taken dashboard port is one plain line and a failure, with nothing started", { timeout: 30_000 }, async (t) => {

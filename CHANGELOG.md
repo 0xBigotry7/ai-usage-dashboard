@@ -179,6 +179,12 @@ the version links below resolve once their tags are pushed.
   file in one line, and the D1 schema is applied with
   `wrangler d1 migrations apply`, which can be run again after an upgrade. See
   [configuration](docs/configuration.md#optional-cloudflare-deployment).
+- The npm package and the macOS app carry `THIRD_PARTY_NOTICES.md`, and the app
+  the licence too. The notices now cover the League's QR code library and
+  reference data and the libraries inside the built web page.
+- An app built by a fork's release workflow follows the fork's releases, not
+  this project's. `npm pack` refuses a `prebuilt/menubar.zip` of another version
+  than the package.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer

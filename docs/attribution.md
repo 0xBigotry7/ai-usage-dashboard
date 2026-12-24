@@ -75,6 +75,23 @@ invention of this project. No animation file, sprite, or code of
 theirs is included. The app's own icon is drawn in code as well
 (`AppIcon.swift`).
 
+## AI Usage League
+
+The League page carries a vendored QR code library and reference data from
+other projects. They are shipped in the npm package and the macOS app with
+their notices beside them in `collector/league/atlas/`.
+
+| Source | What is used | Where | License |
+| --- | --- | --- | --- |
+| [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 by Kazuhiko Arase | The library, with an ES module export added | `qr.vendor`, notice in `QR-NOTICE.txt` | MIT |
+| [Tokscale](https://tokscale.ai) | Reference data it compiled | `catalog.json` | CC BY 4.0 |
+| Epoch AI and LMArena | Benchmark scores, filtered to numeric ones | `catalog.json` | CC BY 4.0 |
+| [models.dev](https://models.dev) | Model prices | `catalog.json` | MIT |
+
+`DATA-NOTICES.txt` names the Tokscale revision the data was taken from and
+carries the full notices. [AI Usage League](league.md) says how the data is
+refreshed.
+
 ## Direct dependencies
 
 The lockfile is the authoritative version record.

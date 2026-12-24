@@ -6,17 +6,21 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 
+/** The version in the text of an app's Info.plist, or null without one. */
+export function versionInPlist(plist) {
+  return (
+    plist.match(
+      /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/,
+    )?.[1] ?? null
+  );
+}
+
 /** The version an app bundle says it is, or null when there is none to read. */
 export function readAppVersion(appPath) {
   try {
-    const plist = readFileSync(
-      path.join(appPath, "Contents", "Info.plist"),
-      "utf8",
+    return versionInPlist(
+      readFileSync(path.join(appPath, "Contents", "Info.plist"), "utf8"),
     );
-    const match = plist.match(
-      /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/,
-    );
-    return match ? match[1] : null;
   } catch {
     return null;
   }

@@ -51,8 +51,12 @@ if (!/^https?:\/\/[^<>"\s]+$/.test(dashboardURL)) {
 // Where the app looks for newer releases ("owner/name" on GitHub), and whether
 // this is the release workflow's build. A build made anywhere else only ever
 // reminds about updates; it never installs one by itself.
+// GitHub Actions names the repository it runs in, so a fork's release follows
+// the fork and not this project.
 const updateRepository =
-  process.env.USAGE_HUB_UPDATE_REPO?.trim() || "0xBigotry7/ai-usage-dashboard";
+  process.env.USAGE_HUB_UPDATE_REPO?.trim() ||
+  process.env.GITHUB_REPOSITORY ||
+  "0xBigotry7/ai-usage-dashboard";
 if (!/^[\w.-]+\/[\w.-]+$/.test(updateRepository)) {
   throw new Error("USAGE_HUB_UPDATE_REPO must look like owner/name");
 }
@@ -118,6 +122,10 @@ await copyFile(
   join(root, "package.json"),
   join(contentsPath, "Resources", "package.json"),
 );
+// The licence and the notices of what is bundled travel with the app.
+for (const notice of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+  await copyFile(join(root, notice), join(contentsPath, "Resources", notice));
+}
 
 // The app draws its own icon (AppIcon.swift). Pack it so Finder, Stage
 // Manager, Mission Control, Spotlight and notifications show it, not only the
