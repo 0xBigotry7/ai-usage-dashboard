@@ -1,0 +1,39 @@
+# GitHub cancels a macOS job it could not find a runner for, after about
+# fifteen minutes in the queue. That says nothing about the commit, so the job
+# is asked for again, twice at most.
+name: Retry macOS app
+
+on:
+  workflow_run:
+    workflows: ["macOS app"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    # Pushes to main only: a pull request's run is also cancelled when a newer
+    # push replaces it, and that one must stay cancelled.
+    if: >-
+      github.event.workflow_run.conclusion == 'cancelled' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Run the jobs that never started again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A job that was given a runner has steps; one cancelled by a person
+          # after it started is left alone.
+          unstarted="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')"
+          if [ "$unstarted" -gt 0 ]; then
+            gh run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed
+          fi
