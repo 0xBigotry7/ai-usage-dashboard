@@ -205,8 +205,8 @@ what is saved, and `none` removes it.
   only if you want a percentage gauge.
 
 OpenRouter and DeepSeek are prepaid balances, not subscriptions, so the
-dashboard and the menu bar panel list them in a "Pay-as-you-go" strip under
-the plan cards: the balance, what was spent over the last seven days, and
+dashboard and the macOS app list them in a "Pay-as-you-go" strip under the plan
+cards: the balance, what was spent over the last seven days, and
 roughly how many days are left at that pace. The collector works the spend out
 from the balance readings it keeps in `~/.usage-hub/usage.db`. A top-up is not
 counted as spend, and no pace is shown until the readings span 24 hours.
@@ -231,10 +231,11 @@ fill in the form. The card is marked as entered by you.
 
 ### macOS app
 
-The app reads `http://127.0.0.1:4317` and therefore needs a local collector.
-The packaged app built below includes and starts that collector automatically;
-only `npm run menubar` development runs require a separate `npm run collector`
-process.
+The app shows what the collector at `http://127.0.0.1:4317` reads. The packaged
+app built below includes that collector and starts it; only a development run
+with `npm run menubar` needs a separate `npm run collector`. The bundle is
+still called "Menu Bar", but it opens as a window: the menu bar icons are a
+setting.
 
 ```bash
 npm run build:menubar
