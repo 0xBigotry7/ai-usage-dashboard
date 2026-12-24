@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
-import { clampPercent, clientEnvironment, killTool, providerError, toIsoTime, TOOL_PROCESS } from "../shared.mjs";
+import { clampPercent, clientEnvironment, killTool, notAProgram, providerError, toIsoTime, TOOL_PROCESS } from "../shared.mjs";
 
 const ANTIGRAVITY = {
   id: "antigravity", name: "Antigravity", shortName: "AG", accent: "#94b9ff",
@@ -47,9 +47,26 @@ function parseLimit(line) {
   };
 }
 
+// Colours and other terminal styling, which a CLI may add around its cells.
+// eslint-disable-next-line no-control-regex -- the escape character is what is looked for
+const TERMINAL_STYLING = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+// Lines of the table that were not understood, each reported once: a limit
+// that goes missing from the card must leave a trace of why.
+const reportedLines = new Set();
+
+function parseLine(line) {
+  const limit = parseLimit(line);
+  if (!limit && line.trim() && !reportedLines.has(line) && reportedLines.size < 50) {
+    reportedLines.add(line);
+    console.warn(`agy usage printed a line that was not understood: ${line.trim().slice(0, 160)}`);
+  }
+  return limit;
+}
+
 export function normalizeAntigravityUsage(output, updatedAt = new Date().toISOString()) {
-  const windows = String(output ?? "").split(/\r?\n/)
-    .map(parseLimit)
+  const windows = String(output ?? "").replace(TERMINAL_STYLING, "").split(/\r?\n/)
+    .map(parseLine)
     .filter(Boolean)
     // The dashboards headline the last window, so weekly limits go after the
     // 5-hour ones and the tightest weekly limit goes last.
@@ -60,7 +77,7 @@ export function normalizeAntigravityUsage(output, updatedAt = new Date().toISOSt
     accent: ANTIGRAVITY.accent, source: SOURCE, sourceKind: "cli", host: hostname(),
     state: "ready", plan: null, updatedAt, windows,
     balance: null,
-    message: windows.some((window) => !window.resetsAt)
+    message: windows.some((window) => !window.resetsAt && window.usedPercent === 0)
       ? "Fully available windows can have no active reset yet."
       : null,
     tokenUsage: null,
@@ -101,7 +118,8 @@ function runUsage(binary, env) {
         if (said[stream].length > OUTPUT_LIMIT) stop("more output than a list of limits");
       });
     }
-    child.on("error", (error) => fail(error.message));
+    // With its code: a path that is no program is told apart by it.
+    child.on("error", (error) => reject(Object.assign(new Error(`agy usage failed: ${error.message}`), error)));
     child.on("close", (code, signal) => {
       clearTimeout(timeout);
       // The CLI can ask for a sign-in and still exit with 0.
@@ -116,21 +134,25 @@ function runUsage(binary, env) {
   });
 }
 
+// Only the user can mend the setting, so this is not retried.
+function needsSetup(message, updatedAt) {
+  return {
+    ...providerError(ANTIGRAVITY, new Error(message), SOURCE, updatedAt),
+    state: "needs_configuration",
+    retryable: false,
+  };
+}
+
 export async function collectAntigravityUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const binary = env.USAGE_HUB_AGY_BIN?.trim();
-  if (!binary) {
-    return {
-      ...providerError(ANTIGRAVITY, new Error("Antigravity is not configured."), SOURCE, updatedAt),
-      state: "needs_configuration",
-      retryable: false,
-    };
-  }
+  if (!binary) return needsSetup("Antigravity is not configured.", updatedAt);
   try {
     // `agy usage` does not say which Google AI plan the account is on.
     const plan = env.USAGE_HUB_ANTIGRAVITY_PLAN?.trim().slice(0, 40) || null;
     return { ...normalizeAntigravityUsage(await runUsage(binary, env), updatedAt), plan };
   } catch (error) {
-    return providerError(ANTIGRAVITY, error, SOURCE, updatedAt);
+    const wrongPath = notAProgram(error, "USAGE_HUB_AGY_BIN");
+    return wrongPath ? needsSetup(wrongPath, updatedAt) : providerError(ANTIGRAVITY, error, SOURCE, updatedAt);
   }
 }

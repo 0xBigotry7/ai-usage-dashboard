@@ -14,8 +14,6 @@ const eslintConfig = defineConfig([
     files: ["**/*.mjs"],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
-    // A backslash that changes nothing in a pattern is not a fault.
-    rules: { "no-useless-escape": "off" },
   },
   // These run in the League page, not in Node.
   {

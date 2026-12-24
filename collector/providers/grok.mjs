@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import {
-  clampPercent, clientEnvironment, HUB_VERSION, killTool, providerError, toIsoTime, TOOL_PROCESS,
+  clampPercent, clientEnvironment, HUB_VERSION, killTool, notAProgram, providerError, toIsoTime, TOOL_PROCESS,
 } from "../shared.mjs";
 
 // One card for the Grok subscription. The desktop product formerly called
@@ -149,19 +149,23 @@ export function normalizeGrokBilling(payload, updatedAt = new Date().toISOString
   };
 }
 
+// Only the user can mend the setting, so this is not retried.
+function needsSetup(message, updatedAt) {
+  return {
+    ...providerError(GROK, new Error(message), SOURCE, updatedAt),
+    state: "needs_configuration",
+    retryable: false,
+  };
+}
+
 export async function collectGrokUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const binary = env.USAGE_HUB_GROK_BIN?.trim();
-  if (!binary) {
-    return {
-      ...providerError(GROK, new Error("Grok Build is not configured."), SOURCE, updatedAt),
-      state: "needs_configuration",
-      retryable: false,
-    };
-  }
+  if (!binary) return needsSetup("Grok Build is not configured.", updatedAt);
   try {
     return normalizeGrokBilling(await getBilling(binary, env), updatedAt);
   } catch (error) {
-    return providerError(GROK, error, SOURCE, updatedAt);
+    const wrongPath = notAProgram(error, "USAGE_HUB_GROK_BIN");
+    return wrongPath ? needsSetup(wrongPath, updatedAt) : providerError(GROK, error, SOURCE, updatedAt);
   }
 }

@@ -24,6 +24,11 @@ export function resolvePollIntervalMs(
     );
     return Math.max(minimumMs, fallbackMs);
   }
+  if (parsed < minimumMs) {
+    console.warn(
+      `USAGE_HUB_POLL_INTERVAL_MS=${trimmed} is below the minimum; using ${minimumMs}ms.`,
+    );
+  }
   return Math.max(minimumMs, parsed);
 }
 
@@ -141,6 +146,10 @@ function detailedNetworkError(error) {
 // so it is the collector's own and never part of the JSON a client is sent.
 export const SERVER_ANSWERED = Symbol("serverAnswered");
 
+// On a failure, and on its card, when the vendor answered HTTP 429: it asked
+// for a wait, so the request is not sent again three seconds later.
+export const ASKED_TO_WAIT = Symbol("askedToWait");
+
 // On an answer that says the account has no such thing to show, a limit its
 // plan does not include. The refresh clock keeps it as the answer it is, and
 // no card is made of it: nothing is wrong and the user has nothing to set up.
@@ -193,6 +202,19 @@ export function expectAnswer(proof) {
   if (!proof) throw new Error("The service returned an unexpected answer.");
 }
 
+// The League reads every retained log, far more than the dashboard's week,
+// and keeps what it parsed so that a second look is quick. Ten minutes after
+// the last one nobody is looking any more, and the records are let go instead
+// of staying in memory for as long as the collector runs.
+const LEAGUE_CACHE_IDLE_MS = 10 * 60_000;
+const leagueCacheTimers = new WeakMap();
+
+export function keepLeagueCacheWhileUsed(caches, key) {
+  const cache = caches.get(key);
+  clearTimeout(leagueCacheTimers.get(cache));
+  leagueCacheTimers.set(cache, setTimeout(() => caches.delete(key), LEAGUE_CACHE_IDLE_MS).unref());
+}
+
 // The environment handed to a vendor's own CLI: enough to find its sign-in
 // and reach the network, and nothing else. Keys loaded from the private env
 // file for other providers never reach it.
@@ -227,14 +249,27 @@ export function killTool(child) {
   }
 }
 
+// What starting a program reports when the path is not one: nothing there, a
+// folder, a file that may not be run. Null for any other failure.
+const NOT_A_PROGRAM = new Set(["ENOENT", "EACCES", "ENOTDIR"]);
+
+export function notAProgram(error, variable) {
+  return NOT_A_PROGRAM.has(error?.code) && String(error.syscall).startsWith("spawn")
+    ? `${variable} does not point to a program that can be run.`
+    : null;
+}
+
 // The card of a source that could not be read. `retryable` drives the refresh
 // clock: a rejected key or a wrong address won't mend itself in three seconds.
 export function providerError(provider, error, source, updatedAt = new Date().toISOString()) {
   const status = error?.status;
-  const authError = status === 401 || status === 403;
+  // The vendors refuse a key in JSON. A 403 with any other body comes from a
+  // proxy or a firewall on the way: the key may be fine, and it can pass.
+  const blocked = status === 403 && error.payload === null;
+  const authError = (status === 401 || status === 403) && !blocked;
   const retryable =
     !authError &&
-    (!status || status === 408 || status === 429 || status >= 500);
+    (!status || blocked || status === 408 || status === 429 || status >= 500);
   return {
     id: provider.id,
     name: provider.name,
@@ -248,8 +283,11 @@ export function providerError(provider, error, source, updatedAt = new Date().to
     balance: null,
     message: authError
       ? provider.authMessage
-      : error?.message || "Temporarily unable to fetch quota data",
+      : blocked
+        ? "Access blocked (HTTP 403)"
+        : error?.message || "Temporarily unable to fetch quota data",
     retryable,
     [SERVER_ANSWERED]: Boolean(error?.[SERVER_ANSWERED]),
+    [ASKED_TO_WAIT]: status === 429,
   };
 }

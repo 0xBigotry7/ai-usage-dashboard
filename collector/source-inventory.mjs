@@ -21,9 +21,9 @@ export function versionFromOutput(text) {
 // `env` is spelled out because the collector's own holds the keys of every
 // source: left out, a vendor's binary would inherit all of them. SIGKILL, so
 // that one that ignores a polite request can't hold up the Sources page.
-function askVersion(path, env) {
+export function askVersion(path, env, timeout = 5_000) {
   return new Promise((resolve, reject) => {
-    execFile(path, ["--version"], { env, timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 }, (error, stdout) => {
+    execFile(path, ["--version"], { env, timeout, killSignal: "SIGKILL", maxBuffer: 64 * 1024 }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });

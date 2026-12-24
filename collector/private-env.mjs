@@ -47,6 +47,9 @@ const PRIVATE_ENV_KEYS = new Set([
 // at the next restart.
 const overriddenValues = new WeakMap();
 const warnedPushMismatch = new WeakSet();
+// Why the file could not be read last time. It is read on every cycle, and a
+// fault that stays is worth one line, not one a minute.
+let readFailure = null;
 
 function pushConfiguration(env, overridden) {
   const url = env.USAGE_HUB_PUSH_URL?.trim();
@@ -72,11 +75,14 @@ export async function loadPrivateEnvironment(env = process.env) {
   let contents;
   try {
     contents = await readFile(path, "utf8");
+    readFailure = null;
   } catch (error) {
     if (error?.code !== "ENOENT") {
-      console.warn(`Cannot read private env file: ${error.message}`);
+      if (error.message !== readFailure) console.warn(`Cannot read private env file: ${error.message}`);
+      readFailure = error.message;
       return pushConfiguration(env, overridden);
     }
+    readFailure = null;
     contents = "";
   }
   overriddenValues.set(env, overridden);

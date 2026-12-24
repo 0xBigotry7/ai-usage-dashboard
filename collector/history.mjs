@@ -19,8 +19,16 @@ export class HistoryStore {
   constructor(path = process.env.USAGE_HUB_DB || DEFAULT_DB_PATH) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.database = new DatabaseSync(path);
+    // First, so that it covers the statements below: another process that
+    // holds the file for a moment (a backup, a second collector on its way
+    // out) is waited for instead of costing the reading, or at startup the
+    // whole run's history.
+    this.database.exec("PRAGMA busy_timeout = 1000");
+    // NORMAL: with a write-ahead log, a power cut can cost the last few
+    // readings but never the database, and each save is one disk sync less.
     this.database.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
       CREATE TABLE IF NOT EXISTS usage_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         provider_id TEXT NOT NULL,
@@ -37,11 +45,26 @@ export class HistoryStore {
       CREATE INDEX IF NOT EXISTS usage_history_time_idx
         ON usage_history(captured_at);
     `);
+    // The collector looks every minute and a row covers five, so most saves
+    // repeat what is stored. Those write nothing: replacing each row every
+    // minute came to hundreds of megabytes of disk writes a day.
     this.insert = this.database.prepare(`
-      INSERT OR REPLACE INTO usage_history (
+      INSERT INTO usage_history (
         provider_id, window_id, used_percent, used_value, limit_value,
         remaining_value, resets_at, captured_at, capture_bucket
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(provider_id, window_id, capture_bucket) DO UPDATE SET
+        used_percent = excluded.used_percent,
+        used_value = excluded.used_value,
+        limit_value = excluded.limit_value,
+        remaining_value = excluded.remaining_value,
+        resets_at = excluded.resets_at,
+        captured_at = excluded.captured_at
+      WHERE used_percent IS NOT excluded.used_percent
+        OR used_value IS NOT excluded.used_value
+        OR limit_value IS NOT excluded.limit_value
+        OR remaining_value IS NOT excluded.remaining_value
+        OR resets_at IS NOT excluded.resets_at
     `);
     this.query = this.database.prepare(`
       SELECT
@@ -70,7 +93,20 @@ export class HistoryStore {
     `);
   }
 
+  // One transaction: every row of a round is stored with a single disk sync,
+  // or none is.
   save(providers, capturedAt = new Date()) {
+    this.database.exec("BEGIN");
+    try {
+      this.saveRows(providers, capturedAt);
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  saveRows(providers, capturedAt) {
     // Drop rows older than 31 days so local history stays bounded.
     this.prune.run(new Date(Date.now() - 31 * 24 * 3600_000).toISOString());
     const fallbackTime =
@@ -117,10 +153,14 @@ export class HistoryStore {
     }
   }
 
-  recent(hours = 168) {
+  // `since` is for a client that holds the period already and wants what came
+  // after its newest point: the web page asks every minute, and a week of
+  // readings is megabytes.
+  recent(hours = 168, since = null) {
     const boundedHours = Math.max(1, Math.min(24 * 31, Number(hours) || 168));
-    const since = new Date(Date.now() - boundedHours * 3600_000).toISOString();
-    return this.query.all(since);
+    const periodStart = Date.now() - boundedHours * 3600_000;
+    const asked = Date.parse(since ?? "");
+    return this.query.all(new Date(asked > periodStart ? asked : periodStart).toISOString());
   }
 
   // What a prepaid balance lost over the last `days`: the sum of every drop

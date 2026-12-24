@@ -1,7 +1,8 @@
 import { createReadStream } from "node:fs";
-import { opendir, stat } from "node:fs/promises";
+import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const DAY_MS = 86_400_000;
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -52,9 +53,15 @@ export function claudeProjectsDir(env = process.env) {
   return join(configDir, "projects");
 }
 
-async function* jsonlFiles(directory, onError) {
+// A project folder can be a link to one kept elsewhere, and its logs count
+// like any other's. Each real folder is read once, so a link that leads back
+// to a folder above it ends there.
+async function* jsonlFiles(directory, onError, seen = new Set()) {
   let entries;
   try {
+    const real = await realpath(directory);
+    if (seen.has(real)) return;
+    seen.add(real);
     entries = await opendir(directory);
   } catch (error) {
     if (error?.code !== "ENOENT") onError(error);
@@ -63,8 +70,10 @@ async function* jsonlFiles(directory, onError) {
 
   for await (const entry of entries) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      yield* jsonlFiles(path, onError);
+    const linkedFolder = entry.isSymbolicLink() && !entry.name.endsWith(".jsonl") &&
+      (await stat(path).catch(() => null))?.isDirectory();
+    if (entry.isDirectory() || linkedFolder) {
+      yield* jsonlFiles(path, onError, seen);
     } else if (
       (entry.isFile() || entry.isSymbolicLink()) &&
       entry.name.endsWith(".jsonl")
@@ -270,8 +279,9 @@ function sessionLogEstimate(
   periodId,
   assumption,
   coverageNote,
+  zeroIsAReading = false,
 ) {
-  if (summary.totalTokens === 0) return null;
+  if (summary.totalTokens === 0 && !zeroIsAReading) return null;
   return {
     basis: "session_logs",
     periodId,
@@ -286,6 +296,9 @@ function sessionLogEstimate(
     sessionCount: summary.sessionCount,
     models: summary.models,
     assumption: coverageNote ? `${assumption} ${coverageNote}` : assumption,
+    // By itself as well: the reason for the "≈", short enough to show beside
+    // the figure, where the assumption is a paragraph.
+    ...(coverageNote ? { coverageNote } : {}),
   };
 }
 
@@ -312,6 +325,7 @@ export async function estimateClaudeSessionLogTokenEstimates(
   const cacheKey = league ? `${folder}\0league` : folder;
   const fileCache = fileCaches.get(cacheKey) ?? new Map();
   fileCaches.set(cacheKey, fileCache);
+  if (league) keepLeagueCacheWhileUsed(fileCaches, cacheKey);
 
   for await (const path of jsonlFiles(folder, countUnreadable)) {
     try {
@@ -404,14 +418,6 @@ export async function estimateClaudeSessionLogTokenEstimates(
   }
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(60, Math.round((now - todaySinceMs) / 1000));
-  const today = sessionLogEstimate(
-    summarizeClaudeUsageRecords(records, todaySinceMs, now),
-    todaySinceMs,
-    todaySeconds,
-    "today",
-    "Counts deduplicated per-message usage from this machine's Claude Code session logs since local midnight; total = input (including cache creation and cache reads) + output. Message content is never read.",
-    coverageNote,
-  );
   const rollingSinceMs = now - WEEK_SECONDS * 1000;
   const rolling7d = sessionLogEstimate(
     summarizeClaudeUsageRecords(records, rollingSinceMs, now),
@@ -420,6 +426,17 @@ export async function estimateClaudeSessionLogTokenEstimates(
     "rolling_7d",
     "Counts deduplicated per-message usage from this machine's Claude Code session logs over the trailing 7 days; usage on other devices is not included.",
     coverageNote,
+  );
+  // Logs that hold this week's usage and nothing since midnight say that
+  // nothing was used today: 0, which is not the same as no logs to read.
+  const today = sessionLogEstimate(
+    summarizeClaudeUsageRecords(records, todaySinceMs, now),
+    todaySinceMs,
+    todaySeconds,
+    "today",
+    "Counts deduplicated per-message usage from this machine's Claude Code session logs since local midnight; total = input (including cache creation and cache reads) + output. Message content is never read.",
+    coverageNote,
+    Boolean(rolling7d),
   );
   return [today, rolling7d].filter(Boolean);
 }

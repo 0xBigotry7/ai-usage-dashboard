@@ -100,7 +100,7 @@ export async function collectOpenCodeGoUsage(env = process.env) {
     );
     result.state = "needs_configuration";
     result.message =
-      "Add your OpenCode Go key with: npm run configure:provider -- opencode-go";
+      "Add your OpenCode Go key with: npx ai-usage-hub configure opencode-go";
     result.tokenUsage = null;
     return result;
   }

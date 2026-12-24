@@ -65,9 +65,12 @@ export function sourceConfiguration(id, desktop, base) {
   const blocked = id === "claude-fable" && (parent?.mode === "off" || unknownSetting(parent) ||
     !["default", "active"].includes(parent?.method ?? "default"));
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
+  // The token capacity is one of them: it is worked into a reading when the
+  // reading is taken, so a new figure must not wait for the next one.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
-  const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key])])).digest("hex");
+  const capacity = env[`USAGE_HUB_${String(id).toUpperCase()}_WEEKLY_TOKEN_CAPACITY`];
+  const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key]), capacity])).digest("hex");
   return {mode: blocked ? "off" : mode, method, env, revision, problem};
 }
 

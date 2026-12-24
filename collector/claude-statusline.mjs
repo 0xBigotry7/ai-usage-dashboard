@@ -21,15 +21,16 @@ async function snapshotPath() {
   return sourceConfiguration("claude", desktop, process.env).env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
 }
 
-const path = await snapshotPath();
-if (!path) {
-  throw new Error("Set USAGE_HUB_CLAUDE_QUOTA_FILE in ~/.usage-hub/env, or pass the snapshot path");
-}
+async function record() {
+  const path = await snapshotPath();
+  if (!path) {
+    throw new Error("Set USAGE_HUB_CLAUDE_QUOTA_FILE in ~/.usage-hub/env, or pass the snapshot path");
+  }
 
-const { rate_limits: reportedLimits } = JSON.parse(await text(process.stdin));
-const now = Date.now();
-const rateLimits = claudeSubscriptionLimits(reportedLimits, now);
-if (Object.keys(rateLimits).length > 0) {
+  const { rate_limits: reportedLimits } = JSON.parse(await text(process.stdin)) ?? {};
+  const now = Date.now();
+  const rateLimits = claudeSubscriptionLimits(reportedLimits, now);
+  if (Object.keys(rateLimits).length === 0) return;
   const staging = `${path}.${randomUUID()}.tmp`;
   try {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -45,4 +46,12 @@ if (Object.keys(rateLimits).length > 0) {
   console.log(Object.entries(rateLimits).map(([id, usage]) =>
     `${labels[id]} ${Math.round(100 - usage.used_percentage)}% left`,
   ).join(" · "));
+}
+
+// Claude Code draws whatever this prints, after every reply. A fault leaves
+// the line empty and one sentence on stderr, not a stack trace each time.
+try {
+  await record();
+} catch (error) {
+  console.error(`Usage Dashboard status line: ${error instanceof SyntaxError ? "the input was not Claude Code's session JSON" : error.message}`);
 }

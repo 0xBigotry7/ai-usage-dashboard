@@ -98,6 +98,14 @@ test("the collector stops when asked, even with a request half sent", async (t) 
   assert.equal(code, 0);
 });
 
+test("the snapshot says how often a round is due", async (t) => {
+  // A client can then tell a collector set to a long interval from a stuck one.
+  const { ask } = await startCollector(t, { env: { USAGE_HUB_POLL_INTERVAL_MS: "600000" } });
+  const usage = async (options) => JSON.parse((await ask(options ? "/api/refresh" : "/api/usage", options)).text);
+  assert.equal((await usage()).collector.pollIntervalMs, 600_000);
+  assert.equal((await usage({ method: "POST" })).collector.pollIntervalMs, 600_000);
+});
+
 test("a request with a malformed target is refused and the collector keeps running", async (t) => {
   const { ask } = await startCollector(t);
   // Any web page can send this one: it needs no permission and no answer.
@@ -124,6 +132,37 @@ test("only this machine's own names and the dashboard's own page are served", as
   // It names local paths, so not even the dashboard's own page may read it.
   assert.equal((await ask("/api/sources", { headers: { Origin: "http://localhost:3000" } })).status, 403);
   assert.equal((await ask("/api/sources")).status, 200);
+  // A page's <script> sends no Origin; the browser still marks the request.
+  for (const site of ["cross-site", "same-site"]) {
+    assert.equal((await ask("/api/sources", { headers: { "Sec-Fetch-Site": site } })).status, 403, site);
+  }
+  // Typed into the address bar, which is how a person reads it.
+  assert.equal((await ask("/api/sources", { headers: { "Sec-Fetch-Site": "none" } })).status, 200);
+});
+
+test("a known address asked the wrong way says which ways it answers", async (t) => {
+  const { ask } = await startCollector(t);
+  const head = await ask("/healthz", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.text, "");
+  const wrong = await ask("/api/refresh");
+  assert.equal(wrong.status, 405);
+  assert.equal(wrong.headers.allow, "POST");
+  assert.equal((await ask("/api/usage", { method: "DELETE" })).headers.allow, "GET, HEAD");
+  assert.equal((await ask("/api/nothing")).status, 404);
+});
+
+test("a port that cannot be one stops the collector with a sentence, not a stack trace", async () => {
+  // Node 22 would put its own warning about node:sqlite before the sentence.
+  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", serverPath], {
+    env: { HOME: tmpdir(), PATH: process.env.PATH, USAGE_HUB_PORT: "abc" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let said = "";
+  child.stderr.setEncoding("utf8").on("data", (text) => { said += text; });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 1);
+  assert.equal(said, 'USAGE_HUB_PORT must be a port number from 1 to 65535, not "abc".\n');
 });
 
 test("another computer is refused, whatever Host it sends", async (t) => {
@@ -190,10 +229,32 @@ test("the manual Muse form is taken only from its own page", async (t) => {
     body: new URLSearchParams({ weeklyRemaining: "80", resetDate, bonusTokens: "0" }).toString(),
   });
   assert.equal((await post("https://evil.example")).status, 403);
+  // Any page can send these targets. Neither may pass for the form's own
+  // address, with which the page's Origin would then agree.
+  for (const target of ["//evil.example/muse", "http://evil.example/muse"]) {
+    const { status } = await ask(target, {
+      method: "POST",
+      headers: { Origin: "http://evil.example", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ weeklyRemaining: "1", resetDate, bonusTokens: "0" }).toString(),
+    });
+    assert.ok(status === 400 || status === 404, `${target} answered ${status}`);
+  }
   // The folder is made on the first save.
   assert.equal((await post(`http://127.0.0.1:${port}`)).status, 303);
   const { providers } = JSON.parse((await ask("/api/usage")).text);
   assert.equal(providers.find(({ id }) => id === "muse").windows[0].usedPercent, 20);
+
+  // A refused entry names its field and comes back as typed, not as saved.
+  const refused = await ask("/muse", {
+    method: "POST",
+    headers: { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ weeklyRemaining: "55", resetDate, bonusTokens: "0x10" }).toString(),
+  });
+  assert.equal(refused.status, 400);
+  assert.match(refused.text, /role="alert">Referral token balance must be a whole number/);
+  assert.match(refused.text, /name="weeklyRemaining"[^>]* value="55"/);
+  assert.match(refused.text, /name="bonusTokens"[^>]* value=""/);
+  assert.match((await ask("/muse")).text, /name="weeklyRemaining"[^>]* value="80"/);
 });
 
 test("a source that is slow to answer does not hold back the others", async (t) => {

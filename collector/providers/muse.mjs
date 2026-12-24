@@ -5,7 +5,9 @@ import { hostname } from "node:os";
 import { readJson } from "../shared.mjs";
 
 const DAY = 86_400_000;
-export const MUSE_VALIDATION_ERROR = "Enter a percentage from 0 to 100, a reset date within the next 8 days, and a whole token balance.";
+// A figure the form cannot take. Its message names the field to correct and
+// is shown on the form as it is.
+export class MuseInputError extends Error {}
 const identity = {
   id: "muse",
   name: "Meta Muse",
@@ -35,11 +37,15 @@ export function normalizeMuseUsage(input, now = Date.now(), requireActive = true
     : NaN;
   const resetTime = input?.resetsAt ? Date.parse(input.resetsAt) : null;
   const lastValidTime = resetTime ?? (resetDay + DAY);
-  if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100 ||
-      !Number.isSafeInteger(bonusTokens) || bonusTokens < 0 ||
-      !Number.isFinite(now) || !Number.isFinite(lastValidTime) ||
+  if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100) {
+    throw new MuseInputError("Free weekly remaining must be a percentage from 0 to 100.");
+  }
+  if (!Number.isFinite(now) || !Number.isFinite(lastValidTime) ||
       (requireActive && (lastValidTime <= now || (resetTime ?? resetDay) > now + 8 * DAY))) {
-    throw new Error(MUSE_VALIDATION_ERROR);
+    throw new MuseInputError("The weekly reset must be between now and 8 days from now.");
+  }
+  if (!Number.isSafeInteger(bonusTokens) || bonusTokens < 0) {
+    throw new MuseInputError("Referral token balance must be a whole number, without separators.");
   }
   return {
     weeklyRemaining: remaining,

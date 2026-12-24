@@ -72,7 +72,7 @@ export function normalizeOpenRouterUsage(
   // against everything the key has spent. Without a limit there is nothing to
   // measure and no credit to show as a balance: the message then carries this
   // month's spend, since it is the one text every client shows for such a key.
-  const reset = PERIODS[data.limit_reset]
+  const reset = Object.hasOwn(PERIODS, data.limit_reset)
     ? data.limit_reset
     : limit !== null ? "lifetime" : "monthly";
   const period = PERIODS[reset];
@@ -102,7 +102,9 @@ export function normalizeOpenRouterUsage(
         used,
         limit,
         remaining,
-        resetsAt: nextBoundary(reset),
+        // Without a limit nothing resets, and a time here would be shown as
+        // the next reset to wait for.
+        resetsAt: limit === null ? null : nextBoundary(reset),
       },
     ],
     balance:

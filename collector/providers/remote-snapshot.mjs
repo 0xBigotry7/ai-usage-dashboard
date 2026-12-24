@@ -8,7 +8,10 @@ import { CLOUD_TIMEOUT_MS } from "../cloud-channel.mjs";
 // person would type, and never sees a provider credential.
 
 // Kept between cycles: signing in every minute would be wasteful, and the last
-// good answer bridges an outage.
+// good answer bridges an outage. Both belong to the dashboard they came from:
+// when USAGE_HUB_CLOUD_URL changes, the session is not sent to the new address
+// and the old dashboard's cards do not stand in for the new one's.
+let sessionOrigin = null;
 let sessionCookie = null;
 let lastProviders = [];
 
@@ -120,6 +123,11 @@ export async function collectRemoteSnapshotProviders(env = process.env) {
   if (!env.USAGE_HUB_CLOUD_URL?.trim()) return { providers: [], error: null };
   try {
     const origin = safeOrigin(env.USAGE_HUB_CLOUD_URL.trim());
+    if (origin !== sessionOrigin) {
+      sessionOrigin = origin;
+      sessionCookie = null;
+      lastProviders = [];
+    }
     const viewCodePath =
       env.USAGE_HUB_VIEW_CODE_FILE ||
       join(homedir(), ".usage-hub", "view-code");

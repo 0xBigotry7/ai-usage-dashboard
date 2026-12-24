@@ -302,7 +302,9 @@ test("a wake does not cut short a wait the vendor asked for", async (t) => {
   mac.awake(5 * MINUTE);
   vendor.status = 429;
   assert.match((await vendor.round()).message, /retrying \(1\/3\)/);
-  assert.equal(vendor.requests, 3);
+  // One request and no second one three seconds later: the vendor has just
+  // said that there are too many.
+  assert.equal(vendor.requests, 2);
 
   // The lid is closed for one of the two minutes of that wait.
   mac.sleep(MINUTE);
@@ -310,7 +312,7 @@ test("a wake does not cut short a wait the vendor asked for", async (t) => {
     mac.awake(pause);
     await vendor.round();
   }
-  assert.equal(vendor.requests, 3);
+  assert.equal(vendor.requests, 2);
 
   // The wait is over and the Mac has only just woken up. Being turned down
   // again counts as it does on any other round, and is waited out the same.
@@ -320,7 +322,7 @@ test("a wake does not cut short a wait the vendor asked for", async (t) => {
     mac.awake(pause);
     await vendor.round();
   }
-  assert.equal(vendor.requests, 5);
+  assert.equal(vendor.requests, 3);
 });
 
 test("a refusal is counted when the retry after it gets no answer", async (t) => {
@@ -330,7 +332,7 @@ test("a refusal is counted when the retry after it gets no answer", async (t) =>
   await vendor.round();
   mac.sleep(60 * MINUTE);
   // Turned down right after the wake, and then the network is gone again.
-  vendor.status = () => (vendor.requests === 2 ? 429 : null);
+  vendor.status = () => (vendor.requests === 2 ? 503 : null);
   assert.match((await vendor.round()).message, /retrying \(1\/3\)/);
   assert.equal(vendor.requests, 3);
 
@@ -351,13 +353,13 @@ test("a wake ends the wait after silence from a vendor that turned the source do
   mac.awake(2 * MINUTE);
   vendor.status = null;
   assert.match((await vendor.round()).message, /retrying \(2\/3\)/);
-  assert.equal(vendor.requests, 5);
+  assert.equal(vendor.requests, 4);
 
   // The five-minute wait now running follows silence, so a wake ends it.
   mac.sleep(MINUTE);
   vendor.status = 200;
   assert.doesNotMatch((await vendor.round()).message ?? "", /retrying/);
-  assert.equal(vendor.requests, 6);
+  assert.equal(vendor.requests, 5);
 });
 
 test("a key turned down right after a wake is asked about again before it is believed", async (t) => {

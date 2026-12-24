@@ -39,7 +39,10 @@ function logTransitions(providers) {
   const present = new Set();
   for (const provider of providers) {
     present.add(provider.id);
-    const reading = provider.state === "ready" && provider.windows?.length ? "reading" : "no reading";
+    // A prepaid source has a balance and no window; that is its reading.
+    const reading = provider.state !== "ready" ? "no reading"
+      : provider.windows?.length ? "reading"
+        : provider.balance ? "balance" : "no reading";
     const signature = `${provider.state}|${reading}|${provider.source}`;
     if (lastSeen.get(provider.id) === signature) continue;
     const first = !lastSeen.has(provider.id);
@@ -140,23 +143,42 @@ export const providerAdapters = [
   },
 ];
 
-function parseProviderList(value) {
-  const ids = value?.split(",")
-    .map((entry) => entry.trim().toLowerCase())
+// The lists are read on every cycle; a misspelt one is reported once.
+const reportedLists = new Set();
+
+function parseProviderList(env, variable) {
+  const value = env[variable];
+  const ids = value?.split(/[,;\s]+/)
+    .map((entry) => entry.toLowerCase())
     .filter(Boolean);
-  return ids?.length ? new Set(ids) : null;
+  if (!ids?.length) return null;
+  // A name that is no source's would otherwise only show as a card that is
+  // missing, or one that was meant to be off and is still there.
+  const unknown = ids.filter((id) => !providerAdapters.some((adapter) => adapter.id === id));
+  if (unknown.length && !reportedLists.has(`${variable}=${value}`)) {
+    reportedLists.add(`${variable}=${value}`);
+    console.warn(
+      `${variable} names no source called ${unknown.map((id) => `"${id}"`).join(" or ")}. ` +
+        `The ids are: ${providerAdapters.map((adapter) => adapter.id).join(", ")}.`,
+    );
+  }
+  return new Set(ids);
 }
 
 function enabledAdapters(env) {
-  const selected = parseProviderList(env.USAGE_HUB_PROVIDERS);
+  const selected = parseProviderList(env, "USAGE_HUB_PROVIDERS");
   // Subtractive override: keep the default/auto-detected set but pin
   // specific providers off (e.g. a laptop whose Claude usage is already
   // reported by another machine via cloud sync).
-  const disabled = parseProviderList(env.USAGE_HUB_DISABLE_PROVIDERS);
+  const disabled = parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS");
   return providerAdapters.filter((adapter) => {
-    // Fable is asked for through Claude Code, so it goes with it.
-    if (disabled?.has(adapter.id) || disabled?.has(accountOwner(adapter.id))) return false;
-    if (selected) return selected.has(adapter.id);
+    // Fable is asked for through Claude Code, so it goes with it: off with
+    // Claude, and in a list that names Claude wherever its account can be asked.
+    const owner = accountOwner(adapter.id);
+    if (disabled?.has(adapter.id) || disabled?.has(owner)) return false;
+    if (selected) {
+      return selected.has(adapter.id) || (owner !== adapter.id && selected.has(owner) && Boolean(adapter.configured?.(env)));
+    }
     return adapter.defaultEnabled || adapter.configured?.(env);
   });
 }

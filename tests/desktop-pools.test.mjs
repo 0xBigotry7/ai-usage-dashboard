@@ -147,4 +147,16 @@ test("the Claude status line writes its snapshot where the collector is configur
   const saved = JSON.parse(await readFile(snapshot, "utf8"));
   assert.deepEqual(saved.rateLimits, { seven_day: { used_percentage: 18, resets_at: reset } });
   assert.ok(Date.now() - Date.parse(saved.capturedAt) < 60_000);
+
+  // Claude Code runs this after every reply: input it cannot use leaves the
+  // line empty and one sentence behind, not a stack trace.
+  for (const input of ["", "not json", "null"]) {
+    const bad = promisify(execFile)(process.execPath, [script], {
+      env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_ENV_FILE: envFile },
+    });
+    bad.child.stdin.end(input);
+    const said = await bad;
+    assert.equal(said.stdout, "");
+    assert.ok(said.stderr.trim().split("\n").length <= 1, said.stderr);
+  }
 });

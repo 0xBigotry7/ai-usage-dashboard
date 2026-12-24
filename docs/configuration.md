@@ -217,6 +217,12 @@ To override auto-discovery, select adapters explicitly:
 USAGE_HUB_PROVIDERS=codex,kimi,openrouter,deepseek
 ```
 
+The ids are `codex`, `claude`, `claude-fable`, `kimi`, `grok`, `antigravity`,
+`opencode-go`, `github-copilot`, `openai-api`, `openrouter`, `deepseek` and
+`muse`. `claude-fable` is the Fable weekly limit drawn on the Claude card; a
+list that names `claude` includes it wherever the account's plan usage is read.
+A name that is none of these is reported in the collector's log.
+
 ### Meta Muse
 
 Muse has no usage API, so its card is kept by hand. Set `USAGE_HUB_MUSE_FILE` to
@@ -376,7 +382,7 @@ and only credential-free normalized values are stored.
 | Variable | Process | Meaning |
 | --- | --- | --- |
 | `KIMI_CODE_API_KEY` | local collector | Optional long-lived Kimi key |
-| `KIMI_CODE_BASE_URL` | local collector | Optional credential-free HTTPS base URL |
+| `KIMI_CODE_BASE_URL` | local collector | Optional HTTPS base URL, without a user name, query or fragment |
 | `OPENAI_ADMIN_KEY` | local collector | Optional OpenAI Organization Usage Admin key |
 | `OPENROUTER_API_KEY` | local collector | Optional OpenRouter key |
 | `DEEPSEEK_API_KEY` | local collector | Optional DeepSeek key |
@@ -384,7 +390,7 @@ and only credential-free normalized values are stored.
 | `GITHUB_COPILOT_USERNAME` | local collector | User whose personally billed AI Credits are queried |
 | `GITHUB_COPILOT_TOKEN` | local collector | Fine-grained token with `Plan: read` |
 | `GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT` | local collector | Optional local comparison limit |
-| `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs |
+| `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs, [listed above](#documented-api-adapters) |
 | `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |
@@ -462,6 +468,11 @@ USAGE_HUB_DISABLE_PROVIDERS=claude npm run local
 The value is a comma-separated list of provider ids and can live in
 `~/.usage-hub/env`.
 
+With cloud sync, a source left out this way is still shown when the hosted
+dashboard holds a copy of it, this machine's own last upload included. To
+remove the card as well, turn the source off in the app or delete its row from
+the hosted database.
+
 ### Several accounts of one source
 
 A source can have more than one account on the same Mac. Each extra account is
@@ -482,6 +493,13 @@ this in the app yet, so quit the app and add the accounts to
     }
   }
 }
+```
+
+The file can hold a key, so a file made by hand should be readable by its
+owner only:
+
+```bash
+chmod 600 ~/.usage-hub/desktop-connections.json
 ```
 
 Sign in to the extra account first, with the same folder:
