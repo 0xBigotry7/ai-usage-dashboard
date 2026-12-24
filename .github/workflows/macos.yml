@@ -30,8 +30,9 @@ on:
 permissions:
   contents: read
 
+# As in ci.yml: one run for a pull request, one for every commit on main.
 concurrency:
-  group: macos-${{ github.ref }}
+  group: macos-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
