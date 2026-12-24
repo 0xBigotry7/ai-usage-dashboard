@@ -188,18 +188,81 @@ func trLimitName(_ name: String) -> String {
 
 // A note or an error as the collector sends it, in English. Most are whole
 // sentences with an entry of their own. The collector also joins notes with
-// " · ", counts its retries and ends a network error with the system's code;
-// those are put together again from translated parts.
+// " · ", puts a value or another note inside a sentence and ends a network
+// error with the system's code; those are put together again from translated
+// parts. What nobody translated is shown as it is.
 func trCollectorMessage(_ message: String) -> String {
     let language = AppLanguage.current
-    if translation(message, in: language) != nil { return tr(message) }
-    let parts = message.components(separatedBy: " · ")
-    if parts.count > 1 { return parts.map(trCollectorMessage).joined(separator: " · ") }
-    if let retry = message.wholeMatch(of: #/retrying \((\d+)/(\d+)\): (.+)/#) {
-        return tr("retrying (%@/%@): %@", String(retry.1), String(retry.2), trCollectorMessage(String(retry.3)))
+    if let whole = translation(message, in: language) { return whole }
+    return message.components(separatedBy: " · ").map { collectorNote($0, in: language) ?? $0 }.joined(separator: " · ")
+}
+
+// The sentences the collector fills in, with %@ where the value goes. Each is
+// an entry of the tables as well. Those that take a whole note in front of
+// their own words come first: a sentence with a value in it would otherwise
+// take the rest of the note for its value.
+let collectorMessageFormats = [
+    "%@ Showing the last status-line reading.",
+    "%@ No usage reported yet in this period.",
+    "%@ Could not read the Claude Code session logs on this machine.",
+    "%@ Some log records were skipped, for a line over 4 MB or an impossible token count, so this total is approximate.",
+    "%@ Some log records were skipped, for a line over 4 MB or an impossible token count, so this is marked as approximate.",
+    "Remote snapshot temporarily unavailable; showing last good data.%@",
+    "retrying (%@/%@): %@",
+    "Claude Code exited before answering: %@",
+    "Claude Code is not signed in for usage. Run %@ in a terminal and use /login.",
+    "Claude Code could not return usage: %@",
+    "Claude usage endpoint answered HTTP %@.",
+    "Claude usage endpoint unreachable: %@.",
+    "Cannot read the connection settings in ~/%@: %@. No source is read until this is fixed.",
+    "\"%@\" must be %@ or %@ in ~/%@. This source is off until that is corrected.",
+    "%@ hours ago",
+    "%@ days ago",
+    "%@ does not point to a program that can be run.",
+    "agy usage failed: %@",
+    "no answer within %@ seconds",
+    "ended by %@",
+    "exit code %@",
+    "Codex sign-in expired %@. Run codex on this machine to sign in again.",
+    "The account also holds %@.",
+    "Credits by model: %@",
+    "+%@ more",
+    "%@ model %@ in the past 7 days",
+    "Limit reached: %@. One shared allowance covers every paid Go model.",
+    "This key has no spending limit. Spent this month: $%@.",
+    "Cloud view-code verification returned HTTP %@",
+    "Cloud snapshot returned HTTP %@",
+    "%@ and local logs",
+]
+
+// One note in `language`, or nil if no entry and no format fits it.
+private func collectorNote(_ note: String, in language: AppLanguage) -> String? {
+    if let whole = translation(note, in: language) { return whole }
+    // "Connection refused (ECONNREFUSED)": the code stays.
+    if let coded = note.wholeMatch(of: #/(.+) \(([A-Z_]+)\)/#), let label = translation(String(coded.1), in: language) {
+        return label + " (\(coded.2))"
     }
-    if let coded = message.wholeMatch(of: #/(.+) \(([A-Z_]+)\)/#), translation(String(coded.1), in: language) != nil {
-        return tr(String(coded.1)) + " (\(coded.2))"
+    for format in collectorMessageFormats {
+        guard let values = filledIn(note, format: format), let translated = translation(format, in: language) else { continue }
+        // A value may be a note itself: the error a retry ended with.
+        return String(format: translated, arguments: values.map { collectorNote($0, in: language) ?? $0 })
     }
-    return message
+    return nil
+}
+
+// What stands in `text` where `format` has %@, or nil if the text is not of
+// that shape. Each value is as short as it can be and never empty.
+private func filledIn(_ text: String, format: String) -> [String]? {
+    let fixed = format.components(separatedBy: "%@")
+    guard text.hasPrefix(fixed[0]), text.hasSuffix(fixed[fixed.count - 1]),
+          text.count > fixed[0].count + fixed[fixed.count - 1].count else { return nil }
+    var rest = text.dropFirst(fixed[0].count).dropLast(fixed[fixed.count - 1].count)
+    var values: [String] = []
+    for words in fixed.dropFirst().dropLast() {
+        guard let found = rest.dropFirst().range(of: words) else { return nil }
+        values.append(String(rest[..<found.lowerBound]))
+        rest = rest[found.upperBound...]
+    }
+    guard !rest.isEmpty else { return nil }
+    return (values + [String(rest)]).map { $0.trimmingCharacters(in: .whitespaces) }
 }

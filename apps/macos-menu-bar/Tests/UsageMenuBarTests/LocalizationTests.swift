@@ -158,9 +158,154 @@ final class LocalizationTests: XCTestCase {
             XCTAssertEqual(trCollectorMessage(stale),
                            "账户没有更新的读数，显示的是本机最近一次快照。 · 数据已过时 · 正在重试（1/3）：连接被拒绝 (ECONNREFUSED)")
             XCTAssertEqual(trCollectorMessage("Something nobody translated (E_ODD)"), "Something nobody translated (E_ODD)")
-            // What the collector answers a refresh with while its settings file is broken.
-            XCTAssertEqual(trCollectorMessage("Cannot read desktop connection settings"), "无法读取桌面连接设置")
         }
+    }
+
+    // A sentence with a value in it is matched against its English format,
+    // and a value that is a note of its own is translated too.
+    func testACollectorMessageWithAValueInItIsTranslated() {
+        speaking("zh-Hans") {
+            XCTAssertEqual(trCollectorMessage("Claude usage endpoint answered HTTP 503."), "Claude 用量接口返回了 HTTP 503。")
+            // One note in front of another: each keeps its own value.
+            XCTAssertEqual(trCollectorMessage("Claude usage endpoint unreachable: timeout. Showing the last status-line reading."),
+                           "连不上 Claude 用量接口：超时。显示的是上一次状态行读数。")
+            XCTAssertEqual(trCollectorMessage("Subscription allowance reported by Grok Build. No usage reported yet in this period."),
+                           tr("Subscription allowance reported by Grok Build.") + "本周期内尚未报告用量。")
+            XCTAssertEqual(trCollectorMessage("Codex sign-in expired 3 hours ago. Run codex on this machine to sign in again."),
+                           "Codex 登录已过期（3 小时前）。请在本机运行 codex 重新登录。")
+            XCTAssertEqual(trCollectorMessage("Credits by model: Demo model 12.5 · Other model 3 · +2 more"),
+                           "各模型点数：Demo model 12.5 · Other model 3 · 另有 2 个")
+            XCTAssertEqual(trCollectorMessage("Official usage API · 1,234 model requests in the past 7 days"),
+                           "官方用量 API · 近 7 天 1,234 次模型请求")
+            XCTAssertEqual(trCollectorMessage("Remote snapshot temporarily unavailable; showing last good data. Cloud snapshot returned HTTP 502"),
+                           "远端快照暂时不可用，显示的是最近一次有效数据。云端快照返回了 HTTP 502")
+            XCTAssertEqual(trCollectorMessage(#""codex.quota" must be true or false in ~/.usage-hub/desktop.json. This source is off until that is corrected."#),
+                           "“codex.quota”必须是 true 或 false（见 ~/.usage-hub/desktop.json）。改正之前，这个来源保持关闭。")
+            // How a card was read: a product's name stays.
+            XCTAssertEqual(trCollectorMessage("Claude usage endpoint and local logs"), "Claude 用量接口，以及本地日志")
+            XCTAssertEqual(trCollectorMessage("Codex app-server"), "Codex app-server")
+            // Nothing stands where the value should.
+            XCTAssertEqual(trCollectorMessage("Credits by model: "), "Credits by model: ")
+            XCTAssertEqual(trLimitName("Gemini models · 5 hours"), "Gemini models · 5 小时")
+        }
+        speaking("fr") {
+            XCTAssertEqual(trCollectorMessage("agy usage failed: no answer within 20 seconds"),
+                           "Échec d’agy usage\u{00A0}: aucune réponse en 20 secondes")
+        }
+        speaking("en") {
+            let joined = "Claude usage endpoint unreachable: timeout. Showing the last status-line reading."
+            XCTAssertEqual(trCollectorMessage(joined), joined)
+        }
+        for format in collectorMessageFormats {
+            XCTAssertTrue(format.contains("%@"), format)
+            for (language, table) in tables { XCTAssertNotNil(table[format], "\(language.rawValue): \(format)") }
+        }
+    }
+
+    // Every text in the collector's sources that a card can show has an
+    // entry, and one with a value in it is a format the app knows. A new text
+    // fails here until it is translated, or named below as one the app never
+    // shows.
+    func testWhatTheCollectorWritesOnACardIsTranslated() throws {
+        let collector = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("collector")
+        // Their texts go to the log, the terminal, the cloud or a web form.
+        let elsewhere: Set = ["server.mjs", "muse-form.mjs", "claude-statusline.mjs", "history.mjs",
+                              "outbound-snapshot.mjs", "cloud-channel.mjs", "codex-app-server.mjs"]
+        // How a count was made (`assumption`), which the app does not show.
+        let assumptions = ["Counts ", "Estimated as ", "Past-7-day "]
+        let notShown: Set = [
+            // Names of a balance, an allowance or a row of models; the app has its own or keeps them.
+            "Available credits", "Available balance (%@)", "AI credits this month", "Prepaid credits",
+            "Referral token balance", "Key credit remaining", "Gemini models", "Claude and GPT models",
+            "Unattributed model", "Codex subscription (combined)", "Kimi Code subscription (combined)",
+            // Replaced by the source's sign-in message, or kept in the collector.
+            "Missing GITHUB_COPILOT_TOKEN or GITHUB_COPILOT_USERNAME", "Missing long-lived Kimi Code API key",
+            "not a plain HTTPS address", "no reading", "Zstandard unavailable", "Rollout exceeds 2 GiB",
+            // Answers to the Muse form on the web.
+            "Free weekly remaining must be a percentage from 0 to 100.",
+            "The weekly reset must be between now and 8 days from now.",
+            "Referral token balance must be a whole number, without separators.",
+        ]
+        var texts: Set<String> = []
+        for folder in [collector, collector.appendingPathComponent("providers")] {
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            where file.pathExtension == "mjs" && !elsewhere.contains(file.lastPathComponent) {
+                let source = try String(contentsOf: file, encoding: .utf8).replacing(#/"\s*\+\s*"/#, with: "")
+                texts.formUnion(quotedTexts(in: Array(source)).flatMap { $0.components(separatedBy: " · ") })
+            }
+        }
+        // Words in a row, not all of them capitalised as a name is.
+        let sentences = texts.filter { text in
+            text.contains(#/[a-z] [A-Za-z]/#) && text.replacing("%@", with: "").contains(#/(^|[ "(])[a-z]/#)
+                && !notShown.contains(text) && !assumptions.contains { text.hasPrefix($0) }
+        }
+        XCTAssertGreaterThan(sentences.count, 100)
+        for sentence in sentences {
+            for (language, table) in tables { XCTAssertNotNil(table[sentence], "\(language.rawValue): \(sentence)") }
+            if sentence.contains("%@") { XCTAssertTrue(collectorMessageFormats.contains(sentence), sentence) }
+        }
+    }
+
+    // The text of every string in JavaScript `source`, with %@ where a
+    // template has ${…}; what stands inside the braces is searched as well.
+    // Comments and what is written to the console are passed over.
+    private func quotedTexts(in source: [Character]) -> [String] {
+        var texts: [String] = []
+        var index = 0
+        // The index after the bracket that closes the one at `start`.
+        func closing(_ start: Int, _ open: Character, _ close: Character) -> Int {
+            var depth = 0
+            var index = start
+            repeat {
+                if source[index] == open { depth += 1 }
+                if source[index] == close { depth -= 1 }
+                index += 1
+            } while depth > 0 && index < source.count
+            return index
+        }
+        func starts(_ word: String) -> Bool { source[index...].starts(with: word) }
+        while index < source.count {
+            let quote = source[index]
+            if starts("//") {
+                index = source[index...].firstIndex(of: "\n") ?? source.count
+            } else if starts("/*") {
+                index += 2
+                while index < source.count, !starts("*/") { index += 1 }
+            } else if starts("console."), let bracket = source[index...].firstIndex(of: "(") {
+                index = closing(bracket, "(", ")")
+            } else if quote == "\"" || quote == "'" || quote == "`" {
+                var text = ""
+                var end = index + 1
+                // Only a template runs over a line: a quote in a regular
+                // expression must not open a string that never ends.
+                while end < source.count, source[end] != quote, quote == "`" || source[end] != "\n" {
+                    if source[end] == "\\", end + 1 < source.count {
+                        text.append(source[end + 1])
+                        end += 2
+                    } else if quote == "`", source[end] == "$", end + 1 < source.count, source[end + 1] == "{" {
+                        let after = closing(end + 1, "{", "}")
+                        texts += quotedTexts(in: Array(source[(end + 2)..<(after - 1)]))
+                        text += "%@"
+                        end = after
+                    } else {
+                        text.append(source[end])
+                        end += 1
+                    }
+                }
+                guard end < source.count, source[end] == quote else {
+                    index += 1
+                    continue
+                }
+                texts.append(text)
+                index = end + 1
+            } else {
+                index += 1
+            }
+        }
+        return texts
     }
 
     // What a card says when a key is wrong. A new source needs an entry.
@@ -195,5 +340,31 @@ final class LocalizationTests: XCTestCase {
         }
         XCTAssertEqual(AppLanguage.arabic.locale(mac: Locale(identifier: "ar_EG")).numberingSystem.identifier, "latn")
         XCTAssertEqual(AppLanguage.arabic.locale(mac: Locale(identifier: "ar_EG")).region?.identifier, "EG")
+    }
+
+    // A percentage after Arabic words is held together, or the sign lands on
+    // the wrong side of its number. One that opens the line needs no help.
+    func testArabicKeepsAPercentageTogetherInsideASentence() {
+        for (english, arabic) in arabicWords {
+            let outside = arabic.replacingOccurrences(of: "\u{2066}[^\u{2069}]*\u{2069}", with: "", options: .regularExpression)
+            XCTAssertNil(outside.dropFirst(4).range(of: "%%"), english)
+        }
+    }
+
+    // French sets a space that cannot break before : ; ? ! and %.
+    func testFrenchNeverBreaksBeforeItsDoublePunctuation() {
+        for (english, french) in frenchWords {
+            XCTAssertNil(french.range(of: " [:;?!]", options: .regularExpression), "\(english) → \(french)")
+            XCTAssertNil(french.range(of: "[^\u{202F}]%%", options: .regularExpression), "\(english) → \(french)")
+        }
+        speaking("fr") { XCTAssertEqual(formatPercent(64), "64\u{202F}%") }
+        speaking("en") { XCTAssertEqual(formatPercent(64), "64%") }
+    }
+
+    func testOneOfAThingIsNotWrittenAsSeveral() {
+        speaking("en") {
+            XCTAssertEqual(tr("1 session"), "1 session")
+            XCTAssertEqual(tr("1 source · round done at %@", "4:47 AM"), "1 source · round done at 4:47 AM")
+        }
     }
 }

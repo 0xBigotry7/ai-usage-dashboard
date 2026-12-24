@@ -16,17 +16,18 @@ private let fullWeekSeconds = 6.5 * 86_400
 // the readings span them; in a source's first week it is what was spent since
 // the first reading, on the day `since` names. A runway is a projection, so it
 // always opens with "≈"; before two balance readings exist there is nothing
-// to report yet.
+// to report yet. `locale` is the language's: with it an amount keeps its own
+// order inside right-to-left wording, "$4.90" and not "4.90$".
 func menuPrepaidCaption(runwayDays: Double?, spend: String?, periodSeconds: Double? = nil, since: String? = nil,
-                        say: (String) -> String = { $0 }) -> String {
+                        say: (String) -> String = { $0 }, locale: Locale? = nil) -> String {
     var parts: [String] = []
     if let spend {
         if let periodSeconds, periodSeconds >= fullWeekSeconds {
-            parts.append(String(format: say("7-day spend %@"), spend))
+            parts.append(String(format: say("7-day spend %@"), locale: locale, spend))
         } else if let since {
-            parts.append(String(format: say("Spent %@ since %@"), spend, since))
+            parts.append(String(format: say("Spent %@ since %@"), locale: locale, spend, since))
         } else {
-            parts.append(String(format: say("Spent %@"), spend))
+            parts.append(String(format: say("Spent %@"), locale: locale, spend))
         }
     }
     if let days = runwayDays, days.isFinite, days >= 0 {
@@ -36,7 +37,7 @@ func menuPrepaidCaption(runwayDays: Double?, spend: String?, periodSeconds: Doub
             parts.append(say("≈ 365+ days left"))
         } else {
             let rounded = Int(days.rounded())
-            parts.append(rounded == 1 ? say("≈ 1 day left") : String(format: say("≈ %d days left"), rounded))
+            parts.append(rounded == 1 ? say("≈ 1 day left") : String(format: say("≈ %d days left"), locale: locale, rounded))
         }
     }
     return parts.isEmpty ? say("Tracking spend") : parts.joined(separator: " · ")

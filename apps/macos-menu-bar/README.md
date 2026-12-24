@@ -101,6 +101,19 @@ the open panel keeps only a strip as high as the notch black and lays the
 cards on glass below it. While the dictation app Blurt is listening, the
 readings beside the notch fade out to leave it the room.
 
+## Links
+
+The app answers three links, which the desktop widget uses and a shortcut or
+a script can open too:
+
+| Link | Opens |
+| --- | --- |
+| `aiusage-dashboard://notch` | The notch panel, for a few seconds. With the panel switched off, the dashboard |
+| `aiusage-dashboard://pool/<id>` | A small window with one source's limits; `<id>` is the source's id, such as `codex` |
+| `aiusage-dashboard://settings` | **Settings › Other places** while the widget's readings are switched off there, otherwise the dashboard |
+
+Any other `aiusage-dashboard://` link opens the dashboard.
+
 ## Menu bar
 
 **Menu bar icons** puts up to six plans in the menu bar, each with its mark
@@ -283,11 +296,14 @@ login-item registration can work for local builds. The packaged app bundles the
 collector's JavaScript but not a Node.js runtime: it starts the collector with
 your installed Node.js 22.13 or newer, searched in `USAGE_HUB_NODE` (if set),
 the Homebrew and `/usr/local` paths, nvm, mise, asdf, and fnm installs, and
-finally the login shell's `PATH`. If none qualifies, the window and the popover
-explain what to install, and the menu bar item shows only `AI`; collector output
-is logged to `~/Library/Logs/AIUsageDashboard/collector.log`. Keep the app in
-`/Applications` before enabling **Launch at Login**. macOS may ask you to confirm
-it under **System Settings › General › Login Items**.
+finally the login shell's `PATH`. A login shell reads `~/.zshenv`,
+`~/.zprofile` and `~/.zlogin` but not `~/.zshrc`: if Node is added to `PATH`
+only there, set `USAGE_HUB_NODE` or move the line to `~/.zprofile`. If none
+qualifies, the window and the popover explain what to install, and the menu bar
+item shows only `AI`; collector output is logged to
+`~/Library/Logs/AIUsageDashboard/collector.log`. Keep the app in
+`/Applications` before enabling **Launch at login**. macOS may ask you to
+confirm it under **System Settings › General › Login Items**.
 
 The packaged app probes only its loopback `/healthz` endpoint every 15 seconds.
 If its owned collector exits, it restarts it with bounded backoff; a healthy
@@ -309,15 +325,18 @@ account settings. More flags help when checking a layout:
 
 | Flag | Effect |
 | --- | --- |
-| `--demo-page settings` | Opens a page: `overview`, `tokens`, `history`, `prepaid`, `settings`, `general`, `appearance`, `otherPlaces`, `sources`, or a source's id |
+| `--demo-page settings` | Opens a page: `overview`, `tokens`, `history`, `prepaid`, `settings`, `general`, `appearance`, `otherPlaces`, `sources`, or a source's id. Any other name ends the app with a message and exit code 2. The League has no demo page: it reads the collector, which a demo never opens |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (a first run), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
 | `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
 | `--demo-export /tmp/shot.png` | Writes the window to a PNG and quits |
 | `--demo-menu-bar all` | With `--demo-export`, the picture is of the menu bar item instead; `notched` draws the one plan it shows beside a notch |
-| `--demo-export-notch /tmp/notch.png` | Writes the open notch panel to a PNG and quits; add `--demo-notch-ears` for the closed one |
+| `--demo-export-notch /tmp/notch.png` | Writes the open notch panel to a PNG and quits; add `--demo-notch-ears` for the closed one and `--demo-plain-screen` for a screen without a notch. The picture is always the dark panel, whatever `--demo-appearance` says: the light one lies on glass, which only a real screen draws |
 | `--demo-script steps.json` | In a debug build: plays clicks, hovers, drags, scrolling and keys against the window, writes what happened, and quits; `--demo-script-output dir` says where, in place of the script's own folder |
 | `-appLanguage ar` | Uses that language |
+
+With `USAGE_HUB_DEMO_UPDATE=9.9.9` in the environment, a demo offers that
+version as an update, so the offer can be drawn without a release.
 
 ```bash
 for lang in en zh-Hans ar; do
@@ -404,8 +423,9 @@ by the next run if this one was killed. Under a script the Appearance settings
 answer, which a demo opened by hand keeps disabled with the rest: the other
 groups hold the Mac's own settings and stay disabled.
 
-The capture script draws every picture in `docs/images`, in English and
-Simplified Chinese, from the app's own demo. It never captures the desktop.
+The capture script draws the app's pictures in `docs/images`, in English and
+Simplified Chinese, from the app's own demo; `league-cards.png` is the one
+picture there it does not make. It never captures the desktop.
 Run it again after changing the interface.
 
 The public build contains no preconfigured remote host, SSH command, private

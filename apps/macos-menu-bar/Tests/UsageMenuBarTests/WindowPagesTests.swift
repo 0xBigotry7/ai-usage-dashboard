@@ -113,12 +113,29 @@ final class WindowPagesTests: XCTestCase {
          "tokenUsage": {"basis": "session_logs", "periodId": "rolling_7d", "totalTokens": 900},
          "tokenEstimates": [
            {"basis": "quota_percentage", "periodId": "weekly_cycle", "totalTokens": 5000},
-           {"basis": "session_logs", "periodId": "today", "totalTokens": 120},
+           {"basis": "session_logs", "periodId": "today", "totalTokens": 120, "estimated": true, "coverageNote": "Some of it."},
            {"basis": "session_logs", "periodId": "rolling_7d", "totalTokens": 900}
          ]}
         """
         let provider = try JSONDecoder().decode(UsageProvider.self, from: Data(json.utf8))
         XCTAssertEqual(tokenLayers(provider).map(\.periodId), ["today", "weekly_cycle", "rolling_7d"])
+        XCTAssertEqual(tokenLayers(provider).map(\.coverageNote), ["Some of it.", nil, nil])
+    }
+
+    func testACollectorIsStalledAfterThreeOfItsRoundsAndNoSoonerThanFiveMinutes() throws {
+        XCTAssertEqual(collectorStallInterval(pollIntervalMs: nil), 300)
+        XCTAssertEqual(collectorStallInterval(pollIntervalMs: 60_000), 300)
+        XCTAssertEqual(collectorStallInterval(pollIntervalMs: 600_000), 1_800)
+        let answer = #"{"providers": [], "collector": {"state": "ok", "pollIntervalMs": 600000}}"#
+        XCTAssertEqual(try JSONDecoder().decode(UsagePayload.self, from: Data(answer.utf8)).pollIntervalMs, 600_000)
+        // An older collector does not say.
+        XCTAssertNil(try JSONDecoder().decode(UsagePayload.self, from: Data(#"{"providers": []}"#.utf8)).pollIntervalMs)
+    }
+
+    func testASnapshotSaysWhyTheCollectorReadsNoSource() throws {
+        let stopped = #"{"providers": [], "collector": {"state": "error", "message": "Cannot read it."}}"#
+        XCTAssertEqual(try JSONDecoder().decode(UsagePayload.self, from: Data(stopped.utf8)).collectorMessage, "Cannot read it.")
+        XCTAssertNil(try JSONDecoder().decode(UsagePayload.self, from: Data(#"{"providers": [], "collector": {}}"#.utf8)).collectorMessage)
     }
 
     func testSourceEventsKeepChangesAndTheirNotes() {
@@ -165,5 +182,103 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(headlineRemaining(least), plans.compactMap { headlineRemaining($0) }.min())
         // The week alone would have put this plan at 99% left.
         XCTAssertLessThan(try XCTUnwrap(headlineRemaining(least)), 18.5)
+    }
+
+    private func speaking<Result>(_ language: String, _ body: () throws -> Result) rethrows -> Result {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set(language, forKey: AppLanguage.preferenceKey)
+        return try body()
+    }
+
+    // Money keeps its cents and a count keeps the same form at every size, as
+    // the web dashboard writes them.
+    func testMoneyAndTokensAreWrittenAsTheWebDashboardWritesThem() {
+        speaking("en") {
+            XCTAssertEqual(formatBalance(value: 8.4, unit: "USD"), "$8.40")
+            XCTAssertEqual(formatBalance(value: 12, unit: "CNY"), "¥12.00")
+            XCTAssertEqual(formatBalance(value: 4.906, unit: "usd", approximate: true), "≈$4.91")
+            XCTAssertFalse(formatBalance(value: 120, unit: "CREDITS").contains("."))
+            XCTAssertEqual(formatTokens(0), "0")
+            XCTAssertEqual(formatTokens(9_999), "9,999")
+            XCTAssertEqual(formatTokens(12_345), "12.3K")
+            XCTAssertEqual(formatTokens(8_200_000), "8.2M")
+            XCTAssertEqual(formatTokens(1_234_567), "1.23M")
+            XCTAssertEqual(formatTokens(4_560_000_000), "4.56B")
+            // Rounding picks the unit: never "1000K".
+            XCTAssertEqual(formatTokens(999_960), "1M")
+        }
+    }
+
+    func testAResetIsWrittenWithItsYearOnlyInAnotherYear() {
+        speaking("en") {
+            let calendar = Calendar.current
+            let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 9))!
+            let soon = calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 23, minute: 46))!
+            let later = calendar.date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 8))!
+            XCTAssertTrue(resetDateTime(soon, now: now).contains("Dec 29"))
+            XCTAssertFalse(resetDateTime(soon, now: now).contains("2026"))
+            XCTAssertTrue(resetDateTime(later, now: now).contains("2027"))
+        }
+    }
+
+    private func plan(_ id: String, state: String = "ready", used: Double? = 36) throws -> UsageProvider {
+        let windows = used.map { #"[{"id": "weekly", "label": "Weekly", "usedPercent": \#($0)}]"# } ?? "[]"
+        let json = ##"{"id": "\##(id)", "name": "\##(id.capitalized)", "shortName": "X", "accent": "#fff", "state": "\##(state)", "updatedAt": "\##(ISO8601DateFormatter().string(from: Date()))", "windows": \##(windows)}"##
+        return try JSONDecoder().decode(UsageProvider.self, from: Data(json.utf8))
+    }
+
+    // The menu bar item's tooltip: a source with no limit has nothing left to
+    // say, and one that failed says so.
+    func testTheMenuBarSummaryNamesOnlyWhatHasALimit() throws {
+        try speaking("en") {
+            let summary = try XCTUnwrap(menuBarSummary([plan("codex"), plan("openai", used: nil), plan("kimi", state: "error")]))
+            XCTAssertEqual(summary, "Codex: 64% left\nKimi: Unavailable")
+            XCTAssertNil(menuBarSummary([try plan("openai", used: nil)]))
+            XCTAssertNil(menuBarSummary([]))
+        }
+    }
+
+    func testALinkOpensThePlaceItNames() throws {
+        func link(_ text: String) -> AppLink? { URL(string: text).flatMap(AppLink.init) }
+        XCTAssertEqual(link("aiusage-dashboard://settings"), .settings)
+        XCTAssertEqual(link("aiusage-dashboard://notch"), .notch)
+        XCTAssertEqual(link("aiusage-dashboard://pool/claude--k3f9"), .pool("claude--k3f9"))
+        XCTAssertEqual(link("aiusage-dashboard://pool/Not%20An%20Id"), .dashboard)
+        XCTAssertEqual(link("aiusage-dashboard://anything-else"), .dashboard)
+        XCTAssertNil(link("https://example.com/settings"))
+    }
+
+    // `--demo-page`: a name that is no page gives nothing, so the caller can
+    // say so instead of drawing the overview under it.
+    func testADemoPageIsOpenedOnlyByAKnownName() throws {
+        func place(_ name: String?) -> DemoPlace? { DemoPlace(name, plans: ["claude", "codex"], prepaid: ["deepseek"]) }
+        XCTAssertEqual(place(nil)?.page, .overview)
+        XCTAssertEqual(place("history")?.page, .history)
+        XCTAssertEqual(place("codex")?.page, .detail("codex"))
+        XCTAssertEqual(place("deepseek")?.page, .prepaid)
+        let appearance = try XCTUnwrap(place("appearance"))
+        XCTAssertEqual(appearance.page, .settings)
+        XCTAssertEqual(appearance.section, .appearance)
+        XCTAssertEqual(place("settings")?.section, .general)
+        XCTAssertNil(place("league"))
+        XCTAssertNil(place("overveiw"))
+        // Every name the demo lists opens a page.
+        for name in DemoPlace.names(plans: ["claude", "codex"], prepaid: ["deepseek"]) {
+            XCTAssertNotNil(place(name), name)
+        }
+    }
+
+    func testAPaceIsGivenOnlyForALimitInUse() {
+        let now = Date()
+        func pace(_ used: Double) -> String? {
+            let window = UsageWindow(id: "weekly", label: "Weekly", durationSeconds: 604_800, usedPercent: used,
+                                     used: nil, limit: nil, remaining: nil, resetsAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(302_400)), resetDate: nil)
+            return paceForWindow(window)?.summary
+        }
+        XCTAssertNil(pace(0))
+        XCTAssertNil(pace(100))
+        XCTAssertNotNil(pace(30))
     }
 }

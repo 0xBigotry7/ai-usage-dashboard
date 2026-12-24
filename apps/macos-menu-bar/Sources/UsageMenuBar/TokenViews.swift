@@ -67,11 +67,16 @@ struct TokenLayerView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
                 Text(([tokenPeriodLabel(layer), tokenBasisLabel(layer.basis)]
-                      + (layer.sessionCount.map { [tr("%d sessions", Int($0))] } ?? [])).joined(separator: " · "))
+                      + (layer.sessionCount.map { [$0 == 1 ? tr("1 session") : tr("%d sessions", Int($0))] } ?? [])).joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0))
                     .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+            }
+            if let note = layer.coverageNote {
+                Text(trCollectorMessage(note))
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if (cached ?? 0) + fresh + output > 0 {
                 GeometryReader { geometry in
@@ -221,12 +226,16 @@ struct TokenUsagePage: View {
         let total = entries.reduce(0) { $0 + ($1.layer.totalTokens ?? 0) }
         let covered = Set(entries.map(\.provider.id))
         let missing = plans.filter { !covered.contains($0.id) }.map(\.name)
+        // Why the sum carries "≈", each reason once, as on the web.
+        var notes: [String] = []
+        for note in entries.compactMap(\.layer.coverageNote) where !notes.contains(note) { notes.append(note) }
         let caption = entries.isEmpty ? empty
             : (entries.map { entry in
                 ([entry.provider.name, tokenBasisLabel(entry.layer.basis)] + (namesPeriod ? [tokenPeriodLabel(entry.layer)] : []))
                     .joined(separator: " · ")
             }
-               + (missing.isEmpty ? [] : [tr("none for %@", missing.formatted(.list(type: .and).locale(AppLanguage.current.locale)))]))
+               + (missing.isEmpty ? [] : [tr("none for %@", missing.formatted(.list(type: .and).locale(AppLanguage.current.locale)))])
+               + notes.map(trCollectorMessage))
                 .joined(separator: "\n")
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 11)).foregroundStyle(.secondary)

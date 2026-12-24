@@ -8,7 +8,10 @@ import Foundation
 // "empty" is a first run with no source; "trouble" has a stale reading, a
 // rejected sign-in, a source awaiting setup and a limit used up; "full" has
 // three accounts, long names, every token layer and three balances.
-func menuBarDemoData(state: String? = nil) -> Data {
+//
+// `say` puts the demo's own words into the language in use, so a screenshot
+// in another language has no English left in it; plain English without it.
+func menuBarDemoData(state: String? = nil, say: (String) -> String = { $0 }) -> Data {
     let now = Date()
     let iso = ISO8601DateFormatter()
     let day = 86_400.0
@@ -39,7 +42,7 @@ func menuBarDemoData(state: String? = nil) -> Data {
               pools: [[String: Any]], views: [String], defaultView: String) -> [String: Any] {
         [
             "id": id, "name": name, "shortName": shortName, "accent": accent,
-            "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+            "state": "ready", "plan": say("Demo data"), "updatedAt": iso.string(from: now),
             "windows": windows,
             "gauge": ["pools": pools, "views": views, "defaultView": defaultView],
             "message": demoNote,
@@ -49,20 +52,20 @@ func menuBarDemoData(state: String? = nil) -> Data {
         [
             "basis": basis, "periodId": "today", "estimated": false,
             "totalTokens": total, "inputTokens": total * 0.96, "outputTokens": total * 0.04,
-            "models": [["id": "demo-model", "label": "Demo coding model", "estimatedTokens": total]],
+            "models": [["id": "demo-model", "label": say("Demo coding model"), "estimatedTokens": total]],
         ]
     }
 
     // One limit.
     var codex = plan("codex", "OpenAI Codex", "CX", "#7864ff",
-        windows: [window("weekly", "Weekly demo allowance", 7 * day, 91, 5)],
+        windows: [window("weekly", say("Weekly demo allowance"), 7 * day, 91, 5)],
         pools: [["id": "main", "rings": [week("codex", 91, 5)]]], views: ["concentric"], defaultView: "concentric")
     codex["tokenUsage"] = tokens("session_logs", 3_100_000)
     // A plan limit and a limit for one model inside it, on two accounts: the
     // cards share a stack.
     func claude(_ number: Int, suffix: String, _ used: Double, fable: Double, resetDays: Double, today: Double) -> [String: Any] {
         var card = plan("claude" + suffix, "Claude Code #\(number)", "CL", "#d97757",
-            windows: [window("weekly", "Weekly demo allowance", 7 * day, used, resetDays)],
+            windows: [window("weekly", say("Weekly demo allowance"), 7 * day, used, resetDays)],
             pools: [["id": "main", "rings": [
                 week("claude" + suffix, used, resetDays),
                 ring("claude-fable" + suffix, "weekly", "Fable this week", "Fable", "Fable weekly", 7 * day, fable, resetDays, scope: "Fable"),
@@ -91,18 +94,18 @@ func menuBarDemoData(state: String? = nil) -> Data {
              "rings": [week("antigravity", 0, nil, group: "claude_"), fiveHour("antigravity", 0, nil, group: "claude_")]],
         ], views: ["inside", "beside"], defaultView: "beside")
     let kimi = plan("kimi", "Kimi Code", "KM", "#1796ff",
-        windows: [window("weekly", "Weekly demo allowance", 7 * day, 18, 3)],
+        windows: [window("weekly", say("Weekly demo allowance"), 7 * day, 18, 3)],
         pools: [["id": "main", "rings": [week("kimi", 18)]]], views: ["concentric"], defaultView: "concentric")
     // No limit to draw: a token count stands in for the rings.
     let openAI: [String: Any] = [
         "id": "openai-api", "name": "OpenAI API", "shortName": "OA", "accent": "#10a37f",
-        "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+        "state": "ready", "plan": say("Demo data"), "updatedAt": iso.string(from: now),
         "windows": [[String: Any]](), "tokenUsage": tokens("api_usage", 12_600_000),
         "message": demoNote,
     ]
     let deepSeek: [String: Any] = [
         "id": "deepseek", "name": "DeepSeek", "shortName": "DS", "accent": "#4d6bfe",
-        "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+        "state": "ready", "plan": say("Demo data"), "updatedAt": iso.string(from: now),
         "windows": [[String: Any]](), "billing": "prepaid",
         "balance": ["label": "Available balance", "value": 8.4, "unit": "USD"],
         "spend": [
@@ -170,8 +173,11 @@ func menuBarDemoData(state: String? = nil) -> Data {
                                               layer("session_logs", "rolling_7d", 61_400_000, cached: 52_000_000, sessions: 96)]
                 provider["tokenUsage"] = nil
             case "codex":
-                provider["tokenEstimates"] = [layer("session_logs", "today", 3_100_000, cached: 2_000_000, sessions: 5),
-                                              layer("session_logs", "weekly_cycle", 25_800_000, cached: 19_000_000, sessions: 41),
+                // A count that could not be read whole says why it is approximate.
+                var week = layer("session_logs", "weekly_cycle", 25_800_000, cached: 19_000_000, sessions: 41)
+                week["estimated"] = true
+                week["coverageNote"] = "Some logs or ancestor rollouts could not be fully read, so this is marked as approximate."
+                provider["tokenEstimates"] = [layer("session_logs", "today", 3_100_000, cached: 2_000_000, sessions: 5), week,
                                               ["basis": "quota_percentage", "estimated": true, "totalTokens": 31_000_000, "capacityTokens": 34_000_000]]
                 provider["tokenUsage"] = nil
             case "openai-api":
@@ -186,7 +192,7 @@ func menuBarDemoData(state: String? = nil) -> Data {
         // A key added two hours ago, and a balance in another currency.
         providers.append([
             "id": "openrouter", "name": "OpenRouter", "shortName": "OR", "accent": "#6467f2",
-            "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+            "state": "ready", "plan": say("Demo data"), "updatedAt": iso.string(from: now),
             "windows": [[String: Any]](), "billing": "prepaid",
             "balance": ["label": "Prepaid credits", "value": 24.07, "unit": "USD"],
             "spend": ["amount": 0.004, "unit": "USD", "since": iso.string(from: now.addingTimeInterval(-7_200)), "periodSeconds": 7_200],
@@ -194,7 +200,7 @@ func menuBarDemoData(state: String? = nil) -> Data {
         ])
         providers.append([
             "id": "kimi-api", "name": "Kimi API", "shortName": "KA", "accent": "#1796ff",
-            "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+            "state": "ready", "plan": say("Demo data"), "updatedAt": iso.string(from: now),
             "windows": [[String: Any]](), "billing": "prepaid",
             "balance": ["label": "Available balance (CNY)", "value": 312.5, "unit": "CNY", "approximate": true],
             "message": demoNote,

@@ -23,6 +23,7 @@ struct WindowSidebar: View {
     @ObservedObject private var updates = Updater.shared
     @State private var pointed: String?
     @State private var edgePointed = false
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private var rail: Bool { width <= SidebarWidth.rail }
 
@@ -69,6 +70,8 @@ struct WindowSidebar: View {
         .background(Color.primary.opacity(0.035))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color.primary.opacity(edgePointed ? 0.3 : 0.08)).frame(width: 1)
+                // The rail's edge would run through the zoom button.
+                .padding(.top, rail && layoutDirection == .leftToRight ? Self.titleBarRoom : 0)
                 .animation(.easeOut(duration: 0.12), value: edgePointed)
         }
         .overlay(alignment: .trailing) {
@@ -101,7 +104,7 @@ struct WindowSidebar: View {
         let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["AI Usage League"] : []
         let pages = [tr("Overview"), tr("Token usage"), tr("History")] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
-                         plans.map { line($0.nameBesideMark, "100%") }.max() ?? 0,
+                         plans.map { line($0.nameBesideMark, formatPercent(100)) }.max() ?? 0,
                          prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.0))
         return min(SidebarWidth.widest, max(200, (widest / 10).rounded(.up) * 10))
     }
@@ -395,7 +398,7 @@ struct OverviewStatusStrip: View {
     private var limits: [Limit] {
         plans.flatMap { provider -> [Limit] in
             guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
-            return rows.map { Limit(provider: provider, caption: gaugeHeroCaption(gauge, pool: $0.pool, ring: $0.ring), ring: $0.ring) }
+            return rows.map { Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: $0.pool, ring: $0.ring), ring: $0.ring) }
         }
     }
 
@@ -415,7 +418,7 @@ struct OverviewStatusStrip: View {
             let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
             cell(tr("Collector"), value: health.word, valueColor: health.color == .green || health.stopped ? .primary : health.color,
                  caption: health.stopped ? time.map { tr("Data from %@", $0) } ?? health.long
-                    : time.map { tr("%d sources · round done at %@", sources, $0) } ?? health.long,
+                    : time.map { sources == 1 ? tr("1 source · round done at %@", $0) : tr("%d sources · round done at %@", sources, $0) } ?? health.long,
                  dot: health.color)
             if let (limit, date) = next {
                 cell(tr("Next weekly reset"), value: limit.provider.name,
@@ -423,16 +426,17 @@ struct OverviewStatusStrip: View {
             } else {
                 cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
             }
+            let alertLines = alerts.map { tr("%@ at %d%% used", "\($0.provider.name) \($0.caption)", Int($0.ring.usedPercent.rounded())) }
             cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
-                 caption: alerts.isEmpty ? tr("Every plan has room")
-                    : alerts.map { tr("%@ at %d%% used", "\($0.provider.name) \($0.caption)", Int($0.ring.usedPercent.rounded())) }.joined(separator: "\n"))
+                 caption: alerts.isEmpty ? tr("Every plan has room") : nil, lines: alertLines)
+                .help(alertLines.joined(separator: "\n"))
             if store.collectionStopped {
                 cell(tr("Auto refresh"), value: tr("Off"), caption: tr("Turn it on at the bottom of the sidebar"))
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let seconds = store.nextTimedRead.map { max(0, Int($0.timeIntervalSince(context.date).rounded())) }
                     cell(tr("Auto refresh"), value: tr("Every 60 seconds"),
-                         caption: seconds.map { tr("Next read in %ds", $0) } ?? "—")
+                         caption: seconds.map { tr("Next read in %ds", $0) } ?? "")
                 }
             }
         }
@@ -443,15 +447,22 @@ struct OverviewStatusStrip: View {
         .overlay(GlassSheen())
     }
 
-    private func cell(_ title: String, value: String, valueColor: Color = .primary, caption: String, dot: Color? = nil) -> some View {
+    private func cell(_ title: String, value: String, valueColor: Color = .primary, caption: String?, lines: [String] = [], dot: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.system(size: 10.5)).foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
                 Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(valueColor).lineLimit(1)
             }
-            Text(caption).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            if let caption {
+                Text(caption).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            }
+            // A long account name gives way in its middle: the figure is at the end.
+            ForEach(Array(lines.prefix(3).enumerated()), id: \.offset) { _, line in
+                Text(line).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -471,5 +482,7 @@ struct PrepaidPage: View {
             }
         }
         .frame(maxWidth: 560, alignment: .leading)
+        // A page narrower than the window is otherwise centred in it.
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

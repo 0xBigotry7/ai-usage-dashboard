@@ -310,7 +310,7 @@ struct AlertThresholdStepper: View {
         HStack(spacing: 6) {
             HStack(spacing: 0) {
                 button("minus", direction: -1, enabled: value > (options.first ?? value))
-                Text("\(value)%")
+                Text(formatPercent(Double(value)))
                     .fontWeight(.semibold).monospacedDigit()
                     .foregroundStyle(alertText)
                     .frame(width: 38)
@@ -322,7 +322,7 @@ struct AlertThresholdStepper: View {
         }
         // One adjustable element: pressing a merged group would step it down.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tr("Alert at"))
+        .accessibilityLabel(tr("Alert when used"))
         .accessibilityValue(tr("%d percent used", value))
         .accessibilityAdjustableAction { direction in step(direction == .increment ? 1 : -1) }
         .onAppear {
@@ -380,9 +380,19 @@ struct CardOrderList: View {
                     cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
                 })
                 .accessibilityElement(children: .combine)
-                .accessibilityHint(tr("Hold, then drag to move this card"))
+                .accessibilityHint(tr("Drag to move this card"))
+                .accessibilityAction(named: tr("Move up")) { move(stack, by: -1, in: stacks) }
+                .accessibilityAction(named: tr("Move down")) { move(stack, by: 1, in: stacks) }
             }
         }
         .padding(.horizontal, -8)
+    }
+
+    // For VoiceOver, where a line can't be dragged.
+    private func move(_ stack: CardStackGroup, by steps: Int, in stacks: [CardStackGroup]) {
+        var order = stacks.map(\.id)
+        guard let from = order.firstIndex(of: stack.id), order.indices.contains(from + steps) else { return }
+        order.swapAt(from, from + steps)
+        cardOrder = keptOrder(ofStacks: order, in: stacks, stored: cardOrder)
     }
 }

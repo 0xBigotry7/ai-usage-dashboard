@@ -312,7 +312,7 @@ struct HistoryChart: View {
         .chartYAxis {
             AxisMarks(position: .leading, values: [0, 50, 100]) { value in
                 AxisGridLine().foregroundStyle(Color.primary.opacity(0.12))
-                AxisValueLabel { if let left = value.as(Double.self) { Text("\(Int(left))%") } }
+                AxisValueLabel { if let left = value.as(Double.self) { Text(formatPercent(left)) } }
             }
         }
         .chartXAxis {
@@ -407,7 +407,8 @@ struct HistoryChart: View {
 
     private var legend: some View {
         FlowLayout(spacing: 12, lineSpacing: 4) {
-            ForEach(series) { line in
+            // A limit with no reading in the range has no line to name.
+            ForEach(series.filter { !$0.points.isEmpty }) { line in
                 HStack(spacing: 5) {
                     LegendStroke(color: line.color.opacity(line.opacity), dash: line.dash)
                     Text(line.label)

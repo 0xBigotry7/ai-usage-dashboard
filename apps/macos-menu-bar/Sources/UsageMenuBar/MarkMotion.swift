@@ -11,8 +11,9 @@ import SwiftUI
 enum MarkMotion: Sendable {
     case claudeLoader, codexSpin, openCodeDraw, cubeTumble, breathe, swim
 
+    // Every account of a source has its mark's motion.
     init?(providerID: String) {
-        switch providerID {
+        switch accountBaseID(providerID) {
         case "claude", "claude-fable": self = .claudeLoader
         case "codex": self = .codexSpin
         case "opencode-go": self = .openCodeDraw

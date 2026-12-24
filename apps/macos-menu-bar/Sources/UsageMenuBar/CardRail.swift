@@ -21,6 +21,21 @@ func railRest(_ offset: CGFloat, step: CGFloat, limit: CGFloat) -> CGFloat {
     return abs(limit - offset) < abs(near - offset) ? limit : max(0, min(limit, near))
 }
 
+// How much of the rail's edge fades towards the cards past it. An edge that
+// cuts through a card fades the full width. Where a card ends at the edge only
+// the room outside it fades: the card shows in full, and fading its last
+// points made it dimmer than its neighbours. `place` is where the edge falls
+// along the row.
+func railFadeWidth(edgeAt place: CGFloat, card: CGFloat, step: CGFloat, leading: Bool) -> CGFloat {
+    guard step > 0 else { return railFade }
+    let into = place.truncatingRemainder(dividingBy: step)
+    if into > 1, into < card - 1 { return railFade }
+    let clear = leading ? (into <= 1 ? 0 : step - into) : (into <= 1 ? step - card : into - card)
+    return min(railFade, cardLiftRoom + max(0, clear))
+}
+
+private let railFade: CGFloat = 36
+
 // Cards in one row. More cards than fit don't wrap onto a second row: the
 // row slides instead, by dragging it, by a scroll gesture, or by its owner's
 // arrows, and comes to rest with a whole card at its edge.
@@ -55,6 +70,8 @@ struct CardRail<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let limit = max(0, contentWidth - proxy.size.width)
+            let shown = min(offset, limit)
+            let card = gaugeCardWidth * scale
             // The row is cut a little outside its bounds, so that a raised or
             // held card keeps its edges.
             HStack(spacing: gaugeCardSpacing * scale) { content() }
@@ -62,7 +79,12 @@ struct CardRail<Content: View>: View {
                 .offset(x: -min(offset, limit))
                 .frame(width: proxy.size.width + 2 * cardLiftRoom, alignment: .leading)
                 .coordinateSpace(.named(cardRailSpace))
-                .mask { RailEdges(before: offset > 2, after: offset < limit - 2).padding(.top, -headroom) }
+                .mask {
+                    RailEdges(before: offset > 2, after: offset < limit - 2,
+                              beforeWidth: railFadeWidth(edgeAt: shown, card: card, step: step, leading: true),
+                              afterWidth: railFadeWidth(edgeAt: shown + proxy.size.width, card: card, step: step, leading: false))
+                        .padding(.top, -headroom)
+                }
                 .background(NoWindowDrag())
                 .contentShape(Rectangle())
                 .gesture(
@@ -103,6 +125,8 @@ struct CardRail<Content: View>: View {
 private struct RailEdges: View {
     let before: Bool
     let after: Bool
+    let beforeWidth: CGFloat
+    let afterWidth: CGFloat
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
@@ -110,20 +134,20 @@ private struct RailEdges: View {
         // `.leading` is the left there too.
         let leftToRight = direction == .leftToRight
         HStack(spacing: 0) {
-            fade(on: before, from: leftToRight ? .leading : .trailing)
+            fade(on: before, from: leftToRight ? .leading : .trailing, width: beforeWidth)
             Color.black
-            fade(on: after, from: leftToRight ? .trailing : .leading)
+            fade(on: after, from: leftToRight ? .trailing : .leading, width: afterWidth)
         }
         .animation(.easeOut(duration: 0.18), value: before)
         .animation(.easeOut(duration: 0.18), value: after)
     }
 
-    private func fade(on: Bool, from edge: UnitPoint) -> some View {
+    private func fade(on: Bool, from edge: UnitPoint, width: CGFloat) -> some View {
         ZStack {
             LinearGradient(colors: [.clear, .black], startPoint: edge, endPoint: edge == .leading ? .trailing : .leading)
             Color.black.opacity(on ? 0 : 1)
         }
-        .frame(width: 36)
+        .frame(width: width)
     }
 }
 
