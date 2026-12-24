@@ -20,7 +20,7 @@ import {
   readFile,
   realpath,
   rename,
-  unlink,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -234,11 +234,8 @@ export async function writePrivateFile(path, contents) {
     await chmod(tempPath, 0o600);
     await rename(tempPath, path);
   } finally {
-    try {
-      await unlink(tempPath);
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
-    }
+    // Gone already when the rename went through.
+    await rm(tempPath, { force: true });
   }
   await chmod(path, 0o600);
 }
