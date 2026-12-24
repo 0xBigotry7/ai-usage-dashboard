@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { describeSources, versionFromOutput } from "../collector/source-inventory.mjs";
+import { askVersion, describeSources, versionFromOutput } from "../collector/source-inventory.mjs";
 
 test("source inventory names paths but never echoes a key, token or account name", async () => {
   const desktop = {
@@ -58,9 +58,11 @@ test("a vendor's command line is asked for its version without the keys of other
   // macOS checks a new program the first time it runs, for longer than a version
   // question may take when the computer is busy.
   await promisify(execFile)(fake);
+  // This is about what the program is given, not how soon it answers.
+  const ask = (path, env) => askVersion(path, env, 60_000);
   process.env.DEEPSEEK_API_KEY = "synthetic-key";
   try {
-    const sources = await describeSources({}, { ...process.env, USAGE_HUB_GROK_BIN: fake });
+    const sources = await describeSources({}, { ...process.env, USAGE_HUB_GROK_BIN: fake }, { ask });
     assert.equal(sources.find(({ id }) => id === "grok").version, "1.0.116");
     assert.doesNotMatch(await readFile(seen, "utf8"), /DEEPSEEK_API_KEY|synthetic-key/);
   } finally {

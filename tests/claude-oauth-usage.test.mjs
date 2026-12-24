@@ -219,7 +219,7 @@ test("the Claude cards carry the usage endpoint's own refusal apart from a reque
     USAGE_HUB_CLAUDE_SIGNIN_DIR: dir,
     PATH: process.env.PATH,
   });
-  assert.equal(failed.state, "error");
+  assert.equal(failed.state, "needs_configuration");
   assert.equal(failed[SERVER_ANSWERED], false);
 });
 
@@ -313,6 +313,8 @@ test("a signed-out or unanswering Claude Code is reported as such, with the comm
 
   resetClaudeCliUsageCache();
   const missing = await getClaudeCliUsage({ USAGE_HUB_CLAUDE_BIN: join(cli.dir, "missing"), PATH: process.env.PATH });
-  assert.equal(missing.reason, "cli_failed");
-  assert.match(missing.message, /could not return usage/);
+  // A path with no program behind it is a setting to correct, and is named.
+  assert.equal(missing.reason, "not_a_program");
+  assert.equal(missing.message, "USAGE_HUB_CLAUDE_BIN does not point to a program that can be run.");
+  assert.equal((await collectClaudeFableUsage({ USAGE_HUB_CLAUDE_BIN: join(cli.dir, "missing"), PATH: process.env.PATH })).retryable, false);
 });

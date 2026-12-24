@@ -81,6 +81,13 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 - The local collector listens on loopback unless `USAGE_HUB_HOST` says otherwise,
   and always rejects requests whose `Host` header is not `127.0.0.1`,
   `localhost`, or `[::1]` on its port.
+- The local API asks for no password. Every program on the computer, another
+  user's included, can read what the dashboard shows from it: usage, token
+  totals by model, the computer's name and, in `/api/sources`, local paths.
+  Such a program can also save a Muse reading, start a League scan and erase
+  the kept League history by sending the headers the pages send. File modes protect the keys and the
+  history database, not this port; on a computer shared with people who should
+  not see the figures, do not run the collector.
 - Provider overrides and cloud URLs must be credential-free HTTPS URLs.
 - Requests that name another web origin are refused where it matters:
   `/api/refresh` and `/api/widget` accept only the local dashboard, a reading is

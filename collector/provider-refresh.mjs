@@ -1,4 +1,4 @@
-import { SERVER_ANSWERED } from "./shared.mjs";
+import { ASKED_TO_WAIT, SERVER_ANSWERED } from "./shared.mjs";
 import { WAKE_GRACE_MS } from "./sleep-watch.mjs";
 
 // When each source is asked again. The collector ticks every minute; a source
@@ -8,6 +8,7 @@ import { WAKE_GRACE_MS } from "./sleep-watch.mjs";
 //
 //   answer        -> next attempt after the poll interval
 //   brief failure -> one retry after 3 s, then 2, 5, 10, 30 min apart
+//   HTTP 429      -> no retry after 3 s: the vendor has just asked for a wait
 //   not signed in -> no quick retry: only the user can fix it
 //   asleep        -> a request that got no answer around it says nothing about
 //                    the source: it isn't counted, and a wake ends the wait it
@@ -150,7 +151,7 @@ export function createProviderRefreshCoordinator({
 
     let result = await collectOnce(adapter, env);
     let answered = Boolean(result?.[SERVER_ANSWERED]);
-    if (isTransientError(result)) {
+    if (isTransientError(result) && !result[ASKED_TO_WAIT]) {
       await wait(retryDelayMs);
       result = await collectOnce(adapter, env);
       // A retry that gets no answer does not take back the one before it.

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { normalizeCodexUsage } from "../collector/providers/codex.mjs";
 import {
@@ -248,6 +249,11 @@ test("an OpenRouter key without a limit says what it spent this month", () => {
   });
   assert.equal(unlimited.balance, null);
   assert.match(unlimited.message, /\$38\.02/);
+  // Nothing resets for such a key, so there is no reset to count down to.
+  assert.equal(unlimited.windows[0].resetsAt, null);
+  assert.notEqual(normalizeOpenRouterUsage({ data: { limit: 50, limit_reset: "monthly", usage_monthly: 5 } }).windows[0].resetsAt, null);
+  // A reset period that is no period of OpenRouter's is not looked up as one.
+  assert.equal(normalizeOpenRouterUsage({ data: { limit: 50, limit_reset: "constructor", usage: 5 } }).windows[0].id, "lifetime");
 
   const unreported = normalizeOpenRouterUsage({ data: { limit: null } });
   assert.doesNotMatch(unreported.message, /\$|null|NaN/);
@@ -310,6 +316,12 @@ test("normalizes GitHub Copilot AI Credits with an optional monthly limit", () =
   assert.equal(result.windows[0].usedPercent, 50);
   assert.equal(result.balance.value, 100);
   assert.match(result.message, /GPT-5 80/);
+
+  // Three models are named; the message says how many more there are.
+  const many = normalizeGitHubCopilotUsage({
+    usageItems: ["a", "b", "c", "d", "e"].map((model, index) => ({ product: "Copilot AI Credits", model, grossQuantity: 5 - index })),
+  });
+  assert.equal(many.message, "Credits by model: a 5 · b 4 · c 3 · +2 more");
 });
 
 test("enables optional providers only after their local configuration exists", () => {
@@ -726,7 +738,48 @@ test("history records cached last-good data at its original observation time", (
     assert.equal(rows.length, 2);
     assert.equal(rows[0].capturedAt, observedAt);
     assert.equal(rows[1].capturedAt, capturedAt.toISOString());
+
+    // A client that holds the older point asks only for what came after it.
+    assert.deepEqual(history.recent(24, capturedAt.toISOString()), [rows[1]]);
+    // A time before the period, or no time at all, does not widen the period.
+    assert.equal(history.recent(24, "2000-01-01T00:00:00.000Z").length, 2);
+    assert.equal(history.recent(24, "yesterday").length, 2);
   } finally {
+    history.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a reading that repeats what is stored is not written again, and a changed one is", () => {
+  const directory = mkdtempSync(join(tmpdir(), "usage-history-test-"));
+  const path = join(directory, "history.db");
+  const history = new HistoryStore(path);
+  const reader = new DatabaseSync(path, { readOnly: true });
+  const stored = () => reader.prepare(
+    "SELECT id, used_percent AS usedPercent, remaining_value AS remaining, captured_at AS capturedAt FROM usage_history ORDER BY window_id",
+  ).all().map((row) => ({ ...row }));
+  // The middle of a five-minute row, so every save below lands in the same one.
+  const at = (seconds) => new Date(Math.floor(Date.now() / 300_000) * 300_000 - 150_000 + seconds * 1000);
+  const reading = (usedPercent, balance, seconds) => [{
+    ...syntheticProvider({ updatedAt: at(seconds).toISOString() }),
+    windows: [{ id: "weekly", usedPercent, resetsAt: null }],
+    billing: "prepaid",
+    balance: { value: balance, unit: "USD" },
+  }];
+  try {
+    history.save(reading(40, 12.5, 0), at(0));
+    const first = stored();
+    assert.equal(first.length, 2);
+    history.save(reading(40, 12.5, 60), at(60));
+    assert.deepEqual(stored(), first);
+
+    // A balance has no percentage; a change of the amount alone must count.
+    history.save(reading(40, 11, 120), at(120));
+    const [balance, weekly] = stored();
+    assert.deepEqual(weekly, first[1]);
+    assert.deepEqual(balance, { ...first[0], remaining: 11, capturedAt: at(120).toISOString() });
+  } finally {
+    reader.close();
     history.close();
     rmSync(directory, { recursive: true, force: true });
   }
@@ -999,6 +1052,22 @@ test("estimates weekly token equivalents without double-counting scoped models",
   assert.equal(result.totalTokens, 2_500_000);
   assert.equal(result.models[1].estimatedTokens, 2_000_000);
   assert.equal(result.models[1].countedInTotal, false);
+});
+
+test("a token capacity that is not a number gives no conversion and is reported once, with its source", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const estimate = (capacityTokens) => estimateWeeklyQuotaTokens(
+    [{ id: "weekly", usedPercent: 25 }],
+    { id: "example-subscription", label: "Example AI subscription (combined)", capacityTokens },
+  );
+  assert.equal(estimate("10M"), null);
+  assert.equal(estimate("10M"), null);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /Example AI subscription \(combined\), "10M"/);
+  // Not set is the usual case and is not worth a line.
+  assert.equal(estimate(undefined), null);
+  assert.equal(estimate(" "), null);
+  assert.equal(warn.mock.callCount(), 1);
 });
 
 test("sums Codex token_count deltas without double-counting cumulative events", () => {
@@ -1427,4 +1496,26 @@ test("USAGE_HUB_DISABLE_PROVIDERS pins providers off across modes", async () => 
   assert.equal(claudeOff.find((p) => p.id === "claude-fable").enabled, false);
   const fableOff = providerCatalog({ ...withTool, USAGE_HUB_DISABLE_PROVIDERS: "claude-fable" });
   assert.equal(fableOff.find((p) => p.id === "claude").enabled, true);
+});
+
+test("a list of sources that names Claude brings its Fable limit along, and a misspelt name is reported once", async (t) => {
+  const { providerCatalog } = await import("../collector/providers/index.mjs");
+  const warn = t.mock.method(console, "warn", () => {});
+  const enabled = (env) => providerCatalog({ CLAUDE_CONFIG_DIR: "/nonexistent-usage-hub-test", ...env })
+    .filter((provider) => provider.enabled).map((provider) => provider.id);
+
+  const withTool = { USAGE_HUB_CLAUDE_BIN: "/nonexistent-usage-hub-test/claude" };
+  assert.deepEqual(enabled({ ...withTool, USAGE_HUB_PROVIDERS: "codex,claude" }), ["codex", "claude", "claude-fable"]);
+  // Without an account to ask there is no Fable limit to read, and no card asking for one.
+  assert.deepEqual(enabled({ USAGE_HUB_PROVIDERS: "codex,claude" }), ["codex", "claude"]);
+  assert.deepEqual(enabled({ USAGE_HUB_PROVIDERS: "codex; kimi" }), ["codex", "kimi"]);
+  assert.equal(warn.mock.callCount(), 0);
+
+  const misspelt = { USAGE_HUB_PROVIDERS: "codex,deepseak", USAGE_HUB_DISABLE_PROVIDERS: "copilot" };
+  assert.deepEqual(enabled(misspelt), ["codex"]);
+  assert.deepEqual(enabled(misspelt), ["codex"]);
+  const said = warn.mock.calls.map((call) => call.arguments[0]);
+  assert.equal(said.length, 2);
+  assert.match(said[0], /^USAGE_HUB_PROVIDERS names no source called "deepseak"\. The ids are: codex, .*github-copilot/);
+  assert.match(said[1], /^USAGE_HUB_DISABLE_PROVIDERS names no source called "copilot"/);
 });

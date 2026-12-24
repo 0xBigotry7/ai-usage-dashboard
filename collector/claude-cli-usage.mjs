@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { resetTime, weeklyWindow } from "./claude-oauth-usage.mjs";
-import { clampPercent, clientEnvironment, killTool, numberOrNull, TOOL_PROCESS } from "./shared.mjs";
+import { clampPercent, clientEnvironment, killTool, notAProgram, numberOrNull, TOOL_PROCESS } from "./shared.mjs";
 
 // The preferred route to Claude's plan usage: Claude Code fetches it. The
 // collector starts the CLI in its stream mode and sends one control request,
@@ -46,10 +46,16 @@ export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000
     const child = spawn(binary, ARGUMENTS, {
       cwd: tmpdir(),
       env: { ...clientEnvironment(env), ...(signInDir ? { CLAUDE_CONFIG_DIR: signInDir } : {}) },
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
       ...TOOL_PROCESS,
     });
     const lines = createInterface({ input: child.stdout });
+    // What the CLI says on its way out is the only clue to why it left: an
+    // older Claude Code, for one, names the option it does not know.
+    let complaint = "";
+    child.stderr.setEncoding("utf8").on("data", (text) => {
+      if (complaint.length < 2_000) complaint += text;
+    });
     const timeout = setTimeout(() => finish(new Error("Claude Code did not answer in time.")), timeoutMs);
     let settled = false;
 
@@ -66,7 +72,10 @@ export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000
 
     child.on("error", finish);
     child.stdin.on("error", () => finish(new Error("Claude Code stopped before answering.")));
-    child.on("close", () => finish(new Error("Claude Code exited before answering.")));
+    child.on("close", () => {
+      const said = complaint.trim().split("\n")[0].slice(0, 160);
+      finish(new Error(said ? `Claude Code exited before answering: ${said}` : "Claude Code exited before answering."));
+    });
     lines.on("line", (line) => {
       let message;
       try {
@@ -77,7 +86,8 @@ export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000
       const reply = message?.type === "control_response" ? message.response : null;
       if (reply?.request_id !== "usage") return;
       if (reply.subtype !== "success") {
-        finish(new Error(String(reply.error ?? "Claude Code rejected the usage request.").slice(0, 160)));
+        const said = typeof reply.error === "string" ? reply.error : reply.error?.message;
+        finish(new Error(String(said || "Claude Code rejected the usage request.").slice(0, 160)));
       } else {
         finish(null, reply.response ?? {});
       }
@@ -153,11 +163,14 @@ export async function getClaudeCliUsage(
     try {
       result = normalizeClaudeCliUsage(await request(binary, env), env);
     } catch (error) {
-      result = {
-        ok: false,
-        reason: "cli_failed",
-        message: `Claude Code could not return usage: ${error?.message || "no answer"}`,
-      };
+      const wrongPath = notAProgram(error, "USAGE_HUB_CLAUDE_BIN");
+      result = wrongPath
+        ? { ok: false, reason: "not_a_program", message: wrongPath }
+        : {
+            ok: false,
+            reason: "cli_failed",
+            message: `Claude Code could not return usage: ${error?.message || "no answer"}`,
+          };
     }
     result.route = "cli";
     result.fetchedAt = new Date().toISOString();

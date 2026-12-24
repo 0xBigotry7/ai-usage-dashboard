@@ -34,7 +34,9 @@ export function normalizeOpenAIAdminUsage(
   let requestCount = 0;
 
   for (const bucket of payload?.data || []) {
-    for (const result of bucket?.results || []) {
+    const results = bucket?.results ?? [];
+    expectAnswer(Array.isArray(results));
+    for (const result of results) {
       // Per the OpenAI Usage API docs, input_tokens already includes the
       // audio/image subsets, so only input + output are summed here.
       const inputTokens = safeCount(result?.input_tokens);
@@ -103,7 +105,7 @@ export function normalizeOpenAIAdminUsage(
     balance: null,
     message:
       requestCount > 0
-        ? `Official usage API · ${requestCount.toLocaleString("en-US")} model requests in the past 7 days`
+        ? `Official usage API · ${requestCount.toLocaleString("en-US")} model ${requestCount === 1 ? "request" : "requests"} in the past 7 days`
         : "OpenAI Usage API returned no model requests for the past 7 days.",
     tokenUsage,
     tokenEstimates: tokenUsage ? [tokenUsage] : [],

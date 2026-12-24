@@ -602,3 +602,137 @@ test("openai adapter returns auth_error instead of throwing on HTTP 401", async 
     mock.restore();
   }
 });
+
+test("a path that is no program is a setting to correct, named by its variable", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-no-tool-"));
+  const plainFile = join(dir, "not-executable");
+  await writeFile(plainFile, "#!/bin/sh\n", { mode: 0o644 });
+  for (const [collect, variable] of [
+    [collectGrokUsage, "USAGE_HUB_GROK_BIN"],
+    [collectAntigravityUsage, "USAGE_HUB_AGY_BIN"],
+  ]) {
+    for (const path of [join(dir, "missing"), dir, plainFile]) {
+      const result = await collect({ [variable]: path, PATH: process.env.PATH });
+      assert.equal(result.state, "needs_configuration", path);
+      assert.equal(result.message, `${variable} does not point to a program that can be run.`);
+      assert.equal(result.retryable, false);
+    }
+  }
+});
+
+test("a 403 that is not the vendor's own answer is a block to wait out, not a rejected key", async () => {
+  const env = { DEEPSEEK_API_KEY: "synthetic-key" };
+  let mock = mockFetch(() => new Response("<html><title>Just a moment...</title></html>", { status: 403 }));
+  try {
+    const blocked = await collectDeepSeekBalance(env);
+    assert.equal(blocked.state, "error");
+    assert.equal(blocked.retryable, true);
+    assert.equal(blocked.message, "Access blocked (HTTP 403)");
+  } finally {
+    mock.restore();
+  }
+  mock = mockFetch(() => jsonResponse(403, { error: { message: "key disabled" } }));
+  try {
+    const refused = await collectDeepSeekBalance(env);
+    assert.equal(refused.state, "auth_error");
+    assert.equal(refused.retryable, false);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("Kimi asks the usage endpoint whichever part of its address is configured, and refuses one it cannot use", async () => {
+  const mock = mockFetch(() => jsonResponse(200, { usage: { limit: 100, used: 10 } }));
+  const env = { KIMI_CODE_API_KEY: "synthetic-key", KIMI_CODE_HOME: "/nonexistent-kimi-home" };
+  try {
+    for (const base of [
+      "https://proxy.example/kimi",
+      "https://proxy.example/kimi/",
+      "https://proxy.example/kimi/coding",
+      "https://proxy.example/kimi/coding/v1/",
+      "https://proxy.example/kimi/coding/v1/usages",
+    ]) {
+      assert.equal((await collectKimiUsage({ ...env, KIMI_CODE_BASE_URL: base })).state, "ready", base);
+      assert.equal(mock.calls.at(-1).url, "https://proxy.example/kimi/coding/v1/usages", base);
+    }
+    const asked = mock.calls.length;
+    for (const base of ["https://proxy.example/kimi?x=1", "http://proxy.example", "proxy.example", "https://user:secret@proxy.example"]) {
+      const result = await collectKimiUsage({ ...env, KIMI_CODE_BASE_URL: base });
+      assert.equal(result.state, "needs_configuration", base);
+      assert.match(result.message, /^KIMI_CODE_BASE_URL must be an HTTPS address/);
+      assert.equal(result.retryable, false);
+    }
+    assert.equal(mock.calls.length, asked);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("a list that arrives as something else is an unexpected answer, not a JavaScript error on the card", async () => {
+  for (const [collect, env, answer] of [
+    [collectKimiUsage, { KIMI_CODE_API_KEY: "synthetic-key" }, { usage: { limit: 100, used: 10 }, limits: { window: {} } }],
+    [collectOpenAIAdminUsage, { OPENAI_ADMIN_KEY: "synthetic-key" }, { data: [{ results: { model: "gpt" } }] }],
+  ]) {
+    const mock = mockFetch(() => jsonResponse(200, answer));
+    try {
+      const result = await collect(env);
+      assert.equal(result.state, "error", result.id);
+      assert.match(result.message, /unexpected answer/);
+    } finally {
+      mock.restore();
+    }
+  }
+  // An entry that is nothing is passed over; the rest of the answer stands.
+  const mock = mockFetch(() => jsonResponse(200, { usage: { limit: 100, used: 10 }, limits: [null] }));
+  try {
+    assert.equal((await collectKimiUsage({ KIMI_CODE_API_KEY: "synthetic-key" })).state, "ready");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("Antigravity reads a coloured table, and reports a line it cannot read once", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const table = [
+    "\x1b[1mGemini Models\x1b[0m\tWeekly Limit Remaining\t\x1b[32m60%\x1b[0m\t2026-12-23T04:40:00Z",
+    "Gemini Models\tFive Hour Limit Remaining\t100%\t",
+    "Gemini Models\tDaily Allowance\t73 %\t",
+  ].join("\n");
+  const { windows, message } = normalizeAntigravityUsage(table);
+  assert.deepEqual(windows.map(({ id, usedPercent }) => [id, usedPercent]), [["gemini_5h", 0], ["gemini_weekly", 40]]);
+  assert.equal(message, "Fully available windows can have no active reset yet.");
+  normalizeAntigravityUsage(table);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /not understood: Gemini Models\tDaily Allowance/);
+
+  // A used window whose reset could not be read is not "fully available".
+  assert.equal(normalizeAntigravityUsage("Gemini Models\tWeekly Limit Remaining\t5%\tsoon").message, null);
+});
+
+test("a hosted dashboard's session is not sent to another address, nor its cards shown for it", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-view-code-"));
+  const viewCode = join(home, "view-code");
+  await writeFile(viewCode, "synthetic-code");
+  t.mock.method(console, "warn", () => {});
+  const down = new Set();
+  const mock = mockFetch((url) => {
+    const { origin, pathname } = new URL(url);
+    if (down.has(origin)) throw new Error("unreachable");
+    return pathname === "/api/session"
+      ? new Response("{}", { headers: { "Set-Cookie": `viewer=${origin}; Path=/` } })
+      : jsonResponse(200, { providers: [{ id: "codex", name: "Codex", state: "ready" }] });
+  });
+  const read = (origin) => collectRemoteSnapshotProviders({ USAGE_HUB_CLOUD_URL: origin, USAGE_HUB_VIEW_CODE_FILE: viewCode });
+  try {
+    assert.equal((await read("https://first.example")).providers.length, 1);
+    down.add("https://second.example");
+    // Nothing is known of the second dashboard: the first one's cards are not its last good data.
+    assert.deepEqual((await read("https://second.example")).providers, []);
+    down.clear();
+    await read("https://second.example");
+    const sent = mock.calls.filter(({ url }) => url === "https://second.example/api/usage").map(({ options }) => options.headers.Cookie);
+    assert.deepEqual(sent, ["viewer=https://second.example"]);
+  } finally {
+    mock.restore();
+  }
+});

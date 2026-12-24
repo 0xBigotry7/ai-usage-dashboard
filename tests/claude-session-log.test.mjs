@@ -247,6 +247,71 @@ test("separates today from the rolling week at the local midnight boundary", asy
   );
 });
 
+test("nothing used yet today is a zero, and no usage at all is no estimate", async () => {
+  const now = fixedNoon();
+  const yesterday = now - 18 * HOUR_MS;
+  const read = (files) => withClaudeConfigDir(files, (configDir) =>
+    estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now));
+
+  const [today, rolling] = await read({
+    "session-1.jsonl": [assistantLine(yesterday, { messageId: "msg-yesterday", input: 1_000, output: 100 })],
+  });
+  assert.equal(today.periodId, "today");
+  assert.equal(today.totalTokens, 0);
+  assert.deepEqual(today.models, []);
+  assert.equal(rolling.totalTokens, 1_100);
+
+  // Logs with nothing in them say nothing about today either.
+  assert.deepEqual(await read({ "session-1.jsonl": [] }), []);
+});
+
+test("a project folder that is a link is read like any other, once", { skip: process.platform === "win32" }, async () => {
+  const now = fixedNoon();
+  const elsewhere = await mkdtemp(join(tmpdir(), "usage-hub-linked-project-"));
+  try {
+    await writeFile(join(elsewhere, "session-2.jsonl"),
+      `${assistantLine(now - HOUR_MS, { messageId: "msg-linked", input: 5_000 })}\n`);
+    const estimates = await withClaudeConfigDir(
+      { "session-1.jsonl": [assistantLine(now - HOUR_MS, { messageId: "msg-plain", input: 100 })] },
+      async (configDir) => {
+        const projects = join(configDir, "projects");
+        await symlink(elsewhere, join(projects, "linked"));
+        // A link back up the tree, and one to nowhere: neither loops, fails or marks the total approximate.
+        await symlink(projects, join(elsewhere, "back"));
+        await symlink(join(elsewhere, "gone"), join(projects, "dangling"));
+        return estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now);
+      },
+    );
+    const today = estimates.find((estimate) => estimate.periodId === "today");
+    assert.equal(today.totalTokens, 5_100);
+    assert.equal(today.estimated, false);
+  } finally {
+    await rm(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test("what a League scan parsed is let go ten minutes after the last one", async (t) => {
+  const now = fixedNoon();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await withClaudeConfigDir(
+    { "session-1.jsonl": [assistantLine(now - HOUR_MS, { messageId: "msg-1", input: 100 })] },
+    async (configDir) => {
+      const scan = async () => {
+        await estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now, { since: 0, add() {} });
+        return _cacheStats();
+      };
+      assert.equal((await scan()).misses, 1);
+      t.mock.timers.tick(9 * 60_000);
+      assert.equal((await scan()).hits, 1);
+      // Each scan starts the wait again.
+      t.mock.timers.tick(9 * 60_000);
+      assert.equal((await scan()).hits, 1);
+      t.mock.timers.tick(10 * 60_000);
+      assert.equal((await scan()).misses, 1);
+    },
+  );
+});
+
 test("skips files whose mtime is older than the eight-day pre-filter window", async () => {
   const now = fixedNoon();
   const recent = now - HOUR_MS;
@@ -307,6 +372,8 @@ test("marks estimates as approximate when a session log cannot be read", async (
   for (const estimate of estimates) {
     assert.equal(estimate.estimated, true);
     assert.match(estimate.assumption, /approximate/);
+    // The reason is also sent by itself, for a client to show beside the figure.
+    assert.match(estimate.coverageNote, /^Some session log files could not be read/);
   }
   const rolling = estimates.find((estimate) => estimate.periodId === "rolling_7d");
   assert.equal(rolling.totalTokens, 110);

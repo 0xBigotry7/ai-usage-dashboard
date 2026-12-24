@@ -54,6 +54,7 @@ export function normalizeGitHubCopilotUsage(
   const topModels = Array.from(byModel, ([model, value]) => ({ model, value }))
     .sort((left, right) => right.value - left.value)
     .slice(0, 3);
+  const otherModels = byModel.size - topModels.length;
 
   return {
     id: GITHUB_COPILOT.id,
@@ -86,6 +87,7 @@ export function normalizeGitHubCopilotUsage(
     message: topModels.length
       ? `Credits by model: ${topModels
           .map(({ model, value }) => `${model} ${Math.round(value * 100) / 100}`)
+          .concat(otherModels > 0 ? `+${otherModels} more` : [])
           .join(" · ")}`
       : "GitHub Billing API returned no Copilot AI credits for this month.",
     tokenUsage: null,

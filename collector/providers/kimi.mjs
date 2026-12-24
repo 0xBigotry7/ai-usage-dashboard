@@ -75,7 +75,8 @@ export function normalizeKimiUsage(
   payload,
   { updatedAt = new Date().toISOString(), source = "Kimi Code API Key", sourceKind = "api_key" } = {},
 ) {
-  expectAnswer(payload?.usage || Array.isArray(payload?.limits));
+  const limits = payload?.limits ?? [];
+  expectAnswer(Array.isArray(limits) && (payload?.usage || payload?.limits));
   const windows = [];
   if (payload.usage) {
     windows.push(
@@ -87,8 +88,8 @@ export function normalizeKimiUsage(
     );
   }
 
-  for (const limit of payload.limits || []) {
-    const durationSeconds = durationInSeconds(limit.window);
+  for (const limit of limits) {
+    const durationSeconds = durationInSeconds(limit?.window);
     if (!durationSeconds || !limit?.detail) continue;
     windows.push(
       normalizeDetail(limit.detail, durationToWindow(durationSeconds)),
@@ -164,6 +165,19 @@ export function withQuotaEstimate(provider, env) {
   return { ...provider, tokenUsage: quotaEstimate, tokenEstimates: quotaEstimate ? [quotaEstimate] : [] };
 }
 
+// Where usage is asked, from the address of the API, of its /coding or
+// /coding/v1 part, or of the endpoint itself. Throws for anything else: a
+// query or a fragment would end up in the middle of the path.
+function usageEndpoint(rawBase) {
+  const base = new URL(rawBase);
+  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash) {
+    throw new Error("not a plain HTTPS address");
+  }
+  const path = base.pathname.replace(/\/+$/, "");
+  const rest = ["/coding/v1/usages", "/coding/v1", "/coding", ""].find((known) => path.endsWith(known));
+  return new URL(`${base.origin}${path}${"/coding/v1/usages".slice(rest.length)}`);
+}
+
 export async function collectKimiUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const apiKey = env.KIMI_CODE_API_KEY?.trim();
@@ -186,19 +200,26 @@ export async function collectKimiUsage(env = process.env) {
     return result;
   }
 
+  let endpoint;
   try {
-    const rawBase = env.KIMI_CODE_BASE_URL || DEFAULT_BASE_URL;
-    const base = new URL(rawBase);
-    if (base.protocol !== "https:" || base.username || base.password) {
-      throw new Error("KIMI_CODE_BASE_URL must be a secure HTTPS URL");
-    }
-    const basePath = base.pathname.replace(/\/+$/, "");
-    const normalizedBase = base.href.replace(/\/+$/, "");
-    const endpoint = basePath.endsWith("/coding/v1")
-      ? new URL(`${normalizedBase}/usages`)
-      : basePath.endsWith("/coding")
-        ? new URL(`${normalizedBase}/v1/usages`)
-        : new URL(`${normalizedBase}/coding/v1/usages`);
+    endpoint = usageEndpoint(env.KIMI_CODE_BASE_URL?.trim() || DEFAULT_BASE_URL);
+  } catch {
+    // Only the user can mend the setting, so this is not retried.
+    return {
+      ...providerError(
+        KIMI,
+        new Error("KIMI_CODE_BASE_URL must be an HTTPS address without a user name, query or fragment, such as https://api.kimi.com."),
+        source,
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+      tokenEstimates: [],
+    };
+  }
+
+  try {
     const deviceId = await readDeviceId(env);
 
     const payload = await fetchJson(endpoint, {

@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { opendir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 
@@ -705,8 +706,9 @@ function sessionLogEstimate(
   periodId,
   assumption,
   coverageNote,
+  zeroIsAReading = false,
 ) {
-  if (summary.totalTokens === 0) return null;
+  if (summary.totalTokens === 0 && !zeroIsAReading) return null;
   return {
     basis: "session_logs",
     periodId,
@@ -722,6 +724,9 @@ function sessionLogEstimate(
     sessionCount: summary.sessionCount,
     models: summary.models,
     assumption: coverageNote ? `${assumption} ${coverageNote}` : assumption,
+    // By itself as well: the reason for the "≈", short enough to show beside
+    // the figure, where the assumption is a paragraph.
+    ...(coverageNote ? { coverageNote } : {}),
   };
 }
 
@@ -748,6 +753,7 @@ export async function estimateCodexSessionLogTokenEstimates(
   const cacheKey = league ? `${codexHome}\0league` : codexHome;
   const fileCache = fileCaches.get(cacheKey) ?? new Map();
   fileCaches.set(cacheKey, fileCache);
+  if (league) keepLeagueCacheWhileUsed(fileCaches, cacheKey);
 
   // Archiving a thread moves its rollout; the usage in it was still used.
   // Prefer the newest copy of a moved rollout, active on a tie.
@@ -918,14 +924,6 @@ export async function estimateCodexSessionLogTokenEstimates(
     60,
     Math.round((now - todaySinceMs) / 1000),
   );
-  const today = sessionLogEstimate(
-    summarizeTokenCountRecords(records, todaySinceMs, now),
-    todaySinceMs,
-    todaySeconds,
-    "today",
-    "Counts only this machine's Codex token_count deltas since local midnight; total = input (incl. cached input) + output, where cached input and reasoning output are subsets of input and output and are not added twice; prompts and response bodies are never read or uploaded.",
-    coverageNote,
-  );
   const week = sessionLogEstimate(
     summarizeTokenCountRecords(records, sinceMs, now),
     sinceMs,
@@ -935,6 +933,17 @@ export async function estimateCodexSessionLogTokenEstimates(
       ? "Counts only this machine's Codex session logs, accumulating token_count deltas over the subscription cycle window (aligned with the quota API's weekly window); total = input (incl. cached input) + output; usage from other devices is not included."
       : "Counts only this machine's Codex session logs, accumulating token_count deltas over the past 7 days, because the logs name no current subscription cycle; total = input (incl. cached input) + output; usage from other devices is not included.",
     coverageNote,
+  );
+  // Logs that hold this week's usage and nothing since midnight say that
+  // nothing was used today: 0, which is not the same as no logs to read.
+  const today = sessionLogEstimate(
+    summarizeTokenCountRecords(records, todaySinceMs, now),
+    todaySinceMs,
+    todaySeconds,
+    "today",
+    "Counts only this machine's Codex token_count deltas since local midnight; total = input (incl. cached input) + output, where cached input and reasoning output are subsets of input and output and are not added twice; prompts and response bodies are never read or uploaded.",
+    coverageNote,
+    Boolean(week),
   );
   return [today, week].filter(Boolean);
 }

@@ -1,11 +1,24 @@
-function configuredCapacity(value) {
+// A capacity that cannot be used is read on every cycle and reported once.
+const reportedCapacities = new Set();
+
+function configuredCapacity(value, label) {
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+  // Unset is the usual case and says nothing. A value that is there and is
+  // not a number ("10M", "10,000,000") would silently show no conversion.
+  const report = `${label}: ${value}`;
+  if (String(value ?? "").trim() && !reportedCapacities.has(report)) {
+    reportedCapacities.add(report);
+    console.warn(
+      `The weekly token capacity set for ${label}, "${value}", is not a positive number of tokens, written in digits only. No conversion is shown.`,
+    );
+  }
+  return null;
 }
 
 function estimateModel(window, { id, label, capacityTokens, countedInTotal }) {
   if (!window || !Number.isFinite(window.usedPercent)) return null;
-  const normalizedCapacity = configuredCapacity(capacityTokens);
+  const normalizedCapacity = configuredCapacity(capacityTokens, label);
   // The platform's usedPercent is denominated in an internal billing unit,
   // not tokens, so multiplying it by any built-in constant yields numbers
   // that are orders of magnitude off. Only convert when the user has
@@ -69,8 +82,4 @@ export function estimateWeeklyQuotaTokens(
     assumption:
       "Estimated as weekly quota used-percent × the user-calibrated subscription capacity; that capacity is a user calibration, not an official provider token limit; separate model quotas are not double-counted in the total.",
   };
-}
-
-export function quotaCapacity(value, fallback) {
-  return configuredCapacity(value) ?? fallback;
 }

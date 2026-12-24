@@ -38,8 +38,9 @@ adapter is enabled only when its local configuration exists, and a new adapter
 needs no UI change when it follows the normalized schema.
 
 Each adapter runs on its own clock in `collector/provider-refresh.mjs`: at most
-one request every five minutes, one quick retry after a transient failure, then
-a back-off that grows from 2 to 30 minutes. Through the first two failed
+one request every five minutes, one quick retry after a transient failure (not
+after an HTTP 429, which asks for fewer requests), then a back-off that grows
+from 2 to 30 minutes. Through the first two failed
 rounds the last good reading stays up, keeps its original time, and says that
 it is retrying; the third replaces it with the error. One source failing or
 backing off never delays another.
@@ -93,7 +94,7 @@ its plan's card and its own source is marked `mergedInto`.
 | Route | For | Returns |
 | --- | --- | --- |
 | `GET /api/usage` | every client | the latest snapshot of all sources, with the computer's name. The name is removed before a snapshot is synced |
-| `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
+| `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise, and only what is newer than `since` when that is given. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
 | `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
 | `GET /api/widget` | the desktop widget | a short list: name, percentage left, reset, staleness, and the language to use |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
@@ -106,7 +107,9 @@ its plan's card and its own source is marked `mergedInto`.
 
 Every `POST /league/…` request is refused unless it comes from this computer,
 names the collector's own address as its `Origin`, and carries
-`X-League-Local: scan`. A web page elsewhere can do none of that.
+`X-League-Local: scan`. A web page elsewhere can do none of that, with one
+exception: the dashboard's own page may ask for `tokscale/off`, so that switching
+the League off there also stops its downloads.
 
 No route changes a connection setting. Three change what the collector keeps:
 the Muse form saves a reading, the Tokscale switch turns the public download

@@ -843,6 +843,23 @@ function sessionMetaLine(
   });
 }
 
+test("nothing used yet today is a zero, and no usage at all is no estimate", async () => {
+  const noon = new Date();
+  noon.setHours(12, 0, 0, 0);
+  const now = noon.getTime();
+  const yesterday = new Date(now - 18 * 3_600_000).toISOString();
+  const read = (lines) => withSessionDir({ "rollout-plain.jsonl": lines }, (codexHome) =>
+    estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now));
+
+  const [today, week] = await read([tokenCountLine(yesterday, { total: 1_000, last: 1_000 })]);
+  assert.equal(today.periodId, "today");
+  assert.equal(today.totalTokens, 0);
+  assert.equal(week.totalTokens, 1_000);
+
+  // Logs with nothing in them say nothing about today either.
+  assert.deepEqual(await read([]), []);
+});
+
 async function withSessionDir(files, run) {
   const directory = await mkdtemp(join(tmpdir(), "usage-hub-logs-"));
   try {

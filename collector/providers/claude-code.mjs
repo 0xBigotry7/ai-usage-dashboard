@@ -82,7 +82,7 @@ async function planName(env, oauth) {
 // endpoint's own answer, which the refresh clock never puts down to sleep.
 function oauthFailure(oauth) {
   const signIn = ["expired", "http_401", "http_403", "signed_out"].includes(oauth.reason);
-  const unconfigured = ["no_credentials", "no_plan_usage"].includes(oauth.reason);
+  const unconfigured = ["no_credentials", "no_plan_usage", "not_a_program"].includes(oauth.reason);
   return {
     state: unconfigured ? "needs_configuration" : signIn ? "auth_error" : "error",
     message: oauth.message,

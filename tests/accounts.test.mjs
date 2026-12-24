@@ -243,3 +243,24 @@ test("the Grok Bot cache is the default account's alone", async (t) => {
   const queried = [{ id: "grok", state: "ready" }];
   assert.equal(await collectByMethod({ id: "grok" }, "hybrid", {}, () => queried, now, true), queried);
 });
+
+test("a new token capacity shows on the next round, not when the source is next due", async (t) => {
+  const fetched = t.mock.method(globalThis, "fetch", async () => new Response(
+    JSON.stringify({ usage: { limit: 100, used: 25 } }),
+    { headers: { "Content-Type": "application/json" } },
+  ));
+  const round = async (capacity) => {
+    const [kimi] = await collectLocalProviders({
+      USAGE_HUB_PROVIDERS: "kimi",
+      KIMI_CODE_API_KEY: "synthetic-key",
+      KIMI_CODE_HOME: "/nonexistent-kimi-home",
+      USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY: capacity,
+    }, { desktop: {} });
+    return kimi.tokenUsage.totalTokens;
+  };
+  assert.equal(await round("1000"), 250);
+  // The same settings a moment later: the vendor is not asked again.
+  assert.equal(await round("1000"), 250);
+  assert.equal(fetched.mock.callCount(), 1);
+  assert.equal(await round("2000"), 500);
+});
