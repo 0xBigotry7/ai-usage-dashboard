@@ -150,7 +150,8 @@ jobs:
             exit 0
           fi
 
-          tarball="$(ls release/*.tgz)"
+          # With "./", because npm reads "release/name.tgz" as a GitHub repository.
+          tarball="$(ls ./release/*.tgz)"
           name="$(tar -xzOf "$tarball" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")"
           version="${GITHUB_REF_NAME#v}"
           if npm view "${name}@${version}" version >/dev/null 2>&1; then
