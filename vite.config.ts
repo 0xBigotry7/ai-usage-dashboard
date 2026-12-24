@@ -65,9 +65,16 @@ export default defineConfig(async () => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
-    server: isCodexSeatbeltSandbox
-      ? { watch: { useFsEvents: false, usePolling: true } }
-      : undefined,
+    // The collector only answers pages on port 3000, or on PORT when it is set.
+    // On any other port the dashboard loads but never gets a reading, so a busy
+    // port is an error instead of a quiet move to the next one.
+    server: {
+      port: Number(process.env.PORT) || 3000,
+      strictPort: true,
+      ...(isCodexSeatbeltSandbox && {
+        watch: { useFsEvents: false, usePolling: true },
+      }),
+    },
     plugins: [
       vinext(),
       sites(),

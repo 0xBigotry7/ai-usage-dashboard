@@ -136,6 +136,9 @@ the version links below resolve once their tags are pushed.
 - The web dashboard re-evaluates ages and staleness on a clock, so a page that
   cannot reach the collector stops showing "Live". A failed history request no
   longer holds back fresh usage.
+- `npm run local` serves the dashboard on port 3000 again, or on `PORT`. It had
+  moved to 5173, where the collector refuses to answer the page. A port already
+  in use is now an error.
 - Closing the lid no longer turns sources to **Unavailable**. Requests cut off
   by sleep aren't counted as failures, and a source whose request got no answer
   is asked again as soon as the Mac wakes instead of up to 30 minutes later. An
