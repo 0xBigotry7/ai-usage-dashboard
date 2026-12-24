@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import {
   durationToWindow,
+  expectAnswer,
   fetchJson,
   HUB_VERSION,
   numberOrNull,
@@ -74,8 +75,9 @@ export function normalizeKimiUsage(
   payload,
   { updatedAt = new Date().toISOString(), source = "Kimi Code API Key", sourceKind = "api_key" } = {},
 ) {
+  expectAnswer(payload?.usage || Array.isArray(payload?.limits));
   const windows = [];
-  if (payload?.usage) {
+  if (payload.usage) {
     windows.push(
       normalizeDetail(payload.usage, {
         id: "weekly",
@@ -85,7 +87,7 @@ export function normalizeKimiUsage(
     );
   }
 
-  for (const limit of payload?.limits || []) {
+  for (const limit of payload.limits || []) {
     const durationSeconds = durationInSeconds(limit.window);
     if (!durationSeconds || !limit?.detail) continue;
     windows.push(
@@ -151,6 +153,17 @@ async function readDeviceId(env) {
   }
 }
 
+// Every Kimi reading carries the conversion, whichever way its weekly
+// percentage was read.
+export function withQuotaEstimate(provider, env) {
+  const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
+    id: "kimi-code-subscription",
+    label: "Kimi Code subscription (combined)",
+    capacityTokens: env.USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY,
+  });
+  return { ...provider, tokenUsage: quotaEstimate, tokenEstimates: quotaEstimate ? [quotaEstimate] : [] };
+}
+
 export async function collectKimiUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const apiKey = env.KIMI_CODE_API_KEY?.trim();
@@ -202,14 +215,7 @@ export async function collectKimiUsage(env = process.env) {
       source,
       sourceKind,
     });
-    const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
-      id: "kimi-code-subscription",
-      label: "Kimi Code subscription (combined)",
-      capacityTokens: env.USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY,
-    });
-    provider.tokenUsage = quotaEstimate;
-    provider.tokenEstimates = quotaEstimate ? [quotaEstimate] : [];
-    return provider;
+    return withQuotaEstimate(provider, env);
   } catch (error) {
     return {
       ...providerError(KIMI, error, source, updatedAt),

@@ -96,7 +96,7 @@ test("an expired codex JWT yields a precise message without a network call", asy
     assert.equal(result.state, "auth_error");
     assert.equal(
       result.message,
-      "Codex login expired 26 hours ago — run any codex command on this machine to re-login.",
+      "Codex sign-in expired 26 hours ago. Run codex on this machine to sign in again.",
     );
     assert.equal(mock.calls.length, 0);
   } finally {
@@ -134,6 +134,71 @@ test("an unexpired codex JWT still reaches the usage endpoint", async () => {
     );
   } finally {
     mock.restore();
+  }
+});
+
+test("the Codex sign-in token is sent to OpenAI and nowhere else", async () => {
+  const mock = mockFetch(() => new Response("{}", { status: 500 }));
+  try {
+    await withCodexHome(
+      { tokens: { access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 }) } },
+      // The environment once chose the address, plain HTTP included.
+      (env) => collectCodexUsage({ ...env, CODEX_USAGE_URL: "http://127.0.0.1:9/anywhere" }),
+    );
+    assert.deepEqual(mock.calls.map(({ url }) => new URL(url).origin), ["https://chatgpt.com"]);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("a Codex sign-in that cannot be used says why, and nothing from the file", async () => {
+  const mock = mockFetch(() => {
+    throw new Error("nothing is sent without a ChatGPT sign-in");
+  });
+  const message = async (authJson) => {
+    const result = await withCodexHome(authJson, (env) => collectCodexUsage(env));
+    assert.equal(result.state, "auth_error");
+    // The user has to act; asking again in three seconds changes nothing.
+    assert.equal(result.retryable, false);
+    return result.message;
+  };
+  try {
+    // Signed in with an API key: running codex again would not help.
+    assert.match(await message({ OPENAI_API_KEY: "sk-synthetic", tokens: null }), /API key.*ChatGPT/);
+    for (const empty of [null, [], {}, { tokens: {} }]) {
+      assert.match(await message(empty), /not signed in/);
+    }
+    const never = await collectCodexUsage({ CODEX_HOME: join(tmpdir(), "usage-codex-never-installed"), USAGE_HUB_CODEX_LOG_ESTIMATE: "off" });
+    assert.match(never.message, /not signed in/);
+
+    // Damaged next to a token. The JSON parser's own message quotes the file
+    // around the fault, and the card goes to the log and to cloud sync.
+    const codexHome = await mkdtemp(join(tmpdir(), "usage-codex-jwt-test-"));
+    try {
+      await writeFile(join(codexHome, "auth.json"), '{"tokens":{"access_token": SEKRET-access-0123456789}}');
+      const damaged = await collectCodexUsage({ CODEX_HOME: codexHome, USAGE_HUB_CODEX_LOG_ESTIMATE: "off" });
+      assert.equal(damaged.state, "auth_error");
+      assert.equal(damaged.retryable, false);
+      assert.match(damaged.message, /damaged/);
+      assert.doesNotMatch(JSON.stringify(damaged), /SEKRET|access_token|Unexpected token/);
+    } finally {
+      await rm(codexHome, { recursive: true, force: true });
+    }
+  } finally {
+    mock.restore();
+  }
+});
+
+test("an answer that is not Codex usage is an error, not a plan without limits", async () => {
+  const signedIn = { tokens: { access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 }) } };
+  for (const answer of [{}, [], "ok", { code: 401, message: "invalid", data: null }]) {
+    const mock = mockFetch(() => new Response(JSON.stringify(answer), { status: 200 }));
+    try {
+      const result = await withCodexHome(signedIn, (env) => collectCodexUsage(env));
+      assert.equal(result.state, "error", JSON.stringify(answer));
+    } finally {
+      mock.restore();
+    }
   }
 });
 

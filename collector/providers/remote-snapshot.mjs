@@ -1,17 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CLOUD_TIMEOUT_MS } from "../cloud-channel.mjs";
 
 // Reads back what other machines pushed to the hosted dashboard, so this one can
 // show it next to its own sources. It signs in as a viewer, with the same code a
 // person would type, and never sees a provider credential.
 
 // Kept between cycles: signing in every minute would be wasteful, and the last
-// good answer bridges a short outage.
+// good answer bridges an outage.
 let sessionCookie = null;
 let lastProviders = [];
-
-const TIMEOUT_MS = 15_000;
 
 // One limit for the whole exchange. A timer cleared as soon as the headers are
 // in would leave a stalled body holding up every other source's refresh.
@@ -19,7 +18,7 @@ function timedFetch(url, options) {
   return fetch(url, {
     ...options,
     cache: "no-store",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
   });
 }
 
@@ -115,12 +114,10 @@ function cloneRemoteProvider(provider) {
   };
 }
 
-export async function collectRemoteSnapshotProviders(
-  env = process.env,
-  excludedProviderIds = [],
-) {
-  if (!env.USAGE_HUB_CLOUD_URL?.trim()) return [];
-  const excluded = new Set(excludedProviderIds);
+// The cards to show and, when the hosted dashboard could not be read, why.
+// The caller tells that failure apart from a dashboard with no other machine.
+export async function collectRemoteSnapshotProviders(env = process.env) {
+  if (!env.USAGE_HUB_CLOUD_URL?.trim()) return { providers: [], error: null };
   try {
     const origin = safeOrigin(env.USAGE_HUB_CLOUD_URL.trim());
     const viewCodePath =
@@ -131,28 +128,20 @@ export async function collectRemoteSnapshotProviders(
       ? snapshot.providers
       : []
     )
-      .filter(
-        (provider) =>
-          provider &&
-          typeof provider.id === "string" &&
-          !excluded.has(provider.id),
-      )
+      .filter((provider) => provider && typeof provider.id === "string")
       .map(cloneRemoteProvider);
     lastProviders = providers;
-    return providers;
+    return { providers, error: null };
   } catch (error) {
-    if (lastProviders.length === 0) {
-      console.warn(
-        `Cannot read remote sanitized snapshot: ${error?.message || "unknown error"}`,
-      );
-      return [];
-    }
-    return lastProviders.map((provider) => ({
-      ...provider,
-      source: `${provider.source} · last good data`,
-      message: `Remote snapshot temporarily unavailable; showing last good data.${
-        error?.message ? ` ${error.message}` : ""
-      }`,
-    }));
+    return {
+      providers: lastProviders.map((provider) => ({
+        ...provider,
+        source: `${provider.source} · last good data`,
+        message: `Remote snapshot temporarily unavailable; showing last good data.${
+          error?.message ? ` ${error.message}` : ""
+        }`,
+      })),
+      error,
+    };
   }
 }

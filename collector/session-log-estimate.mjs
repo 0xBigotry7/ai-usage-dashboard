@@ -8,9 +8,28 @@ const WEEK_SECONDS = 7 * 24 * 60 * 60;
 
 // A corrupted file without a newline would otherwise be buffered into memory
 // as one enormous "line" before it could be rejected. Longer lines are
-// discarded while streaming and reported so the estimate is marked
-// approximate.
+// discarded while streaming. The start of each is kept, to tell a long tool
+// output from an event that could have carried usage.
 const MAX_LINE_LENGTH = 4 * 1024 * 1024;
+const KEPT_START_LENGTH = 4096;
+
+// Rollouts do hold lines this long: messages and tool output. A token_count
+// event names itself within its first few hundred characters. Any other
+// dropped line of a known kind carried no usage; one whose kind cannot be told
+// may have, and makes the total approximate.
+function mayCarryUsage(start) {
+  return !/"type"\s*:\s*"(?:response_item|event_msg|compacted)"/.test(start) || start.includes("token_count");
+}
+
+// No turn uses a billion tokens and no session a thousand times that. A
+// larger figure is a damaged line, and one of them would otherwise be the
+// whole total.
+const MAX_TURN_TOKENS = 1e9;
+const MAX_SESSION_TOKENS = 1e12;
+
+function beyond(counters, limit) {
+  return Object.values(counters ?? {}).some((count) => Number(count) > limit);
+}
 
 // Per-file parse cache. Rollout files are append-only, so a file whose size
 // and mtime both match the previous scan yields exactly the records it
@@ -40,7 +59,7 @@ const TOKEN_EVENT_PATTERN =
 // fork/resume fields whenever they are available.
 const INHERITED_COUNTER_RATIO = 3;
 
-async function* jsonlFiles(directory, archives) {
+async function* jsonlFiles(directory) {
   let entries;
   try {
     entries = await opendir(directory);
@@ -52,9 +71,8 @@ async function* jsonlFiles(directory, archives) {
   for await (const entry of entries) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      yield* jsonlFiles(path, archives);
-    } else if (entry.isFile() && (entry.name.endsWith(".jsonl") ||
-        (archives && entry.name.endsWith(".jsonl.zst")))) {
+      yield* jsonlFiles(path);
+    } else if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) {
       yield path;
     }
   }
@@ -112,7 +130,8 @@ function rolloutIdForPath(path) {
 
 // Streams a JSONL file line by line while never holding more than one
 // bounded line in memory. Lines longer than MAX_LINE_LENGTH are dropped as
-// they stream past and reported once each through onOversizedLine.
+// they stream past and reported once each, by their start, through
+// onOversizedLine.
 async function* boundedJsonlLines(path, onOversizedLine) {
   const compressed = path.endsWith(".zst");
   if (compressed && !zlib.createZstdDecompress) throw Error("Zstandard unavailable");
@@ -121,7 +140,8 @@ async function* boundedJsonlLines(path, onOversizedLine) {
   const input = compressed ? source.compose(zlib.createZstdDecompress({ chunkSize: 256 * 1024 })) : source;
   input.setEncoding("utf8");
   let tail = "";
-  let skippingOversized = false;
+  // The start of a line that already blew the limit, until its end passes.
+  let dropped = null;
   try {
     for await (const chunk of input) {
       // A tiny corrupt archive must not monopolize the local reader indefinitely.
@@ -130,29 +150,28 @@ async function* boundedJsonlLines(path, onOversizedLine) {
       const pieces = (tail + chunk).split("\n");
       tail = pieces.pop();
       for (const piece of pieces) {
-        if (skippingOversized) {
-          // This newline terminates the line that already blew the limit.
-          skippingOversized = false;
-          onOversizedLine();
+        if (dropped !== null) {
+          onOversizedLine(dropped);
+          dropped = null;
         } else if (piece.length > MAX_LINE_LENGTH) {
-          onOversizedLine();
+          onOversizedLine(piece.slice(0, KEPT_START_LENGTH));
         } else {
           yield piece.endsWith("\r") ? piece.slice(0, -1) : piece;
         }
       }
-      if (skippingOversized) {
+      if (dropped !== null) {
         tail = "";
       } else if (tail.length > MAX_LINE_LENGTH) {
+        dropped = tail.slice(0, KEPT_START_LENGTH);
         tail = "";
-        skippingOversized = true;
       }
     }
   } finally {
     input.destroy();
     source.destroy();
   }
-  if (skippingOversized || tail.length > MAX_LINE_LENGTH) {
-    onOversizedLine();
+  if (dropped !== null) {
+    onOversizedLine(dropped);
   } else if (tail) {
     yield tail;
   }
@@ -164,11 +183,13 @@ async function readTokenCountRecords(path) {
   let model = "Codex";
   let inheritedCounter = null;
   let parentRolloutId = null;
-  let oversizedLines = 0;
+  // Lines dropped for their length that may have carried usage, and events
+  // dropped for an impossible count.
+  let lostRecords = 0;
   let latestQuota = null;
 
-  for await (const line of boundedJsonlLines(path, () => {
-    oversizedLines += 1;
+  for await (const line of boundedJsonlLines(path, (start) => {
+    if (mayCarryUsage(start)) lostRecords += 1;
   })) {
     if (!TOKEN_EVENT_PATTERN.test(line)) continue;
     let event;
@@ -238,6 +259,12 @@ async function readTokenCountRecords(path) {
       const planType = typeof limits.plan_type === "string" && limits.plan_type.trim() ? limits.plan_type.trim() : null;
       if (windows.length) latestQuota = { timestamp, windows, credits, planType };
     }
+    // Left out, the running total simply continues from the event before.
+    if (beyond(event.payload.info?.total_token_usage, MAX_SESSION_TOKENS) ||
+        beyond(event.payload.info?.last_token_usage, MAX_TURN_TOKENS)) {
+      lostRecords += 1;
+      continue;
+    }
     const totalTokens = finiteTokenCount(
       event.payload?.info?.total_token_usage?.total_tokens,
     );
@@ -287,7 +314,7 @@ async function readTokenCountRecords(path) {
       model,
     });
   }
-  return { rolloutId, parentRolloutId, records, oversizedLines, latestQuota };
+  return { rolloutId, parentRolloutId, records, lostRecords, latestQuota };
 }
 
 function cumulativeStateKey(record) {
@@ -714,23 +741,22 @@ export async function estimateCodexSessionLogTokenEstimates(
   const statByPath = new Map();
   const recentPaths = [];
   let coverageIncomplete = false;
-  let oversizedLineCount = 0;
+  let lostRecordCount = 0;
 
-  // Keep League's multi-folder / wider-history scan in its own cache namespace
-  // so it never collides with or gets evicted by the normal 7-day sessions scan.
-  const cacheKey = league ? `${codexHome}\0league` : join(codexHome, "sessions");
+  // Keep League's wider-history scan in its own cache namespace so it never
+  // collides with or gets evicted by the normal 7-day scan.
+  const cacheKey = league ? `${codexHome}\0league` : codexHome;
   const fileCache = fileCaches.get(cacheKey) ?? new Map();
   fileCaches.set(cacheKey, fileCache);
 
-  // The ordinary quota estimator keeps its original scope. League includes
-  // archives. Prefer the newest copy of a moved rollout, active on a tie.
-  const folders = league ? ["sessions", "archived_sessions"] : ["sessions"];
-  for (const folder of folders) for await (const path of jsonlFiles(join(codexHome, folder), !!league)) {
+  // Archiving a thread moves its rollout; the usage in it was still used.
+  // Prefer the newest copy of a moved rollout, active on a tie.
+  for (const folder of ["sessions", "archived_sessions"]) for await (const path of jsonlFiles(join(codexHome, folder))) {
     try {
       const metadata = await stat(path);
       const id = rolloutIdForPath(path);
       const existing = pathsByRollout.get(id);
-      if (league && existing) {
+      if (existing) {
         const previous = statByPath.get(existing).mtimeMs;
         if (previous > metadata.mtimeMs || (previous === metadata.mtimeMs &&
             (!existing.endsWith(".zst") || path.endsWith(".zst")))) continue;
@@ -754,9 +780,7 @@ export async function estimateCodexSessionLogTokenEstimates(
   // weekly aggregation.
   lastScanHits = 0;
   lastScanMisses = 0;
-  const pendingPaths = league
-    ? recentPaths.filter(path => pathsByRollout.get(rolloutIdForPath(path)) === path)
-    : [...recentPaths];
+  const pendingPaths = recentPaths.filter(path => pathsByRollout.get(rolloutIdForPath(path)) === path);
   const readRollouts = new Set();
   const visitedPaths = new Set();
   while (pendingPaths.length) {
@@ -792,7 +816,7 @@ export async function estimateCodexSessionLogTokenEstimates(
         quota.latest = reading;
       }
       for (const record of result.records) records.push(record);
-      oversizedLineCount += result.oversizedLines;
+      lostRecordCount += result.lostRecords;
       if (
         result.parentRolloutId &&
         !readRollouts.has(result.parentRolloutId) &&
@@ -858,13 +882,17 @@ export async function estimateCodexSessionLogTokenEstimates(
       alignedWindow = { timestamp: record.timestamp, ...record.rateLimitWindow };
     }
   }
+  // Without a current window the sum is over the past 7 days, and is named
+  // so: clients label "weekly_cycle" as the subscription cycle.
   let sinceMs = fallbackSinceMs;
   let periodSeconds = WEEK_SECONDS;
+  let periodId = "rolling_7d";
   if (alignedWindow) {
     const startMs = alignedWindow.resetsAtMs - alignedWindow.windowSeconds * 1000;
     if (startMs <= now && alignedWindow.resetsAtMs > now) {
       sinceMs = startMs;
       periodSeconds = alignedWindow.windowSeconds;
+      periodId = "weekly_cycle";
     }
   }
 
@@ -873,8 +901,8 @@ export async function estimateCodexSessionLogTokenEstimates(
       coverageIncomplete
         ? "Some logs or ancestor rollouts could not be fully read, so this is marked as approximate."
         : "",
-      oversizedLineCount > 0
-        ? "Log lines longer than 4MB were skipped as corrupted, so this is marked as approximate."
+      lostRecordCount > 0
+        ? "Some log records were skipped, for a line over 4 MB or an impossible token count, so this is marked as approximate."
         : "",
     ]
       .filter(Boolean)
@@ -898,15 +926,17 @@ export async function estimateCodexSessionLogTokenEstimates(
     "Counts only this machine's Codex token_count deltas since local midnight; total = input (incl. cached input) + output, where cached input and reasoning output are subsets of input and output and are not added twice; prompts and response bodies are never read or uploaded.",
     coverageNote,
   );
-  const weeklyCycle = sessionLogEstimate(
+  const week = sessionLogEstimate(
     summarizeTokenCountRecords(records, sinceMs, now),
     sinceMs,
     periodSeconds,
-    "weekly_cycle",
-    "Counts only this machine's Codex session logs, accumulating token_count deltas over the subscription cycle window (aligned with the quota API's weekly window, falling back to the past 7 days when unavailable); total = input (incl. cached input) + output; usage from other devices is not included.",
+    periodId,
+    periodId === "weekly_cycle"
+      ? "Counts only this machine's Codex session logs, accumulating token_count deltas over the subscription cycle window (aligned with the quota API's weekly window); total = input (incl. cached input) + output; usage from other devices is not included."
+      : "Counts only this machine's Codex session logs, accumulating token_count deltas over the past 7 days, because the logs name no current subscription cycle; total = input (incl. cached input) + output; usage from other devices is not included.",
     coverageNote,
   );
-  return [today, weeklyCycle].filter(Boolean);
+  return [today, week].filter(Boolean);
 }
 
 export async function estimateCodexSessionLogTokens(
@@ -916,7 +946,7 @@ export async function estimateCodexSessionLogTokens(
   const estimates = await estimateCodexSessionLogTokenEstimates(env, now);
   if (!estimates.length) return null;
   return (
-    estimates.find((estimate) => estimate.periodId === "weekly_cycle") ||
+    estimates.find((estimate) => estimate.periodId !== "today") ||
     estimates[0] ||
     null
   );

@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
-import { clampPercent, clientEnvironment, providerError, toIsoTime } from "../shared.mjs";
+import { clampPercent, clientEnvironment, killTool, providerError, toIsoTime, TOOL_PROCESS } from "../shared.mjs";
 
 const ANTIGRAVITY = {
   id: "antigravity", name: "Antigravity", shortName: "AG", accent: "#94b9ff",
@@ -67,19 +67,51 @@ export function normalizeAntigravityUsage(output, updatedAt = new Date().toISOSt
   };
 }
 
+// How the CLI says that nobody is signed in. Whole phrases: single words such
+// as "auth" are also in "certificate signed by unknown authority".
+const NOT_SIGNED_IN =
+  /\bnot (signed|logged) in\b|\b(sign|log)[- ]?in (is )?required\b|\bplease (sign|log) in\b|\bunauthenticated\b|\bfinish onboarding\b/i;
+
+const TIME_LIMIT_MS = 25_000;
+// Far more than the table of limits can be.
+const OUTPUT_LIMIT = 65_536;
+
 function runUsage(binary, env) {
   return new Promise((resolve, reject) => {
-    execFile(binary, ["usage"], {
+    const child = spawn(binary, ["usage"], {
       cwd: tmpdir(),
       env: clientEnvironment(env),
-      timeout: 25_000, maxBuffer: 65_536,
-    }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
+      stdio: ["ignore", "pipe", "pipe"],
+      ...TOOL_PROCESS,
+    });
+    const said = { stdout: "", stderr: "" };
+    const fail = (reason) => reject(new Error(`agy usage failed: ${reason}`));
+    // Answered here and not when the tool is seen to end: a process of its
+    // own that it left holding the output would keep that from ever coming.
+    function stop(reason) {
+      killTool(child);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      fail(reason);
+    }
+    const timeout = setTimeout(stop, TIME_LIMIT_MS, `no answer within ${TIME_LIMIT_MS / 1000} seconds`);
+    for (const stream of ["stdout", "stderr"]) {
+      child[stream].setEncoding("utf8").on("data", (text) => {
+        said[stream] += text;
+        if (said[stream].length > OUTPUT_LIMIT) stop("more output than a list of limits");
+      });
+    }
+    child.on("error", (error) => fail(error.message));
+    child.on("close", (code, signal) => {
+      clearTimeout(timeout);
+      // The CLI can ask for a sign-in and still exit with 0.
+      if (NOT_SIGNED_IN.test(said.stderr) || NOT_SIGNED_IN.test(said.stdout)) {
+        return reject(Object.assign(new Error("agy sign-in is incomplete."), { status: 401 }));
+      }
+      if (code === 0) return resolve(said.stdout);
       // Keep what the CLI said: it is the only clue to why a reading failed.
-      const said = `${stderr || stdout || ""}`.trim().split("\n")[0].slice(0, 160);
-      reject(Object.assign(new Error(said || error.message), {
-        signIn: /sign.?in|log.?in|auth|onboard/i.test(said),
-      }));
+      fail((said.stderr || said.stdout).trim().split("\n")[0].slice(0, 160) ||
+        (signal ? `ended by ${signal}` : `exit code ${code}`));
     });
   });
 }
@@ -99,9 +131,6 @@ export async function collectAntigravityUsage(env = process.env) {
     const plan = env.USAGE_HUB_ANTIGRAVITY_PLAN?.trim().slice(0, 40) || null;
     return { ...normalizeAntigravityUsage(await runUsage(binary, env), updatedAt), plan };
   } catch (error) {
-    const failure = error?.signIn
-      ? Object.assign(new Error("agy sign-in is incomplete."), { status: 401 })
-      : new Error(`agy usage failed: ${error?.message || "no output"}`);
-    return providerError(ANTIGRAVITY, failure, SOURCE, updatedAt);
+    return providerError(ANTIGRAVITY, error, SOURCE, updatedAt);
   }
 }

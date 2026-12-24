@@ -138,7 +138,7 @@ test("an expired stored token says so and points at the route that does not expi
   assert.match(result.message, /USAGE_HUB_CLAUDE_BIN/);
 });
 
-test("a wake ends the wait after a request that got no answer, and not the wait after HTTP 429", async () => {
+test("only a rate limit makes the stored-token route wait; any other failure is asked about again", async () => {
   resetClaudeOAuthUsageCache();
   const start = Date.parse("2031-01-01T00:00:00Z");
   const { env } = await claudeProfile(start + 24 * HOUR);
@@ -148,31 +148,38 @@ test("a wake ends the wait after a request that got no answer, and not the wait 
     requests += 1;
     return answer();
   };
-  const awake = () => false;
-  const wokeAt = (minute) => (time) => start + minute * 60_000 >= time;
-  const read = async (minute, sleptSince) =>
-    (await getClaudeOAuthUsage(env, { fetchImpl, now: start + minute * 60_000, sleptSince })).reason;
+  const read = async (minute) => getClaudeOAuthUsage(env, { fetchImpl, now: start + minute * 60_000 });
 
-  assert.equal(await read(0, awake), "network");
-  // Awake, an outage is not asked about again and again.
-  assert.equal(await read(5, awake), "network");
-  assert.equal(requests, 1);
-
-  // The lid was closed since. The request is sent again, and once more when
-  // that one went out before the network could be back.
-  assert.equal(await read(10.5, wokeAt(10)), "network");
-  assert.equal(await read(10.6, wokeAt(10)), "network");
+  // One dropped request used to silence the route for a quarter of an hour,
+  // through the quick retry, Refresh and a wake alike.
+  assert.equal((await read(0)).reason, "network");
+  assert.equal((await read(0.05)).reason, "network");
+  assert.equal(requests, 2);
+  // The two Claude cards of one round still share a request.
+  answer = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    throw new TypeError("fetch failed");
+  };
+  const [one, other] = await Promise.all([read(1), read(1)]);
+  assert.equal(one, other);
   assert.equal(requests, 3);
-  // Two minutes after the wake it is an outage like any other.
-  assert.equal(await read(12, wokeAt(10)), "network");
-  assert.equal(await read(13, wokeAt(10)), "network");
-  assert.equal(requests, 4);
+
+  // An answer, only not the usage: a proxy's page, an empty body.
+  for (const body of ["<html>Sign in to the network</html>", "", "[]", "null"]) {
+    answer = () => new Response(body, { status: 200 });
+    const result = await read(2);
+    assert.equal(result.reason, "unexpected_answer", body);
+    assert.match(result.message, /unexpected answer/);
+  }
+  assert.equal(requests, 7);
 
   answer = () => new Response("{}", { status: 429 });
-  assert.equal(await read(20, wokeAt(20)), "http_429");
-  assert.equal(requests, 5);
-  assert.equal(await read(30, wokeAt(30)), "http_429");
-  assert.equal(requests, 5);
+  assert.equal((await read(20)).reason, "http_429");
+  assert.equal((await read(30)).reason, "http_429");
+  assert.equal(requests, 8);
+  answer = () => new Response(JSON.stringify({ seven_day: { utilization: 12 } }), { status: 200 });
+  assert.equal((await read(36)).ok, true);
+  assert.equal(requests, 9);
 });
 
 test("the Claude cards carry the usage endpoint's own refusal apart from a request that got no answer", async (t) => {

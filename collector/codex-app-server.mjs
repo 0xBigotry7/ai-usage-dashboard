@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
-import { clientEnvironment, HUB_VERSION } from "./shared.mjs";
+import { clientEnvironment, HUB_VERSION, killTool, TOOL_PROCESS } from "./shared.mjs";
 
 // Asks the Codex CLI for the account's rate limits over its app-server
 // protocol (JSON-RPC, one message per line on stdio). The CLI owns the
@@ -13,6 +13,7 @@ export function readCodexRateLimits(binary, env = process.env, timeoutMs = 15_00
       cwd: tmpdir(),
       env: clientEnvironment(env, ["CODEX_HOME"]),
       stdio: ["pipe", "pipe", "ignore"],
+      ...TOOL_PROCESS,
     });
     const lines = createInterface({ input: child.stdout });
     const timeout = setTimeout(() => finish(new Error("Codex app-server timed out.")), timeoutMs);
@@ -24,7 +25,7 @@ export function readCodexRateLimits(binary, env = process.env, timeoutMs = 15_00
       clearTimeout(timeout);
       lines.close();
       child.stdin.destroy();
-      child.kill();
+      killTool(child);
       if (error) reject(error);
       else resolve(result);
     }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, mkdir, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdtemp, mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -996,6 +996,7 @@ test("aligns the log window with the quota cycle from rate_limits.secondary", as
   );
   assert.equal(result.models[0].estimatedTokens, 600);
   assert.equal(result.models[0].cachedInputTokens, 200);
+  assert.equal(result.periodId, "weekly_cycle");
 });
 
 test("ignores an expired quota window and falls back to the trailing week", async () => {
@@ -1038,6 +1039,10 @@ test("ignores an expired quota window and falls back to the trailing week", asyn
     result.periodStartAt,
     new Date(now - 7 * DAY_MS).toISOString(),
   );
+  // A sum over the past 7 days is not the subscription cycle, and clients
+  // label the period by this id.
+  assert.equal(result.periodId, "rolling_7d");
+  assert.match(result.assumption, /past 7 days/);
 });
 
 test("falls back to the trailing 7 days when events carry no rate_limits", async () => {
@@ -1082,6 +1087,69 @@ test("falls back to the trailing 7 days when events carry no rate_limits", async
   assert.equal(
     result.estimate.periodStartAt,
     new Date(now - 7 * DAY_MS).toISOString(),
+  );
+  assert.equal(result.estimate.periodId, "rolling_7d");
+});
+
+test("archiving a thread does not take its usage out of the totals", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const at = new Date(now - 60_000).toISOString();
+  await withSessionDir(
+    {
+      "rollout-kept.jsonl": [tokenCountLine(at, { total: 300_000, last: 300_000 })],
+      "rollout-archived.jsonl": [tokenCountLine(at, { total: 700_000, last: 700_000 })],
+    },
+    async (codexHome) => {
+      const totals = async () => (await estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now))
+        .map((estimate) => estimate.totalTokens);
+      const before = await totals();
+      await mkdir(join(codexHome, "archived_sessions"));
+      await rename(join(codexHome, "sessions", "2026", "07", "rollout-archived.jsonl"),
+        join(codexHome, "archived_sessions", "rollout-archived.jsonl"));
+      assert.deepEqual(await totals(), before);
+      // Seen in both places at once, a rollout is still counted once.
+      await copyFile(join(codexHome, "archived_sessions", "rollout-archived.jsonl"),
+        join(codexHome, "sessions", "2026", "07", "rollout-archived.jsonl"));
+      assert.deepEqual(await totals(), before);
+      assert.equal(before.at(-1), 1_000_000);
+    },
+  );
+});
+
+test("an event with an impossible token count is skipped, not shown as the total", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const at = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
+  await withSessionDir(
+    {
+      "rollout-damaged.jsonl": [
+        tokenCountLine(at(30), { total: 1_000, last: 1_000 }),
+        tokenCountLine(at(20), { total: 3e13, last: 500 }),
+        tokenCountLine(at(15), { total: 1_400, last: 5e12 }),
+        tokenCountLine(at(10), { total: 1_500, last: 500 }),
+      ],
+    },
+    async (codexHome) => {
+      const week = (await estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now)).at(-1);
+      // Counted from the events around the damaged ones, and not started
+      // again from the full total after them.
+      assert.equal(week.totalTokens, 1_500);
+      assert.equal(week.estimated, true);
+      assert.match(week.assumption, /impossible token count/);
+    },
+  );
+});
+
+test("a very long line that cannot hold usage leaves the total exact", async () => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const at = new Date(now - 60_000).toISOString();
+  const output = JSON.stringify({ timestamp: at, type: "response_item",
+    payload: { type: "function_call_output", output: "A".repeat(4.6 * 1024 * 1024) } });
+  await withSessionDir(
+    { "rollout-long.jsonl": [tokenCountLine(at, { total: 700, last: 700 }), output] },
+    async (codexHome) => {
+      const week = (await estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now)).at(-1);
+      assert.deepEqual([week.totalTokens, week.estimated], [700, false]);
+    },
   );
 });
 
@@ -1192,11 +1260,11 @@ test("skips oversized lines and marks the estimate approximate", async () => {
       const env = { CODEX_HOME: codexHome };
       const estimates = await estimateCodexSessionLogTokenEstimates(env, now);
       const weekly = estimates.find(
-        (estimate) => estimate.periodId === "weekly_cycle",
+        (estimate) => estimate.periodId === "rolling_7d",
       );
       assert.equal(weekly.totalTokens, 700);
       assert.equal(weekly.estimated, true);
-      assert.match(weekly.assumption, /4MB/);
+      assert.match(weekly.assumption, /4 MB/);
       assert.match(weekly.assumption, /approximate/);
 
       // The skipped-line count is cached with the file, so a warm scan must

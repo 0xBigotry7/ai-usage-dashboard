@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accountCards, canPublish } from "../collector/account-cards.mjs";
 import { orcaAntigravity } from "../collector/orca-antigravity.mjs";
+import { normalizeAntigravityUsage } from "../collector/providers/antigravity.mjs";
 import { withGauges } from "../collector/gauge.mjs";
 import { widgetSnapshot } from "../collector/desktop-preferences.mjs";
 
@@ -19,6 +20,18 @@ test("Orca uses only local Gemini changes, preserves age and drops reset windows
   assert.equal(Date.parse(card.updatedAt), point[0] * 1000);
   assert.equal(orcaAntigravity(data, point[2] * 1000), null);
   assert.equal(orcaAntigravity(data, point[0] * 1000 - 1), null);
+});
+
+test("an Orca reading and a command-line reading name the same limit the same way", () => {
+  const future = { ...data.series["local|antigravity|default|gemini-weekly"], windowMinutes: 300,
+    points: [[point[0], 18, now / 1000 + 600]] };
+  const orca = orcaAntigravity({ version: 1, series: { ...data.series, "local|antigravity|default|gemini-5h": future } }, now);
+  const cli = normalizeAntigravityUsage(
+    "Gemini Models\tFive Hour Limit Remaining\t82%\t\nGemini Models\tWeekly Limit Remaining\t87%\t\n");
+  // With Hybrid the two take turns on one card, as the file ages.
+  const names = ({ id, label, durationSeconds, group, groupBrand, groupRank }) =>
+    ({ id, label, durationSeconds, group, groupBrand, groupRank });
+  assert.deepEqual(orca.windows.map(names), cli.windows.map(names));
 });
 
 test("split accounts keep independent stable IDs and do not sync either card", () => {

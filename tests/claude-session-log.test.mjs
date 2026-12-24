@@ -432,6 +432,77 @@ test("evicts cache entries for files that leave the mtime window", async () => {
   );
 });
 
+test("a very long line that cannot hold usage leaves the total exact", async () => {
+  const now = fixedNoon();
+  const recent = now - HOUR_MS;
+  // A pasted image or a large tool result: Claude Code keeps both in "user"
+  // records, and they do reach several megabytes.
+  const pasted = JSON.stringify({
+    parentUuid: null, isSidechain: false, sessionId: "session-1", type: "user",
+    message: { role: "user", content: [{ type: "image", source: { data: "A".repeat(4.6 * 1024 * 1024) } }] },
+  });
+  const read = async (lines) => (await withClaudeConfigDir({ "session-1.jsonl": lines }, (configDir) =>
+    estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now)))
+    .find((estimate) => estimate.periodId === "rolling_7d");
+  const answer = assistantLine(recent, { messageId: "msg-ok", input: 100, output: 10 });
+
+  const exact = await read([answer, pasted]);
+  assert.deepEqual([exact.totalTokens, exact.estimated], [110, false]);
+  // A long line of unknown kind may have been an answer.
+  const unknown = await read([answer, "\u0000".repeat(4.6 * 1024 * 1024)]);
+  assert.deepEqual([unknown.totalTokens, unknown.estimated], [110, true]);
+});
+
+test("a record with an impossible token count is skipped, not shown as the total", async () => {
+  const now = fixedNoon();
+  const recent = now - HOUR_MS;
+  await withClaudeConfigDir(
+    {
+      "session-1.jsonl": [
+        assistantLine(recent, { messageId: "msg-ok", input: 100, output: 10 }),
+        // One damaged digit run would otherwise be "50T tokens today".
+        assistantLine(recent, { messageId: "msg-damaged", input: 5e13, output: 10 }),
+        assistantLine(recent, { messageId: "msg-unsafe", input: 5, cacheRead: 2 ** 60 }),
+      ],
+    },
+    async (configDir) => {
+      const rolling = (await estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now))
+        .find((estimate) => estimate.periodId === "rolling_7d");
+      assert.equal(rolling.totalTokens, 110);
+      assert.equal(rolling.estimated, true);
+      assert.match(rolling.assumption, /impossible token count/);
+    },
+  );
+});
+
+test("an answer repeated by a resumed session stays with the session that logged it first", async () => {
+  const now = fixedNoon();
+  const first = now - 3 * HOUR_MS;
+  const turn = (sessionId, id, at) => assistantLine(at, { requestId: `req-${id}`, messageId: id, sessionId, input: 1000, output: 100 });
+  // The League saves its history per session. Moved to the new session, the
+  // two earlier answers were counted under both. Folder order must not decide
+  // it, so each name order is tried.
+  for (const [older, newer] of [["aaa", "zzz"], ["zzz", "aaa"]]) {
+    await withClaudeConfigDir(
+      {
+        [`${older}.jsonl`]: [turn(older, "msg-1", first), turn(older, "msg-2", first + 1000)],
+        [`${newer}.jsonl`]: [turn(newer, "msg-1", first), turn(newer, "msg-2", first + 1000), turn(newer, "msg-3", now - HOUR_MS)],
+      },
+      async (configDir, projectDir) => {
+        await utimes(join(projectDir, `${older}.jsonl`), new Date(first + 2000), new Date(first + 2000));
+        await utimes(join(projectDir, `${newer}.jsonl`), new Date(now), new Date(now));
+        const bySession = {};
+        const league = { since: now - 24 * HOUR_MS, add: (session, _at, _model, total) => {
+          bySession[session] = (bySession[session] ?? 0) + total;
+        } };
+        await estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now, league);
+        assert.deepEqual(bySession, { [older]: 2200, [newer]: 1100 });
+        assert.equal(league.partial, false);
+      },
+    );
+  }
+});
+
 test("skips oversized lines and marks the estimate approximate", async () => {
   const now = fixedNoon();
   const recent = now - HOUR_MS;
@@ -456,7 +527,7 @@ test("skips oversized lines and marks the estimate approximate", async () => {
       );
       assert.equal(rolling.totalTokens, 110);
       assert.equal(rolling.estimated, true);
-      assert.match(rolling.assumption, /4MB/);
+      assert.match(rolling.assumption, /4 MB/);
       assert.match(rolling.assumption, /approximate/);
 
       // The skipped-line count is cached with the file, so a warm scan must

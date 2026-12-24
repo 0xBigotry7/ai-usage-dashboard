@@ -13,9 +13,22 @@ const FILE_MTIME_WINDOW_MS = 8 * DAY_MS;
 
 // A corrupted file without a newline would otherwise be buffered into memory
 // as one enormous "line" before it could be rejected. Longer lines are
-// discarded while streaming and reported so the estimate is marked
-// approximate.
+// discarded while streaming. The start of each is kept, to tell a pasted
+// image from a record that could have carried usage.
 const MAX_LINE_LENGTH = 4 * 1024 * 1024;
+const KEPT_START_LENGTH = 4096;
+
+// Transcripts do hold lines this long: images, documents and tool results, all
+// in "user" records, which carry no usage. Any other dropped line, and one
+// whose kind cannot be told, may have been an answer and makes the total
+// approximate.
+function mayCarryUsage(start) {
+  return !/"type"\s*:\s*"user"/.test(start) || /"type"\s*:\s*"assistant"/.test(start);
+}
+
+// No single answer uses a billion tokens. A larger figure is a damaged line,
+// and one of them would otherwise be the whole total.
+const MAX_RECORD_TOKENS = 1e9;
 
 // Per-file parse cache. Session logs are append-only, so a file whose size
 // and mtime both match the previous scan yields exactly the entries it
@@ -69,41 +82,42 @@ function finiteTokenCount(value) {
 
 // Streams a JSONL file line by line while never holding more than one
 // bounded line in memory. Lines longer than MAX_LINE_LENGTH are dropped as
-// they stream past and reported once each through onOversizedLine.
+// they stream past and reported once each, by their start, through
+// onOversizedLine.
 async function* boundedJsonlLines(path, onOversizedLine) {
   const input = createReadStream(path, {
     encoding: "utf8",
     highWaterMark: 256 * 1024,
   });
   let tail = "";
-  let skippingOversized = false;
+  // The start of a line that already blew the limit, until its end passes.
+  let dropped = null;
   try {
     for await (const chunk of input) {
       const pieces = (tail + chunk).split("\n");
       tail = pieces.pop();
       for (const piece of pieces) {
-        if (skippingOversized) {
-          // This newline terminates the line that already blew the limit.
-          skippingOversized = false;
-          onOversizedLine();
+        if (dropped !== null) {
+          onOversizedLine(dropped);
+          dropped = null;
         } else if (piece.length > MAX_LINE_LENGTH) {
-          onOversizedLine();
+          onOversizedLine(piece.slice(0, KEPT_START_LENGTH));
         } else {
           yield piece.endsWith("\r") ? piece.slice(0, -1) : piece;
         }
       }
-      if (skippingOversized) {
+      if (dropped !== null) {
         tail = "";
       } else if (tail.length > MAX_LINE_LENGTH) {
+        dropped = tail.slice(0, KEPT_START_LENGTH);
         tail = "";
-        skippingOversized = true;
       }
     }
   } finally {
     input.destroy();
   }
-  if (skippingOversized || tail.length > MAX_LINE_LENGTH) {
-    onOversizedLine();
+  if (dropped !== null) {
+    onOversizedLine(dropped);
   } else if (tail) {
     yield tail;
   }
@@ -111,11 +125,13 @@ async function* boundedJsonlLines(path, onOversizedLine) {
 
 async function readAssistantUsageRecords(path) {
   const entries = [];
-  let oversizedLines = 0;
+  // Lines dropped for their length that may have carried usage, and records
+  // dropped for an impossible count.
+  let lostRecords = 0;
   let unkeyedLine = 0;
 
-  for await (const line of boundedJsonlLines(path, () => {
-    oversizedLines += 1;
+  for await (const line of boundedJsonlLines(path, (start) => {
+    if (mayCarryUsage(start)) lostRecords += 1;
   })) {
     // Cheap pre-filter before JSON.parse: only records that carry a
     // message.usage block are interesting, and all of them contain the
@@ -152,11 +168,15 @@ async function readAssistantUsageRecords(path) {
     ) {
       continue;
     }
+    if ([inputTokens, cacheCreationTokens, cacheReadTokens, outputTokens].some((count) => count > MAX_RECORD_TOKENS)) {
+      lostRecords += 1;
+      continue;
+    }
 
     // The same logical API call can be logged more than once (streaming
     // rewrites, retries, and resumed sessions that replay the transcript
-    // into a new file). Dedupe on requestId plus the message/record id and
-    // keep the last occurrence, which carries the final usage numbers.
+    // into a new file). Dedupe on requestId plus the message/record id; the
+    // last occurrence carries the final usage numbers.
     const messageKey =
       (typeof message.id === "string" && message.id) ||
       (typeof record.uuid === "string" && record.uuid) ||
@@ -185,7 +205,7 @@ async function readAssistantUsageRecords(path) {
       },
     ]);
   }
-  return { entries, oversizedLines };
+  return { entries, lostRecords };
 }
 
 export function summarizeClaudeUsageRecords(records, sinceMs, untilMs) {
@@ -281,7 +301,7 @@ export async function estimateClaudeSessionLogTokenEstimates(
   const dedupedRecords = new Map();
   const recentFiles = [];
   let unreadableEntries = 0;
-  let oversizedLineCount = 0;
+  let lostRecordCount = 0;
   const countUnreadable = () => {
     unreadableEntries += 1;
   };
@@ -307,6 +327,11 @@ export async function estimateClaudeSessionLogTokenEstimates(
       unreadableEntries += 1;
     }
   }
+
+  // Oldest first, and not in the order the folder lists them: a resumed
+  // session repeats its earlier answers in a new file, and each answer belongs
+  // to the session that logged it first.
+  recentFiles.sort((left, right) => left.mtimeMs - right.mtimeMs || (left.path < right.path ? -1 : 1));
 
   lastScanHits = 0;
   lastScanMisses = 0;
@@ -336,12 +361,14 @@ export async function estimateClaudeSessionLogTokenEstimates(
         continue;
       }
     }
-    // Replay in walk order so cross-file "last occurrence wins" dedupe
-    // behaves identically whether entries came from disk or from cache.
+    // The last copy has the final numbers; the first has the session. League
+    // history is saved per session, so an answer that moved to the session
+    // resumed from it would be counted under both.
     for (const [key, record] of cached.entries) {
-      dedupedRecords.set(key, record);
+      const first = dedupedRecords.get(key);
+      dedupedRecords.set(key, first ? { ...record, sessionId: first.sessionId } : record);
     }
-    oversizedLineCount += cached.oversizedLines;
+    lostRecordCount += cached.lostRecords;
   }
 
   // Drop cache entries for files this scan did not visit (aged out of the
@@ -357,8 +384,8 @@ export async function estimateClaudeSessionLogTokenEstimates(
       unreadableEntries > 0
         ? "Some session log files could not be read, so this total is approximate."
         : "",
-      oversizedLineCount > 0
-        ? "Log lines longer than 4MB were skipped as corrupted, so this total is approximate."
+      lostRecordCount > 0
+        ? "Some log records were skipped, for a line over 4 MB or an impossible token count, so this total is approximate."
         : "",
     ]
       .filter(Boolean)

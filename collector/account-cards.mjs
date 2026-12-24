@@ -2,7 +2,7 @@
 // Leave pre-split history under the legacy id: its owner may be ambiguous.
 const supported = new Set(["antigravity", "codex", "grok", "kimi"]);
 
-export function separates(id, desktop) {
+function separates(id, desktop) {
   return supported.has(id) && desktop.sources?.[id]?.separateAccounts === true;
 }
 

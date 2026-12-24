@@ -1,12 +1,14 @@
 import { tokScale } from "./league/tokscale.mjs";
 import { serveLeague } from "./league/route.mjs";
-import { accountCards, separates } from "./account-cards.mjs";
+import { accountCards } from "./account-cards.mjs";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { hostname } from "node:os";
-import { collectLocalProviders } from "./providers/index.mjs";
+import { collectLocalProviders, shownLocalProviders } from "./providers/index.mjs";
 import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
+import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot } from "./outbound-snapshot.mjs";
@@ -41,33 +43,86 @@ let latest = {
   },
   providers: [],
 };
+// What the newest round read from the settings, and what the hosted dashboard
+// last answered. A source that lands after its round is published with these.
+let desktop;
+let push = null;
+let remoteProviders = [];
 let refreshPromise = null;
 let refreshIsForced = false;
+
+// How long a round waits for its sources before it is published. A source
+// that has not answered by then keeps the reading it had and is shown as soon
+// as it does answer: a vendor that hangs holds back nobody else.
+const ROUND_WAIT_MS = 3_000;
 
 async function pushRemoteSnapshot(snapshot, { url, token }) {
   const endpoint = new URL(url);
   if (endpoint.protocol !== "https:") {
     throw new Error("Cloud sync URL must use HTTPS");
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
-      },
-      body: JSON.stringify(outboundSnapshot(snapshot)),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`Cloud sync returned HTTP ${response.status}`);
-    }
-  } finally {
-    clearTimeout(timer);
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
+    },
+    body: JSON.stringify(outboundSnapshot(snapshot)),
+    signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Cloud sync returned HTTP ${response.status}`);
   }
+}
+
+const cloudPush = cloudChannel("Cloud sync", pushRemoteSnapshot);
+const cloudRead = cloudChannel("Reading the hosted dashboard", async () => {
+  const { providers, error } = await collectRemoteSnapshotProviders(process.env);
+  remoteProviders = providers;
+  if (latest.generatedAt) publish();
+  if (error) throw error;
+});
+
+function publish() {
+  // A source that lands while the settings cannot be read is not shown.
+  if (!desktop) return;
+  const collected = accountCards(
+    shownLocalProviders(),
+    remoteProviders.filter(p => sourceConfiguration(p.id, desktop, process.env).mode !== "off"),
+    desktop,
+  );
+  const generatedAt = new Date();
+  try {
+    history.save(collected, generatedAt);
+  } catch (error) {
+    console.warn(
+      `Failed to write history: ${error?.message || "unknown error"}`,
+    );
+  }
+  // After the save, so this cycle's reading is part of the spend it reports.
+  const providers = withGauges(withBalanceSpend(collected, history, generatedAt));
+  // Only the directions that are set up: without this a hosted copy that has
+  // stopped updating looks the same from here as one that is current.
+  const cloud = {
+    ...(push ? { push: cloudPush.status } : {}),
+    ...(process.env.USAGE_HUB_CLOUD_URL?.trim() ? { read: cloudRead.status } : {}),
+  };
+  latest = {
+    desktopShortcuts: { gemini: desktop.shortcuts.gemini === true, muse: desktop.shortcuts.muse === true },
+    generatedAt: generatedAt.toISOString(),
+    branding: branding(process.env),
+    collector: {
+      host: hostname(),
+      version: HUB_VERSION,
+      state: providers.some((provider) => provider.state === "ready")
+        ? "online"
+        : "attention",
+      startedAt: STARTED_AT,
+      ...(Object.keys(cloud).length ? { cloud } : {}),
+    },
+    providers,
+  };
 }
 
 async function refresh({ forceLocal = false } = {}) {
@@ -81,45 +136,42 @@ async function refresh({ forceLocal = false } = {}) {
   }
   refreshIsForced = forceLocal;
   refreshPromise = (async () => {
-    const push = await loadPrivateEnvironment();
-    const desktop = await readDesktopPreferences();
-    const localProviders = await collectLocalProviders(process.env, {
-      force: forceLocal, desktop,
-    });
-    const remoteProviders = await collectRemoteSnapshotProviders(
-      process.env,
-      localProviders.filter(p => !separates(p.id, desktop)).map((provider) => provider.id),
-    );
-    const collected = accountCards(localProviders, remoteProviders.filter(p => sourceConfiguration(p.id, desktop, process.env).mode !== "off"), desktop);
-    const generatedAt = new Date();
+    push = await loadPrivateEnvironment();
     try {
-      history.save(collected, generatedAt);
+      desktop = await readDesktopPreferences();
     } catch (error) {
-      console.warn(
-        `Failed to write history: ${error?.message || "unknown error"}`,
-      );
+      // Nothing is read without the settings. The cards stay as they were,
+      // and the snapshot says what has happened: every client reads it, and
+      // none reads the log.
+      desktop = null;
+      if (latest.collector.message !== error.message) console.warn(error.message);
+      latest = {
+        ...latest,
+        generatedAt: new Date().toISOString(),
+        collector: { ...latest.collector, state: "error", message: error.message },
+      };
+      return latest;
     }
-    // After the save, so this cycle's reading is part of the spend it reports.
-    const providers = withGauges(withBalanceSpend(collected, history, generatedAt));
-    latest = {
-      desktopShortcuts: { gemini: desktop.shortcuts.gemini === true, muse: desktop.shortcuts.muse === true },
-      generatedAt: generatedAt.toISOString(),
-      branding: branding(process.env),
-      collector: {
-        host: hostname(),
-        version: HUB_VERSION,
-        state: providers.some((provider) => provider.state === "ready")
-          ? "online"
-          : "attention",
-        startedAt: STARTED_AT,
+    if (process.env.USAGE_HUB_CLOUD_URL?.trim()) void cloudRead.run({ force: forceLocal });
+    else remoteProviders = [];
+    let published = false;
+    const round = collectLocalProviders(process.env, {
+      force: forceLocal,
+      desktop,
+      onProgress: () => {
+        if (published) publish();
       },
-      providers,
-    };
-    try {
-      if (push) await pushRemoteSnapshot(latest, push);
-    } catch (error) {
-      console.warn(`Cloud sync failed: ${error?.message || "unknown error"}`);
+    });
+    const complete = await Promise.race([
+      round.then(() => true),
+      new Promise((resolve) => setTimeout(resolve, ROUND_WAIT_MS, false)),
+    ]);
+    // With nothing read yet, a first round is still starting, not empty.
+    if (complete || shownLocalProviders().length) {
+      publish();
+      if (push) void cloudPush.run({ force: forceLocal }, latest, push);
     }
+    published = true;
     return latest;
   })().finally(() => {
     refreshPromise = null;
@@ -159,9 +211,16 @@ function allowedHostHeader(host) {
   );
 }
 
+const loggedFailures = new Set();
+
+// Only programs on this computer are served, also when USAGE_HUB_HOST binds a
+// wider address. The Host rule does not see to that: a caller on the network
+// can send whatever Host it likes.
+const LOCAL_PEERS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
 const server = createServer(async (request, response) => {
   const origin = request.headers.origin || "";
-  if (!allowedHostHeader(request.headers.host)) {
+  if (!LOCAL_PEERS.has(request.socket.remoteAddress) || !allowedHostHeader(request.headers.host)) {
     sendJson(response, 403, { error: "host_not_allowed" }, origin);
     return;
   }
@@ -220,22 +279,18 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === "GET" && url.pathname === "/healthz") {
+      // `ok` says that the collector runs; `state` says whether it collects.
       sendJson(response, 200, {
         ok: true,
         version: HUB_VERSION,
         host: hostname(),
         generatedAt: latest.generatedAt,
+        state: latest.collector.state,
+        ...(latest.collector.message ? { message: latest.collector.message } : {}),
       }, origin);
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/usage") {
-      if (!latest.generatedAt) {
-        void refresh().catch((error) => {
-          console.warn(
-            `Initial refresh failed: ${error?.message || "unknown error"}`,
-          );
-        });
-      }
       sendJson(response, 200, latest, origin);
       return;
     }
@@ -269,21 +324,40 @@ const server = createServer(async (request, response) => {
     }
     sendJson(response, 404, { error: "Not found" }, origin);
   } catch (error) {
-    sendJson(response, 500, {
-      error: "collector_error",
-      message: error?.message || "Collector failed",
-    }, origin);
+    const message = error?.message || "Collector failed";
+    // Clients poll: one line per kind of failure, not one per request.
+    if (!loggedFailures.has(message)) {
+      loggedFailures.add(message);
+      console.warn(`${request.method} ${url.pathname} failed: ${message}`);
+    }
+    sendJson(response, 500, { error: "collector_error", message }, origin);
   }
 });
 
+function exitBecausePortIsTaken() {
+  console.error(
+    `Port ${PORT} is already in use, perhaps by another collector. Stop that ` +
+      `program and start again. USAGE_HUB_PORT can move this collector, but the ` +
+      `web dashboard and the macOS app only look on port 4317.`,
+  );
+  process.exit(1);
+}
+
+// macOS lets one address be bound while another program holds the port on
+// every address, and from then on hands this process that program's local
+// traffic. Listening would not fail, so ask first whether anything answers.
+const taken = await new Promise((resolve) => {
+  const probe = connect({ host: HOST, port: PORT });
+  probe.once("error", () => resolve(false));
+  probe.once("connect", () => {
+    probe.destroy();
+    resolve(true);
+  });
+});
+if (taken) exitBecausePortIsTaken();
+
 server.on("error", (error) => {
-  if (error?.code === "EADDRINUSE") {
-    console.error(
-      `Port ${PORT} is already in use. Another collector may be running; ` +
-        `stop it or set USAGE_HUB_PORT to a free port and retry.`,
-    );
-    process.exit(1);
-  }
+  if (error?.code === "EADDRINUSE") exitBecausePortIsTaken();
   throw error;
 });
 server.listen(PORT, HOST, () => {
@@ -292,6 +366,9 @@ server.listen(PORT, HOST, () => {
   // `ai-usage-hub` shows its address only once this collector holds its port.
   // Asking the port would not tell it from another collector already there.
   process.send?.("listening");
+  if (!["127.0.0.1", "localhost", "::1"].includes(HOST)) {
+    console.warn(`USAGE_HUB_HOST=${HOST} does not open the collector to other computers: only this one is answered.`);
+  }
 });
 void refresh().catch((error) => {
   console.warn(
@@ -317,14 +394,31 @@ const wakes = watchForWakes(async () => {
   await refreshQuietly();
 });
 
+// How long a request that is under way gets to finish once the collector has
+// been told to stop.
+const SHUTDOWN_GRACE_MS = 2_000;
+let stopping = false;
+
+function exit() {
+  try {
+    history.close();
+  } finally {
+    process.exit(0);
+  }
+}
+
 function shutdown() {
+  // Asked a second time: stop now.
+  if (stopping) exit();
+  stopping = true;
   tokScale.stop();
   wakes.stop();
   clearInterval(interval);
-  server.close(() => {
-    history.close();
-    process.exit(0);
-  });
+  server.close(exit);
+  // A client that stalls in the middle of a request would otherwise keep the
+  // process alive for as long as it likes: neither the macOS app nor the
+  // command line asks twice, and a replacement would start beside it.
+  setTimeout(() => server.closeAllConnections(), SHUTDOWN_GRACE_MS).unref();
 }
 
 process.on("SIGINT", shutdown);

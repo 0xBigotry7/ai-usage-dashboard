@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import {
+  expectAnswer,
   fetchJson,
   HUB_VERSION,
   numberOrNull,
@@ -31,10 +32,11 @@ export function normalizeGitHubCopilotUsage(
     monthlyLimit = null,
   } = {},
 ) {
+  expectAnswer(Array.isArray(payload?.usageItems));
   const byModel = new Map();
   let used = 0;
 
-  for (const item of payload?.usageItems || []) {
+  for (const item of payload.usageItems) {
     const product = String(item?.product || "");
     if (!/copilot|ai credit/i.test(product)) continue;
     const quantity =

@@ -124,9 +124,10 @@ the user sets `USAGE_HUB_*_WEEKLY_TOKEN_CAPACITY`, otherwise the quota
 percentage is shown alone.
 
 `session_logs` scans local Codex JSONL files for `token_count`, model metadata,
-and rollout relationships. It emits independent `today` and `weekly_cycle`
-records. The latter aligns with the weekly quota cycle embedded in log events
-and falls back to the trailing seven days when no valid window is found.
+and rollout relationships. It emits a `today` record and a `weekly_cycle`
+record, which aligns with the weekly quota cycle embedded in log events. When
+the logs name no current cycle, the second record covers the trailing seven
+days and is named `rolling_7d`.
 
 Each rollout is a cumulative counter stream. Before delta accounting, a child
 rollout's leading sequence of cumulative token vectors is matched against its

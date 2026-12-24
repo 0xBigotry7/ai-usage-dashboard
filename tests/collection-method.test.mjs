@@ -61,6 +61,31 @@ test("hybrid checks local freshness first and keeps a stale reading if a query f
   assert.equal((await collectByMethod(adapter, "passive", env, forbidden, now + 601000))[0].updatedAt, capturedAt);
 });
 
+test("a weekly percentage read without a query is converted to tokens like any other", async t => {
+  const dir = await folder(t);
+  const now = Date.now();
+  const converted = card => card.tokenEstimates.filter(e => e.basis === "quota_percentage").map(e => e.totalTokens);
+
+  await mkdir(join(dir, "sessions"));
+  await writeFile(join(dir, "sessions", "rollout-test.jsonl"), JSON.stringify({
+    type: "event_msg", timestamp: new Date(now - 5000).toISOString(),
+    payload: { type: "token_count", rate_limits: { limit_id: "codex",
+      secondary: { used_percent: 25, window_minutes: 10080, resets_at: Math.floor(now / 1000) + 3600 } } },
+  }) + "\n");
+  const codex = capacity => collectByMethod({ id: "codex" }, "passive",
+    { CODEX_HOME: dir, USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY: capacity }, forbidden, now);
+  assert.deepEqual(converted((await codex("900000000"))[0]), [225_000_000]);
+  assert.deepEqual(converted((await codex(""))[0]), []);
+
+  const file = join(dir, "kimi.json");
+  await writeFile(file, JSON.stringify({ capturedAt: new Date(now - 1000).toISOString(),
+    report: { usage: { used: 20, limit: 100 } } }));
+  const [kimi] = await collectByMethod({ id: "kimi" }, "passive",
+    { USAGE_HUB_KIMI_QUOTA_FILE: file, USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY: "250000000" }, forbidden, now);
+  assert.deepEqual(converted(kimi), [50_000_000]);
+  assert.equal(kimi.tokenUsage, kimi.tokenEstimates[0]);
+});
+
 test("Codex reads quota-only events, skips unrelated limits and drops expired windows", async t => {
   const dir = await folder(t);
   await mkdir(join(dir, "sessions"));
@@ -112,6 +137,42 @@ test("Antigravity accepts a saved report without starting agy", async t => {
 test("old preferences keep their behavior, policy changes reset caches and invalid policies fail closed", () => {
   const config = method => sourceConfiguration("codex", { sources: { codex: { method } } }, {});
   assert.equal(config(undefined).method, "default");
+  assert.equal(config(undefined).problem, null);
   assert.notEqual(config("passive").revision, config("active").revision);
-  assert.throws(() => config("typo"));
+  assert.equal(config("typo").mode, "off");
+  assert.match(config("typo").problem, /"method"/);
+});
+
+test("a word the settings file may not hold turns that source off, never on", () => {
+  // Written by hand, as the docs describe for a second account. Read as
+  // "auto", any of these would keep asking an account the user switched off.
+  for (const mode of ["Off", "disabled", "paused", "ON", null]) {
+    const source = sourceConfiguration("claude", { sources: { claude: { mode } } }, {});
+    assert.equal(source.mode, "off", String(mode));
+    assert.match(source.problem, /"mode"/);
+    // Fable is read with Claude's sign-in, so it stops with it.
+    assert.equal(sourceConfiguration("claude-fable", { sources: { claude: { mode } } }, {}).mode, "off");
+  }
+});
+
+test("one source with a bad entry says so on its card, and the others are still read", async t => {
+  const dir = await folder(t);
+  const file = join(dir, "muse.json");
+  await writeFile(file, JSON.stringify({
+    weeklyRemaining: 80, resetDate: "2031-06-01", bonusTokens: 0, updatedAt: "2031-05-30T08:00:00.000Z",
+  }));
+  const desktop = { sources: {
+    grok: { method: "turbo" },
+    deepseek: { accounts: [{ key: "b", method: "sometimes", values: { DEEPSEEK_API_KEY: "synthetic-key" } }] },
+  } };
+  const cards = await collectLocalProviders({ USAGE_HUB_PROVIDERS: "muse", USAGE_HUB_MUSE_FILE: file }, { desktop });
+  assert.deepEqual(cards.map(({ id, state }) => [id, state]), [
+    ["muse", "ready"],
+    ["deepseek--b", "needs_configuration"],
+    ["grok", "needs_configuration"],
+  ]);
+  for (const { message } of cards.slice(1)) assert.match(message, /"method".*desktop-connections\.json/);
+
+  const listed = await describeSources(desktop, {}, { ask: forbidden });
+  assert.match(listed.find(({ id }) => id === "grok").problem, /"method"/);
 });
