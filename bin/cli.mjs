@@ -24,11 +24,6 @@ import {
   parseCliArgs,
 } from "./cli-args.mjs";
 import { serveDashboard } from "./dashboard-server.mjs";
-import {
-  runConfigureCapacity,
-  runConfigureKimi,
-  runConfigureProvider,
-} from "./configure-lib.mjs";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -65,6 +60,7 @@ Commands:
                  ai-usage-hub configure openai-api   (or openrouter, deepseek,
                                              opencode-go, github-copilot)
                  ai-usage-hub configure capacity <codex|kimi> <tokens|clear>
+               Without a terminal, each answer is read as a line of input.
 
 Options:
   -h, --help       Show this help.
@@ -277,7 +273,11 @@ function runMenubar() {
 async function runConfigure(commandArgs) {
   const [target, ...rest] = commandArgs;
   const normalized = target?.trim().toLowerCase();
-  if (!normalized || !CONFIGURE_TARGETS.includes(normalized)) {
+  const capacity = normalized === "capacity";
+  if (
+    !CONFIGURE_TARGETS.includes(normalized) ||
+    rest.length > (capacity ? 2 : 0)
+  ) {
     console.error(
       "Usage: ai-usage-hub configure <kimi|openai-api|openrouter|deepseek|opencode-go|github-copilot>",
     );
@@ -286,23 +286,20 @@ async function runConfigure(commandArgs) {
     );
     process.exit(2);
   }
-  if (normalized === "kimi") {
-    process.exit(
-      await runConfigureKimi({ commandHint: '"ai-usage-hub configure kimi"' }),
-    );
-  }
-  if (normalized === "capacity") {
-    process.exit(
-      await runConfigureCapacity(rest[0], rest[1], {
-        usageCommand:
-          "ai-usage-hub configure capacity <codex|kimi> <weekly token capacity|clear>",
-      }),
-    );
-  }
+  // Loaded only here: it reaches into the collector's sources, which an older
+  // Node.js cannot parse, and the version check above has to run there too.
+  const { runConfigureCapacity, runConfigureProvider } = await import(
+    "./configure-lib.mjs"
+  );
   process.exit(
-    await runConfigureProvider(normalized, {
-      exampleCommand: "ai-usage-hub configure openrouter",
-    }),
+    capacity
+      ? await runConfigureCapacity(rest[0], rest[1], {
+          usageCommand:
+            "ai-usage-hub configure capacity <codex|kimi> <weekly token capacity|clear>",
+        })
+      : await runConfigureProvider(normalized, {
+          exampleCommand: "ai-usage-hub configure openrouter",
+        }),
   );
 }
 

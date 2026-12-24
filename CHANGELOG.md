@@ -150,6 +150,15 @@ the version links below resolve once their tags are pushed.
   when the built pages are missing, as in a source checkout that was never
   built. `/display/` now leads to `/display`, as it does on the hosted
   dashboard.
+- `ai-usage-hub configure`: arrow keys and Ctrl-U now edit a hidden answer
+  instead of being saved into the key, and answers pasted together reach their
+  own questions. Without a terminal each answer is read as a line of input. The
+  Kimi Code flow names the file it writes like the others. A GitHub user name
+  and a credit limit are checked, a blank limit keeps the saved one and `none`
+  removes it. A weekly capacity may be written `10,000,000`, `10_000_000` or
+  `10M`, and no longer as `0x10` or `1e6`. An env file that is a link stays a
+  link, one that cannot be written is reported in one line, and a mistake in
+  the command exits with status 2.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer

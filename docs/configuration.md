@@ -158,7 +158,8 @@ to show it.
 ### Kimi Code
 
 ```bash
-npm run configure:kimi
+npx ai-usage-hub configure kimi
+npm run configure:kimi            # the same, from a source checkout
 ```
 
 The helper hides input and updates only `KIMI_CODE_API_KEY` in
@@ -171,15 +172,20 @@ Each optional adapter is enabled automatically only after its required
 configuration exists:
 
 ```bash
-npm run configure:provider -- openai-api
-npm run configure:provider -- openrouter
-npm run configure:provider -- deepseek
-npm run configure:provider -- opencode-go
-npm run configure:provider -- github-copilot
+npx ai-usage-hub configure openai-api
+npx ai-usage-hub configure openrouter
+npx ai-usage-hub configure deepseek
+npx ai-usage-hub configure opencode-go
+npx ai-usage-hub configure github-copilot
 ```
 
+From a source checkout, `npm run configure:provider -- openai-api` and the
+others run the same flows.
+
 The helper hides secret fields and updates `~/.usage-hub/env` with mode `0600`.
-It never prints a saved key.
+It never prints a saved key. Without a terminal it reads each answer as one line
+of input, so a script can pipe a key in. An optional answer left blank keeps
+what is saved, and `none` removes it.
 
 - **OpenAI API** requires an Admin API Key with access to Organization Usage.
   It reports exact model tokens and requests over the past seven days. A normal
