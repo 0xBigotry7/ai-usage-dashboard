@@ -130,8 +130,16 @@ the version links below resolve once their tags are pushed.
   Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging,
   published benchmark references, exportable cards and opt-in community
   standings with read-only comparisons, explicit submission and withdrawal.
-- New share cards. Each level has its own aurora, drawn from your usage: one curtain of light per model, stronger with more tokens. Portrait, square and wide, in all eight languages, to copy, share or save. The Mac app opens the same card for the period you picked, and its levels now go up to Titan.
-- The League view (Token usage, History, Leaderboards, Model trends, Models and Circles) speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back. The report page around it at `/league/`, with the scan, the cards and the Community tab, is in English.
+- New share cards. Each level has its own aurora, drawn from your usage: one
+  curtain of light per model, stronger with more tokens. Portrait, square and
+  wide, in all eight languages, to copy, share or save. The Mac app opens the
+  same card for the period you picked, and its levels now go up to Titan.
+- The League view (Token usage, History, Leaderboards, Model trends, Models and
+  Circles) speaks the app's eight languages, laid out right to left in Arabic.
+  In the Mac app it follows the language chosen there, in a browser the
+  browser's. The report page around it at `/league/`, with the scan, the cards
+  and the Community tab, speaks the same eight languages, and a menu on either
+  page changes the language and remembers the choice.
 
 **Documentation**
 
@@ -140,6 +148,12 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- A League scan reads every account of a source on this machine, not only the
+  first, and shows their sum. Totals grow for anyone with more than one
+  account.
+- The League opens with what it needs from you: until local logs have been
+  read, Token usage and History offer the button that reads them, in place of a
+  page of dashes, and the view fills in without leaving it.
 - Sources that have a vendor CLI now ask that CLI for usage instead of handling
   its token, because the CLI owns and renews its own sign-in. Claude Code
   answers a `get_usage` control request when `USAGE_HUB_CLAUDE_BIN` is set, with
@@ -165,6 +179,12 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- The overview's list of limits at the alert line gives each a line of its own
+  and shortens a long account name in the middle, so its percentage stays in
+  view. The tooltip has them all.
+- A collector that cannot read its connection settings reads no source, yet the
+  web dashboard and the macOS app went on saying that it was collecting. Both
+  now show the reason, over the cards from before.
 - `ai-usage-hub` stops with one line and exit status 1 when the dashboard port
   is taken, instead of showing its address and opening the browser on whatever
   program holds the port. It waits for its own collector before it shows the
@@ -491,6 +511,42 @@ the version links below resolve once their tags are pushed.
   plain message when the collector is not running. Manage says that opening the
   League starts a daily download from tokscale.ai, and switching the League off
   asks the collector to stop it.
+- Web dashboard: the refresh countdown reaches zero when the page reads again,
+  also after a manual refresh, and the page looks again every 10 seconds while
+  the collector does not answer, where it could wait a minute. Refresh keeps the
+  keyboard focus, one refresh runs at a time, `/display` shows that it is
+  refreshing, and Retry says "Retrying…". A signed-out hosted page asks nothing
+  until the view code is entered, and its shortcuts wait as well.
+- Web dashboard: the bars on a card are the past 24 hours, one per hour, with a
+  gap where nothing was read; a manual entry has none. A limit whose reset has
+  passed reads "Reset passed" instead of "Stale · just now", and its old figure
+  no longer warns; a limit with nothing left is "used up", not "low quota". A
+  sliver shows as "<1%" or ">99%", an overdrawn balance as "-$3.20", a round
+  countdown as "in 1h". A source that only counts tokens shows the count on its
+  card. The status line names the source and limit of the next reset, says how
+  old the snapshot is once two reads have been missed, and counts hidden
+  sources. An outage is explained once, not in two panels.
+- Web dashboard: token details give a model's share to one decimal, say
+  "1 session" and "1 request", and no longer print internal field names. In a
+  narrow card the line beside a total goes below it whole instead of breaking
+  in the middle of a phrase.
+- Web dashboard: Escape closes Manage and returns to its button, shortcuts work
+  again after ticking a checkbox there, and settings changed in one tab reach
+  the others. The skip link lands on the content, a source's name is read once,
+  and the page says so when JavaScript is off. An address with no page gets a
+  page in the dashboard's look with the way back. The picture used in link
+  previews is 1200×630 and a sixth of its size.
+- `/display`: the tab is titled "Display". Keep awake is remembered on this
+  device and comes back after the screen was locked; where a browser cannot
+  keep the screen awake or go full screen, the button says so or is left out.
+  A prepaid source leads with its balance, a manual entry is marked MANUAL, a
+  source that only counts tokens shows the count, and the clock turns on the
+  minute.
+- Hosted dashboard: several accounts of one source stay together, in the local
+  page's order. An overdrawn balance is no longer shown as 0. The sign-in takes
+  only the page's own small JSON request. Pictures and scripts carry the same
+  security headers as pages, and `/_vinext/image` no longer answers 500. The
+  schema file can be applied again to a database that already has the tables.
 - AI Usage League: joining a private circle by invitation works on the reference
   service. It used to answer "Expired or full" and leave a member nobody could
   use.
@@ -561,9 +617,164 @@ the version links below resolve once their tags are pushed.
   browser, the Mac app sidebar, the Mac app’s Cards & settings) is a separate
   client with its own credential and circle keys; the Community tab names the
   client it is open in, and the guide says what to do if you have used several.
+- The collector says in one sentence why it cannot start: a `USAGE_HUB_PORT`
+  that is no port, a port reserved for the system, a `USAGE_HUB_HOST` that is
+  not this computer's. These were Node stack traces. It prints the address it
+  really listens on, asks no vendor anything before it listens, and writes a
+  line to the log when it stops, with the reason.
+- The collector's API answers `HEAD` like `GET` without a body, and a known
+  address asked with the wrong method answers 405 with `Allow` instead of 404.
+  The codes `not_found` and `muse_not_configured` replace two sentences in the
+  `error` field.
+- A history database or private env file that stays unreadable is reported in
+  the log once, not every minute; a poll interval below the minimum is
+  mentioned when it is raised; a Muse entry that could not be saved leaves its
+  reason in the log.
+- Before the first turn of the day, "Tokens recorded today" says 0 and each
+  card keeps its Today row. It said "Not available", as for a source whose logs
+  cannot be read, and the row was gone until something was used.
+- A token capacity set with `configure capacity`, or changed in
+  `~/.usage-hub/env`, shows on the next round or **Refresh**, not up to five
+  minutes later.
+- A Claude Code project folder that is a link to a folder kept elsewhere is
+  counted. It was passed over without a word, and the totals were short by it.
+- The collector gives back the memory of an AI Usage League scan ten minutes
+  after the last one. It kept every record it had read until it was stopped.
+- `/api/history` takes `since`, as the hosted dashboard's does: the open web
+  page now fetches the week once and then only what is new, a few kilobytes in
+  place of megabytes.
+- The history database is written to only when a reading changed, and a round
+  is stored in one step. With 16 cards the collector wrote about 600 MB a day
+  to keep 1 MB of history; it now writes a fiftieth of that. A database that
+  another program holds for a moment is waited for instead of losing the
+  reading.
+- A vendor that answers HTTP 429 is no longer asked again three seconds later.
+- `USAGE_HUB_GROK_BIN`, `USAGE_HUB_AGY_BIN` or `USAGE_HUB_CLAUDE_BIN` pointing at
+  nothing that can be run says so on the card, as a setting to correct. It was
+  shown as `spawn … ENOENT` and retried like an outage. A Claude Code that exits
+  before it answers passes on what it said, such as the option an older version
+  does not know.
+- A 403 from a proxy or a firewall is shown as "Access blocked (HTTP 403)" and
+  tried again, instead of telling you that your key or sign-in was refused.
+- `KIMI_CODE_BASE_URL` may be the API's address, its `/coding` or `/coding/v1`
+  part, or the usage endpoint itself. One with a query, or without `https://`,
+  is named on the card instead of being asked at a mangled address or shown as
+  "Invalid URL".
+- `USAGE_HUB_PROVIDERS` and `USAGE_HUB_DISABLE_PROVIDERS`: a name that is no
+  source's is reported in the log with the valid ones, which the configuration
+  guide now lists, and `;` or a space separates as well as a comma. A list that
+  names `claude` keeps the Fable ring on the Claude card.
+- An OpenRouter key without a spending limit no longer reports a monthly reset,
+  which the web dashboard showed as the next reset to wait for.
+- Smaller corrections to what sources say: Copilot's "Credits by model" says how
+  many models it leaves out; "1 model request" for OpenAI; the Antigravity note
+  about untouched limits only when there is one; the OpenCode Go card names a
+  command that works without a source checkout; a wrongly typed list in a Kimi
+  or OpenAI answer is "an unexpected answer", not a JavaScript error; a line of
+  `agy usage` that cannot be read, a token capacity that is not a number, and
+  a prepaid balance each leave a correct line in the log.
+- The Claude status-line helper leaves an empty line and one sentence when its
+  input is not what Claude Code sends, instead of a stack trace after every
+  reply.
+- The Muse form keeps what was typed when an entry is refused, says which field
+  to correct, and offers only dates it accepts. It follows a light system
+  appearance, its buttons no longer break over two lines on a phone, and
+  figures such as `0x10` or `1e9` are refused instead of read as numbers.
+
+- **League, smaller things.** The monthly reference on the report page is now
+  Jellyfish's AI Engineering Trends, December 2026 edition (median developer
+  61M tokens a week in November 2026), compared with the month's weekly
+  average; the Q1 2026 figures it replaces were about five times lower. A circle
+  board below its minimum counts scores instead of members and says whether
+  yours has arrived. Removing a member revokes the open invitation. Counts take
+  the singular ("1 member", "1 day"), relative times and "and 3 more" follow
+  each language, and errors in Circles are no longer shown in the colour of
+  success. A view left open over midnight UTC moves on to the new day, Groups
+  no longer changes the board chosen for the other lists, and a period chosen
+  inside a profile keeps the list behind it. Sources in the credits are links,
+  avatars that GitHub does not deliver say so, and a long device name no longer
+  pushes the table off a phone. On the report page, browser Back returns from
+  the League view, deleting one tool's saved history keeps the other tools, the
+  imported files and the fee, the fee takes cents, an import too large to count
+  is refused whole, the review dialogs have Cancel, and "Too many requests" is
+  told apart from an unreachable server. Scans asked for at the same moment
+  wait their turn instead of failing, a linked Kimi sessions folder marks the
+  report partial, and text from public profiles can no longer reverse its
+  reading order. Device exports and card files have dated, uniform names.
+  A language chosen in the League view changes the report page at once, and
+  the other way round. Short figures on the report page round as they do in
+  the League view (8.25M, where it said 8.24M). In Arabic the weekday column
+  of the year calendar shows whole names and the phone pager stays on one
+  line. The collector answers `HEAD` for the League's files and `405` with
+  `Allow` for a wrong method.
+  The League service names what is wrong with a request, sends `Retry-After`
+  with 429, refuses nicknames made of invisible letters, and expires old
+  standings on a database without circle tables. Operators: apply
+  `league/circles.sql` again (one new index) and deploy the Worker.
+- macOS, wording and numbers: money keeps its cents (`$8.40`) and token counts
+  are written one way, as on the web dashboard; one source or session is no
+  longer "1 sources" or "1 sessions"; a reset is written the same way on every
+  line of a page; a card says "left" throughout; the pace line reads "at this
+  rate, N% used by the reset" and is left out for a limit not yet used or
+  already used up; the alert setting says it counts what is used.
+- macOS, languages: Arabic keeps a percent sign on the right side of its number
+  inside a sentence; French sets its no-break space before `:`, `;`, `?`, `!`
+  and `%` everywhere; Korean no longer shows the "은(는)" placeholder; Chinese
+  writes "Token" one way; Japanese, Korean and Traditional Chinese each use one
+  term where they used two; the pace line says "used" in every language; the
+  demo's own words and the League's **Save PNG…** are translated.
+- macOS, alerts and status: a quota alert is sent once per cycle even when the
+  reading hovers at the threshold or the source reports the reset a few seconds
+  differently; a notification opens the dashboard, and the update reminder
+  opens **Settings › General**; "Local collector disconnected" goes as soon as
+  the collector answers again; only the collector's own status turns the
+  header orange; a failed history read is tried again at the next reading and
+  is not shown as a fault while collecting is stopped; the menu bar item's
+  tooltip leaves out sources without a limit; **Launch at login** shows when
+  macOS still wants its approval.
+- macOS, layout: in Arabic the header's buttons keep clear of the window's
+  close, minimize and zoom buttons; the icon strip's edge no longer runs
+  through the zoom button; a card that fits at the end of the row is not
+  dimmed; a history chart's legend names only the lines it draws; the
+  Pay-as-you-go page is aligned like the others; an extra account's mark moves
+  as its source's does; the ring around an account number is no longer
+  see-through in exported pictures; the card order list can be worked with
+  VoiceOver (**Move up**, **Move down**).
+- macOS, updates: release notes are shown as plain text without the release's
+  own pull request; a version about to install itself is not announced as one
+  to install by hand; a failed install keeps saying so until that version is
+  installed; a download the server refuses is reported as such; the new copy
+  is fully in place before the old one is moved away; requests carry no
+  cookies; a copy run from source calls itself a development build and offers
+  no update. The problem report writes an extra account as its number, not the
+  key you gave it.
+- macOS, start-up and links: without Node.js the login shell is asked again
+  every ten minutes, not every minute; `aiusage-dashboard://settings` opens
+  **Settings › Other places** while the widget's readings are off, and
+  `aiusage-dashboard://notch` opens the dashboard when the notch panel is off;
+  `--demo-page` with an unknown name ends with a message instead of drawing
+  the overview.
+- macOS, what the collector says: its notes and errors with a value in them
+  ("Claude usage endpoint answered HTTP 503.", "Codex sign-in expired 3 hours
+  ago…", "Credits by model: …") and the name of the way a card was read are
+  translated in all eight languages, as the fixed ones were. A token total
+  marked "≈" says why under it, on a source's page and on Token usage. A
+  collector set to a slower round (`USAGE_HUB_POLL_INTERVAL_MS`) is called
+  stalled only after three of its own rounds, not after five minutes. The
+  League's industry reference is Jellyfish's November 2026 median of 61M tokens
+  a week, compared with the month's weekly average, as on the report page.
 
 ### Security
 
+- A web page open on the same computer could overwrite the manual Muse entry:
+  a request whose address began with `//` and the page's own host name passed
+  for the form's own page. Such addresses are no longer read as naming another
+  server, `/api/sources` refuses a request the browser marks as coming from
+  another site or another local port even without an `Origin` header, and JSON
+  answers carry `nosniff`.
+- When `USAGE_HUB_CLOUD_URL` changes while the collector runs, the viewer
+  session of the old dashboard is no longer sent to the new address, and the
+  old dashboard's cards no longer stand in for it during an outage.
 - A malformed request could end the collector, and any web page open on the same
   computer could send one. It is now answered with an error.
 - Asking a vendor's command line for its version no longer hands it the

@@ -18,8 +18,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: "/og.png",
-        width: 1731,
-        height: 909,
+        width: 1200,
+        height: 630,
         alt: "AI Usage Dashboard",
       },
     ],
@@ -37,6 +37,8 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: "#0b0d10",
+  // The page is dark only: native checkboxes and scrollbars follow.
+  colorScheme: "dark",
 };
 
 export default function RootLayout({
@@ -46,7 +48,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <noscript>
+          <p className="noscript-notice">
+            This dashboard needs JavaScript to read and show usage. Turn it on
+            for this page and reload.
+          </p>
+        </noscript>
+        {children}
+      </body>
     </html>
   );
 }

@@ -1,18 +1,26 @@
 import { memo, useMemo } from "react";
-import { formatCountdown, formatUpdated } from "../../lib/format";
+import { formatAge, formatCountdown, formatUpdated } from "../../lib/format";
 import {
   healthSummary,
   lookupReset,
   pickNextReset,
   type ResetLookup,
 } from "../../lib/provider-selectors";
-import { describeLoadFailure, type LoadFailure } from "../../lib/usage-load";
+import {
+  REFRESH_SECONDS,
+  describeLoadFailure,
+  type LoadFailure,
+} from "../../lib/usage-load";
 import type { Provider, UsagePayload } from "../../lib/usage-types";
+
+// Two missed loads: the snapshot on screen is no longer the present.
+const SNAPSHOT_OLD_MS = 2 * REFRESH_SECONDS * 1000;
 
 /** One line for the whole page: is it live, when was it read, what resets next. */
 export const OverviewStrip = memo(function OverviewStrip({
   data,
   providers,
+  hiddenCount,
   resets,
   riskCount,
   now,
@@ -22,6 +30,8 @@ export const OverviewStrip = memo(function OverviewStrip({
   data: UsagePayload | null;
   /** Providers currently visible on the dashboard. */
   providers: Provider[];
+  /** Sources switched off under Manage. */
+  hiddenCount: number;
   resets: ResetLookup;
   riskCount: number;
   /** Ticking clock from useUsageData, so the counts age without new data. */
@@ -33,11 +43,15 @@ export const OverviewStrip = memo(function OverviewStrip({
   const health = useMemo(() => healthSummary(providers, now), [providers, now]);
 
   const nextReset = useMemo(() => {
+    // A window without a reading has no allowance that could come back.
     const upcoming = providers.flatMap((provider) =>
-      provider.windows.map((window) => ({
-        ...lookupReset(resets, provider.id, window),
-        window,
-      })),
+      provider.windows
+        .filter((window) => window.usedPercent !== null)
+        .map((window) => ({
+          ...lookupReset(resets, provider.id, window),
+          provider,
+          window,
+        })),
     );
     return pickNextReset(upcoming, now);
   }, [now, resets, providers]);
@@ -68,10 +82,23 @@ export const OverviewStrip = memo(function OverviewStrip({
       : troubled
         ? "warning"
         : "live";
-  const names = providers.map((provider) => provider.name).join(" · ");
+  const names = [
+    // First, where the line's cut-off end cannot swallow it.
+    hiddenCount && providers.length ? `${hiddenCount} hidden` : "",
+    ...providers.map((provider) => provider.name),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const snapshotOld =
+    Boolean(data?.generatedAt) &&
+    now - Date.parse(data?.generatedAt || "") > SNAPSHOT_OLD_MS;
 
   return (
-    <section className="overview-strip" aria-label="Collector status">
+    <section
+      className="overview-strip"
+      id="main-content"
+      aria-label="Collector status"
+    >
       <div>
         <span className={`overview-strip__dot overview-strip__dot--${tone}`} />
         <p>
@@ -88,14 +115,28 @@ export const OverviewStrip = memo(function OverviewStrip({
       </div>
       <div className="overview-strip__reset">
         <span className="eyebrow">{hosted ? "Last upload" : "Collector checked"}</span>
-        <strong>{formatUpdated(data?.generatedAt || null)}</strong>
+        <div className="overview-strip__figure">
+          <strong>{formatUpdated(data?.generatedAt || null)}</strong>
+          {snapshotOld ? (
+            <small className="overview-strip__old">
+              {formatAge(data?.generatedAt || null, now)}
+            </small>
+          ) : null}
+        </div>
       </div>
       <div className="overview-strip__reset">
         <span className="eyebrow">Next reset</span>
-        <strong>
-          {nextReset?.estimated ? "est. " : ""}
-          {nextReset ? formatCountdown(nextReset.resetsAt, now) : "waiting for data"}
-        </strong>
+        <div className="overview-strip__figure">
+          <strong>
+            {nextReset?.estimated ? "est. " : ""}
+            {nextReset ? formatCountdown(nextReset.resetsAt, now) : "waiting for data"}
+          </strong>
+          {nextReset ? (
+            <small>
+              {nextReset.provider.name} · {nextReset.window.label}
+            </small>
+          ) : null}
+        </div>
       </div>
       <div className="privacy-lock">
         <span aria-hidden="true">●</span>

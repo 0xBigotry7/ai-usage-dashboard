@@ -1,10 +1,9 @@
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { formatAge, formatClock } from "../../lib/format";
 import { healthSummary, type ResetLookup } from "../../lib/provider-selectors";
 import { describeLoadFailure, type LoadFailure } from "../../lib/usage-load";
 import type { Provider, UsagePayload } from "../../lib/usage-types";
-import { REFRESH_SECONDS } from "../hooks/use-usage-data";
 import { useWakeLock } from "../hooks/use-wake-lock";
 import { DisplayProviderTile } from "./DisplayProviderTile";
 import { RefreshCountdown } from "./RefreshCountdown";
@@ -18,6 +17,8 @@ const PAGE_SECONDS = 8;
 // A page dot is a 24px target. Past this many they no longer fit beside the
 // footer's text on a 480px panel, and a counter takes their place.
 const MAX_PAGE_DOTS = 6;
+
+const subscribeToNothing = () => () => {};
 
 function fitScreen() {
   const scale = Math.max(
@@ -54,7 +55,8 @@ export function DedicatedDisplay({
   hosted,
   shortcutsEnabled,
   now,
-  refreshSignal,
+  nextPollAt,
+  refreshing,
   warningThreshold,
   onRefresh,
 }: {
@@ -69,7 +71,10 @@ export function DedicatedDisplay({
   shortcutsEnabled: boolean;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
-  refreshSignal: number;
+  /** When the next automatic load is due; null before the first one. */
+  nextPollAt: number | null;
+  /** A refresh the reader asked for is running. */
+  refreshing: boolean;
   warningThreshold: number;
   onRefresh: () => void;
 }) {
@@ -78,8 +83,14 @@ export function DedicatedDisplay({
   const [paused, setPaused] = useState(false);
   // A reader who is choosing a page, or pointing at a tile, keeps it.
   const [held, setHeld] = useState(false);
-  const { wakeLockActive, toggleWakeLock } = useWakeLock();
+  const { wakeLockActive, wakeLockSupported, toggleWakeLock } = useWakeLock();
   const [fullscreen, setFullscreen] = useState(false);
+  // Safari on an iPhone has no full screen for a page: no button there.
+  const fullscreenAvailable = useSyncExternalStore(
+    subscribeToNothing,
+    () => Boolean(document.fullscreenEnabled),
+    () => true,
+  );
   const [clock, setClock] = useState("--:--");
 
   useEffect(() => {
@@ -99,10 +110,15 @@ export function DedicatedDisplay({
   }, []);
 
   useEffect(() => {
-    const updateClock = () => setClock(formatClock(new Date()));
+    // Each tick is set for the turn of the next minute, so the clock changes
+    // with the wall clock and not up to half a minute after it.
+    let timer: number;
+    const updateClock = () => {
+      setClock(formatClock(new Date()));
+      timer = window.setTimeout(updateClock, 60_000 - (Date.now() % 60_000));
+    };
     updateClock();
-    const timer = window.setInterval(updateClock, 30_000);
-    return () => window.clearInterval(timer);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const pageCount = Math.max(1, Math.ceil(providers.length / pageSize));
@@ -174,8 +190,8 @@ export function DedicatedDisplay({
             <i />
             <i />
           </span>
-          <span>
-            <strong>AI USAGE</strong>
+          <div>
+            <h1>AI USAGE</h1>
             {/* Read out when the collector goes away or comes back, as the
                 alert on the main page is. */}
             <small
@@ -184,54 +200,73 @@ export function DedicatedDisplay({
             >
               {problem
                 ? problem.title
-                : health.stale || health.unavailable
-                  ? health.text
-                  : `${providers.length} ${providers.length === 1 ? "source" : "sources"} live`}
+                : !data?.generatedAt
+                  ? hosted
+                    ? "Waiting for data"
+                    : "Waiting for collector"
+                  : !providers.length
+                    ? "Nothing to show"
+                    : health.stale || health.unavailable
+                      ? health.text
+                      : `${providers.length} ${providers.length === 1 ? "source" : "sources"} live`}
             </small>
-          </span>
+          </div>
         </div>
         <div className="display-clock">
           <strong>{clock}</strong>
           <small>
             refresh in{" "}
-            <RefreshCountdown key={refreshSignal} seconds={REFRESH_SECONDS} />
+            <RefreshCountdown key={nextPollAt} deadline={nextPollAt} />
           </small>
         </div>
-        <nav className="display-actions" aria-label="Display controls">
+        <div className="display-actions" role="group" aria-label="Display controls">
           <button
             type="button"
             className={wakeLockActive ? "is-active" : ""}
             onClick={() => void toggleWakeLock()}
             aria-pressed={wakeLockActive}
+            aria-disabled={!wakeLockSupported}
             aria-label="Keep the screen awake"
-            title="Keep the screen awake"
+            title={
+              wakeLockSupported
+                ? "Keep the screen awake"
+                : "This browser cannot keep the screen awake. It needs a recent browser and an https:// or localhost address."
+            }
           >
             <i aria-hidden="true">☀</i>
             <span>Awake</span>
           </button>
+          {fullscreenAvailable ? (
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+            >
+              <i aria-hidden="true">⛶</i>
+              <span>{fullscreen ? "Exit full screen" : "Full screen"}</span>
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={() => void toggleFullscreen()}
-            aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+            onClick={onRefresh}
+            aria-disabled={refreshing}
+            aria-label={refreshing ? "Refreshing" : "Refresh"}
           >
-            <i aria-hidden="true">⛶</i>
-            <span>{fullscreen ? "Exit full screen" : "Full screen"}</span>
-          </button>
-          <button type="button" onClick={onRefresh} aria-label="Refresh">
-            <i aria-hidden="true">↻</i>
-            <span>Refresh</span>
+            <i aria-hidden="true">{refreshing ? "···" : "↻"}</i>
+            <span>{refreshing ? "Refreshing" : "Refresh"}</span>
           </button>
           <Link href="/" aria-label="Dashboard">
             <i aria-hidden="true">☷</i>
             <span>Dashboard</span>
           </Link>
-        </nav>
+        </div>
       </header>
 
       {/* Not a live region: the pages turn every eight seconds, and a screen
           reader would read every tile out again each time. */}
       <div
         className="display-grid"
+        id="main-content"
         style={
           {
             "--display-columns": Math.max(1, visible.length),

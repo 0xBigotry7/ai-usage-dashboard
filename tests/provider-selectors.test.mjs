@@ -72,9 +72,13 @@ register(`data:text/javascript,${encodeURIComponent(`
 
 const { buildCopySummary } = await import("../lib/copy-summary.ts");
 const {
-  formatAge, formatProviderBalance, formatQuotaReset, formatRunway, formatSpend, formatUpdated,
+  formatAge, formatBalance, formatClock, formatCountdown, formatPercent, formatProviderBalance, formatQuotaReset, formatRunway,
+  formatSpend, formatUpdated,
 } = await import("../lib/format.ts");
 const {
+  buildTrendBars,
+  describeTrend,
+  getPeakWindow,
   getPrimaryWindow,
   getTightestWindows,
   healthSummary,
@@ -84,11 +88,15 @@ const {
   providerHealth,
   providerRisk,
   providerStateLabel,
+  riskLabel,
   sourceOf,
+  staleLabel,
+  windowRisk,
 } = await import("../lib/provider-selectors.ts");
-const { sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
+const { mergeRemoteProviderRows, sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 const {
-  describeLoadFailure, mergeHistory, readUsagePayload, requestHistory, requestUsage, stopLeagueDownloads,
+  describeLoadFailure, isSignedOut, mergeHistory, nextPollDelay, readUsagePayload, requestHistory, requestUsage, stoppedCollector,
+  stopLeagueDownloads,
 } = await import("../lib/usage-load.ts");
 const { buildGauge } = await import("../collector/gauge.mjs");
 
@@ -142,6 +150,25 @@ test("a window past its reset makes the reading stale; a manual snapshot lasts u
   assert.equal(isProviderStale(ended, now), true);
 });
 
+test("a limit past its reset says so, and its old figure neither warns nor leads", () => {
+  const spent = weekly({ id: "five_hour", usedPercent: 97, resetsAt: minutesAgo(5) });
+  const read = provider("codex", { windows: [spent, weekly()] });
+  // The weekly limit leads the card and is current: only the spent one is out.
+  assert.equal(getPeakWindow(read, now).id, "weekly");
+  assert.equal(windowRisk(spent, 80, now), "normal");
+  assert.equal(providerRisk(read, 80, now), "normal");
+  assert.equal(providerRisk(provider("codex", { windows: [weekly({ usedPercent: 97 })] }), 80, now), "critical");
+
+  // Read a minute ago, reset since: not "Stale · just now".
+  assert.equal(staleLabel(provider("codex", { windows: [weekly({ resetsAt: minutesAgo(5) })] }), now), "Reset passed");
+  assert.equal(staleLabel(provider("codex", { updatedAt: minutesAgo(90) }), now), "Stale · 1h ago");
+});
+
+test("a limit with nothing left is called used up, not low", () => {
+  assert.equal(riskLabel(weekly({ usedPercent: 94 })), "low quota");
+  assert.equal(riskLabel(weekly({ usedPercent: 100 })), "used up");
+});
+
 test("a source that is not ready is never counted or labelled as live", () => {
   const broken = provider("cursor", { state: "error", windows: [], updatedAt: minutesAgo(1) });
   const waiting = provider("claude-fable", { state: "auth_error", windows: [], updatedAt: minutesAgo(40 * 60) });
@@ -176,6 +203,20 @@ test("the copied summary reports what is left and flags readings that are not cu
   });
   assert.match(text, /Codex: Weekly 80% remaining$/m);
   assert.match(text, /Claude: Weekly 80% remaining · stale, read 2d ago$/m);
+});
+
+test("the copied summary says a reset has passed instead of counting down to the past", () => {
+  const text = buildCopySummary({
+    generatedAt: minutesAgo(0),
+    resets: new Map(),
+    providers: [
+      provider("Codex", {
+        updatedAt: new Date(Date.now() - 60_000).toISOString(),
+        windows: [weekly({ resetsAt: new Date(Date.now() - 300_000).toISOString() })],
+      }),
+    ],
+  });
+  assert.match(text, /Codex: Weekly 80% remaining · reset passed, awaiting refresh$/m);
 });
 
 test("the copied summary keeps the marks that say a figure is an estimate", () => {
@@ -215,6 +256,20 @@ test("money keeps its cents; credits and bare counts keep the short form", () =>
   ]) {
     assert.equal(formatProviderBalance({ label: "", value, unit }), expected);
   }
+});
+
+test("a sliver is not rounded to nothing, a debt keeps its sign, and a round countdown drops its zero", () => {
+  assert.deepEqual([0, 0.4, 0.6, 99.4, 99.6, 100].map((value) => formatPercent(value)), [
+    "0%", "<1%", "1%", "99%", ">99%", "100%",
+  ]);
+  assert.equal(formatBalance(-3.2, "USD"), "-$3.20");
+  assert.equal(formatBalance(-50, "CNY"), "-¥50.00");
+  const at = (minutes) => new Date(now + minutes * 60_000).toISOString();
+  assert.deepEqual([59, 60, 61, 24 * 60, 25 * 60].map((minutes) => formatCountdown(at(minutes), now)), [
+    "in 59m", "in 1h", "in 1h 1m", "in 1d", "in 1d 1h",
+  ]);
+  // A 12-hour clock has no leading zero.
+  assert.equal(formatClock(new Date(2026, 0, 1, 21, 58)), "9:58 PM");
 });
 
 test("figures and dates are written in English whatever the system language", () => {
@@ -295,6 +350,12 @@ test("the cloud validator drops a token estimate that lacks the numbers it is ma
   // Counts nobody sent are left out rather than shown as "0 sessions".
   assert.equal("sessionCount" in estimates([logs])[0], false);
   assert.equal(estimates([{ ...logs, sessionCount: 4 }])[0].sessionCount, 4);
+  // The reason a count is approximate travels with it, and is not made up.
+  assert.equal("coverageNote" in estimates([logs])[0], false);
+  assert.equal(
+    estimates([{ ...logs, coverageNote: "Some session log files could not be read." }])[0].coverageNote,
+    "Some session log files could not be read.",
+  );
 });
 
 test("a refused entry does not push a good one off the end of an upload", () => {
@@ -325,6 +386,21 @@ test("the cloud validator lets a prepaid source and its spend through unchanged"
     Object.keys(sanitizedPrepaid({ spend: spendFixture({ note: "x" }) }).spend).sort(),
     Object.keys(spendFixture()).sort(),
   );
+});
+
+test("the hosted page keeps an overdrawn balance, fits a short name to its tile, and lists accounts beside their source", () => {
+  assert.equal(sanitizedPrepaid({ balance: { label: "Balance", value: -50, unit: "CNY" } }).balance.value, -50);
+  // The short name fits the logo tile, and an emoji is not cut in half.
+  assert.equal(sanitizedPrepaid({ shortName: "WWWWWWWW" }).shortName, "WWW");
+  assert.equal(sanitizedPrepaid({ shortName: "🚀🔥✨👩" }).shortName, "🚀🔥✨");
+
+  const row = (id) => ({ id, payload: JSON.stringify(provider(id)), receivedAt: minutesAgo(0) });
+  const { providers } = mergeRemoteProviderRows(
+    ["zeta", "claude--b", "kimi", "codex--w", "claude", "alpha", "codex"].map(row),
+  );
+  assert.deepEqual(providers.map(({ id }) => id), [
+    "codex", "codex--w", "claude", "claude--b", "kimi", "alpha", "zeta",
+  ]);
 });
 
 test("the cloud validator refuses a billing mark or spend figure it cannot vouch for", () => {
@@ -602,7 +678,7 @@ const hosted = async (t) => {
   );
   const origin = "https://dashboard.invalid";
   const signIn = await session.POST(new Request(`${origin}/api/session`, {
-    method: "POST", body: JSON.stringify({ code: "view-fixture" }),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "view-fixture" }),
   }));
   const cookie = signIn.headers.get("set-cookie").split(";")[0];
   return {
@@ -677,6 +753,10 @@ test("history can be asked for from a given moment on", async (t) => {
   // No way to reach behind the period, and nonsense is the whole period.
   assert.equal(await points(`?hours=1&since=${encodeURIComponent("2000-01-01T00:00:00Z")}`), 3);
   assert.equal(await points("?hours=168&since=yesterday"), 3);
+  // Unasked, it is the week the collector's own route answers with.
+  await site.push({ generatedAt: recent(5), providers: [provider("kimi", { updatedAt: recent(30 * 60) })] });
+  assert.equal(await points(""), 4);
+  assert.equal(await points("?hours=24"), 3);
 });
 
 test("a database that cannot answer is reported as such, never as a missing collector", async (t) => {
@@ -697,7 +777,9 @@ test("a database that cannot answer is reported as such, never as a missing coll
 test("the sign-in says why it cannot work, apart from a wrong code", async (t) => {
   const { session } = await hosted(t);
   const signIn = async (url, code = "view-fixture") => {
-    const response = await session.POST(new Request(url, { method: "POST", body: JSON.stringify({ code }) }));
+    const response = await session.POST(new Request(url, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }),
+    }));
     return [response.status, (await response.json()).error];
   };
   assert.deepEqual(await signIn("https://dashboard.invalid/api/session", "wrong"), [401, "invalid_view_code"]);
@@ -706,4 +788,93 @@ test("the sign-in says why it cannot work, apart from a wrong code", async (t) =
   assert.deepEqual(await signIn("http://dash.localhost:3000/api/session"), [200, undefined]);
   delete process.env.VIEW_TOKEN;
   assert.deepEqual(await signIn("https://dashboard.invalid/api/session"), [503, "view_code_not_configured"]);
+});
+
+test("the sign-in takes only the page's own small JSON request", async (t) => {
+  const { session } = await hosted(t);
+  const signIn = async (body, headers = { "content-type": "application/json" }) => {
+    const response = await session.POST(new Request("https://dashboard.invalid/api/session", {
+      method: "POST", headers, body,
+    }));
+    return [response.status, (await response.json()).error];
+  };
+  const right = JSON.stringify({ code: "view-fixture" });
+  assert.deepEqual(await signIn(right), [200, undefined]);
+  // What a form on another site can send without asking first.
+  assert.deepEqual(await signIn(right, { "content-type": "text/plain" }), [415, "json_required"]);
+  assert.deepEqual(await signIn(right, {}), [415, "json_required"]);
+  assert.deepEqual(await signIn(JSON.stringify({ code: "x".repeat(2_000) })), [413, "payload_too_large"]);
+});
+
+test("the next automatic load comes sooner while there is nothing to show or the collector is gone", () => {
+  const settled = { waiting: false, emptyLoads: 0, failed: false, local: true };
+  assert.equal(nextPollDelay(settled), 60_000);
+  // A collector still on its first round, or not up yet: look again soon, but not for ever.
+  assert.equal(nextPollDelay({ ...settled, waiting: true, emptyLoads: 1 }), 2_000);
+  assert.equal(nextPollDelay({ ...settled, waiting: true, emptyLoads: 31 }), 60_000);
+  // A collector that went away is back within seconds of its restart.
+  assert.equal(nextPollDelay({ ...settled, failed: true, emptyLoads: 1 }), 10_000);
+  assert.equal(nextPollDelay({ ...settled, waiting: true, failed: true, emptyLoads: 31 }), 10_000);
+  // The hosted copy is not asked faster for failing.
+  assert.equal(nextPollDelay({ ...settled, failed: true, emptyLoads: 40, local: false }), 60_000);
+});
+
+test("a hosted page learns that it is signed out from the session route, not from a refused read", async (t) => {
+  const asked = [];
+  let answer = () => Response.json({ authenticated: false });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(String(url));
+    return answer();
+  });
+  assert.equal(await isSignedOut(), true);
+  assert.deepEqual(asked, ["/api/session"]);
+  answer = () => Response.json({ authenticated: true });
+  assert.equal(await isSignedOut(), false);
+  // No answer, or one that says nothing: the data routes report what is wrong.
+  answer = () => new Response("<html>", { status: 502 });
+  assert.equal(await isSignedOut(), false);
+  answer = () => { throw new TypeError("fetch failed"); };
+  assert.equal(await isSignedOut(), false);
+});
+
+test("the 24-hour trend is one bar per hour, ends at the newest reading and leaves a gap where nothing was read", () => {
+  const point = (minutes, usedPercent, extra = {}) => ({
+    providerId: "codex", windowId: "weekly", usedPercent, capturedAt: minutesAgo(minutes), ...extra,
+  });
+  const history = [
+    point(25 * 60, 1),
+    point(23 * 60 + 30, 5),
+    // Asleep from then until three hours ago.
+    point(170, 20), point(125, 22),
+    point(70, 30, { windowId: "five_hour" }),
+    point(62, null),
+    point(55, 40), point(5, 44),
+    point(5, 90, { providerId: "claude" }),
+    point(0, 45),
+  ];
+  const trends = buildTrendBars([provider("codex"), provider("openai-api", { windows: [] })], history);
+  const bars = trends.get("codex");
+  assert.equal(bars.length, 24);
+  // The last reading of each hour, and the newest one last.
+  assert.deepEqual(bars.slice(-3), [22, null, 45]);
+  assert.equal(bars[0], 5);
+  assert.ok(bars.slice(1, 21).every((value) => value === null));
+  assert.equal(describeTrend(bars), "Share used over the past 24 hours, one bar per hour: from 5% to 45%");
+  // One more reading moves nothing but the last bar.
+  assert.deepEqual(buildTrendBars([provider("codex")], [...history, point(-1, 46)]).get("codex").slice(-3), [22, null, 46]);
+  // No headline limit, or no reading in the period: no trend to draw.
+  assert.equal(trends.has("openai-api"), false);
+  assert.equal(buildTrendBars([provider("codex")], [point(30 * 60, 9), point(0, 50, { providerId: "claude" })]).size, 0);
+  assert.equal(buildTrendBars([provider("codex")], []).size, 0);
+});
+
+test("a collector that reads no source says why, over the cards it still has", () => {
+  const stopped = { collector: { version: "1", state: "error", message: "Cannot read the settings." }, providers: [] };
+  assert.deepEqual(describeLoadFailure(stoppedCollector(stopped), false), {
+    title: "Collector reads no source",
+    detail: "Cannot read the settings.",
+  });
+  for (const state of ["online", "attention", "starting"]) {
+    assert.equal(stoppedCollector({ collector: { version: "1", state }, providers: [] }), null);
+  }
 });

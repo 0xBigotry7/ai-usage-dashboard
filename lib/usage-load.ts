@@ -12,6 +12,36 @@ const READ_TIMEOUT_MS = 15_000;
 // A forced round waits for every vendor's command line to answer.
 const REFRESH_TIMEOUT_MS = 60_000;
 
+export const REFRESH_SECONDS = 60;
+// The collector may not be up yet when the page opens, and it answers before
+// its first round of reads is done, with an empty list. A hosted copy may be
+// open before the first upload. Look again soon rather than leave the page
+// blank until the next poll, but not for ever.
+const STARTING_RETRY_MS = 2_000;
+const STARTING_RETRIES = 30;
+// A collector that stopped answering is usually back within seconds: it was
+// restarted or updated. Asking it costs nothing; a hosted copy keeps its pace.
+const FAILED_RETRY_MS = 10_000;
+
+/** How long after a finished load the next automatic one is due. */
+export function nextPollDelay({
+  waiting,
+  emptyLoads,
+  failed,
+  local,
+}: {
+  /** No finished round of readings is held. */
+  waiting: boolean;
+  /** Loads in a row that brought none. */
+  emptyLoads: number;
+  failed: boolean;
+  local: boolean;
+}) {
+  if (waiting && emptyLoads <= STARTING_RETRIES) return STARTING_RETRY_MS;
+  if (failed && local) return FAILED_RETRY_MS;
+  return REFRESH_SECONDS * 1000;
+}
+
 export const HISTORY_HOURS = 168;
 // History rows land on five-minute steps, so asking more often brings nothing
 // new. On the hosted copy every row read counts against the database's daily
@@ -30,7 +60,9 @@ export type LoadFailure =
   /** An HTTP error; `code` is the hosted API's own word for it. */
   | { kind: "status"; status: number; code?: string }
   /** An answer that is not a usage snapshot. */
-  | { kind: "format" };
+  | { kind: "format" }
+  /** The collector answers and has stopped reading its sources. */
+  | { kind: "stopped"; message: string };
 
 export type UsageAnswer =
   | { payload: UsagePayload }
@@ -112,6 +144,16 @@ export function readUsagePayload(value: unknown): UsagePayload | null {
   return { ...value, providers } as unknown as UsagePayload;
 }
 
+/**
+ * A collector that cannot read its settings reads no source either. It still
+ * answers, with the last cards and the reason.
+ */
+export function stoppedCollector({ collector }: UsagePayload): LoadFailure | null {
+  return collector.state === "error"
+    ? { kind: "stopped", message: collector.message ?? "Its terminal output says why." }
+    : null;
+}
+
 // What the trend bars and the reset estimates read from a point.
 function isPoint(value: unknown) {
   return (
@@ -176,6 +218,23 @@ export async function requestUsage({
   }
   const payload = readUsagePayload(body);
   return payload ? { payload } : { failure: { kind: "format" } };
+}
+
+/**
+ * True when the hosted copy says this browser holds no session. Any other
+ * answer, or none, leaves it to the data routes to say what is wrong.
+ */
+export async function isSignedOut() {
+  try {
+    const response = await fetch("/api/session", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    });
+    const body: unknown = await response.json();
+    return isRecord(body) && body.authenticated === false;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -322,5 +381,7 @@ export function describeLoadFailure(
         detail:
           "Something else is answering on port 4317. Stop it, then start the collector with npx ai-usage-hub.",
       };
+    case "stopped":
+      return { title: "Collector reads no source", detail: failure.message };
   }
 }

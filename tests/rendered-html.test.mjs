@@ -67,7 +67,7 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.match(dashboard, /counted over another period on the card/);
   assert.match(dashboard, /History truncated; showing only the most recent data/);
   assert.match(dashboard, /Dashboard display settings/);
-  assert.match(dashboard, /Warning threshold/);
+  assert.match(dashboard, /Warn when used reaches/);
   assert.match(dashboard, /Copy a sanitized usage summary/);
   assert.match(dashboard, /Credentials never leave this machine/);
   assert.match(dashboard, /PRIVATE DISPLAY/);

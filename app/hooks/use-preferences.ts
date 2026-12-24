@@ -24,9 +24,7 @@ export function usePreferences() {
   const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
 
   useEffect(() => {
-    // Defer the localStorage read past hydration so the server-rendered
-    // defaults never disagree with the first client render.
-    const initialTimer = window.setTimeout(() => {
+    function readStored() {
       try {
         const preferences = JSON.parse(
           window.localStorage.getItem(PREFERENCE_KEY) || "{}",
@@ -41,12 +39,24 @@ export function usePreferences() {
             ),
           );
         }
-        if (preferences.shortcutsEnabled === false) setShortcutsEnabled(false);
+        setShortcutsEnabled(preferences.shortcutsEnabled !== false);
       } catch {
         // Invalid local preferences should not block live usage data.
       }
-    }, 0);
-    return () => window.clearTimeout(initialTimer);
+    }
+    // Defer the localStorage read past hydration so the server-rendered
+    // defaults never disagree with the first client render.
+    const initialTimer = window.setTimeout(readStored, 0);
+    // Another tab saved: follow it, or this tab's next save would put its own
+    // older choices back over that one.
+    const followOtherTab = (event: StorageEvent) => {
+      if (event.key === PREFERENCE_KEY) readStored();
+    };
+    window.addEventListener("storage", followOtherTab);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.removeEventListener("storage", followOtherTab);
+    };
   }, []);
 
   function chooseWarningThreshold(value: number) {

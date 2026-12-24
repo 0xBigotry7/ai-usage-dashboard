@@ -19,9 +19,18 @@ export function clamp(value: number) {
   return Math.max(0, Math.min(100, value));
 }
 
+/**
+ * Whole percent by default. A sliver is never rounded away to nothing, nor up
+ * to all of it: 0.4% left is not "0% remaining".
+ */
 export function formatPercent(value: number | null, maximumFractionDigits = 0) {
   if (value === null) return "—";
-  if (maximumFractionDigits === 0) return `${Math.round(value)}%`;
+  if (maximumFractionDigits === 0) {
+    const rounded = Math.round(value);
+    if (rounded === 0 && value > 0) return "<1%";
+    if (rounded === 100 && value < 100) return ">99%";
+    return `${rounded}%`;
+  }
   return `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits }).format(value)}%`;
 }
 
@@ -44,20 +53,23 @@ export function exactTokens(value: number) {
   return `${new Intl.NumberFormat(LOCALE).format(value)} tokens`;
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", CNY: "¥" };
+// Units that are money. Any other is a name the source made up.
+const CURRENCIES = new Set(["USD", "CNY"]);
 
 /**
  * Money always shows its cents: one decimal would turn $1.52 into $1.5 and a
- * ¥0.04 spend into ¥0. Credits and bare counts keep the short form.
+ * ¥0.04 spend into ¥0. An overdrawn balance reads -$3.20. Credits and bare
+ * counts keep the short form.
  */
 export function formatBalance(value: number, unit: string) {
   const normalizedUnit = unit.toUpperCase();
-  const symbol = CURRENCY_SYMBOLS[normalizedUnit];
-  if (symbol) {
-    return `${symbol}${new Intl.NumberFormat(LOCALE, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value)}`;
+  if (CURRENCIES.has(normalizedUnit)) {
+    return new Intl.NumberFormat(LOCALE, {
+      style: "currency",
+      currency: normalizedUnit,
+      // "¥", not "CN¥".
+      currencyDisplay: "narrowSymbol",
+    }).format(value);
   }
   const suffix =
     !normalizedUnit || normalizedUnit === "CREDITS" ? "" : ` ${normalizedUnit}`;
@@ -132,8 +144,9 @@ export function formatCountdown(resetsAt: string | null, now = Date.now()) {
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   const restMinutes = minutes % 60;
-  if (days > 0) return `in ${days}d ${hours}h`;
-  if (hours > 0) return `in ${hours}h ${restMinutes}m`;
+  // "in 1h", not "in 1h 0m".
+  if (days > 0) return hours ? `in ${days}d ${hours}h` : `in ${days}d`;
+  if (hours > 0) return restMinutes ? `in ${hours}h ${restMinutes}m` : `in ${hours}h`;
   return `in ${restMinutes}m`;
 }
 
@@ -176,14 +189,15 @@ export function formatUpdated(value: string | null) {
   return dateFormat({
     month: "numeric",
     day: "numeric",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
     second: "2-digit",
   }).format(date);
 }
 
 export function formatClock(date: Date) {
-  return dateFormat({ hour: "2-digit", minute: "2-digit" }).format(date);
+  // "9:58 PM" on a 12-hour clock; a 24-hour one keeps "09:58".
+  return dateFormat({ hour: "numeric", minute: "2-digit" }).format(date);
 }
 
 export function formatAge(value: string | null, now = Date.now()) {

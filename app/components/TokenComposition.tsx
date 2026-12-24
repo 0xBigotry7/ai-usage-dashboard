@@ -25,15 +25,15 @@ export function TokenComposition({
   }
   return (
     <div className={`token-composition ${compact ? "token-composition--compact" : ""}`}>
-      <div aria-label="Total equals input plus output">
+      <div>
         <span>
           Input <b title={exactTokens(inputTokens)}>{formatTokens(inputTokens)}</b>
         </span>
-        <i aria-hidden="true">+</i>
+        <i>+</i>
         <span>
           Output <b title={exactTokens(outputTokens)}>{formatTokens(outputTokens)}</b>
         </span>
-        <i aria-hidden="true">=</i>
+        <i>=</i>
         <span>Total</span>
       </div>
       {!compact &&
@@ -50,7 +50,12 @@ export function TokenComposition({
           {typeof reasoningOutputTokens === "number"
             ? `incl. reasoning output ${formatTokens(reasoningOutputTokens)}`
             : ""}
-          {" · "}cached input and reasoning output are subsets, not added twice
+          {" · "}
+          {typeof cachedInputTokens !== "number"
+            ? "reasoning output is part of the output, not added twice"
+            : typeof reasoningOutputTokens !== "number"
+              ? "cached input is part of the input, not added twice"
+              : "cached input and reasoning output are subsets, not added twice"}
         </small>
       ) : null}
     </div>

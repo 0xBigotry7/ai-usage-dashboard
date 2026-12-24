@@ -58,6 +58,8 @@ export type TokenUsage = {
   requestCount?: number;
   models: ModelTokenUsage[];
   assumption: string;
+  /** Why a count from logs is marked "≈": what could not be read. */
+  coverageNote?: string;
 };
 
 /**
@@ -130,8 +132,10 @@ export type UsagePayload = {
   collector: {
     host?: string;
     version: string;
-    state: "online" | "attention" | "starting";
+    state: "online" | "attention" | "starting" | "error";
     startedAt: string | null;
+    /** With `error`: why the collector reads no source. */
+    message?: string;
   };
   providers: Provider[];
 };

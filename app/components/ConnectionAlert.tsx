@@ -5,10 +5,12 @@ import { describeLoadFailure, type LoadFailure } from "../../lib/usage-load";
 export const ConnectionAlert = memo(function ConnectionAlert({
   failure,
   hosted,
+  retrying,
   onRetry,
 }: {
   failure: LoadFailure | null;
   hosted: boolean;
+  retrying: boolean;
   onRetry: () => void;
 }) {
   if (!failure) return null;
@@ -20,8 +22,8 @@ export const ConnectionAlert = memo(function ConnectionAlert({
         <strong>{title}</strong>
         <p>{detail}</p>
       </div>
-      <button type="button" onClick={onRetry}>
-        Retry
+      <button type="button" onClick={onRetry} aria-disabled={retrying}>
+        {retrying ? "Retrying…" : "Retry"}
       </button>
     </div>
   );

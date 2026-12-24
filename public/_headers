@@ -1,0 +1,11 @@
+# The headers the Worker puts on every page (bin/security-headers.mjs), for the
+# files the assets layer serves without asking it. Keep the two in step.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+
+# The build writes this rule itself only when this file is not here.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
