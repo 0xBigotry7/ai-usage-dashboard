@@ -31,14 +31,14 @@ async function startCollector(t, { desktop, env = {} } = {}) {
   const port = await freePort();
   const child = spawn(process.execPath, ["--import", closedLid, serverPath], {
     env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse", ...env },
-    stdio: ["ignore", "pipe", "ignore", "ipc"],
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   t.after(async () => {
     child.kill("SIGKILL");
     await rm(home, { recursive: true, force: true });
   });
   await new Promise((resolve, reject) => {
-    child.stdout.once("data", resolve);
+    child.once("message", resolve);
     child.once("exit", (code) => reject(new Error(`collector exited with ${code}`)));
   });
   // `fetch` tidies a URL and sets Host itself; these tests need neither.

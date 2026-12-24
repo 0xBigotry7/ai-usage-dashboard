@@ -9,15 +9,12 @@
  *   configure        Save optional provider credentials or a token-capacity
  *                    calibration to ~/.usage-hub/env.
  *
- * Dependency-free by design: node builtins only, plus the vinext production
- * server (a runtime dependency of this package) loaded lazily by
- * bin/dashboard-server.mjs after the Node version preflight has passed.
+ * Dependency-free by design: node builtins only.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   CONFIGURE_TARGETS,
@@ -26,6 +23,7 @@ import {
   meetsNodeRequirement,
   parseCliArgs,
 } from "./cli-args.mjs";
+import { serveDashboard } from "./dashboard-server.mjs";
 import {
   runConfigureCapacity,
   runConfigureKimi,
@@ -83,48 +81,6 @@ Environment:
 Credentials never leave this machine; the collector and dashboard bind to
 localhost by default.`;
 
-function launchManaged(children, state, name, args, extraEnv = {}) {
-  const child = spawn(process.execPath, args, {
-    cwd: packageRoot,
-    env: { ...process.env, ...extraEnv },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  child.stdout.on("data", (chunk) => process.stdout.write(`[${name}] ${chunk}`));
-  child.stderr.on("data", (chunk) => process.stderr.write(`[${name}] ${chunk}`));
-  child.on("exit", (code, signal) => {
-    if (!state.stopping) {
-      console.error(
-        `[ai-usage-hub] ${name} exited unexpectedly (${signal || code}); shutting down.`,
-      );
-      stopAll(children, state, code || 1);
-    }
-  });
-  children.push(child);
-  return child;
-}
-
-function stopAll(children, state, exitCode) {
-  if (state.stopping) return;
-  state.stopping = true;
-  for (const child of children) child.kill("SIGTERM");
-  // Give children a moment to flush and exit before the parent leaves.
-  setTimeout(() => process.exit(exitCode), 500).unref();
-}
-
-async function waitForHttp(url, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, { redirect: "manual" });
-      if (response.status > 0) return true;
-    } catch {
-      // Server not accepting connections yet.
-    }
-    await sleep(250);
-  }
-  return false;
-}
-
 function openBrowser(url) {
   const [command, args] =
     process.platform === "darwin"
@@ -132,48 +88,77 @@ function openBrowser(url) {
       : process.platform === "win32"
         ? ["cmd", ["/c", "start", "", url]]
         : ["xdg-open", [url]];
-  const child = spawn(command, args, { stdio: "ignore", detached: true });
-  child.on("error", () => {
+  const failed = () => {
     console.log(`Could not open a browser automatically; visit ${url}`);
-  });
-  child.unref();
+  };
+  // A missing command is reported later, as an event. One the system refuses
+  // to run (a sandbox, a broken link) is thrown here, and the dashboard that
+  // is already up must outlive it.
+  try {
+    const child = spawn(command, args, { stdio: "ignore", detached: true });
+    child.on("error", failed);
+    child.unref();
+  } catch {
+    failed();
+  }
 }
 
 async function runStart() {
   const dashboardPort = Number(process.env.PORT || 3000);
   const collectorPort = Number(process.env.USAGE_HUB_PORT || 4317);
-  const children = [];
-  const state = { stopping: false };
 
-  process.on("SIGINT", () => stopAll(children, state, 0));
-  process.on("SIGTERM", () => stopAll(children, state, 0));
+  // The page is served from this process, so a taken port is known here,
+  // before a collector is started or an address is shown.
+  try {
+    await serveDashboard({
+      host: process.env.HOST || "127.0.0.1",
+      port: dashboardPort,
+    });
+  } catch (error) {
+    if (error?.code !== "EADDRINUSE") throw error;
+    console.error(
+      `Port ${dashboardPort} is already in use. Stop the program that holds ` +
+        "it, or set PORT to a free port and retry.",
+    );
+    process.exit(1);
+  }
 
-  launchManaged(children, state, "collector", [
-    "--enable-source-maps",
-    path.join(packageRoot, "collector", "server.mjs"),
-  ]);
-  launchManaged(children, state, "dashboard", [
-    path.join(packageRoot, "bin", "dashboard-server.mjs"),
-  ]);
+  const collector = spawn(
+    process.execPath,
+    ["--enable-source-maps", path.join(packageRoot, "collector", "server.mjs")],
+    { cwd: packageRoot, env: process.env, stdio: ["ignore", "pipe", "pipe", "ipc"] },
+  );
+  collector.stdout.on("data", (chunk) => process.stdout.write(`[collector] ${chunk}`));
+  collector.stderr.on("data", (chunk) => process.stderr.write(`[collector] ${chunk}`));
 
-  const url = `http://localhost:${dashboardPort}`;
-  // Probe the concrete bind address, not `localhost`: on dual-stack hosts
-  // another process on [::1] must not satisfy our readiness check.
-  const probeHost = process.env.HOST || "127.0.0.1";
-  const probeName = probeHost.includes(":") ? `[${probeHost}]` : probeHost;
-  const ready = await waitForHttp(`http://${probeName}:${dashboardPort}`, 30_000);
-  if (state.stopping) return;
-  if (ready) {
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+    collector.kill("SIGTERM");
+    // Half a second for the collector to close its database; a slow one must
+    // not keep the terminal.
+    setTimeout(() => process.exit(0), 500);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+
+  // The page is of no use without its collector, so this process ends with it,
+  // and not with success unless it was asked to stop.
+  collector.on("close", (code, signal) => {
+    if (stopping) process.exit(0);
+    console.error(
+      `[ai-usage-hub] collector exited unexpectedly (${signal || code}); shutting down.`,
+    );
+    process.exit(code || 1);
+  });
+
+  collector.once("message", () => {
+    const url = `http://localhost:${dashboardPort}`;
     console.log(`\n  AI Usage Dashboard: ${url}`);
     console.log(`  Collector API:      http://127.0.0.1:${collectorPort}\n`);
     console.log("  Press Ctrl-C to stop.\n");
     openBrowser(url);
-  } else {
-    console.error(
-      `[ai-usage-hub] Dashboard did not answer on ${url} within 30s; ` +
-        "it may still be starting. Check the log output above.",
-    );
-  }
+  });
 }
 
 function runCollectorOnly() {

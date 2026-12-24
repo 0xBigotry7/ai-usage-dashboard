@@ -115,6 +115,10 @@ the version links below resolve once their tags are pushed.
   tints worked out from them.
 - `UsageMenuBarApp.swift` is split into a file per part of the app. See
   [architecture](docs/architecture.md#display-clients).
+- `ai-usage-hub` serves the web dashboard itself, from files the build
+  prepares, and no longer runs the hosted app's server on this computer. The
+  npm package has no dependencies: `npx ai-usage-hub` installs one package
+  instead of vinext and everything under it.
 
 ### Removed
 
@@ -127,6 +131,12 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- `ai-usage-hub` stops with one line and exit status 1 when the dashboard port
+  is taken, instead of showing its address and opening the browser on whatever
+  program holds the port. It waits for its own collector before it shows the
+  address, exits with a failure status when the collector stops by itself
+  (Ctrl-C is still a clean exit), and keeps running when no browser can be
+  opened.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer

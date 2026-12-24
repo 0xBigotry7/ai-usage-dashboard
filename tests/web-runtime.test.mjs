@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveConfig } from "vite";
+import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -52,6 +53,9 @@ test("built Workers runtime renders both views and rejects unauthorized requests
   for (const route of ["/", "/display"]) {
     const response = await fetch(origin + route);
     assert.equal(response.status, 200, route);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      assert.equal(response.headers.get(name), value, `${route} ${name}`);
+    }
     assert.match(await response.text(), /AI Usage Dashboard/);
   }
   for (const route of ["/api/usage", "/api/history"]) {
