@@ -1,6 +1,7 @@
-import { languages, pickLanguage, translator, writeOn, written } from './language.mjs';
+import { chosenLanguage, languageMenu, pickLanguage, single, translator, writeOn, written } from './language.mjs';
 import { cardWords, drawCard, tierOf, tiers } from '../card.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from '../share.mjs';
+import { compact as short } from '../stats.mjs';
 
 const day = ms=>new Date(ms).toISOString().slice(0,10);
 const unit=86400000;
@@ -40,7 +41,6 @@ export function countRows(data,r) {
 
 const by=id=>document.getElementById(id);
 const num=n=>n.toLocaleString('en-US');
-const short=n=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(n);
 // A benchmark score as its source means it: published fractions carry binary noise.
 const benchScore=n=>String(Number(n.toFixed(4)));
 const capacity=n=>n?short(n):'—';
@@ -127,9 +127,12 @@ function hero(label,value,note,stats=[],seed=4) {
   const strip=div(h,'strip');
   for(const [k,v] of stats){const cell=div(strip,'metric');el(cell,'small',k);el(cell,'b',v);}
 }
+// Portraits load one after another. After three that GitHub does not deliver the
+// rest are left alone, and `failed`, which the list sets, says so.
 function portraits(service){
   const cache=new Map();
-  let enabled=false,queue=Promise.resolve();
+  let enabled=false,queue=Promise.resolve(),failures=0;
+  const ui={icon,toggle(){enabled=!enabled;failures=0;return enabled;},on:()=>enabled,failed(){}};
   function icon(parent,r){
     const tile=el(parent,'span',undefined,'portrait');
     const seed=Array.from(r.name).reduce((n,ch)=>(n*31+ch.codePointAt(0))>>>0,0);
@@ -140,21 +143,23 @@ function portraits(service){
       if(!entry.isIntersecting)return;
       observer.disconnect();
       queue=queue.then(async()=>{
-        if(!tile.isConnected||!enabled)return;
+        if(!tile.isConnected||!enabled||failures>=3)return;
         if(!cache.has(r.avatar)){
-          const url=await service.avatar(r.avatar);
+          let loaded;
+          try{loaded=await service.avatar(r.avatar);}
+          catch{if(++failures===3)ui.failed();return;}
           if(cache.size>=150)cache.delete(cache.keys().next().value);
-          cache.set(r.avatar,url);
+          cache.set(r.avatar,loaded);
         }
         const url=cache.get(r.avatar);
         if(enabled&&url?.startsWith('data:image/')){
           const image=el(tile,'img');image.alt='';image.src=url;image.onerror=()=>image.remove();
         }
-      }).catch(()=>{});
+      });
     });
     observer.observe(tile);
   }
-  return {icon,toggle(){enabled=!enabled;return enabled;},on:()=>enabled};
+  return ui;
 }
 // Rebuilding a block removes the control that holds the keyboard focus, and
 // the focus falls to the page. Call this before rebuilding: the function it
@@ -234,7 +239,7 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
       score.title=num(x.value);
     }
     const foot=div(block,'line pager');
-    el(foot,'small',num(list.length)+t(' entries · Token ranks preserved',' 条 · 保留 Token 原名次'));
+    el(foot,'small',num(list.length)+(single(list.length)?t(' entry · Token rank preserved',' 条 · 保留 Token 原名次'):t(' entries · Token ranks preserved',' 条 · 保留 Token 原名次')));
     if(extra)btn(foot,sort==='value'?(hasUsers?t('Sort by people','按人数'):t('Sort by cost','按费用')):t('Tokens','Tokens'),()=>{
       state.sort=sort==='value'?extra:'value';state.page=0;draw(true);
     },'mobileSort');
@@ -289,17 +294,19 @@ function clientColor(name){
   const hash=Array.from(String(name)).reduce((n,ch)=>(n*31+ch.codePointAt(0))>>>0,0);
   return clientPalette[hash%clientPalette.length];
 }
+// "3 hr. ago", "il y a 3 h", "3小时前": every language puts the number where it belongs.
 function relativeAgo(iso,t){
-  const ms=Date.parse(iso);
-  if(!Number.isFinite(ms))return '';
-  const diff=Math.max(0,Date.now()-ms);
-  const hours=Math.floor(diff/3600000),days=Math.floor(diff/86400000);
+  const hours=Math.floor(Math.max(0,Date.now()-Date.parse(iso))/3600000);
   if(hours<1)return t('just now','刚刚');
-  if(hours<24)return hours+t('h ago',' 小时前');
-  return days+t('d ago',' 天前');
+  const ago=new Intl.RelativeTimeFormat(document.documentElement.lang,{style:'short',numberingSystem:'latn'});
+  return hours<24?ago.format(-hours,'hour'):ago.format(-Math.floor(hours/24),'day');
 }
+// The app's web view opens no other page, so there an address stays text to copy.
 function linkText(p,url){
-  if(typeof url==='string' && url.startsWith('https://'))el(p,'p',url,'source');
+  if(typeof url!=='string' || !url.startsWith('https://'))return;
+  if(document.body.classList.contains('native')){el(p,'p',url,'source');return;}
+  const link=el(el(p,'p',undefined,'source'),'a',url.slice(8));
+  link.href=url;link.target='_blank';link.rel='noopener noreferrer';
 }
 // Keep distinct account sets for adoption. A user's devices, clients and
 // repeated dates do not turn into additional people.
@@ -325,9 +332,9 @@ export function cohort(profiles,r){
   return {rows,list,people:people.size,before:before.size};
 }
 
-function matrix(host,columns,rows,open,t){
+function matrix(host,columns,rows,open,t,tools=false){
   const controls=div(host,'tools'),search=el(controls,'input'),count=el(controls,'small');
-  search.type='search';search.placeholder=t('Filter models','筛选模型');
+  search.type='search';search.placeholder=tools?t('Filter tools','筛选工具'):t('Filter models','筛选模型');
   const wrap=div(host,'matrix'),table=el(wrap,'table'),head=el(el(table,'thead'),'tr'),body=el(table,'tbody');
   let sort=1,desc=true,limit=25;
   const buttons=columns.map(([,label],i)=>{
@@ -346,7 +353,8 @@ function matrix(host,columns,rows,open,t){
       b.textContent=columns[i][1]+(i===sort?desc?' ↓':' ↑':'');
       b.parentElement.setAttribute('aria-sort',i===sort?(desc?'descending':'ascending'):'none');
     });
-    count.textContent=visible.length+t(' models',' 个模型');
+    const one=single(visible.length);
+    count.textContent=visible.length+(tools?(one?t(' tool',' 种工具'):t(' tools',' 种工具')):one?t(' model',' 个模型'):t(' models',' 个模型'));
     body.replaceChildren();
     for(const x of visible.slice(0,limit)){
       const tr=el(body,'tr');
@@ -397,7 +405,7 @@ function modelGrid(root,db,model,t){
 
 function communityTrends(root,profiles,r,t,go,boards,service,redraw){
   const sample=cohort(profiles,r);
-  hero('Tokscale   /   '+t('Selected profiles','已读公开样本'),sample.people+t(' active accounts',' 个活跃账号'),
+  hero('Tokscale   /   '+t('Selected profiles','已读公开样本'),sample.people+(single(sample.people)?t(' active account',' 个活跃账号'):t(' active accounts',' 个活跃账号')),
     t('Only public profiles opened in this window. Your data is excluded. Not site-wide rankings.','只统计本窗口读取过的公开资料，排除本机用量。样本不代表全站。'),
     [[t('Models','模型'),sample.list.length],[t('Previous active','上期活跃'),sample.before||'—'],[t('Tokens','Tokens'),short(sample.rows.reduce((a,x)=>a+x.total,0))]]);
   const controls=div(root,'tools');
@@ -448,7 +456,7 @@ function communityTrends(root,profiles,r,t,go,boards,service,redraw){
     matrix(host,[['name',tools?t('Agent','工具'):t('Model','模型')],['active',t('Users','活跃人数')],['delta',t('Change','变动'),v=>(v>0?'+':'')+v],
     ['active',t('Adoption','使用率'),v=>rate(v,sample.people)],['total',t('Tokens','Tokens'),short],['top',tools?t('Top model','主要模型'):t('Top agent','主要工具'),v=>tools?v:sourceName(v)],['days',t('Days','活跃天数')]],
     list.map(x=>({...x,name:tools?sourceName(x.name):x.name,active:x.users.size,days:x.days.size,
-      rows:tools?x.rows.map(y=>({...y,source:y.model,model:y.source})):x.rows})),x=>inspectUsage(x.name,x.rows,t),t);
+      rows:tools?x.rows.map(y=>({...y,source:y.model,model:y.source})):x.rows})),x=>inspectUsage(x.name,x.rows,t),t,tools);
   }
   draw();
 }
@@ -522,7 +530,7 @@ function library(root,db,t) {
         if(order==='context')rows.sort((a,b)=>b.context-a.context);
         else rows.sort((a,b)=>(b.releaseDate??'').localeCompare(a.releaseDate??''));
         items=rows.map(m=>[m.name,m.releaseDate??m.modelKey,
-          capacity(m.context)+' '+t('context','上下文')+' · '+m.offerings.length+' '+t('offers','种报价')+' · '+(m.offerings[0]?.provider??''),()=>model(m)]);
+          capacity(m.context)+' '+t('context','上下文')+' · '+m.offerings.length+' '+(single(m.offerings.length)?t('offer','种报价'):t('offers','种报价'))+' · '+(m.offerings[0]?.provider??''),()=>model(m)]);
         draw();
       };
       const sort=select(options,[['new',t('Newest','最新')],['context',t('Context size','上下文长度')]] ,'new',update);
@@ -561,10 +569,10 @@ export function publicDays(input) {
     const messages=d.totals.messages>0?d.totals.messages:
       clients.length&&clients.every(x=>Number.isSafeInteger(x.messages)&&x.messages>=0)
         ?clients.reduce((sum,x)=>sum+x.messages,0):undefined;
-    mix.push({date:d.date,total,cost:d.totals.cost,messages,input:b.input,cache:b.cacheRead,output:b.output,write:b.cacheWrite,reasoning:b.reasoning,exclusive:true});
+    mix.push({date:d.date,total,cost:d.totals.cost>=0?d.totals.cost:undefined,messages,input:b.input,cache:b.cacheRead,output:b.output,write:b.cacheWrite,reasoning:b.reasoning,exclusive:true});
     for(const c of d.clients??[])for(const [model,m] of Object.entries(c.models??{})){
       if(Number.isSafeInteger(m.tokens)&&m.tokens>0)rows.push({date:d.date,model,source:String(c.client),total:m.tokens,
-        messages:m.messages,cost:m.cost,input:m.input,cache:m.cacheRead,write:m.cacheWrite,output:m.output,reasoning:m.reasoning,exclusive:true});
+        messages:m.messages,cost:m.cost>=0?m.cost:undefined,input:m.input,cache:m.cacheRead,write:m.cacheWrite,output:m.output,reasoning:m.reasoning,exclusive:true});
     }
   }
   return {rows,utc,mix,name:input.user?.displayName,username:input.user?.username,avatarId:input.user?.avatarId??null,
@@ -597,6 +605,7 @@ const rate=(v,n)=>n?(v/n*100).toFixed(1)+'%':'—';
 const sourceName=s=>Object.hasOwn(agents,s)?agents[s]:s;
 const stamp=d=>d&&Number.isFinite(+new Date(d))?new Date(d).toISOString().slice(0,16).replace('T',' ')+' UTC':'—';
 const amount=(n,metric)=>metric==='cost'?'$'+short(n):short(n);
+const messageWord=(count,t)=>single(count)?t(' message',' 条消息'):t(' messages',' 条消息');
 function seal(parent,index,earned=true){
   const canvas=el(parent,'canvas',undefined,'seal');
   canvas.width=canvas.height=300;
@@ -720,9 +729,11 @@ function pulse(host,input,r,t){
   const {span,previous,current,delta}=result;
   const area=div(host,'pulse');
   const info=div(area);
-  el(info,'small',t('Recorded · previous ','已记录 · 前 ')+span+t(' days',' 天'));
+  el(info,'small',span===1?t('Recorded · previous day','已记录 · 前一天'):t('Recorded · previous ','已记录 · 前 ')+span+t(' days',' 天'));
   el(info,'b',short(previous.total)+'   '+(delta>0?'+':'')+delta.toFixed(1)+'%');
   el(info,'small',t('Days with data ','有记录天数 ')+previous.days.length+' → '+current.days.length);
+  // One day against one day is two numbers, which the line above gives.
+  if(span===1)return;
   const plot=el(area,'canvas');plot.width=360;plot.height=88;
   const ctx=plot.getContext('2d');
   const peak=Math.max(...[...previous.days,...current.days].map(x=>x[1]));
@@ -815,7 +826,10 @@ function identity(input,s,r,t,ctx){
   statsLine(h,items);h.querySelector('.metric b').title=num(heroTokens||0);
   const meta=div(h,'line meta');
   el(meta,'small',ctx.note);
-  if(daily.length&&daily.every(x=>Number.isFinite(x.messages)))el(meta,'small',num(daily.reduce((sum,x)=>sum+x.messages,0))+t(' messages',' 条消息'));
+  if(daily.length&&daily.every(x=>Number.isFinite(x.messages))){
+    const messages=daily.reduce((sum,x)=>sum+x.messages,0);
+    el(meta,'small',num(messages)+messageWord(messages,t));
+  }
   if(ctx.self&&b)el(meta,'small',t('Snapshot ','试排快照 ')+stamp(b.fetched));
 }
 function mixPanel(p,rows,r,s,t,statsFallback=null){
@@ -932,7 +946,7 @@ function calendar(root,days,t,open,r){
   const shownActive=days.filter(([d,n])=>n>0&&d>=firstDay&&d<=lastDay).length;
   const titleWrap=div(line);
   el(titleWrap,'h3',t('Contributions','活跃日历'));
-  el(titleWrap,'small',shownActive+t(' active days · ',' 天活跃 · ')+firstDay+' — '+lastDay);
+  el(titleWrap,'small',shownActive+(single(shownActive)?t(' active day · ',' 天活跃 · '):t(' active days · ',' 天活跃 · '))+firstDay+' — '+lastDay);
   const controls=div(line,'tools'),hover=el(controls,'small');
   const viewport=div(box,'calScroll'),grid=div(viewport,'calendar');
   grid.dataset.palette='blue';
@@ -1002,7 +1016,7 @@ function calendar(root,days,t,open,r){
 }
 function modelPanel(root,rows,t,group='model',initialLimit=10){
   const panel=div(root,'block'),head=div(panel,'line');
-  el(head,'h3',group==='model'?t('Model usage','模型用量'):t('Agents','工具用量'));
+  el(head,'h3',group==='model'?t('Model usage','模型用量'):t('Tools','工具用量'));
   const cost=rows.length&&rows.every(x=>Number.isFinite(x.cost));
   const body=div(panel,'ranking');
   let limit=initialLimit;
@@ -1069,7 +1083,7 @@ function dayDetails(box,input,d,t){
     });
   }
   if(!rows.length)return;
-  el(box,'small',t('Clients and models','工具与模型'));
+  el(box,'small',t('Tools and models','工具与模型'));
   const byClient=new Map();
   for(const x of rows){
     const list=byClient.get(x.source)??[];
@@ -1100,7 +1114,7 @@ function dayDetails(box,input,d,t){
       const parts=[short(x.total)+t(' tokens',' tokens')];
       const m=breakdown(x.rows,r,x.total);
       if(m)parts.push(...shortLabels.map((lbl,i)=>(i===4&&!m.known)?'':(m.parts[i]>0?lbl+' '+short(m.parts[i]):'')).filter(Boolean));
-      if(messages>0)parts.push(num(messages)+' '+t('messages','条消息'));
+      if(messages>0)parts.push(num(messages)+messageWord(messages,t));
       if(x.rows.length>1)parts.push(x.rows.length+' '+t('sessions','个会话'));
       if(x.device)parts.push(x.device==='local'?t('Local','本机'):x.device);
       el(mRow,'small',parts.join(' · '));
@@ -1151,12 +1165,14 @@ function usageDetailsCard(side,input,rows,s,r,t){
     const f3=div(kpis);
     el(f3,'small',t('Models','模型'));
     el(f3,'b',String(r.id==='all'&&input.modelsList?.length?input.modelsList.length:s.models.length));
-    const providerList=(r.id==='all'&&input.clients?.length)?input.clients:s.agents.map(a=>a.name);
-    if(providerList.length){
+    // A public profile names the tools of its latest submission; a period has its own.
+    const latest=r.id==='all'&&input.clients?.length;
+    const toolList=latest?input.clients:s.agents.map(a=>a.name);
+    if(toolList.length){
       const pg=div(content,'chip-group');
-      el(pg,'small',t('Providers (latest)','使用工具'));
+      el(pg,'small',latest?t('Tools (latest)','使用工具'):t('Tools','使用工具'));
       const chips=div(pg,'chips');
-      for(const name of providerList)el(chips,'span',name,'chip');
+      for(const name of toolList)el(chips,'span',sourceName(name),'chip');
     }
     if(input.mcpServers?.length){
       const mg=div(content,'chip-group');
@@ -1180,7 +1196,7 @@ function devicesTable(root,deviceList,t){
   const box=div(root,'block');
   const head=div(box,'line');
   el(head,'h3',t('Devices · all-time','设备 · 全部历史'));
-  el(head,'small',deviceList.length+' '+t('devices','台设备'));
+  el(head,'small',deviceList.length+' '+(single(deviceList.length)?t('device','台设备'):t('devices','台设备')));
   const wrap=div(box,'devices-wrap');
   const tbl=el(wrap,'table',undefined,'devices-table');
   const thead=el(el(tbl,'thead'),'tr');
@@ -1261,7 +1277,7 @@ function trend(root,rows,t,open,comparison=false){
       const tag=div(legend,'series');el(tag,'i').style.background=hues[i];
       el(tag,'span',key==='source'?sourceName(k):k);
     });
-    if(keys.length>6)el(legend,'small','+'+(keys.length-6)+t(' more',' 更多'));
+    if(keys.length>6)el(legend,'small',t('+# more','另有 # 项').replace('#',keys.length-6));
     const selected=el(axis,'small');el(axis,'small',amount(peak,metric)+' ↑');
     el(axis,'small',points.at(-1).d);
     let index=reverse?0:points.length-1;
@@ -1387,7 +1403,7 @@ function duelPoster(pair,days,r,ctx,t){
     const x=i?1124:76,align=i?'right':'left';
     text(names[i],x,826,36,colors[i],600,475,align);
     text(short(s.total),x,936,96,white,610,502,align);
-    text(s.days.length+t(' active days   /   peak ',' 天活跃   /   峰值 ')+short(peaks[i]),x,995,27,grey,500,490,align);
+    text(s.days.length+(single(s.days.length)?t(' active day   /   peak ',' 天活跃   /   峰值 '):t(' active days   /   peak ',' 天活跃   /   峰值 '))+short(peaks[i]),x,995,27,grey,500,490,align);
   });
   text('VS',600,917,26,grey,600,78,'center');
   for(let i=0;i<=3;i++)stroke(76,1064+i*55,1124,1064+i*55);
@@ -1720,6 +1736,15 @@ function auditPanel(root,input,r,t,state){
   draw();
 }
 
+// In place of a page of dashes: what fills it, and the button that does.
+function firstRead(root,data,t){
+  const panel=div(root,'block first');
+  el(panel,'h2',t('Your own usage goes here','这里显示你自己的用量'));
+  el(panel,'p',data.scanned?t('No matching counters found. Check source and log settings.','没有找到匹配的统计。请检查来源和日志设置。'):
+    t('Choose the tools to read: daily totals, models, streaks and achievements come from their logs. Everything stays on this device.','选择要读取的工具：每日总量、模型、连续天数和成就都来自它们的日志。所有数据只留在本机。'));
+  btn(panel,t('Read local logs','读取本机日志'),data.readLogs,'primary');
+}
+
 function profileView(root,input,r,t,mode,s,ctx){
   const rows=input.rows.filter(x=>x.date>=r.start&&x.date<=r.end&&x.total>0);
   if(mode==='compare')return compare(root,input,s,r,t,ctx);
@@ -1748,7 +1773,7 @@ function profileView(root,input,r,t,mode,s,ctx){
     el(top,'h3',t('Daily history','每日用量记录'));
     const retained=new Set((input.retainedDates??[]).filter(d=>d>=r.start&&d<=r.end));
     if(ctx.self){
-      if(retained.size)el(box,'p',num(retained.size)+t(' days include saved counters.',' 天含本机留存的统计。'));
+      if(retained.size)el(box,'p',num(retained.size)+(single(retained.size)?t(' day includes saved counters.',' 天含本机留存的统计。'):t(' days include saved counters.',' 天含本机留存的统计。')));
       const issues=rows.reduce((n,x)=>n+(x.check?.different??0),0);
       if(issues||ctx.audit.graph)btn(top,t('Inspect counters','检查记录')+' · '+issues,()=>ctx.switch('audit'));
     }
@@ -1773,7 +1798,7 @@ function profileView(root,input,r,t,mode,s,ctx){
           const row=btn(body,'',()=>open(date),'dayline');
           const top=countRows({rows:groups.get(date)??[]},r).models[0];
           el(row,'span',date);const stat=daily.get(date);
-          el(row,'small',[retained.has(date)?t('Saved','留存'):'',top?.name??'—',Number.isFinite(stat?.cost)?'$'+stat.cost.toFixed(2):'',Number.isFinite(stat?.messages)?num(stat.messages)+t(' messages',' 条消息'):''].filter(Boolean).join(' · '));
+          el(row,'small',[retained.has(date)?t('Saved','留存'):'',top?.name??'—',Number.isFinite(stat?.cost)?'$'+stat.cost.toFixed(2):'',Number.isFinite(stat?.messages)?num(stat.messages)+messageWord(stat.messages,t):''].filter(Boolean).join(' · '));
           const m=el(row,'meter');m.max=peak;m.value=value;el(row,'strong',num(value)+'  ›');
         }
         offset+=31;
@@ -1809,25 +1834,26 @@ function profileView(root,input,r,t,mode,s,ctx){
 // public standings, or has begun or ended a download of them.
 export function mount(data,db,service) {
   const scope=by('scope'),root=by('view'),nav=by('nav');
-  // The app names the language. A browser lists what its user reads.
-  const home=pickLanguage(data.language?[data.language]:navigator.languages);
-  let language=home;
+  // The app names the language. In a browser it is the one chosen here before, or
+  // else the first that its user reads.
+  let language=data.language?pickLanguage([data.language]):chosenLanguage()??pickLanguage(navigator.languages);
   const t=(a,b)=>translator(language)(a,b);
-  const today=day(Date.now());
+  // The day is read whenever it is needed: a view left open over midnight UTC moves on with it.
+  const today=()=>day(Date.now());
   // The app opens the card of a period straight away; otherwise the month comes first.
-  let preset=data.card??'month',start=today.slice(0,7)+'-01',end=today,tab=data.initialTab??'tracker',board='local';
+  let preset=data.card??'month',start=today().slice(0,7)+'-01',end=today(),tab=data.initialTab??'tracker',board='local';
   let kind='humans',remote,revision=0,loading=false,message='';
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
-  const other=()=>language!=='en'?'en':home!=='en'?home:'zh-Hans';
-  by('lang').onclick=()=>{language=other();render();};
+  languageMenu(by('lang'),language,!data.language,code=>{language=code;render();});
   by('credits').onclick=()=>{
     const panel=modal(t('Open source & data','开源与数据来源'));
     el(panel,'h2','AI Usage Dashboard  ·  MIT');
-    el(panel,'p','github.com/0xBigotry7/ai-usage-dashboard');
+    linkText(panel,'https://github.com/0xBigotry7/ai-usage-dashboard');
     el(panel,'h3','Tokscale  /  Junho Yeo & contributors');
     el(panel,'p',t('Public standings and profiles via tokscale.ai. Independent local comparison. Optional graph import tested with CLI 4.26.1. No bundled Tokscale runtime.','公开榜单和个人资料来自 tokscale.ai。试排在本机完成。离线报告已用 CLI 4.26.1 验证，本应用独立开发，未打包 Tokscale 运行时。'));
-    el(panel,'p','github.com/junhoyeo/tokscale   ·   CLI / Core MIT   ·   Web AGPL-3.0');
+    linkText(panel,'https://github.com/junhoyeo/tokscale');
+    el(panel,'p','CLI / Core MIT   ·   Web AGPL-3.0');
     if(!person&&data.rows.length)btn(panel,t('Open offline diagnostics','打开离线诊断'),()=>{close();switchMode('audit');});
     el(panel,'pre',db.credits);
   };
@@ -1907,9 +1933,9 @@ export function mount(data,db,service) {
     const version=++revision;
     document.documentElement.lang=language;
     document.documentElement.dir=language==='ar'?'rtl':'ltr';
-    by('lang').textContent=languages[other()];
+    by('lang').setAttribute('aria-label',t('Language','语言'));
     by('dismiss').setAttribute('aria-label',t('Close','关闭'));
-    by('mode').textContent=data.readOnly?t('Read only · no submissions','只读对比 · 无投稿'):t('No automatic submissions','不自动投稿');
+    by('mode').textContent=t('No automatic submissions','不自动投稿');
     by('credits').textContent=t('Open source & data','开源与数据来源')+' · '+db.rev.slice(0,8);
     nav.replaceChildren();scope.replaceChildren();root.replaceChildren();by('hero').replaceChildren();by('hero').className='';
     const tabs=[['tracker',t('Token usage','用量趋势')],['history',t('History','历史')],['boards',t('Leaderboards','排行榜')],['community',t('Model trends','社区趋势')],['library',t('Models','模型库')],['circles',t('Circles','我的圈子')]];
@@ -1918,10 +1944,13 @@ export function mount(data,db,service) {
       for(const [key,name] of tabs.slice(0,2))btn(nav,name,()=>{switchMode(key==="history"?"history":"usage");}).setAttribute('aria-pressed',(mode==='history')===(key==='history'));
     }else for(const [id,name] of tabs)btn(nav,name,()=>{tab=id;mode=id==='history'?'history':'usage';render();}).setAttribute('aria-pressed',tab===id);
     if(tab==='library')return library(root,db,t);
+    if(!person&&!data.rows.length&&data.readLogs&&['tracker','history'].includes(tab))return firstRead(root,data,t);
     const presets=[['today',t('Today','今天')],['yesterday',t('Yesterday','昨天')],['week',t('This week','本周')],['lastWeek',t('Last week','上周')],
       ['seven',t('Last 7 days','近 7 天')],['thirty',t('Last 30 days','近 30 天')],['month',t('This month','本月')],
       ['previous',t('Last month','上月')],['year',t('This year','今年')],['all',t('All time','全部历史')],['custom',t('Custom','自定义')]];
-    const change=()=>{saved={};live=null;remote=null;loading=false;message='';render();};
+    // The page, sort and search of a list are kept for its own period only, so
+    // a period chosen inside a profile leaves the list behind it as it was.
+    const change=()=>{remote=null;loading=false;message='';render();};
     if(!person?.member && (!person||person.input))for(const id of ['today','week','seven','month','previous','thirty','all','custom']){
       const label=presets.find(x=>x[0]===id)[1];
       btn(scope,label,()=>{preset=id;change();},'quick').setAttribute('aria-pressed',preset===id);
@@ -1935,19 +1964,18 @@ export function mount(data,db,service) {
       menu.title=t('All ranges','全部周期');
     }
     if(!person?.member&&(!person||person.input)&&preset==='custom')for(const side of ['from','to']){
-      const input=el(scope,'input');input.type='date';input.max=today;input.min='1970-01-01';input.value=side==='from'?start:end;
+      const input=el(scope,'input');input.type='date';input.max=today();input.min='1970-01-01';input.value=side==='from'?start:end;
       input.setAttribute('aria-label',side==='from'?t('Start date','开始日期'):t('End date','结束日期'));input.onchange=()=>{if(side==='from')start=input.value;else end=input.value;change();};
     }
-    const r=rangeFor(preset,Date.parse(today),start,end);
+    const r=rangeFor(preset,Date.now(),start,end);
     if(!r){el(root,'p',t('Choose a valid date range ending today or earlier.','请检查起止日期，结束日期不能晚于今天。'));return;}
     const stats=countRows(data,r);
     const {total,days}=stats;
-    const coverage=days.length?days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
+    const coverage=days.length?t('Observed dates ','实际记录 ')+days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
     // The names in quotation marks are controls of the report page, which is in English.
-    if(!person&&data.sample&&!data.rows.length)el(scope,'small',t('The sample stays on the report page. Use “Read local logs” there to fill this view.','示例数据只显示在报告页。请在报告页点击“Read local logs”，这里才会有数据。'),'advice');
-    else if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
-    const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+t('Observed dates ','实际记录 ')+coverage;
+    if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
+    const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+coverage;
 
     const own={audit,self:true,local:data,switch:switchMode,note};
     if(person){
@@ -1992,24 +2020,22 @@ export function mount(data,db,service) {
       return profileView(root,p.input,r,t,mode,personal,{...context,comparing:mode==='compare'});
     }
     if(tab==='community')return communityTrends(root,profiles,r,t,()=>{tab='boards';kind='humans';board='local';render();},data.boards,service,()=>render());
-    const api={restore,member,root,btn,el,div,select,modal,close,t,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision};
-    if(tab==='circles'){
-      if(service?.manage && !data.readOnly)return service.manage(api);
-      hero(t('Circles','我的圈子')+'  /  '+t('Read only','只读'),t('Private mode','私人只读模式'),t('No membership or submission key on this client.','此客户端不创建成员身份，不提交用量。'));
-      el(root,'p',t('View listed circle totals under Leaderboards → Groups. Private leaderboards require membership.','在「排行榜 → 圈子」查看自愿公开的圈子总榜。私密榜只向成员开放。'));return;
-    }
+    const api={restore,member,root,btn,el,div,select,modal,close,t,single,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision};
+    if(tab==='circles')return service.manage(api);
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
     if(tab==='tracker'||tab==='history')return profileView(root,data,r,t,mode,stats,own);
     const bar=div(root,'tools');
     const kinds={humans:t('Humans','用户'),models:t('Models','模型'),agents:t('Agents','工具'),groups:t('Groups','圈子')};
     for(const [k,title] of Object.entries(kinds)){
-      btn(bar,title,()=>{kind=k;if(k==='groups')board='open';render();}).setAttribute('aria-pressed',kind===k);
+      btn(bar,title,()=>{kind=k;render();}).setAttribute('aria-pressed',kind===k);
     }
+    // Groups exist on Open League only. The board chosen for the other lists is kept for them.
+    const source=kind==='groups'?'open':board;
     const choices=[['open',t('Open League · voluntary','公开联赛 · 自愿参加')]];
     if(kind!=='groups')choices.unshift(['local',kind==='humans'?t('Tokscale · cached','Tokscale · 已缓存'):t('My usage','我的用量')]);
-    select(bar,choices,board,v=>{board=v;render();}).setAttribute('aria-label',t('Board','榜单'));
-    if(kind==='groups'&&!data.readOnly)btn(bar,t('My circles','我的圈子'),()=>{tab='circles';render();});
-    if(board==='local' && kind!=='humans'){
+    select(bar,choices,source,v=>{board=v;render();}).setAttribute('aria-label',t('Board','榜单'));
+    if(kind==='groups')btn(bar,t('My circles','我的圈子'),()=>{tab='circles';render();});
+    if(source==='local' && kind!=='humans'){
       const rows=rowsFor(kind);
       hero(t('Personal · tokens','本机 · Token'),rows.length?rows[0].name:'—',note,[[t('Observed','已记录'),short(rows.reduce((s,x)=>s+x.value,0))]]);
       const values=kind==='models'?stats.models:stats.agents;
@@ -2018,12 +2044,12 @@ export function mount(data,db,service) {
       rows.forEach((item,i)=>{
         const match=records.filter(x=>x[column]===values[i].name);
         const detail=countRows({rows:match},r);
-        item.note=detail.days.length+t(' active days · ',' 天 · ')+(kind==='models'?sourceName(detail.agents[0]?.name):detail.models[0]?.name);
+        item.note=detail.days.length+(single(detail.days.length)?t(' active day · ',' 天 · '):t(' active days · ',' 天 · '))+(kind==='models'?sourceName(detail.agents[0]?.name):detail.models[0]?.name);
         if(match.length)item.open=()=>inspectUsage(item.name,match,t);
       });
       standingsGrid(root,rows,t,kind);return;
     }
-    if(board==='local'){
+    if(source==='local'){
       const range=r.key==='all'?'all':r.start+'_'+r.end;
       async function browse(n){
         if(loading)return;
@@ -2084,9 +2110,12 @@ export function mount(data,db,service) {
         if(service?.avatar&&Object.keys(b.avatars??{}).length){
           const label=()=>portraitsUI.on()?t('Hide avatars','隐藏头像'):t('Load GitHub avatars','加载 GitHub 头像');
           const toggle=btn(controls,label(),()=>{
-            portraitsUI.toggle();toggle.textContent=label();show(current);
+            portraitsUI.toggle();toggle.textContent=label();trouble.textContent='';show(current);
           });
           toggle.title=t('Visible rows only. GitHub receives your IP and public avatar IDs.','仅加载可见行。GitHub 能看到 IP 和头像编号。');
+          const trouble=el(controls,'small');
+          trouble.setAttribute('role','status');
+          portraitsUI.failed=()=>{trouble.textContent=t('GitHub is not delivering the avatars. Try again later.','GitHub 头像暂时加载不了，请稍后再试。');};
         }
         function show(list){
           current=list;
@@ -2114,7 +2143,7 @@ export function mount(data,db,service) {
       const key=r.key;
       try {
         const result=await service.read(key);
-        if(key===rangeFor(preset,Date.parse(today),start,end)?.key)remote=result;
+        if(key===rangeFor(preset,Date.now(),start,end)?.key)remote=result;
       }catch{message=t('Board unavailable. Try later.','榜单暂不可用，请稍后再试。');}
       finally{loading=false;render();}
     }).disabled=loading;
@@ -2130,7 +2159,7 @@ export function mount(data,db,service) {
       entries.length?[[t('Entries','条目'),entries.length],[t('Tokens','Tokens'),short(entries.reduce((s,x)=>s+x.value,0))],
         ...(trial?[[t('Trial rank','试排'),t('Local only','仅本机')]]:[])]:[]);
     standingsGrid(root,entries,t,kind);
-    if(!data.readOnly)btn(root,t('Join or manage participation','参加或管理投稿'),()=>{tab='circles';render();});
+    btn(root,t('Join or manage participation','参加或管理投稿'),()=>{tab='circles';render();});
   }
   render();
   if(data.card)by('share-card')?.click();

@@ -12,6 +12,43 @@ export const languages = {
   fr: 'Français',
 };
 
+const choice = 'league-language';
+/** The language its reader chose on a League page before, if any. */
+export function chosenLanguage() {
+  try {
+    const code = localStorage.getItem(choice);
+    return Object.hasOwn(languages, code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * Fills a select with the languages and reports the one that is picked. With `keep`
+ * the choice is remembered, and one made on another League page of this browser is
+ * taken up here: the report page and the League view inside it change together.
+ */
+export function languageMenu(select, current, keep, change) {
+  select.replaceChildren(...Object.entries(languages).map(([code, name]) => {
+    const option = document.createElement('option');
+    option.value = code;
+    option.lang = code;
+    option.textContent = name;
+    return option;
+  }));
+  select.value = current;
+  select.onchange = () => {
+    if (keep) {
+      try { localStorage.setItem(choice, select.value); } catch { /* It holds for this view only. */ }
+    }
+    change(select.value);
+  };
+  if (keep) addEventListener('storage', ({ key, newValue }) => {
+    if (key !== choice || !Object.hasOwn(languages, newValue)) return;
+    select.value = newValue;
+    change(newValue);
+  });
+}
+
 /** The first language in the list that this page has, or English. */
 export function pickLanguage(tags) {
   for (const tag of tags) {
@@ -31,6 +68,9 @@ export function translator(language) {
   const one = text => table[text] ?? text;
   return english => Array.isArray(english) ? english.map(one) : one(english);
 }
+
+/** Whether a count takes the singular in the page's language: "1 day", and in French "0 jour". */
+export const single = count => new Intl.PluralRules(document.documentElement.lang).select(count) === 'one';
 
 // Arabic runs from right to left. Inside such a line, dates, date ranges, pairs
 // such as "#3 / 12" or "1–30", signed numbers and account names would come out in the

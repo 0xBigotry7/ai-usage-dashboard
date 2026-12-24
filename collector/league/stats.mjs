@@ -27,12 +27,15 @@ export function modelBucket(id) {
 }
 // A nickname or circle name as it is kept, or null: letters and digits of any
 // script with the marks that belong to them (Thai and Hindi vowels, an accent
-// typed apart), and the punctuation names are written with. One rule for the
+// typed apart), and the punctuation names are written with. Letters that show
+// nothing, such as the Hangul fillers, are refused, and a run of spaces is one
+// space, so that no two names look alike for those reasons. One rule for the
 // page and the service.
 export function label(text) {
   if (typeof text !== 'string') return null;
-  const name = text.normalize('NFC').replace(/\u3000/g, ' ').trim();
-  return /^[\p{L}\p{N}]\p{M}*(?:[\p{L}\p{N}]\p{M}*|[ _.'’·・-])*$/u.test(name) && [...name].length <= 24 ? name : null;
+  const name = text.normalize('NFC').replace(/[ \u3000]+/g, ' ').trim();
+  return /^[\p{L}\p{N}]\p{M}*(?:[\p{L}\p{N}]\p{M}*|[ _.'’·・-])*$/u.test(name) &&
+    !/\p{Default_Ignorable_Code_Point}/u.test(name) && [...name].length <= 24 ? name : null;
 }
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 export function periods(ms) {
@@ -182,13 +185,6 @@ export function submission(report, tier) {
   };
 }
 
-export function compact(n) {
-  for (const [size, suffix] of [
-    [1e12, 'T'],
-    [1e9, 'B'],
-    [1e6, 'M'],
-    [1e3, 'K'],
-  ])
-    if (n >= size) return Math.floor((n / size) * 100) / 100 + suffix;
-  return String(n);
-}
+// "8.25M", "999.95K", "1M": rounded, on the report page and in the League view alike.
+const compactly = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+export const compact = (n) => compactly.format(n);

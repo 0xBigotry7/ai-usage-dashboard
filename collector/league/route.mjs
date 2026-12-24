@@ -2,6 +2,7 @@ import { clearHistory, retainHistory } from './history.mjs';
 import { tokScale } from './tokscale.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { STATUS_CODES } from 'node:http';
 import {
   readDesktopPreferences,
   sourceConfiguration,
@@ -89,7 +90,8 @@ const assets = new Map([
   ['share.mjs', 'share.mjs'],
   ['style.css', 'style.css'],
 ]);
-let busy = false;
+// One scan at a time: each writes the kept history. The others wait their turn.
+let turn = Promise.resolve();
 const viewedNames=new Set();
 const viewedAvatars=new Set();
 const githubAvatarId=url=>typeof url==='string'?(/^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(url)?.[1]??null):null;
@@ -97,7 +99,14 @@ const githubAvatarId=url=>typeof url==='string'?(/^https:\/\/avatars\.githubuser
 // the type it draws: anything else is left out as null, which it shows as absent.
 const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null);
 const amount = (n) => (Number.isFinite(n) && n >= 0 ? n : null);
-const text = (s, limit) => (typeof s === 'string' ? s.slice(0, limit) : null);
+// Without the characters that show nothing or turn the reading order round,
+// which would let a name read as another one.
+const text = (s, limit) =>
+  typeof s === 'string' ? s.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '').slice(0, limit) : null;
+// A moment that has been: not before these tools existed, and not after now by
+// more than a day, which allows for a clock that is set wrong.
+const moment = (s, now) =>
+  typeof s === 'string' && Date.parse(s) >= Date.UTC(2020) && Date.parse(s) <= now + 86400000 ? s : null;
 export async function serveLeague(req, res, url, { board = tokScale, get = fetch } = {}) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
@@ -112,9 +121,10 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
       : `frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`,
   );
-  const fail = (status) => {
-    res.writeHead(status);
-    res.end();
+  // The error is named as the collector's other routes name theirs: "not_found".
+  const fail = (status, headers) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+    res.end(JSON.stringify({ error: STATUS_CODES[status].toLowerCase().replaceAll(' ', '_') }));
   };
   if (url.pathname === '/league') {
     res.writeHead(302, { Location: '/league/' });
@@ -122,7 +132,9 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     return;
   }
   const path = url.pathname.slice(8);
-  if (req.method === 'GET' && assets.has(path)) {
+  if (assets.has(path)) {
+    // HEAD is GET without the body, which Node leaves out by itself.
+    if (!['GET', 'HEAD'].includes(req.method)) return fail(405, { Allow: 'GET, HEAD' });
     const type =
       path === 'atlas/catalog.json' ? 'application/json' :
       path.endsWith('.txt') ? 'text/plain' :
@@ -140,8 +152,8 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(open|status|on|off|refresh)$/.exec(path);
-  if (req.method !== 'POST' || (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)))
-    return fail(404);
+  if (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
   const fromDashboard = path === 'tokscale/off' && dashboards.includes(req.headers.origin);
@@ -216,7 +228,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
         }).catch(()=>null),
       ]);
       if (!upstream.ok) return fail(502);
-      const body = await upstream.json();
+      const body = await upstream.json(), now = Date.now();
       const {contributions,user,stats,updatedAt,dateRange,chartRange,clients,models,mcpServers,modelUsage}=body;
       if (!Array.isArray(contributions)) return fail(502);
       const avatarId = githubAvatarId(user?.avatarUrl);
@@ -230,9 +242,9 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
           const devJson = await devicesResp.json();
           if (Array.isArray(devJson?.devices)) {
             devices = devJson.devices.slice(0, 50).map(d => ({
-              displayName: typeof d?.displayName === 'string' ? d.displayName.slice(0, 80) : 'Unnamed device',
-              customName: typeof d?.customName === 'string' ? d.customName.slice(0, 80) : null,
-              lastSubmittedAt: typeof d?.lastSubmittedAt === 'string' ? d.lastSubmittedAt : null,
+              displayName: text(d?.displayName, 80) ?? 'Unnamed device',
+              customName: text(d?.customName, 80),
+              lastSubmittedAt: moment(d?.lastSubmittedAt, now),
               totalTokens: Number.isSafeInteger(d?.totalTokens) && d.totalTokens >= 0 ? d.totalTokens : 0,
               totalCost: Number.isFinite(d?.totalCost) && d.totalCost >= 0 ? d.totalCost : null,
               activeDays: Number.isSafeInteger(d?.activeDays) && d.activeDays >= 0 ? d.activeDays : 0,
@@ -243,27 +255,27 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
         } catch { /* Optional devices list. */ }
       }
       const cleanStrings = (arr, limit) => Array.isArray(arr)
-        ? arr.filter(x => typeof x === 'string' && x.length > 0).slice(0, limit).map(x => x.slice(0, 120))
+        ? arr.filter(x => typeof x === 'string' && x.length > 0).slice(0, limit).map(x => text(x, 120))
         : [];
       const cleanModelUsage = Array.isArray(modelUsage)
         ? modelUsage.slice(0, 200).filter(m => typeof m?.model === 'string' && Number.isSafeInteger(m?.tokens) && m.tokens >= 0).map(m => ({
-            model: m.model.slice(0, 120),
+            model: text(m.model, 120),
             tokens: m.tokens,
             cost: Number.isFinite(m.cost) && m.cost >= 0 ? m.cost : null,
-            percentage: Number.isFinite(m.percentage) && m.percentage >= 0 ? m.percentage : null,
+            percentage: Number.isFinite(m.percentage) && m.percentage >= 0 && m.percentage <= 100 ? m.percentage : null,
           }))
         : [];
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify({
         contributions,
-        updatedAt: text(updatedAt, 40),
+        updatedAt: moment(updatedAt, now),
         dateRange: dateRange && typeof dateRange === 'object' ? { start: dateRange.start, end: dateRange.end } : null,
         chartRange: chartRange && typeof chartRange === 'object' ? { start: chartRange.start, end: chartRange.end } : null,
         user: {
-          username: typeof user?.username === 'string' ? user.username : profile[1],
+          username: text(user?.username, 100) ?? profile[1],
           displayName: text(user?.displayName, 80),
           avatarId,
-          createdAt: text(user?.createdAt, 40),
+          createdAt: moment(user?.createdAt, now),
           rank: count(user?.rank),
         },
         stats: {
@@ -295,8 +307,10 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     } catch { fail(500); }
     return;
   }
-  if (busy) return fail(429);
-  busy = true;
+  const before = turn;
+  let done;
+  turn = new Promise((resolve) => { done = resolve; });
+  await before;
   try {
     const source = path.split('/')[1];
     const desktop = await readDesktopPreferences();
@@ -334,6 +348,6 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   } catch {
     fail(500);
   } finally {
-    busy = false;
+    done();
   }
 }
