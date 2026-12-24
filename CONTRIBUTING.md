@@ -11,7 +11,9 @@ npm run check
 ```
 
 `npm run check` runs ESLint, TypeScript, collector tests, a production build,
-and rendered-output checks.
+and rendered-output checks. It also packs the npm package and starts it. A new
+file under `tests/` has to be added to the `test` script in `package.json`; a
+test fails until it is.
 
 ### The macOS app
 
@@ -81,4 +83,6 @@ sanitized snapshot protocol instead.
 ## Code of conduct
 
 Be respectful, keep technical disagreement specific, and do not publish another
-person's account or usage data.
+person's account or usage data. The [Code of Conduct](CODE_OF_CONDUCT.md) has
+the full text and how to report a problem. A security problem goes through the
+[security policy](SECURITY.md), not a public issue.

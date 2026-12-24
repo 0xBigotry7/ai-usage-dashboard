@@ -23,12 +23,17 @@ test.after(() => rm(scratch, { recursive: true, force: true }));
 
 // The prepack guard wants the macOS app's zip, which CI does not build and
 // `start` does not use.
-const { stdout: packed } = await run(
-  "npm",
-  ["pack", "--ignore-scripts", "--json", "--pack-destination", scratch],
-  { cwd: root },
-);
-await run("tar", ["-xzf", path.join(scratch, JSON.parse(packed)[0].filename), "-C", scratch]);
+async function pack() {
+  const { stdout } = await run(
+    "npm",
+    ["pack", "--ignore-scripts", "--json", "--pack-destination", scratch],
+    { cwd: root },
+  );
+  return path.join(scratch, JSON.parse(stdout)[0].filename);
+}
+// The release workflow names the file it is about to publish, so that what is
+// tested is what people get.
+await run("tar", ["-xzf", process.env.USAGE_HUB_TARBALL || (await pack()), "-C", scratch]);
 const installed = path.join(scratch, "package");
 
 // A second copy of the package, for a test that has to damage it.
@@ -85,9 +90,9 @@ const listening = (port) => new Promise((resolve) => {
 
 // The home directory is empty and the one source left on is typed in by hand,
 // so no sign-in is read and no vendor is asked.
-async function start(t, { port, collectorPort, PATH = scratch, from = installed, HOST }) {
+async function start(t, { port, collectorPort, PATH = scratch, from = installed, HOST, args = [] }) {
   await rm(opened, { force: true });
-  const child = spawn(process.execPath, [path.join(from, "bin", "cli.mjs")], {
+  const child = spawn(process.execPath, [path.join(from, "bin", "cli.mjs"), ...args], {
     env: {
       HOME: await mkdtemp(path.join(scratch, "home-")),
       PATH,
@@ -139,6 +144,14 @@ test("the packed package serves both pages and every file they use, then stops o
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(headers[name.toLowerCase()], value, `${page} ${name}`);
     }
+    // The page may reach the collector on this computer and nothing further.
+    const policy = headers["content-security-policy"];
+    assert.match(policy, /default-src 'self'/, page);
+    assert.deepEqual(
+      [...new Set(policy.match(/https?:[^\s;]+/g))].sort(),
+      ["http://127.0.0.1:4317", "http://localhost:4317"],
+      page,
+    );
     for (const [asset] of body.toString().matchAll(/\/_next\/static\/[\w/-]+\.(?:js|css)/g)) assets.add(asset);
   }
   assert.ok(assets.size > 2, "the pages name their scripts and their style sheet");
@@ -204,6 +217,16 @@ test("the packed package serves both pages and every file they use, then stops o
   started.child.kill("SIGINT");
   assert.equal(await started.exited, 0);
   assert.equal(await listening(collectorPort), false, "the collector is stopped too");
+});
+
+test("the package carries its licence and the notices of what it bundles", async () => {
+  for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+    assert.deepEqual(await readFile(path.join(installed, name)), await readFile(path.join(root, name)), name);
+  }
+  // Each notice the League keeps beside its data and its QR code library.
+  for (const name of ["DATA-NOTICES.txt", "QR-NOTICE.txt"]) {
+    assert.ok((await readFile(path.join(installed, "collector", "league", "atlas", name))).length > 0, name);
+  }
 });
 
 test("a taken dashboard port is one plain line and a failure, with nothing started", { timeout: 30_000 }, async (t) => {
@@ -272,7 +295,7 @@ test("Ctrl-C does not wait for a collector that will not stop", { timeout: 30_00
 
 test("a collector that cannot start is a failure, and no address is shown", { timeout: 30_000 }, async (t) => {
   const port = await freePort();
-  // Another collector on the port answers there; ours has to say it is up.
+  // Something that is not a collector holds the port, so ours has to start.
   const collectorPort = await hold(t);
   const { exited, output } = await start(t, { port, collectorPort });
   assert.equal(await exited, 1);
@@ -292,4 +315,107 @@ test("a browser the system refuses to start leaves the dashboard up", { timeout:
   assert.equal((await ask(port, "/")).status, 200);
   started.child.kill("SIGINT");
   assert.equal(await started.exited, 0);
+});
+
+test("a collector that is already running is used, and outlives this command", { timeout: 30_000 }, async (t) => {
+  const port = await freePort();
+  const collectorPort = await freePort();
+  // As the macOS app keeps one: started by something else, for a page here.
+  const first = spawn(process.execPath, [path.join(installed, "collector", "server.mjs")], {
+    env: {
+      HOME: await mkdtemp(path.join(scratch, "home-")),
+      PORT: String(port),
+      USAGE_HUB_PORT: String(collectorPort),
+      USAGE_HUB_PROVIDERS: "muse",
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => first.kill("SIGKILL"));
+  await once(first.stdout, "data");
+
+  const started = await start(t, { port, collectorPort });
+  await shown(started, "Press Ctrl-C");
+  assert.match(started.output.stdout, new RegExp(`^Using the collector already running on port ${collectorPort} \\(version \\d`));
+  assert.equal((await ask(port, "/")).status, 200);
+  started.child.kill("SIGINT");
+  assert.equal(await started.exited, 0);
+  assert.equal(await listening(collectorPort), true, "it was not ours to stop");
+
+  // The same collector answers a page on that one port only, and a page it
+  // does not answer would show no usage.
+  const elsewhere = await start(t, { port: await freePort(), collectorPort });
+  assert.equal(await elsewhere.exited, 1);
+  assert.match(elsewhere.output.stderr, new RegExp(`^A collector is already running on port ${collectorPort}, .*\\n$`));
+  assert.equal(elsewhere.output.stdout, "");
+});
+
+test("the collector stops when this command is killed outright", { timeout: 30_000 }, async (t) => {
+  const collectorPort = await freePort();
+  const started = await start(t, { port: await freePort(), collectorPort });
+  await shown(started, "Press Ctrl-C");
+  started.child.kill("SIGKILL");
+  await started.exited;
+  // It looks for the process that started it every five seconds.
+  for (let attempt = 0; attempt < 80 && (await listening(collectorPort)); attempt++) await delay(100);
+  assert.equal(await listening(collectorPort), false);
+});
+
+test("closing the terminal stops the collector too", { timeout: 30_000 }, async (t) => {
+  const collectorPort = await freePort();
+  const started = await start(t, { port: await freePort(), collectorPort });
+  await shown(started, "Press Ctrl-C");
+  started.child.kill("SIGHUP");
+  assert.equal(await started.exited, 0);
+  assert.equal(await listening(collectorPort), false);
+});
+
+test("the page is not shown on a port another program holds as localhost", { timeout: 30_000 }, async (t) => {
+  // Free on 127.0.0.1, taken on the other address "localhost" can mean.
+  const port = await freePort();
+  const neighbour = createServer();
+  try {
+    await new Promise((resolve, reject) => neighbour.once("error", reject).listen(port, "::1", resolve));
+  } catch {
+    t.skip("this computer has no IPv6 loopback address");
+    return;
+  }
+  t.after(() => neighbour.close());
+  const collectorPort = await freePort();
+  const { exited, output } = await start(t, { port, collectorPort });
+  assert.equal(await exited, 1);
+  assert.match(output.stderr, new RegExp(`^Port ${port} is already in use\\.`));
+  assert.equal(output.stdout, "");
+  await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("--no-open shows the address and opens nothing; every line of the collector carries its name", { timeout: 30_000 }, async (t) => {
+  const port = await freePort();
+  const started = await start(t, { port, collectorPort: await freePort(), args: ["--no-open"] });
+  await shown(started, "Press Ctrl-C");
+  assert.match(started.output.stdout, new RegExp(`AI Usage Dashboard: http://localhost:${port}\\n`));
+  for (const line of started.output.stdout.split("\n")) {
+    if (/collector|\[source\]/.test(line) && !line.startsWith("  ")) assert.match(line, /^\[collector\] /);
+  }
+  started.child.kill("SIGINT");
+  assert.equal(await started.exited, 0);
+  await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("a page served for other computers says where it shows usage", { timeout: 30_000 }, async (t) => {
+  const port = await freePort();
+  const started = await start(t, { port, collectorPort: await freePort(), HOST: "0.0.0.0" });
+  await shown(started, "Press Ctrl-C");
+  assert.match(started.output.stdout, /only when a browser on this computer opens it as\n {2}localhost or 127\.0\.0\.1/);
+  assert.equal(await browserAddress(), `http://localhost:${port}\n`);
+  started.child.kill("SIGINT");
+  assert.equal(await started.exited, 0);
+});
+
+test("a collector port that is not a port is refused in one line", { timeout: 30_000 }, async (t) => {
+  for (const args of [[], ["collector"]]) {
+    const { exited, output } = await start(t, { port: await freePort(), collectorPort: "abc", args });
+    assert.equal(await exited, 1);
+    assert.equal(output.stderr, 'USAGE_HUB_PORT must be a whole number from 1 to 65535, not "abc".\n');
+    assert.equal(output.stdout, "");
+  }
 });

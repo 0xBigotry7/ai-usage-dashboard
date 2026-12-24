@@ -1,6 +1,7 @@
 // `npm run local`: the collector and the web dashboard in one terminal. If either
 // dies, both stop, so a half-running setup never looks fine.
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 
 const commands = [
   {
@@ -21,8 +22,10 @@ const children = commands.map(({ name, command, args }) => {
     env: process.env,
     stdio: ["inherit", "pipe", "pipe"],
   });
-  child.stdout.on("data", (chunk) => process.stdout.write(`[${name}] ${chunk}`));
-  child.stderr.on("data", (chunk) => process.stderr.write(`[${name}] ${chunk}`));
+  // A burst of output holds several lines, and each one gets its name.
+  for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+    createInterface({ input: from }).on("line", (line) => to.write(`[${name}] ${line}\n`));
+  }
   return child;
 });
 
@@ -31,18 +34,22 @@ function stop(exitCode = 0) {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill("SIGTERM");
+  // Usually both are gone sooner, and Node then leaves by itself, with this.
+  process.exitCode = exitCode;
   // Half a second for the collector to close its database.
   setTimeout(() => process.exit(exitCode), 500).unref();
 }
 
 for (const child of children) {
+  // Neither service ends by itself, so one that does has failed, whatever
+  // status it leaves with.
   child.on("exit", (code, signal) => {
-    if (!stopping && code !== 0) {
-      console.error(`Local service exited unexpectedly: ${signal || code}`);
-      stop(code || 1);
-    }
+    if (stopping) return;
+    console.error(`Local service exited unexpectedly: ${signal || code}`);
+    stop(code || 1);
   });
 }
 
-process.on("SIGINT", () => stop(0));
-process.on("SIGTERM", () => stop(0));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => stop(0));
+}

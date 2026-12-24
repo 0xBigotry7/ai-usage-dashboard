@@ -63,6 +63,14 @@ the version links below resolve once their tags are pushed.
   Nothing is sent until you submit it.
 - An app icon in Finder, Stage Manager, Mission Control, Spotlight and
   notifications. They showed a blank placeholder before.
+- A desktop widget in three sizes, with the readings of the sources you choose.
+  It runs in the App Sandbox and reads only a short list from the collector.
+- A Sources page that turns each source on or off and sets how it is read, its
+  folders and its keys. The choices are kept in
+  `~/.usage-hub/desktop-connections.json`, mode `0600`.
+- Optional launchers for the Gemini and Muse apps.
+- `USAGE_HUB_UPDATE_REPO=owner/name` at build time makes a fork's app follow
+  the fork's releases.
 - `--demo` shows the app on synthetic data, with flags for a page, a width, a
   language and an appearance. `scripts/capture-menu-bar-preview.mjs` draws the
   documentation's pictures from it.
@@ -77,7 +85,15 @@ the version links below resolve once their tags are pushed.
 
 **Collector and web dashboard**
 
-- OpenCode Go, Grok Build and Antigravity as sources.
+- OpenCode Go, Grok Build and Antigravity as sources. Grok Build is the one
+  card for the Grok subscription; its passive and hybrid methods read the Grok
+  Bot app's weekly cache. `USAGE_HUB_ANTIGRAVITY_PLAN` names the Antigravity
+  plan, which `agy usage` leaves out, and a passive Antigravity reading can
+  come from an Orca usage file.
+- A Meta Muse card kept by hand: `USAGE_HUB_MUSE_FILE` turns it on, and the
+  form at `/muse` on the collector saves the figures.
+- `/api/sources` and `/api/widget` on the collector, for the macOS app and its
+  widget.
 - Several accounts of one source on one Mac, each read through its own sign-in
   folder or key. Extra accounts stay on this Mac unless they are set to publish.
   See [configuration](docs/configuration.md#several-accounts-of-one-source).
@@ -95,14 +111,27 @@ the version links below resolve once their tags are pushed.
 
 **AI Usage League**
 
+- League profiles now include local comparisons, device report imports,
+  geometric achievements, PNG previews and interactive UTC history. Public
+  reasoning is separated from input and known local reasoning from output.
+- Explore League on web and in the Mac window with UTC custom ranges, trends,
+  local and opt-in public rankings, offline model comparisons, opt-in daily
+  histories and private circles. Circle entries are never copied from existing
+  standings.
+- In the Mac app the League is turned on under Settings › General, in a group
+  that says what it is and what it downloads.
+- League seasons on web and Mac with separate local and community rank
+  histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards
+  linking to the installation guide.
+- Daily public Tokscale snapshots after first view, with local estimates and PNG
+  export. Community submission remains off by default. Mac users can share a
+  confirmed community rank.
+- AI Usage League adds native macOS reports and opt-in local token scans for
+  Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging,
+  published benchmark references, exportable cards and opt-in community
+  standings with read-only comparisons, explicit submission and withdrawal.
 - New share cards. Each level has its own aurora, drawn from your usage: one curtain of light per model, stronger with more tokens. Portrait, square and wide, in all eight languages, to copy, share or save. The Mac app opens the same card for the period you picked, and its levels now go up to Titan.
-- League profiles now include local comparisons, device report imports, geometric achievements, PNG previews and interactive UTC history. Public reasoning is separated from input and known local reasoning from output.
-- Explore League on web and in the Mac window with UTC custom ranges, trends, local and opt-in public rankings, offline model comparisons, opt-in daily histories and private circles. Circle entries are never copied from existing standings.
 - The League view (Token usage, History, Leaderboards, Model trends, Models and Circles) speaks the app's eight languages, laid out right to left in Arabic. In the Mac app it follows the language chosen there, in a browser the browser's. A button switches to English and back. The report page around it at `/league/`, with the scan, the cards and the Community tab, is in English.
-- In the Mac app the League is turned on under Settings › General, in a group that says what it is and what it downloads.
-- League seasons on web and Mac with separate local and community rank histories, geometric Top 1%, 5% and 10% badges, and PNG challenge cards linking to the installation guide.
-- Daily public Tokscale snapshots after first view, with local estimates and PNG export. Community submission remains off by default. Mac users can share a confirmed community rank.
-- AI Usage League adds native macOS reports and opt-in local token scans for Codex, Claude Code, Kimi Code and Antigravity CLI, multi-device file merging, published benchmark references, exportable cards and opt-in community standings with read-only comparisons, explicit submission and withdrawal.
 
 **Documentation**
 
@@ -114,7 +143,8 @@ the version links below resolve once their tags are pushed.
 - Sources that have a vendor CLI now ask that CLI for usage instead of handling
   its token, because the CLI owns and renews its own sign-in. Claude Code
   answers a `get_usage` control request when `USAGE_HUB_CLAUDE_BIN` is set, with
-  no prompt and no model call. Codex uses `codex app-server` when
+  no prompt and no model call; `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` is the older
+  route, which reads the stored token. Codex uses `codex app-server` when
   `USAGE_HUB_CODEX_BIN` is set (the stored sign-in remains the fallback), and
   Antigravity uses `agy usage`.
 - `USAGE_HUB_CLAUDE_SIGNIN_DIR` points Claude usage at a sign-in folder of its
@@ -127,15 +157,11 @@ the version links below resolve once their tags are pushed.
   prepares, and no longer runs the hosted app's server on this computer. The
   npm package has no dependencies: `npx ai-usage-hub` installs one package
   instead of vinext and everything under it.
-
-### Removed
-
-- Renewing the Claude sign-in by sending a model request. Claude Code now
-  fetches usage itself, so nothing needs renewing from outside.
-- The separate Cursor and Grok Bot cards. Grok Build is the one card for the
-  Grok subscription, and its passive and hybrid methods read the Grok Bot app's
-  weekly cache. Cursor encrypts the sign-in its reader depended on, and no
-  attempt is made to decrypt it.
+- Releases: a tag that does not match `package.json` or has no changelog
+  section stops the release before anything is built. The GitHub release stays
+  a draft until the npm package, tested as packed, is published, and the
+  package carries a provenance statement. Actions are pinned by commit, and the
+  release is built on a named macOS image.
 
 ### Fixed
 
@@ -150,6 +176,43 @@ the version links below resolve once their tags are pushed.
   when the built pages are missing, as in a source checkout that was never
   built. `/display/` now leads to `/display`, as it does on the hosted
   dashboard.
+- `ai-usage-hub` uses a collector that is already running, such as the macOS
+  app's, instead of giving up. Its own collector stops when the command is
+  killed or its terminal is closed. The page is served on both loopback
+  addresses, so a program that holds the port on the other one can no longer
+  answer `http://localhost:3000`. `--no-open` leaves the browser alone, a
+  `USAGE_HUB_PORT` that is not a port is one line, every line of the collector's
+  output carries its `[collector]` tag, and a `HOST` other than this computer's
+  gets a note that the page shows usage only as `localhost`. An unknown option
+  is named without Node's advice, and `help` and `version` work as commands.
+- `ai-usage-hub configure`: arrow keys and Ctrl-U now edit a hidden answer
+  instead of being saved into the key, and answers pasted together reach their
+  own questions. Without a terminal each answer is read as a line of input. The
+  Kimi Code flow names the file it writes like the others. A GitHub user name
+  and a credit limit are checked, a blank limit keeps the saved one and `none`
+  removes it. A weekly capacity may be written `10,000,000`, `10_000_000` or
+  `10M`, and no longer as `0x10` or `1e6`. An env file that is a link stays a
+  link, one that cannot be written is reported in one line, and a mistake in
+  the command exits with status 2.
+- `ai-usage-hub menubar` unpacks the new app beside the installed one and
+  swaps it in only when it is whole, so a failed upgrade no longer leaves no app
+  at all. It opens a copy that is already in `/Applications` instead of adding
+  a second one, reports a failure in one line, and no longer points at a menu
+  bar icon that is off by default.
+- The page `ai-usage-hub` serves carries a Content-Security-Policy: it may load
+  its own files and reach the collector on this computer, and nothing else.
+- Hosted dashboard setup: `npm run generate:cloud-secrets` no longer replaces
+  working secrets unless `--force` is given, `npm run configure:cloud` takes
+  the dashboard's own address and answers a bad address or a damaged secrets
+  file in one line, and the D1 schema is applied with
+  `wrangler d1 migrations apply`, which can be run again after an upgrade. See
+  [configuration](docs/configuration.md#optional-cloudflare-deployment).
+- The npm package and the macOS app carry `THIRD_PARTY_NOTICES.md`, and the app
+  the licence too. The notices now cover the League's QR code library and
+  reference data and the libraries inside the built web page.
+- An app built by a fork's release workflow follows the fork's releases, not
+  this project's. `npm pack` refuses a `prebuilt/menubar.zip` of another version
+  than the package.
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer
@@ -161,7 +224,9 @@ the version links below resolve once their tags are pushed.
   longer holds back fresh usage.
 - `npm run local` serves the dashboard on port 3000 again, or on `PORT`. It had
   moved to 5173, where the collector refuses to answer the page. A port already
-  in use is now an error.
+  in use is now an error. The development server no longer asks
+  workers.cloudflare.com where this computer is, both services stop when either
+  one ends, and closing the terminal stops them.
 - Closing the lid no longer turns sources to **Unavailable**. Requests cut off
   by sleep aren't counted as failures, and a source whose request got no answer
   is asked again as soon as the Mac wakes instead of up to 30 minutes later. An
@@ -201,6 +266,46 @@ the version links below resolve once their tags are pushed.
   longer shows the range before.
 - macOS: cards read their resets to VoiceOver and offer their arrangements as
   actions. The notch panel keeps still when Reduce Motion is on.
+- Desktop widget: it keeps the last reading, marked as such, while the collector
+  is away, and leaves pay-as-you-go balances out instead of drawing them as a
+  percentage.
+- Missing numbers stay missing. A Codex answer without a credit balance or a
+  percentage showed 0, a Codex log without a last-turn count dropped the
+  session's first reading, and the hosted dashboard turned a token estimate
+  without its figures into "0%".
+- OpenRouter: a key limit that never resets is measured against everything the
+  key has spent, not against this month.
+- Signing out of a source sticks. A timeout right after it no longer brings the
+  previous account's reading back.
+- Turning Claude Code off, or reading it passively, stops the Fable query too.
+- Several accounts of one source no longer push each other's session logs out of
+  the cache, which made every cycle read them all again.
+- A cloud snapshot whose body stalls is given up after 15 seconds instead of
+  holding up every later refresh.
+- `configure` and the cloud scripts keep the comments and other lines of
+  `~/.usage-hub/env`, write it atomically, and honour `USAGE_HUB_ENV_FILE`.
+  `KIMI_CODE_HOME` and `USAGE_HUB_DB` can be set in that file, and a path there
+  may start with `~/`.
+- The local web page works when `PORT` moves it off 3000, and shows its first
+  readings within seconds of a cold start instead of up to a minute later.
+- `/display` shows the limits closest to running out when a source has more than
+  three, not the first three it lists.
+- In a narrow window the web dashboard's buttons move under the title instead of
+  running off the right edge, and none of them turns into an empty box on a
+  phone.
+- AI Usage League: one Codex turn logged without its output count no longer
+  fails the whole scan, and Kimi Code logs are read from `KIMI_CODE_HOME` when
+  that is set. In the web dashboard the League switch sits inside the Manage
+  panel. On Mac the arrow beside **Season history** can be seen in light mode.
+- The hosted dashboard takes up to 32 sources per upload instead of 16, and an
+  entry it refuses no longer takes the place of a good one.
+- Estimated balances keep their "≈" on `/display` and in the copied summary,
+  which marks estimated resets too. After the browser drops a wake lock, one
+  click turns it on again.
+- `ai-usage-hub menubar` says that the prebuilt app needs Apple silicon instead
+  of installing one that can't start on an Intel Mac.
+- The Claude executable must be an absolute path, and cloud push credentials are
+  kept paired by source.
 - macOS: Codex and Claude Code installed with npm can be run by the app. The
   collector is started with the folder of its Node.js on `PATH`, which an app
   opened from the Finder does not have.
@@ -260,46 +365,6 @@ the version links below resolve once their tags are pushed.
 - macOS: Sources says when the collector in use is not the app's own: one of
   another version, left running by `npx ai-usage-hub` or `npm run collector`,
   is named with both versions.
-- Desktop widget: it keeps the last reading, marked as such, while the collector
-  is away, and leaves pay-as-you-go balances out instead of drawing them as a
-  percentage.
-- Missing numbers stay missing. A Codex answer without a credit balance or a
-  percentage showed 0, a Codex log without a last-turn count dropped the
-  session's first reading, and the hosted dashboard turned a token estimate
-  without its figures into "0%".
-- OpenRouter: a key limit that never resets is measured against everything the
-  key has spent, not against this month.
-- Signing out of a source sticks. A timeout right after it no longer brings the
-  previous account's reading back.
-- Turning Claude Code off, or reading it passively, stops the Fable query too.
-- Several accounts of one source no longer push each other's session logs out of
-  the cache, which made every cycle read them all again.
-- A cloud snapshot whose body stalls is given up after 15 seconds instead of
-  holding up every later refresh.
-- `configure` and the cloud scripts keep the comments and other lines of
-  `~/.usage-hub/env`, write it atomically, and honour `USAGE_HUB_ENV_FILE`.
-  `KIMI_CODE_HOME` and `USAGE_HUB_DB` can be set in that file, and a path there
-  may start with `~/`.
-- The local web page works when `PORT` moves it off 3000, and shows its first
-  readings within seconds of a cold start instead of up to a minute later.
-- `/display` shows the limits closest to running out when a source has more than
-  three, not the first three it lists.
-- In a narrow window the web dashboard's buttons move under the title instead of
-  running off the right edge, and none of them turns into an empty box on a
-  phone.
-- AI Usage League: one Codex turn logged without its output count no longer
-  fails the whole scan, and Kimi Code logs are read from `KIMI_CODE_HOME` when
-  that is set. In the web dashboard the League switch sits inside the Manage
-  panel. On Mac the arrow beside **Season history** can be seen in light mode.
-- The hosted dashboard takes up to 32 sources per upload instead of 16, and an
-  entry it refuses no longer takes the place of a good one.
-- Estimated balances keep their "≈" on `/display` and in the copied summary,
-  which marks estimated resets too. After the browser drops a wake lock, one
-  click turns it on again.
-- `ai-usage-hub menubar` says that the prebuilt app needs Apple silicon instead
-  of installing one that can't start on an Intel Mac.
-- The Claude executable must be an absolute path, and cloud push credentials are
-  kept paired by source.
 - OpenRouter: a key without a spending limit, which is what OpenRouter issues by
   default, says what it spent this month instead of promising a figure that was
   shown nowhere.
@@ -505,6 +570,9 @@ the version links below resolve once their tags are pushed.
   collector's environment, with every other provider's keys in it.
 - Local paths and email addresses are taken out of error messages before a
   snapshot is pushed to a hosted dashboard.
+- Vulnerable web and build dependencies are upgraded or overridden, and CI has
+  an audit gate for high and critical advisories. See
+  [dependency security](docs/dependency-security.md).
 - With `USAGE_HUB_HOST` set to a network address, the collector answered any
   computer that sent `127.0.0.1` as its Host header: usage, local paths, and the
   Muse form. It now answers this computer only, and says so when it starts.
@@ -516,28 +584,8 @@ the version links below resolve once their tags are pushed.
   before it is sent.
 - The undocumented `CODEX_USAGE_URL` is gone. It sent the Codex sign-in token
   to whatever address the environment named, plain HTTP included.
-- Vulnerable web and build dependencies are upgraded or overridden, and CI has
-  an audit gate for high and critical advisories. See
-  [dependency security](docs/dependency-security.md).
 
 ## [0.10.2] - 2026-08-04
-
-### Added
-
-- `npx ai-usage-hub configure <provider>` — the interactive key/capacity
-  setup now ships inside the CLI, so npx installs can configure Kimi, the
-  documented API adapters, and quota capacities without cloning the
-  repository. Secrets are still entered without echo and stored in
-  `~/.usage-hub/env` with mode `0600`, now written atomically.
-
-### Changed
-
-- An expired Codex login is reported precisely ("Codex login expired NN
-  hours ago — run any codex command on this machine to re-login") instead
-  of a generic authentication error. Automatic token refresh is deliberately
-  not implemented: Codex refresh tokens are single-use, so a second
-  refresher would invalidate the CLI's own login; the reasoning is
-  documented in the security notes.
 
 ### Added
 
@@ -788,7 +836,7 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/ai-usage-dashboard/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/0xBigotry7/ai-usage-dashboard/compare/v0.10.2...HEAD
 [0.10.2]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.2
 [0.10.1]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.1
 [0.10.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.0

@@ -16,6 +16,7 @@
       `docs/attribution.md` and `THIRD_PARTY_NOTICES.md` are updated with the
       source and license.
 - [ ] If user-visible behavior changed: relevant docs (`README.md`, `docs/`,
-      `CHANGELOG.md`) are updated.
+      `CHANGELOG.md`) are updated, and the Chinese versions
+      (`README.zh-CN.md`, `apps/macos-menu-bar/README.zh-CN.md`) with them.
 - [ ] No estimated quota percentages are invented; inferred reset times and
       token values are labeled as estimates.

@@ -100,11 +100,41 @@ so no cask source from that repository is copied. Any future cask for this
 project must be written independently against the
 [Homebrew Cask Cookbook](https://docs.brew.sh/Cask-Cookbook).
 
-[ccusage](https://github.com/ryoppippi/ccusage) demonstrates a provider-neutral
+[ccusage](https://github.com/ccusage/ccusage) demonstrates a provider-neutral
 approach to local CLI usage analysis. No ccusage source code is vendored here.
 
 For a more complete dependency and provenance summary, see
 [Attribution and provenance](docs/attribution.md).
+
+## AI Usage League
+
+The League page ships with code and data from other projects. Each keeps its
+notice beside it in `collector/league/atlas/`, which is part of the npm package
+and of the macOS app.
+
+- **QR Code Generator** (qrcode-generator 1.4.4), copyright (c) 2009 Kazuhiko
+  Arase, MIT License. Vendored as `qr.vendor` with an ES module export added.
+  The full notice is in `QR-NOTICE.txt`.
+- **Tokscale** reference data in `catalog.json`: Data: Tokscale
+  (<https://tokscale.ai>), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Epoch AI** and **LMArena** benchmark scores in `catalog.json`, CC BY 4.0,
+  filtered to numeric scores.
+- **models.dev** model prices in `catalog.json`, copyright (c) 2025 models.dev,
+  MIT License.
+
+`DATA-NOTICES.txt` names the Tokscale revision the data was taken from and
+carries the full notices.
+
+## Web dashboard runtime
+
+The built web dashboard under `dist/client/`, which the npm package ships,
+contains code from these packages. All are under the MIT License, whose text
+appears above; each keeps its own copyright.
+
+- [React](https://github.com/react/react), React DOM and Scheduler: copyright
+  (c) Meta Platforms, Inc. and affiliates.
+- [vinext](https://github.com/cloudflare/vinext): copyright (c) 2026
+  Cloudflare, Inc.
 
 ## Quota collection choices
 

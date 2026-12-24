@@ -7,7 +7,7 @@
  * and repo users run exactly the same logic.
  *
  * Invariants shared by every flow:
- * - secrets are read through a non-echoing prompt;
+ * - a secret typed on a terminal is not echoed;
  * - values are written only to ~/.usage-hub/env, or to the file named by
  *   USAGE_HUB_ENV_FILE, with file mode 0600 via an atomic rename;
  * - everything else in that file, comments included, is kept;
@@ -18,14 +18,17 @@ import {
   chmod,
   mkdir,
   readFile,
+  realpath,
   rename,
-  unlink,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { parseEnvAssignment } from "../collector/shared.mjs";
 
 export const PROVIDER_ALIASES = {
@@ -35,6 +38,16 @@ export const PROVIDER_ALIASES = {
 };
 
 export const PROVIDER_CONFIGS = {
+  kimi: {
+    name: "Kimi Code",
+    fields: [
+      {
+        key: "KIMI_CODE_API_KEY",
+        label: "Kimi Code API key",
+        secret: true,
+      },
+    ],
+  },
   "openai-api": {
     name: "OpenAI API",
     fields: [
@@ -82,6 +95,9 @@ export const PROVIDER_CONFIGS = {
         key: "GITHUB_COPILOT_USERNAME",
         label: "GitHub username",
         secret: false,
+        // An account an enterprise manages ends in "_" and its short code.
+        accepts: /^[a-z\d](?:[a-z\d_-]{0,37}[a-z\d])?$/i,
+        expects: "a GitHub user name: letters, digits, hyphens and underscores",
       },
       {
         key: "GITHUB_COPILOT_TOKEN",
@@ -90,9 +106,11 @@ export const PROVIDER_CONFIGS = {
       },
       {
         key: "GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT",
-        label: "Monthly AI credits limit (optional)",
+        label: "Monthly AI credits limit",
         secret: false,
         optional: true,
+        accepts: /^(?:\d+\.?\d*|\.\d+)$/,
+        expects: "a number, such as 300",
       },
     ],
   },
@@ -103,60 +121,58 @@ export const CAPACITY_KEYS = {
   kimi: "USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY",
 };
 
-export function stdinIsInteractive() {
-  return Boolean(stdin.isTTY) && typeof stdin.setRawMode === "function";
-}
-
 /**
- * Prompt on the controlling terminal. Secret fields are never echoed;
- * non-secret fields echo per keystroke and support backspace. Ctrl-C exits
- * the process with the conventional 130.
+ * Asks its questions on the terminal, where the line editor takes care of
+ * arrow keys, Ctrl-U and pasted text, so that none of them ends up in a saved
+ * key, and where a secret is not echoed. Without a terminal each answer is one
+ * line of input. Ctrl-C exits the process with the conventional 130.
  */
-export function readInput(label, { secret = false, optional = false } = {}) {
-  stdout.write(
-    `${label}${optional ? " (optional)" : ""}${secret ? " (input hidden)" : ""}: `,
-  );
-  stdin.setRawMode(true);
-  stdin.resume();
-  stdin.setEncoding("utf8");
-
-  return new Promise((resolvePromise) => {
-    let value = "";
-
-    function finish() {
-      stdin.setRawMode(false);
-      stdin.pause();
-      stdin.off("data", onData);
-      stdout.write("\n");
-      resolvePromise(value.trim());
-    }
-
-    function onData(chunk) {
-      for (const character of chunk) {
-        if (character === "\u0003") {
-          stdin.setRawMode(false);
-          stdout.write("\n");
-          process.exit(130);
-        }
-        if (character === "\r" || character === "\n") {
-          finish();
-          return;
-        }
-        if (character === "\u007f" || character === "\b") {
-          if (value) {
-            value = value.slice(0, -1);
-            if (!secret) stdout.write("\b \b");
-          }
-          continue;
-        }
-        if (character < " ") continue;
-        value += character;
-        if (!secret) stdout.write(character);
-      }
-    }
-
-    stdin.on("data", onData);
+export function openPrompt({ input = stdin, output = stdout } = {}) {
+  const terminal = Boolean(input.isTTY);
+  let hidden = false;
+  const screen = new Writable({
+    write(chunk, _encoding, done) {
+      if (!hidden) output.write(chunk);
+      done();
+    },
   });
+  const reader = createInterface({
+    input,
+    output: screen,
+    terminal,
+    // The up arrow must not bring an earlier answer back into a later one.
+    historySize: 0,
+  });
+  // Answers that come before their question, pasted or piped together, wait
+  // here for it.
+  const lines = reader[Symbol.asyncIterator]();
+  // What is typed ahead of the next question may be the secret it asks for.
+  reader.on("line", () => {
+    hidden = true;
+  });
+  reader.on("SIGINT", () => {
+    reader.close();
+    output.write("\n");
+    process.exit(130);
+  });
+
+  return {
+    /** The answer, trimmed; empty when there is none or the input has ended. */
+    async ask(label, { secret = false } = {}) {
+      hidden = false;
+      reader.setPrompt(`${label}${secret && terminal ? " (input hidden)" : ""}: `);
+      reader.prompt();
+      hidden = secret;
+      const { value = "" } = await lines.next();
+      hidden = false;
+      // The Enter that ended the answer was not shown.
+      if (secret || !terminal) output.write("\n");
+      return value.trim();
+    },
+    close() {
+      reader.close();
+    },
+  };
 }
 
 // The file the collector reads, so what is saved here is what it finds.
@@ -204,6 +220,13 @@ export function withEnvValues(contents, changes) {
  * rename, so a crash can never leave a partially written credential file.
  */
 export async function writePrivateFile(path, contents) {
+  // A link is followed, so that the file it points to is the one that changes:
+  // putting the new file in its place would leave the old key where it was.
+  try {
+    path = await realpath(path);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
   const directory = dirname(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = join(directory, `.env.${process.pid}.${randomUUID()}.tmp`);
@@ -212,88 +235,96 @@ export async function writePrivateFile(path, contents) {
     await chmod(tempPath, 0o600);
     await rename(tempPath, path);
   } finally {
-    try {
-      await unlink(tempPath);
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
-    }
+    // Gone already when the rename went through.
+    await rm(tempPath, { force: true });
   }
   await chmod(path, 0o600);
 }
 
+// True when the file was written. A folder that cannot be written to, or a path
+// that is a folder, is the user's to put right: one line says which.
 export async function saveEnvValues(envPath, changes) {
-  await writePrivateFile(envPath, withEnvValues(await readPrivateFile(envPath), changes));
+  try {
+    await writePrivateFile(envPath, withEnvValues(await readPrivateFile(envPath), changes));
+    return true;
+  } catch (error) {
+    console.error(`Could not save ${envPath}: ${error.message}`);
+    return false;
+  }
 }
 
 /**
- * Interactive flow for the Kimi Code API key. Returns a process exit code.
- */
-export async function runConfigureKimi({
-  commandHint = "this configuration command",
-} = {}) {
-  if (!stdinIsInteractive()) {
-    console.error(`Run ${commandHint} in an interactive terminal.`);
-    return 1;
-  }
-
-  const key = await readInput("Paste your Kimi Code API key", { secret: true });
-  if (!key) {
-    console.error("No API key received; configuration unchanged.");
-    return 1;
-  }
-
-  await saveEnvValues(privateEnvPath(), { KIMI_CODE_API_KEY: key });
-  console.log(
-    "Kimi Code API key saved. Wait for the next automatic refresh, or click Refresh on the dashboard.",
-  );
-  return 0;
-}
-
-/**
- * Interactive flow for API-key providers (openai-api, openrouter, deepseek,
- * github-copilot, plus aliases). Returns a process exit code.
+ * Asks for a provider's key and the like (kimi, openai-api, openrouter,
+ * deepseek, opencode-go, github-copilot, plus aliases) and saves the answers.
+ * Returns a process exit code.
  */
 export async function runConfigureProvider(
   rawProvider,
-  { exampleCommand = "npm run configure:provider -- openrouter" } = {},
+  { exampleCommand = "npm run configure:provider -- openrouter", prompt = openPrompt() } = {},
 ) {
   const normalized = rawProvider?.trim().toLowerCase();
   const providerId = PROVIDER_ALIASES[normalized] || normalized;
   const config = PROVIDER_CONFIGS[providerId];
 
-  if (!config) {
-    console.error(
-      "Choose a provider: openai-api, openrouter, deepseek, opencode-go, or github-copilot.",
-    );
-    console.error(`Example: ${exampleCommand}`);
-    return 1;
-  }
-
-  if (!stdinIsInteractive()) {
-    console.error("Run this configuration command in an interactive terminal.");
-    return 1;
-  }
-
-  const envPath = privateEnvPath();
-  const values = {};
-
-  console.log(
-    `Configuring ${config.name}. Credentials are written only to ${envPath}.`,
-  );
-  for (const field of config.fields) {
-    const value = await readInput(field.label, field);
-    if (!value && !field.optional) {
-      console.error(`${field.label} cannot be empty; configuration unchanged.`);
-      return 1;
+  try {
+    if (!config) {
+      console.error(
+        "Choose a provider: kimi, openai-api, openrouter, deepseek, opencode-go, or github-copilot.",
+      );
+      console.error(`Example: ${exampleCommand}`);
+      return 2;
     }
-    if (value) values[field.key] = value;
-  }
 
-  await saveEnvValues(envPath, values);
-  console.log(
-    `${config.name} configured. A running collector picks it up within a minute, and its card appears on its own.`,
-  );
-  return 0;
+    const envPath = privateEnvPath();
+    const values = {};
+
+    console.log(
+      `Configuring ${config.name}. Credentials are written only to ${envPath}.`,
+    );
+    for (const field of config.fields) {
+      const value = await prompt.ask(
+        field.optional
+          ? `${field.label} (optional: leave blank to keep what is saved, "none" removes it)`
+          : field.label,
+        field,
+      );
+      if (!value && !field.optional) {
+        console.error(`${field.label} cannot be empty; configuration unchanged.`);
+        return 1;
+      }
+      if (field.optional && value.toLowerCase() === "none") {
+        values[field.key] = null;
+      } else if (value && field.accepts && !field.accepts.test(value)) {
+        console.error(`${field.label} must be ${field.expects}; configuration unchanged.`);
+        return 1;
+      } else if (value) {
+        values[field.key] = value;
+      }
+    }
+
+    if (!(await saveEnvValues(envPath, values))) return 1;
+    console.log(
+      `${config.name} configured. A running collector picks it up within a minute, and its card appears on its own.`,
+    );
+    return 0;
+  } finally {
+    prompt.close();
+  }
+}
+
+const TOKEN_UNITS = { k: 1e3, m: 1e6, b: 1e9 };
+
+/**
+ * A count of tokens as people write one: digits, with "," or "_" between
+ * groups if they like, and K, M or B for thousands, millions or billions.
+ * Null for anything else, and for what JavaScript cannot count exactly.
+ */
+export function parseTokenCount(text) {
+  const match = /^(\d[\d,_]*)([kmb]?)$/i.exec(text);
+  if (!match) return null;
+  const count =
+    Number(match[1].replace(/[,_]/g, "")) * (TOKEN_UNITS[match[2].toLowerCase()] ?? 1);
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
 }
 
 /**
@@ -315,21 +346,22 @@ export async function runConfigureCapacity(
 
   if (!capacityKey || !capacityValue) {
     console.error(`Usage: ${usageCommand}`);
-    return 1;
+    return 2;
   }
 
   const shouldClear = capacityValue.toLowerCase() === "clear";
-  const capacity = Number(capacityValue);
-  if (!shouldClear && (!Number.isSafeInteger(capacity) || capacity <= 0)) {
+  const capacity = parseTokenCount(capacityValue);
+  if (!shouldClear && capacity === null) {
     console.error(
-      "Weekly token capacity must be a positive integer, or use clear to remove the calibration.",
+      "Weekly token capacity must be a whole number above zero, such as 10000000, 10,000,000 or 10M; or use clear to remove the calibration.",
     );
-    return 1;
+    return 2;
   }
 
-  await saveEnvValues(privateEnvPath(env), {
+  const saved = await saveEnvValues(privateEnvPath(env), {
     [capacityKey]: shouldClear ? null : String(capacity),
   });
+  if (!saved) return 1;
 
   if (shouldClear) {
     console.log(`Weekly token capacity calibration cleared for ${provider}.`);
@@ -339,7 +371,7 @@ export async function runConfigureCapacity(
     );
   }
   console.log(
-    "Takes effect with the next reading. This value is a display calibration, not an official subscription limit.",
+    "A running collector shows it within five minutes. This value is a display calibration, not an official subscription limit.",
   );
   return 0;
 }

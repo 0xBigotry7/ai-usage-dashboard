@@ -10,13 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.x'
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: junhoyeo/tokscale
           ref: main
@@ -27,8 +27,25 @@ jobs:
         run: |
           test -z "$(find upstream/packages/frontend/src/content -type l -print -quit)"
           node scripts/league-data.mjs upstream/packages/frontend/src/content "$(git -C upstream rev-parse HEAD)"
-          git diff --stat -- collector/league/atlas
-      - uses: actions/upload-artifact@v7
+      # The run's own page says whether there is anything to review. The data
+      # is uploaded only when it changed, so an artifact means a change.
+      - name: Say what changed
+        id: diff
+        run: |
+          if git diff --quiet -- collector/league/atlas; then
+            echo "The League reference data is up to date." >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "The League reference data changed upstream, at $(git -C upstream rev-parse HEAD)."
+              echo "Review the league-reference artifact and its terms, then commit it."
+              echo '```'
+              git diff --stat -- collector/league/atlas
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.diff.outputs.changed == 'true'
         with:
           name: league-reference
           path: |

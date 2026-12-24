@@ -1,0 +1,62 @@
+# Apart from CI, because GitHub often has no macOS runner to give: a run that
+# never started says nothing about the code, and must not turn CI red.
+name: macOS app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "bin/**"
+      - "collector/**"
+      - "public/brands/**"
+      - "scripts/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths:
+      - "apps/**"
+      - "bin/**"
+      - "collector/**"
+      - "public/brands/**"
+      - "scripts/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/macos.yml"
+
+permissions:
+  contents: read
+
+# As in ci.yml: one run for a pull request, one for every commit on main.
+concurrency:
+  group: macos-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos-menu-bar:
+    runs-on: macos-26
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.13.0"
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+      - run: swift test --package-path apps/macos-menu-bar
+      - name: Check compact menu presentation
+        run: |
+          swiftc apps/macos-menu-bar/Sources/UsageMenuBar/MenuPresentation.swift \
+            apps/macos-menu-bar/Sources/UsageMenuBar/DemoData.swift \
+            tests/menu-presentation-check.swift -o "$RUNNER_TEMP/menu-presentation-check"
+          "$RUNNER_TEMP/menu-presentation-check"
+      - run: npm run build:menubar

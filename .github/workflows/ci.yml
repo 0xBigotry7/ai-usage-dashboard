@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes the run for the older one pointless.
+# On main every commit keeps its own result: a group of its own, because a run
+# that waits in a shared group is cancelled by the next one to arrive.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -16,12 +23,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ["22.13.0", "24.x"]
+        # The oldest Node.js the package accepts, and the lines in use.
+        node-version: ["22.13.0", "24.x", "26.x"]
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -30,26 +40,26 @@ jobs:
       - run: npm run audit:security
       - run: npm run check
 
-  macos-menu-bar:
-    runs-on: macos-latest
-    timeout-minutes: 15
+  # A Node.js too old for the package has to be told so, not shown a syntax
+  # error from a file it cannot parse. 18.19 is what Ubuntu 24.04 installs.
+  old-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: "22.13.0"
-          cache: npm
+          persist-credentials: false
 
-      - run: npm ci
-      - run: npm run audit:security
-      - run: npm test
-      - run: swift test --package-path apps/macos-menu-bar
-      - name: Check compact menu presentation
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "18.19.1"
+
+      - name: The command asks for a newer Node.js
+        shell: bash
         run: |
-          swiftc apps/macos-menu-bar/Sources/UsageMenuBar/MenuPresentation.swift \
-            apps/macos-menu-bar/Sources/UsageMenuBar/DemoData.swift \
-            tests/menu-presentation-check.swift -o "$RUNNER_TEMP/menu-presentation-check"
-          "$RUNNER_TEMP/menu-presentation-check"
-      - run: npm run build:menubar
+          set -euo pipefail
+          status=0
+          output="$(node bin/cli.mjs --version 2>&1)" || status=$?
+          echo "$output"
+          [ "$status" -eq 1 ] && grep -q "requires Node.js >= 22.13.0" <<< "$output"

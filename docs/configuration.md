@@ -158,7 +158,8 @@ to show it.
 ### Kimi Code
 
 ```bash
-npm run configure:kimi
+npx ai-usage-hub configure kimi
+npm run configure:kimi            # the same, from a source checkout
 ```
 
 The helper hides input and updates only `KIMI_CODE_API_KEY` in
@@ -171,15 +172,20 @@ Each optional adapter is enabled automatically only after its required
 configuration exists:
 
 ```bash
-npm run configure:provider -- openai-api
-npm run configure:provider -- openrouter
-npm run configure:provider -- deepseek
-npm run configure:provider -- opencode-go
-npm run configure:provider -- github-copilot
+npx ai-usage-hub configure openai-api
+npx ai-usage-hub configure openrouter
+npx ai-usage-hub configure deepseek
+npx ai-usage-hub configure opencode-go
+npx ai-usage-hub configure github-copilot
 ```
 
+From a source checkout, `npm run configure:provider -- openai-api` and the
+others run the same flows.
+
 The helper hides secret fields and updates `~/.usage-hub/env` with mode `0600`.
-It never prints a saved key.
+It never prints a saved key. Without a terminal it reads each answer as one line
+of input, so a script can pipe a key in. An optional answer left blank keeps
+what is saved, and `none` removes it.
 
 - **OpenAI API** requires an Admin API Key with access to Organization Usage.
   It reports exact model tokens and requests over the past seven days. A normal
@@ -266,40 +272,84 @@ binding named `DB`.
    npx wrangler d1 create ai-usage-dashboard
    ```
 
-2. Apply the schema:
-
-   ```bash
-   npx wrangler d1 execute ai-usage-dashboard \
-     --remote \
-     --file=drizzle/0000_blushing_ravenous.sql
-   ```
-
-3. Generate separate ingest and viewer secrets:
+2. Generate separate ingest and viewer secrets:
 
    ```bash
    npm run generate:cloud-secrets
    ```
 
-4. Build and deploy, replacing the example UUID:
+   They are written to `~/.usage-hub/cloud-secrets.json`, mode `0600`. The
+   command refuses to replace a pair that is there; see
+   [replacing the secrets](#replacing-the-secrets).
+
+3. Build, replacing the example UUID with the one `d1 create` printed:
 
    ```bash
    USAGE_HUB_D1_DATABASE_NAME=ai-usage-dashboard \
    USAGE_HUB_D1_DATABASE_ID=00000000-0000-0000-0000-000000000000 \
    npm run build
+   ```
 
+4. Create the tables:
+
+   ```bash
+   npx wrangler d1 migrations apply ai-usage-dashboard \
+     --remote \
+     --config dist/server/wrangler.json
+   ```
+
+   Run this again after every upgrade, before deploying. It applies only the
+   migrations the database does not have yet.
+
+5. Deploy:
+
+   ```bash
    npx wrangler deploy \
      --config dist/server/wrangler.json \
      --secrets-file ~/.usage-hub/cloud-secrets.json
    ```
 
-5. Point the local collector at the deployed ingest endpoint:
+6. Point the local collector at the deployed dashboard:
 
    ```bash
-   npm run configure:cloud -- https://dashboard.example/api/ingest
+   npm run configure:cloud -- https://dashboard.example
    ```
 
 A running collector picks the endpoint up on its next cycle, within a minute.
 `npm run copy:view-code` copies the generated viewer code for the hosted page.
+
+### A database made before migrations were tracked
+
+Earlier versions of this guide created the tables with
+`wrangler d1 execute --file=drizzle/0000_blushing_ravenous.sql`. Such a database
+has the tables but no record of that migration, so `migrations apply` would try
+to create them again and fail. Record it once:
+
+```bash
+npx wrangler d1 migrations list ai-usage-dashboard --remote \
+  --config dist/server/wrangler.json
+npx wrangler d1 execute ai-usage-dashboard --remote \
+  --config dist/server/wrangler.json \
+  --command "INSERT INTO d1_migrations (name) VALUES ('0000_blushing_ravenous.sql')"
+```
+
+The first command creates the record table; the second marks the migration as
+applied.
+
+### A second machine
+
+Every machine that pushes to the dashboard needs the same two secrets. Copy
+`~/.usage-hub/cloud-secrets.json` to the same path on the other machine, keep
+its mode at `0600`, and run `npm run configure:cloud` there with the same
+address. Without that file the command reads the secrets from
+`USAGE_HUB_PUSH_TOKEN` and `USAGE_HUB_VIEW_TOKEN` in its environment.
+
+### Replacing the secrets
+
+`npm run generate:cloud-secrets -- --force` writes a new pair. Until the
+dashboard is deployed with it (step 5) the dashboard still expects the old
+pair, and after that every collector is refused until `npm run configure:cloud`
+has been run again on its machine. Do the three in one go.
 
 ## Custom and private collectors
 
@@ -361,10 +411,10 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_VIEW_CODE_FILE` | local collector | Optional viewer-code path |
 | `USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY` | local collector | Optional Codex quota-conversion calibration; unset disables the converted estimate |
 | `USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY` | local collector | Optional Kimi quota-conversion calibration; unset disables the converted estimate |
-| `USAGE_HUB_HOST` | local collector | Optional bind address (default `127.0.0.1`) |
+| `USAGE_HUB_HOST` | local collector | Optional bind address (default `127.0.0.1`). It does not open the collector to other computers: a request must still name `127.0.0.1`, `localhost` or `[::1]` as its host |
 | `USAGE_HUB_PORT` | local collector | Optional bind port (default `4317`). For a collector run on its own: the web dashboard and the macOS app always look on `4317` |
 | `PORT` | web dashboard | Port of the local web page (default `3000`) |
-| `HOST` | web dashboard | Bind address of the local web page under `ai-usage-hub` (default `127.0.0.1`) |
+| `HOST` | web dashboard | Bind address of the local web page under `ai-usage-hub` (default: both loopback addresses, so `localhost` cannot lead to another program). The page shows usage only when a browser on the same computer opens it as `localhost` or `127.0.0.1`; under any other name it is the hosted copy and asks for a view code. For another device, use the [hosted dashboard](#optional-cloudflare-deployment) |
 | `USAGE_HUB_POLL_INTERVAL_MS` | local collector | Optional local scheduler tick in ms (default `60000`, minimum `30000`). It does not change how often a provider is asked: once every five minutes at most, with one quick retry after a failure |
 | `USAGE_HUB_DB` | local collector | Optional local history database path |
 | `USAGE_HUB_ENV_FILE` | local collector, `configure` commands | Optional private env file path |
@@ -372,6 +422,9 @@ and only credential-free normalized values are stored.
 | `VIEW_TOKEN` | hosted Worker | Code used to create a viewer session |
 | `USAGE_HUB_D1_DATABASE_ID` | build | D1 database UUID |
 | `USAGE_HUB_D1_DATABASE_NAME` | build | D1 database name |
+| `USAGE_HUB_R2_BUCKET_NAME` | build | R2 bucket name, used only when `.openai/hosting.json` asks for a bucket; see below |
+| `USAGE_HUB_PUSH_TOKEN`, `USAGE_HUB_VIEW_TOKEN` | `npm run configure:cloud` | The two secrets, for a machine without `~/.usage-hub/cloud-secrets.json` |
+| `USAGE_HUB_ALLOW_INCOMPLETE_PACK` | `npm pack` | Set to `1` to pack without the prebuilt macOS app, for an experiment. Never for a release |
 | `USAGE_HUB_NODE` | macOS app | Node.js executable that runs the bundled collector; found automatically when unset |
 | `USAGE_HUB_UPDATE_REPO` | macOS build | `owner/name` of the GitHub repository whose releases the app follows |
 | `USAGE_HUB_DASHBOARD_URL` | macOS build | Web dashboard the app links to |
@@ -385,6 +438,15 @@ move a tool's own data: `USAGE_HUB_ENV_FILE`, `USAGE_HUB_HOST`,
 `CLAUDE_CONFIG_DIR` and `GROK_HOME`. Lines the collector does not know are
 ignored. `USAGE_HUB_DB` is read from the file too, but only at startup. A path in
 the file may start with `~/`.
+
+`.env.example` in the repository lists the same settings, grouped by where
+each is read.
+
+`.openai/hosting.json` is an optional, untracked file for a hosting service
+that supplies the bindings itself. `{"d1": "DB", "r2": null}` is what the build
+assumes without it: `d1` names the database binding, which the code expects to
+be `DB`, and `r2` names a bucket binding or is `null` for none. Nothing in this
+project stores anything in a bucket.
 
 ## Disabling specific providers
 

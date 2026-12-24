@@ -164,12 +164,14 @@ test("the primary window is the weekly reading, or the last window that has a re
 
 test("the copied summary reports what is left and flags readings that are not current", () => {
   const resets = new Map();
+  // The summary goes by the real clock, so the reset has to lie ahead of it.
+  const windows = [weekly({ resetsAt: new Date(Date.now() + 5 * 24 * 3_600_000).toISOString() })];
   const text = buildCopySummary({
     generatedAt: minutesAgo(0),
     resets,
     providers: [
-      provider("Codex", { updatedAt: new Date(Date.now() - 60_000).toISOString() }),
-      provider("Claude", { updatedAt: new Date(Date.now() - 2 * 24 * 3_600_000).toISOString() }),
+      provider("Codex", { windows, updatedAt: new Date(Date.now() - 60_000).toISOString() }),
+      provider("Claude", { windows, updatedAt: new Date(Date.now() - 2 * 24 * 3_600_000).toISOString() }),
     ],
   });
   assert.match(text, /Codex: Weekly 80% remaining$/m);

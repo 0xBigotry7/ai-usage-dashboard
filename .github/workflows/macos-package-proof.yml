@@ -8,13 +8,16 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-latest
+    # The image a release is built on (release.yml).
+    runs-on: macos-26
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.13.0"
           cache: npm
@@ -34,32 +37,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          app="dist/AI Usage Dashboard Menu Bar.app"
-          plist="$app/Contents/Info.plist"
-          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
-          asset="AI-Usage-Dashboard-Menu-Bar-${version}-adhoc.zip"
-
-          plutil -lint "$plist"
-          xattr -cr "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          /usr/bin/ditto --norsrc -c -k --keepParent "$app" "$RUNNER_TEMP/$asset"
-          mkdir "$RUNNER_TEMP/macos-package-proof"
-          /usr/bin/ditto -x -k "$RUNNER_TEMP/$asset" "$RUNNER_TEMP/macos-package-proof"
-          codesign --verify --deep --strict --verbose=2 \
-            "$RUNNER_TEMP/macos-package-proof/AI Usage Dashboard Menu Bar.app"
-          (
-            cd "$RUNNER_TEMP"
-            shasum -a 256 "$asset" > "$asset.sha256"
-          )
-
-          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/proof"
+          echo "asset=$(scripts/package-app.sh "$RUNNER_TEMP/proof")" >> "$GITHUB_OUTPUT"
 
       - name: Upload proof artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-menu-bar-adhoc
           path: |
-            ${{ runner.temp }}/${{ steps.package.outputs.asset }}
-            ${{ runner.temp }}/${{ steps.package.outputs.asset }}.sha256
+            ${{ runner.temp }}/proof/${{ steps.package.outputs.asset }}
+            ${{ runner.temp }}/proof/${{ steps.package.outputs.asset }}.sha256
           retention-days: 14

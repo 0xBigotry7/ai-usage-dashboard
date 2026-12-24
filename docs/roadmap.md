@@ -16,9 +16,12 @@ logos backed by fragile scraping is not a product goal.
 - Default, passive, hybrid, and active quota methods, chosen per source.
 - Several accounts of one source on one Mac.
 - Observed spend, pace, and days left for prepaid balances.
+- [AI Usage League](league.md): an optional page of local token totals, public
+  standings to compare with, and opt-in community standings.
 
 ## Shipped in 0.9.0 to 0.10.2
 
+- Claude Code as a source: token totals from its local session logs.
 - `npx ai-usage-hub`, with the web dashboard and the macOS app prebuilt.
 - `configure` commands for keys and capacities, without cloning the repository.
 - Automatic Node.js discovery in the macOS app, and a precise message when a
@@ -122,5 +125,5 @@ design rules below before it becomes built-in support:
 
 The provider breadth in
 [CodexBar](https://github.com/steipete/CodexBar) and the local-log coverage in
-[ccusage](https://github.com/ryoppippi/ccusage) are useful references. No future
+[ccusage](https://github.com/ccusage/ccusage) are useful references. No future
 adapter should copy code without license review and explicit attribution.

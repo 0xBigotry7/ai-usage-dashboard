@@ -3,19 +3,11 @@
 [![CI](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard)](https://github.com/0xBigotry7/ai-usage-dashboard/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js 22+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg)](package.json)
+[![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg)](package.json)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111.svg)](apps/macos-menu-bar/README.md)
 
 **One glance at every AI subscription you burn: quota windows, reset timers,
 balances, and real token counts — collected locally, shown your way.**
-
-**[AI Usage League](docs/league.md)** · Read Codex, Claude Code, Kimi Code and Antigravity CLI counters locally. The native Mac page shows token totals by source or model and saves PNG cards. Industry references work offline. [Community standings](https://league-api.sailinglabs.ai/) are read-only by default. Compare locally without submitting or explicitly review each pseudonymous submission.
-
-**[Local League history](docs/league.md#local-history)** · Read plain and compressed Codex logs. Keep daily counters locally across log rotation, explore profiles and compare public standings without submitting usage.
-
-Opening League on Mac or the **Tokscale** tab on web starts daily public downloads for local comparison. Tokscale sees your IP and receives no usage. Pause under **Download settings**. Daily and monthly seasons keep local rank history and Top 1%, 5% and 10% badges. Challenge cards invite friends to install the dashboard without sending a score.
-
-Turn on **AI Usage League** under Settings › General in the Mac app, or under Manage on the web, to compare UTC ranges, browse the offline model catalog and public usage profiles, or create an invitation-only circle. Public aliases, circle membership and score submissions require separate choices. [Data credits and visibility](docs/league.md#explore-league).
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
@@ -25,8 +17,8 @@ Turn on **AI Usage League** under Settings › General in the Mac app, or under 
 *The macOS app in its offline demo. Every number in these pictures is made up.*
 
 [中文说明](README.zh-CN.md) · [Quick start](#quick-start) ·
-[The macOS app](#the-macos-app) · [Supported sources](#supported-sources) ·
-[Documentation](#documentation)
+[The macOS app](#the-macos-app) · [AI Usage League](#ai-usage-league) ·
+[Supported sources](#supported-sources) · [Documentation](#documentation)
 
 Your AI coding tools each hide usage in a different place. This tool reads
 them all on your own machine and shows one honest picture on three surfaces:
@@ -40,8 +32,8 @@ them all on your own machine and shows one honest picture on three surfaces:
 
 Out of the box it understands **OpenAI Codex, Claude Code, Grok Build,
 Antigravity, Kimi Code, OpenCode Go, GitHub Copilot, the OpenAI API,
-OpenRouter, and DeepSeek**, plus a documented snapshot schema for anything
-else.
+OpenRouter, and DeepSeek**, keeps a Meta Muse card you fill in by hand, and
+has a documented snapshot schema for anything else.
 
 Your usage stays on your machine unless you turn on cloud sync or submit a
 League score yourself: the collector runs on `127.0.0.1`, asks each vendor's
@@ -81,9 +73,10 @@ built so it structurally cannot:
   prompts, or raw logs (`lib/remote-usage.ts`, enforced by tests), and local
   paths and email addresses are taken out of error messages before they are
   sent (`collector/outbound-snapshot.mjs`).
-- **It's MIT-licensed and small.** `grep -rn "fetch(" collector/` shows every
-  request the collector makes itself; the vendors' own tools make theirs.
-  Audit it in an afternoon.
+- **It's MIT-licensed and small.**
+  `grep -rn "https://" collector/ --include="*.mjs"` lists every address the
+  collector and its League page know, in about 25 lines; the vendors' own
+  tools make their own requests. Audit it in an afternoon.
 
 ## Quick start
 
@@ -94,8 +87,12 @@ npx ai-usage-hub            # on npm since v0.10.1
 ```
 
 This starts the local collector, serves the dashboard, and opens your
-browser. On macOS, `npx ai-usage-hub menubar` installs and launches
-the bundled menu bar app.
+browser. On a Mac with Apple silicon, `npx ai-usage-hub menubar` puts the
+bundled macOS app in `~/Applications` and opens it.
+
+<img src="docs/images/web-dashboard.png" alt="The web dashboard: a line of sources, today's token totals, and a card per subscription with a ring for the week and a bar for each limit" width="880">
+
+*The web dashboard, on made-up data.*
 
 Or from source:
 
@@ -122,6 +119,12 @@ From a source checkout, `npm run configure:kimi` and
 `npm run configure:provider -- openai-api` run the same flows.
 
 ## The macOS app
+
+```bash
+npx ai-usage-hub menubar        # the prebuilt app, for Apple silicon
+```
+
+Or build it yourself:
 
 ```bash
 npm run build:menubar
@@ -199,6 +202,35 @@ and the tokens recorded on this Mac.
 
 The [macOS guide](apps/macos-menu-bar/README.md) covers each of these.
 
+## AI Usage League
+
+An optional page that turns your token counts into a report you can compare.
+It is off until you turn it on: under **Settings › General** in the Mac app, or
+under **Manage** on the web.
+
+- **Your own totals.** It reads the Codex, Claude Code, Kimi Code and
+  Antigravity CLI logs on this machine, compressed Codex logs included, and
+  shows token totals, cache included, by source or model over any UTC range.
+  Daily counters [stay on this machine](docs/league.md#local-history) after
+  the logs rotate. Reports from your other devices can be imported, and cards
+  saved as PNG.
+- **Public standings, read-only.** Opening the League on Mac, or the
+  **Tokscale** tab on the web, starts a daily download of public standings to
+  compare with locally. Tokscale sees your IP address and receives no usage.
+  Pause it under **Download settings**. The model catalog works offline.
+- **Taking part is a separate choice.**
+  [Community standings](https://league-api.sailinglabs.ai/) are read-only by
+  default. A public alias, an invitation-only circle and a score submission
+  are each chosen on their own, and every submission is shown to you before it
+  is sent.
+- **Seasons and cards.** Daily and monthly seasons keep your local rank
+  history and Top 1%, 5% and 10% badges. A challenge card carries a QR code to
+  the installation guide, so a friend can compare locally without sending a
+  score.
+
+[AI Usage League](docs/league.md) has the details, the
+[data credits and what others can see](docs/league.md#explore-league).
+
 ---
 
 # Details
@@ -220,19 +252,19 @@ times are labeled as estimates.
 
 ## Supported sources
 
-| Source | Limits come from | Tokens | Who holds the sign-in |
+| Source | Limits come from | Usage shown | Who holds the sign-in |
 | --- | --- | --- | --- |
 | OpenAI Codex | `codex app-server`; otherwise the stored CLI sign-in | Local session logs; optional quota conversion | The Codex CLI. Its files are read, never written |
-| Claude Code | Claude Code's own `get_usage` request, once you [choose the executable](docs/configuration.md#subscription-quota-opt-in) | Local session logs, today and the last 7 days | Claude Code |
+| Claude Code | Claude Code's own `get_usage` request, once you [choose the executable](docs/configuration.md#subscription-quota-opt-in). The Fable weekly limit is read with it and drawn on the same card | Local session logs, today and the last 7 days | Claude Code |
 | Grok Build | The `grok` command-line tool | — | The Grok CLI |
 | Antigravity | `agy usage` | — | The Antigravity CLI |
 | Kimi Code | API key, or an unexpired CLI session | Optional quota conversion | Your key, in a `0600` file |
-| OpenCode Go | [Documented usage endpoint](https://opencode.ai/docs/go/) | — | Your key, in a `0600` file |
+| OpenCode Go | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | — | Your key, in a `0600` file |
 | GitHub Copilot | Documented AI Credits billing endpoint | Monthly credits, against a limit you set | A fine-grained token with `Plan: read` |
 | OpenRouter | Documented current-key endpoint | Spend, limit and reset period of the key | Your key, in a `0600` file |
 | DeepSeek API | Documented balance endpoint | Balance only; no invented window | Your key, in a `0600` file |
 | OpenAI API | — | Exact seven-day tokens and requests per model | An organization admin key, in a `0600` file |
-| Muse | A JSON file you keep by hand | — | None |
+| Meta Muse | Figures you type into a form at `/muse` | — | None |
 | Custom snapshot | Any collector that emits the normalized schema | Any normalized method | Hosted ingest accepts only a strict field allowlist |
 
 Codex and Kimi quota endpoints are used by official clients but are not
@@ -240,6 +272,10 @@ documented as stable third-party APIs, and the usage requests of the
 command-line tools can change with the tools. A source that stops answering
 says so on its card; an old reading is never shown as a current one. See
 [Security and limitations](docs/security.md).
+
+Codex, Claude Code, Grok Build, Antigravity and Kimi Code can also be read
+from what is already on this machine, without asking the account. See
+[choose a quota method](apps/macos-menu-bar/README.md#choose-a-quota-method).
 
 ## Token and usage methods
 
@@ -318,10 +354,10 @@ lib/                  Snapshot sanitization and viewer authentication
 db/ + drizzle/        D1 schema and migration
 worker/               Cloudflare Worker entry point
 league/               Optional service behind the League's community standings
-scripts/              Local configuration helpers
+bin/                  The `ai-usage-hub` command
+scripts/              Local configuration and build scripts
 apps/macos-menu-bar/  Native macOS app: window, notch panel, popover
 apps/macos-widget/    Desktop widget
-bin/                  The `ai-usage-hub` command
 tests/                Normalization, estimation, security, and render tests
 ```
 

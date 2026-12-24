@@ -49,9 +49,9 @@ export function meetsNodeRequirement(actual, minimum = MINIMUM_NODE_VERSION) {
 /**
  * Parse CLI argv (already stripped of the node binary and script path).
  *
- * Returns `{ command, commandArgs, help, version, error }` where `error` is
- * a message string when the input is invalid, and `command` defaults to
- * "start". Only the `configure` command accepts extra positional arguments;
+ * Returns `{ command, commandArgs, help, version, open, error }` where
+ * `error` is a message string when the input is invalid, and `command`
+ * defaults to "start". Only the `configure` command accepts extra positional arguments;
  * they are returned untouched in `commandArgs`.
  */
 export function parseCliArgs(argv) {
@@ -62,6 +62,7 @@ export function parseCliArgs(argv) {
       options: {
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
+        "no-open": { type: "boolean", default: false },
       },
       allowPositionals: true,
       strict: true,
@@ -72,7 +73,13 @@ export function parseCliArgs(argv) {
       commandArgs: [],
       help: false,
       version: false,
-      error: error instanceof Error ? error.message : String(error),
+      open: true,
+      // Node's own sentence for this goes on to explain "--", which no
+      // command here takes.
+      error:
+        error.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION"
+          ? error.message.split(". ")[0]
+          : error.message,
     };
   }
 
@@ -82,9 +89,15 @@ export function parseCliArgs(argv) {
     commandArgs: [],
     help: Boolean(values.help),
     version: Boolean(values.version),
+    open: !values["no-open"],
     error: null,
   };
   if (positionals.length === 0) return result;
+  // Written as a command, the two flags are what was meant.
+  if (positionals.length === 1 && ["help", "version"].includes(positionals[0])) {
+    result[positionals[0]] = true;
+    return result;
+  }
   if (!CLI_COMMANDS.includes(positionals[0])) {
     result.command = null;
     result.error = `Unknown command: ${positionals[0]}`;

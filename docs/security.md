@@ -89,8 +89,10 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 - The desktop widget runs in the App Sandbox. It reads only `/api/widget`, which
   carries names, percentages, reset times, and the display language.
 - The macOS app asks `api.github.com` for the project's latest release once a
-  day, unless updates are set to **Only on request**. The request carries the
-  app's version and nothing else about the Mac or its accounts.
+  day, unless updates are set to **Only on request**. When GitHub refuses that
+  request because too many came from the same address, the app reads the
+  release pages on `github.com` instead. Either request carries the app's
+  version and nothing else about the Mac or its accounts.
 - AI Usage League is off until it is turned on. The first time it is opened, the
   collector starts downloading public standings from `tokscale.ai` once a day.
   It goes on until the downloads are paused under **Download settings**; hiding

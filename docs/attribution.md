@@ -7,7 +7,7 @@ This project documents both direct dependencies and product inspiration.
 | Project | Relationship | Code copied? | License |
 | --- | --- | --- | --- |
 | [CodexBar](https://github.com/steipete/CodexBar) | Interface and architecture inspiration; pace projection and quota-alert state behavior adapted to the normalized provider schema | Adapted behavior; no vendored source file | MIT |
-| [ccusage](https://github.com/ryoppippi/ccusage) | Demonstrates a broad, provider-neutral approach to local CLI usage analysis; a future optional adapter is on the roadmap | No | MIT |
+| [ccusage](https://github.com/ccusage/ccusage) | Demonstrates a broad, provider-neutral approach to local CLI usage analysis; a future optional adapter is on the roadmap | No | MIT |
 | [Kimi Code](https://github.com/MoonshotAI/kimi-code) | Public CLI structure and behavior informed Kimi compatibility | No copied implementation | MIT |
 | [vinext](https://github.com/cloudflare/vinext) | Runtime used to build the Next.js app for Cloudflare | Direct dependency | MIT |
 | OpenAI Sites starter | Supplied initial full-stack scaffolding and packaging conventions | Scaffold adapted | Dependency licenses apply |
@@ -75,6 +75,23 @@ invention of this project. No animation file, sprite, or code of
 theirs is included. The app's own icon is drawn in code as well
 (`AppIcon.swift`).
 
+## AI Usage League
+
+The League page carries a vendored QR code library and reference data from
+other projects. They are shipped in the npm package and the macOS app with
+their notices beside them in `collector/league/atlas/`.
+
+| Source | What is used | Where | License |
+| --- | --- | --- | --- |
+| [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 by Kazuhiko Arase | The library, with an ES module export added | `qr.vendor`, notice in `QR-NOTICE.txt` | MIT |
+| [Tokscale](https://tokscale.ai) | Reference data it compiled | `catalog.json` | CC BY 4.0 |
+| Epoch AI and LMArena | Benchmark scores, filtered to numeric ones | `catalog.json` | CC BY 4.0 |
+| [models.dev](https://models.dev) | Model prices | `catalog.json` | MIT |
+
+`DATA-NOTICES.txt` names the Tokscale revision the data was taken from and
+carries the full notices. [AI Usage League](league.md) says how the data is
+refreshed.
+
 ## Direct dependencies
 
 The lockfile is the authoritative version record.
@@ -83,7 +100,7 @@ The lockfile is the authoritative version record.
 | --- | --- | --- |
 | [vinext](https://github.com/cloudflare/vinext) | Builds the Next.js app and runs it on Cloudflare; not installed with the npm package, which has no dependencies | MIT |
 | [Next.js](https://github.com/vercel/next.js) | Application framework | MIT |
-| [React](https://github.com/facebook/react) | UI runtime | MIT |
+| [React](https://github.com/react/react) | UI runtime | MIT |
 | [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) | D1 schema and queries | Apache-2.0 |
 | [Cloudflare Workers SDK](https://github.com/cloudflare/workers-sdk) | Runtime plugin and deployment tooling | MIT OR Apache-2.0 |
 | [Vite](https://github.com/vitejs/vite) | Build tool | MIT |
@@ -93,9 +110,9 @@ The lockfile is the authoritative version record.
 - [Using Codex with a ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
 - [Kimi Code repository](https://github.com/MoonshotAI/kimi-code)
 - [OpenAI Organization Usage API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage)
-- [OpenRouter current API key usage](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key)
+- [OpenRouter current API key usage](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
 - [DeepSeek user balance API](https://api-docs.deepseek.com/api/get-user-balance/)
-- [OpenCode Go](https://opencode.ai/docs/go/)
+- [OpenCode Go](https://opencode.ai/docs/console/go/)
 - [Claude Code status line](https://code.claude.com/docs/en/statusline)
 - [GitHub billing AI credit usage](https://docs.github.com/en/rest/billing/usage)
 - [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/)

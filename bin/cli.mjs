@@ -12,9 +12,10 @@
  * Dependency-free by design: node builtins only.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
   CONFIGURE_TARGETS,
@@ -24,11 +25,7 @@ import {
   parseCliArgs,
 } from "./cli-args.mjs";
 import { serveDashboard } from "./dashboard-server.mjs";
-import {
-  runConfigureCapacity,
-  runConfigureKimi,
-  runConfigureProvider,
-} from "./configure-lib.mjs";
+import { installApp, readAppVersion } from "./menubar-install.mjs";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -57,26 +54,33 @@ Commands:
   start        Run the local collector and the web dashboard, then open the
                browser. This is the default when no command is given.
   collector    Run only the local usage collector (HTTP API on port 4317).
-  menubar      macOS only: install the bundled menu bar app into
-               ~/Applications (first run or version upgrade) and launch it.
+  menubar      Apple silicon Macs only: install the bundled macOS app into
+               ~/Applications (first run or version upgrade) and open it.
   configure    Save optional provider credentials to ~/.usage-hub/env
                (mode 0600, secrets prompted without echo):
                  ai-usage-hub configure kimi
                  ai-usage-hub configure openai-api   (or openrouter, deepseek,
-                                             opencode-go, github-copilot)
+                                                     opencode-go, github-copilot)
                  ai-usage-hub configure capacity <codex|kimi> <tokens|clear>
+               Without a terminal, each answer is read as a line of input.
 
 Options:
   -h, --help       Show this help.
   -v, --version    Print the package version.
+      --no-open    start: do not open the browser.
 
 Environment:
   PORT                    Dashboard HTTP port (default 3000).
-  HOST                    Dashboard bind address (default 127.0.0.1).
+  HOST                    Dashboard bind address (default: this computer
+                          only). The page shows usage only when it is opened
+                          as localhost or 127.0.0.1, on this computer.
   USAGE_HUB_PORT          Collector HTTP port (default 4317). The dashboard
                           and the macOS app look for it on 4317; change it
                           only for a client of your own.
-  USAGE_HUB_HOST          Collector bind address (default 127.0.0.1).
+  USAGE_HUB_HOST          Collector bind address (default 127.0.0.1). Requests
+                          that name another host are refused.
+  USAGE_HUB_ENV_FILE      File that holds your keys (default ~/.usage-hub/env).
+  USAGE_HUB_DB            History database (default ~/.usage-hub/usage.db).
 
 Credentials never leave this machine; the collector and dashboard bind to
 localhost by default.`;
@@ -103,24 +107,81 @@ function openBrowser(url) {
   }
 }
 
-async function runStart() {
-  const dashboardHost = process.env.HOST || "127.0.0.1";
-  const dashboardPort = Number(process.env.PORT || 3000);
-  const collectorPort = Number(process.env.USAGE_HUB_PORT || 4317);
+function portFromEnvironment(name, fallback) {
+  const port = Number(process.env[name] || fallback);
+  if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
+  console.error(
+    `${name} must be a whole number from 1 to 65535, not "${process.env[name]}".`,
+  );
+  process.exit(1);
+}
 
+// The collector goes when this process does, however that happens: it is told
+// who started it and stops by itself once that process is gone.
+function spawnCollector(stdio) {
+  return spawn(
+    process.execPath,
+    ["--enable-source-maps", path.join(packageRoot, "collector", "server.mjs")],
+    {
+      cwd: packageRoot,
+      env: { ...process.env, USAGE_HUB_OWNER_PID: String(process.pid) },
+      stdio,
+    },
+  );
+}
+
+// The page is served where "localhost" can lead, so that the address shown
+// cannot be another program's: one that holds the port on either loopback
+// address makes the port taken. A computer without IPv6 has no second one.
+async function serveOnLocalhost(port) {
+  await serveDashboard({ host: "127.0.0.1", port });
+  try {
+    await serveDashboard({ host: "::1", port });
+  } catch (error) {
+    if (error.code !== "EADDRNOTAVAIL" && error.code !== "EAFNOSUPPORT") throw error;
+  }
+}
+
+// The macOS app keeps a collector of its own on the same port. One that is
+// already there is used as it is; "page" says whether it answers this page.
+async function collectorAlreadyRunning(port, origin) {
+  try {
+    const answer = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      headers: { Origin: origin },
+      signal: AbortSignal.timeout(2_000),
+    });
+    const { ok, version } = await answer.json();
+    if (ok !== true) return null;
+    return {
+      version,
+      page: answer.headers.get("access-control-allow-origin") === origin,
+    };
+  } catch {
+    // Nothing on the port, or something that is not a collector.
+    return null;
+  }
+}
+
+async function runStart({ open }) {
   // Port 0 asks the system for any free port, and the address shown below
   // would then be one nothing answers on.
-  if (!Number.isInteger(dashboardPort) || dashboardPort < 1 || dashboardPort > 65535) {
-    console.error(
-      `PORT must be a whole number from 1 to 65535, not "${process.env.PORT}".`,
-    );
-    process.exit(1);
-  }
+  const dashboardPort = portFromEnvironment("PORT", 3000);
+  const collectorPort = portFromEnvironment("USAGE_HUB_PORT", 4317);
+  const host = process.env.HOST;
+  // An address that means "every interface" is not one a browser can open.
+  const shownHost =
+    !host || host === "0.0.0.0" || host === "::"
+      ? "localhost"
+      : host.includes(":")
+        ? `[${host}]`
+        : host;
+  const url = `http://${shownHost}:${dashboardPort}`;
 
   // The page is served from this process, so whether it can be is known here,
   // before a collector is started or an address is shown.
   try {
-    await serveDashboard({ host: dashboardHost, port: dashboardPort });
+    if (host) await serveDashboard({ host, port: dashboardPort });
+    else await serveOnLocalhost(dashboardPort);
   } catch (error) {
     console.error(
       error.code === "EADDRINUSE"
@@ -130,18 +191,49 @@ async function runStart() {
           ? `The web dashboard's pages are missing (${error.path}). In a ` +
             'source checkout, run "npm run build"; otherwise install ' +
             "ai-usage-hub again."
-          : `Cannot serve the dashboard on ${dashboardHost}:${dashboardPort}: ${error.message}`,
+          : `Cannot serve the dashboard on ${host}:${dashboardPort}: ${error.message}`,
     );
     process.exit(1);
   }
 
-  const collector = spawn(
-    process.execPath,
-    ["--enable-source-maps", path.join(packageRoot, "collector", "server.mjs")],
-    { cwd: packageRoot, env: process.env, stdio: ["ignore", "pipe", "pipe", "ipc"] },
-  );
-  collector.stdout.on("data", (chunk) => process.stdout.write(`[collector] ${chunk}`));
-  collector.stderr.on("data", (chunk) => process.stderr.write(`[collector] ${chunk}`));
+  const ready = () => {
+    console.log(`\n  AI Usage Dashboard: ${url}`);
+    console.log(`  Collector API:      http://127.0.0.1:${collectorPort}\n`);
+    if (host && host !== "127.0.0.1" && host !== "localhost") {
+      console.log(
+        "  The page shows usage only when a browser on this computer opens it as\n" +
+          "  localhost or 127.0.0.1. Under any other address it asks for a view code,\n" +
+          "  which only a hosted dashboard has.\n",
+      );
+    }
+    console.log("  Press Ctrl-C to stop.\n");
+    if (open) openBrowser(url);
+  };
+
+  const running = await collectorAlreadyRunning(collectorPort, url);
+  if (running) {
+    if (!running.page) {
+      console.error(
+        `A collector is already running on port ${collectorPort}, and it answers only ` +
+          "the dashboard it was started for. Stop it, or run without PORT and HOST.",
+      );
+      process.exit(1);
+    }
+    console.log(
+      `Using the collector already running on port ${collectorPort} (version ${running.version}).`,
+    );
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      process.on(signal, () => process.exit(0));
+    }
+    ready();
+    return;
+  }
+
+  const collector = spawnCollector(["ignore", "pipe", "pipe", "ipc"]);
+  // A burst of output holds several lines, and each one is the collector's.
+  for (const [from, to] of [[collector.stdout, process.stdout], [collector.stderr, process.stderr]]) {
+    createInterface({ input: from }).on("line", (line) => to.write(`[collector] ${line}\n`));
+  }
 
   let stopping = false;
   const stop = () => {
@@ -151,8 +243,8 @@ async function runStart() {
     // not keep the terminal.
     setTimeout(() => process.exit(0), 500);
   };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
+  // SIGHUP: the terminal was closed, or the service manager is done with us.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
 
   // The page is of no use without its collector, so this process ends with it,
   // and not with success unless it was asked to stop.
@@ -164,21 +256,12 @@ async function runStart() {
     process.exit(code || 1);
   });
 
-  collector.once("message", () => {
-    const url = `http://localhost:${dashboardPort}`;
-    console.log(`\n  AI Usage Dashboard: ${url}`);
-    console.log(`  Collector API:      http://127.0.0.1:${collectorPort}\n`);
-    console.log("  Press Ctrl-C to stop.\n");
-    openBrowser(url);
-  });
+  collector.once("message", ready);
 }
 
 function runCollectorOnly() {
-  const child = spawn(
-    process.execPath,
-    ["--enable-source-maps", path.join(packageRoot, "collector", "server.mjs")],
-    { cwd: packageRoot, env: process.env, stdio: "inherit" },
-  );
+  portFromEnvironment("USAGE_HUB_PORT", 4317);
+  const child = spawnCollector("inherit");
   // Forward termination signals so the collector also dies when only the
   // CLI process is signalled (Ctrl-C additionally reaches the child via the
   // shared process group).
@@ -189,21 +272,6 @@ function runCollectorOnly() {
   child.on("exit", (code, signal) => {
     process.exit(signal ? Number(signal !== "SIGINT" && signal !== "SIGTERM") : (code ?? 0));
   });
-}
-
-function readInstalledAppVersion(appPath) {
-  try {
-    const plist = readFileSync(
-      path.join(appPath, "Contents", "Info.plist"),
-      "utf8",
-    );
-    const match = plist.match(
-      /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/,
-    );
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
 }
 
 // An Intel build of Node runs on Apple silicon too, under Rosetta, and then
@@ -245,39 +313,56 @@ function runMenubar() {
     process.exit(1);
   }
 
+  const appName = "AI Usage Dashboard Menu Bar.app";
+  // A copy from a release download lives in /Applications and updates itself;
+  // a second one beside it would be a second icon and a second collector.
+  const systemCopy = path.join("/Applications", appName);
   const applicationsDir = path.join(homedir(), "Applications");
-  const appPath = path.join(applicationsDir, "AI Usage Dashboard Menu Bar.app");
-  const installedVersion = readInstalledAppVersion(appPath);
+  const appPath = existsSync(systemCopy)
+    ? systemCopy
+    : path.join(applicationsDir, appName);
+  const installedVersion = readAppVersion(appPath);
 
-  if (installedVersion && compareVersions(installedVersion, pkg.version) >= 0) {
-    console.log(
-      `Menu bar app ${installedVersion} is already installed at ${appPath}.`,
-    );
-  } else {
-    console.log(
-      installedVersion
-        ? `Upgrading menu bar app ${installedVersion} -> ${pkg.version} in ${applicationsDir}...`
-        : `Installing menu bar app ${pkg.version} into ${applicationsDir}...`,
-    );
-    mkdirSync(applicationsDir, { recursive: true });
-    rmSync(appPath, { recursive: true, force: true });
-    // ditto preserves the ad-hoc code signature; the zip contains the .app
-    // as its single top-level entry.
-    execFileSync("/usr/bin/ditto", ["-x", "-k", zipPath, applicationsDir], {
-      stdio: "inherit",
-    });
+  try {
+    if (
+      appPath === systemCopy ||
+      (installedVersion && compareVersions(installedVersion, pkg.version) >= 0)
+    ) {
+      console.log(
+        `Menu bar app${installedVersion ? ` ${installedVersion}` : ""} is already installed at ${appPath}.`,
+      );
+    } else {
+      console.log(
+        installedVersion
+          ? `Upgrading menu bar app ${installedVersion} -> ${pkg.version} in ${applicationsDir}...`
+          : `Installing menu bar app ${pkg.version} into ${applicationsDir}...`,
+      );
+      installApp({ zipPath, appPath });
+      if (installedVersion) {
+        console.log(
+          "If the app was open, quit it and open it again to run the new version.",
+        );
+      }
+    }
+    execFileSync("/usr/bin/open", [appPath], { stdio: "inherit" });
+  } catch (error) {
+    console.error(`Could not install or open the menu bar app: ${error.message}`);
+    process.exit(1);
   }
-
-  execFileSync("/usr/bin/open", [appPath], { stdio: "inherit" });
   console.log(
-    "Menu bar app launched; look for the usage icon in the macOS menu bar.",
+    "The app is open. Its window lists your sources; menu bar icons are a " +
+      "setting under Other places.",
   );
 }
 
 async function runConfigure(commandArgs) {
   const [target, ...rest] = commandArgs;
   const normalized = target?.trim().toLowerCase();
-  if (!normalized || !CONFIGURE_TARGETS.includes(normalized)) {
+  const capacity = normalized === "capacity";
+  if (
+    !CONFIGURE_TARGETS.includes(normalized) ||
+    rest.length > (capacity ? 2 : 0)
+  ) {
     console.error(
       "Usage: ai-usage-hub configure <kimi|openai-api|openrouter|deepseek|opencode-go|github-copilot>",
     );
@@ -286,23 +371,20 @@ async function runConfigure(commandArgs) {
     );
     process.exit(2);
   }
-  if (normalized === "kimi") {
-    process.exit(
-      await runConfigureKimi({ commandHint: '"ai-usage-hub configure kimi"' }),
-    );
-  }
-  if (normalized === "capacity") {
-    process.exit(
-      await runConfigureCapacity(rest[0], rest[1], {
-        usageCommand:
-          "ai-usage-hub configure capacity <codex|kimi> <weekly token capacity|clear>",
-      }),
-    );
-  }
+  // Loaded only here: it reaches into the collector's sources, which an older
+  // Node.js cannot parse, and the version check above has to run there too.
+  const { runConfigureCapacity, runConfigureProvider } = await import(
+    "./configure-lib.mjs"
+  );
   process.exit(
-    await runConfigureProvider(normalized, {
-      exampleCommand: "ai-usage-hub configure openrouter",
-    }),
+    capacity
+      ? await runConfigureCapacity(rest[0], rest[1], {
+          usageCommand:
+            "ai-usage-hub configure capacity <codex|kimi> <weekly token capacity|clear>",
+        })
+      : await runConfigureProvider(normalized, {
+          exampleCommand: "ai-usage-hub configure openrouter",
+        }),
   );
 }
 
@@ -322,7 +404,7 @@ if (args.help) {
 }
 
 if (args.command === "start") {
-  await runStart();
+  await runStart(args);
 } else if (args.command === "collector") {
   runCollectorOnly();
 } else if (args.command === "menubar") {

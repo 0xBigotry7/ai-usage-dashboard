@@ -39,6 +39,22 @@ const CONTENT_TYPES = {
 // time: an upgrade must not leave yesterday's page naming files that are gone.
 const HASHED = "/_next/static/";
 
+// What the page on this computer may load and whom it may ask: its own files,
+// the collector, and the League page the collector serves, which it frames.
+// The framework starts the page from scripts written into it, so those cannot
+// be refused. The hosted copy asks other addresses and is the Worker's to say.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self' http://127.0.0.1:4317",
+  "frame-src http://127.0.0.1:4317 http://localhost:4317",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
 function fileFor(pathname) {
   const page = PAGES.get(pathname);
   if (page) return path.join(pagesRoot, page);
@@ -53,6 +69,7 @@ async function answer(request, response) {
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
     response.setHeader(name, value);
   }
+  response.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.writeHead(405, { Allow: "GET, HEAD" }).end();
     return;
