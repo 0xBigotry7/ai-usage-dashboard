@@ -199,6 +199,8 @@ the version links below resolve once their tags are pushed.
   at all. It opens a copy that is already in `/Applications` instead of adding
   a second one, reports a failure in one line, and no longer points at a menu
   bar icon that is off by default.
+- The page `ai-usage-hub` serves carries a Content-Security-Policy: it may load
+  its own files and reach the collector on this computer, and nothing else.
 - Hosted dashboard setup: `npm run generate:cloud-secrets` no longer replaces
   working secrets unless `--force` is given, `npm run configure:cloud` takes
   the dashboard's own address and answers a bad address or a damaged secrets

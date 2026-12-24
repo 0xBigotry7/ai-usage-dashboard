@@ -144,6 +144,14 @@ test("the packed package serves both pages and every file they use, then stops o
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(headers[name.toLowerCase()], value, `${page} ${name}`);
     }
+    // The page may reach the collector on this computer and nothing further.
+    const policy = headers["content-security-policy"];
+    assert.match(policy, /default-src 'self'/, page);
+    assert.deepEqual(
+      [...new Set(policy.match(/https?:[^\s;]+/g))].sort(),
+      ["http://127.0.0.1:4317", "http://localhost:4317"],
+      page,
+    );
     for (const [asset] of body.toString().matchAll(/\/_next\/static\/[\w/-]+\.(?:js|css)/g)) assets.add(asset);
   }
   assert.ok(assets.size > 2, "the pages name their scripts and their style sheet");
