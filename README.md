@@ -273,8 +273,9 @@ machine only. Disable with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` or
 
 The app reads its own collector every 60 seconds. The collector asks each
 source once every five minutes at most. A request that fails gets one more try
-after three seconds, then waits that grow from 2 to 30 minutes. If the collector
-dies, the app starts it again.
+after three seconds, then waits that grow from 2 to 30 minutes. Failures during
+sleep don't count, and a wake ends the wait. If the collector dies, the app
+starts it again.
 
 A pace projection appears only when a limit has a real length and reset time.
 Notifications are opt-in, use the alert line you set, and fire once per limit

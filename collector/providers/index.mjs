@@ -16,6 +16,7 @@ import { collectOpenAIAdminUsage } from "./openai-api.mjs";
 import { collectOpenRouterUsage } from "./openrouter.mjs";
 import { collectOpenCodeGoUsage } from "./opencode-go.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
+import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { collectByMethod } from "../collection-method.mjs";
 import {
@@ -175,7 +176,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
   function run(adapter, clockId, { method, env: sourceEnv, revision }) {
     let cache = coordinators.get(clockId);
     if (cache?.revision !== revision) {
-      cache = { revision, coordinator: createProviderRefreshCoordinator() };
+      cache = { revision, coordinator: createProviderRefreshCoordinator({ sleptSince: sleepWatch.sleptSince }) };
       coordinators.set(clockId, cache);
     }
     // Only active attempts use the retry/backoff clock. A new local reading

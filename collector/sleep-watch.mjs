@@ -1,0 +1,78 @@
+// Tells when the computer has been asleep. Nothing announces that to a Node
+// process, but a short timer that fires far too late gives it away. The wall
+// clock is read on purpose: on some systems the monotonic one stops in sleep.
+//
+// A Mac with its lid closed also wakes for a few seconds every so often. Those
+// count as wakes here; from the inside they look the same.
+
+const TICK_MS = 5_000;
+// A tick this much too late means sleep. A busy event loop is late by far less.
+const GAP_MS = 15_000;
+
+function pause(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds).unref());
+}
+
+export function createSleepWatch({ now = Date.now, tickMs = TICK_MS, gapMs = GAP_MS } = {}) {
+  let timer = null;
+  let lastTick = 0;
+  let wokeAt = 0;
+  let onWake = null;
+
+  function check() {
+    if (!timer) return;
+    const time = now();
+    const late = time - lastTick - tickMs;
+    lastTick = time;
+    // The clock was set back past the wake. A smaller step is left alone:
+    // clocks are often corrected right after a wake.
+    if (wokeAt > time) wokeAt = 0;
+    if (late < gapMs) return;
+    wokeAt = time;
+    onWake?.();
+  }
+
+  return {
+    start(callback) {
+      this.stop();
+      onWake = callback;
+      lastTick = now();
+      timer = setInterval(check, tickMs);
+      timer.unref();
+    },
+    stop() {
+      clearInterval(timer);
+      timer = null;
+      wokeAt = 0;
+    },
+    // Looks at the clock itself: right after a wake, other timers that ran out
+    // during the sleep may fire before this one does.
+    sleptSince(time) {
+      check();
+      return wokeAt > 0 && wokeAt >= time;
+    },
+  };
+}
+
+// The rounds that follow a wake: one at once, the later ones for sources the
+// network wasn't ready for. Each starts only when the one before it is done,
+// and a newer wake starts over.
+export function createWakeRounds(round, { rounds = 3, gapMs = 20_000, wait = pause } = {}) {
+  let latest = 0;
+  return {
+    async start() {
+      const mine = ++latest;
+      for (let count = 0; count < rounds; count += 1) {
+        if (count > 0) await wait(gapMs);
+        if (mine !== latest) return;
+        await round();
+      }
+    },
+    stop() {
+      latest += 1;
+    },
+  };
+}
+
+// One per process. Until the collector starts it, nothing counts as sleep.
+export const sleepWatch = createSleepWatch();
