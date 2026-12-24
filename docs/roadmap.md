@@ -122,5 +122,5 @@ design rules below before it becomes built-in support:
 
 The provider breadth in
 [CodexBar](https://github.com/steipete/CodexBar) and the local-log coverage in
-[ccusage](https://github.com/ryoppippi/ccusage) are useful references. No future
+[ccusage](https://github.com/ccusage/ccusage) are useful references. No future
 adapter should copy code without license review and explicit attribution.

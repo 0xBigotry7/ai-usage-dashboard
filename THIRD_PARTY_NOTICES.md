@@ -100,7 +100,7 @@ so no cask source from that repository is copied. Any future cask for this
 project must be written independently against the
 [Homebrew Cask Cookbook](https://docs.brew.sh/Cask-Cookbook).
 
-[ccusage](https://github.com/ryoppippi/ccusage) demonstrates a provider-neutral
+[ccusage](https://github.com/ccusage/ccusage) demonstrates a provider-neutral
 approach to local CLI usage analysis. No ccusage source code is vendored here.
 
 For a more complete dependency and provenance summary, see

@@ -3,19 +3,11 @@
 [![CI](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard)](https://github.com/0xBigotry7/ai-usage-dashboard/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js 22+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg)](package.json)
+[![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg)](package.json)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111.svg)](apps/macos-menu-bar/README.zh-CN.md)
 
 **一眼看清每个 AI 订阅还剩多少：配额窗口、重置倒计时、余额、真实 token
 用量 —— 全部在本机采集，按你的方式呈现。**
-
-**[AI Usage League](docs/league.md)** · 可选读 Codex、Claude Code、Kimi Code 和 Antigravity CLI 的本地日志。Mac 边栏内可直接按来源和模型查看含缓存的 Token 总量、保存 PNG 分享卡。行业参考离线可用，Mac 与网页均支持导入多设备报告。[社区榜](https://league-api.sailinglabs.ai/)默认只读，参与开关默认关闭。只读对比不发送成绩，自愿参与需逐次确认脱敏提交。
-
-**[League 本地历史](docs/league.md#local-history)** · 读取普通和压缩的 Codex 日志，按天保留本地用量。查看个人趋势、模型明细和排行榜无需上传用量。
-
-首次打开 Mac 的 League 或网页的 **Tokscale** 标签后，自动每日下载公开榜，在本地试排。Tokscale 可见 IP，不接收个人用量。可在下载设置里暂停。 日赛季、月赛季分别记录名次变化与最佳徽章。挑战卡含安装二维码，朋友可先在本地试排，再自行决定是否参与社区排名。
-
-在 Mac App 的「设置 › 通用」或网页的「Manage」面板打开 **AI Usage League**，查看自选日期趋势、模型和工具用量、离线模型库及公开账号的用量历史。支持同期本机对比、贡献日历、推理用量分类、设备分析、成就卡和邀请制圈子。公开化名、加入圈子与提交成绩分别操作。[数据授权与可见范围](docs/league.md#explore-league)。
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/zh-Hans/overview-light.png">
@@ -25,7 +17,7 @@
 *图为 macOS 应用的离线演示，图中数字全部是虚构的。*
 
 [English](README.md) · [快速开始](#快速开始) · [macOS 应用](#macos-应用) ·
-[支持的来源](#支持的来源) · [文档](#文档)
+[AI Usage League](#ai-usage-league) · [支持的来源](#支持的来源) · [文档](#文档)
 
 每个 AI 编程工具都把用量藏在不同的地方。本工具在你自己的机器上读取它们，
 用三种界面呈现同一份诚实的数据：
@@ -36,8 +28,8 @@
 - **常亮小屏** —— 专为 480×320 / 800×480 副屏设计的 `/display` 视图。
 
 开箱即支持 **OpenAI Codex、Claude Code、Grok Build、Antigravity、Kimi Code、
-OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，并提供文档化
-的快照协议，可以接入其他任何来源。
+OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一张手动
+填写的 Meta Muse 卡片，并提供文档化的快照协议，可以接入其他任何来源。
 
 除非你主动开启云同步，或自己提交 League 成绩，用量数据不出你的机器：采集器
 只监听 `127.0.0.1`，向各家自己的工具或计费接口询问数字，不会导出消息内容，凭证
@@ -70,8 +62,9 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，并提供�
   主机名、文件路径、提示词或原始日志的字段（`lib/remote-usage.ts`，有测试
   守护）；错误信息里的本机路径和邮箱地址，发出之前就会去掉
   （`collector/outbound-snapshot.mjs`）。
-- **MIT 开源、体量小。** `grep -rn "fetch(" collector/` 就能看到采集器自己
-  发出的每一个请求；各家自己的工具另有它们的请求。一个下午就能审计完。
+- **MIT 开源、体量小。** `grep -rnE "fetch|https://" collector/` 就能看到
+  采集器发出请求的每一处代码，以及它知道的每一个地址；各家自己的工具另有它们的
+  请求。一个下午就能审计完。
 
 ## 快速开始
 
@@ -108,6 +101,12 @@ npx ai-usage-hub configure openai-api           # 或 openrouter / deepseek / op
 `npm run configure:provider -- openai-api`。
 
 ## macOS 应用
+
+```bash
+npx ai-usage-hub menubar        # 预编译的应用，适用于 Apple 芯片
+```
+
+也可以自己构建：
 
 ```bash
 npm run build:menubar
@@ -174,6 +173,27 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 每一项的细节见 [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)。
 
+## AI Usage League
+
+一个可选页面，把你的 token 用量整理成可以对比的报告。默认关闭，需要时在 Mac 应用的
+「设置 › 通用」或网页的「Manage」面板里打开。
+
+- **你自己的用量。** 读取这台机器上 Codex、Claude Code、Kimi Code 和
+  Antigravity CLI 的日志（包括压缩过的 Codex 日志），按来源或模型显示任意 UTC
+  日期范围内含缓存的 token 总量。日志轮换之后，每天的计数仍
+  [保留在本机](docs/league.md#local-history)。可以导入你其他设备的报告，卡片可以存成
+  PNG。
+- **公开榜单只读。** 在 Mac 上打开 League，或在网页上打开 **Tokscale** 标签后，
+  每天下载一次公开榜单，用于本地对比。Tokscale 能看到你的 IP 地址，但收不到任何
+  用量。可以在「下载设置」里暂停。模型库离线可用。
+- **参与与否另行选择。** [社区榜](https://league-api.sailinglabs.ai/)默认只读。
+  公开化名、邀请制圈子和提交成绩各自单独选择，每次提交发出之前都会先给你过目。
+- **赛季与卡片。** 日赛季和月赛季保留你的本地名次历史，以及前 1%、5%、10% 徽章。
+  挑战卡带有指向安装指南的二维码，朋友可以先在本地对比，不必提交成绩。
+
+细节见 [AI Usage League](docs/league.md)，以及
+[数据来源和别人能看到什么](docs/league.md#explore-league)。
+
 ---
 
 # 细节
@@ -193,24 +213,27 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 ## 支持的来源
 
-| 来源 | 限额从哪里来 | Token | 登录由谁保管 |
+| 来源 | 限额从哪里来 | 显示的用量 | 登录由谁保管 |
 | --- | --- | --- | --- |
 | OpenAI Codex | `codex app-server`；没有指定时用 CLI 已保存的登录 | 本地会话日志；可选配额换算 | Codex CLI。只读它的文件，从不写入 |
-| Claude Code | Claude Code 自己的 `get_usage` 请求，需先[指定可执行文件](docs/configuration.md#subscription-quota-opt-in) | 本地会话日志，今日与近 7 天 | Claude Code |
+| Claude Code | Claude Code 自己的 `get_usage` 请求，需先[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)。Fable 每周限额随它一起读取，画在同一张卡片上 | 本地会话日志，今日与近 7 天 | Claude Code |
 | Grok Build | `grok` 命令行工具 | — | Grok CLI |
 | Antigravity | `agy usage` | — | Antigravity CLI |
 | Kimi Code | API key，或未过期的 CLI 会话 | 可选配额换算 | 你的 key，存于 `0600` 文件 |
-| OpenCode Go | [文档化的用量接口](https://opencode.ai/docs/go/) | — | 你的 key，存于 `0600` 文件 |
+| OpenCode Go | [文档化的用量接口](https://opencode.ai/docs/console/go/) | — | 你的 key，存于 `0600` 文件 |
 | GitHub Copilot | 文档化的 AI Credits 计费接口 | 每月积分，对比你设的上限 | 细粒度 token，仅 `Plan: read` |
 | OpenRouter | 文档化的 current-key 接口 | 该 key 的花费、上限与重置周期 | 你的 key，存于 `0600` 文件 |
 | DeepSeek API | 文档化的余额接口 | 仅余额，不虚构配额窗口 | 你的 key，存于 `0600` 文件 |
 | OpenAI API | — | 分模型的精确 7 天 token 与请求数 | 组织 admin key，存于 `0600` 文件 |
-| Muse | 你手动维护的 JSON 文件 | — | 无 |
+| Meta Muse | 你在 `/muse` 表单里手动填写的数字 | — | 无 |
 | 自定义快照 | 任何输出规范化 schema 的采集器 | 任意规范化方式 | 云端只接受严格的字段白名单 |
 
 Codex 与 Kimi 的配额接口是官方客户端在用、但没有对第三方文档化的接口；各家命令行
 工具的用量请求也可能随版本变化。某个来源读不到时，卡片上会直说，不会把旧读数当成
 当前读数。详见[安全与局限](docs/security.md)。
+
+Codex、Claude Code、Grok Build、Antigravity 和 Kimi Code 也可以只读本机已有的
+数据，不去查询账户。见[选择采集方式](apps/macos-menu-bar/README.zh-CN.md#选择采集方式)。
 
 ## Token 与用量方式
 
