@@ -155,3 +155,43 @@ test("cloud sync is set up in the files the collector reads, comments kept", asy
     await rm(home, { recursive: true });
   }
 });
+
+test("the cloud scripts answer a mistake in one line, and never replace secrets unasked", async () => {
+  const home = await mkdtemp(join(tmpdir(), "usage-cloud-mistakes-"));
+  const envPath = join(home, "custom.env");
+  const secrets = join(home, ".usage-hub", "cloud-secrets.json");
+  const script = (name) => fileURLToPath(new URL(`../scripts/${name}.mjs`, import.meta.url));
+  const env = { HOME: home, PATH: process.env.PATH, USAGE_HUB_ENV_FILE: envPath, USAGE_HUB_VIEW_CODE_FILE: join(home, "view") };
+  const run = (name, ...args) => execFileAsync(process.execPath, [script(name), ...args], { env });
+  const oneLine = (pattern) => (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, pattern);
+    assert.doesNotMatch(error.stderr, /\n\s+at /, "no stack trace");
+    return true;
+  };
+  try {
+    await run("generate-cloud-secrets");
+    const first = await readFile(secrets, "utf8");
+    await assert.rejects(run("generate-cloud-secrets"), oneLine(/already holds the secrets of a deployment.*--force/));
+    assert.equal(await readFile(secrets, "utf8"), first);
+    const replaced = await run("generate-cloud-secrets", "--force");
+    assert.match(replaced.stdout, /configure:cloud again/);
+    assert.notEqual(await readFile(secrets, "utf8"), first);
+
+    for (const address of ["dash.example", "--help", "http://dash.example", "https://dash.example/elsewhere"]) {
+      await assert.rejects(run("configure-cloud-sync", address), oneLine(/^(Usage: npm run configure:cloud|Cloud sync URL must be)/));
+    }
+    // The dashboard's own address is enough.
+    await run("configure-cloud-sync", "https://dash.example");
+    assert.match(await readFile(envPath, "utf8"), /^USAGE_HUB_PUSH_URL=https:\/\/dash\.example\/api\/ingest$/m);
+
+    await writeFile(secrets, "{not json");
+    await assert.rejects(run("configure-cloud-sync", "https://dash.example"), oneLine(/cloud-secrets\.json is not valid JSON/));
+    await writeFile(secrets, '{"INGEST_TOKEN":123,"VIEW_TOKEN":["x"]}');
+    await rm(envPath);
+    await assert.rejects(run("configure-cloud-sync", "https://dash.example"), oneLine(/^Usage: /));
+    await assert.rejects(readFile(envPath), { code: "ENOENT" });
+  } finally {
+    await rm(home, { recursive: true });
+  }
+});

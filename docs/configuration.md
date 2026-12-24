@@ -272,40 +272,84 @@ binding named `DB`.
    npx wrangler d1 create ai-usage-dashboard
    ```
 
-2. Apply the schema:
-
-   ```bash
-   npx wrangler d1 execute ai-usage-dashboard \
-     --remote \
-     --file=drizzle/0000_blushing_ravenous.sql
-   ```
-
-3. Generate separate ingest and viewer secrets:
+2. Generate separate ingest and viewer secrets:
 
    ```bash
    npm run generate:cloud-secrets
    ```
 
-4. Build and deploy, replacing the example UUID:
+   They are written to `~/.usage-hub/cloud-secrets.json`, mode `0600`. The
+   command refuses to replace a pair that is there; see
+   [replacing the secrets](#replacing-the-secrets).
+
+3. Build, replacing the example UUID with the one `d1 create` printed:
 
    ```bash
    USAGE_HUB_D1_DATABASE_NAME=ai-usage-dashboard \
    USAGE_HUB_D1_DATABASE_ID=00000000-0000-0000-0000-000000000000 \
    npm run build
+   ```
 
+4. Create the tables:
+
+   ```bash
+   npx wrangler d1 migrations apply ai-usage-dashboard \
+     --remote \
+     --config dist/server/wrangler.json
+   ```
+
+   Run this again after every upgrade, before deploying. It applies only the
+   migrations the database does not have yet.
+
+5. Deploy:
+
+   ```bash
    npx wrangler deploy \
      --config dist/server/wrangler.json \
      --secrets-file ~/.usage-hub/cloud-secrets.json
    ```
 
-5. Point the local collector at the deployed ingest endpoint:
+6. Point the local collector at the deployed dashboard:
 
    ```bash
-   npm run configure:cloud -- https://dashboard.example/api/ingest
+   npm run configure:cloud -- https://dashboard.example
    ```
 
 A running collector picks the endpoint up on its next cycle, within a minute.
 `npm run copy:view-code` copies the generated viewer code for the hosted page.
+
+### A database made before migrations were tracked
+
+Earlier versions of this guide created the tables with
+`wrangler d1 execute --file=drizzle/0000_blushing_ravenous.sql`. Such a database
+has the tables but no record of that migration, so `migrations apply` would try
+to create them again and fail. Record it once:
+
+```bash
+npx wrangler d1 migrations list ai-usage-dashboard --remote \
+  --config dist/server/wrangler.json
+npx wrangler d1 execute ai-usage-dashboard --remote \
+  --config dist/server/wrangler.json \
+  --command "INSERT INTO d1_migrations (name) VALUES ('0000_blushing_ravenous.sql')"
+```
+
+The first command creates the record table; the second marks the migration as
+applied.
+
+### A second machine
+
+Every machine that pushes to the dashboard needs the same two secrets. Copy
+`~/.usage-hub/cloud-secrets.json` to the same path on the other machine, keep
+its mode at `0600`, and run `npm run configure:cloud` there with the same
+address. Without that file the command reads the secrets from
+`USAGE_HUB_PUSH_TOKEN` and `USAGE_HUB_VIEW_TOKEN` in its environment.
+
+### Replacing the secrets
+
+`npm run generate:cloud-secrets -- --force` writes a new pair. Until the
+dashboard is deployed with it (step 5) the dashboard still expects the old
+pair, and after that every collector is refused until `npm run configure:cloud`
+has been run again on its machine. Do the three in one go.
 
 ## Custom and private collectors
 

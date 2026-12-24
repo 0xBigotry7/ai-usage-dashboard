@@ -41,6 +41,8 @@ const localBindingConfig = {
           binding: d1,
           database_name: d1DatabaseName,
           database_id: d1DatabaseId,
+          // Where `wrangler d1 migrations apply` finds the schema.
+          migrations_dir: "drizzle",
         },
       ]
     : [],

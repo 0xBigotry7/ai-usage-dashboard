@@ -173,6 +173,12 @@ the version links below resolve once their tags are pushed.
   at all. It opens a copy that is already in `/Applications` instead of adding
   a second one, reports a failure in one line, and no longer points at a menu
   bar icon that is off by default.
+- Hosted dashboard setup: `npm run generate:cloud-secrets` no longer replaces
+  working secrets unless `--force` is given, `npm run configure:cloud` takes
+  the dashboard's own address and answers a bad address or a damaged secrets
+  file in one line, and the D1 schema is applied with
+  `wrangler d1 migrations apply`, which can be run again after an upgrade. See
+  [configuration](docs/configuration.md#optional-cloudflare-deployment).
 - Readings keep the time they were taken. A fallback or relayed reading no
   longer carries the time of the poll, so an old one is marked stale in the web
   dashboard, the macOS app and the widget. The cloud validator no longer
