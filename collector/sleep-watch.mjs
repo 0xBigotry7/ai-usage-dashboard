@@ -8,6 +8,9 @@
 const TICK_MS = 5_000;
 // A tick this much too late means sleep. A busy event loop is late by far less.
 const GAP_MS = 15_000;
+// After a wake the network needs a moment to come back. A request sent within
+// this long of one may have failed for that reason alone.
+export const WAKE_GRACE_MS = 60_000;
 
 function pause(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds).unref());
@@ -76,3 +79,16 @@ export function createWakeRounds(round, { rounds = 3, gapMs = 20_000, wait = pau
 
 // One per process. Until the collector starts it, nothing counts as sleep.
 export const sleepWatch = createSleepWatch();
+
+// What the collector does about sleep, in one call: the watch runs, and every
+// wake is followed by its rounds.
+export function watchForWakes(round, { watch = sleepWatch, ...pacing } = {}) {
+  const wakeRounds = createWakeRounds(round, pacing);
+  watch.start(() => void wakeRounds.start());
+  return {
+    stop() {
+      watch.stop();
+      wakeRounds.stop();
+    },
+  };
+}

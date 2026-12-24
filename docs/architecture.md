@@ -47,11 +47,14 @@ backing off never delays another.
 Sleep is not an outage. A Mac with its lid closed wakes for a few seconds every
 so often, long enough to send a request and too short to hear back.
 `collector/sleep-watch.mjs` notices a sleep by a timer that fires far too late.
-A failure during one, or in the first minute after it, isn't counted: the last
-reading stays up with its original time. Each wake is followed by three rounds,
-one after another, which skip any back-off left from before and leave sources
-that aren't due alone. The macOS app reads the collector every few seconds
-meanwhile.
+A request that gets no answer during one, or in the first minute after it,
+isn't counted: the last reading stays up with its original time. Each wake is
+followed by three rounds, one after another, which skip the back-off such a
+request left and leave sources that aren't due alone. A 429 or a 5xx is the
+vendor asking for a wait whenever it comes: it is counted, and its back-off
+runs on through any number of wakes. A key turned down in that first minute is
+asked about again before the card says so. The macOS app reads the collector
+every few seconds meanwhile.
 
 On macOS, `collector/collection-method.mjs` sits in front of that clock. It
 applies the method picked for a source (default, passive, hybrid or active) and

@@ -16,6 +16,7 @@ import {
   resetClaudeOAuthUsageCache,
 } from "../collector/claude-oauth-usage.mjs";
 import { collectClaudeCodeUsage, collectClaudeFableUsage } from "../collector/providers/claude-code.mjs";
+import { SERVER_ANSWERED } from "../collector/shared.mjs";
 
 const HOUR = 3_600_000;
 
@@ -135,6 +136,84 @@ test("an expired stored token says so and points at the route that does not expi
   const result = await getClaudeOAuthUsage(env, { fetchImpl, now });
   assert.equal(result.reason, "expired");
   assert.match(result.message, /USAGE_HUB_CLAUDE_BIN/);
+});
+
+test("a wake ends the wait after a request that got no answer, and not the wait after HTTP 429", async () => {
+  resetClaudeOAuthUsageCache();
+  const start = Date.parse("2031-01-01T00:00:00Z");
+  const { env } = await claudeProfile(start + 24 * HOUR);
+  let requests = 0;
+  let answer = () => { throw new TypeError("fetch failed"); };
+  const fetchImpl = async () => {
+    requests += 1;
+    return answer();
+  };
+  const awake = () => false;
+  const wokeAt = (minute) => (time) => start + minute * 60_000 >= time;
+  const read = async (minute, sleptSince) =>
+    (await getClaudeOAuthUsage(env, { fetchImpl, now: start + minute * 60_000, sleptSince })).reason;
+
+  assert.equal(await read(0, awake), "network");
+  // Awake, an outage is not asked about again and again.
+  assert.equal(await read(5, awake), "network");
+  assert.equal(requests, 1);
+
+  // The lid was closed since. The request is sent again, and once more when
+  // that one went out before the network could be back.
+  assert.equal(await read(10.5, wokeAt(10)), "network");
+  assert.equal(await read(10.6, wokeAt(10)), "network");
+  assert.equal(requests, 3);
+  // Two minutes after the wake it is an outage like any other.
+  assert.equal(await read(12, wokeAt(10)), "network");
+  assert.equal(await read(13, wokeAt(10)), "network");
+  assert.equal(requests, 4);
+
+  answer = () => new Response("{}", { status: 429 });
+  assert.equal(await read(20, wokeAt(20)), "http_429");
+  assert.equal(requests, 5);
+  assert.equal(await read(30, wokeAt(30)), "http_429");
+  assert.equal(requests, 5);
+});
+
+test("the Claude cards carry the usage endpoint's own refusal apart from a request that got no answer", async (t) => {
+  resetClaudeOAuthUsageCache();
+  const { dir, env } = await claudeProfile(Date.now() + 24 * HOUR);
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+
+  globalThis.fetch = async () => new Response("{}", { status: 429 });
+  const fable = await collectClaudeFableUsage(env);
+  assert.equal(fable.state, "error");
+  // The mark is the collector's own: a client is sent the card without it.
+  const { [SERVER_ANSWERED]: answered, ...shown } = fable;
+  assert.equal(answered, true);
+  assert.equal(JSON.stringify(fable), JSON.stringify(shown));
+  assert.equal((await collectClaudeCodeUsage(env))[SERVER_ANSWERED], true);
+  // With local logs the Claude card is put together another way.
+  await mkdir(join(dir, "projects"));
+  assert.equal((await collectClaudeCodeUsage(env))[SERVER_ANSWERED], true);
+
+  resetClaudeOAuthUsageCache();
+  globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
+  const unanswered = await collectClaudeFableUsage(env);
+  assert.equal(unanswered.state, "error");
+  assert.equal(unanswered[SERVER_ANSWERED], false);
+  assert.equal((await collectClaudeCodeUsage(env))[SERVER_ANSWERED], false);
+
+  // Nor did the endpoint answer when the collector worked the failure out on
+  // this Mac: a stored token that has run out, a command line that won't start.
+  const expired = await claudeProfile(Date.now() - HOUR);
+  const lapsed = await collectClaudeFableUsage(expired.env);
+  assert.equal(lapsed.state, "auth_error");
+  assert.equal(lapsed[SERVER_ANSWERED], false);
+  resetClaudeCliUsageCache();
+  const failed = await collectClaudeFableUsage({
+    USAGE_HUB_CLAUDE_BIN: join(dir, "missing"),
+    USAGE_HUB_CLAUDE_SIGNIN_DIR: dir,
+    PATH: process.env.PATH,
+  });
+  assert.equal(failed.state, "error");
+  assert.equal(failed[SERVER_ANSWERED], false);
 });
 
 // A stand-in for the claude executable: it answers the get_usage control

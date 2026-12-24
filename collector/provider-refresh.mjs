@@ -1,3 +1,6 @@
+import { SERVER_ANSWERED } from "./shared.mjs";
+import { WAKE_GRACE_MS } from "./sleep-watch.mjs";
+
 // When each source is asked again. The collector ticks every minute; a source
 // is only contacted when its own clock says so, however often a client polls
 // or the user presses refresh. That keeps a busy screen from turning into
@@ -6,16 +9,16 @@
 //   answer        -> next attempt after the poll interval
 //   brief failure -> one retry after 3 s, then 2, 5, 10, 30 min apart
 //   not signed in -> no quick retry: only the user can fix it
-//   asleep        -> a failure around it says nothing about the source: it isn't
-//                    counted, and a wake ends any wait left over from before
+//   asleep        -> a request that got no answer around it says nothing about
+//                    the source: it isn't counted, and a wake ends the wait it
+//                    left. An HTTP status is an answer, asleep or not.
 
 const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_RETRY_DELAY_MS = 3_000;
 const DEFAULT_BACKOFF_MS = [2 * 60_000, 5 * 60_000, 10 * 60_000, 30 * 60_000];
 // Failed rounds before the last good reading gives way to the error.
 const DEFAULT_FAILURE_THRESHOLD = 3;
-// After a wake the network needs a moment to come back.
-const DEFAULT_WAKE_GRACE_MS = 60_000;
+// How soon a source is asked again when a wake spoiled its round.
 const DEFAULT_WAKE_RETRY_MS = 10_000;
 
 function waitFor(milliseconds) {
@@ -44,6 +47,7 @@ function unexpectedProviderError(adapter, error, updatedAt) {
     balance: null,
     message: error?.message || "Provider adapter temporarily unavailable",
     retryable: !authError && (!status || status === 408 || status === 429 || status >= 500),
+    [SERVER_ANSWERED]: Boolean(error?.[SERVER_ANSWERED]),
   };
 }
 
@@ -66,7 +70,7 @@ export function createProviderRefreshCoordinator({
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
   backoffMs = DEFAULT_BACKOFF_MS,
   failureThreshold = DEFAULT_FAILURE_THRESHOLD,
-  wakeGraceMs = DEFAULT_WAKE_GRACE_MS,
+  wakeGraceMs = WAKE_GRACE_MS,
   wakeRetryMs = DEFAULT_WAKE_RETRY_MS,
   sleptSince = () => false,
 } = {}) {
@@ -105,6 +109,7 @@ export function createProviderRefreshCoordinator({
   async function collectAdapter(adapter, env, force) {
     const state = providerState.get(adapter.id) || {
       failureCount: 0,
+      failureAnswered: false,
       lastReady: null,
       lastResult: null,
       nextManualAttemptAt: 0,
@@ -125,8 +130,12 @@ export function createProviderRefreshCoordinator({
       force &&
       configurationFailure &&
       nowMs >= state.nextManualAttemptAt;
+    // A wait the vendor asked for, with a 429 or a 5xx, is not over because
+    // the computer slept through part of it.
     const wokeWhileBackingOff =
-      state.failureCount > 0 && sleptSince(state.attemptedAt);
+      state.failureCount > 0 &&
+      !state.failureAnswered &&
+      sleptSince(state.attemptedAt);
     if (
       state.lastResult &&
       nowMs < state.nextAttemptAt &&
@@ -140,19 +149,28 @@ export function createProviderRefreshCoordinator({
     }
 
     let result = await collectOnce(adapter, env);
+    let answered = Boolean(result?.[SERVER_ANSWERED]);
     if (isTransientError(result)) {
       await wait(retryDelayMs);
       result = await collectOnce(adapter, env);
+      // A retry that gets no answer does not take back the one before it.
+      answered ||= Boolean(result?.[SERVER_ANSWERED]);
     }
     state.attemptedAt = currentTime();
 
     // The computer slept through this round, or had only just woken up. A
     // request cut off by that times out, and a command line can even report
-    // that nobody is signed in. Keep what is on screen and ask again shortly.
+    // that nobody is signed in; a proxy still bringing its tunnel up can turn
+    // a good key down. Keep what is on screen and ask again shortly. A 429 or
+    // a 5xx is the vendor asking for a wait, and is counted as on any other
+    // round.
+    const doubtful = isTransientError(result)
+      ? !answered
+      : result?.state !== state.lastResult?.state;
     if (
       state.lastResult &&
       result?.state !== "ready" &&
-      (isTransientError(result) || result?.state !== state.lastResult.state) &&
+      doubtful &&
       sleptSince(nowMs - wakeGraceMs)
     ) {
       state.nextAttemptAt = state.attemptedAt + wakeRetryMs;
@@ -164,6 +182,7 @@ export function createProviderRefreshCoordinator({
     }
 
     state.failureCount += 1;
+    state.failureAnswered = answered;
     const backoffIndex = Math.min(
       state.failureCount - 1,
       Math.max(0, backoffMs.length - 1),

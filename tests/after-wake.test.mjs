@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { getClaudeOAuthUsage, resetClaudeOAuthUsageCache } from "../collector/claude-oauth-usage.mjs";
 import { createProviderRefreshCoordinator } from "../collector/provider-refresh.mjs";
-import { createSleepWatch, createWakeRounds } from "../collector/sleep-watch.mjs";
+import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
+import { fetchJson } from "../collector/shared.mjs";
+import { createSleepWatch, createWakeRounds, watchForWakes } from "../collector/sleep-watch.mjs";
 
 const MINUTE = 60_000;
 
@@ -50,6 +56,27 @@ function coordinatorFor(mac) {
     sleptSince: mac.watch.sleptSince,
   });
 }
+
+// A source read over HTTP, DeepSeek's own adapter unless another is given. The
+// vendor is played here: every request from now on is answered with `status`,
+// or gets no answer when that is null. A function picks one request at a time.
+function overHttp(t, mac, collect = collectDeepSeekBalance) {
+  const original = globalThis.fetch;
+  const vendor = { status: 200, requests: 0 };
+  globalThis.fetch = async () => {
+    vendor.requests += 1;
+    const status = typeof vendor.status === "function" ? vendor.status() : vendor.status;
+    if (status === null) throw new TypeError("fetch failed");
+    return Response.json({ balance_infos: [{ currency: "USD", total_balance: "12.50" }] }, { status });
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const coordinator = coordinatorFor(mac);
+  const adapter = { id: "deepseek", name: "DeepSeek API", collect };
+  vendor.round = async () => (await coordinator.collect([adapter], { DEEPSEEK_API_KEY: "demo-key" }))[0];
+  return vendor;
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("the sleep watch notices a sleep, and not a slow tick or a clock set back", (t) => {
   const mac = laptop();
@@ -178,7 +205,6 @@ test("the rounds after a wake come one after another, and a newer wake or a stop
     await new Promise((resolve) => { finish = resolve; });
     running -= 1;
   }, { wait: () => new Promise((resolve) => waiting.push(resolve)) });
-  const settle = () => new Promise((resolve) => setImmediate(resolve));
 
   const first = rounds.start();
   await settle();
@@ -214,6 +240,31 @@ test("the rounds after a wake come one after another, and a newer wake or a stop
   assert.equal(started, 5);
 });
 
+test("the collector's watch follows a wake with its rounds, and both stop together", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const waiting = [];
+  let rounds = 0;
+  const wakes = watchForWakes(async () => { rounds += 1; }, {
+    watch: mac.watch,
+    wait: () => new Promise((resolve) => waiting.push(resolve)),
+  });
+  mac.sleep(60 * MINUTE);
+  mac.awake(5_000);
+  await settle();
+  assert.equal(rounds, 1);
+  waiting.shift()();
+  await settle();
+  assert.equal(rounds, 2);
+
+  wakes.stop();
+  waiting.shift()();
+  mac.sleep(60 * MINUTE);
+  mac.awake(5_000);
+  await settle();
+  assert.equal(rounds, 2);
+});
+
 test("a sign-out found after a wake is reported once the network has settled", async (t) => {
   const mac = laptop();
   t.after(() => mac.watch.stop());
@@ -227,4 +278,160 @@ test("a sign-out found after a wake is reported once the network has settled", a
   }
   mac.awake(50_000);
   assert.equal((await coordinator.collect([adapter], {}))[0].state, "auth_error");
+});
+
+test("a wake leaves a source alone that is not due", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const adapter = source(["ready"]);
+  const coordinator = coordinatorFor(mac);
+  await coordinator.collect([adapter], {});
+  mac.sleep(MINUTE);
+  for (const pause of [0, 20_000, 20_000]) {
+    mac.awake(pause);
+    await coordinator.collect([adapter], {});
+  }
+  assert.equal(adapter.calls, 1);
+});
+
+test("a wake does not cut short a wait the vendor asked for", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const vendor = overHttp(t, mac);
+  await vendor.round();
+  mac.awake(5 * MINUTE);
+  vendor.status = 429;
+  assert.match((await vendor.round()).message, /retrying \(1\/3\)/);
+  assert.equal(vendor.requests, 3);
+
+  // The lid is closed for one of the two minutes of that wait.
+  mac.sleep(MINUTE);
+  for (const pause of [0, 20_000, 20_000]) {
+    mac.awake(pause);
+    await vendor.round();
+  }
+  assert.equal(vendor.requests, 3);
+
+  // The wait is over and the Mac has only just woken up. Being turned down
+  // again counts as it does on any other round, and is waited out the same.
+  mac.sleep(60 * MINUTE);
+  assert.match((await vendor.round()).message, /retrying \(2\/3\)/);
+  for (const pause of [20_000, 20_000]) {
+    mac.awake(pause);
+    await vendor.round();
+  }
+  assert.equal(vendor.requests, 5);
+});
+
+test("a refusal is counted when the retry after it gets no answer", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const vendor = overHttp(t, mac);
+  await vendor.round();
+  mac.sleep(60 * MINUTE);
+  // Turned down right after the wake, and then the network is gone again.
+  vendor.status = () => (vendor.requests === 2 ? 429 : null);
+  assert.match((await vendor.round()).message, /retrying \(1\/3\)/);
+  assert.equal(vendor.requests, 3);
+
+  // The next wake finds a wait the vendor asked for.
+  mac.sleep(MINUTE);
+  await vendor.round();
+  assert.equal(vendor.requests, 3);
+});
+
+test("a wake ends the wait after silence from a vendor that turned the source down earlier", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const vendor = overHttp(t, mac);
+  await vendor.round();
+  mac.awake(5 * MINUTE);
+  vendor.status = 429;
+  assert.match((await vendor.round()).message, /retrying \(1\/3\)/);
+  mac.awake(2 * MINUTE);
+  vendor.status = null;
+  assert.match((await vendor.round()).message, /retrying \(2\/3\)/);
+  assert.equal(vendor.requests, 5);
+
+  // The five-minute wait now running follows silence, so a wake ends it.
+  mac.sleep(MINUTE);
+  vendor.status = 200;
+  assert.doesNotMatch((await vendor.round()).message ?? "", /retrying/);
+  assert.equal(vendor.requests, 6);
+});
+
+test("a key turned down right after a wake is asked about again before it is believed", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const vendor = overHttp(t, mac);
+  await vendor.round();
+  mac.sleep(60 * MINUTE);
+
+  // A gateway whose tunnel isn't up yet answers 403 for a moment.
+  vendor.status = 403;
+  assert.equal((await vendor.round()).state, "ready");
+  mac.awake(10_000);
+  vendor.status = 200;
+  assert.equal((await vendor.round()).state, "ready");
+  assert.equal(vendor.requests, 3);
+
+  // A key that really was withdrawn still shows once the minute is over.
+  mac.sleep(60 * MINUTE);
+  vendor.status = 401;
+  assert.equal((await vendor.round()).state, "ready");
+  mac.awake(MINUTE + 5_000);
+  assert.equal((await vendor.round()).state, "auth_error");
+});
+
+test("a refusal that an adapter lets escape is counted all the same", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  t.mock.method(console, "warn", () => {});
+  const vendor = overHttp(t, mac, async () => {
+    await fetchJson("https://vendor.example/usage");
+    return { id: "deepseek", state: "ready", windows: [], message: null };
+  });
+  await vendor.round();
+  mac.sleep(60 * MINUTE);
+  vendor.status = 503;
+  assert.match((await vendor.round()).message, /retrying \(1\/3\)/);
+});
+
+test("a Claude usage request the network wasn't ready for is sent again after the wake", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  resetClaudeOAuthUsageCache();
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-after-wake-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "demo-token" } }));
+  const env = { CLAUDE_CONFIG_DIR: dir, USAGE_HUB_CLAUDE_OAUTH_USAGE: "1" };
+  let online = true;
+  let requests = 0;
+  const fetchImpl = async () => {
+    requests += 1;
+    if (!online) throw new TypeError("fetch failed");
+    return { ok: true, json: async () => ({ seven_day: { utilization: 35 } }) };
+  };
+  // The stored-token route as the Claude cards read it, on this test's clock.
+  const adapter = {
+    id: "claude",
+    name: "Claude Code",
+    collect: async () => {
+      const usage = await getClaudeOAuthUsage(env, { fetchImpl, now: mac.now(), sleptSince: mac.watch.sleptSince });
+      return { id: "claude", state: usage.ok ? "ready" : "error", windows: usage.windows ?? [], message: usage.message ?? null };
+    },
+  };
+  const coordinator = coordinatorFor(mac);
+  const [before] = await coordinator.collect([adapter], {});
+
+  mac.sleep(60 * MINUTE);
+  online = false;
+  assert.equal((await coordinator.collect([adapter], {}))[0], before);
+  mac.awake(20_000);
+  online = true;
+  const [after] = await coordinator.collect([adapter], {});
+  assert.equal(after.state, "ready");
+  assert.notEqual(after, before);
+  // One before the sleep, two into the dead network, one that got through.
+  assert.equal(requests, 4);
 });

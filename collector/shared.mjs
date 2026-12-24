@@ -130,6 +130,12 @@ function detailedNetworkError(error) {
   return detailed;
 }
 
+// On a failure, and on its card, when the vendor's server answered with an
+// HTTP status: the request got through, unlike one that timed out or found no
+// network. The refresh clock puts only the second kind down to sleep. A symbol,
+// so it is the collector's own and never part of the JSON a client is sent.
+export const SERVER_ANSWERED = Symbol("serverAnswered");
+
 export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -150,6 +156,7 @@ export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
       const error = new Error(`HTTP ${response.status}`);
       error.status = response.status;
       error.payload = payload;
+      error[SERVER_ANSWERED] = true;
       throw error;
     }
     if (payload === null) {
@@ -208,5 +215,6 @@ export function providerError(provider, error, source, updatedAt = new Date().to
       ? provider.authMessage
       : error?.message || "Temporarily unable to fetch quota data",
     retryable,
+    [SERVER_ANSWERED]: Boolean(error?.[SERVER_ANSWERED]),
   };
 }

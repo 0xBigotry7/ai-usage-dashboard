@@ -16,6 +16,7 @@ import {
   claudeProjectsDir,
   estimateClaudeSessionLogTokenEstimates,
 } from "../claude-session-log.mjs";
+import { SERVER_ANSWERED } from "../shared.mjs";
 
 const CLAUDE = {
   id: "claude",
@@ -77,7 +78,8 @@ async function planName(env, oauth) {
 }
 
 // A lapsed or missing sign-in is not a fault that a quick retry can clear, so
-// only network and server trouble is marked retryable.
+// only network and server trouble is marked retryable. An HTTP status is the
+// endpoint's own answer, which the refresh clock never puts down to sleep.
 function oauthFailure(oauth) {
   const signIn = ["expired", "http_401", "http_403", "signed_out"].includes(oauth.reason);
   const unconfigured = ["no_credentials", "no_plan_usage"].includes(oauth.reason);
@@ -85,6 +87,7 @@ function oauthFailure(oauth) {
     state: unconfigured ? "needs_configuration" : signIn ? "auth_error" : "error",
     message: oauth.message,
     retryable: !signIn && !unconfigured,
+    [SERVER_ANSWERED]: oauth.reason.startsWith("http_"),
   };
 }
 
@@ -153,9 +156,11 @@ export async function collectClaudeCodeUsage(env = process.env) {
     : null;
 
   if (!hasLogs && !hasQuota) {
+    const failure = oauth && !oauth.ok ? oauthFailure(oauth) : null;
     return {
       ...provider,
-      state: oauth && !oauth.ok ? oauthFailure(oauth).state : "needs_configuration",
+      state: failure?.state ?? "needs_configuration",
+      [SERVER_ANSWERED]: Boolean(failure?.[SERVER_ANSWERED]),
       message:
         quota.note ??
         waiting ??
@@ -172,7 +177,7 @@ export async function collectClaudeCodeUsage(env = process.env) {
     return {
       ...provider,
       state: missing?.state ?? "ready",
-      ...(missing ? { retryable: missing.retryable } : {}),
+      ...(missing ? { retryable: missing.retryable, [SERVER_ANSWERED]: missing[SERVER_ANSWERED] } : {}),
       message: quota.note ?? waiting ?? (
         !hasQuota && estimates.length === 0
           ? "No Claude Code token usage recorded on this machine in the last 7 days."
