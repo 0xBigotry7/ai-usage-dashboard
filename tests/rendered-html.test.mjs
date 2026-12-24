@@ -56,15 +56,15 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.match(layout, /openGraph/);
   assert.ok(publicAssets.includes("og.png"));
   assert.match(dashboard, /AI Usage Dashboard/);
-  assert.match(dashboard, /OpenAI Codex/);
-  assert.match(dashboard, /Kimi Code/);
+  // The page names no source of its own: which ones exist is the collector's to say.
+  assert.doesNotMatch(dashboard, /OpenAI Codex|Kimi Code/);
   assert.match(dashboard, /Token usage · layered views/);
   assert.match(dashboard, /Tokens recorded today/);
   assert.match(dashboard, /Recorded this subscription cycle/);
   assert.match(dashboard, /Quota conversion/);
   assert.match(dashboard, /Input \+ output = total/);
   assert.match(dashboard, /cached input and reasoning output are subsets, not added twice/);
-  assert.match(dashboard, /no observed data for/);
+  assert.match(dashboard, /counted over another period on the card/);
   assert.match(dashboard, /History truncated; showing only the most recent data/);
   assert.match(dashboard, /Dashboard display settings/);
   assert.match(dashboard, /Warning threshold/);
@@ -72,7 +72,6 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.match(dashboard, /Credentials never leave this machine/);
   assert.match(dashboard, /PRIVATE DISPLAY/);
   assert.match(dashboard, /DedicatedDisplay/);
-  assert.match(dashboard, /480×320 · 800×480/);
   assert.match(dashboard, /Collecting history/);
   assert.match(dashboard, /Data stale/);
   assert.doesNotMatch(dashboard, /setCompact|dashboard--compact/);

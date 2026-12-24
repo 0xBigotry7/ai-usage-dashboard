@@ -5,13 +5,16 @@ import { LoadingCard } from "./LoadingCard";
 import { ProviderCard } from "./ProviderCard";
 
 /**
- * The subscription cards. An empty grid has three causes, and each gets its own
- * message: everything hidden, nothing reachable, or still loading.
+ * The subscription cards. An empty grid has four causes, and each gets its own
+ * message: everything hidden, nothing reachable, still loading, or a collector
+ * with no source switched on.
  */
 export const ProviderGrid = memo(function ProviderGrid({
   providers,
   hasProviders,
-  error,
+  loading,
+  failed,
+  remote,
   history,
   resets,
   warningThreshold,
@@ -23,7 +26,11 @@ export const ProviderGrid = memo(function ProviderGrid({
   providers: Provider[];
   /** Whether the payload reported any providers at all, visible or hidden. */
   hasProviders: boolean;
-  error: string | null;
+  /** No finished round of readings has arrived yet. */
+  loading: boolean;
+  failed: boolean;
+  /** The hosted copy: nothing can be set up from this page's computer. */
+  remote: boolean;
   history: HistoryPoint[];
   resets: ResetLookup;
   warningThreshold: number;
@@ -39,6 +46,7 @@ export const ProviderGrid = memo(function ProviderGrid({
           <ProviderCard
             key={provider.id}
             provider={provider}
+            remote={remote}
             history={history}
             resets={resets}
             warningThreshold={warningThreshold}
@@ -54,33 +62,31 @@ export const ProviderGrid = memo(function ProviderGrid({
             Open Manage
           </button>
         </div>
-      ) : error ? (
+      ) : failed ? (
         <div className="provider-empty-state provider-empty-state--error">
           <span aria-hidden="true">!</span>
           <strong>Cannot read provider usage right now</strong>
-          <p>
-            The page retries automatically once the collector recovers, or
-            you can refresh manually.
-          </p>
+          <p>The page keeps trying, or you can refresh manually.</p>
           <button type="button" onClick={onRetry}>
             Retry now
           </button>
         </div>
-      ) : (
+      ) : loading ? (
         <>
-          <LoadingCard
-            id="codex"
-            name="OpenAI Codex"
-            shortName="CX"
-            accent="#7bf1a8"
-          />
-          <LoadingCard
-            id="kimi"
-            name="Kimi Code"
-            shortName="KM"
-            accent="#89a8ff"
-          />
+          <LoadingCard />
+          <LoadingCard />
+          <LoadingCard />
         </>
+      ) : (
+        <div className="provider-empty-state">
+          <span aria-hidden="true">◌</span>
+          <strong>No sources connected</strong>
+          <p>
+            {remote
+              ? "The collector that pushes to this dashboard has no source switched on."
+              : "The collector is running, but no source is switched on. Add one with npx ai-usage-hub configure, or on the Sources page of the macOS app."}
+          </p>
+        </div>
       )}
     </section>
   );

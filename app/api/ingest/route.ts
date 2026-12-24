@@ -1,5 +1,5 @@
-import { eq, lt } from "drizzle-orm";
-import { getDb } from "../../../db";
+import { inArray, lt, sql } from "drizzle-orm";
+import { databaseUnavailable, getDb } from "../../../db";
 import {
   remoteSnapshots,
   remoteUsageHistory,
@@ -8,12 +8,26 @@ import { isIngestAuthorized } from "../../../lib/remote-auth";
 import { sanitizeRemoteSnapshot } from "../../../lib/remote-usage";
 
 const MAX_BODY_BYTES = 64 * 1024;
+const DAY_MS = 24 * 3_600_000;
+const HISTORY_DAYS = 31;
+// A source nobody has pushed for this long is gone: switched off, or its
+// machine retired. Its card would otherwise stay on the page for ever.
+const SNAPSHOT_DAYS = 7;
+// D1 binds at most 100 values in one statement.
+const MAX_BOUND_VALUES = 100;
+
+function chunks<T>(rows: T[], valuesPerRow: number) {
+  const size = Math.floor(MAX_BOUND_VALUES / valuesPerRow);
+  return Array.from({ length: Math.ceil(rows.length / size) }, (_, index) =>
+    rows.slice(index * size, (index + 1) * size),
+  );
+}
 
 /**
  * Takes a collector's sanitized snapshot. Each provider is its own row, so
- * several collectors can feed one dashboard. The other side of that: a
- * provider a snapshot no longer mentions keeps its last row, which goes stale
- * on screen but is not deleted.
+ * several collectors can feed one dashboard. A provider a snapshot no longer
+ * mentions keeps its last row, which goes stale on screen and is deleted once
+ * nothing has refreshed it for a week.
  */
 export async function POST(request: Request) {
   if (!(await isIngestAuthorized(request))) {
@@ -54,25 +68,33 @@ export async function POST(request: Request) {
   const clampToReceivedAt = (value: string) =>
     Date.parse(value) > receivedAtMs ? receivedAt : value;
   const snapshotGeneratedAt = clampToReceivedAt(snapshot.generatedAt);
-  const db = getDb();
+  const isRateLimited = (provider: (typeof snapshot.providers)[number]) =>
+    provider.state === "error" &&
+    /\b429\b|rate.?limit/i.test(provider.message || "");
+  const rateLimitedIds = snapshot.providers
+    .filter(isRateLimited)
+    .map((provider) => provider.id);
 
-  for (const provider of snapshot.providers) {
-    const providerCapturedAt = provider.updatedAt
-      ? clampToReceivedAt(provider.updatedAt)
-      : "";
-    let storedProvider = {
-      ...provider,
-      updatedAt: providerCapturedAt,
-    };
-    const isTransientRateLimit =
-      provider.state === "error" &&
-      /\b429\b|rate.?limit/i.test(provider.message || "");
-    if (isTransientRateLimit) {
-      const [existing] = await db
-        .select()
-        .from(remoteSnapshots)
-        .where(eq(remoteSnapshots.id, provider.id))
-        .limit(1);
+  try {
+    const db = getDb();
+    const previousRows = rateLimitedIds.length
+      ? await db
+          .select()
+          .from(remoteSnapshots)
+          .where(inArray(remoteSnapshots.id, rateLimitedIds))
+      : [];
+
+    const snapshotRows = [];
+    const historyRows = [];
+    for (const provider of snapshot.providers) {
+      const providerCapturedAt = provider.updatedAt
+        ? clampToReceivedAt(provider.updatedAt)
+        : "";
+      let storedProvider = {
+        ...provider,
+        updatedAt: providerCapturedAt,
+      };
+      const existing = previousRows.find((row) => row.id === provider.id);
       if (existing) {
         try {
           const previous = sanitizeRemoteSnapshot({
@@ -93,53 +115,72 @@ export async function POST(request: Request) {
           // Ignore malformed legacy rows and store the new sanitized provider.
         }
       }
-    }
-
-    await db
-      .insert(remoteSnapshots)
-      .values({
+      snapshotRows.push({
         id: storedProvider.id,
         payload: JSON.stringify(storedProvider),
         generatedAt: storedProvider.updatedAt || snapshotGeneratedAt,
         receivedAt,
-      })
-      .onConflictDoUpdate({
-        target: remoteSnapshots.id,
-        set: {
-          payload: JSON.stringify(storedProvider),
-          generatedAt: storedProvider.updatedAt || snapshotGeneratedAt,
-          receivedAt,
-        },
       });
 
-    if (provider.state !== "ready" || !providerCapturedAt) continue;
-    for (const window of provider.windows) {
-      // A null usedPercent carries no trend information; skip the dead row.
-      if (window.usedPercent === null) continue;
-      await db
-        .insert(remoteUsageHistory)
-        .values({
+      if (provider.state !== "ready" || !providerCapturedAt) continue;
+      for (const window of provider.windows) {
+        // A null usedPercent carries no trend information; skip the dead row.
+        if (window.usedPercent === null) continue;
+        historyRows.push({
           providerId: provider.id,
           windowId: window.id,
           usedPercent: window.usedPercent,
           capturedAt: providerCapturedAt,
           // One row per window every five minutes; later ones in the same
           // bucket hit the unique index and are dropped.
-          captureBucket: Math.floor(
-            Date.parse(providerCapturedAt) / 300_000,
-          ),
-        })
-        .onConflictDoNothing();
+          captureBucket: Math.floor(Date.parse(providerCapturedAt) / 300_000),
+        });
+      }
     }
-  }
 
-  // Bound history growth: drop rows older than 31 days on every ingest.
-  const historyCutoff = new Date(
-    Date.now() - 31 * 24 * 3_600_000,
-  ).toISOString();
-  await db
-    .delete(remoteUsageHistory)
-    .where(lt(remoteUsageHistory.capturedAt, historyCutoff));
+    // One round trip, and all of it or none: a push cut off half-way would
+    // leave some cards new and some old.
+    await db.batch([
+      db
+        .delete(remoteUsageHistory)
+        .where(
+          lt(
+            remoteUsageHistory.capturedAt,
+            new Date(receivedAtMs - HISTORY_DAYS * DAY_MS).toISOString(),
+          ),
+        ),
+      db
+        .delete(remoteSnapshots)
+        .where(
+          lt(
+            remoteSnapshots.receivedAt,
+            new Date(receivedAtMs - SNAPSHOT_DAYS * DAY_MS).toISOString(),
+          ),
+        ),
+      ...chunks(snapshotRows, 4).map((rows) =>
+        db
+          .insert(remoteSnapshots)
+          .values(rows)
+          .onConflictDoUpdate({
+            target: remoteSnapshots.id,
+            set: {
+              payload: sql`excluded.payload`,
+              generatedAt: sql`excluded.generated_at`,
+              receivedAt: sql`excluded.received_at`,
+            },
+            // A late or replayed push must not put an older reading over a
+            // newer one. Equal times pass, so an unchanged reading and the
+            // rate-limit fallback above are stored again.
+            setWhere: sql`excluded.generated_at >= ${remoteSnapshots.generatedAt}`,
+          }),
+      ),
+      ...chunks(historyRows, 5).map((rows) =>
+        db.insert(remoteUsageHistory).values(rows).onConflictDoNothing(),
+      ),
+    ]);
+  } catch (error) {
+    return databaseUnavailable(error);
+  }
 
   return Response.json(
     {

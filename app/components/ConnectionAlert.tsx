@@ -1,20 +1,24 @@
 import { memo } from "react";
+import { describeLoadFailure, type LoadFailure } from "../../lib/usage-load";
 
-/** Inline alert shown when the usage collector cannot be reached. */
+/** Inline alert for a failed load: what went wrong, and what to do about it. */
 export const ConnectionAlert = memo(function ConnectionAlert({
-  error,
+  failure,
+  hosted,
   onRetry,
 }: {
-  error: string | null;
+  failure: LoadFailure | null;
+  hosted: boolean;
   onRetry: () => void;
 }) {
-  if (!error) return null;
+  if (!failure) return null;
+  const { title, detail } = describeLoadFailure(failure, hosted);
   return (
     <div className="connection-alert" role="alert">
       <span aria-hidden="true">!</span>
       <div>
-        <strong>Collector not connected</strong>
-        <p>{error}</p>
+        <strong>{title}</strong>
+        <p>{detail}</p>
       </div>
       <button type="button" onClick={onRetry}>
         Retry

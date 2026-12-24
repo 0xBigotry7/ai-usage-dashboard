@@ -1,11 +1,16 @@
 import { memo } from "react";
 import { version as DASHBOARD_VERSION } from "../../package.json";
 
-/** Version line. Falls back to the page's own version until data arrives. */
+/**
+ * Version line. On this computer it is the collector's; a hosted copy knows
+ * only its own. Falls back to the page's version until data arrives.
+ */
 export const DashboardFooter = memo(function DashboardFooter({
-  collectorVersion,
+  version,
+  hosted,
 }: {
-  collectorVersion: string | undefined;
+  version: string | undefined;
+  hosted: boolean;
 }) {
   return (
     <footer className="dashboard-footer">
@@ -14,7 +19,7 @@ export const DashboardFooter = memo(function DashboardFooter({
         Usage layers are never summed · missing observations labeled as such
       </p>
       <p>
-        Collector {collectorVersion || DASHBOARD_VERSION} ·
+        {hosted ? "Dashboard" : "Collector"} {version || DASHBOARD_VERSION} ·
         auto-refresh every 60s
       </p>
     </footer>

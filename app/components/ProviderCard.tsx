@@ -14,6 +14,7 @@ import {
   getPreferredTokenUsage,
   getPrimaryWindow,
   getTokenEstimates,
+  isRelayed,
   lookupReset,
   normalizeBars,
   providerHealth,
@@ -37,9 +38,12 @@ export const ProviderCard = memo(function ProviderCard({
   history,
   resets,
   warningThreshold,
+  remote,
   now,
 }: {
   provider: Provider;
+  /** The hosted copy: this card was read on some other machine. */
+  remote: boolean;
   history: HistoryPoint[];
   resets: ResetLookup;
   warningThreshold: number;
@@ -162,7 +166,12 @@ export const ProviderCard = memo(function ProviderCard({
         </div>
       )}
 
-      {provider.balance ? (
+      {/* Not when a limit above already states the same figure as its use
+          (Copilot's credits this month): once is enough. */}
+      {provider.balance &&
+      !provider.windows.some(
+        (window) => window.used === provider.balance?.value,
+      ) ? (
         <div className="balance-chip">
           <span>{provider.balance.label}</span>
           <b>{formatProviderBalance(provider.balance)}</b>
@@ -215,7 +224,11 @@ export const ProviderCard = memo(function ProviderCard({
       {tokenEstimates.length ? (
         <details className="provider-disclosure">
           <summary>Token usage details</summary>
-          <ProviderTokenPanel estimates={tokenEstimates} preferred={getPreferredTokenUsage(provider)} />
+          <ProviderTokenPanel
+            estimates={tokenEstimates}
+            preferred={getPreferredTokenUsage(provider)}
+            relayed={remote || isRelayed(provider)}
+          />
         </details>
       ) : null}
 

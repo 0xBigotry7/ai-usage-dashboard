@@ -1,6 +1,20 @@
 /** Pure display formatters shared by the dashboard client components. */
 import type { BalanceSpend, Provider } from "./usage-types";
 
+// The page is written in English, so its figures are too: a German browser
+// would print 201,243 tokens as "201.243", an Arabic one in other digits.
+const LOCALE = "en-US";
+
+// Dates read in English as well, but 14:30 against 2:30 PM stays the reader's
+// own habit.
+function dateFormat(options: Intl.DateTimeFormatOptions) {
+  const hourCycle = options.hour
+    ? new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions()
+        .hourCycle
+    : undefined;
+  return new Intl.DateTimeFormat(LOCALE, { ...options, hourCycle });
+}
+
 export function clamp(value: number) {
   return Math.max(0, Math.min(100, value));
 }
@@ -8,49 +22,46 @@ export function clamp(value: number) {
 export function formatPercent(value: number | null, maximumFractionDigits = 0) {
   if (value === null) return "—";
   if (maximumFractionDigits === 0) return `${Math.round(value)}%`;
-  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value)}%`;
+  return `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits }).format(value)}%`;
 }
 
 export function formatNumber(value: number | null) {
   if (value === null) return "—";
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat(LOCALE, {
     maximumFractionDigits: value % 1 ? 1 : 0,
   }).format(value);
 }
 
 export function formatTokens(value: number | null) {
   if (value === null) return "—";
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat(LOCALE, {
     notation: value >= 10_000 ? "compact" : "standard",
     maximumFractionDigits: value >= 1_000_000 ? 2 : 1,
   }).format(value);
 }
 
 export function exactTokens(value: number) {
-  return `${new Intl.NumberFormat(undefined).format(value)} tokens`;
+  return `${new Intl.NumberFormat(LOCALE).format(value)} tokens`;
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", CNY: "¥" };
+
 /**
- * `maximumFractionDigits` is for figures read as money: the default single
- * decimal would show a ¥0.04 spend as ¥0.
+ * Money always shows its cents: one decimal would turn $1.52 into $1.5 and a
+ * ¥0.04 spend into ¥0. Credits and bare counts keep the short form.
  */
-export function formatBalance(
-  value: number,
-  unit: string,
-  maximumFractionDigits?: number,
-) {
+export function formatBalance(value: number, unit: string) {
   const normalizedUnit = unit.toUpperCase();
-  const prefix =
-    normalizedUnit === "USD" ? "$" : normalizedUnit === "CNY" ? "¥" : "";
+  const symbol = CURRENCY_SYMBOLS[normalizedUnit];
+  if (symbol) {
+    return `${symbol}${new Intl.NumberFormat(LOCALE, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value)}`;
+  }
   const suffix =
-    prefix || !normalizedUnit || normalizedUnit === "CREDITS"
-      ? ""
-      : ` ${normalizedUnit}`;
-  const amount =
-    maximumFractionDigits === undefined
-      ? formatNumber(value)
-      : new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value);
-  return `${prefix}${amount}${suffix}`;
+    !normalizedUnit || normalizedUnit === "CREDITS" ? "" : ` ${normalizedUnit}`;
+  return `${formatNumber(value)}${suffix}`;
 }
 
 /**
@@ -59,12 +70,11 @@ export function formatBalance(
  */
 export function formatProviderBalance(
   balance: NonNullable<Provider["balance"]>,
-  maximumFractionDigits?: number,
 ) {
   const amount =
     balance.unit === "tokens"
       ? `${formatTokens(balance.value)} tokens`
-      : formatBalance(balance.value, balance.unit, maximumFractionDigits);
+      : formatBalance(balance.value, balance.unit);
   return `${balance.approximate ? "≈" : ""}${amount}`;
 }
 
@@ -78,12 +88,12 @@ export function formatSpend(spend: BalanceSpend | null | undefined) {
   if (!spend) return "Tracking spend from now";
   const amount =
     spend.amount > 0 && spend.amount < 0.01
-      ? `<${formatBalance(0.01, spend.unit, 2)}`
-      : formatBalance(spend.amount, spend.unit, 2);
+      ? `<${formatBalance(0.01, spend.unit)}`
+      : formatBalance(spend.amount, spend.unit);
   if (spend.periodSeconds >= FULL_WEEK_SECONDS) return `7-day spend ${amount}`;
   const since = validDate(spend.since);
   if (!since) return `Spent ${amount}`;
-  return `Spent ${amount} since ${new Intl.DateTimeFormat(undefined, {
+  return `Spent ${amount} since ${dateFormat({
     month: "short",
     day: "numeric",
   }).format(since)}`;
@@ -132,7 +142,7 @@ export function formatCountdown(resetsAt: string | null, now = Date.now()) {
 export function formatResetDate(resetDate: string) {
   const date = validDate(resetDate);
   if (!date) return "—";
-  return new Intl.DateTimeFormat(undefined, {
+  return dateFormat({
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -142,7 +152,7 @@ export function formatResetDate(resetDate: string) {
 export function formatQuotaReset(resetsAt: string) {
   const date = validDate(resetsAt);
   if (!date) return "—";
-  return new Intl.DateTimeFormat(undefined, {
+  return dateFormat({
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -153,7 +163,7 @@ export function formatQuotaReset(resetsAt: string) {
 export function formatShortDate(value: string) {
   const date = validDate(value);
   if (!date) return "—";
-  return new Intl.DateTimeFormat(undefined, {
+  return dateFormat({
     month: "numeric",
     day: "numeric",
   }).format(date);
@@ -163,13 +173,17 @@ export function formatUpdated(value: string | null) {
   if (!value) return "not connected yet";
   const date = validDate(value);
   if (!date) return "—";
-  return new Intl.DateTimeFormat(undefined, {
+  return dateFormat({
     month: "numeric",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   }).format(date);
+}
+
+export function formatClock(date: Date) {
+  return dateFormat({ hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
 export function formatAge(value: string | null, now = Date.now()) {

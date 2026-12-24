@@ -4,6 +4,7 @@ import {
   buildCopySummary,
   type CopySummaryInput,
 } from "../../lib/copy-summary";
+import { LOCAL_COLLECTOR } from "../../lib/usage-load";
 import { REFRESH_SECONDS } from "../hooks/use-usage-data";
 import { ProviderLogo } from "../provider-logo";
 import { RefreshCountdown } from "./RefreshCountdown";
@@ -77,7 +78,7 @@ export const Topbar = memo(function Topbar({
         </a>}
         {shortcuts?.muse && <a className="utility-button" href="hatch://" title="Open the installed Muse app to check usage">Muse</a>}
         {canUpdateMuse ? (
-          <a className="utility-button" href="http://127.0.0.1:4317/muse">
+          <a className="utility-button" href={`${LOCAL_COLLECTOR}/muse`}>
             Update Muse
           </a>
         ) : null}
@@ -93,7 +94,8 @@ export const Topbar = memo(function Topbar({
           className="utility-button"
           type="button"
           onClick={() => void copySummary()}
-          disabled={!summary}
+          // With nothing on screen there is nothing to copy but a header.
+          disabled={!summary?.providers.length}
           title="Copy a sanitized usage summary"
           aria-live="polite"
         >

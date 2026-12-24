@@ -136,7 +136,11 @@ export function tokenPeriodLabel(usage: TokenUsage) {
   return usage.basis === "quota_percentage" ? "Weekly quota" : "Reporting period";
 }
 
-export function tokenScopeLabel(usage: TokenUsage) {
+/**
+ * `relayed` is for a count taken on another machine: on a hosted copy, or on a
+ * card a second collector passed on. "This device" would name the wrong one.
+ */
+export function tokenScopeLabel(usage: TokenUsage, relayed = false) {
   if (usage.scope === "account" || usage.basis === "api_usage") {
     return "account-wide";
   }
@@ -146,18 +150,30 @@ export function tokenScopeLabel(usage: TokenUsage) {
   ) {
     return "calibrated capacity";
   }
-  return "this device only";
+  return relayed ? "the collector's device only" : "this device only";
 }
 
-export function providerRisk(
-  provider: Provider,
+/** The card was read on another machine and passed on to this collector. */
+export function isRelayed(provider: Provider) {
+  return provider.sourceKind === "remote_snapshot";
+}
+
+type Risk = "normal" | "warning" | "critical";
+
+export function windowRisk(
+  window: WindowUsage | null,
   warningThreshold: number,
-): "normal" | "warning" | "critical" {
-  const percent = getPeakWindow(provider)?.usedPercent;
+): Risk {
+  const percent = window?.usedPercent;
   if (percent === null || percent === undefined) return "normal";
   if (percent >= Math.min(95, warningThreshold + 20)) return "critical";
   if (percent >= warningThreshold) return "warning";
   return "normal";
+}
+
+/** A provider is as low as the limit closest to running out. */
+export function providerRisk(provider: Provider, warningThreshold: number) {
+  return windowRisk(getPeakWindow(provider), warningThreshold);
 }
 
 export function normalizeBars(points: HistoryPoint[], provider: Provider) {

@@ -1,25 +1,20 @@
-import { ProviderLogo } from "../provider-logo";
-
-/** Placeholder card, shown until the first snapshot says what is connected. */
-export function LoadingCard({
-  id,
-  name,
-  shortName,
-  accent,
-}: {
-  id: string;
-  name: string;
-  shortName: string;
-  accent: string;
-}) {
+/**
+ * Placeholder card, shown until the first snapshot says what is connected. It
+ * names no source: which ones there are is exactly what is not known yet.
+ */
+export function LoadingCard() {
   return (
-    <article className="provider-card provider-card--loading" aria-busy="true">
+    <article
+      className="provider-card provider-card--loading"
+      aria-busy="true"
+      aria-label="Reading usage"
+    >
       <header className="provider-card__header">
         <div className="provider-identity">
-          <ProviderLogo provider={{ id, name, shortName, accent }} />
-          <div>
-            <h2>{name}</h2>
-            <p>Reading live quota</p>
+          <span className="provider-logo provider-logo--placeholder" />
+          <div className="loading-lines loading-lines--title">
+            <span />
+            <span />
           </div>
         </div>
       </header>

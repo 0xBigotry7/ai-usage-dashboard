@@ -11,3 +11,16 @@ export function getDb() {
 
   return drizzle(env.DB, { schema });
 }
+
+/**
+ * The answer when a query fails: a missing table on a copy that was never
+ * migrated, or a plan whose daily allowance is used up. The page words it; the
+ * cause goes to the Worker's log.
+ */
+export function databaseUnavailable(error: unknown) {
+  console.error("Database query failed:", error);
+  return Response.json(
+    { error: "database_unavailable" },
+    { status: 503, headers: { "Cache-Control": "private, no-store" } },
+  );
+}

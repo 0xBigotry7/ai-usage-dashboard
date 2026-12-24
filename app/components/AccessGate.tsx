@@ -1,14 +1,29 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 
+// What /api/session answers when it turns a code down, and what to tell the
+// reader. Only the first is about the code itself.
+function refusalMessage(status: number, code: unknown) {
+  if (code === "view_code_not_configured") {
+    return "This copy of the dashboard has no view code, so nobody can sign in to it. On the computer that runs the collector, open the address ai-usage-hub printed (http://localhost:3000 unless changed). A hosted copy needs its VIEW_TOKEN secret.";
+  }
+  if (code === "https_required") {
+    return "This address is plain HTTP, and the browser keeps the sign-in only over HTTPS. Open the dashboard at its https:// address.";
+  }
+  if (status === 401) return "Incorrect view code";
+  if (status === 429) return "Too many attempts. Wait a moment and try again.";
+  return `The dashboard could not check the code (HTTP ${status}). Try again shortly.`;
+}
+
 /**
  * Cloud view-code gate. Owns the unlock form state and the /api/session
- * exchange; calls onUnlocked once the session cookie is set.
+ * exchange; `onUnlocked` loads the page once the session cookie is set and
+ * says how that went.
  */
 export function AccessGate({
   onUnlocked,
 }: {
-  onUnlocked: () => Promise<void>;
+  onUnlocked: () => Promise<"loaded" | "locked" | "failed" | "superseded">;
 }) {
   const [viewCode, setViewCode] = useState("");
   const [unlocking, setUnlocking] = useState(false);
@@ -16,7 +31,10 @@ export function AccessGate({
 
   async function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!viewCode.trim()) return;
+    if (!viewCode.trim()) {
+      setUnlockError("Enter the view code.");
+      return;
+    }
     setUnlocking(true);
     setUnlockError(null);
     try {
@@ -24,18 +42,25 @@ export function AccessGate({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code: viewCode }),
-      });
+      }).catch(() => null);
+      if (!response) {
+        setUnlockError("Cannot reach the dashboard. Check this device's connection.");
+        return;
+      }
       if (!response.ok) {
-        throw new Error("Incorrect view code");
+        const body = (await response.json().catch(() => null)) as {
+          error?: unknown;
+        } | null;
+        setUnlockError(refusalMessage(response.status, body?.error));
+        return;
       }
       setViewCode("");
-      await onUnlocked();
-    } catch (unlockFailure) {
-      setUnlockError(
-        unlockFailure instanceof Error
-          ? unlockFailure.message
-          : "Unable to unlock right now",
-      );
+      // Accepted, and the very next read is refused: the cookie did not stay.
+      if ((await onUnlocked()) === "locked") {
+        setUnlockError(
+          "The code is right, but this browser did not keep the sign-in. Allow cookies for this site and try again.",
+        );
+      }
     } finally {
       setUnlocking(false);
     }
@@ -57,9 +82,13 @@ export function AccessGate({
           id="view-code"
           type="password"
           autoComplete="current-password"
+          // The gate is the whole page; there is nothing else to type into.
+          autoFocus
           value={viewCode}
           onChange={(event) => setViewCode(event.target.value)}
           placeholder="Enter the view code generated on your machine"
+          aria-invalid={unlockError ? true : undefined}
+          aria-describedby={unlockError ? "view-code-error" : undefined}
           required
         />
         <button type="submit" disabled={unlocking}>
@@ -67,7 +96,7 @@ export function AccessGate({
         </button>
       </form>
       {unlockError ? (
-        <div className="access-gate__error" role="alert">
+        <div className="access-gate__error" id="view-code-error" role="alert">
           {unlockError}
         </div>
       ) : null}

@@ -68,7 +68,7 @@ function BalanceItem({ provider, now }: { provider: Provider; now: number }) {
         <>
           <div className="balance-item__balance">
             <strong>
-              {balance ? formatProviderBalance(balance, 2) : "—"}
+              {balance ? formatProviderBalance(balance) : "—"}
             </strong>
             <span>{balance ? balance.label : "Balance not reported"}</span>
           </div>

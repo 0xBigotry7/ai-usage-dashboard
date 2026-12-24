@@ -67,6 +67,11 @@ export async function isViewerAuthorized(request: Request) {
   return secureEqual(cookie, await sessionValue(viewToken));
 }
 
+/** False on a copy with no VIEW_TOKEN: nobody can sign in to it. */
+export function isViewCodeConfigured() {
+  return Boolean(runtimeSecrets().VIEW_TOKEN);
+}
+
 export async function validateViewCode(code: string) {
   const viewToken = runtimeSecrets().VIEW_TOKEN;
   if (!viewToken || !code) return false;

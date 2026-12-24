@@ -1,4 +1,4 @@
-import { getDb } from "../../../db";
+import { databaseUnavailable, getDb } from "../../../db";
 import { remoteSnapshots } from "../../../db/schema";
 import { isViewerAuthorized } from "../../../lib/remote-auth";
 import { mergeRemoteProviderRows } from "../../../lib/remote-usage";
@@ -15,7 +15,12 @@ export async function GET(request: Request) {
     );
   }
 
-  const rows = await getDb().select().from(remoteSnapshots);
+  let rows;
+  try {
+    rows = await getDb().select().from(remoteSnapshots);
+  } catch (error) {
+    return databaseUnavailable(error);
+  }
   const snapshot = mergeRemoteProviderRows(rows);
   if (!snapshot) {
     return Response.json(

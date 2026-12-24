@@ -3,8 +3,9 @@ import type { Provider } from "../../lib/usage-types";
 import { WARNING_LEVELS } from "../hooks/use-preferences";
 
 /**
- * The Manage panel: which providers to show, when to call one low, and whether
- * the League has a button.
+ * The Manage panel: which providers to show, when to call one low, whether the
+ * single-key shortcuts work, and, on this computer, whether the League has a
+ * button. A hosted copy offers its sign-out here instead.
  */
 export function ControlDock({
   providers,
@@ -13,8 +14,12 @@ export function ControlDock({
   riskCount,
   onToggleProvider,
   onChooseWarningThreshold,
+  shortcutsEnabled,
+  onToggleShortcuts,
   leagueEnabled,
+  leagueDownloadsLeftOn,
   onToggleLeague,
+  onSignOut,
 }: {
   providers: Provider[];
   hiddenProviders: string[];
@@ -22,8 +27,15 @@ export function ControlDock({
   riskCount: number;
   onToggleProvider: (providerId: string) => void;
   onChooseWarningThreshold: (value: number) => void;
-  leagueEnabled: boolean;
+  shortcutsEnabled: boolean;
+  onToggleShortcuts: (enabled: boolean) => void;
+  /** Undefined where there is no League to show: on a hosted copy. */
+  leagueEnabled: boolean | undefined;
+  /** Switching the League off could not stop the collector's downloads. */
+  leagueDownloadsLeftOn: boolean;
   onToggleLeague: (enabled: boolean) => void;
+  /** Hosted copy only. */
+  onSignOut: (() => void) | undefined;
 }) {
   return (
     <section
@@ -50,6 +62,7 @@ export function ControlDock({
             );
           })}
         </div>
+        {providers.length ? null : <small>No sources to show yet.</small>}
       </div>
       <div className="control-dock__group control-dock__threshold">
         <span className="eyebrow">Warning threshold</span>
@@ -76,21 +89,56 @@ export function ControlDock({
       </div>
       <div className="control-dock__shortcuts">
         <span className="eyebrow">Shortcuts</span>
+        <label className="control-dock__switch">
+          <input
+            type="checkbox"
+            checked={shortcutsEnabled}
+            onChange={(event) => onToggleShortcuts(event.target.checked)}
+          />
+          Keyboard shortcuts
+        </label>
         <p>
           <kbd>R</kbd> refresh <kbd>D</kbd> display view{" "}
           <kbd>,</kbd> manage
         </p>
         <small>Display preferences are stored only in this browser.</small>
       </div>
-      <label className="control-dock__league">
-        <input
-          type="checkbox"
-          checked={leagueEnabled}
-          onChange={(event) => onToggleLeague(event.target.checked)}
-        />
-        Show AI Usage League
-        <small>Local collector required · No automatic submissions</small>
-      </label>
+      {leagueEnabled === undefined ? null : (
+        <div className="control-dock__footer">
+          <label className="control-dock__switch">
+            <input
+              type="checkbox"
+              checked={leagueEnabled}
+              onChange={(event) => onToggleLeague(event.target.checked)}
+            />
+            Show AI Usage League
+          </label>
+          <small>
+            Needs the collector on this computer. Opening the League starts a
+            daily download of public standings from tokscale.ai; switching it
+            off here asks the collector to stop that. Nothing is submitted
+            automatically.
+          </small>
+          {leagueDownloadsLeftOn ? (
+            <small className="control-dock__warning" role="status">
+              The collector could not be told to stop the daily downloads.
+              Switch the League on again and pause them under Tokscale ›
+              Download settings.
+            </small>
+          ) : null}
+        </div>
+      )}
+      {onSignOut ? (
+        <div className="control-dock__footer">
+          <button type="button" onClick={onSignOut}>
+            Sign out
+          </button>
+          <small>
+            Signs out this browser. Other devices stay signed in until the
+            view code is changed.
+          </small>
+        </div>
+      ) : null}
     </section>
   );
 }
