@@ -4,7 +4,7 @@
  * it into ~/Applications).
  *
  * macOS + Xcode toolchain required (swift build). The GitHub release
- * workflow runs the equivalent flow on macos-latest before `npm publish`;
+ * workflow runs the equivalent flow on a macOS runner before `npm publish`;
  * macOS arm64 is the only prebuilt target — other platforms use the web
  * dashboard.
  */

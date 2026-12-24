@@ -128,6 +128,12 @@ the version links below resolve once their tags are pushed.
   npm package has no dependencies: `npx ai-usage-hub` installs one package
   instead of vinext and everything under it.
 
+- Releases: a tag that does not match `package.json` or has no changelog
+  section stops the release before anything is built. The GitHub release stays
+  a draft until the npm package, tested as packed, is published, and the
+  package carries a provenance statement. Actions are pinned by commit, and the
+  release is built on a named macOS image.
+
 ### Removed
 
 - Renewing the Claude sign-in by sending a model request. Claude Code now

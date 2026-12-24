@@ -1,28 +1,52 @@
 # macOS packaging, signing, and Homebrew
 
-The menu bar companion currently has two distinct distribution levels. Keep
-their claims separate:
+The app has two distribution levels. Releases today are at the first; the
+second is planned. Keep their claims separate:
 
-| Artifact | Signature | Intended use | Public release? |
+| Artifact | Signature | Where it is used | State |
 | --- | --- | --- | --- |
-| `npm run build:menubar` | Ad-hoc | Local development and personal installation | No |
-| Developer ID build | Developer ID Application, hardened runtime, secure timestamp, Apple notarization ticket | Downloadable release and Homebrew cask | Yes, after every verification below passes |
+| `npm run build:menubar`, and the release zip made from it | Ad-hoc | Local builds, the GitHub release asset and the zip inside the npm package. First-time users must allow the app in **Privacy & Security** | What ships today |
+| Developer ID build | Developer ID Application, hardened runtime, secure timestamp, Apple notarization ticket | The same release asset, and a Homebrew cask | Planned; replaces the ad-hoc asset once every verification below passes |
 
-An ad-hoc signature proves bundle integrity after the local build. It does not
+An ad-hoc signature proves bundle integrity after the build. It does not
 establish a publisher identity, satisfy Gatekeeper for public downloads, or
 replace notarization.
 
 ## What a tagged release does today
 
-Pushing a `v*` tag starts `.github/workflows/release.yml`, which runs the checks
-and the Swift tests, builds the app ad-hoc signed for Apple silicon, attaches
-`AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip` and its `.sha256` to the
-GitHub release, and publishes the npm package when a token is configured.
+Pushing a `v*` tag starts `.github/workflows/release.yml`. It has two jobs.
 
-Installed copies of the app look for exactly that: the latest published
+**build**, on a macOS runner with a token that can only read:
+
+1. stops unless the tag is `v` plus the version in `package.json`, and
+   `CHANGELOG.md` has a section for that version;
+2. runs the dependency audit, `npm run check` and the Swift tests;
+3. builds the app ad-hoc signed for Apple silicon and packs it with
+   `scripts/package-app.sh` as
+   `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip` with its `.sha256`;
+4. packs the npm package with that zip inside, and starts the packed package to
+   check that it serves the dashboard.
+
+**publish**, which runs no code from the repository:
+
+1. creates the GitHub release as a draft with the zip and the checksum;
+2. publishes the npm package with a provenance statement, when the `NPM_TOKEN`
+   secret is set;
+3. makes the release public.
+
+So a release that fails on the way stays a draft, and the app is offered only
+once the npm package is out. If the publish job fails, fix the cause and run the
+failed job again; it picks up the draft. Delete the draft to give up.
+
+Installed copies of the app look for exactly this: the latest published
 release, its app zip, and the checksum beside it. Keep both names in that shape,
 or existing installs stop finding updates. Drafts and pre-releases are not
-offered. The version comes from `package.json`, so raise it before tagging.
+offered. The version comes from `package.json`, so raise it before tagging; a
+tag such as `v1.2.3-rc1` is refused.
+
+The publish job runs in an environment named `release`. Giving that environment
+required reviewers in the repository settings makes every release wait for an
+approval.
 
 Until the Developer ID gate below is in place, first-time users have to allow
 the app in **System Settings › Privacy & Security**.
@@ -40,8 +64,9 @@ The manual **macOS package proof** workflow in
 6. generates a SHA-256 checksum;
 7. uploads the ZIP and checksum as a short-lived workflow artifact.
 
-It never creates a GitHub Release, updates Homebrew, or claims that the artifact
-is notarized. It needs no Apple certificate or repository secret and is safe to
+It packs with the same script as a release, so the artifact is what a release
+would attach. It never creates a GitHub Release, updates Homebrew, or claims
+that the artifact is notarized. It needs no Apple certificate or repository secret and is safe to
 run from a fork.
 
 ## Local verification
@@ -122,17 +147,26 @@ names, checksums, and Homebrew cask must select the correct archive explicitly.
 
 ## Release checklist
 
-- [ ] `package.json` and `Info.plist` show the intended version.
+Today, for an ad-hoc release:
+
+- [ ] `package.json` has the intended version. The app takes its version from
+      there when it is built.
 - [ ] `CHANGELOG.md` has a section for that version.
 - [ ] The pictures in `docs/images` match the app
       (`node scripts/capture-menu-bar-preview.mjs`).
-- [ ] CI and the macOS package proof pass from a clean checkout.
+- [ ] CI, the macOS app workflow and the macOS package proof pass on the commit
+      to be tagged.
+- [ ] After the workflow finishes: the zip downloaded from the GitHub release,
+      not the local build, launches, and an installed older copy offers the
+      update.
+- [ ] Release notes describe user-visible changes and known limitations.
+
+Once Developer ID signing is in place, also:
+
 - [ ] The application is built for every architecture named in the asset.
 - [ ] Developer ID signing uses hardened runtime and a secure timestamp.
 - [ ] `codesign`, `stapler`, and `spctl` validations pass.
 - [ ] The final ZIP contains the stapled app and has a published SHA-256.
-- [ ] The downloaded GitHub Release asset, not the local staging bundle, launches.
-- [ ] Release notes describe user-visible changes and known limitations.
 - [ ] Only after the GitHub asset is final is the Homebrew cask checksum updated.
 
 ## Homebrew cask
