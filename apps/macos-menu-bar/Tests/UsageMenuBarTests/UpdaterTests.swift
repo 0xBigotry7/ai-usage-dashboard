@@ -172,4 +172,24 @@ final class UpdaterTests: XCTestCase {
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0, "\(tool) failed")
     }
+
+    private func release(_ version: String) -> UpdateOffer {
+        let page = URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases")!
+        return UpdateOffer(version: version, publishedAt: nil, notes: [], page: page, archive: page, checksum: nil)
+    }
+
+    func testOnlyANewerReleaseThatWasNotSkippedIsOffered() {
+        XCTAssertEqual(UpdateCheck.offer(of: release("0.10.3"), current: "0.10.2", skipped: nil)?.version, "0.10.3")
+        XCTAssertNil(UpdateCheck.offer(of: release("0.10.3"), current: "0.10.2", skipped: "0.10.3"))
+        XCTAssertNil(UpdateCheck.offer(of: release("0.10.2"), current: "0.10.2", skipped: nil))
+        XCTAssertNil(UpdateCheck.offer(of: nil, current: "0.10.2", skipped: nil))
+    }
+
+    func testAVersionInstallsByItselfOnlyUnusedAndNotAfterItFailed() {
+        XCTAssertTrue(UpdateCheck.installsByItself("0.10.3", mode: .install, inUse: false, failed: nil))
+        XCTAssertFalse(UpdateCheck.installsByItself("0.10.3", mode: .install, inUse: true, failed: nil))
+        XCTAssertFalse(UpdateCheck.installsByItself("0.10.3", mode: .install, inUse: false, failed: "0.10.3"))
+        XCTAssertTrue(UpdateCheck.installsByItself("0.10.4", mode: .install, inUse: false, failed: "0.10.3"))
+        XCTAssertFalse(UpdateCheck.installsByItself("0.10.3", mode: .remind, inUse: false, failed: nil))
+    }
 }

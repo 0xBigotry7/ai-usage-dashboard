@@ -200,7 +200,7 @@ struct TokscalePanel: View {
                 }.padding(.horizontal,6).frame(height:poster ? 30 : 25)
                     .foregroundStyle(row.local ? mint : .white)
                     .background(row.local ? mint.opacity(0.14) : .clear,in:RoundedRectangle(cornerRadius:6))
-                    .help(row.tokens.formatted())
+                    .help(row.tokens.formatted(.number.locale(AppLanguage.current.locale)))
             }
             if poster { Spacer(minLength:6) }
             Text(rank == nil ? tr("Public snapshot") :

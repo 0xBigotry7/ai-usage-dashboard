@@ -7,7 +7,7 @@
   <img src="../../docs/images/zh-Hans/menu-bar-overview.png" alt="应用窗口的总览页，读数为虚构" width="880">
 </picture>
 
-- [卡片](#卡片) · [刘海面板](#刘海面板) · [菜单栏](#菜单栏) ·
+- [下载应用](#下载应用) · [卡片](#卡片) · [刘海面板](#刘海面板) · [菜单栏](#菜单栏) ·
   [桌面小组件](#添加桌面小组件)
 - [数据来源](#选择数据来源) · [采集方式](#选择采集方式) ·
   [多个账号](#同一来源的多个账号)
@@ -25,6 +25,19 @@ Token 用量与历史趋势，以及设置。设置分为**通用**、**外观**
 侧栏底部的开关用来停止和重新启动采集器。停止期间什么都不读，卡片保留最后一次
 读数。你自己启动的采集器（例如用 `npm run collector`）不归应用管：应用只是不再
 读它，不会替你停掉。
+
+## 下载应用
+
+[发布页](https://github.com/0xBigotry7/ai-usage-dashboard/releases/latest)上的应用是
+`AI-Usage-Dashboard-Menu-Bar-<版本>-adhoc.zip`，需要 Apple 芯片的 Mac 和 macOS 14
+或更新的系统。
+
+1. 解压，把应用拖进「应用程序」。
+2. 打开它。应用没有用 Apple 开发者证书签名，所以第一次打开会被 macOS 拦下。
+3. 打开「系统设置 › 隐私与安全性」，往下找到提到这个应用的那一行，点**仍要打开**。
+   只需要做一次。
+
+用 `npx ai-usage-hub menubar` 安装和打开的是同一个应用，不需要这一步。
 
 ## 卡片
 
@@ -77,7 +90,9 @@ OpenCode 照它们自家产品里的样子动，DeepSeek 的鲸鱼则是我们�
 打开**菜单栏图标**后，菜单栏里最多并排显示六个套餐，各带图标和剩余比例。`*`
 表示读数已旧，`—` 表示没有读数。刘海旁边空间很小，放不下的菜单栏项目会被 macOS
 直接隐藏，所以带刘海的屏幕上只显示剩余最少的那个套餐。点开后，卡片、来源页和设置
-与窗口里的一样；按量付费、Token 用量和历史趋势的单独页面只在窗口里有。
+与窗口里的一样；按量付费、Token 用量和历史趋势的单独页面只在窗口里有，点弹窗底部
+的**打开仪表板**就会打开窗口。用 npm 安装的网页仪表板正在运行时，旁边还会出现
+**网页仪表板**。
 
 ## 同一来源的多个账号
 
@@ -101,7 +116,10 @@ issue，版本和各来源的状态已经填好；你自己提交之前，什么
 ## 更新
 
 应用每天向 GitHub 查询一次有没有新版本。在「通用 › 有新版本时」里，可以选择提醒、
-自动安装，或只在你点的时候检查。安装前会核对三件事：与发布时公布的校验值一致；是这个
+自动安装，或只在你点的时候检查。提醒是一条通知，第一次发现新版本时 macOS 会问你是否
+允许；不管允不允许，新版本都会显示在「通用」里。自动安装会等到应用的窗口都关掉以后
+才进行，应用所在的文件夹必须可写，某个版本装失败后不会再自己重试，点**立即更新**
+仍然可以。安装前会核对三件事：与发布时公布的校验值一致；是这个
 应用，而且正是所说的那个版本；签名检查通过。新版本打不开时，会换回旧版本。用
 `npm run build:menubar` 自己构建的版本不会自动安装更新，因为那会覆盖你的构建，所以
 只提醒。构建时设置 `USAGE_HUB_UPDATE_REPO=owner/name`，可以改为跟随某个 fork 的
@@ -239,11 +257,80 @@ node scripts/capture-menu-bar-preview.mjs
 | 参数 | 作用 |
 | --- | --- |
 | `--demo-page settings` | 打开指定页面：`overview`、`tokens`、`history`、`prepaid`、`settings`、`general`、`appearance`、`otherPlaces`、`sources`，或来源的 id |
-| `--demo-width 640` | 窗口宽度，单位是点 |
+| `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |
+| `--demo-state full` | 换一组来源：`empty`（首次运行，没有来源）、`trouble`（读数过时、登录被拒、来源待设置、额度用尽）或 `full`（三个账户、长名称、每一层 token、三个余额） |
 | `--demo-appearance light` | 用 `light` 或 `dark` 绘制，不管这台 Mac 当前的外观 |
 | `--demo-export /tmp/shot.png` | 把窗口存成 PNG 后退出 |
+| `--demo-menu-bar all` | 与 `--demo-export` 一起用时，改为画菜单栏图标；`notched` 画的是刘海旁只显示的那一个套餐 |
 | `--demo-export-notch /tmp/notch.png` | 把展开的刘海面板存成 PNG 后退出；加 `--demo-notch-ears` 则存收起时的样子 |
+| `--demo-script steps.json` | 仅限调试构建：对着窗口执行点击、悬停、拖拽、滚动和按键，记下结果后退出；用 `--demo-script-output dir` 指定输出目录，不指定就是脚本所在的目录 |
 | `-appLanguage ar` | 使用指定语言 |
+
+脚本是一个 JSON 数组，每项是一步。一步作用于某个元素（按辅助功能树里的名称来指定），
+或作用于某个位置（以点为单位，从窗口内容的左上角算起）：
+
+```json
+[
+  {"do": "tree", "file": "overview.json"},
+  {"do": "click", "label": "外观", "required": true},
+  {"do": "click", "label": "所有卡片保持静止"},
+  {"do": "expect", "label": "所有卡片保持静止", "selected": true},
+  {"do": "export", "file": "appearance.png"},
+  {"do": "click", "label": "总览"},
+  {"do": "drag", "from": {"contains": "OpenCode Go, 每月"},
+   "to": {"contains": "OpenAI Codex, 每周"}, "hold": 0.5, "steps": 20},
+  {"do": "export", "file": "reordered.png"}
+]
+```
+
+```bash
+apps/macos-menu-bar/.build/debug/UsageMenuBar --demo -appLanguage zh-Hans \
+  --demo-script steps.json --demo-script-output /tmp/run
+```
+
+| 步骤 | 字段 |
+| --- | --- |
+| `tree` | `file`，以 `.json` 结尾的文件名。导出应用各窗口的辅助功能树，并写明窗口在屏幕上的位置、指针的位置，以及被其他应用遮住的部分 |
+| `export` | `file`，以 `.png` 结尾的文件名。窗口的图片，连同它上面打开的菜单、提示、弹出框和刘海面板 |
+| `expect` | 一个元素，加上 `exists`、`selected`、`enabled`、`focused`、`checked`（true 或 false）和 `value`（文字，或数字加 `within` 表示允许的误差）中的任意几项。等了 `timeout` 秒（默认 1）元素仍不是这样，这一步就失败 |
+| `click` | 一个目标；`count`，1 到 3；`button`，`left` 或 `right`；`via`，`event` 或 `accessibility` |
+| `hover` | 一个目标 |
+| `drag` | `from` 和 `to`，各是一个目标；`hold`，按下后到开始移动之间的秒数（默认 0）；`steps`，1 到 200（默认 12） |
+| `scroll` | 一个目标；`dx` 和 `dy`，单位是点，`dy` 为负时内容向上移 |
+| `key` | `key`：`tab`、`return`、`escape`、`space`、`delete`、`up`、`down`、`left`、`right`、`home`、`end`、`pageup`、`pagedown`、`f1` 到 `f12`，或单个字符；前面可以用 `+` 连上 `cmd`、`shift`、`alt`、`ctrl`，例如 `shift+tab` |
+| `type` | `text` |
+| `page` | `id`，和 `--demo-page` 的取值相同 |
+| `resize` | `width`、`height`，或两者都写，单位是点 |
+| `move` | `x` 和 `y`：窗口内容的左上角要放到的位置，以点为单位，从主屏幕的左上角算起 |
+| `appearance` | `value`，`light` 或 `dark` |
+| `notch` | `open`，true 或 false |
+| `wait` | `seconds`，0 到 60 |
+
+目标可以是一个位置（`x` 和 `y`），也可以是一个元素。元素用下面任意几项来指定：`label`
+（标签、标题或文字的全文，区分大小写）、`contains`（其中一部分，不区分大小写）、
+`identifier`、`role`、`subrole` 和 `help`（提示文字的一部分）；有多个匹配时加 `index`
+（从 0 数起），想作用在中心旁边时加 `offset`（`{"x": 20, "y": 0}`）。每一步还可以写
+`"required": true` 和 `settle`，后者是这一步之后停顿的秒数（有动作的步骤默认 0.35）。
+
+如果一步实际做的会和它写的不一样，这一步就失败：按在已停用的控件上、按在已经滚出
+视野或被应用的另一个窗口盖住的元素上，或者按在窗口之外。位置以点为单位，而在 Retina
+屏幕上，图片里两个像素才是一个点。
+
+图片、辅助功能树和记录每一步结果的 `run.json` 都写在脚本所在的目录里，除非用
+`--demo-script-output` 另外指定；目录里已有的同名文件会被替换。终端里每一步打印一行。
+某一步失败会被记下，然后继续执行，除非这一步写了 `"required": true`。退出码是：
+
+- 2：一步也没有执行。脚本无法读取或有错（会指出是哪一步）、输出目录无法写入，
+  或另一个脚本正在运行。
+- 1：运行中途结束。必需的步骤失败、窗口被关掉、应用退出，或运行被外部终止。
+- 0：其余情况，包括有普通步骤失败。加上 `--demo-script-strict` 后，这种情况也是 1。
+
+鼠标和键盘事件都在应用内部生成，所以不需要“辅助功能”或“屏幕录制”权限。但屏幕上的
+指针确实会被移动，因为悬停效果和卡片拖拽都以指针的真实位置为准；窗口也会接管键盘。
+所以一台 Mac 上同一时间只能运行一个脚本；`--demo-script-wait 120` 会最多等这么多秒，
+直到轮到自己。运行结束时指针会回到原处，脚本改过的偏好设置也会恢复；如果这次运行被
+强行终止，就由下一次运行来恢复。有脚本时“外观”这组设置可以操作，而手动打开的演示里
+它和其余几组一样是停用的：其余几组关系到这台 Mac 自身的设置，始终保持停用。
 
 截图脚本用应用自带的演示，画出 `docs/images` 里的全部图片，英文和简体中文各一套，
 从不截取桌面。改动界面后请重新运行。

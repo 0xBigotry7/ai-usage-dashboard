@@ -168,7 +168,7 @@ struct LeagueChallenge: View {
                 VStack(alignment:.leading,spacing:5) {
                     Text(season.day ? tr("Daily season") : tr("Monthly season"))
                         .font(.caption).foregroundStyle(badge.accent)
-                    Text(season.medal.map { "Top \($0)%" } ?? tr("Challenger")).font(.title2.bold())
+                    Text(season.medal.map { tr("Top %d%%", $0) } ?? tr("Challenger")).font(.title2.bold())
                     Text((previous.map { ($0 > season.rank ? "↑ " : "↓ ") + String(abs($0-season.rank)) } ?? tr("First result")) +
                          "  ·  " + tr("Best #%d",best)).monospacedDigit()
                 }
@@ -180,7 +180,7 @@ struct LeagueChallenge: View {
                             Text(key+" UTC")
                             Spacer()
                             if let earned = h.earned {
-                                Text("Top \(earned)%").font(.caption.bold()).foregroundStyle(LeagueInsignia(medal:earned).accent)
+                                Text(tr("Top %d%%", earned)).font(.caption.bold()).foregroundStyle(LeagueInsignia(medal:earned).accent)
                             }
                             Text("#\(h.rank) / \(h.size)")
                         }.monospacedDigit()

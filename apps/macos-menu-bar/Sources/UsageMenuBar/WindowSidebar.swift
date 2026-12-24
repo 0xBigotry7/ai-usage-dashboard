@@ -160,9 +160,8 @@ struct WindowSidebar: View {
     private func left(_ provider: UsageProvider) -> (String, Color) {
         guard provider.state == "ready" else { return ("—", .orange) }
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
-        let first = rows.first?.ring.remainingPercent ?? provider.primaryWindow?.remainingPercent
         let alert = rows.contains { $0.ring.usedPercent >= Double(store.notificationThreshold) }
-        return (formatPercent(first), alert ? gaugeAlertColor : provider.isStale ? .orange : .secondary)
+        return (formatPercent(headlineRemaining(provider)), alert ? alertText : provider.isStale ? warningText : .secondary)
     }
 
     private static func balance(_ prepaid: [UsageProvider]) -> (String, Color)? {
@@ -340,7 +339,7 @@ struct CollectorHealth {
         } else if let problem = store.errorMessage {
             (color, word, long) = (.orange, tr("Needs attention"), problem)
         } else if starting {
-            (color, word, long) = (.secondary, tr("Starting"), tr("Collector is starting…"))
+            (color, word, long) = (.secondary, tr("Starting"), DesktopPreferences.shared.issue ?? tr("Collector is starting…"))
         } else if store.collectorIsStalled {
             (color, word, long) = (.orange, tr("Stalled"), tr("Collector stalled · last cycle %@", time ?? "—"))
         } else if attention > 0 {
@@ -424,7 +423,7 @@ struct OverviewStatusStrip: View {
             } else {
                 cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
             }
-            cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? gaugeAlertColor : .primary,
+            cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
                  caption: alerts.isEmpty ? tr("Every plan has room")
                     : alerts.map { tr("%@ at %d%% used", "\($0.provider.name) \($0.caption)", Int($0.ring.usedPercent.rounded())) }.joined(separator: "\n"))
             if store.collectionStopped {

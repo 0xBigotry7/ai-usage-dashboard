@@ -130,4 +130,70 @@ final class LocalizationTests: XCTestCase {
         }
         XCTAssertEqual(tr("Wording nobody translated"), "Wording nobody translated")
     }
+
+    private func speaking<Result>(_ language: String, _ body: () throws -> Result) rethrows -> Result {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set(language, forKey: AppLanguage.preferenceKey)
+        return try body()
+    }
+
+    func testALimitNamedBySpanOrAfterItsAllowanceIsTranslated() {
+        speaking("zh-Hans") {
+            XCTAssertEqual(trLimitName("Weekly"), "每周")
+            XCTAssertEqual(trLimitName("Gemini models · Weekly"), "Gemini models · 每周")
+            XCTAssertEqual(trLimitName("3-day"), "3 天")
+            XCTAssertEqual(trLimitName("7.5-hour"), "7.5 小时")
+        }
+        speaking("en") { XCTAssertEqual(trLimitName("3-day"), "3-day") }
+    }
+
+    // The collector joins notes, counts retries and appends the system's
+    // error code, so no table entry can match the whole text.
+    func testAComposedCollectorMessageIsTranslatedPartByPart() {
+        let stale = "No newer account reading. Showing the last local snapshot. · Stale data · retrying (1/3): Connection refused (ECONNREFUSED)"
+        speaking("en") { XCTAssertEqual(trCollectorMessage(stale), stale) }
+        speaking("zh-Hans") {
+            XCTAssertEqual(trCollectorMessage(stale),
+                           "账户没有更新的读数，显示的是本机最近一次快照。 · 数据已过时 · 正在重试（1/3）：连接被拒绝 (ECONNREFUSED)")
+            XCTAssertEqual(trCollectorMessage("Something nobody translated (E_ODD)"), "Something nobody translated (E_ODD)")
+            // What the collector answers a refresh with while its settings file is broken.
+            XCTAssertEqual(trCollectorMessage("Cannot read desktop connection settings"), "无法读取桌面连接设置")
+        }
+    }
+
+    // What a card says when a key is wrong. A new source needs an entry.
+    func testTheCollectorsSignInMessagesAreTranslated() throws {
+        let collector = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("collector")
+        let providers = try FileManager.default.contentsOfDirectory(at: collector.appendingPathComponent("providers"), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "mjs" }
+        var messages: [String] = []
+        for file in providers {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            messages += text.matches(of: #/authMessage:\s*"([^"]+)"/#).map { String($0.output.1) }
+        }
+        let method = try String(contentsOf: collector.appendingPathComponent("collection-method.mjs"), encoding: .utf8)
+        messages += method.matches(of: #/message: "([^"]+)"/#).map { String($0.output.1) }
+        XCTAssertGreaterThan(messages.count, 8)
+        for message in messages {
+            for (language, table) in tables { XCTAssertNotNil(table[message], "\(language.rawValue): \(message)") }
+        }
+    }
+
+    func testNumbersFollowTheAppsLanguage() {
+        speaking("fr") { XCTAssertEqual(formatTokens(8_200_000), "8,2M") }
+        speaking("en") { XCTAssertEqual(formatTokens(8_200_000), "8.2M") }
+        // Arabic wording carries Western digits, so its numbers and dates do too.
+        speaking("ar") {
+            let written = formatTokens(8_200_000) + shortDateTime(Date(timeIntervalSince1970: 1_798_200_000))
+            XCTAssertTrue(written.contains("8"), written)
+            XCTAssertFalse(written.unicodeScalars.contains { (0x0660...0x0669).contains($0.value) }, written)
+        }
+        XCTAssertEqual(AppLanguage.arabic.locale(mac: Locale(identifier: "ar_EG")).numberingSystem.identifier, "latn")
+        XCTAssertEqual(AppLanguage.arabic.locale(mac: Locale(identifier: "ar_EG")).region?.identifier, "EG")
+    }
 }

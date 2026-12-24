@@ -166,6 +166,7 @@ struct ChoiceStrip<Value: Hashable>: View {
                 let chosen = option == selected
                 Button { choose(option) } label: {
                     Text(title(option))
+                        .lineLimit(1).fixedSize()
                         .fontWeight(chosen ? .semibold : .regular)
                         .foregroundStyle(chosen ? Color.primary : Color.secondary)
                         .padding(.horizontal, 6)
@@ -311,7 +312,7 @@ struct AlertThresholdStepper: View {
                 button("minus", direction: -1, enabled: value > (options.first ?? value))
                 Text("\(value)%")
                     .fontWeight(.semibold).monospacedDigit()
-                    .foregroundStyle(gaugeAlertColor)
+                    .foregroundStyle(alertText)
                     .frame(width: 38)
                 button("plus", direction: 1, enabled: value < (options.last ?? value))
             }
@@ -348,7 +349,8 @@ struct AlertThresholdStepper: View {
     }
 }
 
-// The cards in the order they are shown, one line each.
+// The cards in the order they are shown, one line for each source: its
+// accounts are one stack of cards and move together.
 struct CardOrderList: View {
     let providers: [UsageProvider]
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
@@ -357,22 +359,25 @@ struct CardOrderList: View {
     private let lineHeight: CGFloat = 34
 
     var body: some View {
-        let cards = inKeptOrder(providers, cardOrder)
+        let stacks = cardStacks(inKeptOrder(providers, cardOrder))
         VStack(spacing: 0) {
-            ForEach(cards) { provider in
+            ForEach(stacks) { stack in
+                let provider = stack.cards[0]
                 HStack(spacing: 9) {
                     // A size up from the cards' dots, for the larger names here.
                     GripDots(dot: 2.1, gap: 1.9).foregroundStyle(.tertiary)
                     GlassLogo(provider: provider, size: 22)
-                    Text(provider.nameBesideMark).font(.system(size: 13, weight: .semibold))
+                    Text(stack.cards.count == 1 ? provider.nameBesideMark : provider.plainName)
+                        .font(.system(size: 13, weight: .semibold))
                     Spacer(minLength: 8)
-                    Text(provider.plan ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(stack.cards.count == 1 ? provider.plan ?? "" : tr("%d accounts", stack.cards.count))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: lineHeight)
                 .contentShape(Rectangle())
-                .modifier(LineMove(id: provider.id, order: cards.map(\.id), lineHeight: lineHeight, landing: $landing) {
-                    cardOrder = KeptOrder.encode(KeptOrder.merging($0, into: KeptOrder.decode(cardOrder)))
+                .modifier(LineMove(id: stack.id, order: stacks.map(\.id), lineHeight: lineHeight, landing: $landing) {
+                    cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
                 })
                 .accessibilityElement(children: .combine)
                 .accessibilityHint(tr("Hold, then drag to move this card"))

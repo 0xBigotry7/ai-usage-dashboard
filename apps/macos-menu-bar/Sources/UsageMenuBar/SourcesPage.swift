@@ -36,6 +36,14 @@ struct SourceEvent: Identifiable, Sendable {
     let note: String?
 }
 
+// The collector's version as the Sources page gives it. The app starts the
+// collector it ships with, so one of another version was started some other
+// way (`npx ai-usage-hub`, `npm run collector`) and is used as it is.
+func collectorVersionLine(_ collector: String, app: String?) -> String {
+    guard let app, app != collector else { return tr("Version %@", collector) }
+    return tr("Version %@, started outside the app (the app’s own is %@)", collector, app)
+}
+
 // What the Sources page knows beyond the settings themselves: each source as the
 // collector sees it, and its recent changes.
 @MainActor
@@ -292,7 +300,9 @@ struct SourcesPage: View {
         let health = CollectorHealth(store: store)
         // Stopped, it reads nothing until it is switched on again.
         let details = [
-            model.collectorVersion.map { tr("Version %@", $0) },
+            model.collectorVersion.map {
+                collectorVersionLine($0, app: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            },
             health.stopped ? nil : store.lastUpdated.map { tr("round done at %@", $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale))) },
             health.stopped ? nil : tr("every 60 seconds"),
             tr("history kept 31 days"),
@@ -361,6 +371,8 @@ struct SourcesPage: View {
         var text: String
         var attention = false
         var fix: Fix?
+        // How long ago it was read, for a source that is working.
+        var freshness: String?
     }
 
     private enum Fix { case signIn, setUp, checkAgain }
@@ -395,7 +407,7 @@ struct SourcesPage: View {
             }
             return Condition(color: Color.secondary.opacity(0.4), text: tr("Not set up"), fix: .setUp)
         }
-        let message = provider.message.map { tr($0) }
+        let message = provider.message.map(trCollectorMessage)
         switch provider.state {
         case "ready":
             let read = provider.updatedDate.map { freshnessText($0) }
@@ -404,7 +416,7 @@ struct SourcesPage: View {
                                  attention: true, fix: .checkAgain)
             }
             let what = provider.balance.map(namedBalance) ?? provider.plan
-            return Condition(color: .green, text: ([tr("Working")] + [what, read].compactMap { $0 }).joined(separator: " · "))
+            return Condition(color: .green, text: ([tr("Working")] + [what].compactMap { $0 }).joined(separator: " · "), freshness: read)
         case "auth_error":
             return Condition(color: .orange, text: message ?? tr("Sign-in required"), attention: true, fix: isCommandLine ? .signIn : .setUp)
         case "needs_configuration":
@@ -430,12 +442,16 @@ struct SourcesPage: View {
                 ProviderLogo(id: source.id, name: source.title, shortName: String(source.name.prefix(1)),
                              accent: provider?.accent ?? "#8E8E93", size: 20)
                 Text(source.title).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
-                Text(state.text)
-                    .font(.system(size: 11)).foregroundStyle(state.attention ? Color.orange : Color.secondary)
-                    .lineLimit(1).truncationMode(.tail)
-                    .help(state.text)
+                // How fresh the reading is goes first when the line is short of
+                // room; half of it says nothing.
+                ViewThatFits(in: .horizontal) {
+                    if let freshness = state.freshness { Text(state.text + " · " + freshness).lineLimit(1) }
+                    Text(state.text).lineLimit(1).truncationMode(.tail)
+                }
+                .font(.system(size: 11)).foregroundStyle(state.attention ? warningText : Color.secondary)
+                .help(([state.text] + [state.freshness].compactMap { $0 }).joined(separator: " · "))
                 if let version = status?.version, mode(source.id) != "off" {
-                    Text(version).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                    Text(version).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
                 Spacer(minLength: 6)
                 fixButton(state.fix, source: source, status: status)
@@ -809,7 +825,7 @@ struct SourceEditor: View {
             } else if let provider, provider.state == "ready" {
                 result = "✓ " + tr("Connected · %@", provider.updatedDate.map(freshnessText) ?? tr("Working"))
             } else if let provider {
-                result = provider.message.map { tr($0) } ?? tr("Connection error")
+                result = provider.message.map(trCollectorMessage) ?? tr("Connection error")
             } else {
                 result = tr("Saved. The collector has no reading for it yet.")
             }

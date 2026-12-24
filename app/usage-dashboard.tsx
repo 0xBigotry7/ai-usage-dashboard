@@ -14,7 +14,7 @@ import { Topbar } from "./components/Topbar";
 import { useDashboardModel } from "./hooks/use-dashboard-model";
 import { useDashboardShortcuts } from "./hooks/use-dashboard-shortcuts";
 import { usePreferences } from "./hooks/use-preferences";
-import { LOCAL_COLLECTOR, stopLeagueDownloads } from "../lib/usage-load";
+import { stopLeagueDownloads } from "../lib/usage-load";
 import { useUsageData } from "./hooks/use-usage-data";
 
 /**

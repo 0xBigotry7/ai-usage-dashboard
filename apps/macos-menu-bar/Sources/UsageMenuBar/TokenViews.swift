@@ -55,8 +55,11 @@ struct TokenLayerView: View {
     let accent: Color
 
     var body: some View {
-        let cached = layer.cachedInputTokens ?? 0
-        let fresh = max(0, (layer.inputTokens ?? 0) - cached)
+        // A source that reports no cached figure has said nothing about its
+        // split: its input is drawn as one piece, not as "nothing cached".
+        let cached = layer.cachedInputTokens
+        let input = layer.inputTokens ?? 0
+        let fresh = max(0, input - (cached ?? 0))
         let output = layer.outputTokens ?? 0
         let models = (layer.models ?? []).compactMap { model in model.estimatedTokens.map { (model, $0) } }
             .sorted { $0.1 > $1.1 }.prefix(6)
@@ -70,12 +73,14 @@ struct TokenLayerView: View {
                 Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0))
                     .font(.system(size: 15, weight: .semibold)).monospacedDigit()
             }
-            if cached + fresh + output > 0 {
+            if (cached ?? 0) + fresh + output > 0 {
                 GeometryReader { geometry in
-                    let total = cached + fresh + output
+                    let total = (cached ?? 0) + fresh + output
                     let room = max(0, geometry.size.width - 2)
                     HStack(spacing: 1) {
-                        Rectangle().fill(cachedInputColor.opacity(0.85)).frame(width: room * cached / total)
+                        if let cached {
+                            Rectangle().fill(cachedInputColor.opacity(0.85)).frame(width: room * cached / total)
+                        }
                         Rectangle().fill(cachedInputColor.opacity(0.42)).frame(width: room * fresh / total)
                         Rectangle().fill(outputColor).frame(width: room * output / total)
                     }
@@ -84,8 +89,12 @@ struct TokenLayerView: View {
                 .clipShape(Capsule())
                 .accessibilityHidden(true)
                 FlowLayout(spacing: 12, lineSpacing: 3) {
-                    swatch(cachedInputColor.opacity(0.85), tr("Cached input %@", formatTokens(cached)))
-                    swatch(cachedInputColor.opacity(0.42), tr("New input %@", formatTokens(fresh)))
+                    if let cached {
+                        swatch(cachedInputColor.opacity(0.85), tr("Cached input %@", formatTokens(cached)))
+                        swatch(cachedInputColor.opacity(0.42), tr("New input %@", formatTokens(fresh)))
+                    } else {
+                        swatch(cachedInputColor.opacity(0.42), tr("Input %@", formatTokens(input)))
+                    }
                     swatch(outputColor, tr("Output %@", formatTokens(output)))
                     if let reasoning = layer.reasoningOutputTokens, reasoning > 0 {
                         Text(tr("(reasoning %@, counted in output)", formatTokens(reasoning)))
@@ -163,6 +172,15 @@ struct TokenUsagePage: View {
         }
     }
 
+    // A week of records: the subscription cycle where a source's logs know when
+    // it began, otherwise the last seven days. Each line of the tile says which.
+    private var recordedThisWeek: [Entry] {
+        let cycle = recorded("weekly_cycle"), rolling = recorded("rolling_7d")
+        return plans.compactMap { plan in
+            cycle.first { $0.provider.id == plan.id } ?? rolling.first { $0.provider.id == plan.id }
+        }
+    }
+
     private var converted: [Entry] {
         plans.compactMap { provider in
             tokenLayers(provider).first { $0.basis == "quota_percentage" && ($0.capacityTokens ?? 0) > 0 }
@@ -175,7 +193,7 @@ struct TokenUsagePage: View {
             // Side by side at one height where they fit, else one above another.
             let tiles = Group {
                 tile(tr("Recorded today"), recorded("today"), empty: tr("No token records for today yet"))
-                tile(tr("Recorded this subscription cycle"), recorded("weekly_cycle"), empty: tr("No token records for this cycle yet"))
+                tile(tr("Recorded this week"), recordedThisWeek, empty: tr("No token records for this week yet"), namesPeriod: true)
                 tile(tr("Worked out from limits"), converted, empty: tr("No source has a calibrated capacity, so nothing is worked out."))
             }
             Group {
@@ -199,12 +217,15 @@ struct TokenUsagePage: View {
         }
     }
 
-    private func tile(_ title: String, _ entries: [Entry], empty: String) -> some View {
+    private func tile(_ title: String, _ entries: [Entry], empty: String, namesPeriod: Bool = false) -> some View {
         let total = entries.reduce(0) { $0 + ($1.layer.totalTokens ?? 0) }
         let covered = Set(entries.map(\.provider.id))
         let missing = plans.filter { !covered.contains($0.id) }.map(\.name)
         let caption = entries.isEmpty ? empty
-            : (entries.map { "\($0.provider.name) · \(tokenBasisLabel($0.layer.basis))" }
+            : (entries.map { entry in
+                ([entry.provider.name, tokenBasisLabel(entry.layer.basis)] + (namesPeriod ? [tokenPeriodLabel(entry.layer)] : []))
+                    .joined(separator: " · ")
+            }
                + (missing.isEmpty ? [] : [tr("none for %@", missing.formatted(.list(type: .and).locale(AppLanguage.current.locale)))]))
                 .joined(separator: "\n")
         return VStack(alignment: .leading, spacing: 4) {
@@ -224,46 +245,62 @@ struct TokenUsagePage: View {
         let rows = plans.flatMap { provider in tokenLayers(provider).map { (provider, $0) } }
         let silent = plans.filter { tokenLayers($0).isEmpty }.map(\.name)
         return VStack(alignment: .leading, spacing: 10) {
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                GridRow {
-                    Text(tr("Source"))
-                    Text(tr("Period"))
-                    Text(tr("Total")).gridColumnAlignment(.trailing)
-                    Text(tr("Input")).gridColumnAlignment(.trailing)
-                    Text(tr("Of which cached")).gridColumnAlignment(.trailing)
-                    Text(tr("Output")).gridColumnAlignment(.trailing)
-                    Text(tr("Sessions")).gridColumnAlignment(.trailing)
-                    Text(tr("Models"))
-                }
-                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-                Divider().gridCellUnsizedAxes(.horizontal)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    let (provider, layer) = row
-                    GridRow {
-                        HStack(spacing: 6) {
-                            ProviderLogo(provider: provider, size: 16)
-                            Text(provider.nameBesideMark).lineLimit(1)
-                        }
-                        .fixedSize()
-                        Text(tokenPeriodLabel(layer)).lineLimit(1)
-                        Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0)).fontWeight(.semibold)
-                        Text(layer.inputTokens.map(formatTokens) ?? "—")
-                        Text(layer.cachedInputTokens.map(formatTokens) ?? "—")
-                        Text(layer.outputTokens.map(formatTokens) ?? "—")
-                        Text(layer.sessionCount.map { "\(Int($0))" } ?? "—")
-                        Text((layer.models ?? []).map(\.label).joined(separator: ", "))
-                            .lineLimit(1).truncationMode(.tail)
-                            .foregroundStyle(.secondary)
-                            .help((layer.models ?? []).map(\.label).joined(separator: ", "))
-                    }
-                    .font(.system(size: 12)).monospacedDigit()
-                }
+            // Every column but the models keeps its width, so no heading breaks
+            // inside a word; where that is too wide the table slides sideways.
+            ViewThatFits(in: .horizontal) {
+                grid(rows)
+                ScrollView(.horizontal) { grid(rows) }
             }
             if !silent.isEmpty || !prepaid.isEmpty {
                 Text(([silent.isEmpty ? nil : tr("Only limit percentages, no tokens: %@.", silent.formatted(.list(type: .and).locale(AppLanguage.current.locale)))]
                       + [prepaid.isEmpty ? nil : tr("Pay-as-you-go sources report only a balance.")]).compactMap { $0 }.joined(separator: " "))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func grid(_ rows: [(UsageProvider, TokenEstimate)]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+            GridRow {
+                Text(tr("Source"))
+                Text(tr("Period"))
+                Text(tr("Total")).gridColumnAlignment(.trailing)
+                Text(tr("Input")).gridColumnAlignment(.trailing)
+                Text(tr("Of which cached")).gridColumnAlignment(.trailing)
+                Text(tr("Output")).gridColumnAlignment(.trailing)
+                Text(tr("Sessions")).gridColumnAlignment(.trailing)
+                Text(tr("Models")).frame(minWidth: 90, alignment: .leading)
+            }
+            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            .fixedSize()
+            Divider().gridCellUnsizedAxes(.horizontal)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                let (provider, layer) = row
+                let models = (layer.models ?? []).map(\.label).joined(separator: ", ")
+                GridRow {
+                    Group {
+                        HStack(spacing: 6) {
+                            ProviderLogo(provider: provider, size: 16)
+                            Text(provider.nameBesideMark)
+                        }
+                        Text(tokenPeriodLabel(layer))
+                        Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0)).fontWeight(.semibold)
+                        Text(layer.inputTokens.map(formatTokens) ?? "—")
+                        Text(layer.cachedInputTokens.map(formatTokens) ?? "—")
+                        Text(layer.outputTokens.map(formatTokens) ?? "—")
+                        Text(layer.sessionCount.map { "\(Int($0))" } ?? "—")
+                    }
+                    .fixedSize()
+                    // Narrow at rest, so that the table is measured without
+                    // it, and as wide as the room left once the table fits.
+                    Text(models)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(minWidth: 90, idealWidth: 90, maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(.secondary)
+                        .help(models)
+                }
+                .font(.system(size: 12)).monospacedDigit()
             }
         }
     }

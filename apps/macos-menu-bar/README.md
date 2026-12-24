@@ -7,7 +7,8 @@
   <img src="../../docs/images/menu-bar-overview.png" alt="The overview in the app window, with made-up readings" width="880">
 </picture>
 
-- [Cards](#cards) · [Notch panel](#notch-panel) ·
+- [Download the app](#download-the-app) · [Cards](#cards) ·
+  [Notch panel](#notch-panel) ·
   [Menu bar](#menu-bar) · [Desktop widget](#add-a-desktop-widget)
 - [Sources](#choose-data-sources) · [Quota methods](#choose-a-quota-method) ·
   [Several accounts](#several-accounts-of-one-source)
@@ -31,6 +32,20 @@ The switch at the foot of the sidebar stops the collector and starts it
 again. While it is stopped, nothing is read and the cards keep their last
 readings. A collector you started yourself, with `npm run collector` for
 example, is not the app's to stop: the app only stops reading it.
+
+## Download the app
+
+The app on the [release page](https://github.com/0xBigotry7/ai-usage-dashboard/releases/latest)
+is `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip`. It runs on a Mac with
+Apple silicon and macOS 14 or later.
+
+1. Unzip it and move the app to **Applications**.
+2. Open it. The app is not signed with an Apple developer certificate, so
+   macOS refuses the first time.
+3. Open **System Settings › Privacy & Security**, scroll down to the line that
+   names the app, and click **Open Anyway**. This is needed once.
+
+`npx ai-usage-hub menubar` installs and opens the same app without that step.
 
 ## Cards
 
@@ -93,7 +108,9 @@ and the share left. `*` marks an old reading and `—` a plan with none. Beside
 a notch there is little room, and macOS hides an item that doesn't fit, so
 there it shows only the plan with the least left. Click it for the same cards,
 source pages and settings as in the window. Pay-as-you-go balances, token usage
-and history have pages of their own only in the window.
+and history have pages of their own only in the window, which **Open
+Dashboard** at the foot of the panel brings forward. **Web dashboard** appears
+beside it while the dashboard installed from npm is running.
 
 ## Several accounts of one source
 
@@ -121,7 +138,12 @@ and each source's state filled in; nothing is sent until you submit it.
 
 The app asks GitHub once a day whether there is a newer release. Under
 **General › When a new version is out**, choose to be reminded, to have it
-installed, or to look only on request. An update is installed only if it
+installed, or to look only on request. A reminder is a notification, which
+macOS asks you to allow when the first new version is found; the new version
+is shown under **General** either way. Installing by itself waits until none
+of the app's windows is open, needs the app in a folder you can change, and
+does not try a version again after it failed; **Update now** still does. An
+update is installed only if it
 matches the checksum published with it, is this app at the announced version,
 and passes a signature check. The old copy is put back if the new one doesn't
 open. A copy built with `npm run build:menubar` never
@@ -288,10 +310,13 @@ account settings. More flags help when checking a layout:
 | Flag | Effect |
 | --- | --- |
 | `--demo-page settings` | Opens a page: `overview`, `tokens`, `history`, `prepaid`, `settings`, `general`, `appearance`, `otherPlaces`, `sources`, or a source's id |
-| `--demo-width 640` | Sets the window's width in points |
+| `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
+| `--demo-state full` | Shows another set of sources: `empty` (a first run), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
 | `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
 | `--demo-export /tmp/shot.png` | Writes the window to a PNG and quits |
+| `--demo-menu-bar all` | With `--demo-export`, the picture is of the menu bar item instead; `notched` draws the one plan it shows beside a notch |
 | `--demo-export-notch /tmp/notch.png` | Writes the open notch panel to a PNG and quits; add `--demo-notch-ears` for the closed one |
+| `--demo-script steps.json` | In a debug build: plays clicks, hovers, drags, scrolling and keys against the window, writes what happened, and quits; `--demo-script-output dir` says where, in place of the script's own folder |
 | `-appLanguage ar` | Uses that language |
 
 ```bash
@@ -300,6 +325,84 @@ for lang in en zh-Hans ar; do
     --demo-export "/tmp/settings-$lang.png" -appLanguage "$lang"
 done
 ```
+
+A script is a JSON list of steps. A step acts on an element it names as the
+accessibility tree does, or at a place in points from the top-left corner of
+the window's content:
+
+```json
+[
+  {"do": "tree", "file": "overview.json"},
+  {"do": "click", "label": "Appearance", "required": true},
+  {"do": "click", "label": "Keep every card still"},
+  {"do": "expect", "label": "Keep every card still", "selected": true},
+  {"do": "export", "file": "appearance.png"},
+  {"do": "click", "label": "Overview"},
+  {"do": "drag", "from": {"contains": "OpenCode Go, Monthly"},
+   "to": {"contains": "OpenAI Codex, Weekly"}, "hold": 0.5, "steps": 20},
+  {"do": "export", "file": "reordered.png"}
+]
+```
+
+```bash
+apps/macos-menu-bar/.build/debug/UsageMenuBar --demo -appLanguage en \
+  --demo-script steps.json --demo-script-output /tmp/run
+```
+
+| Step | Fields |
+| --- | --- |
+| `tree` | `file`, a name ending in `.json`. Writes the accessibility tree of the app's windows, with the window's place on the screen, the pointer's, and any part that another app covers |
+| `export` | `file`, a name ending in `.png`. A picture of the window with the menus, tooltips, popovers and notch panel open over it |
+| `expect` | An element, and any of `exists`, `selected`, `enabled`, `focused`, `checked` (true or false) and `value` (text, or a number with `within` for how near). Fails when the element is not so after `timeout` seconds (1) |
+| `click` | A target; `count`, 1 to 3; `button`, `left` or `right`; `via`, `event` or `accessibility` |
+| `hover` | A target |
+| `drag` | `from` and `to`, a target each; `hold`, the seconds between the press and the first move (0); `steps`, 1 to 200 (12) |
+| `scroll` | A target; `dx` and `dy` in points, a negative `dy` to move the content up |
+| `key` | `key`: `tab`, `return`, `escape`, `space`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12` or one character, after any of `cmd`, `shift`, `alt` and `ctrl` joined with `+`, as in `shift+tab` |
+| `type` | `text` |
+| `page` | `id`, as `--demo-page` takes it |
+| `resize` | `width`, `height` or both, in points |
+| `move` | `x` and `y`: where the corner of the window's content goes, in points from the top-left corner of the main screen |
+| `appearance` | `value`, `light` or `dark` |
+| `notch` | `open`, true or false |
+| `wait` | `seconds`, 0 to 60 |
+
+A target is a place, `x` and `y`, or an element. An element is named by any of
+`label` (the whole of its label, title or text, in the same case), `contains`
+(a part of it, in either case), `identifier`, `role`, `subrole` and `help` (a
+part of its tooltip), with `index` from 0 where several match and `offset`
+(`{"x": 20, "y": 0}`) to act beside its centre. Every step also takes
+`"required": true` and `settle`, the seconds to pause afterwards (0.35 after a
+step that acts).
+
+A step fails where it would have done something else than it says: a press on
+a disabled control, on an element that has scrolled out of view or lies under
+another window of the app, or at a place outside the window. Places are points,
+and a picture has two pixels to the point on a Retina screen.
+
+The run writes its pictures and trees, and `run.json` with what each step
+found, into the script's own folder unless `--demo-script-output` names
+another; a file already there under the same name is replaced. It prints a
+line for each step. A step that fails is recorded and the run goes on, unless
+the step is `"required": true`. The exit code is:
+
+- 2 when nothing was played: the script cannot be read or has a mistake, which
+  is named with its step; the output folder cannot be written; or another
+  script is playing.
+- 1 when the run was cut short: a required step failed, the window was closed,
+  the app quit, or the run was stopped from outside.
+- 0 otherwise, also when other steps failed. With `--demo-script-strict` that
+  is 1 as well.
+
+The mouse and key events are made inside the app, so a run needs no
+Accessibility or Screen Recording permission. It does move the pointer on the
+screen, because hover and the card drags go by where the pointer really is, and
+it takes the keyboard for its window. So one script plays at a time on a Mac;
+`--demo-script-wait 120` waits up to that many seconds for its turn. The
+pointer is put back at the end, and so are the preferences a script changed,
+by the next run if this one was killed. Under a script the Appearance settings
+answer, which a demo opened by hand keeps disabled with the rest: the other
+groups hold the Mac's own settings and stay disabled.
 
 The capture script draws every picture in `docs/images`, in English and
 Simplified Chinese, from the app's own demo. It never captures the desktop.

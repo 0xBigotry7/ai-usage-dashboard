@@ -182,6 +182,24 @@ test('League scanner rejects ambient requests and foreign origins before file ac
   }
 });
 
+test('The dashboard can stop the public downloads, and ask for nothing else', async () => {
+  const origin = 'http://localhost:3000';
+  const asked = [];
+  const board = { command: async (action) => { asked.push(action); return { enabled: false, boards: [] }; } };
+  for (const [path, status, allowed] of [['tokscale/off', 200, origin], ['tokscale/on', 403], ['tokscale/open', 403], ['scan/codex', 403]]) {
+    const reply = { headers: {} };
+    await serveLeague(
+      { headers: { origin, 'x-league-local': 'scan' }, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
+      { setHeader(name, value) { reply.headers[name] = value; }, writeHead(code) { reply.status = code; }, end() {} },
+      new URL('http://127.0.0.1:4317/league/' + path),
+      { board },
+    );
+    assert.equal(reply.status, status, path);
+    assert.equal(reply.headers['Access-Control-Allow-Origin'], allowed, path);
+  }
+  assert.deepEqual(asked, ['off']);
+});
+
 // One request to the League route as the page sends it, answered by `get` in
 // place of the public services.
 async function leagueRoute(path, get, board = { command: async () => ({ enabled: true, boards: [] }) }) {

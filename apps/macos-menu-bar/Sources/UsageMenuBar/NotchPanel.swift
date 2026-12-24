@@ -65,7 +65,8 @@ final class NotchState: ObservableObject {
 struct NotchIsland: View {
     @ObservedObject var store: UsageStore
     @ObservedObject var state: NotchState
-    let openDashboard: () -> Void
+    // Opens the app's window: at a plan's page, or where it was.
+    let openWindow: (PanelPage?) -> Void
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
     @State private var pointedCard: String?
@@ -194,6 +195,8 @@ struct NotchIsland: View {
                 Text(formatPercent(ring?.remainingPercent)).monospacedDigit()
             }
             .foregroundStyle(color)
+            // Dimmed as on its card: an old reading is not what is left now.
+            .opacity(provider.isStale ? 0.45 : 1)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
             .padding(.trailing, 14)
         }
@@ -202,7 +205,8 @@ struct NotchIsland: View {
         .transition(turnTransition)
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(provider.name + ", " + tr("%@ remaining", formatPercent(ring?.remainingPercent)))
+        .accessibilityLabel(([provider.name, tr("%@ remaining", formatPercent(ring?.remainingPercent))]
+            + (provider.isStale ? [tr("Stale data")] : [])).joined(separator: ", "))
     }
 
     // The source's short name, whose mark carries the account's number; for a
@@ -219,7 +223,7 @@ struct NotchIsland: View {
                 Text(store.displayMark)
                     .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
                 Spacer()
-                Text(updatedText).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary)
+                Text(updatedText).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary).lineLimit(1)
                 RailArrows(offset: $railOffset, maxOffset: railMax, scale: state.scale)
             }
             .frame(height: state.notchHeight)
@@ -250,12 +254,13 @@ struct NotchIsland: View {
                             provider: provider,
                             merged: store.mergedSources(into: provider.id),
                             alertAtUsed: alertAtUsed,
-                            openDetails: openDashboard
+                            openDetails: { openWindow(.detail(provider.id)) }
                         )
                         .cardScaled(state.scale)
                     }
                     .modifier(CardMove(id: group.id, order: stacks.map(\.id), scale: state.scale, pointed: $pointedCard,
-                                       landing: $cardLanding, above: movingStack == group.id, open: openDashboard) {
+                                       landing: $cardLanding, above: movingStack == group.id,
+                                       open: { openWindow(StackFront.card(in: group).map { .detail($0.id) }) }) {
                         cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
                     })
                 }
@@ -282,7 +287,7 @@ struct NotchIsland: View {
                 }
             }
             Spacer()
-            Button(tr("Open %@", store.displayName)) { openDashboard() }
+            Button(tr("Open %@", store.displayName)) { openWindow(nil) }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
         }
@@ -293,7 +298,10 @@ struct NotchIsland: View {
     }
 
     private var updatedText: String {
-        if store.collectionStopped { return CollectorHealth(store: store).long }
+        // Anything but a collector at work is said the way the window says it.
+        if store.collectionStopped || store.collectorNotAnswering || store.collectorIsStalled || store.errorMessage != nil {
+            return CollectorHealth(store: store).long
+        }
         guard let date = store.lastUpdated else { return tr("Collector is starting…") }
         let text = freshnessText(date)
         return text.prefix(1).uppercased() + text.dropFirst()
@@ -340,7 +348,6 @@ struct NotchGlass: NSViewRepresentable {
 @MainActor
 final class NotchPanelController {
     private let store: UsageStore
-    private let openDashboard: () -> Void
     private let state = NotchState()
     private var panel: NSPanel?
     private var pollTimer: Timer?
@@ -363,18 +370,23 @@ final class NotchPanelController {
     // narrower than ours and sit inside them, so ours step aside for them.
     private static let otherIslandBundle = "dev.blurt.recorder"
 
-    init(store: UsageStore, openDashboard: @escaping () -> Void) {
+    // A demo script works the panel on whatever screen there is, though the
+    // settings give it none.
+    private let onAnyScreen: Bool
+
+    init(store: UsageStore, onAnyScreen: Bool = false) {
         self.store = store
-        self.openDashboard = openDashboard
+        self.onAnyScreen = onAnyScreen
     }
 
     var isRunning: Bool { panel != nil }
+    var isOpen: Bool { state.isOpen }
 
     // The screen the closed panel lives on: the one with a notch, or else the
     // first without, which is the one with the menu bar. A kind of screen
     // that is switched off is passed over.
     private func homeScreen() -> NSScreen? {
-        let screens = NSScreen.screens.filter { NotchMode.on($0) != .off }
+        let screens = onAnyScreen ? NSScreen.screens : NSScreen.screens.filter { NotchMode.on($0) != .off }
         return screens.first(where: NotchPlace.hasNotch) ?? screens.first
     }
 
@@ -408,9 +420,9 @@ final class NotchPanelController {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         // The panel follows the system's light and dark: it is glass by day.
-        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openDashboard: { [weak self] in
+        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openWindow: { [weak self, store] page in
             self?.setOpen(false)
-            self?.openDashboard()
+            store.openWindow(at: page)
         }).modifier(SpeaksChosenLanguage()))
         host.sizingOptions = []
         panel.contentView = host
@@ -620,7 +632,7 @@ final class NotchPanelController {
             : NSSize(width: state.panelWidth, height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
-        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openDashboard: {}).modifier(SpeaksChosenLanguage()))
+        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openWindow: { _ in }).modifier(SpeaksChosenLanguage()))
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
         window.contentView = host
