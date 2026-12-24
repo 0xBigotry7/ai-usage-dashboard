@@ -175,6 +175,19 @@ private func demoHistory(_ providers: [UsageProvider], range: HistoryRange) -> [
     return result
 }
 
+// The ticks a date axis has room to label. A label starts at its tick, so one
+// too near the end would be cut off; and where the labels would touch, every
+// second or third tick is kept, counted from the newest.
+func axisTicks(_ ticks: [Date], from start: Date, to end: Date, plotWidth: CGFloat, labelWidth: CGFloat) -> [Date] {
+    guard plotWidth > labelWidth, end > start else { return [] }
+    let label = end.timeIntervalSince(start) * Double(labelWidth / plotWidth)
+    let fitting = ticks.filter { $0.addingTimeInterval(label) <= end }
+    guard fitting.count > 1 else { return fitting }
+    let apart = fitting[1].timeIntervalSince(fitting[0])
+    let every = max(1, Int((label / apart).rounded(.up)))
+    return fitting.reversed().enumerated().filter { $0.offset % every == 0 }.map(\.element).reversed()
+}
+
 // One limit's line on a chart.
 struct HistorySeries: Identifiable {
     let id: String
@@ -228,6 +241,12 @@ struct HistoryChart: View {
     var height: CGFloat = 150
     var reading = false
     @State private var pointed: Date?
+    @State private var width: CGFloat = 0
+
+    // Room for one date or time on the axis in any of the app's languages, and
+    // for the percentages down the side.
+    private let tickLabelWidth: CGFloat = 60
+    private let sideAxisWidth: CGFloat = 44
 
     private struct Segment: Identifiable {
         let id: String
@@ -320,22 +339,22 @@ struct HistoryChart: View {
             }
         }
         .accessibilityLabel(tr("Trend of what is left"))
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
     }
 
     // Every six hours over a day, every midnight over a week, every seventh
-    // midnight over a month; none so near the end that its label is cut off.
+    // midnight over a month.
     private func ticks(from start: Date, to end: Date) -> [Date] {
         let calendar = Calendar.current
         let step: (Calendar.Component, Int) = range == .day ? (.hour, 6) : (.day, range == .week ? 1 : 7)
         var tick = calendar.startOfDay(for: start)
         var ticks: [Date] = []
-        let margin = end.timeIntervalSince(start) * 0.05
-        while tick <= end.addingTimeInterval(-margin) {
+        while tick <= end {
             if tick >= start { ticks.append(tick) }
             guard let next = calendar.date(byAdding: step.0, value: step.1, to: tick) else { break }
             tick = next
         }
-        return ticks
+        return axisTicks(ticks, from: start, to: end, plotWidth: width - sideAxisWidth, labelWidth: tickLabelWidth)
     }
 
     // Each line cut where its readings stop for a while.

@@ -85,7 +85,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         // the language codes have to match as well.
         let shared = mac.language.languageCode == own.language.languageCode
             && AppLanguage.resolve(nil, preferred: [mac.identifier]) == language
-        return shared ? mac : own
+        guard language == .arabic else { return shared ? mac : own }
+        // The Arabic wording has its figures in Western digits (%, 7, 365), so
+        // the dates and numbers beside it are written with the same ones.
+        var components = Locale.Components(locale: shared ? mac : own)
+        components.numberingSystem = .init("latn")
+        return Locale(components: components)
     }
 
     var layoutDirection: LayoutDirection { self == .arabic ? .rightToLeft : .leftToRight }
@@ -166,10 +171,35 @@ struct SpeaksChosenLanguage: ViewModifier {
 // name stays; the rest is translated.
 func trLimitName(_ name: String) -> String {
     if translation(name, in: AppLanguage.current) != nil { return tr(name) }
+    // "Gemini models · Weekly": an allowance, then its limit.
+    let parts = name.components(separatedBy: " · ")
+    if parts.count > 1 { return parts.map(trLimitName).joined(separator: " · ") }
+    // A span the collector has no name for: "3-day", "8-hour".
+    if let span = name.wholeMatch(of: #/(\d+(?:\.\d+)?)-(day|hour)/#) {
+        return tr(span.2 == "day" ? "%@-day" : "%@-hour", String(span.1))
+    }
     for base in ["This week", "This month", "This session", "Weekly", "Monthly", "5-hour", "Daily", "Wk", "Mo", "5h"] {
         let suffix = " " + base.lowercased()
         guard name.hasSuffix(suffix), name.count > suffix.count else { continue }
         return String(name.dropLast(suffix.count)) + " " + tr(base).lowercased()
     }
     return name
+}
+
+// A note or an error as the collector sends it, in English. Most are whole
+// sentences with an entry of their own. The collector also joins notes with
+// " · ", counts its retries and ends a network error with the system's code;
+// those are put together again from translated parts.
+func trCollectorMessage(_ message: String) -> String {
+    let language = AppLanguage.current
+    if translation(message, in: language) != nil { return tr(message) }
+    let parts = message.components(separatedBy: " · ")
+    if parts.count > 1 { return parts.map(trCollectorMessage).joined(separator: " · ") }
+    if let retry = message.wholeMatch(of: #/retrying \((\d+)/(\d+)\): (.+)/#) {
+        return tr("retrying (%@/%@): %@", String(retry.1), String(retry.2), trCollectorMessage(String(retry.3)))
+    }
+    if let coded = message.wholeMatch(of: #/(.+) \(([A-Z_]+)\)/#), translation(String(coded.1), in: language) != nil {
+        return tr(String(coded.1)) + " (\(coded.2))"
+    }
+    return message
 }

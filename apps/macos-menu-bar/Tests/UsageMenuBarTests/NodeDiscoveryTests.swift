@@ -57,4 +57,72 @@ final class NodeDiscoveryTests: XCTestCase {
         XCTAssertEqual(found.nodeVersion?.description, "v99.0.0")
         XCTAssertGreaterThan(turns, 5)
     }
+
+    // Codex and Claude Code installed with npm start with `#!/usr/bin/env node`.
+    func testTheCollectorsToolsFindTheNodeTheCollectorRunsOn() {
+        let node = URL(fileURLWithPath: "/Users/me/.nvm/versions/node/v24.1.0/bin/node")
+        let launchd = collectorEnvironment(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/Users/me"], nodeURL: node, ownerPID: 42)
+        XCTAssertEqual(
+            launchd["PATH"],
+            "/Users/me/.nvm/versions/node/v24.1.0/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        )
+        XCTAssertEqual(launchd["HOME"], "/Users/me")
+        XCTAssertEqual(launchd["USAGE_HUB_OWNER_PID"], "42")
+
+        // A folder already listed keeps one place, and the app's port wins.
+        let terminal = collectorEnvironment(
+            ["PATH": "/opt/homebrew/bin:/usr/bin", "USAGE_HUB_PORT": "9999"],
+            nodeURL: URL(fileURLWithPath: "/opt/homebrew/bin/node"), ownerPID: 1
+        )
+        XCTAssertEqual(terminal["PATH"], "/opt/homebrew/bin:/usr/local/bin:/usr/bin")
+        XCTAssertEqual(terminal["USAGE_HUB_PORT"], "4317")
+    }
+
+    func testAPortSomethingListensOnIsTaken() {
+        // On port 0 the system picks a free one.
+        func boundSocket() -> (descriptor: Int32, port: UInt16) {
+            let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let bound = withUnsafeMutablePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer -> Int32 in
+                    guard Darwin.bind(descriptor, pointer, length) == 0 else { return -1 }
+                    return getsockname(descriptor, pointer, &length)
+                }
+            }
+            XCTAssertEqual(bound, 0)
+            return (descriptor, UInt16(bigEndian: address.sin_port))
+        }
+
+        let listener = boundSocket()
+        defer { close(listener.descriptor) }
+        XCTAssertEqual(listen(listener.descriptor, 1), 0)
+        XCTAssertTrue(loopbackPortIsTaken(listener.port))
+
+        // A port that was just given back refuses the connection.
+        let released = boundSocket()
+        close(released.descriptor)
+        XCTAssertFalse(loopbackPortIsTaken(released.port))
+    }
+
+    func testAFailureIsOneSentenceAndNamesTheLogOnlyOnceItExists() {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("en", forKey: AppLanguage.preferenceKey)
+
+        let missing = CollectorFailure.nodeMissing(newest: nil).message
+        XCTAssertTrue(missing.hasPrefix("Node.js 22.13 or newer was not found."), missing)
+        XCTAssertFalse(missing.contains("collector.log"), missing)
+        XCTAssertTrue(CollectorFailure.nodeMissing(newest: "v20.11.0").message.contains("v20.11.0"))
+        XCTAssertEqual(CollectorFailure.exited(status: 1).message,
+                       "The collector stopped (exit status 1). See ~/Library/Logs/AIUsageDashboard/collector.log")
+        XCTAssertTrue(CollectorFailure.portInUse.message.hasPrefix("Port 4317 is in use by another program"))
+
+        defaults.set("zh-Hans", forKey: AppLanguage.preferenceKey)
+        XCTAssertNotEqual(CollectorFailure.nodeMissing(newest: nil).message, missing)
+    }
 }

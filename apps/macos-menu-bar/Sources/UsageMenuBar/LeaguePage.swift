@@ -108,11 +108,11 @@ private struct LeagueBadges: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("LV " + String(awards.level) + "  /  " + awards.name.uppercased()).bold()
+                Text(tr("LV %d  /  %@", awards.level, awards.name.uppercased())).bold()
                 Text(tr("%d / 6 badges", awards.count)).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if awards.remaining > 0 {
-                    Text(tr("Next level in %@ tokens", awards.remaining.formatted()))
+                    Text(tr("Next level in %@ tokens", awards.remaining.formatted(.number.locale(AppLanguage.current.locale))))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(tr("Highest level")).foregroundStyle(.secondary)
@@ -304,7 +304,7 @@ struct LeaguePage: View {
 
     private func ranking(_ groups: [String:Int], _ total: Int) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(total.formatted()).font(.system(size: 36, weight: .bold, design: .rounded))
+            Text(total.formatted(.number.locale(AppLanguage.current.locale))).font(.system(size: 36, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.5).lineLimit(1)
             Text(tr("Tokens including cache")).foregroundStyle(.secondary)
             Picker("", selection: $models) {
@@ -314,7 +314,7 @@ struct LeaguePage: View {
             ForEach(groups.keys.sorted { groups[$0]! > groups[$1]! }, id: \.self) { key in
                 let count = groups[key]!
                 VStack(spacing: 5) {
-                    HStack { Text(key); Spacer(); Text(count.formatted()).monospacedDigit() }
+                    HStack { Text(key); Spacer(); Text(count.formatted(.number.locale(AppLanguage.current.locale))).monospacedDigit() }
                     ProgressView(value: Double(count), total: Double(total)).tint(.teal)
                 }
             }

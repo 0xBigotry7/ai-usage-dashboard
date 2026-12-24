@@ -143,4 +143,27 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(grok.map(\.state), ["auth_error", "ready"])
         XCTAssertEqual(grok.first?.note, "sign-in expired (401)")
     }
+
+    private func demoProviders() throws -> [UsageProvider] {
+        let demo = try XCTUnwrap(JSONSerialization.jsonObject(with: menuBarDemoData()) as? [String: Any])
+        return try JSONDecoder().decode([UsageProvider].self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(demo["providers"])))
+    }
+
+    // OpenCode Go in the demo: 18% of the month left, 99% of the week.
+    func testAPlanLeadsWithTheFirstLineOfItsCardEverywhere() throws {
+        let openCode = try XCTUnwrap(demoProviders().first { $0.id == "opencode-go" })
+        XCTAssertEqual(openCode.primaryWindow?.id, "weekly")
+        XCTAssertEqual(headlineRemaining(openCode, order: nil), 18)
+        XCTAssertEqual(headlineRemaining(openCode, order: KeptOrder.encode(["main/weekly"])), 99)
+    }
+
+    @MainActor
+    func testBesideANotchTheMenuBarShowsThePlanWhoseHeadlineIsLowest() throws {
+        let plans = try demoProviders().filter { !$0.isPrepaid }
+        XCTAssertEqual(menuBarPlans(plans, leastLeftOnly: false).map(\.id), plans.map(\.id))
+        let least = try XCTUnwrap(menuBarPlans(plans, leastLeftOnly: true).first)
+        XCTAssertEqual(headlineRemaining(least), plans.compactMap { headlineRemaining($0) }.min())
+        // The week alone would have put this plan at 99% left.
+        XCTAssertLessThan(try XCTUnwrap(headlineRemaining(least)), 18.5)
+    }
 }

@@ -3,7 +3,12 @@ import Foundation
 // What `--demo` shows. Entirely synthetic: demo mode must never open the
 // collector or local sessions. The screenshots in docs/images are made from
 // it, so it has one card for each shape a card can take.
-func menuBarDemoData() -> Data {
+//
+// `state` picks another set, for the layouts the usual one cannot show:
+// "empty" is a first run with no source; "trouble" has a stale reading, a
+// rejected sign-in, a source awaiting setup and a limit used up; "full" has
+// three accounts, long names, every token layer and three balances.
+func menuBarDemoData(state: String? = nil) -> Data {
     let now = Date()
     let iso = ISO8601DateFormatter()
     let day = 86_400.0
@@ -106,12 +111,99 @@ func menuBarDemoData() -> Data {
         ],
         "message": demoNote,
     ]
+    var providers = [
+        claude(1, suffix: "", 36, fable: 12, resetDays: 2, today: 8_200_000),
+        claude(2, suffix: "--demo", 71, fable: 44, resetDays: 4, today: 1_900_000),
+        openCode, antigravity, codex, kimi, openAI, deepSeek,
+    ]
+    switch state {
+    case "empty":
+        providers = []
+    case "trouble":
+        providers = providers.map { provider in
+            var provider = provider
+            switch provider["id"] as? String {
+            case "codex":
+                provider["updatedAt"] = iso.string(from: now.addingTimeInterval(-3 * 3_600))
+                provider["message"] = "No newer account reading. Showing the last local snapshot."
+            case "kimi":
+                provider["state"] = "auth_error"
+                provider["message"] = "Kimi Code credential is unavailable. Configure a long-lived KIMI_CODE_API_KEY."
+            case "claude--demo":
+                provider["state"] = "needs_configuration"
+                provider["message"] = "Waiting for a local quota reading. Active queries are off."
+            case "opencode-go":
+                provider["windows"] = [window("monthly", "Monthly", 30 * day, 100, 5)]
+                provider["gauge"] = ["pools": [["id": "main", "rings": [ring("opencode-go", "monthly", "This month", "Mo", "Monthly", 30 * day, 100, 5)]]],
+                                     "views": ["concentric"], "defaultView": "concentric"]
+            case "deepseek":
+                provider["state"] = "error"
+                provider["message"] = "Connection refused (ECONNREFUSED) · Stale data · retrying (1/3): Connection refused (ECONNREFUSED)"
+            default:
+                break
+            }
+            return provider
+        }
+    case "full":
+        func layer(_ basis: String, _ period: String, _ total: Double, cached: Double?, sessions: Double? = nil) -> [String: Any] {
+            var layer = tokens(basis, total)
+            layer["periodId"] = period
+            layer["cachedInputTokens"] = cached
+            layer["sessionCount"] = sessions
+            layer["reasoningOutputTokens"] = total * 0.01
+            if period == "weekly_cycle" { layer["periodStartAt"] = reset(-4) }
+            layer["models"] = [
+                ["id": "a", "label": "Demo coding model with a long name", "estimatedTokens": total * 0.7],
+                ["id": "b", "label": "Demo small model", "estimatedTokens": total * 0.3],
+            ]
+            return layer
+        }
+        var third = claude(3, suffix: "--work", 99, fable: 100, resetDays: 6, today: 420_000)
+        third["name"] = "Claude Code · Work laptop of the platform team"
+        third["accountAlias"] = "Work laptop of the platform team"
+        providers.insert(third, at: 2)
+        providers = providers.map { provider in
+            var provider = provider
+            switch provider["id"] as? String {
+            case "claude":
+                provider["tokenEstimates"] = [layer("session_logs", "today", 8_200_000, cached: 6_900_000, sessions: 14),
+                                              layer("session_logs", "rolling_7d", 61_400_000, cached: 52_000_000, sessions: 96)]
+                provider["tokenUsage"] = nil
+            case "codex":
+                provider["tokenEstimates"] = [layer("session_logs", "today", 3_100_000, cached: 2_000_000, sessions: 5),
+                                              layer("session_logs", "weekly_cycle", 25_800_000, cached: 19_000_000, sessions: 41),
+                                              ["basis": "quota_percentage", "estimated": true, "totalTokens": 31_000_000, "capacityTokens": 34_000_000]]
+                provider["tokenUsage"] = nil
+            case "openai-api":
+                provider["tokenEstimates"] = [layer("api_usage", "today", 12_600_000, cached: nil),
+                                              layer("api_usage", "rolling_7d", 129_500_000, cached: nil)]
+                provider["tokenUsage"] = nil
+            default:
+                break
+            }
+            return provider
+        }
+        // A key added two hours ago, and a balance in another currency.
+        providers.append([
+            "id": "openrouter", "name": "OpenRouter", "shortName": "OR", "accent": "#6467f2",
+            "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+            "windows": [[String: Any]](), "billing": "prepaid",
+            "balance": ["label": "Prepaid credits", "value": 24.07, "unit": "USD"],
+            "spend": ["amount": 0.004, "unit": "USD", "since": iso.string(from: now.addingTimeInterval(-7_200)), "periodSeconds": 7_200],
+            "message": demoNote,
+        ])
+        providers.append([
+            "id": "kimi-api", "name": "Kimi API", "shortName": "KA", "accent": "#1796ff",
+            "state": "ready", "plan": "Demo data", "updatedAt": iso.string(from: now),
+            "windows": [[String: Any]](), "billing": "prepaid",
+            "balance": ["label": "Available balance (CNY)", "value": 312.5, "unit": "CNY", "approximate": true],
+            "message": demoNote,
+        ])
+    default:
+        break
+    }
     return (try? JSONSerialization.data(withJSONObject: [
         "generatedAt": iso.string(from: now),
-        "providers": [
-            claude(1, suffix: "", 36, fable: 12, resetDays: 2, today: 8_200_000),
-            claude(2, suffix: "--demo", 71, fable: 44, resetDays: 4, today: 1_900_000),
-            openCode, antigravity, codex, kimi, openAI, deepSeek,
-        ],
+        "providers": providers,
     ])) ?? Data()
 }

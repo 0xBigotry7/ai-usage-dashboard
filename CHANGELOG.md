@@ -66,6 +66,14 @@ the version links below resolve once their tags are pushed.
 - `--demo` shows the app on synthetic data, with flags for a page, a width, a
   language and an appearance. `scripts/capture-menu-bar-preview.mjs` draws the
   documentation's pictures from it.
+- In debug builds, `--demo-script steps.json` plays a script against the demo
+  window from inside the app: clicks, hovers, drags, scrolling and keys, on elements named as the
+  accessibility tree names them, with `expect` steps to check what came of
+  them. It writes pictures, the tree, and a record of what each step found, and
+  needs no Accessibility permission, so every control the demo leaves enabled
+  can be worked before a release. A press that would land on something else
+  fails instead: on a disabled control, on one scrolled out of view, or outside
+  the window.
 
 **Collector and web dashboard**
 
@@ -193,6 +201,65 @@ the version links below resolve once their tags are pushed.
   longer shows the range before.
 - macOS: cards read their resets to VoiceOver and offer their arrangements as
   actions. The notch panel keeps still when Reduce Motion is on.
+- macOS: Codex and Claude Code installed with npm can be run by the app. The
+  collector is started with the folder of its Node.js on `PATH`, which an app
+  opened from the Finder does not have.
+- macOS: a plan shows one figure everywhere. The header of its page, the menu
+  bar item and its tooltip now lead with the same limit as the card and the
+  sidebar, instead of the weekly one; OpenCode Go with 18% of its month left
+  read "99% left" there. The menu bar icons follow the order of the cards, leave
+  out a source that is a ring on another card, and number the accounts of one
+  source.
+- macOS: a pay-as-you-go source says "7-day spend" only when its readings span
+  the week; before that it says what was spent since which day, and an amount
+  under a cent is "<$0.01", not "$0".
+- macOS: Token usage has a "Recorded this week" tile that takes each source's
+  subscription cycle or, where its logs know none, its last 7 days, and says
+  which; Claude Code was listed there as having no records. A source that
+  reports no cached figure shows one "Input" figure instead of "Cached input
+  0", and the table's headings no longer break inside words in a narrow
+  window: it slides sideways.
+- macOS: in Arabic the row of cards fades out softly at its edge instead of
+  drawing a dark band over the last card, and numbers and dates use the same
+  digits as the wording. In every language numbers follow the language chosen in
+  the app, as dates do.
+- macOS: limit names on a source's page ("Weekly", "Gemini models · Weekly",
+  "3-day"), the League's tiers and "Top 5%", and the collector's notes are
+  translated: rejected keys, expired sign-ins, network errors, and the "Stale
+  data · retrying" line, which is put together from translated parts.
+- macOS: in a narrow window a plan's page puts its limits above the rest
+  instead of squeezing both into columns, a reset line breaks before the time
+  left and not inside it, the 24 hours / 7 days / 30 days chooser keeps each
+  label on one line, a chart labels only as many dates as it has room for, and
+  a Sources line drops "updated …" whole instead of cutting it short.
+- macOS: a source with no limit, such as an API billed by use, no longer gets
+  an empty trend chart on its page and in History.
+- macOS: "Open Dashboard" in the menu bar panel opens the app's own window
+  instead of a web address that only an npm install serves; a "Web dashboard"
+  link appears beside it while that address answers. A card in the notch panel
+  opens that source's page. Beside the notch an out-of-date reading is dimmed,
+  and the open panel says when the collector is not answering or has stalled.
+- macOS: Card order in Appearance has one line for each source; a source's
+  accounts are one stack of cards and move together, as they do everywhere else.
+- macOS: small red and orange text (a limit at the alert line, a pace warning,
+  a source that needs attention) is darker by day and lighter at night, so it
+  can be read on the window's greys; version numbers and small captions are no
+  longer drawn in the faintest grey.
+- macOS updates: a new version found before a relaunch is still offered after
+  it, and the page no longer says "up to date" without knowing the latest
+  release. Installing by itself waits until no window of the app is open,
+  checks that the app's folder can be written before it downloads, and does
+  not download a version again every hour after it failed. Remind me asks for
+  permission to notify when it first has something to say.
+- macOS: a collector that hangs is killed and replaced, at quit too, instead of
+  holding the port against its own replacement. When Node.js is missing, the
+  collector stops, or another program has port 4317, the window says so in your
+  language and names the log only where there is one. A collector that answers
+  with an error, such as settings it cannot read, is no longer called
+  disconnected: its message is shown.
+- macOS: Sources says when the collector in use is not the app's own: one of
+  another version, left running by `npx ai-usage-hub` or `npm run collector`,
+  is named with both versions.
 - Desktop widget: it keeps the last reading, marked as such, while the collector
   is away, and leaves pay-as-you-go balances out instead of drawing them as a
   percentage.

@@ -10,9 +10,26 @@ import Foundation
 protocol CollectorProcessHandle: AnyObject {
     var isRunning: Bool { get }
     func terminate()
+    // Ends it without asking.
+    func kill()
 }
 
-extension Process: CollectorProcessHandle {}
+extension Process: CollectorProcessHandle {
+    func kill() {
+        Darwin.kill(processIdentifier, SIGKILL)
+    }
+}
+
+// Why the bundled collector isn't running.
+enum CollectorFailure: Error, Equatable {
+    // No Node.js new enough for the collector; `newest` is the best one found.
+    case nodeMissing(newest: String?)
+    case launchFailed
+    case exited(status: Int32)
+    case notAnswering
+    // Something else accepts connections on the collector's port.
+    case portInUse
+}
 
 // Which launch ended, and its exit status. The id tells a late exit of an old
 // child from the end of the current one.
@@ -48,12 +65,15 @@ final class CollectorSupervisor {
     private let restartDelays: [TimeInterval]
     private let restartSleep: CollectorRestartSleep
     private let healthFailureThreshold: Int
-    private let onFailure: (String) -> Void
+    private let killGrace: TimeInterval
+    private let onFailure: (CollectorFailure) -> Void
     private let onRecovery: () -> Void
 
     // Only what this supervisor launched. A collector that was already running is
     // used as it is and never ended from here.
     private var child: Child?
+    // The child being ended because it stopped answering.
+    private var endingChild: UUID?
     private var activeHealthProbe: HealthProbe?
     private var pendingRestartTask: Task<Void, Never>?
     private var consecutiveHealthFailures = 0
@@ -75,7 +95,8 @@ final class CollectorSupervisor {
             )
         },
         healthFailureThreshold: Int = 3,
-        onFailure: @escaping (String) -> Void = { _ in },
+        killGrace: TimeInterval = 3,
+        onFailure: @escaping (CollectorFailure) -> Void = { _ in },
         onRecovery: @escaping () -> Void = {}
     ) {
         self.healthCheck = healthCheck
@@ -83,6 +104,7 @@ final class CollectorSupervisor {
         self.restartDelays = restartDelays.isEmpty ? [60] : restartDelays
         self.restartSleep = restartSleep
         self.healthFailureThreshold = max(1, healthFailureThreshold)
+        self.killGrace = killGrace
         self.onFailure = onFailure
         self.onRecovery = onRecovery
     }
@@ -123,16 +145,16 @@ final class CollectorSupervisor {
         consecutiveHealthFailures = 0
 
         if let ownedChild = child {
-            reportFailure("Collector health check failed")
-            child = nil
-            if ownedChild.process.isRunning {
-                ownedChild.process.terminate()
-            }
-        } else if !hasReportedFailure {
-            // With no child running, a more specific reason (Node.js missing,
-            // launch failed) may already be on screen; this must not replace it.
-            reportFailure("Collector health check failed")
+            // It holds the port until it is gone, so the next one is launched
+            // when it has exited, not now.
+            reportFailure(.notAnswering)
+            endingChild = ownedChild.id
+            end(ownedChild.process)
+            return
         }
+        // With no child running, a more specific reason (Node.js missing,
+        // launch failed) may already be on screen; this must not replace it.
+        if !hasReportedFailure { reportFailure(.notAnswering) }
         scheduleRestart()
     }
 
@@ -145,10 +167,28 @@ final class CollectorSupervisor {
         pendingRestartTask?.cancel()
         pendingRestartTask = nil
 
-        let ownedChild = child
+        if let process = child?.process { end(process) }
         child = nil
-        if ownedChild?.process.isRunning == true {
-            ownedChild?.process.terminate()
+    }
+
+    // At quit nothing runs afterwards to kill a collector that hangs, so this
+    // waits for it, a second at most, and then kills it.
+    func stopBeforeQuit() {
+        let process = child?.process
+        stop()
+        let deadline = Date().addingTimeInterval(1)
+        while process?.isRunning == true, Date() < deadline { usleep(20_000) }
+        if process?.isRunning == true { process?.kill() }
+    }
+
+    // The collector handles the request to stop in JavaScript, so one whose
+    // loop is stuck never acts on it and has to be killed.
+    private func end(_ process: any CollectorProcessHandle) {
+        guard process.isRunning else { return }
+        process.terminate()
+        Task { @MainActor [restartSleep, killGrace] in
+            try? await restartSleep(killGrace)
+            if process.isRunning { process.kill() }
         }
     }
 
@@ -178,7 +218,7 @@ final class CollectorSupervisor {
             child = Child(id: id, process: process)
             consecutiveHealthFailures = 0
         } catch {
-            reportFailure(error.localizedDescription)
+            reportFailure(error as? CollectorFailure ?? .launchFailed)
             scheduleRestart()
         }
     }
@@ -189,7 +229,9 @@ final class CollectorSupervisor {
         consecutiveHealthFailures = 0
         guard !isStopping else { return }
 
-        reportFailure("Collector exited (status \(status))")
+        // One ended for not answering has said why already.
+        if endingChild != id { reportFailure(.exited(status: status)) }
+        endingChild = nil
         scheduleRestart()
     }
 
@@ -251,9 +293,9 @@ final class CollectorSupervisor {
         return result
     }
 
-    private func reportFailure(_ message: String) {
+    private func reportFailure(_ failure: CollectorFailure) {
         hasReportedFailure = true
-        onFailure(message)
+        onFailure(failure)
     }
 
     private func noteHealthy() {

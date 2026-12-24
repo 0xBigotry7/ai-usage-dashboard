@@ -6,13 +6,29 @@ func menuTokenCaption(basis: String, period: String?, say: (String) -> String = 
     return say(period == "today" ? "Today" : "Cycle") + " · "
 }
 
+// The collector sums seven days, but its readings land on five-minute buckets
+// and a sleeping Mac skips some: half a day short still reads as the week. The
+// web dashboard draws the same line (lib/format.ts).
+private let fullWeekSeconds = 6.5 * 86_400
+
 // The one line under a prepaid source's name: what was spent, then how long
-// the balance lasts at that pace. A runway is a projection, so it always
-// opens with "≈"; before two balance readings exist there is nothing to
-// report yet.
-func menuPrepaidCaption(runwayDays: Double?, spend: String?, say: (String) -> String = { $0 }) -> String {
+// the balance lasts at that pace. The spend is called seven days' only when
+// the readings span them; in a source's first week it is what was spent since
+// the first reading, on the day `since` names. A runway is a projection, so it
+// always opens with "≈"; before two balance readings exist there is nothing
+// to report yet.
+func menuPrepaidCaption(runwayDays: Double?, spend: String?, periodSeconds: Double? = nil, since: String? = nil,
+                        say: (String) -> String = { $0 }) -> String {
     var parts: [String] = []
-    if let spend { parts.append(String(format: say("7-day spend %@"), spend)) }
+    if let spend {
+        if let periodSeconds, periodSeconds >= fullWeekSeconds {
+            parts.append(String(format: say("7-day spend %@"), spend))
+        } else if let since {
+            parts.append(String(format: say("Spent %@ since %@"), spend, since))
+        } else {
+            parts.append(String(format: say("Spent %@"), spend))
+        }
+    }
     if let days = runwayDays, days.isFinite, days >= 0 {
         if days < 1 {
             parts.append(say("≈ under 1 day left"))

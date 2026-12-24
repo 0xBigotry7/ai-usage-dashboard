@@ -77,7 +77,7 @@ final class CollectorSupervisorTests: XCTestCase {
     func testChecksWhilePreparingAreNotFailures() async {
         let harness = CollectorHarness(healthResults: [])
         let preparation = HeldPreparation()
-        var failures: [String] = []
+        var failures: [CollectorFailure] = []
         let supervisor = makeSupervisor(
             harness: harness,
             prepare: preparation.wait,
@@ -208,12 +208,68 @@ final class CollectorSupervisorTests: XCTestCase {
         XCTAssertEqual(harness.launches.count, 2)
     }
 
+    // A collector whose loop is stuck never acts on the request to stop, and
+    // holds the port until it is gone.
+    func testACollectorThatIgnoresTheRequestToStopIsKilledBeforeItsReplacementStarts() async {
+        let harness = CollectorHarness(healthResults: [false, false, false, false, false])
+        harness.ignoresTerminate = true
+        let sleeper = HeldSleep()
+        var failures: [CollectorFailure] = []
+        let supervisor = makeSupervisor(
+            harness: harness,
+            restartSleep: { _ in await sleeper.wait() },
+            onFailure: { failures.append($0) }
+        )
+
+        await supervisor.start()
+        let hung = harness.launches[0].process
+        for _ in 0..<3 { await supervisor.checkHealth() }
+        await waitUntilAsync { await sleeper.waiting == 1 }
+        XCTAssertEqual(hung.terminateCount, 1)
+        XCTAssertEqual(hung.killCount, 0)
+        XCTAssertEqual(harness.launches.count, 1)
+
+        await sleeper.release()
+        await waitUntil { hung.killCount == 1 }
+        // The wait before the replacement.
+        await waitUntilAsync { await sleeper.waiting == 1 }
+        await sleeper.release()
+        await waitUntil { harness.launches.count == 2 }
+        XCTAssertEqual(failures, [.notAnswering])
+    }
+
+    func testStoppingKillsACollectorThatIgnoresTheRequest() async {
+        let harness = CollectorHarness(healthResults: [false])
+        harness.ignoresTerminate = true
+        let supervisor = makeSupervisor(harness: harness)
+
+        await supervisor.start()
+        supervisor.stop()
+        let hung = harness.launches[0].process
+        await waitUntil { hung.killCount == 1 }
+
+        XCTAssertEqual(hung.terminateCount, 1)
+        XCTAssertEqual(harness.launches.count, 1)
+    }
+
+    func testAnExitSaysWithWhichStatus() async {
+        let harness = CollectorHarness(healthResults: [false, true])
+        var failures: [CollectorFailure] = []
+        let supervisor = makeSupervisor(harness: harness, onFailure: { failures.append($0) })
+
+        await supervisor.start()
+        harness.exitLaunch(at: 0, status: 1)
+        await waitUntil { harness.healthCheckCount == 2 }
+
+        XCTAssertEqual(failures, [.exited(status: 1)])
+    }
+
     private func makeSupervisor(
         harness: CollectorHarness,
         restartDelays: [TimeInterval] = [0],
         restartSleep: CollectorRestartSleep? = nil,
         prepare: @escaping @MainActor () async -> Void = {},
-        onFailure: @escaping (String) -> Void = { _ in }
+        onFailure: @escaping (CollectorFailure) -> Void = { _ in }
     ) -> CollectorSupervisor {
         let healthCheck = { await harness.nextHealthResult() }
         let launch: CollectorSupervisor.Launcher = { id, onExit in
@@ -230,6 +286,7 @@ final class CollectorSupervisorTests: XCTestCase {
                 restartDelays: restartDelays,
                 restartSleep: restartSleep,
                 healthFailureThreshold: 3,
+                killGrace: 0,
                 onFailure: onFailure
             )
         }
@@ -238,6 +295,7 @@ final class CollectorSupervisorTests: XCTestCase {
             prepareLaunch: prepareLaunch,
             restartDelays: restartDelays,
             healthFailureThreshold: 3,
+            killGrace: 0,
             onFailure: onFailure
         )
     }
@@ -287,6 +345,23 @@ private actor CancellationAwareRestartSleep {
     }
 }
 
+// A wait that ends when the test says so.
+private actor HeldSleep {
+    private(set) var waiting = 0
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        waiting += 1
+        await withCheckedContinuation { continuations.append($0) }
+    }
+
+    func release() {
+        waiting = 0
+        continuations.forEach { $0.resume() }
+        continuations = []
+    }
+}
+
 // Preparation that takes as long as a test needs it to.
 @MainActor
 private final class HeldPreparation {
@@ -316,6 +391,7 @@ private final class CollectorHarness {
     private let healthDelayYields: Int
     private(set) var healthCheckCount = 0
     private(set) var launches: [Launch] = []
+    var ignoresTerminate = false
 
     init(healthResults: [Bool], healthDelayYields: Int = 0) {
         self.healthResults = healthResults
@@ -336,7 +412,8 @@ private final class CollectorHarness {
         onExit: @escaping CollectorExitHandler
     ) -> any CollectorProcessHandle {
         let process = FakeCollectorProcess()
-        process.onTerminate = { onExit(id, 0) }
+        process.ignoresTerminate = ignoresTerminate
+        process.onExit = { onExit(id, $0) }
         launches.append(Launch(id: id, process: process, onExit: onExit))
         return process
     }
@@ -352,11 +429,20 @@ private final class CollectorHarness {
 private final class FakeCollectorProcess: CollectorProcessHandle {
     var isRunning = true
     var terminateCount = 0
-    var onTerminate: (() -> Void)?
+    var killCount = 0
+    var ignoresTerminate = false
+    var onExit: ((Int32) -> Void)?
 
     func terminate() {
         terminateCount += 1
+        guard !ignoresTerminate else { return }
         isRunning = false
-        onTerminate?()
+        onExit?(0)
+    }
+
+    func kill() {
+        killCount += 1
+        isRunning = false
+        onExit?(9)
     }
 }

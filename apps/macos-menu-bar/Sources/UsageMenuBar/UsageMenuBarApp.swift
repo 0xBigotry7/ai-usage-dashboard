@@ -74,6 +74,11 @@ struct LossyDecodable<Value: Decodable>: Decodable {
     }
 }
 
+// What the collector answers when it cannot do what was asked.
+private struct CollectorRefusal: Decodable, Error {
+    let message: String
+}
+
 // One source, or one account of a source, with its latest reading.
 struct UsageProvider: Decodable, Identifiable {
     let id: String
@@ -178,12 +183,15 @@ struct UsageBalance: Decodable {
     let approximate: Bool?
 }
 
-// What a prepaid balance lost over the collector's readings. `amount` is
-// observed; `runwayDays` is a projection and absent until the readings span
-// a full day.
+// What a prepaid balance lost over the collector's readings, which began at
+// `since` and span `periodSeconds`: seven days at most, less in a source's
+// first week. `amount` is observed; `runwayDays` is a projection and absent
+// until the readings span a full day.
 struct UsageSpend: Decodable {
     let amount: Double
     let unit: String
+    let since: String?
+    let periodSeconds: Double?
     let runwayDays: Double?
 }
 
@@ -288,7 +296,7 @@ final class UsageStore: ObservableObject {
     @Published var notificationThreshold = 80
     @Published var notificationMessage: String?
     @Published var notificationNeedsSystemSettings = false
-    @Published var collectorFailure: String?
+    @Published var collectorFailure: CollectorFailure?
     // The switch at the bottom of the sidebar. Off stops the collector this
     // app started, not only the reads, and stays off across launches. One
     // started another way, such as `npm run collector`, is left running.
@@ -328,7 +336,7 @@ final class UsageStore: ObservableObject {
     // nothing is answering there.
     var activeCollectorFailure: String? {
         guard let collectorFailure, !collectionStopped else { return nil }
-        return awaitingCollector || providers.isEmpty || errorMessage != nil ? collectorFailure : nil
+        return awaitingCollector || providers.isEmpty || errorMessage != nil ? collectorFailure.message : nil
     }
 
     // Collecting is on but nothing is answering: the sidebar's switch shows
@@ -364,13 +372,13 @@ final class UsageStore: ObservableObject {
         providers.filter { $0.mergedInto == id }
     }
 
-    // Ready sources first, so a failed one never pushes a working one out of
-    // the menu bar's six slots.
-    // A prepaid balance has no percentage to put beside its mark.
+    // The plans in the menu bar: the cards, in the order the user keeps them.
+    // Ready ones come first, so a failed one never pushes a working one out of
+    // the six slots.
     var menuBarProviders: [UsageProvider] {
-        let plans = providers.filter { !$0.isPrepaid }
-        let ready = plans.filter { $0.state == "ready" && $0.primaryWindow != nil }
-        let rest = plans.filter { !($0.state == "ready" && $0.primaryWindow != nil) }
+        let plans = inKeptOrder(cardProviders, defaults.string(forKey: KeptOrder.cardsKey) ?? "", accountsTogether: true)
+        let ready = plans.filter { $0.state == "ready" && headlineRemaining($0) != nil }
+        let rest = plans.filter { !($0.state == "ready" && headlineRemaining($0) != nil) }
         return Array((ready + rest).prefix(6))
     }
 
@@ -429,7 +437,10 @@ final class UsageStore: ObservableObject {
 
     private func loadDemo() {
         awaitingCollector = false
-        if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData()) {
+        // `--demo-state full` shows another set of sources; see DemoData.
+        let arguments = ProcessInfo.processInfo.arguments
+        let state = arguments.firstIndex(of: "--demo-state").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData(state: state)) {
             providers = payload.providers
             branding = payload.branding
             lastUpdated = Date()
@@ -455,9 +466,10 @@ final class UsageStore: ObservableObject {
             }
             guard !Task.isCancelled else { return }
             awaitingCollector = false
-            // If it never came up, the next read reports why instead of
-            // leaving the window quietly empty until the minute timer fires.
-            if !fresh { await refresh() }
+            // If no round came, asking for one reports why (the collector is
+            // not there, or it answers with what stops it) instead of leaving
+            // the window quietly empty.
+            if !fresh { await refresh(collect: true) }
         }
     }
 
@@ -535,9 +547,9 @@ final class UsageStore: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             // Collecting was switched off while this read was under way.
             guard !collectionStopped else { return }
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200..<300).contains(httpResponse.statusCode) else {
-                throw URLError(.badServerResponse)
+            guard let httpResponse = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                throw (try? JSONDecoder().decode(CollectorRefusal.self, from: data)) ?? URLError(.badServerResponse)
             }
             let payload = try JSONDecoder().decode(UsagePayload.self, from: data)
             collectorUnreachable = false
@@ -559,12 +571,19 @@ final class UsageStore: ObservableObject {
             // first several seconds. That's expected, not "disconnected", so
             // don't say so (or log it) until the startup wait is over.
             if awaitingCollector, (error as? URLError)?.code == .cannotConnectToHost { return }
-            if !(error is DecodingError) { collectorUnreachable = true }
             NSLog("Usage menu refresh failed: %@", String(describing: error))
             let kept = providers.isEmpty ? "" : tr("; showing last data")
-            errorMessage = error is DecodingError
-                ? tr("Collector data format incompatible") + kept
-                : tr("Local collector disconnected") + kept
+            switch error {
+            case is DecodingError:
+                errorMessage = tr("Collector data format incompatible") + kept
+            // It answered, with what stopped it: it is not disconnected.
+            case let refusal as CollectorRefusal:
+                collectorUnreachable = false
+                errorMessage = tr("The collector reported a problem: %@", trCollectorMessage(refusal.message)) + kept
+            default:
+                collectorUnreachable = true
+                errorMessage = tr("Local collector disconnected") + kept
+            }
         }
     }
 
@@ -573,14 +592,32 @@ final class UsageStore: ObservableObject {
         WidgetCenter.shared.reloadTimelines(ofKind: "AIUsageQuotaPools")
     }
 
-    func openDashboard() {
-        let configuredURL = Bundle.main.object(
-            forInfoDictionaryKey: "UsageHubDashboardURL"
-        ) as? String
-        guard let url = URL(
-            string: configuredURL ?? "http://localhost:3000"
-        ) else { return }
-        NSWorkspace.shared.open(url)
+    // The app's own window, brought forward by the app delegate, and the page
+    // it is asked to turn to; the window takes the page once it has it.
+    var showWindow: () -> Void = {}
+    @Published var requestedPage: PanelPage?
+
+    func openWindow(at page: PanelPage? = nil) {
+        requestedPage = page
+        showWindow()
+    }
+
+    // The web dashboard is a separate install (npm), so its address is offered
+    // only while something answers there.
+    @Published private(set) var webDashboardAnswers = false
+    private let webDashboardURL = (Bundle.main.object(forInfoDictionaryKey: "UsageHubDashboardURL") as? String)
+        .flatMap(URL.init(string:))
+
+    func lookForWebDashboard() async {
+        guard let webDashboardURL else { return }
+        var request = URLRequest(url: webDashboardURL)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 2
+        webDashboardAnswers = (try? await URLSession.shared.data(for: request)) != nil
+    }
+
+    func openWebDashboard() {
+        if let webDashboardURL { NSWorkspace.shared.open(webDashboardURL) }
     }
 
     func openMuseUsage() {
@@ -901,6 +938,13 @@ private struct MenuBarPanel: View {
     private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+    private var isPlayedByScript: Bool {
+        #if DEBUG
+        DemoDriver.isRequested
+        #else
+        false
+        #endif
+    }
     // The window lists its pages down a sidebar, which can be hidden, dragged
     // wider and narrower, and reduced to a rail of icons.
     private var showsSidebar: Bool { style == .window && !sidebarHidden }
@@ -994,7 +1038,10 @@ private struct MenuBarPanel: View {
                         } else { paged { historyPage } }
                     }
                 case .settings:
-                    paged { settings.disabled(isDemo) }
+                    // A demo keeps its hands off the Mac's settings. A script may
+                    // still work Appearance, which holds nothing but this app's own
+                    // preferences; the script puts those back when it ends.
+                    paged { settings.disabled(isDemo && !(isPlayedByScript && settingsSection == .appearance)) }
                 }
             }
         }
@@ -1008,6 +1055,11 @@ private struct MenuBarPanel: View {
         .environment(\.locale, AppLanguage.current.locale)
         .id(language)
         .onExitCommand { page = .overview }
+        .onChange(of: store.requestedPage, initial: true) {
+            guard style == .window, let requested = store.requestedPage else { return }
+            page = requested
+            store.requestedPage = nil
+        }
 
         switch style {
         case .popover:
@@ -1174,7 +1226,8 @@ private struct MenuBarPanel: View {
         if let errorMessage = store.errorMessage { return errorMessage }
         // This is the time of the collector's last cycle, not of any reading;
         // each card carries its own reading time.
-        guard let lastUpdated = store.lastUpdated else { return tr("Collector is starting…") }
+        // With its settings unreadable the collector never finishes a round.
+        guard let lastUpdated = store.lastUpdated else { return preferences.issue ?? tr("Collector is starting…") }
         if store.collectorIsStalled {
             return tr("Collector stalled · last cycle %@", shortDateTime(lastUpdated))
         }
@@ -1252,7 +1305,7 @@ private struct MenuBarPanel: View {
                     : store.activeCollectorFailure
                     ?? store.errorMessage
                     ?? (store.lastUpdated == nil
-                        ? tr("Waiting for the collector’s first reading…")
+                        ? preferences.issue ?? tr("Waiting for the collector’s first reading…")
                         : tr("Turn on a source on the Sources page"))
             )
                 .font(.system(size: 10))
@@ -1272,7 +1325,12 @@ private struct MenuBarPanel: View {
                     .buttonStyle(.borderless)
             }
             Spacer()
-            Button(tr("Open Dashboard")) { store.openDashboard() }
+            if store.webDashboardAnswers {
+                Button(tr("Web dashboard")) { store.openWebDashboard() }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+            }
+            Button(tr("Open Dashboard")) { store.openWindow() }
                 .buttonStyle(.borderless)
             Button(tr("Quit")) { NSApplication.shared.terminate(nil) }
                 .buttonStyle(.borderless)
@@ -1281,6 +1339,7 @@ private struct MenuBarPanel: View {
         .font(.system(size: 11))
         .padding(12)
         .disabled(isDemo)
+        .task { if !isDemo { await store.lookForWebDashboard() } }
     }
 
     // The settings in groups, one group at a time, as in System Settings.
@@ -1459,7 +1518,8 @@ private struct MenuBarPanel: View {
                 HistoryRangeChooser(raw: $historyRange)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
-                ForEach(planProviders) { provider in
+                // A source with no limit, such as an API billed by use, has no trend.
+                ForEach(planProviders.filter { !historySeries(for: $0, history: history, dark: colorScheme == .dark).isEmpty }) { provider in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 7) {
                             ProviderLogo(provider: provider, size: 18)
@@ -1507,6 +1567,10 @@ private struct PlanDetail: View {
     @ObservedObject private var history = UsageHistory.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var highlighted: String?
+    @State private var width: CGFloat = 0
+
+    // Under this the limits go above the rest instead of beside it.
+    private let sideBySideWidth: CGFloat = 600
 
     init(provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double, extended: Bool = false,
          openSources: @escaping () -> Void = {}) {
@@ -1520,10 +1584,12 @@ private struct PlanDetail: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        let sideBySide = width == 0 || width >= sideBySideWidth
+        let columns = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(spacing: 14))
+        return columns {
             if let (gauge, rows) = keptGauge(provider, order: storedOrder) {
                 limits(gauge, rows)
-                    .frame(width: 250)
+                    .frame(maxWidth: sideBySide ? 250 : .infinity)
                     .opacity(provider.isStale ? 0.45 : 1)
             }
             VStack(alignment: .leading, spacing: 12) {
@@ -1533,21 +1599,26 @@ private struct PlanDetail: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
     }
 
     // The window's part of the page, under the limits.
     @ViewBuilder private var more: some View {
         let range = HistoryRange.stored(historyRange)
-        section(tr("Trend of what is left")) {
-            HistoryRangeChooser(raw: $historyRange)
-        } content: {
-            HistoryChart(series: historySeries(for: provider, history: history, dark: colorScheme == .dark),
-                         range: range, alertLeft: 100 - alertAtUsed, reading: history.isReading(range))
-        }
-        .task(id: historyRange) {
-            while !Task.isCancelled {
-                await history.load(range, demo: [provider] + merged)
-                try? await Task.sleep(for: .seconds(300))
+        let series = historySeries(for: provider, history: history, dark: colorScheme == .dark)
+        // A source with no limit, such as an API billed by use, has no trend.
+        if !series.isEmpty {
+            section(tr("Trend of what is left")) {
+                HistoryRangeChooser(raw: $historyRange)
+            } content: {
+                HistoryChart(series: series, range: range, alertLeft: 100 - alertAtUsed, reading: history.isReading(range))
+            }
+            .task(id: historyRange) {
+                while !Task.isCancelled {
+                    await history.load(range, demo: [provider] + merged)
+                    try? await Task.sleep(for: .seconds(300))
+                }
             }
         }
         section(tr("Tokens")) {
@@ -1611,7 +1682,10 @@ private struct PlanDetail: View {
                             .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(color)
                     }
                     ResetBar(share: clock.share, color: color, height: 6)
-                    Text(([ringResetText(row.ring, capitalized: true)] + (resetsAt.map { $0 > Date() } == true ? [tr("%@ left", clock.countdown)] : [])).joined(separator: " · "))
+                    // The time left stays in one piece: a line that has to
+                    // break does so before it, not inside "2 d".
+                    Text(([ringResetText(row.ring, capitalized: true)] + (resetsAt.map { $0 > Date() } == true
+                        ? [tr("%@ left", clock.countdown).replacingOccurrences(of: " ", with: "\u{00A0}")] : [])).joined(separator: " · "))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 6).padding(.vertical, 4)
@@ -1631,6 +1705,21 @@ private struct PlanDetail: View {
 // MARK: - Plan cards with rings
 
 let gaugeAlertColor = Color(.sRGB, red: 0.92, green: 0.38, blue: 0.39, opacity: 1)
+
+// Small text in the alert and warning colours. The shades that fill a ring or
+// a bar fall short of 4.5:1 as text on the window's greys, so text takes a
+// darker one by day and a lighter one at night.
+func alertTextColor(dark: Bool) -> Color {
+    dark ? Color(.sRGB, red: 1, green: 0.54, blue: 0.54, opacity: 1) : Color(.sRGB, red: 0.66, green: 0.13, blue: 0.10, opacity: 1)
+}
+func warningTextColor(dark: Bool) -> Color {
+    dark ? Color(.sRGB, red: 1, green: 0.62, blue: 0.04, opacity: 1) : Color(.sRGB, red: 0.56, green: 0.29, blue: 0, opacity: 1)
+}
+private func followingAppearance(_ color: @escaping @Sendable (Bool) -> Color) -> Color {
+    Color(nsColor: NSColor(name: nil) { NSColor(color($0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)) })
+}
+let alertText = followingAppearance(alertTextColor)
+let warningText = followingAppearance(warningTextColor)
 let gaugeCardWidth: CGFloat = 224
 let gaugeCardHeight: CGFloat = 336
 let gaugeCardSpacing: CGFloat = 10
@@ -1709,7 +1798,7 @@ struct GaugePalette {
     }
 
     func text(pool: Int, ring: GaugeRing) -> Color {
-        ring.usedPercent >= alertAtUsed ? gaugeAlertColor : base(pool: pool)
+        ring.usedPercent >= alertAtUsed ? alertTextColor(dark: dark) : base(pool: pool)
     }
 }
 
@@ -1718,6 +1807,17 @@ func keptGauge(_ provider: UsageProvider, order stored: String?) -> (gauge: Usag
     guard provider.state == "ready", let gauge = provider.gauge?.value else { return nil }
     let kept = gaugeArranged(gauge, order: KeptOrder.decode(stored))
     return kept.rows.isEmpty ? nil : kept
+}
+
+// What is left of the limit a plan leads with, wherever one figure stands for
+// the plan: the first line of its card, in the order the user keeps. A plan
+// whose collector sends no rings leads with its main window.
+func headlineRemaining(_ provider: UsageProvider, order: String?) -> Double? {
+    keptGauge(provider, order: order)?.rows.first?.ring.remainingPercent ?? provider.primaryWindow?.remainingPercent
+}
+
+func headlineRemaining(_ provider: UsageProvider) -> Double? {
+    headlineRemaining(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
 }
 
 func ringResetDate(_ ring: GaugeRing) -> Date? {
@@ -2064,7 +2164,7 @@ struct GaugeCard: View {
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
-                        Text(provider.state == "ready" ? quotaResetCaption(provider) : tr(provider.message ?? "No reading yet"))
+                        Text(provider.state == "ready" ? quotaResetCaption(provider) : provider.message.map(trCollectorMessage) ?? tr("No reading yet"))
                             .font(.system(size: 11.5)).lineLimit(1).minimumScaleFactor(0.82)
                     }
                 }
@@ -2126,7 +2226,7 @@ struct GaugeCard: View {
         if let balance = provider.balance, provider.sourceKind != "manual" {
             parts.append(balance.unit.uppercased() == "CREDITS" ? tr("%@ credits", formatBalance(balance)) : formatBalance(balance))
         }
-        if parts.isEmpty, provider.state == "ready", gauge != nil, let message = provider.message { parts.append(tr(message)) }
+        if parts.isEmpty, provider.state == "ready", gauge != nil, let message = provider.message { parts.append(trCollectorMessage(message)) }
         return parts.isEmpty ? " " : parts.joined(separator: " · ")
     }
 
@@ -2244,7 +2344,9 @@ struct PrepaidBalanceItem: View {
         let spend = provider.spend?.value
         return menuPrepaidCaption(
             runwayDays: spend?.runwayDays,
-            spend: spend.map { formatBalance(value: $0.amount, unit: $0.unit) },
+            spend: spend.map(formatSpend),
+            periodSeconds: spend?.periodSeconds,
+            since: parseISO8601(spend?.since)?.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale)),
             say: tr
         )
     }
@@ -2367,7 +2469,8 @@ struct ProviderRow: View {
             }
             if let balance = provider.balance {
                 HStack {
-                    Label(balance.label, systemImage: "wallet.pass")
+                    // The collector labels a balance in English; see `namedBalance`.
+                    Label(tr(balance.unit.uppercased() == "CREDITS" ? "Credits" : "Balance"), systemImage: "wallet.pass")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(formatBalance(balance))
@@ -2397,7 +2500,7 @@ struct ProviderRow: View {
 
             if let message = provider.message, !message.isEmpty {
                 // A note on a healthy, current source is information, not a warning.
-                Label(tr(message), systemImage: provider.isDegraded ? "clock.badge.exclamationmark" : "info.circle")
+                Label(trCollectorMessage(message), systemImage: provider.isDegraded ? "clock.badge.exclamationmark" : "info.circle")
                     .font(.system(size: 9))
                     .foregroundStyle(
                         provider.state != "ready" ? Color.red
@@ -2438,7 +2541,7 @@ struct ProviderRow: View {
                     )
                         .font(.system(size: 8, weight: .semibold))
                         .tracking(0.7)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
 
                     ForEach(modelTokens) { model in
                         ModelTokenRow(model: model)
@@ -2494,7 +2597,7 @@ struct ProviderRow: View {
     }
 
     private var primaryValue: String {
-        if let remaining = provider.primaryWindow?.remainingPercent {
+        if let remaining = headlineRemaining(provider) {
             return tr("%@ left", formatPercent(remaining))
         }
         if let balance = provider.balance {
@@ -2525,7 +2628,7 @@ private struct WindowRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
-                Text(window.label)
+                Text(trLimitName(window.label))
                     .font(.system(size: 11, weight: .semibold))
                 Spacer()
                 if let remaining = window.remainingPercent {
@@ -2904,8 +3007,8 @@ func providerQuotaTint(_ provider: UsageProvider, dark: Bool) -> Color {
 
 private func paceColor(_ level: Int) -> Color {
     switch level {
-    case 2: return .red
-    case 1: return .orange
+    case 2: return alertText
+    case 1: return warningText
     default: return .secondary
     }
 }
@@ -2927,6 +3030,13 @@ func formatBalance(value amount: Double, unit: String, approximate: Bool = false
     }
 }
 
+// A spend too small for two decimals is not nothing.
+func formatSpend(_ spend: UsageSpend) -> String {
+    spend.amount > 0 && spend.amount < 0.01
+        ? "<" + formatBalance(value: 0.01, unit: spend.unit)
+        : formatBalance(value: spend.amount, unit: spend.unit)
+}
+
 // K, M and B, in every language: token counts are written that way everywhere.
 func formatTokens(_ value: Double) -> String {
     if value >= 1_000_000_000 {
@@ -2942,8 +3052,8 @@ func formatTokens(_ value: Double) -> String {
 }
 
 // NumberFormatter is expensive to create; all call sites are on the main
-// thread, so a single shared instance with a per-call fraction setting is
-// safe here.
+// thread, so a single shared instance, set for each call to the app's language
+// and the fraction wanted, is safe here.
 private let compactNumberFormatter: NumberFormatter = {
     let formatter = NumberFormatter()
     formatter.numberStyle = .decimal
@@ -2954,6 +3064,7 @@ func formatCompactNumber(
     _ value: Double,
     maximumFractionDigits: Int = 1
 ) -> String {
+    compactNumberFormatter.locale = AppLanguage.current.locale
     compactNumberFormatter.maximumFractionDigits = maximumFractionDigits
     return compactNumberFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
 }
@@ -2997,6 +3108,7 @@ private extension Color {
 private let minimumNodeVersion = NodeVersion(major: 22, minor: 13, patch: 0)
 private let collectorLogDisplayPath =
     "~/Library/Logs/AIUsageDashboard/collector.log"
+private let collectorPort: UInt16 = 4317
 private let collectorLogMaxBytes = 5 * 1024 * 1024
 private let collectorHealthCheckInterval: TimeInterval = 15
 // Per probe. Generous, because nothing waits on it but the collector's start:
@@ -3257,10 +3369,55 @@ private struct CollectorHealthResponse: Decodable {
     let ok: Bool
 }
 
-private struct CollectorLaunchFailure: LocalizedError {
-    let message: String
+extension CollectorFailure {
+    // The sentence the window shows. The log is named only where the collector
+    // got far enough to write to it.
+    var message: String {
+        let floor = "\(minimumNodeVersion.major).\(minimumNodeVersion.minor)"
+        switch self {
+        case .nodeMissing(nil):
+            return tr("Node.js %@ or newer was not found. Install it from nodejs.org or with Homebrew; the app looks again every minute.", floor)
+        case .nodeMissing(let newest?):
+            return tr("Node.js %@ or newer is needed and the newest found is %@. Update it from nodejs.org or with Homebrew; the app looks again every minute.", floor, newest)
+        case .launchFailed:
+            return tr("The collector could not be started. See %@", collectorLogDisplayPath)
+        case .exited(let status):
+            return tr("The collector stopped (exit status %@). See %@", String(status), collectorLogDisplayPath)
+        case .notAnswering:
+            return tr("The collector stopped answering and is being restarted. See %@", collectorLogDisplayPath)
+        case .portInUse:
+            return tr("Port %@ is in use by another program, so the collector cannot start. Quit that program; the app tries again every minute.", String(collectorPort))
+        }
+    }
+}
 
-    var errorDescription: String? { message }
+// Whether anything accepts connections on a port of this Mac. A collector
+// started there would fail, or, where the other program listens on every
+// address, take the connections meant for it.
+func loopbackPortIsTaken(_ port: UInt16) -> Bool {
+    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { return false }
+    defer { close(descriptor) }
+    _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = port.bigEndian
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let connected = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    if connected == 0 { return true }
+    guard errno == EINPROGRESS else { return false }
+    // Nobody refusing within half a second is a listener too busy to accept.
+    var waiting = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+    guard poll(&waiting, 1, 500) > 0 else { return true }
+    var failure: Int32 = 0
+    var length = socklen_t(MemoryLayout<Int32>.size)
+    getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &failure, &length)
+    return failure == 0
 }
 
 // Whether a collector answers on the port, whoever started it.
@@ -3288,10 +3445,32 @@ private func bundledCollectorIsHealthy() async -> Bool {
     }
 }
 
+// What the collector is started with. An app opened from the Finder or at login
+// has launchd's PATH, with no Node.js on it, and the tools npm installs (codex,
+// claude) begin with `#!/usr/bin/env node`. So the folder of the Node.js in use
+// goes first, then the two folders Homebrew and npm put commands in.
+func collectorEnvironment(_ inherited: [String: String], nodeURL: URL, ownerPID: Int32) -> [String: String] {
+    var folders: [String] = []
+    for folder in [nodeURL.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin"]
+        + (inherited["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+    where !folders.contains(folder) {
+        folders.append(folder)
+    }
+    return inherited.merging([
+        "PATH": folders.joined(separator: ":"),
+        "USAGE_HUB_HOST": "127.0.0.1",
+        "USAGE_HUB_PORT": String(collectorPort),
+        // Lets the collector stop itself if this app is killed without the
+        // chance to stop it, so a later launch never adopts stale code.
+        "USAGE_HUB_OWNER_PID": String(ownerPID),
+    ]) { _, bundledValue in bundledValue }
+}
+
 // Starts the collector that ships inside the app, with its output in the log.
-// Throws the sentence to show when it can't.
+// Throws a `CollectorFailure` when it can't.
 private func launchBundledCollector(
     with discovery: NodeDiscovery,
+    portTaken: Bool,
     resourceURL: URL,
     id: UUID,
     onExit: @escaping CollectorExitHandler
@@ -3303,14 +3482,9 @@ private func launchBundledCollector(
         let nodeURL = discovery.nodeURL,
         let nodeVersion = discovery.nodeVersion
     else {
-        let bestFound = discovery.bestRejectedVersion
-            .map { " (best found: \($0))" } ?? ""
-        let failure = "Node.js \(minimumNodeVersion.major)."
-            + "\(minimumNodeVersion.minor)+ not found\(bestFound). "
-            + "Install via Homebrew or set USAGE_HUB_NODE."
-        NSLog("Bundled collector not started: %@", failure)
-        throw CollectorLaunchFailure(message: failure)
+        throw CollectorFailure.nodeMissing(newest: discovery.bestRejectedVersion.map(String.init(describing:)))
     }
+    guard !portTaken else { throw CollectorFailure.portInUse }
 
     let logHandle = openCollectorLog()
     if let logHandle,
@@ -3327,13 +3501,10 @@ private func launchBundledCollector(
         collectorURL.path,
     ]
     process.currentDirectoryURL = resourceURL
-    process.environment = ProcessInfo.processInfo.environment.merging([
-        "USAGE_HUB_HOST": "127.0.0.1",
-        "USAGE_HUB_PORT": "4317",
-        // Lets the collector stop itself if this app is killed without the
-        // chance to stop it, so a later launch never adopts stale code.
-        "USAGE_HUB_OWNER_PID": String(ProcessInfo.processInfo.processIdentifier),
-    ]) { _, bundledValue in bundledValue }
+    process.environment = collectorEnvironment(
+        ProcessInfo.processInfo.environment, nodeURL: nodeURL,
+        ownerPID: ProcessInfo.processInfo.processIdentifier
+    )
     process.standardOutput = logHandle ?? FileHandle.nullDevice
     process.standardError = logHandle ?? FileHandle.nullDevice
     process.terminationHandler = { child in
@@ -3347,9 +3518,7 @@ private func launchBundledCollector(
             "Bundled collector failed to start: %@",
             String(describing: error)
         )
-        throw CollectorLaunchFailure(
-            message: "Collector failed to start; see \(collectorLogDisplayPath)"
-        )
+        throw CollectorFailure.launchFailed
     }
 }
 
@@ -3423,6 +3592,18 @@ private final class DashboardWindow: NSWindow {
     }
 }
 
+extension NSWindow {
+    // The window as it is drawn now, for a demo's pictures. The frame view, so
+    // that the picture has the window's buttons.
+    func picture() -> NSBitmapImageRep? {
+        contentView?.layoutSubtreeIfNeeded()
+        guard let view = contentView?.superview ?? contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap
+    }
+}
+
 // The app outside SwiftUI: the dashboard window, the menu bar item, the notch
 // panel, the Dock icon and the bundled collector. SwiftUI's own scenes can't do
 // any of these the way a background app needs them.
@@ -3468,12 +3649,17 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = NSSize(width: 520, height: 420)
         window.isReleasedWhenClosed = false
+        show(page, section: section, in: window, sized: NSSize(width: width, height: height))
+        window.center()
+        return window
+    }
+
+    // Gives a dashboard window its pages, opened on one of them.
+    private func show(_ page: PanelPage, section: SettingsSection, in window: NSWindow, sized size: NSSize) {
         window.contentView = NSHostingView(rootView: MenuBarPanel(store: store, style: .window, opening: page, section: section)
             .modifier(SpeaksChosenLanguage(rebuilds: false)))
         // Taking the view on shrinks the window to what the view asks for.
-        window.setContentSize(NSSize(width: width, height: height))
-        window.center()
-        return window
+        window.setContentSize(size)
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -3485,6 +3671,10 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
             store.collectorSwitch = { [weak self] on in self?.setBundledCollector(running: on) }
+            store.showWindow = { [weak self] in
+                self?.popover?.performClose(nil)
+                self?.showDashboard()
+            }
             // Collecting switched off stays off: the collector isn't started.
             if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
         }
@@ -3497,6 +3687,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     self?.updateMenuVisibility()
+                    // The order of the cards is one of the settings.
+                    self?.updateStatusItem()
                     DesktopPreferences.shared.shareLanguageWithWidget()
                 }
             }
@@ -3511,36 +3703,77 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             // section (general, appearance, otherPlaces, sources), prepaid,
             // tokens, history, or the id of a plan.
             let arguments = ProcessInfo.processInfo.arguments
+            // `--demo-script steps.json` plays clicks, drags and keys against
+            // the window and quits, in a debug build; see DemoDriver. A script
+            // that is wrong ends the app here, before a window opens.
+            #if DEBUG
+            let script = DemoDriver.requestOrExit(in: arguments)
+            #endif
             // `--demo-appearance light` or `dark`, whatever the Mac is set to,
             // so that the documentation's screenshots come out the same anywhere.
             if let flag = arguments.firstIndex(of: "--demo-appearance"), arguments.indices.contains(flag + 1) {
                 NSApp.appearance = NSAppearance(named: arguments[flag + 1] == "light" ? .aqua : .darkAqua)
             }
-            let named = arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-            let section = named.flatMap(SettingsSection.init(rawValue:))
-            let page: PanelPage
-            switch named {
-            case nil, "overview": page = .overview
-            case "settings": page = .settings
-            case "prepaid": page = .prepaid
-            case "tokens": page = .tokens
-            case "league": page = .league
-            case "history": page = .history
-            case let name? where section != nil: _ = name; page = .settings
-            case let id?: page = .detail(id)
+            func place(_ named: String?) -> (page: PanelPage, section: SettingsSection) {
+                let section = named.flatMap(SettingsSection.init(rawValue:))
+                switch named {
+                case nil, "overview": return (.overview, .general)
+                case "settings": return (.settings, .general)
+                case "prepaid": return (.prepaid, .general)
+                case "tokens": return (.tokens, .general)
+                case "league": return (.league, .general)
+                case "history": return (.history, .general)
+                case let name?: return section.map { (.settings, $0) } ?? (.detail(name), .general)
+                }
             }
-            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: page, section: section ?? .general)
-            // `--demo-width 640` draws the demo window that many points wide.
-            if let flag = arguments.firstIndex(of: "--demo-width"), arguments.indices.contains(flag + 1),
-               let width = Double(arguments[flag + 1]) {
-                window.setContentSize(NSSize(width: max(520, width), height: window.contentLayoutRect.height))
+            let opening = place(arguments.firstIndex(of: "--demo-page").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+            let window = makeDashboardWindow(title: "\(store.displayName) — Demo", opening: opening.page, section: opening.section)
+            // `--demo-width 640` and `--demo-height 1400` draw the demo window
+            // that many points wide and tall; a tall one shows what a page
+            // otherwise keeps under the fold.
+            func points(_ flag: String) -> Double? {
+                arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
             }
+            let size = window.contentLayoutRect.size
+            window.setContentSize(NSSize(width: points("--demo-width").map { max(520, $0) } ?? size.width,
+                                         height: points("--demo-height").map { max(420, $0) } ?? size.height))
             window.makeKeyAndOrderFront(nil)
             // Out of the pointer's reach: wherever it happens to rest, a picture
             // shows no hover.
             if arguments.contains("--demo-export") { window.setFrameOrigin(NSPoint(x: 0, y: -10_000)) }
             NSApp.activate(ignoringOtherApps: true)
             previewWindow = window
+            #if DEBUG
+            if let script {
+                // A script's `page` step opens a page as `--demo-page` does,
+                // in a view made anew, at the size the window has. It takes
+                // the names of the pages a demo has; the League is not one.
+                // Its `notch` step puts up the notch panel, which the demo
+                // otherwise leaves out, and opens it as
+                // `aiusage-dashboard://notch` does.
+                DemoDriver(script, window: window, pages: { [unowned self] in
+                    ["overview", "settings"] + SettingsSection.allCases.map(\.rawValue) + ["prepaid", "tokens", "history"]
+                        + store.cardProviders.map(\.id)
+                }, openPage: { [unowned self] name in
+                    let place = place(name)
+                    show(place.page, section: place.section, in: window, sized: window.contentRect(forFrameRect: window.frame).size)
+                }, showNotch: { [unowned self] open in
+                    guard open else {
+                        notchPanel?.stop()
+                        notchPanel = nil
+                        return .done
+                    }
+                    if notchPanel == nil {
+                        notchPanel = NotchPanelController(store: store, onAnyScreen: true)
+                        notchPanel?.start()
+                    }
+                    guard let notchPanel, notchPanel.isRunning else { return .noScreen }
+                    // Held open for the rest of the run, wherever the pointer goes.
+                    notchPanel.open(holdingFor: 86_400)
+                    return notchPanel.isOpen ? .done : .steppingAside
+                }).start()
+            }
+            #endif
             if let flag = ProcessInfo.processInfo.arguments.firstIndex(of: "--demo-export-notch"),
                ProcessInfo.processInfo.arguments.indices.contains(flag + 1) {
                 let path = ProcessInfo.processInfo.arguments[flag + 1]
@@ -3556,16 +3789,29 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             if let flag = ProcessInfo.processInfo.arguments.firstIndex(of: "--demo-export"),
                ProcessInfo.processInfo.arguments.indices.contains(flag + 1) {
                 let path = ProcessInfo.processInfo.arguments[flag + 1]
+                // `--demo-menu-bar all` makes the picture one of the menu bar
+                // item, which a demo otherwise leaves out, on a plain ground;
+                // `notched` is the one plan it shows beside a notch.
+                let menuBar = arguments.firstIndex(of: "--demo-menu-bar").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
                 // A moment for pages that lay out again once they know their width.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    window.contentView?.layoutSubtreeIfNeeded()
-                    // The frame view, so that the picture has the window's buttons.
-                    guard let view = window.contentView?.superview ?? window.contentView,
-                          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [store] in
+                    var picture = menuBar == nil ? window.picture() : nil
+                    if let menuBar {
+                        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+                            let item = menuBarImage(menuBarPlans(store.menuBarProviders, leastLeftOnly: menuBar == "notched"))
+                            let ground = NSImage(size: item.size)
+                            ground.lockFocus()
+                            NSColor.windowBackgroundColor.setFill()
+                            NSRect(origin: .zero, size: item.size).fill()
+                            item.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+                            ground.unlockFocus()
+                            picture = ground.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+                        }
+                    }
+                    guard let bitmap = picture else {
                         NSLog("Could not render demo preview")
                         exit(1)
                     }
-                    view.cacheDisplay(in: view.bounds, to: bitmap)
                     do {
                         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
                         try png.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -3598,7 +3844,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private func updateNotchPanel() {
         let wanted = NotchMode.wanted
         if wanted, notchPanel == nil {
-            notchPanel = NotchPanelController(store: store, openDashboard: { [weak self] in self?.showDashboard() })
+            notchPanel = NotchPanelController(store: store)
         }
         if wanted { notchPanel?.start() } else { notchPanel?.stop() }
         notchPanel?.applyPreferences()
@@ -3746,7 +3992,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         collectorHealthTimer?.invalidate()
         collectorHealthTimer = nil
         notchPanel?.stop()
-        collectorSupervisor?.stop()
+        collectorSupervisor?.stopBeforeQuit()
     }
 
     // Stopping drops the supervisor along with the collector it started; a
@@ -3792,21 +4038,22 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             // updated since the last one.
             prepareLaunch: {
                 let discovery = await findNodeRuntime()
+                // The health check has just failed, so whatever answers there
+                // is not a collector.
+                let portTaken = await Task.detached { loopbackPortIsTaken(collectorPort) }.value
                 return { id, onExit in
                     try launchBundledCollector(
                         with: discovery,
+                        portTaken: portTaken,
                         resourceURL: resourceURL,
                         id: id,
                         onExit: onExit
                     )
                 }
             },
-            onFailure: { message in
-                let displayMessage = message.contains(collectorLogDisplayPath)
-                    ? message
-                    : "\(message); see \(collectorLogDisplayPath)"
-                store.collectorFailure = displayMessage
-                NSLog("Bundled collector unavailable: %@", message)
+            onFailure: { failure in
+                store.collectorFailure = failure
+                NSLog("Bundled collector unavailable: %@", String(describing: failure))
             },
             onRecovery: {
                 store.collectorFailure = nil
@@ -3853,58 +4100,84 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
 
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
         // Beside a notch the menu bar has little room, and macOS hides an
         // item that does not fit instead of shortening it: six plans side by
         // side never showed at all. There the item carries only the plan with
         // the least left; clicking it still lists every plan.
         let screen = button.window?.screen ?? NSScreen.screens.first
-        let notched = screen?.auxiliaryTopRightArea != nil
-        let plans = store.menuBarProviders
-        // Least left wins; a ready plan with no reading sorts after the ones
-        // that have one, and a plan that isn't ready goes last.
-        func left(_ plan: UsageProvider) -> Double {
-            plan.state == "ready" ? plan.primaryWindow?.remainingPercent ?? 101 : 102
-        }
-        let shown = notched ? plans.min { left($0) < left($1) }.map { [$0] } ?? [] : plans
-        let values = shown.map { provider -> (UsageProvider, String) in
-            let value = provider.state == "ready"
-                ? provider.primaryWindow?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—"
-                : "—"
-            return (provider, value + (provider.state == "ready" && provider.isStale ? "*" : ""))
-        }
-        let width = values.reduce(CGFloat(8)) { total, item in
-            total + 18 + 4 + (item.1 as NSString).size(withAttributes: [.font: font]).width + 10
-        }
-        let image = NSImage(size: NSSize(width: max(width, 36), height: 24))
+        let plans = menuBarPlans(store.menuBarProviders, leastLeftOnly: screen?.auxiliaryTopRightArea != nil)
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            image.lockFocus()
-            var x: CGFloat = 4
-            if values.isEmpty {
-                ("AI" as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: NSColor.labelColor])
-            }
-            for (provider, value) in values {
-                let mark = NSRect(x: x, y: 3, width: 18, height: 18)
-                (BrandAssets.image(for: provider.id) ?? NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: provider.name))?.draw(in: mark)
-                // The marks are single-colour; tint them like the text so they
-                // stay visible on a dark menu bar.
-                NSColor.labelColor.set()
-                mark.fill(using: .sourceAtop)
-                x += 22
-                let color: NSColor = provider.state != "ready" ? .systemRed : provider.isStale ? .systemOrange : .labelColor
-                (value as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: color])
-                x += (value as NSString).size(withAttributes: [.font: font]).width + 10
-            }
-            image.unlockFocus()
+            button.image = menuBarImage(plans)
         }
-        image.isTemplate = false
         button.attributedTitle = NSAttributedString(string: "")
-        button.image = image
         button.imagePosition = .imageOnly
-        button.toolTip = store.providers.map { "\($0.name): " + tr("%@ left", formatPercent($0.primaryWindow?.remainingPercent)) + ($0.isStale ? " (\(tr("Stale")))" : "") }.joined(separator: "\n")
+        button.toolTip = store.cardProviders.map { "\($0.name): " + tr("%@ left", formatPercent(headlineRemaining($0))) + ($0.isStale ? " (\(tr("Stale")))" : "") }.joined(separator: "\n")
         button.setAccessibilityLabel(store.providers.isEmpty ? "AI Usage Dashboard" : button.toolTip)
         statusItem?.length = NSStatusItem.variableLength
     }
+}
+
+// The plans the menu bar item shows: all of them, or only the one with the
+// least left. A ready plan with no reading sorts after the ones that have one,
+// and a plan that isn't ready goes last.
+func menuBarPlans(_ plans: [UsageProvider], leastLeftOnly: Bool) -> [UsageProvider] {
+    guard leastLeftOnly else { return plans }
+    func left(_ plan: UsageProvider) -> Double {
+        plan.state == "ready" ? headlineRemaining(plan) ?? 101 : 102
+    }
+    return plans.min { left($0) < left($1) }.map { [$0] } ?? []
+}
+
+// The menu bar item's picture: each plan's mark, with the account's number
+// where a source has several, and what is left of the limit its card leads
+// with. Drawn in the colours of the appearance in force.
+@MainActor
+func menuBarImage(_ plans: [UsageProvider]) -> NSImage {
+    let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
+    let values = plans.map { provider -> (UsageProvider, String) in
+        let value = provider.state == "ready" ? formatPercent(headlineRemaining(provider)) : "—"
+        return (provider, value + (provider.state == "ready" && provider.isStale ? "*" : ""))
+    }
+    let width = values.reduce(CGFloat(8)) { total, item in
+        total + 18 + 4 + (item.1 as NSString).size(withAttributes: [.font: font]).width + 10
+    }
+    let image = NSImage(size: NSSize(width: max(width, 36), height: 24))
+    image.lockFocus()
+    var x: CGFloat = 4
+    if values.isEmpty {
+        ("AI" as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: NSColor.labelColor])
+    }
+    for (provider, value) in values {
+        let mark = NSRect(x: x, y: 3, width: 18, height: 18)
+        (BrandAssets.image(for: provider.id) ?? NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: provider.name))?.draw(in: mark)
+        // The marks are single-colour; tint them like the text so they
+        // stay visible on a dark menu bar.
+        NSColor.labelColor.set()
+        mark.fill(using: .sourceAtop)
+        if let number = provider.accountNumber, let context = NSGraphicsContext.current?.cgContext {
+            // A disc in the mark's corner with the number cut out of it, and a
+            // gap cut around the disc, as on the cards.
+            let disc = NSRect(x: mark.maxX - 8, y: mark.minY - 2, width: 10, height: 10)
+            context.setBlendMode(.clear)
+            NSBezierPath(ovalIn: disc.insetBy(dx: -1, dy: -1)).fill()
+            context.setBlendMode(.normal)
+            NSBezierPath(ovalIn: disc).fill()
+            context.setBlendMode(.destinationOut)
+            let digit = String(number) as NSString
+            let digitFont = NSFont.systemFont(ofSize: 8, weight: .heavy)
+            let size = digit.size(withAttributes: [.font: digitFont])
+            digit.draw(at: NSPoint(x: disc.midX - size.width / 2, y: disc.midY - size.height / 2),
+                       withAttributes: [.font: digitFont, .foregroundColor: NSColor.black])
+            context.setBlendMode(.normal)
+        }
+        x += 22
+        let color: NSColor = provider.state != "ready" ? .systemRed : provider.isStale ? .systemOrange : .labelColor
+        (value as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: color])
+        x += (value as NSString).size(withAttributes: [.font: font]).width + 10
+    }
+    image.unlockFocus()
+    image.isTemplate = false
+    return image
 }
 
 @main

@@ -103,12 +103,16 @@ struct CardRail<Content: View>: View {
 private struct RailEdges: View {
     let before: Bool
     let after: Bool
+    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
+        // The row is mirrored right to left, but a gradient's points are not:
+        // `.leading` is the left there too.
+        let leftToRight = direction == .leftToRight
         HStack(spacing: 0) {
-            fade(on: before, from: .leading)
+            fade(on: before, from: leftToRight ? .leading : .trailing)
             Color.black
-            fade(on: after, from: .trailing)
+            fade(on: after, from: leftToRight ? .trailing : .leading)
         }
         .animation(.easeOut(duration: 0.18), value: before)
         .animation(.easeOut(duration: 0.18), value: after)

@@ -77,4 +77,18 @@ final class UsageHistoryTests: XCTestCase {
         await history.load(.week, demo: [])
         XCTAssertTrue(history.failed)
     }
+
+    func testTheDateAxisKeepsOnlyTheLabelsItHasRoomFor() {
+        let day = 86_400.0
+        let start = Date(timeIntervalSince1970: 1_800_000_000), end = start.addingTimeInterval(7 * day)
+        let midnights = (0...7).map { start.addingTimeInterval(Double($0) * day) }
+        // 700 points for seven days: 100 a day, and a label needs 60.
+        let wide = axisTicks(midnights, from: start, to: end, plotWidth: 700, labelWidth: 60)
+        XCTAssertEqual(wide, Array(midnights[0...6]))
+        // 210 points: 30 a day, so every second midnight, and none whose label
+        // would run past the end.
+        let narrow = axisTicks(midnights, from: start, to: end, plotWidth: 210, labelWidth: 60)
+        XCTAssertEqual(narrow, [midnights[1], midnights[3], midnights[5]])
+        XCTAssertEqual(axisTicks(midnights, from: start, to: end, plotWidth: 0, labelWidth: 60), [])
+    }
 }

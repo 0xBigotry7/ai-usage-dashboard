@@ -35,7 +35,7 @@ enum UpdateMode: String, CaseIterable, Identifiable {
 
     var help: String {
         switch self {
-        case .remind: return tr("Look once a day and tell me when there is a new version")
+        case .remind: return tr("Look once a day and notify me of a new version; it also shows here if notifications are off")
         case .install: return tr("Look once a day and install new versions by itself")
         case .manual: return tr("Look only when I click Check for updates")
         }
@@ -66,6 +66,19 @@ enum UpdateCheck {
             if a != b { return a > b }
         }
         return false
+    }
+
+    // The release to offer: a newer one that was not skipped.
+    static func offer(of latest: UpdateOffer?, current: String, skipped: String?) -> UpdateOffer? {
+        guard let latest, isNewer(latest.version, than: current), latest.version != skipped else { return nil }
+        return latest
+    }
+
+    // Whether a version found is installed without being asked for: only in
+    // that mode, only while nobody is at the app, since installing closes its
+    // windows, and not a version that has already failed to install.
+    static func installsByItself(_ version: String, mode: UpdateMode, inUse: Bool, failed: String?) -> Bool {
+        mode == .install && !inUse && version != failed
     }
 
     static func numbers(_ version: String) -> [Int] {
@@ -209,7 +222,7 @@ final class Updater: ObservableObject {
     @Published private(set) var phase = Phase.idle
     // A newer release that hasn't been skipped.
     @Published private(set) var offer: UpdateOffer?
-    // The latest release as of a check since launch, newer or not.
+    // The latest release as of the last check that read one, newer or not.
     @Published private(set) var latest: UpdateOffer?
     @Published private(set) var lastChecked: Date?
     @Published private(set) var problem: String?
@@ -231,6 +244,7 @@ final class Updater: ObservableObject {
     private static let skippedKey = "updates.skippedVersion"
     private static let remindedKey = "updates.remindedVersion"
     private static let installingKey = "updates.installingVersion"
+    private static let failedKey = "updates.failedVersion"
     private static let byItselfKey = "updates.installedByItself"
     // The collector the app runs; a new copy can't start its own until it's gone.
     private static let collectorPort = "4317"
@@ -248,7 +262,16 @@ final class Updater: ObservableObject {
            let version = ProcessInfo.processInfo.environment["USAGE_HUB_DEMO_UPDATE"],
            let page = URL(string: "https://github.com/\(repository)/releases") {
             offer = UpdateOffer(version: version, publishedAt: nil, notes: [], page: page, archive: page, checksum: nil)
+        } else if let cached = defaults.data(forKey: Self.cachedReleaseKey) {
+            // What the last check found still holds after a relaunch; the
+            // next check is up to a day away.
+            take(try? UpdateCheck.offer(from: cached))
         }
+    }
+
+    private func take(_ found: UpdateOffer?) {
+        latest = found
+        offer = UpdateCheck.offer(of: found, current: current, skipped: defaults.string(forKey: Self.skippedKey))
     }
 
     var mode: UpdateMode {
@@ -281,7 +304,9 @@ final class Updater: ObservableObject {
     }
 
     private func installUnasked(_ offer: UpdateOffer) async {
-        guard mode == .install, !NSApp.isActive else { return }
+        let inUse = NSApp.isActive || NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+        guard UpdateCheck.installsByItself(offer.version, mode: mode, inUse: inUse,
+                                           failed: defaults.string(forKey: Self.failedKey)) else { return }
         await install(offer, byItself: true)
     }
 
@@ -322,13 +347,11 @@ final class Updater: ObservableObject {
             } else {
                 throw UpdateFailure.serverError(status)
             }
-            latest = found
-            let newer = found.flatMap { UpdateCheck.isNewer($0.version, than: current) ? $0 : nil }
             lastChecked = .now
             defaults.set(lastChecked, forKey: Self.checkedKey)
             phase = .idle
-            if asked, newer != nil { defaults.removeObject(forKey: Self.skippedKey) }
-            offer = newer?.version == defaults.string(forKey: Self.skippedKey) ? nil : newer
+            if asked { defaults.removeObject(forKey: Self.skippedKey) }
+            take(found)
             if let offer, !asked {
                 remind(offer)
                 await installUnasked(offer)
@@ -393,6 +416,9 @@ final class Updater: ObservableObject {
         phase = .downloading
         var staged: URL?
         do {
+            // Before the download: a folder that can't be written won't take it.
+            let folder = Bundle.main.bundleURL.deletingLastPathComponent()
+            guard FileManager.default.isWritableFile(atPath: folder.path) else { throw UpdateFailure.readOnly(folder.path) }
             let app = try await Self.stage(offer, bundleID: Bundle.main.bundleIdentifier ?? "",
                                            team: Self.signingTeam(of: Bundle.main.bundleURL))
             staged = app
@@ -402,6 +428,8 @@ final class Updater: ObservableObject {
             if let staged { Self.discard(staged) }
             phase = .idle
             problem = (error as? UpdateFailure)?.message ?? error.localizedDescription
+            // Not tried again every hour; Update now still tries.
+            if byItself { defaults.set(offer.version, forKey: Self.failedKey) }
         }
     }
 
@@ -498,8 +526,6 @@ final class Updater: ObservableObject {
 
     private func handOver(to staged: URL, version: String, byItself: Bool) throws {
         let target = Bundle.main.bundleURL
-        let folder = target.deletingLastPathComponent()
-        guard FileManager.default.isWritableFile(atPath: folder.path) else { throw UpdateFailure.readOnly(folder.path) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         // `-g` leaves the app in the background.
@@ -517,29 +543,40 @@ final class Updater: ObservableObject {
         guard let version = defaults.string(forKey: Self.installingKey) else { return }
         defaults.removeObject(forKey: Self.installingKey)
         if version == current {
-            notify(id: "update-installed-\(version)", title: tr("Updated to %@", version), body: nil)
+            Task { await notify(id: "update-installed-\(version)", title: tr("Updated to %@", version), body: nil) }
         } else {
             problem = tr("Couldn't install version %@. Try again, or download it from the release page.", version)
+            defaults.set(version, forKey: Self.failedKey)
         }
     }
 
-    // One notification per version, and only where notifications are allowed.
+    // One notification per version, counted once it has been sent. Remind me
+    // is a request to be told, so the first version found asks for permission
+    // if nothing has asked yet.
     private func remind(_ offer: UpdateOffer) {
         guard defaults.string(forKey: Self.remindedKey) != offer.version else { return }
-        defaults.set(offer.version, forKey: Self.remindedKey)
-        notify(id: "update-\(offer.version)", title: tr("Version %@ is available", offer.version),
-               body: tr("Open General in Settings to update."))
-    }
-
-    private func notify(id: String, title: String, body: String?) {
+        let asks = mode == .remind
         Task {
             let center = UNUserNotificationCenter.current()
-            guard await center.notificationSettings().authorizationStatus == .authorized else { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            if let body { content.body = body }
-            try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+            if asks, await center.notificationSettings().authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
+            if await notify(id: "update-\(offer.version)", title: tr("Version %@ is available", offer.version),
+                            body: tr("Open General in Settings to update.")) {
+                defaults.set(offer.version, forKey: Self.remindedKey)
+            }
         }
+    }
+
+    // Whether it was sent: only where notifications are allowed.
+    @discardableResult
+    private func notify(id: String, title: String, body: String?) async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .authorized else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        if let body { content.body = body }
+        return (try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))) != nil
     }
 }
 
@@ -609,7 +646,9 @@ struct UpdateSettings: View {
         guard updater.offer == nil else { return tr("Checked %@", when) }
         // Its date shows why there is nothing newer: work that has not been
         // released yet is not an update.
-        guard let latest = updater.latest, let released = latest.publishedAt else { return tr("Checked %@ · up to date", when) }
+        // With no release on record there is nothing to be up to date with.
+        guard let latest = updater.latest else { return tr("Checked %@", when) }
+        guard let released = latest.publishedAt else { return tr("Checked %@ · up to date", when) }
         return tr("Checked %@ · the latest release is %@, from %@", when, latest.version,
                   released.formatted(.dateTime.month().day().locale(locale)))
     }

@@ -69,7 +69,7 @@ struct LeagueCommunity: View {
                     ? tr("Self-reported scores. The service sees your IP. Use one client only.")
                     : tr("Read only. Check the distribution without sending a score or credential. The service sees your IP."))
                 if let tokens, tokens > 0 {
-                    Text(tr(partial ? "Observed UTC tokens · %@ · partial" : "Observed UTC tokens · %@",tokens.formatted()))
+                    Text(tr(partial ? "Observed UTC tokens · %@ · partial" : "Observed UTC tokens · %@",tokens.formatted(.number.locale(AppLanguage.current.locale))))
                 } else { Text(tr("Waiting for UTC counters.")) }
                 if let board { comparison(board) }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
@@ -175,7 +175,7 @@ struct LeagueCommunity: View {
         } message: { choice in
             Text(choice == 2 ? tr("Deletes every period for this Mac credential.") :
                  "league-api.sailinglabs.ai · " + period + " UTC · " +
-                 tr("%@ tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client.",((tokens ?? 0)/1000*1000).formatted()))
+                 tr("%@ tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client.",((tokens ?? 0)/1000*1000).formatted(.number.locale(AppLanguage.current.locale))))
         }
     }
 
