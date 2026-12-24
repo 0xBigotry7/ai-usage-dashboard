@@ -43,9 +43,20 @@ struct LeagueExplorer: NSViewRepresentable {
         func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
             guard message.frameInfo.isMainFrame,let view=message.webView,view.url==Self.home,
                   let body=message.body as? String else { return }
-            if body.hasPrefix("png:") {
-                guard body.utf8.count<10_000_000,let data=Data(base64Encoded:String(body.dropFirst(4))),
+            if let action=["png:","copy:","share:"].first(where:body.hasPrefix) {
+                guard body.utf8.count<10_000_000,let data=Data(base64Encoded:String(body.dropFirst(action.count))),
                       data.starts(with:[137,80,78,71,13,10,26,10]) else { return }
+                if action=="copy:" {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setData(data,forType:.png)
+                    return
+                }
+                if action=="share:" {
+                    guard let image=NSImage(data:data),let window=view.window else { return }
+                    let pointer=view.convert(window.mouseLocationOutsideOfEventStream,from:nil)
+                    NSSharingServicePicker(items:[image]).show(relativeTo:NSRect(origin:pointer,size:.zero),of:view,preferredEdge:.minY)
+                    return
+                }
                 let panel=NSSavePanel()
                 panel.allowedContentTypes=[.png]
                 panel.nameFieldStringValue="AI-Usage-League.png"
@@ -56,7 +67,7 @@ struct LeagueExplorer: NSViewRepresentable {
             }
             guard body=="ready" else { return }
             let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"check":($0.check as Any?) ?? NSNull(),"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
-            let input:[String:Any]=["native":true,"initialTab":tab,"retainedDates":report.retainedDates ?? [],"rows":rows,"partial":report.partial,"language":language]
+            let input:[String:Any]=["native":true,"pictures":true,"initialTab":tab,"retainedDates":report.retainedDates ?? [],"rows":rows,"partial":report.partial,"language":language]
             view.callAsyncJavaScript("window.atlasReceive(input)",arguments:["input":input],in:nil,in:.page,completionHandler:nil)
         }
     }

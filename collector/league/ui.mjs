@@ -1,8 +1,10 @@
 import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import {awards, showAwards} from './awards.mjs';
-import { sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
-import { compact, draw } from './poster.mjs';
+import { compact, sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
+import { cardWords, drawCard } from './card.mjs';
+import { canCopy, canShare, copyPicture, savePicture, sharePicture } from './share.mjs';
+import { translator } from './atlas/language.mjs';
 const $ = (id) => document.getElementById(id);
 const put = (id, value) => {
   $(id).textContent = value;
@@ -84,6 +86,30 @@ function modal(id) {
     el.hidden = el.id !== id;
   $('sheet').showModal();
 }
+// What the last line says instead of the active days.
+function cardNote() {
+  const daily = report.period.length > 7, fee = $('fee').valueAsNumber;
+  if ($('focus').value === 'value')
+    return 'About ' + money(report.value) + ' at list prices' + (!daily && fee > 0 ? ' · ' + (report.value / fee).toFixed(2) + '× the fee' : '');
+  if ($('focus').value === 'benchmark')
+    return daily
+      ? 'About ' + money(report.value) + ' · median $29 · Viberank 2026'
+      : (report.total / 51e6).toFixed(2) + '× the 51M median · Jellyfish Q1 2026';
+  return rank;
+}
+function drawPoster() {
+  const { period, total, awards: earned, partial } = report, month = period.length === 7;
+  drawCard($('poster'), {
+    title: 'AI Usage League',
+    period: (month ? new Date(period).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : period) + ' · UTC',
+    start: month ? period + '-01' : period,
+    span: month ? new Date(Date.UTC(+period.slice(0, 4), +period.slice(5), 0)).getUTCDate() : 1,
+    total, days: earned.days, activeDays: earned.days.length, run: earned.longest,
+    models: Object.entries(report.byModel).map(([name, tokens]) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens),
+    badges: earned.badges.map((badge) => badge[3]),
+    note: cardNote(), sample, partial,
+  }, { format: $('format').value, words: cardWords(translator('en')) });
+}
 function paint() {
   const focus = $('focus');
   focus.options[1].disabled =
@@ -93,17 +119,9 @@ function paint() {
     !report.total ||
     (!index && report.priced !== report.total);
   if (focus.selectedOptions[0].disabled) focus.value = 'raw';
-  draw(
-    $('poster'),
-    report,
-    report.awards.theme,
-    sample,
-    rank,
-    focus.value,
-    $('fee').valueAsNumber,
-  );
+  drawPoster();
   showAwards($('awards'), report.awards, report.total);
-  $('download').disabled = $('share').disabled = !report.total;
+  $('copy').disabled = $('download').disabled = $('share').disabled = !report.total;
   put(
     'shareStatus',
     sample
@@ -413,29 +431,25 @@ $('import').onchange = async (e) => {
   }
   e.target.value = '';
 };
-const png = () =>
-  new Promise((resolve) => $('poster').toBlob(resolve, 'image/png'));
-const name = () =>
-  'AI-Usage-League-' + report.period + (sample ? '-sample' : '') + '.png';
-$('download').onclick = async () => download(await png(), name());
-$('share').onclick = async () => {
-  const file = new File([await png()], name(), { type: 'image/png' });
+const pictureName = () =>
+  'AI-Usage-League-' + report.period + (sample ? '-sample' : '') + '-' + $('format').value + '.png';
+$('copy').hidden = !canCopy();
+$('share').hidden = !canShare();
+$('format').onchange = drawPoster;
+$('download').onclick = () => savePicture($('poster'), pictureName());
+$('copy').onclick = async () => {
   try {
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file] });
-      return;
-    }
-    if (navigator.clipboard?.write && window.ClipboardItem) {
-      await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': file }),
-      ]);
-      put('shareStatus', 'Image copied. Paste it into your post.');
-      return;
-    }
-    download(file, name());
-  } catch (e) {
-    if (e.name !== 'AbortError')
-      put('shareStatus', 'Use Save PNG to share this card.');
+    await copyPicture($('poster'));
+    put('shareStatus', 'Copied. Paste it into your post.');
+  } catch {
+    put('shareStatus', 'Copying did not work here. Save the PNG instead.');
+  }
+};
+$('share').onclick = async () => {
+  try {
+    await sharePicture($('poster'), pictureName());
+  } catch {
+    put('shareStatus', 'Sharing did not work here. Save the PNG instead.');
   }
 };
 

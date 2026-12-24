@@ -346,7 +346,8 @@ h2,.item b,.metric b,.series,.record,.versus,.modelRow,.tools button{overflow-wr
 .share{font-size:11px;min-height:22px;padding:2px 7px}
 .meta .share{margin-inline-start:auto}
 #hero .meta{justify-content:start}
-article:has(canvas[width="1200"]) canvas{max-height:57vh;width:auto;justify-self:center}
+article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;justify-self:center}
+.shapes{justify-content:center}
 #scope .rangeBox{position:relative}
 #scope .rangeBox span{display:none}
 @media(min-width:951px){

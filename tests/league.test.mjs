@@ -304,7 +304,7 @@ test('Kimi and Antigravity count real components once and keep local labels off 
 
 test('League levels use raw period tokens, badges require distinct sources, days and known models', async () => {
   const { awards } = await import('../collector/league/awards.mjs');
-  for (const [total, level] of [[0,0],[1,1],[99999999,1],[100000000,2],[999999999,2],[1e9,3]]) {
+  for (const [total, level] of [[0,0],[1,1],[99999999,1],[100000000,2],[999999999,2],[1e9,3],[9999999999,3],[1e10,4]]) {
     assert.equal(awards([{...fixture,total}],month).level,level);
   }
   const rows = Array.from({length:7},(_,i)=>({
@@ -312,7 +312,8 @@ test('League levels use raw period tokens, badges require distinct sources, days
     model:['kimi-k3','gpt-5.4','gemini-3.5-flash'][i%3],total:2e9,
   }));
   const all = awards(rows,'2026-01');
-  assert.equal(all.level,3);
+  assert.equal(all.level,4);
+  assert.equal(all.longest,7);
   assert.equal(all.badges.filter(b=>b[3]).length,6);
   const gap = awards(rows.filter((_,i)=>i!==3).map(r=>({...r,model:'other'})),'2026-01');
   assert.equal(gap.badges.filter(b=>b[3]).length,4);
