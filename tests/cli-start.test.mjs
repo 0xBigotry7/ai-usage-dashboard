@@ -75,8 +75,12 @@ async function freePort() {
 
 const listening = (port) => new Promise((resolve) => {
   const socket = connect(port, "127.0.0.1");
-  socket.once("connect", () => resolve(true)).once("error", () => resolve(false));
-  socket.once("close", () => socket.destroy());
+  socket.once("error", () => resolve(false));
+  // Left open, it keeps this file running for ever on Node 22 and 24.
+  socket.once("connect", () => {
+    socket.destroy();
+    resolve(true);
+  });
 });
 
 // The home directory is empty and the one source left on is typed in by hand,
