@@ -82,8 +82,8 @@ export const sleepWatch = createSleepWatch();
 
 // What the collector does about sleep, in one call: the watch runs, and every
 // wake is followed by its rounds.
-export function watchForWakes(round, { watch = sleepWatch, ...rounds } = {}) {
-  const wakeRounds = createWakeRounds(round, rounds);
+export function watchForWakes(round, { watch = sleepWatch, ...pacing } = {}) {
+  const wakeRounds = createWakeRounds(round, pacing);
   watch.start(() => void wakeRounds.start());
   return {
     stop() {

@@ -149,9 +149,12 @@ export function createProviderRefreshCoordinator({
     }
 
     let result = await collectOnce(adapter, env);
+    let answered = Boolean(result?.[SERVER_ANSWERED]);
     if (isTransientError(result)) {
       await wait(retryDelayMs);
       result = await collectOnce(adapter, env);
+      // A retry that gets no answer does not take back the one before it.
+      answered ||= Boolean(result?.[SERVER_ANSWERED]);
     }
     state.attemptedAt = currentTime();
 
@@ -163,7 +166,7 @@ export function createProviderRefreshCoordinator({
     if (
       state.lastResult &&
       result?.state !== "ready" &&
-      !result?.[SERVER_ANSWERED] &&
+      !answered &&
       (isTransientError(result) || result?.state !== state.lastResult.state) &&
       sleptSince(nowMs - wakeGraceMs)
     ) {
@@ -176,7 +179,7 @@ export function createProviderRefreshCoordinator({
     }
 
     state.failureCount += 1;
-    state.failureAnswered = Boolean(result[SERVER_ANSWERED]);
+    state.failureAnswered = answered;
     const backoffIndex = Math.min(
       state.failureCount - 1,
       Math.max(0, backoffMs.length - 1),

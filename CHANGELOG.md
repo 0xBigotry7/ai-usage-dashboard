@@ -137,8 +137,8 @@ the version links below resolve once their tags are pushed.
   longer holds back fresh usage.
 - Closing the lid no longer turns sources to **Unavailable**. Requests cut off
   by sleep aren't counted as failures, and a source whose request got no answer
-  is asked again as soon as the Mac wakes instead of up to 30 minutes later. A
-  rate limit or a server error is still waited out in full, however often the
+  is asked again as soon as the Mac wakes instead of up to 30 minutes later. An
+  HTTP 429 or 5xx from the vendor is still waited out in full, however often the
   Mac wakes. Claude's stored-token route sends its request again after a wake,
   instead of holding on to the failure of one that sleep cut off for 15 minutes.
 - Grok Build: a billing period with no usage yet is read as 0% used instead of

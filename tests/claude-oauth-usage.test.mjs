@@ -184,7 +184,10 @@ test("the Claude cards carry the usage endpoint's own refusal apart from a reque
   globalThis.fetch = async () => new Response("{}", { status: 429 });
   const fable = await collectClaudeFableUsage(env);
   assert.equal(fable.state, "error");
-  assert.equal(fable[SERVER_ANSWERED], true);
+  // The mark is the collector's own: a client is sent the card without it.
+  const { [SERVER_ANSWERED]: answered, ...shown } = fable;
+  assert.equal(answered, true);
+  assert.equal(JSON.stringify(fable), JSON.stringify(shown));
   assert.equal((await collectClaudeCodeUsage(env))[SERVER_ANSWERED], true);
   // With local logs the Claude card is put together another way.
   await mkdir(join(dir, "projects"));
@@ -196,6 +199,21 @@ test("the Claude cards carry the usage endpoint's own refusal apart from a reque
   assert.equal(unanswered.state, "error");
   assert.equal(unanswered[SERVER_ANSWERED], false);
   assert.equal((await collectClaudeCodeUsage(env))[SERVER_ANSWERED], false);
+
+  // Nor did the endpoint answer when the collector worked the failure out on
+  // this Mac: a stored token that has run out, a command line that won't start.
+  const expired = await claudeProfile(Date.now() - HOUR);
+  const lapsed = await collectClaudeFableUsage(expired.env);
+  assert.equal(lapsed.state, "auth_error");
+  assert.equal(lapsed[SERVER_ANSWERED], false);
+  resetClaudeCliUsageCache();
+  const failed = await collectClaudeFableUsage({
+    USAGE_HUB_CLAUDE_BIN: join(dir, "missing"),
+    USAGE_HUB_CLAUDE_SIGNIN_DIR: dir,
+    PATH: process.env.PATH,
+  });
+  assert.equal(failed.state, "error");
+  assert.equal(failed[SERVER_ANSWERED], false);
 });
 
 // A stand-in for the claude executable: it answers the get_usage control
