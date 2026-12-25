@@ -38,12 +38,27 @@ struct TokscaleBoard: Decodable {
     }
 }
 
-private struct TokscaleState: Decodable {
+struct TokscaleState: Decodable {
     let enabled, busy, failed: Bool
     /// Nobody has agreed to the downloads or refused them yet.
     let undecided: Bool?
     let last: Int
     let boards: [TokscaleBoard]
+    /// nil from a collector that knows only Tokscale.
+    let world: GlobalBoard?
+
+    enum Question { case tokscale, allThree, theTwoOthers }
+    /// What is still to be asked before anything is downloaded. An earlier yes
+    /// to Tokscale does not cover the two other sites.
+    var question: Question? {
+        if undecided == true { return world == nil ? .tokscale : .allThree }
+        return enabled && world?.decision == .undecided ? .theTwoOthers : nil
+    }
+
+    /// The Global board, for the month it covers and once it was agreed to.
+    func board(for period: String) -> GlobalBoard? {
+        world.flatMap { enabled && $0.decision == .on && $0.period == period ? $0 : nil }
+    }
 }
 
 struct LeagueTokscale: View {

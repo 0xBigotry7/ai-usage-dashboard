@@ -10,8 +10,12 @@ struct LeagueSeason: Equatable {
     let tied: Int
     let local: Bool
     let partial: Bool
+    /// On the Global board, whose field is not Tokscale's.
+    let global: Bool
+    /// People ahead may be missing from the field.
+    let atBest: Bool
 
-    init?(period:String, rank:Int, size:Int, tied:Int, local:Bool, partial:Bool = false) {
+    init?(period:String, rank:Int, size:Int, tied:Int, local:Bool, partial:Bool = false, global:Bool = false, atBest:Bool = false) {
         guard size > 1, size < 1_000_000_000, rank > 0, rank <= size,
               tied > 0, tied <= size - rank + 1, local || (size >= 20 && !partial) else { return nil }
         self.period = period
@@ -20,14 +24,17 @@ struct LeagueSeason: Equatable {
         self.tied = tied
         self.local = local
         self.partial = partial
+        self.global = global
+        self.atBest = atBest
     }
 
+    /// A place that is only "at best" earns none: the history keeps the highest one for good.
     var medal: Int? {
-        [1,5,10].first { (rank + tied - 1) * 100 <= size * $0 }
+        atBest ? nil : [1,5,10].first { (rank + tied - 1) * 100 <= size * $0 }
     }
     var day: Bool { period.count == 10 }
-    var key: String { "League.season.v1." + (local ? "local." : "community.") + (day ? "day" : "month") }
-    var source: String { local ? "TOKSCALE  /  LOCAL ESTIMATE" : "AI USAGE LEAGUE  /  COMMUNITY" }
+    var key: String { "League.season.v1." + (global ? "global." : local ? "local." : "community.") + (day ? "day" : "month") }
+    var source: String { global ? "GLOBAL BOARD  /  LOCAL ESTIMATE" : local ? "TOKSCALE  /  LOCAL ESTIMATE" : "AI USAGE LEAGUE  /  COMMUNITY" }
     static let install = "https://github.com/0xBigotry7/ai-usage-dashboard#quick-start"
 
     struct Visit: Codable {
@@ -130,7 +137,7 @@ struct LeagueChallengeCard: View {
                 Text("#\(season.rank)").font(.system(size:58,weight:.semibold,design:.rounded))
                 Text("/  \(season.size)").font(.system(size:25,design:.rounded)).foregroundStyle(.white.opacity(0.7))
             }.lineLimit(1).minimumScaleFactor(0.65)
-            Text(season.period + " UTC" + (season.tied > 1 ? "   ·   TIED" : "") + (season.partial ? "   ·   PARTIAL LOGS" : ""))
+            Text(season.period + " UTC" + (season.tied > 1 ? "   ·   TIED" : "") + (season.partial ? "   ·   PARTIAL LOGS" : "") + (season.atBest ? "   ·   AT BEST" : ""))
                 .font(.system(size:12,design:.monospaced)).foregroundStyle(.white.opacity(0.8))
             Spacer()
             Rectangle().fill(seal.accent.opacity(0.35)).frame(height:1)
@@ -166,7 +173,7 @@ struct LeagueChallenge: View {
             HStack(spacing:14) {
                 badge.frame(width:94,height:94)
                 VStack(alignment:.leading,spacing:5) {
-                    Text(season.day ? tr("Daily season") : tr("Monthly season"))
+                    Text((season.global ? tr("Global board") + "  ·  " : "") + (season.day ? tr("Daily season") : tr("Monthly season")))
                         .font(.caption).foregroundStyle(badge.accent)
                     Text(season.medal.map { tr("Top %d%%", $0) } ?? tr("Challenger")).font(.title2.bold())
                     Text((previous.map { ($0 > season.rank ? "↑ " : "↓ ") + String(abs($0-season.rank)) } ?? tr("First result")) +
@@ -211,13 +218,13 @@ struct LeagueChallenge: View {
     }
     private var invitation: String {
         let summary = "\(season.source) · \(season.period) UTC · #\(season.rank)/\(season.size)"
-        let text = summary + (season.partial ? " · Partial logs" : "")
+        let text = summary + (season.partial ? " · Partial logs" : "") + (season.atBest ? " · At best" : "")
         return [text,tr("Try AI Usage Dashboard"),LeagueSeason.install].joined(separator:"\n")
     }
     private func save() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "League-Challenge-" + season.period + ".png"
+        panel.nameFieldStringValue = "League-" + (season.global ? "Global-" : "") + "Challenge-" + season.period + ".png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let renderer = ImageRenderer(content:LeagueChallengeCard(season:season))
         renderer.scale = 2.5
