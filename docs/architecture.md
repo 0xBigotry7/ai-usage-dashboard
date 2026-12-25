@@ -101,7 +101,7 @@ its plan's card and its own source is marked `mergedInto`.
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
 | `GET /league/…` | AI Usage League | its web page, scripts and the offline model catalog |
 | `POST /league/scan/<source>` | AI Usage League | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
-| `POST /league/tokscale/<open\|status\|on\|off\|refresh>` | AI Usage League | the downloaded public standings, and the switch that pauses the download |
+| `POST /league/tokscale/<status\|on\|off\|refresh>` | AI Usage League | the downloaded public standings, and the switch that pauses the download |
 | `POST /league/page/…`, `/league/profile/<name>`, `/league/avatar/<id>` | AI Usage League | one page of public standings, a public profile, and a picture, fetched from Tokscale and GitHub while downloads are on |
 | `GET /healthz` | the macOS app and `ai-usage-hub` | version, the computer's name and the time of the last snapshot |
 

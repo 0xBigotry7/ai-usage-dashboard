@@ -87,11 +87,50 @@ Choose **Open graph JSON**. Keep the source file private as it may include metad
 - Use **2D** or **3D** on the calendar and select a day for details. Long selections show the most recent year on the calendar. History retains the selected range. Trends offer daily values and 7 or 30 day averages over observed days. Charts group smaller series under Others. Cost controls appear for records with price data.
 - The five token categories are disjoint. Public reasoning is its own category. Where local output includes a known reasoning count, subtract it from displayed output once. Missing reasoning cannot be inferred. Inconsistent splits are hidden. Totals include cache.
 - **Devices** groups local data and each separately imported League report. Use one export per device. Duplicate session, day, source and model entries count only the larger total. Imported labels are local placeholders, not stable hardware identities. On Mac, scan local logs before importing. A fresh scan replaces the displayed report.
-- **Achievements** uses the current period. Select a badge to inspect the requirement. Titan requires 10 billion observed tokens. **Share card** previews a local PNG with the selected total, the three most used models, badges and active days, in the language of the page. No automatic sharing occurs. Check the image before sending it.
+- **Achievements** uses the current period. Select a badge to inspect the requirement. Titan requires 10 billion observed tokens. **Share card** previews a local PNG with the selected total, a [title](#titles), the three most used models, badges and active days, in the language of the page. No automatic sharing occurs. Check the image before sending it.
+
+## Titles
+
+A share card of your own usage prints a title: one dry remark on how the period was worked, with the figures behind it. It is worked out on this device from the counters alone, and volume never earns one, apart from the first two. The share dialog offers every title the period has earned and **No title**. A public profile gets none.
+
+The rules are checked in this order, and the first that holds is printed. *Active* means a UTC day with tokens. The *span* is the days of the period so far; today counts once it has a record. A period under 7 days has no title.
+
+| Title | 称号 | Rule |
+| --- | --- | --- |
+| Hello, World | 打了个招呼 | Under 10,000 tokens |
+| Hand-Rolled | 古法编程 | Under 1 million tokens |
+| Under New Management | 换主力了 | Span of 14 days or more. One tool has 60% of the first half, another 60% of the second. Each half has 3 active days and 15% of the tokens |
+| Unexplained Absence | 断线重连 | Span of 21 days or more, with 10 days in a row without a record between active days |
+| Scaled Up | 加更 | Twice the tokens of the same number of days before, or more |
+| Touching Grass | 大睡特睡 | Half the tokens of the same number of days before, or fewer |
+| Deadline-Driven | DDL 驱动 | A finished calendar month with half its tokens in the last 7 days |
+| Big-Bang Release | 一波流 | One day has 40% |
+| Early Promise | 高开低走 | The first 7 days have half, the last 7 a tenth or less |
+| No Diff | 不吃压力 | Within 5% of the same number of days before |
+| Middle Manager | 带团队了 | 3 tools or more with 10% each |
+| Dual Boot | 双持 | The second tool has 35% |
+| Round-Robin | 负载均衡 | 4 models or more with 5% each, none above half |
+| Vendor Lock-In | 全家桶 | One maker has 95%, over 3 models or more |
+| Rare Sighting | 偶现 | Active on a quarter of the days or fewer |
+| The Regular | 日更 | Active on 90% of the days |
+| Straight to Prod | 直接全量 | A model new in the period has 60% of the tokens since its first day |
+| Canary Release | 灰度发布 | A model new in the period has 5% to 30% since then, and the main model stayed |
+| Overthinker | 已深度思考 | 60% of the output is reasoning, for tools that report it |
+| The Re-reader | 缓存友好型 | 97% are cache reads |
+| Bus Factor: 1 | 单点故障 | One model has 95% |
+| Suspiciously Normal | 纯过日子人 | None of the above |
+| p50 | 中位数本人 | Offered, never printed unasked: within 10% of the published weekly median |
+| Half a Length | 半个身位 | Offered, never printed unasked: under a day of your own usage from the next place in a circle opened in this window |
+
+Titles about the trend or the days need a span of 14 days or more, Early Promise 21, and all of them enough active days and tokens to mean something. [`titles.mjs`](../collector/league/titles.mjs) holds the exact conditions. The thresholds are judgement, not measurement, and they know only the tools you chose to read.
+
+- Missing logs would fake most titles, so a period needs its logs in full, and a comparison with the days before needs those too. Claude Code deletes transcripts after 30 days by default. A read is therefore trusted for the last 30 days of Claude Code, and further back only with [local history](#local-history) that has been read at least that often. Without that, or with unreadable files, only The Regular can be earned: missing logs only hide active days.
+- "New" means new in these logs. The page does not know release dates.
+- **Ahead of half** compares the period, as a weekly average, with the one figure that Jellyfish prints: "The median developer consumed 61M tokens per week in November" ([AI Engineering Trends](https://jellyfish.co/ai-engineering-trends/), December 2026). It appears only above that median, for periods of 7 to 62 days that end between November 2026 and January 2027. It is an estimate against other people's tools, not a rank.
 
 ## Tokscale public standings
 
-Opening the embedded League view or the Tokscale report starts daily public downloads. The collector does not start them on a fresh install until this first view. Use **Download settings** to pause or resume for all clients using this collector. An existing pause is respected across launches. Hiding the module does not change the shared collector’s download preference. Community participation and provider settings are independent.
+**Leaderboards** and the Tokscale report ask whether to download public standings once a day. Nothing is fetched until you agree, and a no is remembered. Use **Download settings** to pause or resume for all clients using this collector. An existing pause is respected across launches. Hiding the module does not change the shared collector’s download preference. Community participation and provider settings are independent.
 
 - The collector fetches [public Tokscale scores](https://tokscale.ai/leaderboard) on activation and every 24 hours while running. Missed updates run on startup. Manual refresh has a two-minute cooldown. Failed updates retry after an hour. A previous verified snapshot may remain visible with its timestamp. After a UTC rollover, a new day or month has no board until the next refresh; **Leaderboards** then offers **Refresh public standings**. An open League view asks the collector for newer standings about once a minute, and every two seconds while a download runs, so a finished download appears without reopening the view.
 - The collector pages through the [leaderboard endpoint](https://github.com/junhoyeo/tokscale/blob/main/packages/frontend/src/app/api/leaderboard/route.ts) for today (UTC date range), this month and last month, sorted by tokens. Requests send only public filters and pagination. Tokscale sees the connection IP. No cookies, account identifiers, scores or logs are sent. The downloader rejects incomplete or inconsistent pages and boards over 20,000 entries.

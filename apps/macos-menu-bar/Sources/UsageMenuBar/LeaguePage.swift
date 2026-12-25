@@ -19,6 +19,21 @@ struct LeagueReport: Decodable {
     var partial = false
     var version: Int?
     var imports: Int?
+    /// The first UTC day from which a scan of one source holds its logs in full.
+    var completeSince: String?
+    /// The same by source, for the titles on the share card.
+    var reach: [String: String] = [:]
+
+    private enum CodingKeys: String, CodingKey { case retainedDates, rows, partial, version, imports, completeSince }
+
+    /// Imported rows reach back to their own first day only, and to no day at all
+    /// when the other device could not read everything.
+    mutating func shortenReach(to imported: LeagueReport) {
+        for (source, rows) in Dictionary(grouping: imported.rows, by: \.source) {
+            guard let first = imported.partial ? "9999-01-01" : rows.map(\.date).min() else { continue }
+            reach[source] = max(reach[source] ?? first, first)
+        }
+    }
 }
 
 private enum LeagueReader {
@@ -48,6 +63,7 @@ private enum LeagueReader {
             let part = try JSONDecoder().decode(LeagueReport.self, from: data)
             report.partial = report.partial || part.partial
             report.rows += part.rows
+            report.reach[id] = part.completeSince
             report.retainedDates?.append(contentsOf: part.retainedDates ?? [])
         }
         return report
@@ -306,6 +322,7 @@ struct LeaguePage: View {
                 } else {known[id]=merged.count;merged.append(x)}
             }
             report.rows=merged
+            report.shortenReach(to:file)
             report.partial=report.partial || file.partial
             report.imports=index
             revision=UUID()

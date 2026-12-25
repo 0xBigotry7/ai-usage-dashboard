@@ -68,7 +68,8 @@ export function createTokscale(options = {}) {
   const { dir = join(homedir(),'.usage-hub'), now = Date.now, pause = wait } = options;
   const file = join(dir,'league-tokscale.json');
   let state = { enabled:false, boards:[], next:0, last:0, failed:false };
-  let firstVisit = false;
+  // Nobody has said yes or no yet. The pages ask, and nothing is downloaded until then.
+  let undecided = false;
   let controller, timer, pending = Promise.resolve();
   function serial(action) {
     const current = pending.then(action);
@@ -83,7 +84,7 @@ export function createTokscale(options = {}) {
           boards:stored.boards.filter(b => validBoard(b) && periods(now()).includes(b.period)) };
     } catch (error) {
       // Never override a saved pause or an unreadable preference.
-      firstVisit = error.code === 'ENOENT';
+      undecided = error.code === 'ENOENT';
     }
   });
   async function persist(next) {
@@ -94,7 +95,7 @@ export function createTokscale(options = {}) {
     state = next;
   }
   function view() {
-    return { ...state, busy:!!controller, boards:state.boards.filter(b => periods(now()).includes(b.period)) };
+    return { ...state, undecided, busy:!!controller, boards:state.boards.filter(b => periods(now()).includes(b.period)) };
   }
   function start(force) {
     if (!state.enabled || controller || (!force && now() < state.next)) return;
@@ -137,14 +138,14 @@ export function createTokscale(options = {}) {
     await ready;
     return serial(async () => {
       if (action === 'off') {
-        firstVisit = false;
+        undecided = false;
         controller?.abort();
         controller = undefined;
         state = { enabled:false,boards:[],next:0,last:0,failed:false };
         await persist(state);
-      } else if ((action === 'on' || (action === 'open' && firstVisit)) && !state.enabled) {
+      } else if (action === 'on' && !state.enabled) {
         await persist({...state,enabled:true});
-        firstVisit = false;
+        undecided = false;
         start(true);
       } else if (action === 'refresh') {
         if (now()-state.last >= 120000) start(true);

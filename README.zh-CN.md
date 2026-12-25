@@ -42,9 +42,8 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一�
 - **默认只在本地运行。** 采集器只绑定 `127.0.0.1`，并拒绝非本机 `Host`
   头的请求（`collector/server.mjs`）。没有遥测，也没有统计上报。读取额度时，
   采集器只联系你在用的服务商。macOS 应用另外每天向 GitHub 查询一次最新版本；
-  不需要的话，在「通用 › 有新版本时」里选「仅手动」。AI Usage League 默认关闭；
-  打开过之后，它每天从 tokscale.ai 下载公开榜单，直到你
-  [暂停下载](docs/league.md#tokscale-public-standings)。
+  不需要的话，在「通用 › 有新版本时」里选「仅手动」。AI Usage League 默认关闭，
+  从 tokscale.ai 下载[公开榜单](docs/league.md#tokscale-public-standings)之前会先问你。
 - **由各家自己的工具去问。** Claude Code、Codex、Grok Build 和 Antigravity
   都能报告自己的用量。告诉采集器工具在哪里，它就运行该工具并读取结果；登录
   和续期都由工具自己负责。没有指定 Codex 工具时，采集器会读取 Codex 已保存的
@@ -187,9 +186,9 @@ open "dist/AI Usage Dashboard Menu Bar.app"
   Antigravity CLI 的日志（包括压缩过的 Codex 日志），按来源或模型显示任意 UTC
   日期范围内含缓存的 token 总量。日志轮换之后，每天的计数仍
   [保留在本机](docs/league.md#local-history)。可以导入你其他设备的报告，卡片可以存成
-  PNG。
-- **公开榜单只读。** 在 Mac 上打开 League，或在网页上打开 **Tokscale** 标签后，
-  每天下载一次公开榜单，用于本地对比。Tokscale 能看到你的 IP 地址，但收不到任何
+  PNG，上面还有一个[称号](docs/league.md#titles)，共 24 种。
+- **公开榜单只读。** 你同意之后，League 才会每天从 Tokscale 下载一次
+  公开榜单，用于本地对比。Tokscale 能看到你的 IP 地址，但收不到任何
   用量。可以在「下载设置」里暂停。模型库离线可用。
 - **参与与否另行选择。** [社区榜](https://league-api.sailinglabs.ai/)默认只读。
   公开化名、邀请制圈子和提交成绩各自单独选择，每次提交发出之前都会先给你过目。
