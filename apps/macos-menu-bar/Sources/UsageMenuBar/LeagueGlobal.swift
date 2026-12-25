@@ -125,9 +125,10 @@ struct GlobalStanding: Equatable {
     var size: Int { rows.count }
     var tied: Int { own.map { own in rows.filter { $0.score == own.score }.count } ?? 0 }
     var atBest: Bool { !cutOff.isEmpty }
-    /// How many percent of the others have a lower total, rounded down.
+    /// How many percent of the others have a lower total, rounded down. nil when
+    /// a list was cut off: nobody knows how many people the rest of it would add.
     var ahead: Int? {
-        guard let place, size > 1 else { return nil }
+        guard let place, size > 1, !atBest else { return nil }
         return 100 * (size - (place - 1) - tied) / (size - 1)
     }
 
@@ -136,17 +137,20 @@ struct GlobalStanding: Equatable {
         let own = rows.firstIndex(where: \.local) ?? rows.firstIndex(where: \.mine)
         var result = Array(rows.prefix(top))
         guard let own else { return result }
-        let near = rows[max(0, own - around)...min(rows.count - 1, own + around)].drop { $0.id < top }
+        var first = max(0, own - around)
+        // A gap that hides one row only is no shorter than the row.
+        if first == top + 1 { first = top }
+        let near = rows[first...min(rows.count - 1, own + around)].drop { $0.id < top }
         let gap = (near.first?.id ?? top) > top
         result += near
         if gap { result[top].afterGap = true }
         return result
     }
 
-    /// nil while a site is missing: a place in the smaller field would stay on record as the best.
+    /// nil while a site is missing or cut off: a place in the smaller field would
+    /// stay on record as the best, and its badge too.
     func season(period: String, partial: Bool) -> LeagueSeason? {
-        guard let place, missing.isEmpty else { return nil }
-        return LeagueSeason(period: period, rank: place, size: size, tied: tied, local: true, partial: partial,
-                            global: true, atBest: atBest)
+        guard let place, missing.isEmpty, !atBest else { return nil }
+        return LeagueSeason(period: period, rank: place, size: size, tied: tied, local: true, partial: partial, global: true)
     }
 }

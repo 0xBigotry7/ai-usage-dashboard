@@ -12,10 +12,8 @@ struct LeagueSeason: Equatable {
     let partial: Bool
     /// On the Global board, whose field is not Tokscale's.
     let global: Bool
-    /// People ahead may be missing from the field.
-    let atBest: Bool
 
-    init?(period:String, rank:Int, size:Int, tied:Int, local:Bool, partial:Bool = false, global:Bool = false, atBest:Bool = false) {
+    init?(period:String, rank:Int, size:Int, tied:Int, local:Bool, partial:Bool = false, global:Bool = false) {
         guard size > 1, size < 1_000_000_000, rank > 0, rank <= size,
               tied > 0, tied <= size - rank + 1, local || (size >= 20 && !partial) else { return nil }
         self.period = period
@@ -25,12 +23,10 @@ struct LeagueSeason: Equatable {
         self.local = local
         self.partial = partial
         self.global = global
-        self.atBest = atBest
     }
 
-    /// A place that is only "at best" earns none: the history keeps the highest one for good.
     var medal: Int? {
-        atBest ? nil : [1,5,10].first { (rank + tied - 1) * 100 <= size * $0 }
+        [1,5,10].first { (rank + tied - 1) * 100 <= size * $0 }
     }
     var day: Bool { period.count == 10 }
     var key: String { "League.season.v1." + (global ? "global." : local ? "local." : "community.") + (day ? "day" : "month") }
@@ -137,7 +133,7 @@ struct LeagueChallengeCard: View {
                 Text("#\(season.rank)").font(.system(size:58,weight:.semibold,design:.rounded))
                 Text("/  \(season.size)").font(.system(size:25,design:.rounded)).foregroundStyle(.white.opacity(0.7))
             }.lineLimit(1).minimumScaleFactor(0.65)
-            Text(season.period + " UTC" + (season.tied > 1 ? "   ·   TIED" : "") + (season.partial ? "   ·   PARTIAL LOGS" : "") + (season.atBest ? "   ·   AT BEST" : ""))
+            Text(season.period + " UTC" + (season.tied > 1 ? "   ·   TIED" : "") + (season.partial ? "   ·   PARTIAL LOGS" : ""))
                 .font(.system(size:12,design:.monospaced)).foregroundStyle(.white.opacity(0.8))
             Spacer()
             Rectangle().fill(seal.accent.opacity(0.35)).frame(height:1)
@@ -218,7 +214,7 @@ struct LeagueChallenge: View {
     }
     private var invitation: String {
         let summary = "\(season.source) · \(season.period) UTC · #\(season.rank)/\(season.size)"
-        let text = summary + (season.partial ? " · Partial logs" : "") + (season.atBest ? " · At best" : "")
+        let text = summary + (season.partial ? " · Partial logs" : "")
         return [text,tr("Try AI Usage Dashboard"),LeagueSeason.install].joined(separator:"\n")
     }
     private func save() {

@@ -139,6 +139,8 @@ final class LeagueGlobalTests: XCTestCase {
         XCTAssertEqual(all.missing, [.viberank])
         XCTAssertEqual(all.cutOff, [.clawdboard])
         XCTAssertTrue(all.atBest)
+        XCTAssertNil(all.ahead)
+        XCTAssertEqual(all.place, 4)
         let tokscale = board.standing(total: 500, site: .tokscale)
         XCTAssertEqual(tokscale.missing, [])
         XCTAssertFalse(tokscale.atBest)
@@ -190,6 +192,8 @@ final class LeagueGlobalTests: XCTestCase {
         }
         XCTAssertEqual(ranks(505), [1, 2, 3, 4, 5, 49, 50, 51, 52, 53])
         // Close to the top the two parts are one, without a row twice.
+        XCTAssertEqual(ranks(925), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+        XCTAssertEqual(ranks(915), [1, 2, 3, 4, 5, 8, 9, 10, 11, 12])
         XCTAssertEqual(ranks(945), [1, 2, 3, 4, 5, 6, 7, 8, 9])
         XCTAssertEqual(ranks(5_000), [1, 2, 3, 4, 5])
         XCTAssertEqual(ranks(1), [1, 2, 3, 4, 5, 99, 100, 101])
@@ -224,17 +228,15 @@ final class LeagueGlobalTests: XCTestCase {
     // A place in a field with a site missing would stay on record as the best one.
     func testNoSeasonBeforeAllThreeSitesAreIn() {
         let sites = [source("tokscale"), source("viberank", fetched: nil), source("clawdboard")]
+        XCTAssertNotNil(board(five).standing(total: 500).season(period: "2026-12", partial: false))
         XCTAssertNil(board(five, sources: sites).standing(total: 500).season(period: "2026-12", partial: false))
         XCTAssertNil(board(five).standing(total: 0).season(period: "2026-12", partial: false))
     }
 
-    func testAPlaceAtBestEarnsNoBadge() throws {
+    func testAPlaceAtBestIsNoSeason() throws {
         let sites = [source("tokscale"), source("viberank"), source("clawdboard", truncated: true)]
         let many = (0..<200).map { Entry(name: "n\($0)", score: 1_000 - $0, sources: ["tokscale"]) }
-        XCTAssertEqual(try XCTUnwrap(board(many).standing(total: 2_000).season(period: "2026-12", partial: false)).medal, 1)
-        let season = try XCTUnwrap(board(many, sources: sites).standing(total: 2_000).season(period: "2026-12", partial: true))
-        XCTAssertNil(season.medal)
-        XCTAssertTrue(season.atBest)
-        XCTAssertTrue(season.partial)
+        XCTAssertEqual(try XCTUnwrap(board(many).standing(total: 2_000).season(period: "2026-12", partial: true)).medal, 1)
+        XCTAssertNil(board(many, sources: sites).standing(total: 2_000).season(period: "2026-12", partial: false))
     }
 }

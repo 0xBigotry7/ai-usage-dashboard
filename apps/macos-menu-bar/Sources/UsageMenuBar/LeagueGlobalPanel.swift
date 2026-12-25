@@ -35,7 +35,7 @@ struct LeagueGlobal: View {
                 Label(tr("Incomplete board. Missing: %@.",GlobalSite.names(standing.missing)),systemImage:"exclamationmark.triangle")
                     .fixedSize(horizontal:false,vertical:true)
             }
-            if standing.atBest {
+            if standing.atBest && standing.place != nil {
                 Label(tr("%@ shows only the top of its list. People ahead of you may be missing, so your place is “at best”.",
                          GlobalSite.names(standing.cutOff)),systemImage:"info.circle")
                     .fixedSize(horizontal:false,vertical:true)
@@ -76,7 +76,7 @@ private struct GlobalSites: View {
             return source?.failed == true ? (tr("Could not be read"),true) : (tr("Not downloaded yet"),false)
         }
         let time = shortDateTime(date)
-        return source.failed ? (tr("Could not be read · copy from %@",time),true)
+        return source.failed ? (tr("Last refresh failed · copy from %@",time),true)
             : (tr("%d public accounts",source.count) + " · " + time,false)
     }
 }
@@ -139,6 +139,7 @@ struct GlobalPanel: View {
     var poster = false
     private var mark: ((String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.layoutDirection) private var direction
     private let mint = Color(red:0.64,green:0.96,blue:0.88)
 
     init(board:GlobalBoard,standing:GlobalStanding,total:Int,partial:Bool,site:GlobalSite?) {
@@ -173,7 +174,8 @@ struct GlobalPanel: View {
                 Text("✳ AI Usage League").fontWeight(.semibold)
                 Spacer()
                 Text(tr("Global board").uppercased() + (site.map { " · " + $0.name } ?? ""))
-                    .font(.caption.monospaced()).foregroundStyle(mint).lineLimit(1)
+                    // The fixed-width face pulls joined Arabic letters apart.
+                    .font(AppLanguage.current == .arabic ? .caption : .caption.monospaced()).foregroundStyle(mint).lineLimit(1)
             }
             HStack(spacing:12) {
                 hero
@@ -190,10 +192,13 @@ struct GlobalPanel: View {
             Text(standing.place == nil ? tr("Public snapshot") :
                     tr(partial ? "Local insertion · not submitted · partial logs" : "Local insertion · not submitted"))
                 .foregroundStyle(mint).font(.caption.bold()).padding(.top,8)
-            Group {
-                if poster, !standing.missing.isEmpty { Text(tr("Incomplete board. Missing: %@.",GlobalSite.names(standing.missing))) }
-                Text(tr("%@ · %d public accounts · %@",GlobalSite.names(sites),accounts,stamp))
-            }.font(.caption2).foregroundStyle(.white.opacity(0.72)).padding(.top,3)
+            // On the page the sites are listed under the board.
+            if poster {
+                Group {
+                    if !standing.missing.isEmpty { Text(tr("Incomplete board. Missing: %@.",GlobalSite.names(standing.missing))) }
+                    Text(tr("%@ · %d public accounts · %@",GlobalSite.names(sites),accounts,stamp))
+                }.font(.caption2).foregroundStyle(.white.opacity(0.72)).padding(.top,3)
+            }
         }.padding(poster ? 22 : 14).font(.system(size:13)).foregroundStyle(.white)
             .background(Color(red:0.046,green:0.068,blue:0.113),in:RoundedRectangle(cornerRadius:14))
             .environment(\.colorScheme,.dark)
@@ -206,11 +211,13 @@ struct GlobalPanel: View {
                 HStack(alignment:.firstTextBaseline,spacing:8) {
                     if standing.atBest { Text(tr("at best")).font(.system(size:15,weight:.medium)).foregroundStyle(mint) }
                     HStack(alignment:.firstTextBaseline,spacing:7) {
-                        Text("#\(place)").font(.system(size:46,weight:.semibold,design:.rounded)).tracking(-0.8)
+                        // Where the line runs from the right, # stays on the left of its number
+                        // and the stroke stands between the place and the field.
+                        Text("\u{2066}#\(place)\u{2069}").font(.system(size:46,weight:.semibold,design:.rounded)).tracking(-0.8)
                             .contentTransition(.numericText())
-                        Text("/ \(standing.size)").font(.system(size:20,weight:.medium,design:.rounded))
+                        Text((direction == .rightToLeft ? "\u{200F}" : "") + "/ \(standing.size)" + (standing.atBest ? "+" : "")).font(.system(size:20,weight:.medium,design:.rounded))
                             .foregroundStyle(.white.opacity(0.7))
-                    }.monospacedDigit().environment(\.layoutDirection,.leftToRight)
+                    }.monospacedDigit()
                 }.animation(still ? nil : .snappy,value:place)
                 if let ahead = standing.ahead, ahead > 0 {
                     Text(ahead == 100 ? tr("Ahead of everyone on this board") : tr("Ahead of %d%% of this board",ahead))
@@ -227,18 +234,18 @@ struct GlobalPanel: View {
     @ViewBuilder private func line(_ row:GlobalStanding.Row) -> some View {
         let own = row.local || row.mine
         let view = HStack(spacing:8) {
-            Text(String(format:"%02d",row.rank)).monospacedDigit().minimumScaleFactor(0.7).frame(width:40,alignment:.leading)
+            Text(String(format:"%02d",row.rank)).monospacedDigit().minimumScaleFactor(0.7).frame(width:34,alignment:.leading)
             Text(row.local ? row.name : handle(row.name)).truncationMode(.middle)
             Text(row.local ? "" : GlobalSite.names(row.sources)).font(.system(size:10)).foregroundStyle(.white.opacity(0.6))
                 .layoutPriority(1)
             Spacer(minLength:0)
             Text(leagueAmount(row.score)).font(.system(size:12,weight:.semibold,design:.monospaced))
-                .frame(width:76,alignment:.trailing).layoutPriority(2)
-        }.lineLimit(1).padding(.horizontal,6).frame(height:poster ? 29 : 25)
+                .frame(width:64,alignment:.trailing).layoutPriority(2)
+        }.lineLimit(1).padding(.horizontal,6).frame(height:poster ? 30 : 25)
             .foregroundStyle(own ? mint : .white)
             .background(own ? mint.opacity(0.14) : .clear,in:RoundedRectangle(cornerRadius:6))
             .contentShape(Rectangle())
-            .help(row.score.formatted(.number.locale(AppLanguage.current.locale)))
+            .help((row.local ? "" : handle(row.name) + " · ") + row.score.formatted(.number.locale(AppLanguage.current.locale)))
         if let mark, !own, board.me == nil {
             view.contextMenu { Button(tr("This is me")) { mark(row.name) } }
         } else { view }

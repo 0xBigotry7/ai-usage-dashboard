@@ -108,8 +108,7 @@ struct LeagueTokscale: View {
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             Text(named ? tr("Global board") : tr("Tokscale · Local comparison")).font(.headline)
-            Text(named ? tr("Combines three public leaderboards: Tokscale, Viberank and clawdboard. It is not every AI user, and your place is an estimate.")
-                 : tr("Daily public scores. Your usage stays on this device."))
+            Text(explanation)
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             question
             if state?.undecided != true && state?.enabled == false {
@@ -130,10 +129,6 @@ struct LeagueTokscale: View {
                                  mark:{ name in Task { await mark(name) } },
                                  save:{ save($0.asPoster,as:$0.fileName) })
                 } else {
-                    if state.world?.decision == .on {
-                        Text(tr("The combined board covers the present UTC month only. Today and last month compare with Tokscale only."))
-                            .fixedSize(horizontal:false,vertical:true)
-                    }
                     tokscale(state)
                 }
                 TimelineView(.periodic(from:.now,by:10)) { tick in
@@ -151,6 +146,13 @@ struct LeagueTokscale: View {
                 try? await Task.sleep(for:.seconds(state?.busy == true ? 2 : 15))
             }
         }
+    }
+
+    private var explanation: String {
+        guard named else { return tr("Daily public scores. Your usage stays on this device.") }
+        return state?.world?.decision == .on && state?.board(for:period) == nil
+            ? tr("The combined board covers the present UTC month only. Today and last month compare with Tokscale only.")
+            : tr("Combines three public leaderboards: Tokscale, Viberank and clawdboard. It is not every AI user, and your place is an estimate.")
     }
 
     @ViewBuilder private var question: some View {
