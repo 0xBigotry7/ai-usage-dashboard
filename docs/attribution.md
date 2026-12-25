@@ -95,7 +95,7 @@ a yes, and every row links to the public profile it came from.
 | Source | What is shown | Terms |
 | --- | --- | --- |
 | [Tokscale](https://tokscale.ai) | Handles and token totals | [Terms](https://tokscale.ai/terms) |
-| Viberank, "AI coding usage data", <https://www.viberank.app/data> (accessed 2026-12-25) | Handles and token totals of this month | CC BY 4.0, with attribution to [viberank.app](https://www.viberank.app) |
+| Viberank, "AI coding usage data", <https://www.viberank.app/data> (accessed 2026-12-25) | Handles and token totals of this month | Its aggregate data is CC BY 4.0, with attribution to [viberank.app](https://www.viberank.app). It states no terms for single rows |
 | [clawdboard](https://clawdboard.ai) | Handles and token totals of this month, 50 at most | [Terms](https://clawdboard.ai/terms); only its public leaderboard API is used |
 
 `DATA-NOTICES.txt` names the Tokscale revision the data was taken from and

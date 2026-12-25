@@ -778,7 +778,7 @@ export const words = {
     'All': '全部',
     'Source': '來源',
     'LOCAL ESTIMATE': '本機估算',
-    'At best': '最好也只是',
+    'At best': '最多排到',
     'public entries': '個公開成績',
     'Ahead of #% of this board': '超過榜上的 #%',
     'clawdboard shows its first 50 only, so there may be more ahead.': 'clawdboard 只給出前 50 名，前面可能還有人。',

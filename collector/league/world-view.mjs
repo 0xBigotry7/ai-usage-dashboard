@@ -124,7 +124,7 @@ export function setupWorld(send,changed) {
       el('worldPeriod').textContent = written(world.period+' UTC'+(position ? ' · '+t('LOCAL ESTIMATE','本机估算') : ''));
       const place = el('worldPlace');
       place.replaceChildren();
-      if (position && atBest) node(place,'small',t('At best','最好也只是'));
+      if (position && atBest) node(place,'small',t('At best','最多排到'));
       node(place,'b',position ? '#'+number(position) : number(size));
       node(place,'span',position ? '/ '+number(size)+(atBest ? '+' : '') : t('public entries','个公开成绩'));
       el('worldAhead').textContent = written([
