@@ -248,6 +248,41 @@ p:empty {
 #publicCard { margin: 14px 0 }
 #publicSwitch[aria-pressed="true"] { color:var(--mint) }
 #publicRefresh { margin-top:10px }
+#worldAsk { margin:0 0 18px }
+#monthOnly { margin:0 0 18px }
+#worldPlace { margin-bottom:14px; display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; font-size:clamp(28px,3vw,36px) }
+#worldPlace b { font-size:clamp(60px,7vw,92px); line-height:1.02; font-weight:640; color:var(--mint) }
+#worldPlace span { color:var(--muted); font-weight:480; letter-spacing:-.02em }
+#worldPlace small { flex-basis:100% }
+#worldBar { margin:14px 0 0 }
+#worldBar b:nth-child(2) { background:none }
+#worldAhead { margin:10px 0 18px; color:var(--ink); font-size:15px }
+#worldFilter { display:flex; gap:4px; padding:4px; background:#1c1f21; border-radius:13px }
+#worldFilter button { flex:1; min-height:36px; padding:6px 4px; font-size:13px; background:none; border:0; color:var(--muted) }
+#worldFilter [aria-pressed="true"] { background:#373b3f; color:#fff }
+#tokscale :is(ol,ul) { list-style:none; margin:10px 0 0; padding:0 }
+#tokscale li { display:flex; align-items:center; gap:12px; padding:9px 10px; border-bottom:1px solid var(--line); font-size:14px }
+#tokscale li .rank { flex:0 0 52px; color:var(--muted) }
+#tokscale li .who { flex:1; min-width:0 }
+#tokscale li .who b { display:block; font-weight:600; overflow-wrap:anywhere }
+#tokscale li .who small { display:flex; flex-wrap:wrap; gap:0 10px; font:inherit; font-size:12px; letter-spacing:0 }
+#tokscale li .who a { font-size:12px; color:var(--muted) }
+#tokscale li .score { font-weight:560 }
+#tokscale li.mine { background:#adf3d11c; border-radius:10px; border-bottom-color:transparent }
+#tokscale li.mine :is(.rank,.who b,.score) { color:var(--mint) }
+#tokscale li.gap { justify-content:center; padding:3px; color:var(--muted) }
+#tokscale li button { min-height:34px; padding:5px 11px; font-size:13px }
+#worldSites li { justify-content:space-between; font-size:13px; color:var(--muted); padding-inline:0 }
+#worldMore { margin-top:18px }
+#publicSave { margin-top:12px }
+#publicPicture canvas { margin-bottom:0 }
+#worldMe { margin-bottom:16px }
+#worldMe p { margin:0 0 8px }
+#includeLocal { margin:14px 0 }
+@media (max-width: 820px) {
+  #tokscale li { gap:8px; padding-inline:6px; font-size:13px }
+  #tokscale li .rank { flex-basis:42px }
+}
 #tabs { gap:clamp(8px, 3vw, 20px); flex-wrap:wrap }
 .tabs {
   margin: 25px 0 20px;

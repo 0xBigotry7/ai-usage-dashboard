@@ -1,6 +1,7 @@
 import { clearHistory, completeFrom, retainHistory } from './history.mjs';
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
+import { validName } from './world.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { STATUS_CODES } from 'node:http';
@@ -85,6 +86,7 @@ const assets = new Map([
   ['install-qr.png','install-qr.png'],
   ['challenge.mjs','challenge.mjs'],
   ['tokscale-view.mjs', 'tokscale-view.mjs'],
+  ['world-view.mjs', 'world-view.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
   ['card.mjs', 'card.mjs'],
@@ -109,6 +111,20 @@ const text = (s, limit) =>
 // more than a day, which allows for a clock that is set wrong.
 const moment = (s, now) =>
   typeof s === 'string' && Date.parse(s) >= Date.UTC(2020) && Date.parse(s) <= now + 86400000 ? s : null;
+// The handle in the body of `me`: null takes the mark away, undefined is no answer.
+async function handle(req) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 1000) return undefined;
+  }
+  try {
+    const { name } = JSON.parse(body);
+    return name === null || validName(name) ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
 export async function serveLeague(req, res, url, { board = tokScale, get = fetch } = {}) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
@@ -153,7 +169,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const page = /^page\/(all|\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d)\/([1-9]\d{0,2})$/.exec(path);
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
-  const tok = /^tokscale\/(status|on|off|refresh)$/.exec(path);
+  const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
   if (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
@@ -303,7 +319,13 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   }
   if (tok) {
     try {
-      const state = await board.command(tok[1]);
+      const words = [tok[1]];
+      if (tok[1] === 'me') {
+        const name = await handle(req);
+        if (name === undefined) return fail(400);
+        words.push(name);
+      }
+      const state = await board.command(...words);
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify(state));
     } catch { fail(500); }
