@@ -1,11 +1,11 @@
 import {mount} from './atlas.mjs';
 import * as service from './circles.mjs';
 const db=await fetch('./catalog.json',{cache:'no-store'}).then(r=>r.json());
-// The public standings as the collector has them now. A first visit starts their
-// download, which ends after this page is drawn, and the collector fetches them
-// again once a day: ask again, often while it is busy, and redraw on a change.
+// The public standings as the collector has them now. It downloads them once a day
+// after its user has agreed to that, which may end while this page is open: ask
+// again, often while it is busy, and redraw on a change.
 let standings={boards:[],busy:false},redraw,timer;
-const version=state=>JSON.stringify([state.enabled,state.busy,state.boards.map(b=>[b.period,b.fetched])]);
+const version=state=>JSON.stringify([state.enabled,state.undecided,state.busy,state.boards.map(b=>[b.period,b.fetched])]);
 async function follow(action){
   clearTimeout(timer);
   let wait=60000;
@@ -21,7 +21,7 @@ async function follow(action){
   } catch { /* Local catalog remains available. */ }
   timer=setTimeout(follow,wait,'status');
 }
-await follow('open');
+await follow('status');
 // Reading logs belongs to whatever holds the choice of tools: the report page,
 // or the Mac app, which says so when it can open its own from here.
 const native=window.webkit?.messageHandlers?.atlas;
@@ -33,7 +33,7 @@ function readLogs(){
   else window.parent.postMessage('league-read',location.origin);
   return undefined;
 }
-window.atlasReceive=input=>{redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,refresh:()=>follow('refresh')},db,service);};
+window.atlasReceive=input=>{redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);};
 if (window.parent!==window) {
   window.parent.postMessage('league-ready',location.origin);
 } else if (native) {

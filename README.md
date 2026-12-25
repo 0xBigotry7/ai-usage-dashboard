@@ -50,9 +50,9 @@ built so it structurally cannot:
   is no telemetry and no analytics. To read your quotas, the collector contacts
   only the providers you use. The macOS app also asks GitHub for the latest
   release once a day; set **General › When a new version is out** to **Only
-  on request** to stop that. AI Usage League is off until you turn it on. Once
-  opened, it downloads public standings from tokscale.ai every day until you
-  [pause it](docs/league.md#tokscale-public-standings).
+  on request** to stop that. AI Usage League is off until you turn it on. It
+  asks before it downloads
+  [public standings](docs/league.md#tokscale-public-standings) from tokscale.ai.
 - **The vendor's own tool does the asking.** Claude Code, Codex, Grok Build
   and Antigravity can report their own usage. Point the collector at the tool
   and it reads the answer; the tool keeps its sign-in and renews it. Without
@@ -213,10 +213,11 @@ under **Manage** on the web.
   shows token totals, cache included, by source or model over any UTC range.
   Daily counters [stay on this machine](docs/league.md#local-history) after
   the logs rotate. Reports from your other devices can be imported, and cards
-  saved as PNG.
-- **Public standings, read-only.** Opening the League on Mac, or the
-  **Tokscale** tab on the web, starts a daily download of public standings to
-  compare with locally. Tokscale sees your IP address and receives no usage.
+  saved as PNG, with one of 24 [titles](docs/league.md#titles) for how the
+  period was worked.
+- **Public standings, read-only.** If you agree, the League downloads public
+  standings from Tokscale once a day to compare with locally. Tokscale sees
+  your IP address and receives no usage.
   Pause it under **Download settings**. The model catalog works offline.
 - **Taking part is a separate choice.**
   [Community standings](https://league-api.sailinglabs.ai/) are read-only by

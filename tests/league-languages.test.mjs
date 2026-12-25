@@ -17,7 +17,7 @@ async function englishTexts() {
     assert.ok(chinese.trim(), `index.html: no Chinese for “${english.trim()}”`);
     found.add(english.replace(/\s+/g, ' ').trim().replaceAll('&amp;', '&'));
   }
-  for (const file of ['atlas.mjs', 'circles.mjs', '../card.mjs', '../ui.mjs', '../awards.mjs', '../challenge.mjs', '../tokscale-view.mjs']) {
+  for (const file of ['atlas.mjs', 'circles.mjs', '../card.mjs', '../ui.mjs', '../awards.mjs', '../challenge.mjs', '../titles.mjs', '../tokscale-view.mjs']) {
     const code = await readFile(new URL(file, folder), 'utf8');
     const calls = [...code.matchAll(/(?<![\w.])t\((?=['"`[\w])/g)];
     const read = [...code.matchAll(/(?<![\w.])t\((\[[^\]]*\]|'(?:[^'\\]|\\.)*'),/g)];

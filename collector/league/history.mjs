@@ -4,9 +4,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { merge, periods, rates, sources } from './stats.mjs';
+import { unread } from './titles.mjs';
+import { day, merge, periods, rates, sources } from './stats.mjs';
 
 const directory = join(homedir(), '.usage-hub', 'league-history');
+const DAY = 86400000;
+// Tools that delete their own logs, and for how many days they keep them: Claude
+// Code removes a transcript 30 days after its last entry unless told otherwise.
+const kept = { claude: 30 };
+/** The first day a read of the logs alone is sure to hold in full, or '' for all. */
+export function completeFrom(source, now, all) {
+  const asked = all ? '' : periods(now)[2] + '-01';
+  const left = kept[source] ? day(now - (kept[source] - 1) * DAY) : '';
+  return left > asked ? left : asked;
+}
 // Marks a file whose rows were named by the present modelBucket().
 const nameSet = 2;
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -57,14 +68,15 @@ export async function clearHistory(source, env, dir = directory) {
 
 export async function retainHistory(source, env, scan, now, all, dir = directory) {
   const paths = files(source, env, dir);
-  let previous, damage, names;
+  let previous, damage, names, reach;
   for (const path of paths) {
     try {
-      const { report, checksum, names: saved } = JSON.parse(await readFile(path, 'utf8'));
+      const { report, checksum, names: saved, reach: known } = JSON.parse(await readFile(path, 'utf8'));
       if (checksum !== digest(JSON.stringify(report)) || report.rows.some(x => x.source !== source))
         throw Error('Invalid history');
       previous = merge([report], now);
       names = saved;
+      reach = known;
       break;
     } catch (error) {
       if (error.code !== 'ENOENT') damage = error;
@@ -75,6 +87,11 @@ export async function retainHistory(source, env, scan, now, all, dir = directory
   if (current.rows.some(x => x.source !== source)) throw Error('Mixed sources');
   if (previous && names !== nameSet) [previous, current] = reconcile(previous, current);
   const merged = previous ? merge([current, previous], now) : current;
+  // From `from` to `read`, the days this history holds in full. It goes on as long
+  // as each read reaches back to the one before, and starts again after a gap.
+  const reads = completeFrom(source, now, all);
+  const joined = reach && [reach.from, reach.read].every((date) => /^\d{4}-\d\d-\d\d$|^$/.test(date)) && reads <= reach.read && reach.from < reads;
+  const from = joined ? reach.from : reads;
   const since = all ? '' : periods(now)[2] + '-01';
   const visible = merged.rows.filter(row => row.date >= since);
   const totals = new Map(current.rows.map(x => [x.key + x.model, x.total]));
@@ -83,10 +100,12 @@ export async function retainHistory(source, env, scan, now, all, dir = directory
   if (merged.rows.length) {
     // Never write a checkpoint that the validator cannot reopen.
     const report = merge([{ ...merged, partial: false }], now);
-    const body = JSON.stringify({ report, checksum: digest(JSON.stringify(report)), names: nameSet });
+    const body = JSON.stringify({ report, checksum: digest(JSON.stringify(report)), names: nameSet,
+      reach: current.partial ? reach : { from, read: day(now) } });
     await mkdir(dir, { recursive: true, mode: 0o700 });
     for (const path of paths) await replace(path, body);
   }
   return { ...merged, rows: visible, retainedDates,
+    completeSince: current.partial ? unread : from > since ? from : since,
     partial: current.partial || retainedDates.length > 0 };
 }

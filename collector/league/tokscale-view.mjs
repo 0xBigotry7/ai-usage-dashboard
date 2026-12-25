@@ -64,11 +64,12 @@ export function setupTokscale(words) {
     const board=state?.boards.find(b=>b.period===report.period && b.scores.length);
     const enabled=!!state?.enabled;
     toggle.disabled=pending || !state;
-    toggle.textContent=!state?t('Checking settings…','正在检查设置…'):enabled?t('Pause downloads and clear cache','暂停下载并清除缓存'):t('Resume daily downloads','恢复每日下载');
+    toggle.textContent=!state?t('Checking settings…','正在检查设置…'):enabled?t('Pause downloads and clear cache','暂停下载并清除缓存'):state.undecided?t('Download daily','每天下载'):t('Resume daily downloads','恢复每日下载');
     toggle.setAttribute('aria-pressed',String(enabled));
     refresh.hidden=!enabled;
     refresh.disabled=pending || state?.busy || Date.now()-state?.last<120000;
     el('publicStatus').textContent=error?t('Collector unavailable. Check settings again.','采集器不可用。请再次检查设置。'):
+      state?.undecided?t('Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.','要每天从 tokscale.ai 下载一次公开榜单，在本机对比吗？不会发送你的任何数据，Tokscale 能看到你的 IP 地址。'):
       state && !enabled?t('Downloads paused. Resume in Download settings.','下载已暂停。可在“下载设置”里恢复。'):
       state?.busy?t('Downloading public scores…','正在下载公开成绩…'):state?.failed?t('Incomplete refresh. Saved snapshots retained.','刷新不完整。已保存的快照仍然保留。'):
       enabled && !board?t('No verified scores for this period.','这个周期没有经过校验的成绩。'):
@@ -115,6 +116,6 @@ export function setupTokscale(words) {
   };
   return {
     update(r,demo) {report=r;sample=demo;render();},
-    activate(value) {active=value;clearTimeout(timer);if(active) request('open');},
+    activate(value) {active=value;clearTimeout(timer);if(active) request('status');},
   };
 }

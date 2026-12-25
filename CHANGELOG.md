@@ -115,8 +115,10 @@ the version links below resolve once their tags are pushed.
   Claude Code, Kimi Code and Antigravity logs on this machine and shows token
   totals by source or model over any UTC range, in the app's eight languages.
   Reports from other devices can be imported, and share cards saved as PNG.
-- Public standings from Tokscale to compare with locally. Opening the League
-  starts a daily download from tokscale.ai, which can be paused. Taking part
+- Share cards print a title for how the period was worked, one of 24, with the
+  figures behind it. The rules are in [the League guide](docs/league.md#titles).
+- Public standings from Tokscale to compare with locally. The League asks
+  before the daily download from tokscale.ai, which can be paused. Taking part
   is a separate choice: community standings, Open League and invitation-only
   circles each take an explicit submission, shown to you before it is sent,
   and **Withdraw** removes it.

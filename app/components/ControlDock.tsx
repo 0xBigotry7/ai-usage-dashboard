@@ -125,9 +125,9 @@ export function ControlDock({
             Show AI Usage League
           </label>
           <small>
-            Needs the collector on this computer. Opening the League starts a
-            daily download of public standings from tokscale.ai; switching it
-            off here asks the collector to stop that. Nothing is submitted
+            Needs the collector on this computer. The League asks before it
+            downloads public standings from tokscale.ai once a day; switching
+            it off here asks the collector to stop that. Nothing is submitted
             automatically.
           </small>
           {leagueDownloadsLeftOn ? (

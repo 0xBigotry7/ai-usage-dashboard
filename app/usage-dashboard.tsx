@@ -97,8 +97,8 @@ export function UsageDashboard({
     catch { /* Session only. */ }
     setLeagueDownloadsLeftOn(false);
     if (enabled) return;
-    // The League's first view starts a daily download of public standings in
-    // the collector. With the League put away, nothing on this page could
+    // The collector downloads public standings once a day after a yes in the
+    // League. With the League put away, nothing on this page could
     // stop it again, so putting it away stops it.
     void stopLeagueDownloads().then((stopped) =>
       setLeagueDownloadsLeftOn(!stopped),

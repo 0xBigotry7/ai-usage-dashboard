@@ -283,6 +283,7 @@ export function manage(api){
         if(own){
           // A board longer than one answer sends the place of a row below its top.
           const place=own.place??1+ranked.filter(x=>x.value>own.value).length;
+          if(place<=ranked.length)api.standing?.(ranked.map(x=>x.value),own.value);
           // A service that has not been updated yet sends no size.
           btn(row,t('Challenge card','挑战卡'),()=>card(id==='open'?'Open League':t('Private circle','私人圈子'),null,place+'/'+(info.size??ranked.length)));
         }

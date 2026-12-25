@@ -1,5 +1,6 @@
 import { chosenLanguage, languageMenu, pickLanguage, single, translator, writeOn, written } from './language.mjs';
 import { cardWords, drawCard, tierOf, tiers } from '../card.mjs';
+import { closeRace, medianLine, titlesOf, titleWords } from '../titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from '../share.mjs';
 import { compact as short } from '../stats.mjs';
 
@@ -688,14 +689,31 @@ function shareCard(s,r,ctx,t){
     models:s.models.map(x=>({name:x.name,tokens:x.value})),badges:awards.items.map(([value,goal])=>value>=goal),
     activeDays:s.days.length,run:awards.best,partial:ctx.self&&ctx.local.partial,
   };
-  let format='portrait';
+  // A title is a remark about oneself: a public profile gets none.
+  const words=cardWords(t),titles=ctx.self?titlesOf(ctx.local.rows,{start,end:r.end},day(Date.now()),
+    {completeSince:ctx.local.completeSince,race:ctx.race}).map(x=>({...titleWords(x,t,language),optional:x.optional})):[];
+  // Missing logs only make a total smaller, so this holds for them too.
+  const compared=ctx.self&&medianLine(s.total,data.span,r.end,t,language);
+  let format='portrait',title=titles.find(x=>!x.optional)?.id??'',compare=!!compared;
   const shapes=div(panel,'tools shapes');
   const draw=()=>{
-    drawCard(card,data,{format,language,words:cardWords(t)});
+    const chosen=titles.find(x=>x.id===title);
+    data.verdict=chosen&&{label:words.verdict,name:chosen.name,line:chosen.line,seal:chosen.id==='overthinker'?undefined:words.seal};
+    data.compare=compare?compared:undefined;
+    drawCard(card,data,{format,language,words});
     for(const b of shapes.children)b.setAttribute('aria-pressed',String(b.value===format));
   };
   for(const [id,name] of [['portrait',t('Portrait 3:4','竖图 3:4')],['square',t('Square 1:1','方图 1:1')],['wide',t('Wide 16:9','横图 16:9')]])
     btn(shapes,name,()=>{format=id;draw();}).value=id;
+  if(titles.length||compared){
+    const lines=div(panel,'tools shapes');
+    if(titles.length)select(lines,[...titles.map(x=>[x.id,x.name]),['',t('No title','不要称号')]],title,id=>{title=id;draw();}).setAttribute('aria-label',t('Title','称号'));
+    if(compared){
+      const toggle=btn(lines,t('Ahead of half','超过一半'),()=>{compare=!compare;toggle.setAttribute('aria-pressed',String(compare));draw();});
+      toggle.setAttribute('aria-pressed','true');toggle.title=compared;
+    }
+    if(titles.length)el(lines,'small',t('Winter 2026 set · 24 titles','2026 冬季版 · 共 24 种称号'));
+  }
   draw();
   pictureActions(panel,card,()=>'AI-Usage-League-'+r.key.replace('..','_')+'-'+format+'.png',ctx,t);
   el(panel,'small',ctx.self?t('Made on this device. It shows only what you see here: no account, no device, no prompts.','在本机生成。卡片只包含你在这里看到的内容，不含账号、设备和对话。')
@@ -1860,7 +1878,7 @@ export function mount(data,db,service) {
   document.body.classList.toggle('native',!!data.native);
   const audit={filter:''};
   let saved={},savedRange;
-  const portraitsUI=portraits(service),profiles=new Map();
+  const portraitsUI=portraits(service),profiles=new Map(),races=new Map();
   let person=null,mode=tab==='history'?'history':'usage',live=null;
   function switchMode(next){
     if(!person)tab=['history','audit'].includes(next)?'history':'tracker';
@@ -1977,7 +1995,7 @@ export function mount(data,db,service) {
     if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
     const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+coverage;
 
-    const own={audit,self:true,local:data,switch:switchMode,note};
+    const own={audit,self:true,local:data,switch:switchMode,note,race:races.get(r.key)};
     if(person){
       const p=person;
       if(!p.input){
@@ -2020,7 +2038,9 @@ export function mount(data,db,service) {
       return profileView(root,p.input,r,t,mode,personal,{...context,comparing:mode==='compare'});
     }
     if(tab==='community')return communityTrends(root,profiles,r,t,()=>{tab='boards';kind='humans';board='local';render();},data.boards,service,()=>render());
-    const api={restore,member,root,btn,el,div,select,modal,close,t,single,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision};
+    const api={restore,member,root,btn,el,div,select,modal,close,t,single,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision,
+      // A circle opened here tells the share card whether the next place is close.
+      standing:(scores,score)=>{const race=closeRace(scores,score,days.length||1);if(race)races.set(r.key,race);else races.delete(r.key);}};
     if(tab==='circles')return service.manage(api);
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
     if(tab==='tracker'||tab==='history')return profileView(root,data,r,t,mode,stats,own);
@@ -2063,7 +2083,7 @@ export function mount(data,db,service) {
         }catch{message=t('Check public downloads or try later.','请检查榜单下载设置或稍后重试。');}
         finally{loading=false;render();}
       }
-      btn(bar,loading?t('Reading…','读取中…'):t('Browse live pages','逐页查看实时榜'),()=>browse(1)).disabled=loading;
+      if(data.downloads?.enabled!==false)btn(bar,loading?t('Reading…','读取中…'):t('Browse live pages','逐页查看实时榜'),()=>browse(1)).disabled=loading;
       if(message)el(bar,'small',message);
       if(live?.range===range){
         const {page,totalPages,totalUsers}=live.pagination;
@@ -2086,13 +2106,19 @@ export function mount(data,db,service) {
       hero('Tokscale  /  '+t('local estimate','本地试排'),rank?'#'+rank+' / '+(size+1):'—',
         size?note:source?.busy?t('Downloading public standings…','正在下载公开榜单…'):
         !kept?t('No verified snapshot for this range. Select Open League or use a cached day or month.','该区间没有完整快照。可选公开联赛或已缓存的日榜、月榜。'):
+        source?.undecided?t('Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.','要每天从 tokscale.ai 下载一次公开榜单，在本机对比吗？不会发送你的任何数据，Tokscale 能看到你的 IP 地址。'):
         source?.enabled===false?t('Public downloads are paused, so there is no snapshot.','公开榜单下载已暂停，因此没有快照。'):
         t('No snapshot for this period yet. Public standings are downloaded once a day.','该周期暂无快照。公开榜单每天下载一次。'),
         [[t('Local tokens','本机用量'),total?short(total):'—'],[t('Public accounts','公开账号'),size??'—'],[t('Board tokens','全榜用量'),size?short(b.scores.reduce((sum,n)=>sum+n,0)):'—']]);
+      if(kept&&source?.enabled===false){
+        const answer=div(root,'tools');
+        btn(answer,source.undecided?t('Download daily','每天下载'):t('Resume daily downloads','恢复每日下载'),()=>data.download('on'),'primary');
+        if(source.undecided)btn(answer,t('Not now','暂不'),()=>data.download('off'));
+      }
       if(!size&&kept&&source?.enabled&&!source.busy){
         // The collector does not carry out a refresh within two minutes of the last one.
         const rest=source.last+120000-Date.now();
-        btn(root,t('Refresh public standings','刷新公开榜单'),data.refresh,'primary').disabled=rest>0;
+        btn(root,t('Refresh public standings','刷新公开榜单'),()=>data.download('refresh'),'primary').disabled=rest>0;
         if(rest>0)setTimeout(()=>{if(version===revision)render();},rest);
       }
       if(size){

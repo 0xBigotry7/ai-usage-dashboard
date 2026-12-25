@@ -137,7 +137,7 @@ function rayOf(colors, soft) {
 
 // Light is added up as numbers and exposed once at the end, as a camera would.
 // Drawn straight onto the canvas, crossing curtains would burn out to white.
-function drawSky(context, data, view, width) {
+function drawSky(context, data, view, width, quiet) {
   const tier = tierOf(data.total), strength = strengthOf(data.total), seed = data.total % 997;
   const { height, zoom } = view, sum = new Float32Array(width * height * 3);
   const sin = Math.sin(tier.pitch), cos = Math.cos(tier.pitch), focal = tier.focal * zoom, horizon = tier.height * zoom + view.top;
@@ -194,7 +194,7 @@ function drawSky(context, data, view, width) {
     if (!top) continue;
     // Taking out part of what all three share keeps crossing colors from turning white.
     const pale = tier.purity * Math.min(sum[i], sum[i + 1], sum[i + 2]);
-    const lit = (1 - Math.exp(-top * exposure)) * view.quiet(pixel % width, Math.floor(pixel / width)), white = Math.max(0, lit - 0.86) * 2;
+    const lit = (1 - Math.exp(-top * exposure)) * quiet(pixel % width, Math.floor(pixel / width)), white = Math.max(0, lit - 0.86) * 2;
     for (let n = 0; n < 3; n++) {
       const color = ((sum[i + n] - pale) / (top - pale)) * lit;
       image.data[pixel * 4 + n] = 255 * (color + (lit - color) * white) ** (1 / 2.2);
@@ -286,25 +286,28 @@ export function modelName(id) {
 }
 
 // Light keeps back from the words: the title at the top and the number below.
-const above = (words) => (x, y) => (0.16 + 0.84 * ramp(y, 60, 190)) * (1 - ramp(y, words - 135, words + 35)) ** 1.5;
-const beside = (x, y) => (0.16 + 0.84 * ramp(y, 60, 170)) * (0.03 + 0.97 * ramp(x, 690, 1080) ** 1.5) * (1 - ramp(y, 800, 900));
+// `lift` is how far the number moved up to make room for the title.
+const above = (words) => (lift) => (x, y) => (0.16 + 0.84 * ramp(y, 60, 190)) * (1 - ramp(y + lift, words - 135, words + 35)) ** 1.5;
+const beside = () => (x, y) => (0.16 + 0.84 * ramp(y, 60, 170)) * (0.03 + 0.97 * ramp(x, 690, 1080) ** 1.5) * (1 - ramp(y, 800, 900));
 export const formats = {
   portrait: {
     width: 1080, height: 1440, margin: 72, column: 936, centered: true, stars: 700,
     sky: { height: 1000, middle: 540, top: 0, zoom: 1, quiet: above(735) },
-    title: [98, 31], number: [842, 142], caption: 899, models: { y: 968, step: 56, size: 31, bar: 428, length: 250 },
+    slack: 0, title: [98, 31], number: [842, 142], caption: 899, models: { y: 968, step: 56, size: 31, bar: 428, length: 250 },
     badges: { y: 1204, size: 138, label: 1312, font: 26 }, foot: [1348, 1393, 27],
   },
   square: {
     width: 1080, height: 1080, margin: 64, column: 952, centered: true, stars: 480,
     sky: { height: 760, middle: 540, top: -28, zoom: 0.8, quiet: above(520) },
-    title: [88, 29], number: [606, 124], caption: 654, models: { y: 712, step: 48, size: 28, bar: 440, length: 250 },
+    slack: 0, title: [88, 29], number: [606, 124], caption: 654, models: { y: 712, step: 48, size: 28, bar: 440, length: 250 },
     badges: { y: 893, size: 106, label: 975, font: 23 }, foot: [1000, 1040, 24],
   },
   wide: {
     width: 1600, height: 900, margin: 72, column: 700, centered: false, stars: 860,
     sky: { height: 900, middle: 1190, top: 40, zoom: 1.08, quiet: beside },
-    title: [94, 30], number: [318, 150], caption: 374, models: { y: 458, step: 54, size: 29, bar: 322, length: 150 },
+    slack: 0, title: [94, 30], number: [318, 150], caption: 374, models: { y: 458, step: 54, size: 29, bar: 322, length: 150 },
+    // The lowest of the three, so a title also makes the number smaller.
+    titled: { slack: 38, number: [352, 118], caption: 398, models: { y: 488, step: 53, size: 29, bar: 322, length: 150 } },
     badges: { y: 678, size: 104, label: 760, font: 22 }, foot: [806, 850, 25],
   },
 };
@@ -319,16 +322,19 @@ export const cardWords = (t) => ({
   days: t('Active days #', '活跃 # 天'),
   run: t('Longest run #', '最长连续 # 天'),
   partial: t('Partial logs', '日志不完整'),
+  verdict: t('Verdict', '鉴定结果'),
+  seal: t('Seriously assessed', '已严肃鉴定'),
 });
 
 /**
  * Draws one card. `data`: total, start and span (days) of the period, days as
  * [date, tokens], models as { name, tokens } from most to least, badges as six
  * booleans, activeDays and run (days in a row) as numbers, period and title as texts,
- * and optionally note, which replaces the days in the last line, sample and partial.
+ * optionally verdict (the title: label, name, line and seal, see titles.mjs) and
+ * compare (one line about others), and optionally note, which replaces the days in the last line, sample and partial.
  */
 export function drawCard(canvas, data, { format = 'portrait', language = 'en', words }) {
-  const shape = formats[format], tier = tierOf(data.total), { width, height, margin, models, badges } = shape;
+  const plain = formats[format], shape = data.verdict || data.compare ? { ...plain, ...plain.titled } : plain, tier = tierOf(data.total), { width, height, margin, models, badges } = shape;
   const right = margin + shape.column, middle = width / 2;
   canvas.width = width;
   canvas.height = height;
@@ -342,6 +348,50 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
     context.textAlign = align;
     writeOn(context, text, x, y);
   };
+  // One line, or two of about the same length when it would become too small. The
+  // break falls between words, and in Chinese and Japanese preferably after a mark.
+  const wrap = (text, size) => {
+    font(size, 500);
+    const long = (part) => context.measureText(part).width;
+    if (long(text) <= shape.column * 1.06) return [text];
+    let best, at = 0;
+    for (const { segment } of new Intl.Segmenter(language, { granularity: 'word' }).segment(text)) {
+      at += segment.length;
+      const first = text.slice(0, at).trimEnd(), rest = text.slice(at).trimStart();
+      if (!rest || /^[\p{P}%]/u.test(rest) || long(first) > shape.column) continue;
+      const cost = Math.abs(long(first) - long(rest)) - (/[,.;:،，。；：、]$/.test(first) ? shape.column * 0.5 : 0)
+        // Keeps "December 9" and "2 号" together, and the second line at its size.
+        + (/\d$/.test(first) || /[^,.;:،，。；：、]\s*$/.test(first) && /^\d/.test(rest) ? shape.column : 0) + (long(rest) > shape.column ? shape.column * 2 : 0);
+      if (!best || cost < best.cost) best = { cost, parts: [first, rest] };
+    }
+    return best?.parts ?? [text];
+  };
+  // The name of the title with a small stamp beside it.
+  const drawTitle = ({ label, name, seal }, y, size) => {
+    const stamp = size * 0.58, gap = size * 0.45, rtl = /[\u0600-\u06ff]/.test(name);
+    font(size * 0.8, 500);
+    const labelWidth = context.measureText(label).width + gap;
+    font(size, 650);
+    const nameWidth = context.measureText(name).width;
+    font(stamp, 600);
+    const sealWidth = seal ? context.measureText(seal).width + stamp * 1.1 : 0;
+    const whole = labelWidth + nameWidth + (seal ? gap + sealWidth : 0), start = shape.centered ? (width - whole) / 2 : margin;
+    // From the reader's side: the label, the name, the stamp.
+    const place = (from, length) => (rtl ? start + whole - from - length : start + from);
+    write(label, place(0, labelWidth - gap), y, size * 0.8, { color: SOFT });
+    write(name, place(labelWidth, nameWidth), y, size, { weight: 650, color: tier.ink[0] });
+    if (!seal) return;
+    const x = place(labelWidth + nameWidth + gap, sealWidth);
+    context.save();
+    context.globalAlpha = 0.75;
+    context.strokeStyle = tier.ink[0];
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.roundRect(x, y - size * 0.8, sealWidth, size, 6);
+    context.stroke();
+    write(seal, x + stamp * 0.55, y - size * 0.8 + size / 2 + stamp * 0.35, stamp, { color: tier.ink[0], weight: 600 });
+    context.restore();
+  };
   const bar = (x, y, length, color) => {
     context.fillStyle = color;
     context.beginPath();
@@ -352,7 +402,17 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
   context.fillStyle = blend(context, [0, 0, middle, height], tier.night);
   context.fillRect(0, 0, width, height);
   drawStars(context, data.total % 997, width, shape.stars);
-  drawSky(context, data, shape.sky, width);
+
+  // The lines between the number and the models. They push the number up, so a card
+  // without them keeps its place.
+  const small = models.size - 3, lines = [], { verdict, compare } = data;
+  if (compare) lines.push({ text: compare, size: small, step: small * 1.45, color: SOFT });
+  if (verdict) {
+    lines.push({ verdict, size: models.size + 3, step: models.size * (compare ? 2.1 : 1.9) });
+    for (const text of wrap(verdict.line, small)) lines.push({ text, size: small, step: small * 1.5, color: SOFT });
+  }
+  const lift = lines.length ? lines.reduce((sum, { step }) => sum + step, 0) - shape.slack : 0;
+  drawSky(context, data, shape.sky, width, shape.sky.quiet(lift));
 
   const [titleY, titleSize] = shape.title;
   context.save();
@@ -369,10 +429,16 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
   font(unitSize, 500);
   const unitWidth = unit ? context.measureText(unit).width + 14 : 0;
   const left = shape.centered ? (width - numberWidth - unitWidth) / 2 : margin - numberSize * 0.03;
-  write(number, left, numberY, numberSize, { weight: 600 });
-  if (unit) write(unit, left + numberWidth + 14, numberY, unitSize);
-  write(data.sample ? words.sample : words.caption, shape.centered ? middle : margin, shape.caption, models.size - 2,
+  write(number, left, numberY - lift, numberSize, { weight: 600 });
+  if (unit) write(unit, left + numberWidth + 14, numberY - lift, unitSize);
+  write(data.sample ? words.sample : words.caption, shape.centered ? middle : margin, shape.caption - lift, models.size - 2,
     { color: data.sample ? tier.ink[0] : SOFT, align: shape.centered ? 'center' : 'left' });
+  let lineAt = shape.caption - lift;
+  for (const { verdict: title, text, size, step, color } of lines) {
+    lineAt += step;
+    if (title) drawTitle(title, lineAt, size);
+    else write(text, shape.centered ? middle : margin, lineAt, size, { color, align: shape.centered ? 'center' : 'left' });
+  }
 
   data.models.slice(0, 3).forEach((model, i) => {
     const y = models.y + i * models.step, x = margin + models.bar, share = model.tokens / data.total, [count, countUnit] = amountOf(model.tokens, language);
@@ -403,5 +469,5 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
   write(foot, margin, footY, footSize, { color: SOFT, room: shape.column - context.measureText(level).width - 40 });
 
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', [data.title, data.period, data.total.toLocaleString('en-US') + ' ' + words.caption, data.sample && words.sample, level, foot].filter(Boolean).join(' · '));
+  canvas.setAttribute('aria-label', [data.title, data.period, data.total.toLocaleString('en-US') + ' ' + words.caption, data.sample && words.sample, compare, verdict && `${verdict.label}: ${verdict.name}. ${verdict.line}`, level, foot].filter(Boolean).join(' · '));
 }

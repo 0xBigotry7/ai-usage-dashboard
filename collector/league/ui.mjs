@@ -3,6 +3,7 @@ import { setupTokscale } from './tokscale-view.mjs';
 import {awards, showAwards} from './awards.mjs';
 import { compact, sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
 import { cardWords, drawCard } from './card.mjs';
+import { median, titlesOf, titleWords, unread, withImports } from './titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from './share.mjs';
 import { chosenLanguage, languageMenu, pickLanguage, single, translator, written } from './atlas/language.mjs';
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,8 @@ let local = empty(),
   index = 0,
   report,
   rank = '',
-  revision = 0;
+  revision = 0,
+  titled = false;
 let current = periods(Date.now());
 let pending = null;
 const mode = () => $('mode').checked ? 'join' : 'read';
@@ -113,9 +115,6 @@ function modal(id) {
 }
 // The fee as far as the field accepts it.
 const monthlyFee = () => ($('fee').checkValidity() ? $('fee').valueAsNumber : NaN);
-// Jellyfish, AI Engineering Trends, December 2026 edition: "The median developer
-// consumed 61M tokens per week in November".
-const weeklyMedian = 61e6;
 /** What a month comes to per week: so far for the running month, whole for the last. */
 function weekly() {
   const [year, month] = report.period.split('-').map(Number);
@@ -131,11 +130,26 @@ function cardNote() {
   if ($('focus').value === 'benchmark')
     return daily
       ? t('About # · median $29 · Viberank 2026', '约 # · 中位数 $29 · Viberank 2026').replace('#', money(report.value))
-      : t('#× the 61M weekly median · Jellyfish Nov 2026', '每周中位数 6100 万的 # 倍 · Jellyfish 2026 年 11 月').replace('#', (weekly() / weeklyMedian).toFixed(2));
+      : t('#× the 61M weekly median · Jellyfish Nov 2026', '每周中位数 6100 万的 # 倍 · Jellyfish 2026 年 11 月').replace('#', (weekly() / median.tokens).toFixed(2));
   return rank;
 }
+// The titles of the month; a single day has none. The choice is offered beside the card.
+function offerTitles() {
+  const { period, rows } = report, [year, month] = period.split('-').map(Number);
+  const titles = period.length > 7 ? [] : titlesOf(rows,
+    { start: period + '-01', end: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) }, current[0],
+    { completeSince: sample ? {} : withImports(local.completeSince, imported) })
+    .filter((title) => !title.optional).map((title) => titleWords(title, t, language));
+  const choice = $('title'), before = choice.value;
+  choice.replaceChildren(...[...titles, { id: '', name: t('No title', '不要称号') }].map(({ id, name }) => new Option(name, id)));
+  // A chosen title stays for as long as the period on show has it.
+  if (titled && [...choice.options].some(({ value }) => value === before)) choice.value = before;
+  $('titleRow').hidden = !titles.length;
+  report.titles = titles;
+}
 function drawPoster() {
-  const { period, total, awards: earned, partial } = report, month = period.length === 7;
+  const { period, total, awards: earned, partial } = report, month = period.length === 7, words = cardWords(t);
+  const title = report.titles.find(({ id }) => id === $('title').value);
   drawCard($('poster'), {
     title: 'AI Usage League',
     // Latin digits, like the totals beside the date.
@@ -145,8 +159,9 @@ function drawPoster() {
     total, days: earned.days, activeDays: earned.days.length, run: earned.longest,
     models: Object.entries(report.byModel).map(([name, tokens]) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens),
     badges: earned.badges.map(([, won]) => won),
+    verdict: title && { label: words.verdict, name: title.name, line: title.line, seal: title.id === 'overthinker' ? undefined : words.seal },
     note: cardNote(), sample, partial,
-  }, { format: $('format').value, language, words: cardWords(t) });
+  }, { format: $('format').value, language, words });
 }
 function paint() {
   const focus = $('focus');
@@ -183,6 +198,8 @@ function render() {
   const file = sample ? example() : merge([local, imported]);
   report = summarize(file, period);
   report.awards = awards(file.rows, report.period);
+  report.rows = file.rows;
+  offerTitles();
   const { total, cache, unknown, known, output, priced, value, days, partial } =
     report;
   const complete = total && !unknown;
@@ -297,7 +314,7 @@ function render() {
             (index === 1
               ? t('This month so far averages # a week, %× the published median.', '本月到目前为止平均每周 #，是已公布中位数的 % 倍。')
               : t('Last month averaged # a week, %× the published median.', '上月平均每周 #，是已公布中位数的 % 倍。'))
-              .replace('#', compact(Math.round(weekly()))).replace('%', (weekly() / weeklyMedian).toFixed(2)),
+              .replace('#', compact(Math.round(weekly()))).replace('%', (weekly() / median.tokens).toFixed(2)),
             t('Other tools and another population: a reference, not a rank.', '工具和人群都不同：仅供参考，不是名次。'),
           ),
     );
@@ -337,6 +354,7 @@ buttons('periods', (i) => {
 buttons('tabs', tab);
 $('fee').oninput = render;
 $('focus').onchange = paint;
+$('title').onchange = () => { titled = true; paint(); };
 $('privacy').onclick = () => modal('policy');
 $('scan').onclick = () => modal('choose');
 $('files').onclick = () => modal('transfer');
@@ -405,8 +423,9 @@ $('read').onclick = async () => {
   put('notice', t('Reading selected local logs…', '正在读取所选的本机日志…'));
   const all = $('fullHistory').checked, failed = [];
   try {
-    const files = [];
+    const files = [], completeSince = {};
     for (const source of sources) {
+      completeSince[source] = unread;
       const res = await fetch('./scan/' + source, {
         method: 'POST',
         headers: { 'X-League-Local': 'scan', ...($('keepHistory').checked ? {'X-League-Retain':'local'} : {}), ...(all ? {'X-League-History':'all'} : {}) },
@@ -417,8 +436,11 @@ $('read').onclick = async () => {
         failed.push(t('The collector did not answer. Check that it is running.', '采集器没有回应。请确认它正在运行。'));
         break;
       }
-      if (res.ok) files.push(await res.json());
-      else failed.push(refusal(labels[source], res.status));
+      if (res.ok) {
+        const file = await res.json();
+        files.push(file);
+        completeSince[source] = file.completeSince;
+      } else failed.push(refusal(labels[source], res.status));
     }
     // One source that fails does not cost the others their result.
     if (!files.length) throw Error();
@@ -426,6 +448,8 @@ $('read').onclick = async () => {
     merge([next, imported]);
     local = next;
     local.retainedDates = files.flatMap(x=>x.retainedDates??[]);
+    // From which day each source was read in full, for the titles.
+    local.completeSince = completeSince;
     // The first day a read without full history covers.
     local.since = all ? undefined : periods(Date.now())[2] + '-01';
     sample = false;
@@ -786,7 +810,8 @@ window.addEventListener('message', e=>{
     return {date,total,source,model,cache,write,output,reasoning,check:x.check,
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
-  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,scanned});
+  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,
+    completeSince:withImports(local.completeSince,imported),scanned});
 });
 function speak() {
   const translate = translator(language);

@@ -1,4 +1,5 @@
-import { clearHistory, retainHistory } from './history.mjs';
+import { clearHistory, completeFrom, retainHistory } from './history.mjs';
+import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -87,6 +88,7 @@ const assets = new Map([
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
   ['card.mjs', 'card.mjs'],
+  ['titles.mjs', 'titles.mjs'],
   ['share.mjs', 'share.mjs'],
   ['style.css', 'style.css'],
 ]);
@@ -151,7 +153,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const page = /^page\/(all|\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d)\/([1-9]\d{0,2})$/.exec(path);
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
-  const tok = /^tokscale\/(open|status|on|off|refresh)$/.exec(path);
+  const tok = /^tokscale\/(status|on|off|refresh)$/.exec(path);
   if (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
@@ -338,12 +340,15 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     const reports = [];
     for (const env of accounts) {
       const current = await scan(source, env, now, all);
-      reports.push(retention === 'local' ? await retainHistory(source, env, current, now, all) : current);
+      reports.push(retention === 'local' ? await retainHistory(source, env, current, now, all)
+        : { ...current, completeSince: current.partial ? unread : completeFrom(source, now, all) });
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ...merge(reports, now),
       retainedDates: [...new Set(reports.flatMap((report) => report.retainedDates ?? []))].sort(),
+      // From this day on every account of the source was read in full.
+      completeSince: reports.map((report) => report.completeSince).sort().at(-1),
     }));
   } catch {
     fail(500);

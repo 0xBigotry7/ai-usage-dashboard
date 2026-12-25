@@ -73,7 +73,7 @@ struct LeagueExplorer: NSViewRepresentable {
             guard body=="ready" else { return }
             let report=page.report
             let rows:[[String:Any]]=report.rows.map { ["date":$0.date,"check":($0.check as Any?) ?? NSNull(),"source":$0.source,"model":$0.model,"total":$0.total,"device":$0.device ?? "local","observed":($0.observed as Any?) ?? NSNull(),"reasoning":($0.reasoning as Any?) ?? NSNull(),"cache":($0.cache as Any?) ?? NSNull(),"write":($0.write as Any?) ?? NSNull(),"output":($0.output as Any?) ?? NSNull()] }
-            var input:[String:Any]=["native":true,"pictures":true,"opensReading":true,"scanned":page.scanned,"initialTab":page.tab,"retainedDates":report.retainedDates ?? [],"rows":rows,"partial":report.partial,"language":page.language]
+            var input:[String:Any]=["native":true,"pictures":true,"opensReading":true,"scanned":page.scanned,"initialTab":page.tab,"retainedDates":report.retainedDates ?? [],"completeSince":report.reach,"rows":rows,"partial":report.partial,"language":page.language]
             if let card=page.card { input["card"]=card }
             view.callAsyncJavaScript("window.atlasReceive(input)",arguments:["input":input],in:nil,in:.page,completionHandler:nil)
         }

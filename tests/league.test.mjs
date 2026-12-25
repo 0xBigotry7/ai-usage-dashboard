@@ -160,7 +160,7 @@ test('League scans synthetic deltas, cache creation and replay without disclosin
 });
 
 test('League scanner rejects ambient requests and foreign origins before file access', async () => {
-  for (const path of ['scan/codex', 'tokscale/on', 'tokscale/open']) {
+  for (const path of ['scan/codex', 'tokscale/on']) {
     const url = new URL('http://127.0.0.1:4317/league/' + path);
     for (const headers of [
       {},
@@ -187,7 +187,7 @@ test('The dashboard can stop the public downloads, and ask for nothing else', as
   const origin = 'http://localhost:3000';
   const asked = [];
   const board = { command: async (action) => { asked.push(action); return { enabled: false, boards: [] }; } };
-  for (const [path, status, allowed] of [['tokscale/off', 200, origin], ['tokscale/on', 403], ['tokscale/open', 403], ['scan/codex', 403]]) {
+  for (const [path, status, allowed] of [['tokscale/off', 200, origin], ['tokscale/on', 403], ['scan/codex', 403]]) {
     const reply = { headers: {} };
     await serveLeague(
       { headers: { origin, 'x-league-local': 'scan' }, method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
@@ -545,7 +545,7 @@ test('Tokscale reads every public page independently of local rank and preserves
   }
 });
 
-test('Tokscale starts on first view, persists daily schedule, aborts and forgets on disable',async t=>{
+test('Tokscale waits for a yes, persists daily schedule, aborts and forgets on disable',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'tokscale-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   let time=clock, calls=0, hold=false, signal;
@@ -561,8 +561,11 @@ test('Tokscale starts on first view, persists daily schedule, aborts and forgets
   assert.equal((await client.command('tick')).enabled,false);
   await client.command('refresh');
   assert.equal(calls,0);
-  await client.command('open');
-  await client.command('open');
+  assert.equal((await client.command('status')).undecided,true);
+  assert.equal(calls,0);
+  await client.command('on');
+  await client.command('on');
+  assert.equal((await client.command('status')).undecided,false);
   for(let i=0;i<100 && (await client.command('status')).busy;i++)
     await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await client.command('status')).boards.length,3);
@@ -580,7 +583,8 @@ test('Tokscale starts on first view, persists daily schedule, aborts and forgets
   assert.equal(signal.aborted,true);
   client=createTokscale(options);
   assert.deepEqual((await client.command('tick')).boards,[]);
-  assert.equal((await client.command('open')).enabled,false);
+  const paused=await client.command('status');
+  assert.deepEqual([paused.enabled,paused.undecided],[false,false]);
   assert.equal(calls,7);
 });
 

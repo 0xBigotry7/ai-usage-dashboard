@@ -139,7 +139,7 @@
             <button id="publicRefresh" hidden data-zh="刷新公开榜单">Refresh public boards</button>
             <details>
               <summary data-zh="下载设置">Download settings</summary>
-              <p data-zh="打开此标签页即开始每天下载公开榜单。Tokscale 能看到你的 IP。暂停下载会同时清除已保存的榜单。">Opening this tab starts daily public downloads. Tokscale sees your IP. Pausing also clears saved standings.</p>
+              <p data-zh="你同意后，才会每天下载一次公开榜单。Tokscale 能看到你的 IP。暂停下载会同时清除已保存的榜单。">Public standings are downloaded once a day after you agree. Tokscale sees your IP. Pausing also clears saved standings.</p>
               <button id="publicSwitch" disabled aria-pressed="false"></button>
             </details>
           </section>
@@ -209,6 +209,9 @@
           role="img"
         ></canvas>
         <div id="awards"></div>
+        <label class="highlight" id="titleRow" hidden
+          ><span data-zh="称号">Title</span><select id="title"></select></label
+        >
         <label class="highlight"
           ><span data-zh="卡片内容">Card detail</span
           ><select id="focus">
@@ -281,9 +284,9 @@
           Imported reports stay in this tab. With retention enabled, local scans and backups persist on the collector until deleted under Read local logs. Saving a card creates a local PNG.
           Only the system share sheet can send it to a recipient you choose.
         </p>
-        <p data-zh="打开 Tokscale 即开始每天下载公开榜单，榜单缓存由本机的各个客户端共用。不向 Tokscale 发送任何用量。暂停下载会清除已缓存的成绩和账号名。">
-          Opening Tokscale starts daily public downloads and shares a
-          leaderboard cache across local clients. No usage is sent to Tokscale.
+        <p data-zh="你同意后，才会每天下载一次公开榜单，缓存由本机的各个客户端共用。不向 Tokscale 发送任何用量。暂停下载会清除已缓存的成绩和账号名。">
+          Public standings are downloaded once a day after you agree, into a
+          cache shared by the local clients. No usage is sent to Tokscale.
           Pausing downloads clears cached scores and handles.
         </p>
         <p data-zh="League 默认不参加。每次提交都要你确认。服务器收到的是一个随机的浏览器凭据、UTC 周期、向下取整到千位的 Token 数，以及可选的预算分组。不包含提示词、日志、账号名、价格、模型、主机名或位置。">

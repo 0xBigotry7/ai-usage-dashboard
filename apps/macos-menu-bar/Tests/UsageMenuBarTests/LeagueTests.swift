@@ -76,6 +76,24 @@ final class LeagueTests: XCTestCase {
         XCTAssertNil(report.rows[0].cache)
     }
 
+    // The share card draws a title only from days that were read in full.
+    func testAReportKnowsHowFarBackEachSourceWasRead() throws {
+        let data = Data(#"{"partial":false,"rows":[],"completeSince":"2026-11-26"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(LeagueReport.self, from: data).completeSince, "2026-11-26")
+        let row = { (source: String, date: String) in LeagueRow(date: date, source: source, model: "other", total: 1, cache: nil) }
+        var report = LeagueReport()
+        report.reach = ["claude": "2026-12-10", "codex": ""]
+        var file = LeagueReport()
+        file.rows = [row("claude", "2026-12-01"), row("codex", "2026-11-09"), row("codex", "2026-11-03"), row("kimi", "2026-12-05")]
+        report.shortenReach(to: file)
+        XCTAssertEqual(report.reach, ["claude": "2026-12-10", "codex": "2026-11-03", "kimi": "2026-12-05"])
+        // The other device met unreadable files: none of its days is sure to be whole.
+        file.partial = true
+        file.rows = [row("kimi", "2026-12-05")]
+        report.shortenReach(to: file)
+        XCTAssertEqual(report.reach["kimi"], "9999-01-01")
+    }
+
     // The published median is a week's; a month is compared as its weekly average.
     func testAMonthIsAveragedOverItsDaysSoFarOrOverAllOfThem() throws {
         var calendar = Calendar(identifier: .gregorian)

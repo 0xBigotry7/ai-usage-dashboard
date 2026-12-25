@@ -40,6 +40,8 @@ struct TokscaleBoard: Decodable {
 
 private struct TokscaleState: Decodable {
     let enabled, busy, failed: Bool
+    /// Nobody has agreed to the downloads or refused them yet.
+    let undecided: Bool?
     let last: Int
     let boards: [TokscaleBoard]
 }
@@ -59,11 +61,18 @@ struct LeagueTokscale: View {
         VStack(alignment:.leading,spacing:10) {
             Text(tr("Tokscale · Local comparison")).font(.headline)
             Text(tr("Daily public scores. Your usage stays on this device.")).font(.caption).foregroundStyle(.secondary)
-            if state?.enabled == false {
+            if state?.undecided == true {
+                Text(tr("Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address."))
+                    .fixedSize(horizontal:false,vertical:true)
+                HStack {
+                    Button(tr("Download daily")) { Task { await command("on") } }.buttonStyle(.borderedProminent)
+                    Button(tr("Not now")) { Task { await command("off") } }
+                }.disabled(changing)
+            } else if state?.enabled == false {
                 Text(tr("Downloads paused. Resume in Download settings."))
             }
             if problem {
-                Button(tr("Collector unavailable · Retry")) { Task { await command("open") } }
+                Button(tr("Collector unavailable · Retry")) { Task { await command("status") } }
             }
             if let state, state.enabled {
                 if state.busy {
@@ -93,17 +102,18 @@ struct LeagueTokscale: View {
                         .disabled(changing || state.busy || tick.date.timeIntervalSince1970*1000 < Double(state.last)+120000)
                 }
             }
-            DisclosureGroup(tr("Download settings")) {
+            if state?.undecided != true { DisclosureGroup(tr("Download settings")) {
                 Text(tr("Tokscale sees your IP. Pausing clears the cache.")).font(.caption)
                 Button(state?.enabled == true ? tr("Pause downloads") : tr("Resume daily downloads")) {
                     Task { await command(state?.enabled == true ? "off" : "on") }
                 }.disabled(changing || state == nil)
-            }
-        }.padding(13).background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
+            } }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        .padding(13).background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
         .alert(tr("Could not save PNG"),isPresented:$saveError) { Button(tr("OK")) {} }
         .task {
             while !Task.isCancelled {
-                if !changing { await command(state == nil ? "open" : "status") }
+                if !changing { await command("status") }
                 try? await Task.sleep(for:.seconds(state?.busy == true ? 2 : 15))
             }
         }

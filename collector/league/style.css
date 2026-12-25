@@ -432,6 +432,7 @@ pre {
   }
 }
 
+.highlight[hidden] { display: none; }
 .highlight {
   display: flex;
   align-items: center;
