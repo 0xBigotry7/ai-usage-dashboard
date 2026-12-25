@@ -237,7 +237,7 @@ export function titleWords(title, t, language) {
       t('Nothing from {from} to {to}, {length} days in a row. Back on {back}, no note.', '{from}到{to}，连续 {length} 天没有任何记录。{back}重新上线，未作说明。'),
       { from: date(title.from), to: date(title.to), back: date(title.back), length: title.length });
     case 'scaled-up': return say(t('Scaled Up', '加更'),
-      t('{times}x the {span} days before. Nobody filed a capacity request.', '是前 {span} 天的 {times} 倍。没人催更，是自己要加的。'),
+      t('{times}× the {span} days before. Nobody filed a capacity request.', '是前 {span} 天的 {times} 倍。没人催更，是自己要加的。'),
       { span, times: (Math.floor(title.times * 10) / 10).toLocaleString('en-US') });
     case 'touching-grass': return say(t('Touching Grass', '大睡特睡'),
       t('Down {share} on the {span} days before. Rumoured to have gone outside.', '比前 {span} 天少了 {share}，疑似在践行大睡理论：AI 负责卷，人负责睡。'), { span, share });
