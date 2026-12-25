@@ -19,7 +19,7 @@ the version links below resolve once their tags are pushed.
   of each row, with a filter by site. Mark your own public handle with **This
   is me** so that you count once. The two new sites are asked only after a yes
   of their own; an earlier yes to Tokscale is kept. Today and last month stay
-  with Tokscale. See [Global board](docs/league.md#global-board).
+  with Tokscale. The Mac app has the same board. See [Global board](docs/league.md#global-board).
 - League service: a new nickname or circle name that holds a blocked word is
   refused, and the page asks for another one. Operators keep their own list; run
   `league/circles.sql` before deploying the Worker. See
