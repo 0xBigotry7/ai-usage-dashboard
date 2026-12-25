@@ -30,8 +30,9 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`. It has two jobs.
 **publish**, which runs no code from the repository:
 
 1. creates the GitHub release as a draft with the zip and the checksum;
-2. publishes the npm package with a provenance statement, when the `NPM_TOKEN`
-   secret is set;
+2. publishes the npm package with a provenance statement. npm knows this
+   workflow as the package's trusted publisher, so there is no token to keep; a
+   fork skips this step;
 3. makes the release public.
 
 So a release that fails on the way stays a draft, and the app is offered only

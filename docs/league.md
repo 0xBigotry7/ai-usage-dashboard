@@ -207,7 +207,13 @@ Run the two `execute` lines again after an update: both files only add what is m
 
 Enter the deployed HTTPS origin without a path. The Worker accepts loopback browser origins. Each confirmed PUT carries only UTC period, total rounded down to thousands and an optional budget group (Private means overall only). The browser sends a random 256-bit bearer credential for updates and deletion. D1 stores a one-way digest, period, integer thousands and tier. Exact fees, individual models, component totals, geography, session fingerprints and account data are excluded. Use the same server to compare users. Operators should disable request logging, protect the database, publish a privacy notice and provide abuse reporting before inviting participants. Edge infrastructure processes IPs for rate limiting. Server operators and other observers could correlate distinctive scores. This is pseudonymous participation.
 
-Names on Open League and in **Groups** are chosen by whoever joins, and the service does not review them. To take one down after a report, the operator deletes it in the database; its scores go with it:
+Names on Open League and in **Groups** are chosen by whoever joins, and nobody reviews them. The service refuses a new nickname or circle name that holds a word from the table `league_words`, also when it is written with separators, look-alike letters or digits. The table starts empty and its content is not published. Enter each spelling you want to stop, such as simplified and traditional Chinese. With `whole` set to 1 a Latin word counts only when it stands by itself, which keeps names that merely contain it. A change applies within five minutes, and names already in use stay:
+
+```sh
+npx wrangler d1 execute LEAGUE --config league/wrangler.local.jsonc --remote --command "INSERT OR REPLACE INTO league_words(word,whole) VALUES('THE WORD',0)"
+```
+
+To take a name down after a report, the operator deletes it in the database; its scores go with it:
 
 ```sh
 # An alias on Open League (write an apostrophe in the alias twice)

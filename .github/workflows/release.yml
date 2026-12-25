@@ -96,7 +96,7 @@ jobs:
     environment: release
     permissions:
       contents: write
-      # For the provenance statement npm attaches to the package.
+      # Signs in to npm, and signs the provenance statement of the package.
       id-token: write
 
     steps:
@@ -108,7 +108,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
-          # Writes an .npmrc that reads NODE_AUTH_TOKEN.
           registry-url: "https://registry.npmjs.org"
 
       # A draft: installed apps are not offered it, and it can be thrown away
@@ -136,19 +135,13 @@ jobs:
               ;;
           esac
 
-      # Skips without the NPM_TOKEN secret, so a fork can tag releases without
-      # npm credentials.
-      - name: Publish to npm (skips without NPM_TOKEN)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # npm trusts this workflow and its environment (trusted publishing), so
+      # there is no token. A fork has no such agreement and skips the step.
+      - name: Publish to npm
+        if: github.repository == '0xBigotry7/ai-usage-dashboard'
         shell: bash
         run: |
           set -euo pipefail
-
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::notice::NPM_TOKEN secret is not configured; skipping npm publish."
-            exit 0
-          fi
 
           # With "./", because npm reads "release/name.tgz" as a GitHub repository.
           tarball="$(ls ./release/*.tgz)"
