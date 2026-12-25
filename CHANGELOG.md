@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
 ### Added
 
 - League: the **Tokscale** tab of the report page is now the **Global board**.
@@ -559,7 +561,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/ai-usage-dashboard/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/0xBigotry7/ai-usage-dashboard/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.12.0
 [0.11.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.11.0
 [0.10.2]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.2
 [0.10.1]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.1
