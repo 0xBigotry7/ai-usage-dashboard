@@ -11,6 +11,18 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- League service: a new nickname or circle name that holds a blocked word is
+  refused, and the page asks for another one. Operators keep their own list; run
+  `league/circles.sql` before deploying the Worker. See
+  [League](docs/league.md#optional-community-service).
+
+### Changed
+
+- Releases reach npm through trusted publishing only, without an `NPM_TOKEN`
+  secret.
+
 ## [0.11.0] - 2026-12-25
 
 ### Upgrading

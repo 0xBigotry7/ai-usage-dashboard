@@ -759,6 +759,7 @@ export const words = {
     'Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.': '要每天從 tokscale.ai 下載一次公開榜單，在本機對比嗎？不會傳送你的任何資料，Tokscale 會看到你的 IP 位址。',
     'Download daily': '每天下載',
     'Not now': '暫不',
+    'This name cannot be used here. Choose another one.': '這個名字不能使用，請換一個。',
   },
   ja: {
     'Daily tokens': '1日ごとのトークン',
@@ -1517,6 +1518,7 @@ export const words = {
     'Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.': '公開ランキングを tokscale.ai から 1 日 1 回ダウンロードし、このデバイス上で比べますか？あなたのデータは送信されません。IP アドレスは Tokscale に伝わります。',
     'Download daily': '毎日ダウンロード',
     'Not now': '今はしない',
+    'This name cannot be used here. Choose another one.': 'この名前は使えません。別の名前にしてください。',
   },
   ko: {
     'Daily tokens': '일별 토큰',
@@ -2275,6 +2277,7 @@ export const words = {
     'Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.': '공개 순위를 하루에 한 번 tokscale.ai에서 내려받아 이 기기에서 비교할까요? 내 데이터는 전송되지 않습니다. 내 IP 주소는 Tokscale에 전달됩니다.',
     'Download daily': '매일 다운로드',
     'Not now': '나중에',
+    'This name cannot be used here. Choose another one.': '사용할 수 없는 이름입니다. 다른 이름을 입력하세요.',
   },
   ar: {
     'Daily tokens': 'الرموز اليومية',
@@ -3033,6 +3036,7 @@ export const words = {
     'Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.': 'هل تريد تنزيل الترتيب العام من tokscale.ai مرة في اليوم للمقارنة هنا؟ لا يُرسل أي شيء من بياناتك. يرى Tokscale عنوان IP الخاص بك.',
     'Download daily': 'تنزيل يومي',
     'Not now': 'ليس الآن',
+    'This name cannot be used here. Choose another one.': 'لا يمكن استخدام هذا الاسم هنا. اختر اسمًا آخر.',
   },
   es: {
     'Daily tokens': 'Tokens por día',
@@ -3791,6 +3795,7 @@ export const words = {
     'Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.': '¿Descargar la clasificación pública de tokscale.ai una vez al día para compararla aquí? No se envía ningún dato tuyo. Tokscale ve tu dirección IP.',
     'Download daily': 'Descargar cada día',
     'Not now': 'Ahora no',
+    'This name cannot be used here. Choose another one.': 'Este nombre no se puede usar aquí. Elige otro.',
   },
   fr: {
     'Daily tokens': 'Tokens par jour',
@@ -4549,5 +4554,6 @@ export const words = {
     'Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.': 'Télécharger une fois par jour le classement public de tokscale.ai pour vous y comparer ici ? Aucune de vos données n’est envoyée. Tokscale voit votre adresse IP.',
     'Download daily': 'Télécharger chaque jour',
     'Not now': 'Pas maintenant',
+    'This name cannot be used here. Choose another one.': 'Ce nom ne peut pas être utilisé ici. Choisissez-en un autre.',
   },
 };

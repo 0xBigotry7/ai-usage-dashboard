@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS league_results (
   PRIMARY KEY(room,member,period),
   FOREIGN KEY(room,member) REFERENCES league_members(room,member) ON DELETE CASCADE
 );
+-- Words that no nickname and no circle name may hold. The operator fills this in.
+CREATE TABLE IF NOT EXISTS league_words (
+  word TEXT PRIMARY KEY, whole INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS league_by_period ON league_results(period,room,thousands DESC);
 CREATE INDEX IF NOT EXISTS league_by_age ON league_results(updated);
 CREATE TRIGGER IF NOT EXISTS league_claim AFTER INSERT ON league_members

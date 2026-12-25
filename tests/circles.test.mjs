@@ -180,6 +180,29 @@ test('Names may be written in any script, in one normal form',needsWrangler,asyn
   assert.equal((await send("L'équipe",'コア・チーム')).status,200);
 });
 
+test('A name with a blocked word is refused and leaves nothing behind',needsWrangler,async t=>{
+  const db=await localLeague(t);
+  await db.prepare("INSERT INTO league_words(word,whole) VALUES('badword',0),('坏词',0)").run();
+  const send=async(who,room,action,payload)=>{
+    const body=JSON.stringify(payload);
+    const res=await worker.fetch(new Request('https://example.org/v1/circles/'+room+'/'+action,{method:'PUT',body,
+      headers:{Origin:'http://localhost:4317',Authorization:bearer(who),'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(body))}}),
+      {LIMIT:allow,LEAGUE:db});
+    return [res.status,(await res.json()).error];
+  };
+  const count=table=>db.prepare('SELECT COUNT(*) AS n FROM '+table).first('n');
+  const room='e'.repeat(32),refused=[422,'Name not allowed'];
+  assert.deepEqual(await send(1,room,'create',{title:'B.a.d Word',alias:'Sun',listed:true}),refused);
+  assert.deepEqual(await send(1,room,'create',{title:'Team',alias:'坏 词',listed:false}),refused);
+  assert.deepEqual(await send(1,'open','join',{alias:'b4dword'}),refused);
+  assert.deepEqual([await count('league_rooms'),await count('league_members')],[1,0]);
+  assert.deepEqual(await send(1,room,'create',{title:'Team',alias:'Sun',listed:false}),[200,undefined]);
+  assert.deepEqual(await send(1,'open','join',{alias:'Sun'}),[200,undefined]);
+  // A member from before the word was blocked stays one.
+  await db.prepare("UPDATE league_members SET alias='badword' WHERE room='open'").run();
+  assert.deepEqual(await send(1,'open','join',{alias:'badword'}),[200,undefined]);
+});
+
 test('The rate limit counts an IPv6 network, not each of its addresses',()=>{
   assert.equal(limitKey('203.0.113.7'),'203.0.113.7');
   assert.equal(limitKey('2001:db8:1:2:3:4:5:6'),limitKey('2001:db8:1:2::9'));

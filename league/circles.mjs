@@ -1,4 +1,5 @@
 import { day, sources, modelBucket, label } from '../collector/league/stats.mjs';
+import { blockedWords, refuses } from './names.mjs';
 
 // No tool that is counted here is older than this.
 const earliest = '2020-01-01';
@@ -56,6 +57,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   const pub=room==='open';
   const q=(sql,...args)=>db.prepare(sql).bind(...args);
   const answer=(error,status=400)=>reply({error},status);
+  const allowed=async(...names)=>{const words=await blockedWords(db,now);return !names.some(name=>refuses(name,words));};
   const member=async()=>owner && await q('SELECT r.title,r.owner,r.listed,r.remaining,r.expires,m.alias FROM league_rooms r JOIN league_members m ON r.id=m.room WHERE r.id=? AND m.member=?',room,owner).first();
   if (req.method==='GET' && action==='board') {
     const period=url.searchParams.get('period');
@@ -99,6 +101,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       return answer('Invalid circle name, nickname or listing');
     const held=await q('SELECT owner FROM league_rooms WHERE id=?',room).first();
     if(held && held.owner!==owner) return answer('Circle id already in use',409);
+    if(!held && !await allowed(body.title,body.alias)) return answer('Name not allowed',422);
     // A page that lost the answer asks again with the same key.
     if(!held) await db.batch([
       q('INSERT INTO league_rooms(id,title,owner,listed,created) VALUES(?,?,?,?,?)',room,body.title,owner,Number(body.listed),now),
@@ -114,6 +117,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   if(action==='join') {
     if(!named(body.alias) || !exact(body,pub?'alias':'alias,code') || !(pub || token(body.code))) return answer('Invalid nickname or invitation');
     if(await member()) return reply({ok:true});
+    if(!await allowed(body.alias)) return answer('Name not allowed',422);
     const args=[owner,body.alias,now,room];
     if(!pub) args.push(await hash(body.code),now);
     // D1 counts the write of the league_claim trigger in meta.changes, so ask for the new row itself.

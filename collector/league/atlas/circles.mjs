@@ -29,6 +29,7 @@ function explain(e,t){
   if(status===429)return t('Too many requests. Wait a minute and try again.','请求过于频繁，请一分钟后再试。');
   if(status>=500)return t('The League service is unavailable. Try again later.','联赛服务暂时不可用，请稍后再试。');
   if(action==='preview')return t('This invitation has expired or is not valid.','邀请已过期或无效。');
+  if(status===422)return t('This name cannot be used here. Choose another one.','这个名字不能用，请换一个。');
   if(status===409&&action==='join')return t('That nickname is taken here, or the invitation has expired or is used up.','该昵称在这里已被使用，或邀请已过期、次数已用完。');
   if(status===409&&action==='score')return t('You hold too many periods on this board. Withdraw one first.','你在本榜保留的周期过多，请先撤回一个。');
   if(lost(e))return t('This key is not a member of this board. You may have been removed, or the circle dissolved.','此密钥不是该榜成员。你可能已被移除，或圈子已解散。');
