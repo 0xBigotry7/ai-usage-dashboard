@@ -1,15 +1,15 @@
 // Public, fixed installation link encoded in install-qr.png, with no referral ID.
 const install = 'https://github.com/0xBigotry7/ai-usage-dashboard#quick-start';
 
-export function seasonResult({period,rank,size,tied,local,partial=false}) {
+export function seasonResult({period,rank,size,tied,local,partial=false,global=false}) {
   if (!/^\d{4}-\d{2}(-\d{2})?$/.test(period) ||
       ![rank,size,tied].every(Number.isSafeInteger) || size < 2 || size >= 1e9 ||
       rank < 1 || tied < 1 || rank+tied-1 > size || (!local && (partial || size < 20)))
     return null;
   const medal = [1,5,10].find(p => (rank+tied-1)*100 <= size*p);
   const day = period.length === 10;
-  const key = 'league/seasons/v1/' + (local?'local/':'community/') + (day?'day':'month');
-  return {period,rank,size,tied,local,partial,medal,day,key};
+  const key = 'league/seasons/v1/' + (global?'global/':local?'local/':'community/') + (day?'day':'month');
+  return {period,rank,size,tied,local,partial,global,medal,day,key};
 }
 
 export function recordSeason(storage,season) {
@@ -84,9 +84,10 @@ function draw(canvas,s,qr) {
   seal(ctx,s.medal,accent);
   text(s.medal?'T O P':'LEAGUE',600,419,26,accent,'center','monospace');
   text(s.medal?s.medal+'%':'∞',600,493,68,accent);
-  text(s.local?'TOKSCALE  /  LOCAL ESTIMATE':'AI USAGE LEAGUE  /  COMMUNITY',600,813,34,accent,'center','monospace');
+  text(s.global?'GLOBAL BOARD  /  LOCAL ESTIMATE':s.local?'TOKSCALE  /  LOCAL ESTIMATE':'AI USAGE LEAGUE  /  COMMUNITY',600,813,34,accent,'center','monospace');
   text('#'+s.rank+' / '+s.size,600,973,140);
   text(s.period+' UTC'+(s.tied>1?'   ·   TIED':'')+(s.partial?'   ·   PARTIAL LOGS':''),600,1058,32,'#ccd7f0','center','monospace');
+  if (s.global) text('THREE PUBLIC LEADERBOARDS, NOT EVERY AI USER',600,1110,24,'#9fb0d3','center','monospace');
   ctx.fillStyle=accent+'66';
   ctx.fillRect(75,1151,1050,2);
   text('Where do you rank?',75,1260,58,'#fff','left');
@@ -148,7 +149,7 @@ export function challenge(root,input,t) {
   };
   const copy = add('button',t('Copy invitation','复制邀请'),row);
   copy.onclick=async()=>{
-    const label = s.local?'Tokscale local estimate':'AI Usage League community';
+    const label = s.global?'Global board (Tokscale + Viberank + clawdboard) local estimate':s.local?'Tokscale local estimate':'AI Usage League community';
     const invitation = label+' · '+s.period+' UTC · #'+s.rank+'/'+s.size+
       (s.partial?' · Partial logs':'')+'\nTry AI Usage Dashboard\n'+install;
     try { await navigator.clipboard.writeText(invitation); copy.textContent=t('Copied','已复制'); }

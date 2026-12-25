@@ -1504,7 +1504,7 @@ private struct MenuBarPanel: View {
                             }
                         }
                 }
-                Text(tr("Your token use over time, next to public standings. Once you have opened the page, the standings are downloaded from tokscale.ai every day, even while it is hidden. You can pause that under Cards & settings on the page."))
+                Text(tr("Your token use over time, next to public standings. The page asks before it downloads any. After a yes, they are downloaded once a day from the sites you agreed to (tokscale.ai, viberank.app, clawdboard.ai), even while the page is hidden. You can pause that under Cards & settings on the page."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

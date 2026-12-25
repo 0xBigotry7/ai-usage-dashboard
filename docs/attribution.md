@@ -88,6 +88,16 @@ their notices beside them in `collector/league/atlas/`.
 | Epoch AI and LMArena | Benchmark scores, filtered to numeric ones | `catalog.json` | CC BY 4.0 |
 | [models.dev](https://models.dev) | Model prices | `catalog.json` | MIT |
 
+The Global board shows public rows of three leaderboards. None of them is
+shipped with the app: the collector on the user's computer downloads them after
+a yes, and every row links to the public profile it came from.
+
+| Source | What is shown | Terms |
+| --- | --- | --- |
+| [Tokscale](https://tokscale.ai) | Handles and token totals | [Terms](https://tokscale.ai/terms) |
+| Viberank, "AI coding usage data", <https://www.viberank.app/data> (accessed 2026-12-25) | Handles and token totals of this month | Its aggregate data is CC BY 4.0, with attribution to [viberank.app](https://www.viberank.app). It states no terms for single rows |
+| [clawdboard](https://clawdboard.ai) | Handles and token totals of this month, 50 at most | [Terms](https://clawdboard.ai/terms); only its public leaderboard API is used |
+
 `DATA-NOTICES.txt` names the Tokscale revision the data was taken from and
 carries the full notices. [AI Usage League](league.md) says how the data is
 refreshed.
@@ -122,7 +132,7 @@ The lockfile is the authoritative version record.
 AI Usage Dashboard is not affiliated with, endorsed by, or sponsored by any of
 the companies or projects named here, including Anthropic, Apple, Cloudflare,
 DeepSeek, GitHub, Google, Meta, Moonshot AI, OpenAI, OpenCode, OpenRouter, xAI,
-CodexBar, Lobe Icons, and ccusage. Product names, model names, logos, and
+CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, and clawdboard. Product names, model names, logos, and
 trademarks belong to their respective owners. Their inclusion identifies
 compatible services and does not imply endorsement.
 

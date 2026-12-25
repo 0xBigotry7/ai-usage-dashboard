@@ -26,7 +26,7 @@ const group = (id, n) =>
   Array.from($(id).querySelectorAll('button')).forEach((b, i) =>
     b.setAttribute('aria-pressed', String(i === n)),
   );
-const tok = setupTokscale(() => t);
+const tok = setupTokscale(() => t, () => { index = 1; render(); });
 const tabs = ['insights', 'standings', 'method', 'tokscale'];
 const empty = () => ({ version: 1, rows: [] });
 const originOf=new WeakMap();
@@ -39,7 +39,8 @@ let local = empty(),
   report,
   rank = '',
   revision = 0,
-  titled = false;
+  titled = false,
+  dated = false;
 let current = periods(Date.now());
 let pending = null;
 const mode = () => $('mode').checked ? 'join' : 'read';
@@ -340,6 +341,8 @@ function render() {
 function tab(i) {
   tabs.forEach((id, j) => ($(id).hidden = i !== j));
   group('tabs', i);
+  // The Global board is about this month. A period that the reader chose stays.
+  if (tabs[i] === 'tokscale' && !dated && index !== 1) { index = 1; render(); }
   tok.activate(tabs[i] === 'tokscale');
 }
 function buttons(id, fn) {
@@ -349,6 +352,7 @@ function buttons(id, fn) {
 }
 buttons('periods', (i) => {
   index = i;
+  dated = true;
   render();
 });
 buttons('tabs', tab);

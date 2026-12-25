@@ -4,12 +4,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { periods } from './stats.mjs';
+import { downloadSite, newWorld, openWorld, others, validName, validScore, worldView } from './world.mjs';
 
 const pageSize = 100;
 const day = 86400000;
 const kinds = ['custom', 'month', 'last-month'];
-const validName = name => typeof name === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(name);
-const validScore = n => Number.isSafeInteger(n) && n >= 0;
 function validBoard(b) {
   return b && validScore(b.fetched) && Array.isArray(b.scores) &&
     b.scores.length <= 20000 && b.scores.every((n,i) => validScore(n) && (!i || b.scores[i-1] >= n)) &&
@@ -67,9 +66,11 @@ export async function downloadBoard(slot, signal, { get = fetch, now = Date.now,
 export function createTokscale(options = {}) {
   const { dir = join(homedir(),'.usage-hub'), now = Date.now, pause = wait } = options;
   const file = join(dir,'league-tokscale.json');
-  let state = { enabled:false, boards:[], next:0, last:0, failed:false };
+  let state = { enabled:false, boards:[], next:0, last:0, failed:false, world:newWorld('undecided') };
   // Nobody has said yes or no yet. The pages ask, and nothing is downloaded until then.
   let undecided = false;
+  // The downloads of the Global board's other sites, each on its own.
+  const running = new Map();
   let controller, timer, pending = Promise.resolve();
   function serial(action) {
     const current = pending.then(action);
@@ -81,7 +82,8 @@ export function createTokscale(options = {}) {
       const stored = JSON.parse(await readFile(file,'utf8'));
       if (stored.enabled === true && validScore(stored.next) && validScore(stored.last) && Array.isArray(stored.boards))
         state = { enabled:true, next:stored.next, last:stored.last, failed:stored.failed === true,
-          boards:stored.boards.filter(b => validBoard(b) && periods(now()).includes(b.period)) };
+          boards:stored.boards.filter(b => validBoard(b) && periods(now()).includes(b.period)), world:openWorld(stored.world) };
+      else if (stored.world?.decision === 'off') state = { ...state, world:newWorld('off') };
     } catch (error) {
       // Never override a saved pause or an unreadable preference.
       undecided = error.code === 'ENOENT';
@@ -95,7 +97,14 @@ export function createTokscale(options = {}) {
     state = next;
   }
   function view() {
-    return { ...state, undecided, busy:!!controller, boards:state.boards.filter(b => periods(now()).includes(b.period)) };
+    const active = periods(now()), boards = state.boards.filter(b => active.includes(b.period));
+    const month = boards.find(b => b.period === active[1]);
+    return { ...state, undecided, busy:!!controller || running.size > 0, boards,
+      world:worldView(state.world,{
+        // A copy saved by an early version holds ten names only, which is not a board to join.
+        board:month && month.names.length === month.scores.length ? month : null,
+        failed:state.failed && !(month?.fetched >= state.last),
+      },active[1]) };
   }
   function start(force) {
     if (!state.enabled || controller || (!force && now() < state.next)) return;
@@ -129,19 +138,52 @@ export function createTokscale(options = {}) {
       if (run !== controller) return;
       controller = undefined;
       const failed = updates.size !== 3;
-      const next = { enabled:true,failed,last:anchor,next:anchor+(failed?3600000:day),
+      const next = { ...state,failed,last:anchor,next:anchor+(failed?3600000:day),
         boards:active.flatMap(key => boards.has(key) ? [boards.get(key)] : []) };
       try { await persist(next); } catch { state = {...next,failed:true}; }
     }));
   }
-  async function command(action) {
+  const withSite = (id,changes) => ({ ...state, world:{ ...state.world,
+    sites:{ ...state.world.sites, [id]:{ ...state.world.sites[id], ...changes } } } });
+  function startSites(force) {
+    if (!state.enabled || state.world.decision !== 'on') return;
+    for (const id of others) {
+      const site = state.world.sites[id], anchor = now();
+      if (running.has(id) || (force ? site.last && anchor-site.last < 120000 : anchor < site.next)) continue;
+      const run = new AbortController();
+      running.set(id,run);
+      state = withSite(id,{ last:anchor, failed:false });
+      let board, refused = false;
+      (async () => {
+        for (let pass=0; pass<2 && !board && !refused; pass++) {
+          if (pass) await pause(12000,undefined,{signal:run.signal});
+          try { board = await downloadSite(id,run.signal,options); }
+          catch (error) { refused = run.signal.aborted || /^HTTP 4/.test(error.message); }
+        }
+      })().catch(() => {}).finally(() => serial(async () => {
+        if (running.get(id) !== run) return;
+        running.delete(id);
+        // The last good copy stays for its own month. A site that says no is asked again
+        // the next day, one that is out of order in an hour.
+        const saved = state.world.sites[id].board, kept = saved?.period === periods(now())[1] ? saved : null;
+        const next = withSite(id,{ failed:!board, next:anchor+(board || refused?day:3600000), board:board ?? kept });
+        try { await persist(next); } catch { state = next; }
+      }));
+    }
+  }
+  function stopSites() {
+    for (const run of running.values()) run.abort();
+    running.clear();
+  }
+  async function command(action, name) {
     await ready;
     return serial(async () => {
       if (action === 'off') {
         undecided = false;
         controller?.abort();
         controller = undefined;
-        state = { enabled:false,boards:[],next:0,last:0,failed:false };
+        stopSites();
+        state = { enabled:false,boards:[],next:0,last:0,failed:false,world:newWorld('off') };
         await persist(state);
       } else if (action === 'on' && !state.enabled) {
         await persist({...state,enabled:true});
@@ -149,7 +191,22 @@ export function createTokscale(options = {}) {
         start(true);
       } else if (action === 'refresh') {
         if (now()-state.last >= 120000) start(true);
-      } else if (action === 'tick') start(false);
+        startSites(true);
+      } else if (action === 'tick') {
+        start(false);
+        startSites(false);
+      // The Global board stands on Tokscale's yes, and asks for one of its own.
+      } else if (action === 'world-on' && state.enabled && state.world.decision !== 'on') {
+        await persist({...state,world:newWorld('on')});
+        startSites(true);
+      } else if (action === 'world-off') {
+        stopSites();
+        state = {...state,world:newWorld('off')};
+        await persist(state);
+      } else if (action === 'me') {
+        if (name !== null && !validName(name)) throw Error('Invalid handle');
+        if (state.world.decision === 'on') await persist({...state,world:{...state.world,me:name}});
+      }
       return view();
     });
   }
@@ -162,7 +219,7 @@ export function createTokscale(options = {}) {
       timer = setInterval(check,60000);
       timer.unref();
     },
-    stop() { clearInterval(timer); timer = undefined; controller?.abort(); controller = undefined; },
+    stop() { clearInterval(timer); timer = undefined; controller?.abort(); controller = undefined; stopSites(); },
   };
 }
 export const tokScale = createTokscale();

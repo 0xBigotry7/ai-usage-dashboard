@@ -101,11 +101,13 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
   release pages on `github.com` instead. Either request carries the app's
   version and nothing else about the Mac or its accounts.
 - AI Usage League is off until it is turned on. Its **Leaderboards** ask
-  whether to download public standings from `tokscale.ai` once a day, and
+  whether to download public standings from `tokscale.ai` once a day, the
+  Global board asks the same for `viberank.app` and `clawdboard.ai`, and
   nothing is fetched before a yes. After that the collector goes on until the
   downloads are paused under **Download settings**; hiding the League in the
-  Mac app doesn't stop them. The requests carry no usage, but Tokscale sees
-  the IP address. The community service at `league-api.sailinglabs.ai` receives
+  Mac app doesn't stop them. The requests carry no usage and no handle, but
+  each site sees the IP address. A handle marked with **This is me** stays in
+  `~/.usage-hub/league-tokscale.json` on this computer. The community service at `league-api.sailinglabs.ai` receives
   a score only when one is submitted. See [AI Usage League](league.md).
 - An update is downloaded from that GitHub release. Its checksum comes from
   the same place, so it shows that the download is whole, not who made it. A

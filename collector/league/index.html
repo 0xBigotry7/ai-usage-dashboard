@@ -59,7 +59,7 @@
         <div class="details">
           <div class="tabs" id="tabs">
             <button data-zh="洞察">Insights</button><button data-zh="社区">Community</button
-            ><button data-zh="方法">Method</button><button>Tokscale</button>
+            ><button data-zh="方法">Method</button><button data-zh="国际总榜">Global board</button>
           </div>
           <section id="insights">
             <div class="line">
@@ -127,20 +127,44 @@
             <div id="board"></div></fieldset>
           </section>
           <section id="tokscale" hidden>
-            <h3 data-zh="Tokscale · 本机对比">Tokscale · Local comparison</h3>
-            <p data-zh="每天根据公开成绩更新。你的用量只留在本机。">Updated daily from public scores. Your usage stays on this device.</p>
+            <h3 data-zh="国际总榜">Global board</h3>
+            <p data-zh="把 Tokscale、Viberank 和 clawdboard 三个公开排行榜合在一起，并不包括所有 AI 用户。你的用量只留在本机。">Combines three public leaderboards: Tokscale, Viberank and clawdboard. It is not every AI user. Your usage stays on this device.</p>
             <p id="publicStatus" role="status"></p>
+            <div id="worldAsk" class="row" hidden><button id="worldYes" class="primary"></button><button id="worldNo"></button></div>
+            <p id="worldOff" hidden data-zh="这里只有 Tokscale。要看国际总榜，请在“下载设置”里加入 Viberank 和 clawdboard。">This is Tokscale only. For the Global board, add Viberank and clawdboard in Download settings.</p>
+            <div id="monthOnly" hidden>
+              <p data-zh="今日和上月只与 Tokscale 对比。国际总榜只有本月。">Today and last month compare with Tokscale only. The Global board covers this month.</p>
+              <button id="worldMonth" data-zh="看本月">Show this month</button>
+            </div>
             <div id="publicBoard" hidden>
+              <div id="worldBoard" hidden>
+                <small id="worldPeriod"></small>
+                <h2 id="worldPlace"></h2>
+                <div class="bar" id="worldBar" aria-hidden="true"><b></b><b></b></div>
+                <p id="worldAhead"></p>
+                <div id="worldFilter" role="group"></div>
+                <ol id="worldRows"></ol>
+              </div>
               <label id="includeLocal"><input type="checkbox" checked id="insertMe" /> <span data-zh="在本机把我的总量排进去">Insert my total locally</span></label>
-              <canvas width="1200" height="1500" id="publicCard" role="img"></canvas>
+              <div id="worldMore">
+                <div id="worldMe" hidden><p id="worldMeName"></p><button id="worldMeUndo" data-zh="撤销标记">Undo</button></div>
+                <label><span data-zh="已经在这些榜上？找到你的账号名并标记，避免重复计算。">Already on one of these boards? Find your handle and mark it, so that you are not counted twice.</span
+                  ><input type="search" id="worldFind" autocomplete="off" spellcheck="false" maxlength="100" placeholder="@" /></label>
+                <ol id="worldFound"></ol>
+                <ul id="worldSites"></ul>
+              </div>
+              <details id="publicPicture">
+                <summary data-zh="要保存的图片">Picture to save</summary>
+                <canvas width="1200" height="1500" id="publicCard" role="img"></canvas>
+              </details>
               <button id="publicSave" class="primary" data-zh="保存榜单 PNG">Save standings PNG</button>
               <div id="localChallenge"></div>
             </div>
             <button id="publicRefresh" hidden data-zh="刷新公开榜单">Refresh public boards</button>
             <details>
               <summary data-zh="下载设置">Download settings</summary>
-              <p data-zh="你同意后，才会每天下载一次公开榜单。Tokscale 能看到你的 IP。暂停下载会同时清除已保存的榜单。">Public standings are downloaded once a day after you agree. Tokscale sees your IP. Pausing also clears saved standings.</p>
-              <button id="publicSwitch" disabled aria-pressed="false"></button>
+              <p data-zh="你同意后，才会每天从你同意的网站各下载一次公开榜单。这些网站能看到你的 IP。暂停下载会同时清除已保存的榜单和你的标记。">Public standings are downloaded once a day from the sites you agreed to. Those sites see your IP. Pausing also clears saved standings and your mark.</p>
+              <div class="row"><button id="publicSwitch" disabled aria-pressed="false"></button><button id="worldSwitch" hidden></button></div>
             </details>
           </section>
           <section id="method" hidden>
@@ -284,9 +308,11 @@
           Imported reports stay in this tab. With retention enabled, local scans and backups persist on the collector until deleted under Read local logs. Saving a card creates a local PNG.
           Only the system share sheet can send it to a recipient you choose.
         </p>
-        <p data-zh="你同意后，才会每天下载一次公开榜单，缓存由本机的各个客户端共用。不向 Tokscale 发送任何用量。暂停下载会清除已缓存的成绩和账号名。">
-          Public standings are downloaded once a day after you agree, into a
-          cache shared by the local clients. No usage is sent to Tokscale.
+        <p data-zh="你同意后，才会每天从 Tokscale，以及你另外同意的 Viberank 和 clawdboard 各下载一次公开榜单，缓存由本机的各个客户端共用。不向它们发送任何用量或账号名。你标记为自己的账号名只留在本机。暂停下载会清除已缓存的成绩和账号名。">
+          Public standings are downloaded once a day after you agree, from
+          Tokscale and, with a yes of their own, Viberank and clawdboard, into a
+          cache shared by the local clients. No usage and no handle is sent to
+          them. The handle you mark as yours stays on this computer.
           Pausing downloads clears cached scores and handles.
         </p>
         <p data-zh="League 默认不参加。每次提交都要你确认。服务器收到的是一个随机的浏览器凭据、UTC 周期、向下取整到千位的 Token 数，以及可选的预算分组。不包含提示词、日志、账号名、价格、模型、主机名或位置。">
