@@ -52,7 +52,8 @@ built so it structurally cannot:
   release once a day; set **General › When a new version is out** to **Only
   on request** to stop that. AI Usage League is off until you turn it on. It
   asks before it downloads
-  [public standings](docs/league.md#tokscale-public-standings) from tokscale.ai.
+  [public standings](docs/league.md#global-board) from tokscale.ai,
+  viberank.app and clawdboard.ai.
 - **The vendor's own tool does the asking.** Claude Code, Codex, Grok Build
   and Antigravity can report their own usage. Point the collector at the tool
   and it reads the answer; the tool keeps its sign-in and renews it. Without
@@ -215,9 +216,10 @@ under **Manage** on the web.
   the logs rotate. Reports from your other devices can be imported, and cards
   saved as PNG, with one of 24 [titles](docs/league.md#titles) for how the
   period was worked.
-- **Public standings, read-only.** If you agree, the League downloads public
-  standings from Tokscale once a day to compare with locally. Tokscale sees
-  your IP address and receives no usage.
+- **Global board, read-only.** If you agree, the League downloads the public
+  standings of Tokscale, Viberank and clawdboard once a day and shows where
+  your month would stand among them. It is an estimate made on your computer.
+  The sites see your IP address and receive no usage.
   Pause it under **Download settings**. The model catalog works offline.
 - **Taking part is a separate choice.**
   [Community standings](https://league-api.sailinglabs.ai/) are read-only by

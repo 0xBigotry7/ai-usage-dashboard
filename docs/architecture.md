@@ -102,6 +102,7 @@ its plan's card and its own source is marked `mergedInto`.
 | `GET /league/…` | AI Usage League | its web page, scripts and the offline model catalog |
 | `POST /league/scan/<source>` | AI Usage League | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
 | `POST /league/tokscale/<status\|on\|off\|refresh>` | AI Usage League | the downloaded public standings, and the switch that pauses the download |
+| `POST /league/tokscale/<world-on\|world-off\|me>` | AI Usage League | the same answer, after adding or removing Viberank and clawdboard for the [Global board](league.md#global-board), or marking the user's own public handle |
 | `POST /league/page/…`, `/league/profile/<name>`, `/league/avatar/<id>` | AI Usage League | one page of public standings, a public profile, and a picture, fetched from Tokscale and GitHub while downloads are on |
 | `GET /healthz` | the macOS app and `ai-usage-hub` | version, the computer's name and the time of the last snapshot |
 
@@ -112,8 +113,8 @@ exception: the dashboard's own page may ask for `tokscale/off`, so that switchin
 the League off there also stops its downloads.
 
 No route changes a connection setting. Three change what the collector keeps:
-the Muse form saves a reading, the Tokscale switch turns the public download
-on or off, and a scan can keep or erase its daily counters. The macOS app writes
+the Muse form saves a reading, the League's switches turn the public downloads
+on or off and keep the handle marked as the user's own, and a scan can keep or erase its daily counters. The macOS app writes
 `~/.usage-hub/desktop-connections.json` itself, and the collector reads it at
 the start of every cycle. If that file is broken, collection stops with an error
 rather than falling back to defaults that might contact an account.
