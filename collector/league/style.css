@@ -264,7 +264,11 @@ p:empty {
 #tokscale li { display:flex; align-items:center; gap:12px; padding:9px 10px; border-bottom:1px solid var(--line); font-size:14px }
 #tokscale li .rank { flex:0 0 52px; color:var(--muted) }
 #tokscale li .who { flex:1; min-width:0 }
-#tokscale li .who b { display:block; font-weight:600; overflow-wrap:anywhere }
+#tokscale li .who b { display:block; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#worldFound li { flex-wrap:wrap }
+#worldFound li .who { flex-basis:130px }
+#tokscale #worldFound .who b { white-space:normal; overflow-wrap:anywhere }
+#worldFound li button { margin-inline-start:auto }
 #tokscale li .who small { display:flex; flex-wrap:wrap; gap:0 10px; font:inherit; font-size:12px; letter-spacing:0 }
 #tokscale li .who a { font-size:12px; color:var(--muted) }
 #tokscale li .score { font-weight:560 }

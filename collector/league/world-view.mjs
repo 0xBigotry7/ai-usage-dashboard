@@ -76,7 +76,8 @@ export function setupWorld(send,changed) {
     const it = node(list,'li','',entry.local ? 'mine' : '');
     node(it,'span','#'+number(entry.rank),'rank');
     const who = node(it,'div','','who');
-    node(who,'b',entry.local ? t('You · local','我 · 试排') : '@'+entry.name);
+    // A long handle is cut off here. The tooltip has it in full.
+    node(who,'b',entry.local ? t('You · local','我 · 试排') : '@'+entry.name).title = entry.local ? '' : '@'+entry.name;
     const from = node(who,'small');
     if (entry.local) from.textContent = t('Local estimate, not submitted','本机估算，未提交');
     for (const id of entry.sources) link(from,siteNames[id],profileLink(id,entry.name));
