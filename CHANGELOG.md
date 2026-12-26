@@ -11,6 +11,14 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS app: a Claude Code or Codex account with no recent tokens in this Mac's
+  logs said it "reports only how much of each limit is used, not tokens". It now
+  says that the logs have none for it, and that limits cover the whole account
+  while tokens are counted only from logs on this Mac. The Token usage page no
+  longer lists such an account among the sources that report only percentages.
+
 ## [0.12.0] - 2026-12-25
 
 ### Added

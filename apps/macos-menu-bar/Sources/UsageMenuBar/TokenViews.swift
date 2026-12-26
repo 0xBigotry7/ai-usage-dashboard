@@ -18,6 +18,39 @@ func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
         .map(\.element)
 }
 
+// Claude Code and Codex are the sources whose tokens come from this Mac's logs.
+// An account signed in here only to read its limits has no logs here, so its
+// missing tokens say nothing about what the account can report.
+// Left out are readings that may never have looked at those logs: a status line
+// or a local quota file holds only limits, and a remote snapshot's logs would be
+// on the other machine.
+func countsTokensFromLocalLogs(_ provider: UsageProvider) -> Bool {
+    ["claude", "codex"].contains(accountBaseID(provider.id))
+        && !["status_line", "local_cache", "remote_snapshot"].contains(provider.sourceKind)
+}
+
+// Why a source shows no tokens.
+func noTokensText(_ provider: UsageProvider) -> String {
+    countsTokensFromLocalLogs(provider)
+        ? tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", provider.name)
+        : tr("%@ reports only how much of each limit is used, not tokens.", provider.name)
+}
+
+// The note under the token table: which sources have no row in it, and why.
+func tokenTableNote(plans: [UsageProvider], prepaid: [UsageProvider]) -> String? {
+    let silent = plans.filter { tokenLayers($0).isEmpty }
+    let unlogged = silent.filter(countsTokensFromLocalLogs)
+    let percentOnly = silent.filter { !countsTokensFromLocalLogs($0) }
+    func names(_ plans: [UsageProvider]) -> String {
+        plans.map(\.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
+    }
+    var parts: [String] = []
+    if !unlogged.isEmpty { parts.append(tr("No recent tokens in this Mac's logs: %@.", names(unlogged))) }
+    if !percentOnly.isEmpty { parts.append(tr("Only limit percentages, no tokens: %@.", names(percentOnly))) }
+    if !prepaid.isEmpty { parts.append(tr("Pay-as-you-go sources report only a balance.")) }
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
+}
+
 // The span a layer covers, in the reader's words.
 func tokenPeriodLabel(_ layer: TokenEstimate) -> String {
     switch layer.periodId {
@@ -142,7 +175,7 @@ struct TokenLayersList: View {
         let layers = providers.flatMap { provider in tokenLayers(provider).map { (provider, $0) } }
         VStack(alignment: .leading, spacing: 14) {
             if layers.isEmpty, let provider = providers.first {
-                Text(tr("%@ reports only how much of each limit is used, not tokens.", provider.name))
+                Text(noTokensText(provider))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -252,7 +285,6 @@ struct TokenUsagePage: View {
 
     private var table: some View {
         let rows = plans.flatMap { provider in tokenLayers(provider).map { (provider, $0) } }
-        let silent = plans.filter { tokenLayers($0).isEmpty }.map(\.name)
         return VStack(alignment: .leading, spacing: 10) {
             // Every column but the models keeps its width, so no heading breaks
             // inside a word; where that is too wide the table slides sideways.
@@ -260,9 +292,8 @@ struct TokenUsagePage: View {
                 grid(rows)
                 ScrollView(.horizontal) { grid(rows) }
             }
-            if !silent.isEmpty || !prepaid.isEmpty {
-                Text(([silent.isEmpty ? nil : tr("Only limit percentages, no tokens: %@.", silent.formatted(.list(type: .and).locale(AppLanguage.current.locale)))]
-                      + [prepaid.isEmpty ? nil : tr("Pay-as-you-go sources report only a balance.")]).compactMap { $0 }.joined(separator: " "))
+            if let note = tokenTableNote(plans: plans, prepaid: prepaid) {
+                Text(note)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
