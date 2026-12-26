@@ -11,6 +11,20 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- Compare remaining quota to elapsed time on the Mac and in the browser.
+  Time markers can be switched off in each client.
+- View weekly, monthly and five-hour deadlines separately on the Mac, with
+  a 30-day history of early recoveries. Public reset news is opt-in.
+
+### Changed
+
+- The browser pairs a ring with its own deadline and hides empty token totals.
+- The Mac fits complete cards where space allows and distinguishes accounts in
+  the sidebar. History decoding now validates timestamps and avoids creating a
+  new date formatter for every point.
+
 ### Fixed
 
 - macOS app: a Claude Code or Codex account with no recent tokens in this Mac's
@@ -18,6 +32,15 @@ the version links below resolve once their tags are pushed.
   says that the logs have none for it, and that limits cover the whole account
   while tokens are counted only from logs on this Mac. The Token usage page no
   longer lists such an account among the sources that report only percentages.
+- A split terminal paste could expose the beginning of a hidden answer and
+  save the rest before it. The line editor now preserves the cursor and
+  writes only the prompt.
+- A collector restart preserves the last available web reading. A sign-out
+  clears the previous data even when older requests are still pending.
+- Measured billing dates take priority over monthly estimates. A weekly
+  capacity can no longer be used to convert a monthly allowance into tokens.
+- Balance spending restarts when the currency changes. Repeated snapshots
+  cannot confirm a new recovery on their own.
 
 ## [0.12.0] - 2026-12-25
 

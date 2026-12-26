@@ -16,6 +16,8 @@ struct GaugeRing: Decodable, Identifiable, Equatable {
     let usedPercent: Double
     let resetsAt: String?
     let resetDate: String?
+    var cycleStartAt: String?
+    var cycleSource: String?
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 }
@@ -159,7 +161,7 @@ func arranged(_ current: [String], by stored: [String]) -> [String] {
     let present = Set(current)
     var seen = Set<String>()
     let kept = stored.filter { present.contains($0) && seen.insert($0).inserted }
-    return kept + current.filter { !seen.contains($0) }
+    return kept + current.filter { seen.insert($0).inserted }
 }
 
 // The order after one name is moved to another's place.
@@ -180,7 +182,8 @@ struct Landing: Equatable {
 // between the dragged name and where it would land step one place toward
 // where it came from, to make room.
 func makingRoom(_ index: Int, for landing: Landing?, in order: [String]) -> Int {
-    guard let landing, let from = order.firstIndex(of: landing.id), index != from else { return index }
+    guard let landing, order.indices.contains(landing.to),
+          let from = order.firstIndex(of: landing.id), index != from else { return index }
     if from < landing.to, index > from, index <= landing.to { return index - 1 }
     if from > landing.to, index >= landing.to, index < from { return index + 1 }
     return index
@@ -236,8 +239,9 @@ enum KeptOrder {
     static func merging(_ shown: [String], into stored: [String]) -> [String] {
         var seen = Set<String>()
         let full = (stored + shown).filter { seen.insert($0).inserted }
-        let showing = Set(shown)
-        var next = shown.makeIterator()
+        // A repeated source must not consume another account's saved slot.
+        var showing = Set<String>()
+        var next = shown.filter { showing.insert($0).inserted }.makeIterator()
         return full.map { showing.contains($0) ? (next.next() ?? $0) : $0 }
     }
 }
@@ -245,9 +249,10 @@ enum KeptOrder {
 // The line under the pointer in a column of lines, the first of which may be
 // taller than the rest.
 func rowIndex(at y: CGFloat, firstHeight: CGFloat, rowHeight: CGFloat, count: Int) -> Int {
-    guard count > 0 else { return 0 }
-    let index = y < firstHeight ? 0 : 1 + Int((y - firstHeight) / max(1, rowHeight))
-    return max(0, min(count - 1, index))
+    guard count > 1, y.isFinite, firstHeight.isFinite, rowHeight.isFinite, y >= firstHeight else { return 0 }
+    let offset = (y - firstHeight) / max(1, rowHeight)
+    guard offset < CGFloat(count - 1) else { return count - 1 }
+    return 1 + Int(offset)
 }
 
 // How often a card's reset bar moves on to its next limit, in seconds. Zero
@@ -299,10 +304,11 @@ struct ResetClock: Equatable {
 // localized one (see localizedShortDuration).
 func resetClock(resetsAt: Date?, windowSeconds: Double?, now: Date = Date(),
                 format: (Double) -> String = shortDuration) -> ResetClock {
-    guard let resetsAt else { return ResetClock(share: windowSeconds == nil ? nil : 1, countdown: "—") }
-    guard resetsAt > now else { return ResetClock(share: nil, countdown: "—") }
+    let span = windowSeconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    guard let resetsAt else { return ResetClock(share: span == nil ? nil : 1, countdown: "—") }
     let left = resetsAt.timeIntervalSince(now)
-    let share = windowSeconds.flatMap { $0 > 0 ? max(0, min(1, left / $0)) : nil }
+    guard left.isFinite, left > 0 else { return ResetClock(share: nil, countdown: "—") }
+    let share = span.map { min(1, left / $0) }
     return ResetClock(share: share, countdown: format(left))
 }
 

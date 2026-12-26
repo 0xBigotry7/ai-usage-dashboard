@@ -5,19 +5,34 @@ accessibility improvements, small-screen QA, and documentation.
 
 ## Development
 
+Use Node.js 22.19+ for the locked build tools, or a current 24.x or 26.x
+release. The published CLI runs on Node.js 22.13+. The package tests use
+`zip`, `unzip` and `tar` on macOS or Linux.
+
 ```bash
 npm ci
 npm run check
 ```
 
-`npm run check` runs ESLint, TypeScript, collector tests, a production build,
-and rendered-output checks. It also packs the npm package and starts it. A new
-file under `tests/` has to be added to the `test` script in `package.json`; a
-test fails until it is.
+`npm run check` runs ESLint, TypeScript and `npm test`. The latter runs the
+following stages in order.
+
+1. `npm run test:unit` discovers source tests recursively, including
+   `tests/` and `worker/resets/`. Name a new suite `*.test.mjs`.
+2. `npm run build` builds the browser dashboard.
+3. `npm run test:built` verifies the npm contents, checks the rendered HTML
+   and Worker preview, then exercises the installed CLI in a temporary home.
+   Use `*.built.test.mjs` for new tests that need build output.
+
+Keep fixtures synthetic. Add every public runtime file in `bin/` or
+`collector/` to `package.json`’s `files` list. Work from a clean public
+checkout when testing a package. The macOS app embeds the entire collector
+directory. See [package checks](docs/macos-release.md#package-checks).
 
 ### The macOS app
 
-You need macOS 14 or newer and Xcode or its command-line tools.
+Use macOS 14 or newer. The app build needs a Swift toolchain and the macOS SDK.
+For `swift test`, select an Xcode installation that includes XCTest.
 
 ```bash
 swift test --package-path apps/macos-menu-bar

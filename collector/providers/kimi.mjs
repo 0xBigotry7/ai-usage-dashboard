@@ -13,6 +13,7 @@ import {
   usagePercent,
 } from "../shared.mjs";
 import { estimateWeeklyQuotaTokens } from "../quota-estimate.mjs";
+import { providerMonth } from "../billing-cycle.mjs";
 
 const KIMI = {
   id: "kimi",
@@ -76,24 +77,69 @@ export function normalizeKimiUsage(
   { updatedAt = new Date().toISOString(), source = "Kimi Code API Key", sourceKind = "api_key" } = {},
 ) {
   const limits = payload?.limits ?? [];
-  expectAnswer(Array.isArray(limits) && (payload?.usage || payload?.limits));
+  const quotaUsages =
+    payload?.usages && typeof payload.usages === "object"
+      ? payload.usages
+      : null;
+  expectAnswer(Array.isArray(limits) && (quotaUsages || payload?.usage || payload?.limits));
   const windows = [];
-  if (payload.usage) {
-    windows.push(
-      normalizeDetail(payload.usage, {
-        id: "weekly",
-        label: "Weekly",
-        durationSeconds: 604_800,
-      }),
-    );
+
+  const fromRatio = (entry) => {
+    const ratio = numberOrNull(entry?.used_ratio);
+    if (ratio === null || ratio < 0) return null;
+    const usedPercent = usagePercent({ used: ratio * 100, limit: 100 });
+    return {
+      usedPercent,
+      used: null,
+      limit: 100,
+      remaining:
+        usedPercent === null
+          ? null
+          : Math.max(0, Math.round((100 - usedPercent) * 10) / 10),
+      resetsAt: toIsoTime(entry?.reset_time ?? entry?.resetTime),
+    };
+  };
+
+  if (quotaUsages) {
+    const addUsageWindow = (entry, descriptor) => {
+      if (!entry) return;
+      const detail = fromRatio(entry);
+      if (detail) windows.push({ ...detail, ...descriptor });
+    };
+    addUsageWindow(quotaUsages.limit_5h, durationToWindow(18_000));
+    addUsageWindow(quotaUsages.limit_7d, {
+      id: "weekly",
+      label: "Weekly",
+      durationSeconds: 604_800,
+    });
+    const month = quotaUsages.limit_month_total;
+    addUsageWindow(month, {
+      id: "monthly",
+      label: "Monthly",
+      durationSeconds: 30 * 86_400,
+      ...providerMonth(month?.start_time ?? month?.startTime,
+        month?.reset_time ?? month?.resetTime, updatedAt),
+    });
   }
 
-  for (const limit of limits) {
-    const durationSeconds = durationInSeconds(limit?.window);
-    if (!durationSeconds || !limit?.detail) continue;
-    windows.push(
-      normalizeDetail(limit.detail, durationToWindow(durationSeconds)),
-    );
+  if (!windows.length) {
+    if (payload.usage) {
+      windows.push(
+        normalizeDetail(payload.usage, {
+          id: "weekly",
+          label: "Weekly",
+          durationSeconds: 604_800,
+        }),
+      );
+    }
+
+    for (const limit of limits) {
+      const durationSeconds = durationInSeconds(limit?.window);
+      if (!durationSeconds || !limit?.detail) continue;
+      windows.push(
+        normalizeDetail(limit.detail, durationToWindow(durationSeconds)),
+      );
+    }
   }
 
   // The account total and a limit can describe the same window. The limit is

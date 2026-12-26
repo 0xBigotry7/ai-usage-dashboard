@@ -18,6 +18,9 @@ export type WindowUsage = {
   remaining: number | null;
   resetsAt: string | null;
   resetDate?: string;
+  /** Local billing boundaries are omitted from remote snapshots. */
+  cycleStartAt?: string;
+  cycleSource?: string;
   /** Set where one card holds separate pools of limits (Antigravity). */
   group?: string;
   groupBrand?: string;
@@ -93,6 +96,8 @@ export type Provider = {
   plan: string | null;
   source: string;
   sourceKind?: string;
+  historyOnly?: boolean;
+  attentionAfterSeconds?: number;
   /**
    * When the reading was taken, never when it was last polled or relayed.
    * Every client decides staleness from this, so a fallback or cached

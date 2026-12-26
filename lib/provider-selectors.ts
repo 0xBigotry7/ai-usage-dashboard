@@ -32,10 +32,13 @@ function staleCause(provider: Provider, now: number): "reset" | "age" | null {
   // A reading taken before its window reset describes the last cycle.
   const primary = getPrimaryWindow(provider);
   if (primary && isWindowExpired(primary, now)) return "reset";
+  if (provider.historyOnly) return "age";
   // A manual snapshot stays valid until its window ends.
   if (provider.sourceKind === "manual") return null;
   const updatedAt = new Date(provider.updatedAt).getTime();
-  const staleAfterMs = provider.id.startsWith("claude")
+  const staleAfterMs = provider.attentionAfterSeconds && provider.attentionAfterSeconds > 0
+    ? provider.attentionAfterSeconds * 1000
+    : provider.id.startsWith("claude")
     ? CLAUDE_STALE_AFTER_MS
     : PROVIDER_STALE_AFTER_MS;
   return !Number.isFinite(updatedAt) || now - updatedAt > staleAfterMs
@@ -103,7 +106,7 @@ export function providerStateLabel(provider: Provider, now = Date.now()) {
 /** Weekly when it has a reading, otherwise the last window that has one. */
 export function getPrimaryWindow(provider: Provider) {
   const withReading = provider.windows.filter(
-    (window) => window.usedPercent !== null,
+    (window) => typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent),
   );
   return (
     withReading.find((window) => window.id === "weekly") ||

@@ -3,7 +3,8 @@
 ## Requirements
 
 - macOS or Linux;
-- Node.js 22.13 or newer;
+- Node.js 22.13+ for the published CLI and packaged macOS collector
+- Node.js 22.19+ for the development and build tools in the lockfile
 - logins or keys only for the providers you enable.
 
 No provider is mandatory. One adapter can fail while the others continue.
@@ -22,7 +23,40 @@ app's values; one left on **Automatic** uses the environment.
 - [Disabling specific providers](#disabling-specific-providers)
 - [Several accounts of one source](#several-accounts-of-one-source)
 
+## First run, updates and removal
+
+For the browser dashboard, run `npx ai-usage-hub@latest`. The browser talks
+to this computer's collector. Use the URL the terminal prints. The default is
+<http://localhost:3000>. Keep the terminal open, then use Ctrl-C to stop.
+A collector that the Mac app was already running stays up.
+
+| Symptom | What to check |
+| --- | --- |
+| No browser opened | Visit the printed address manually. For a terminal without a desktop, use `npx ai-usage-hub@latest --no-open` and open the page on the same computer. |
+| Port 3000 is busy | Stop the other dashboard, or run `PORT=3100 npx ai-usage-hub@latest` and use the new URL. A collector started for another dashboard origin may need to be stopped first. |
+| Collector unavailable | Check <http://127.0.0.1:4317/healthz> locally for `ok` and `version`. The reply can include this computer's name. Keep port 4317 for the built-in clients. Check which copy of the app is running before starting another one. |
+| A card is empty | Check that the vendor's tool is signed in under the same user, then check **Sources** in the Mac app. A source may need an executable or key. A missing reading gives no evidence of a zero balance. |
+| Mac app cannot find Node | Check `node --version` and `command -v node`. The app supports an explicit executable path through `USAGE_HUB_NODE`. |
+
+**Updating.** Stop a CLI instance, then run `npx ai-usage-hub@latest` again.
+On an Apple silicon Mac with macOS 14+, `npx ai-usage-hub@latest menubar`
+opens the copy in `/Applications` if one exists. That copy follows its own
+update settings. Otherwise the command installs or upgrades the copy in
+`~/Applications`. Quit and reopen an app that was running during the upgrade.
+Review the [release and signing details](macos-release.md) for the ad-hoc
+signature and the limits of automatic updates.
+
+**Removing.** Stop the terminal command. For an app, turn off **Launch at
+login**, quit it and move its installed copy to the Trash. Running via `npx`
+needs no global npm uninstall. The private files in `~/.usage-hub/` remain.
+Keep them if you plan to reuse your settings and history. If you choose to
+remove that data too, review the contents first. A configured Muse file,
+provider sign-ins, hosted data and scores submitted to a community service
+have their own storage and lifecycle.
+
 ## Local dashboard
+
+To develop from a checkout, first quit any other collector on port 4317.
 
 ```bash
 npm ci
@@ -166,6 +200,11 @@ The helper hides input and updates only `KIMI_CODE_API_KEY` in
 `~/.usage-hub/env`. Without a key, an unexpired Kimi CLI session is used as a
 temporary fallback.
 
+The collector reads the limits Kimi supplies, which can include a five-hour,
+weekly or monthly meter. A monthly limit may start on a subscription date.
+[How the dashboard determines cycle length](architecture.md#account-resets-and-public-forecasts)
+explains when a 30-day window is approximate.
+
 ### Documented API adapters
 
 Each optional adapter is enabled automatically only after its required
@@ -245,6 +284,19 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 It targets macOS 14 or newer and contains no provider SDKs or credentials. The
 [macOS guide](../apps/macos-menu-bar/README.md) covers everything in the app;
 there is a [Chinese version](../apps/macos-menu-bar/README.zh-CN.md) too.
+
+### Reset calendar
+
+This checkout includes a local calendar in the macOS app. It shows the next
+provider reset and recent early recoveries. Collection and a readable local
+history database are needed to identify recoveries. A new installation may
+have no entries.
+
+**General › Reset news and forecasts** is off by default. Enable it to add
+platform announcements and forecasts. Turn it off to cancel the request
+and clear the in-memory feed. This leaves local history intact. See the
+[network description](security.md#network-boundaries) and the
+[public data sources](../worker/resets/README.md#evidence-and-credits).
 
 ### Token-capacity calibration
 

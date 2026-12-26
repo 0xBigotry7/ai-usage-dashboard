@@ -7,6 +7,7 @@ type DashboardPreferences = {
   warningThreshold: number;
   hiddenProviders: string[];
   shortcutsEnabled: boolean;
+  showPace: boolean;
 };
 
 function savePreferences(next: DashboardPreferences) {
@@ -21,6 +22,7 @@ function savePreferences(next: DashboardPreferences) {
 export function usePreferences() {
   const [warningThreshold, setWarningThreshold] = useState(70);
   const [hiddenProviders, setHiddenProviders] = useState<string[]>([]);
+  const [showPace, setShowPace] = useState(true);
   const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
 
   useEffect(() => {
@@ -39,6 +41,7 @@ export function usePreferences() {
             ),
           );
         }
+        setShowPace(preferences.showPace !== false);
         setShortcutsEnabled(preferences.shortcutsEnabled !== false);
       } catch {
         // Invalid local preferences should not block live usage data.
@@ -61,7 +64,7 @@ export function usePreferences() {
 
   function chooseWarningThreshold(value: number) {
     setWarningThreshold(value);
-    savePreferences({ warningThreshold: value, hiddenProviders, shortcutsEnabled });
+    savePreferences({ showPace, warningThreshold: value, hiddenProviders, shortcutsEnabled });
   }
 
   function toggleProvider(providerId: string) {
@@ -69,15 +72,22 @@ export function usePreferences() {
       ? hiddenProviders.filter((id) => id !== providerId)
       : [...hiddenProviders, providerId];
     setHiddenProviders(next);
-    savePreferences({ warningThreshold, hiddenProviders: next, shortcutsEnabled });
+    savePreferences({ showPace, warningThreshold, hiddenProviders: next, shortcutsEnabled });
   }
 
   function toggleShortcuts(enabled: boolean) {
     setShortcutsEnabled(enabled);
-    savePreferences({ warningThreshold, hiddenProviders, shortcutsEnabled: enabled });
+    savePreferences({ showPace, warningThreshold, hiddenProviders, shortcutsEnabled: enabled });
+  }
+
+  function togglePace(enabled: boolean) {
+    setShowPace(enabled);
+    savePreferences({ warningThreshold, hiddenProviders, shortcutsEnabled, showPace: enabled });
   }
 
   return {
+    showPace,
+    togglePace,
     warningThreshold,
     hiddenProviders,
     shortcutsEnabled,

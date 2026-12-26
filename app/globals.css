@@ -826,7 +826,8 @@ kbd {
 .token-overview__layers {
   display: grid;
   gap: 9px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
 }
 
 .token-overview__layer {
@@ -1174,6 +1175,36 @@ kbd {
   );
   border-radius: 50%;
   position: relative;
+}
+
+.pace-marker {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.pace-marker::before {
+  content: "";
+  position: absolute;
+  top: 7%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: white;
+  border: 1.5px solid #111621;
+  box-shadow: 0 1px 3px #05091080;
+  transform: translate(-50%, -50%);
+}
+
+.pace-reading {
+  display: block;
+  color: #bdc6d3;
+  margin-top: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
 }
 
 .usage-ring::after {
@@ -2744,8 +2775,13 @@ kbd {
     padding: 14px;
   }
 
-  .control-dock__shortcuts {
+  .control-dock__shortcuts > p {
     display: none;
+  }
+
+  .control-dock__shortcuts .control-dock__switch {
+    min-height: 40px;
+    margin-top: 0;
   }
 
   .brand {
@@ -2795,6 +2831,7 @@ kbd {
   }
 
   .token-overview__layers {
+    grid-auto-flow: row;
     gap: 6px;
     grid-template-columns: 1fr;
   }

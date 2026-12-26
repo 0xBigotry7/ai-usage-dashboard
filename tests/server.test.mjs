@@ -308,3 +308,17 @@ test("a source that cannot be read when the Mac wakes keeps its reading", async 
   await rm(file);
   assert.equal((await muse()).windows[0].usedPercent, 20);
 });
+
+test("reset history is a desktop-only read, unavailable to web origins", async (t) => {
+  const { ask } = await startCollector(t);
+  const recent = await ask("/api/resets?recent=weekly");
+  assert.equal(recent.status, 200);
+  assert.deepEqual(JSON.parse(recent.text), { events: [] });
+  assert.equal((await ask("/api/resets?recent=weekly", { headers: { Origin: "http://localhost:3000" } })).status, 403);
+  const result = await ask("/api/resets");
+  assert.equal(result.status, 200);
+  assert.deepEqual(JSON.parse(result.text), { events: [] });
+  assert.equal((await ask("/api/resets", { headers: { Origin: "http://localhost:3000" } })).status, 403);
+  assert.equal((await ask("/api/resets", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal((await ask("/api/resets", { method:"POST" })).status, 405);
+});

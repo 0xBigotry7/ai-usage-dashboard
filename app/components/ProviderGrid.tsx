@@ -17,6 +17,7 @@ export const ProviderGrid = memo(function ProviderGrid({
   trends,
   resets,
   warningThreshold,
+  showPace,
   now,
   onOpenControls,
 }: {
@@ -31,6 +32,7 @@ export const ProviderGrid = memo(function ProviderGrid({
   trends: ReadonlyMap<Provider["id"], TrendBars>;
   resets: ResetLookup;
   warningThreshold: number;
+  showPace: boolean;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
   onOpenControls: () => void;
@@ -40,6 +42,7 @@ export const ProviderGrid = memo(function ProviderGrid({
       {providers.length ? (
         providers.map((provider) => (
           <ProviderCard
+            showPace={showPace}
             key={provider.id}
             provider={provider}
             remote={remote}

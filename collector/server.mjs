@@ -1,3 +1,5 @@
+import { localResetEvents } from "./reset-events.mjs";
+import { withBillingCycles } from "./billing-cycle.mjs";
 import { tokScale } from "./league/tokscale.mjs";
 import { serveLeague } from "./league/route.mjs";
 import { accountCards } from "./account-cards.mjs";
@@ -110,7 +112,15 @@ function publish() {
     historyFailure = reason;
   }
   // After the save, so this cycle's reading is part of the spend it reports.
-  const providers = withGauges(withBalanceSpend(collected, history, generatedAt));
+  const priced = withBalanceSpend(collected, history, generatedAt);
+  let timed = priced;
+  try {
+    timed = withBillingCycles(priced, history, generatedAt);
+  } catch {
+    // Losing the previous billing boundary must not interrupt live readings.
+    console.warn("Billing period unavailable, using provider durations");
+  }
+  const providers = withGauges(timed);
   // Only the directions that are set up: without this a hosted copy that has
   // stopped updating looks the same from here as one that is current.
   const cloud = {
@@ -231,6 +241,7 @@ const loggedFailures = new Set();
 const ROUTE_METHODS = {
   "/muse": "GET, HEAD, POST",
   "/healthz": "GET, HEAD",
+  "/api/resets": "GET, HEAD",
   "/api/usage": "GET, HEAD",
   "/api/history": "GET, HEAD",
   "/api/sources": "GET, HEAD",
@@ -323,6 +334,19 @@ const server = createServer(async (request, response) => {
         state: latest.collector.state,
         ...(latest.collector.message ? { message: latest.collector.message } : {}),
       }, origin);
+      return;
+    }
+    if (method === "GET" && url.pathname === "/api/resets") {
+      // Only requested by the calendar on this Mac. Never put local history
+      // on the sync payload or contact an external announcement service here.
+      if (origin || ["cross-site", "same-site"].includes(request.headers["sec-fetch-site"])) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+      } else if (!history.database) {
+        sendJson(response, 503, { error: "history_unavailable" }, origin);
+      } else {
+        const recentWeekly = url.searchParams.get("recent") === "weekly";
+        sendJson(response, 200, localResetEvents(history, latest.providers, new Date(), { recentWeekly }), origin);
+      }
       return;
     }
     if (method === "GET" && url.pathname === "/api/usage") {

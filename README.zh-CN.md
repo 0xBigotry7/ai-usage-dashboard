@@ -35,9 +35,11 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一�
 只监听 `127.0.0.1`，向各家自己的工具或计费接口询问数字，不会导出消息内容，凭证
 也不会进入仓库或浏览器。
 
-## 你的 key 绝不离开你的机器
+## 哪些数据留在本机
 
-担心用量工具偷偷上传凭证？这个工具从设计上就做不到这件事：
+各家的命令行工具和计费接口会向相应服务商验证身份。浏览器和可选的云同步服务
+收不到服务商凭据。本机 API 没有密码，同一台电脑上的其他用户和程序也能读取
+用量。共用电脑请先了解[本机 API 的访问范围](docs/security.md#network-boundaries)。
 
 - **默认只在本地运行。** 采集器只绑定 `127.0.0.1`，并拒绝非本机 `Host`
   头的请求（`collector/server.mjs`）。没有遥测，也没有统计上报。读取额度时，
@@ -61,27 +63,29 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一�
   主机名、文件路径、提示词或原始日志的字段（`lib/remote-usage.ts`，有测试
   守护）；错误信息里的本机路径和邮箱地址，发出之前就会去掉
   （`collector/outbound-snapshot.mjs`）。
-- **MIT 开源、体量小。**
-  `grep -rn "https://" collector/ --include="*.mjs"` 会列出采集器和它的 League
-  页面知道的每一个地址，一共二十多行；各家自己的工具另有它们的请求。一个下午就能
-  审计完。
 
 ## 快速开始
 
-要求：macOS 或 Linux，Node.js 22.13+。
+已发布的 npm 包支持 macOS 和 Linux，需要 Node.js 22.13 或更高版本。在终端运行下面两条命令。
 
 ```bash
-npx ai-usage-hub            # 自 v0.10.1 起发布在 npm
+node --version
+npx ai-usage-hub@latest
 ```
 
-这条命令会启动本地采集器和仪表盘，并打开浏览器。在 Apple 芯片的 Mac 上，
-`npx ai-usage-hub menubar` 会把随包附带的 macOS 应用装进 `~/Applications` 并打开。
+终端会显示仪表盘地址，浏览器会打开 <http://localhost:3000>。使用时保持终端运行，
+按 **Ctrl-C** 停止。若想自己打开浏览器，用 `npx ai-usage-hub@latest --no-open`。
+如果 3000 端口已占用，可改用 `PORT=3100 npx ai-usage-hub@latest`。采集器请保留
+默认地址 `127.0.0.1:4317`，网页、Mac 应用和小组件都从这里读取数据。
 
 <img src="docs/images/web-dashboard.png" alt="网页仪表盘：一行来源、今日 token 总量，每个订阅一张卡片，周限额画成环，每道限额一条进度条" width="880">
 
 *网页仪表盘，图中数据是虚构的。*
 
-也可以从源码运行：
+### 从源码运行
+
+锁定的构建工具需要 Node.js 22.19 或更高版本，建议使用 24.x。先退出已运行的
+采集器，包括 Mac 应用自带的那一个。
 
 ```bash
 git clone https://github.com/0xBigotry7/ai-usage-dashboard.git
@@ -90,9 +94,10 @@ npm ci
 npm run local
 ```
 
-打开 <http://localhost:3000>。如果这台机器已在用 Codex 或 Claude Code
-CLI，首屏就是真实数据 —— 零配置。其中 Claude Code 一开始只有 token 计数，要看
-套餐限额还需[多做一项设置](docs/configuration.md#subscription-quota-opt-in)。
+打开 <http://localhost:3000>。已登录的 Codex CLI 或已有的 Claude Code 日志
+可以提供首批读数。Claude Code 默认显示 token 计数，查看套餐限额还需
+[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)。
+如果页面没有数据或已安装 Mac 应用，见[首次运行、更新与移除](docs/configuration.md#first-run-updates-and-removal)。
 
 可选服务商各一条命令，不需要克隆仓库：
 
@@ -107,10 +112,14 @@ npx ai-usage-hub configure openai-api           # 或 openrouter / deepseek / op
 ## macOS 应用
 
 ```bash
-npx ai-usage-hub menubar        # 预编译的应用，适用于 Apple 芯片
+npx ai-usage-hub@latest menubar   # Apple 芯片，macOS 14+
 ```
 
-也可以自己构建：
+如果 `/Applications` 里已有应用，命令会直接打开它。否则会在 `~/Applications`
+安装或升级。下载版采用 ad-hoc 签名，首次打开前请了解[签名与分发限制](docs/macos-release.md)。
+Intel Mac 也可以使用网页版。
+
+要在自己的 Mac 上编译，请在上面的源码目录中使用 Swift 工具链和 macOS SDK。
 
 ```bash
 npm run build:menubar
@@ -123,7 +132,26 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 构建和使用不需要付费的 Apple Developer 会员；构建出来的是 ad-hoc 签名，要分发
 给别人，请先读 [macOS 打包与签名](docs/macos-release.md)。
 
-想先看看样子、什么都不连接，运行 `npm run menubar -- --demo`。
+在源码目录里运行 `npm run menubar -- --demo` 即可离线体验模拟数据，无需账号或采集器。
+
+### 源码版的重置日历与时间珠
+
+环上的小圆点代表匀速使用时应剩的额度，悬停可查看差值。例如一周过半时还剩 40%，
+说明已比匀速多用 10 个百分点。可以在「设置 › 外观 › 显示额度时间珠」关闭。
+网页版的开关在「Manage › Time markers on rings」。只有日期、缺少具体时刻的额度不画时间珠。
+月度账期缺少起点时，按 30 天估算的数值会标「约」。
+
+「重置日历」显示账号的下次刷新时间和本机近 30 天观测到的提前恢复，只需本机历史即可使用。
+「设置 › 通用 › 联网查看重置动态与预测」默认关闭。开启后，采集期间约每 5 分钟读取一次
+[公共数据](worker/resets/README.md)。服务端能看到 IP 地址，收不到账号、用量或凭据。
+平台预测覆盖未来 24 或 48 小时，个人倒计时仍以服务商返回的账号读数为准。
+
+当多个来源核对过的 Codex 公告评分达到 90%，预告截止时间在未来 48 小时内且早于正常周额度刷新时，
+圆环上会出现金色菱形。评分描述的是公告可信度。某个账号确认提前恢复后，会单独收起它的标记。
+预告到期、公告读取失败或平台已有外部观测时，标记也会消失。请查看账号读数确认额度是否到账。
+
+运行 `npm run menubar -- --demo --demo-reset-feed` 可离线查看模拟公告。
+已发布版本的功能见[更新日志](CHANGELOG.md)。
 
 ### 卡片只画会让你停下来的限额
 
@@ -304,6 +332,7 @@ collector/            历史记录与 token 估算
 lib/                  快照脱敏与查看者认证
 db/ + drizzle/        D1 表结构与迁移
 worker/               Cloudflare Worker 入口
+worker/resets/        独立部署的可选公共重置服务
 league/               League 社区榜的可选服务端
 bin/                  `ai-usage-hub` 命令
 scripts/              本地配置与构建脚本
@@ -319,6 +348,7 @@ tests/                规范化、估算、安全与渲染测试
 - [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)
 - [AI Usage League](docs/league.md)
 - [架构与数据流](docs/architecture.md)
+- [重置判断、预测口径与数据来源](docs/architecture.md#account-resets-and-public-forecasts)
 - [外接屏与 kiosk 部署](docs/external-display.md)
 - [macOS 打包、签名与 Homebrew](docs/macos-release.md)
 - [配置与 Cloudflare 部署](docs/configuration.md)

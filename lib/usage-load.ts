@@ -196,7 +196,7 @@ export async function requestUsage({
     });
   } catch (error) {
     if (isTimeout(error)) return { failure: { kind: "timeout" } };
-    if (!local) return { failure: { kind: "unreachable" } };
+    if (!local || signal.aborted) return { failure: { kind: "unreachable" } };
     // A collector that does not allow this page's origin looks like no
     // collector at all to a normal request. An opaque one still gets through.
     const listening = await fetch(`${apiBase}/healthz`, {
@@ -210,7 +210,13 @@ export async function requestUsage({
     return { failure: { kind: listening ? "origin" : "unreachable" } };
   }
   if (response.status === 401 && !local) return { locked: true };
-  const body: unknown = await response.json().catch(() => null);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    if (isTimeout(error)) return { failure: { kind: "timeout" } };
+    body = null;
+  }
   if (!response.ok) {
     const code =
       isRecord(body) && typeof body.error === "string" ? body.error : undefined;
@@ -224,11 +230,13 @@ export async function requestUsage({
  * True when the hosted copy says this browser holds no session. Any other
  * answer, or none, leaves it to the data routes to say what is wrong.
  */
-export async function isSignedOut() {
+export async function isSignedOut(signal?: AbortSignal) {
   try {
     const response = await fetch("/api/session", {
       cache: "no-store",
-      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)])
+        : AbortSignal.timeout(READ_TIMEOUT_MS),
     });
     const body: unknown = await response.json();
     return isRecord(body) && body.authenticated === false;
@@ -240,7 +248,7 @@ export async function isSignedOut() {
 /**
  * History since the newest point already held, or the whole period the first
  * time. Null when the request fails: history only feeds the trend bars and the
- * reset estimates, and the points already held stay good.
+ * reset estimates. A hosted 401 must also lock the usage view.
  */
 export async function requestHistory({
   apiBase,
@@ -250,7 +258,7 @@ export async function requestHistory({
   apiBase: string;
   known: HistoryPoint[];
   signal: AbortSignal;
-}): Promise<{ points: HistoryPoint[]; truncated: boolean } | null> {
+}): Promise<{ points: HistoryPoint[]; truncated: boolean } | { locked: true } | null> {
   const newest = known.at(-1);
   const query = new URLSearchParams({ hours: String(HISTORY_HOURS) });
   if (newest) {
@@ -264,6 +272,7 @@ export async function requestHistory({
       cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
     });
+    if (!apiBase && response.status === 401) return { locked: true };
     if (!response.ok) return null;
     const body: unknown = await response.json();
     if (!isRecord(body) || !Array.isArray(body.points)) return null;

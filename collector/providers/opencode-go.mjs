@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { providerMonth } from "../billing-cycle.mjs";
 import {
   clampPercent,
   expectAnswer,
@@ -29,7 +30,7 @@ const USAGE_URLS = [
 // All paid Go models share one allowance, so these three meters cover
 // DeepSeek, GLM, Kimi and the rest together. The 5-hour window starts at
 // first use; weekly resets Monday 00:00 UTC; monthly follows the billing
-// period, so its duration is approximate.
+// period. Keep a nominal length until both boundaries are available.
 const METERS = [
   { key: "rolling", id: "five_hour", label: "5-hour", durationSeconds: 18_000 },
   { key: "weekly", id: "weekly", label: "Weekly", durationSeconds: 604_800 },
@@ -54,6 +55,8 @@ export function normalizeOpenCodeGoUsage(
       id: meter.id,
       label: meter.label,
       durationSeconds: meter.durationSeconds,
+      ...(meter.id === "monthly" &&
+        providerMonth(entry?.startsAt, entry?.resetsAt, updatedAt)),
       usedPercent,
       used: null,
       limit: null,

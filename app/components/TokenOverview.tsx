@@ -214,17 +214,21 @@ export const TokenOverview = memo(function TokenOverview({
     },
   ];
 
+  const visible = loading ? layers : layers.filter((layer) => layer.entries.length);
+  if (!visible.length) return null;
+
   return (
     <section className="token-overview" aria-label="Token usage overview">
       <header className="token-overview__heading">
         <div>
           <span className="eyebrow">Token usage</span>
-          <strong>Observed usage and quota estimates, kept separate</strong>
         </div>
-        <small>Input + output = total; cache and reasoning are not double-counted</small>
+        {visible.some((layer) => layer.composition) && (
+          <small>Input + output = total</small>
+        )}
       </header>
       <div className="token-overview__layers">
-        {layers.map((layer) => (
+        {visible.map((layer) => (
           <article
             className={`token-overview__layer token-overview__layer--${layer.id}`}
             key={layer.id}
@@ -242,9 +246,7 @@ export const TokenOverview = memo(function TokenOverview({
                     layer.entries.length ? exactTokens(layer.total) : undefined
                   }
                 >
-                  {layer.entries.length
-                    ? `${layer.estimated ? "≈" : ""}${formatTokens(layer.total)}`
-                    : "Not available"}
+                  {`${layer.estimated ? "≈" : ""}${formatTokens(layer.total)}`}
                 </strong>
                 {layer.composition ? (
                   <TokenComposition
@@ -259,11 +261,9 @@ export const TokenOverview = memo(function TokenOverview({
           </article>
         ))}
       </div>
-      <p className="token-overview__note">
-        The three layers are never summed: today and the subscription cycle come
-        from logs or official records; quota conversion is only a capacity
-        estimate, not observed tokens.
-      </p>
+      {visible.length > 1 && visible.some((layer) => layer.id === "quota") && (
+        <p className="token-overview__note">Quota conversion is an estimate. Counts for overlapping periods are shown separately.</p>
+      )}
     </section>
   );
 });

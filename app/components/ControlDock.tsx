@@ -16,6 +16,8 @@ export function ControlDock({
   onToggleProvider,
   onChooseWarningThreshold,
   shortcutsEnabled,
+  showPace,
+  onTogglePace,
   onToggleShortcuts,
   leagueEnabled,
   leagueDownloadsLeftOn,
@@ -30,6 +32,8 @@ export function ControlDock({
   onToggleProvider: (providerId: string) => void;
   onChooseWarningThreshold: (value: number) => void;
   shortcutsEnabled: boolean;
+  showPace: boolean;
+  onTogglePace: (enabled: boolean) => void;
   onToggleShortcuts: (enabled: boolean) => void;
   /** Undefined where there is no League to show: on a hosted copy. */
   leagueEnabled: boolean | undefined;
@@ -99,7 +103,11 @@ export function ControlDock({
         </small>
       </div>
       <div className="control-dock__shortcuts">
-        <span className="eyebrow">Shortcuts</span>
+        <span className="eyebrow">Display</span>
+        <label className="control-dock__switch">
+          <input type="checkbox" checked={showPace} onChange={(event) => onTogglePace(event.target.checked)} />
+          Time markers on rings
+        </label>
         <label className="control-dock__switch">
           <input
             type="checkbox"

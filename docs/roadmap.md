@@ -4,7 +4,15 @@ The project is intentionally capability-led. Adding a provider is valuable only
 when its data source is trustworthy and it adds a useful signal. A long list of
 logos backed by fragile scraping is not a product goal.
 
-## On `main`, not released yet
+## In this checkout
+
+- The Mac app can compare remaining quota against an even pace. Its reset
+  calendar shows personal deadlines and observed early recoveries. Public
+  reset news and forecasts are optional. See [reset evidence](architecture.md#account-resets-and-public-forecasts).
+- Package checks compare the CLI and app collectors, and the test runner
+  discovers new source and Worker suites automatically.
+
+## Shipped in 0.11.0 and 0.12.0
 
 - macOS: a dashboard window with a page per source, a panel that opens out of
   the notch, a desktop widget, eight languages, reorderable cards, and an update

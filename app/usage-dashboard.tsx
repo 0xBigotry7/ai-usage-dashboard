@@ -31,6 +31,8 @@ export function UsageDashboard({
     warningThreshold,
     hiddenProviders,
     shortcutsEnabled,
+    showPace,
+    togglePace,
     chooseWarningThreshold,
     toggleProvider,
     toggleShortcuts,
@@ -180,6 +182,8 @@ export function UsageDashboard({
                   onToggleProvider={toggleProvider}
                   onChooseWarningThreshold={chooseWarningThreshold}
                   shortcutsEnabled={shortcutsEnabled}
+                  showPace={showPace}
+                  onTogglePace={togglePace}
                   onToggleShortcuts={toggleShortcuts}
                   leagueEnabled={hosted ? undefined : leagueEnabled}
                   // The answer to "off" can arrive after the League is on again.
@@ -238,6 +242,7 @@ export function UsageDashboard({
               (!prepaidProviders.length && !(failure && !data?.providers.length)) ? (
                 <ProviderGrid
                   providers={planProviders}
+                  showPace={showPace}
                   hasProviders={Boolean(data?.providers.length)}
                   loading={!data?.generatedAt}
                   remote={hosted}

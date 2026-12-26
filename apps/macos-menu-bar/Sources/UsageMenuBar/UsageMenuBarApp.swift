@@ -126,6 +126,15 @@ struct UsageProvider: Decodable, Identifiable {
     let sourceName: String?
     let accountNumber: Int?
     let accountAlias: String?
+    let attentionAfterSeconds: Double?
+    let historyOnly: Bool?
+
+    var lastObservation: Bool { isStale || olderReading }
+
+    var olderReading: Bool {
+        guard let updatedDate, attentionAfterSeconds != nil else { return false }
+        return Date().timeIntervalSince(updatedDate) > defaultStaleInterval
+    }
 
     // Mirrors the web dashboard's primary-window choice (weekly, otherwise
     // the last window) while still requiring a usable percentage for the
@@ -148,12 +157,15 @@ struct UsageProvider: Decodable, Identifiable {
     // Same rule as lib/provider-selectors.ts and the widget feed in
     // collector/desktop-preferences.mjs; keep the three in step.
     var isStale: Bool {
-        // A reading taken before its window reset describes the last cycle.
-        if primaryWindow?.isExpired() == true { return true }
+        isStale(forExpiredWindow: primaryWindow?.isExpired() == true)
+    }
+
+    func isStale(forExpiredWindow expired: Bool) -> Bool {
+        if expired || historyOnly == true { return true }
         // A manual snapshot stays valid until its window ends.
         if sourceKind == "manual" { return false }
         guard let updatedDate else { return true }
-        let threshold = id.hasPrefix("claude") ? claudeStaleInterval : defaultStaleInterval
+        let threshold = attentionAfterSeconds ?? (id.hasPrefix("claude") ? claudeStaleInterval : defaultStaleInterval)
         return Date().timeIntervalSince(updatedDate) > threshold
     }
 
@@ -295,13 +307,8 @@ func collectorStallInterval(pollIntervalMs: Double?) -> TimeInterval {
     max(5 * 60, 3 * (pollIntervalMs ?? 0) / 1000)
 }
 
-// With and without fractional seconds. Every card asks for its dates each time
-// it is drawn; making an ISO8601DateFormatter for each cost more than the rest
-// of the card.
 func parseISO8601(_ value: String?) -> Date? {
-    guard let value else { return nil }
-    return (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
-        ?? (try? Date(value, strategy: .iso8601))
+    UsageTimestamp.parse(value)
 }
 
 // The app's single source of truth: polls the local collector, holds the
@@ -432,6 +439,7 @@ final class UsageStore: ObservableObject {
         }
         refreshLaunchAtLoginStatus()
         Task { await synchronizeNotificationAuthorization() }
+        ResetFeed.shared.setPaused(collectionStopped)
         if collectionStopped {
             awaitingCollector = false
             loadKeptReading()
@@ -515,6 +523,7 @@ final class UsageStore: ObservableObject {
     // reading on screen; on starts it again, which is also how a collector
     // that stopped answering gets restarted.
     func setCollecting(_ on: Bool) {
+        ResetFeed.shared.setPaused(!on)
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             collectionStopped = !on
             return
@@ -569,10 +578,14 @@ final class UsageStore: ObservableObject {
     func refresh(collect: Bool = false) async {
         if ProcessInfo.processInfo.arguments.contains("--demo") { loadDemo(); return }
         guard !collectionStopped else { return }
+        ResetFeed.shared.refreshIfDue()
         if isRefreshing {
             guard collect else { return }
             // A requested collection must not be dropped behind a timer read.
-            while isRefreshing { try? await Task.sleep(nanoseconds: 100_000_000) }
+            while isRefreshing {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard !collectionStopped else { return }
+            }
         }
         isRefreshing = true
         defer { isRefreshing = false }
@@ -599,6 +612,7 @@ final class UsageStore: ObservableObject {
                 return
             }
             providers = payload.providers
+            ResetFeed.shared.refreshRecoveriesIfDue()
             branding = payload.branding
             pollIntervalMs = payload.pollIntervalMs
             // Stays nil until the collector has finished its first cycle.
@@ -828,7 +842,7 @@ final class UsageStore: ObservableObject {
     private func evaluateQuotaNotifications() {
         guard notificationsEnabled else { return }
         let before = sentQuotaAlerts
-        for provider in providers where provider.state == "ready" && !provider.isStale {
+        for provider in providers where provider.state == "ready" && !provider.lastObservation {
             for window in provider.windows where !window.isExpired() {
                 guard let percent = window.usedPercent else { continue }
                 let key = QuotaAlertLog.key(provider: provider.id, window: window.id, threshold: notificationThreshold)
@@ -900,6 +914,7 @@ enum PanelPage: Equatable {
     case prepaid
     case tokens
     case history
+    case resets
     case league
     case settings
 }
@@ -920,11 +935,13 @@ private struct MenuBarPanel: View {
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @AppStorage(ResetCycle.preferenceKey) private var resetCycle = ResetCycle.standard
+    @AppStorage(QuotaPace.preferenceKey) private var showQuotaPace = QuotaPace.standard
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
     @AppStorage(HoverLift.preferenceKey) private var hoverLift = HoverLift.standard.rawValue
     @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system.rawValue
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
+    @State private var overviewScale: CGFloat = 1
     @State private var pointedCard: String?
     @State private var cardLanding: Landing?
     @State private var movingStack: String?
@@ -1040,6 +1057,15 @@ private struct MenuBarPanel: View {
                     }
                 case .league:
                     if leagueEnabled && !isDemo { LeaguePage(report:$leagueReport,initialTab:"tracker") } else { overview }
+                case .resets:
+                    // Measure the viewport, not the minimum width of the two-column
+                    // content. Otherwise a narrow resize can lock in the wide layout.
+                    GeometryReader { viewport in
+                        ScrollView {
+                            ResetCalendarPage(store: store, wide: viewport.size.width >= 865)
+                                .padding(14).frame(width: viewport.size.width)
+                        }
+                    }.frame(height: style == .popover ? 460 : nil)
                 case .history:
                     VStack {
                         if leagueEnabled && !isDemo {
@@ -1117,6 +1143,7 @@ private struct MenuBarPanel: View {
         case .prepaid: return tr("Pay-as-you-go")
         case .tokens: return tr("Token usage")
         case .league: return "AI Usage League"
+        case .resets: return tr("Reset calendar")
         case .history: return tr("History")
         // In the window the sidebar names the section; the popover says where it is.
         case .settings: return showsSidebar ? settingsSection.title : tr("Settings")
@@ -1129,6 +1156,7 @@ private struct MenuBarPanel: View {
         case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
         case .tokens: return tr("This Mac's logs and official records")
         case .league: return tr("Token usage")
+        case .resets: return tr("Account times and public announcements")
         case .history: return tr("What was left of each limit")
         case .settings where showsSidebar: return tr("Settings")
         default: return statusText
@@ -1188,9 +1216,12 @@ private struct MenuBarPanel: View {
             Spacer()
 
             if page == .overview {
-                RailArrows(offset: $railOffset, maxOffset: railMax)
+                RailArrows(offset: $railOffset, maxOffset: railMax, scale: overviewScale)
             }
 
+            if page == .overview {
+                ResetShortcut(showIcon: !showsSidebar, providers: store.providers) { page = .resets }
+            }
             Button {
                 Task { await store.refresh(collect: true) }
             } label: {
@@ -1238,7 +1269,7 @@ private struct MenuBarPanel: View {
         case .detail: return detailProvider != nil
         case .prepaid: return !showsSidebar || style == .window
         case .settings: return !showsSidebar
-        case .tokens, .history, .league: return !showsSidebar
+        case .tokens, .history, .resets, .league: return !showsSidebar
         }
     }
 
@@ -1268,7 +1299,7 @@ private struct MenuBarPanel: View {
             VStack(spacing: 14) {
                 if !planProviders.isEmpty {
                     CardRail(count: cardStacks(planProviders).count, headroom: StackFront.headroom,
-                             offset: $railOffset, maxOffset: $railMax) { cards }
+                             offset: $railOffset, maxOffset: $railMax) { cards(scale: 1) }
                 }
                 if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
             }
@@ -1279,35 +1310,42 @@ private struct MenuBarPanel: View {
         } else {
             // In the window the cards slide sideways and the page scrolls up
             // and down, each by the way the fingers move.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
-                    CardRail(count: cardStacks(planProviders).count, headroom: StackFront.reveal, sidewaysOnly: true,
-                             offset: $railOffset, maxOffset: $railMax) { cards }
-                        // A card raised out of a stack goes over the strip.
-                        .zIndex(1)
-                    if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
+            GeometryReader { viewport in
+                let count = cardStacks(planProviders).count
+                let scale = fittedRailScale(cards: count, available: viewport.size.width - 28)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
+                        if count > 0 {
+                            CardRail(count: count, scale: scale, headroom: StackFront.reveal * scale, sidewaysOnly: true,
+                                     offset: $railOffset, maxOffset: $railMax) { cards(scale: scale) }
+                                .onChange(of: scale, initial: true) { overviewScale = scale }
+                                .zIndex(1)
+                        }
+                        if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
             }
         }
     }
 
     // The plan cards, draggable, one stack per source.
-    private var cards: some View {
+    private func cards(scale: CGFloat) -> some View {
         let stacks = cardStacks(planProviders)
         return ForEach(stacks) { group in
-            CardStack(group: group, motion: style == .window ? .draw : .pocket, moving: $movingStack) { provider in
+            CardStack(group: group, motion: style == .window ? .draw : .pocket, scale: scale, moving: $movingStack) { provider in
                 GaugeCard(
                     provider: provider,
                     merged: store.mergedSources(into: provider.id),
                     alertAtUsed: Double(store.notificationThreshold),
                     openDetails: { page = .detail(provider.id) }
                 )
+                .cardScaled(scale)
             }
-            .modifier(CardMove(id: group.id, order: stacks.map(\.id), pointed: $pointedCard,
+            .modifier(CardMove(id: group.id, order: stacks.map(\.id), scale: scale, pointed: $pointedCard,
                                landing: $cardLanding, above: movingStack == group.id, open: { openFront(of: group) }) {
                 cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
             })
@@ -1428,6 +1466,12 @@ private struct MenuBarPanel: View {
                         .accessibilityLabel(tr("Card opacity"))
                         .accessibilityValue(tr(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted"))
                 }
+                SettingsRow(tr("Show time markers on quota rings")) {
+                    Toggle(tr("Show time markers on quota rings"), isOn: $showQuotaPace)
+                }
+                Text(tr("Each dot shows how much quota would remain at an even pace. Hover over a ring to see the difference."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 SettingsRow(tr("Move the reset bar to the next limit")) {
                     ChoiceStrip(
                         options: ResetCycle.options, selected: resetCycle,
@@ -1481,6 +1525,9 @@ private struct MenuBarPanel: View {
                         }
                     }
                 }
+            }
+            SettingsGroup(tr("Reset calendar")) {
+                ResetFeedToggle(stopped: store.collectionStopped)
             }
             SettingsGroup(tr("Startup")) {
                 SettingsRow(tr("Launch at login")) {
@@ -1614,7 +1661,9 @@ private struct PlanDetail: View {
         let columns = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(spacing: 14))
         return columns {
             if let (gauge, rows) = keptGauge(provider, order: storedOrder) {
-                limits(gauge, rows)
+                GaugeInspection(provider: provider, merged: merged, rows: rows, hovered: $highlighted) { reading in
+                    limits(gauge, rows, reading: reading)
+                }
                     .frame(maxWidth: sideBySide ? 250 : .infinity)
                     .opacity(provider.isStale ? 0.45 : 1)
             }
@@ -1685,20 +1734,26 @@ private struct PlanDetail: View {
     }
 
     // The detail page's list of limits, one block per ring, in kept order.
-    private func limits(_ gauge: UsageGauge, _ rows: [GaugeRow]) -> some View {
+    private func limits(_ gauge: UsageGauge, _ rows: [GaugeRow], reading: GaugeReading) -> some View {
         let palette = GaugePalette(provider: provider, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
         return VStack(alignment: .leading, spacing: 12) {
             GaugeDial(
                 gauge: gauge,
                 arrangement: gaugeArrangement(gauge, stored: storedArrangement),
                 color: palette.ring,
-                highlighted: $highlighted
+                reading: reading,
+                hovered: $highlighted,
+                onTap: { slot in
+                    if let row = rows.first(where: { $0.slot == slot }) { reading.togglePin(row) }
+                }
             )
             .frame(width: 176, height: 140)
             .frame(maxWidth: .infinity)
             ForEach(rows) { row in
                 let resetsAt = ringResetDate(row.ring)
-                let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds, format: localizedShortDuration)
+                let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds,
+                                       now: reading.now, format: localizedShortDuration)
+                let active = reading.focused?.slot == row.slot
                 let color = palette.text(pool: row.pool, ring: row.ring)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
@@ -1707,16 +1762,26 @@ private struct PlanDetail: View {
                         Text(formatPercent(row.ring.remainingPercent))
                             .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(color)
                     }
-                    ResetBar(share: clock.share, color: color, height: 6)
+                    ResetBar(share: reading.markers[row.slot]?.timeRemaining ?? clock.share, color: color, height: 6, projection: reading.projections[row.slot])
+                    if let projection = reading.projections[row.slot] {
+                        ProjectionCaption(projection: projection, includeSource: true)
+                    }
                     // The time left stays in one piece: a line that has to
                     // break does so before it, not inside "2 d".
                     Text(([ringResetText(row.ring, capitalized: true)] + (resetsAt.map { $0 > Date() } == true
                         ? [tr("%@ left", clock.countdown).replacingOccurrences(of: " ", with: "\u{00A0}")] : [])).joined(separator: " · "))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(active && reading.comparing ? 0 : 1)
+                        .overlay {
+                            if active, let pace = reading.comparison { PaceCaption(pace: pace) }
+                        }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(highlighted == row.slot ? 0.08 : 0)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(active ? 0.08 : 0)))
                 .padding(.horizontal, -6)
+                .contentShape(Rectangle())
+                .onTapGesture { reading.togglePin(row) }
                 .onHover { inside in
                     if inside { highlighted = row.slot } else if highlighted == row.slot { highlighted = nil }
                 }
@@ -1865,10 +1930,11 @@ private func ringResetText(_ ring: GaugeRing, capitalized: Bool) -> String {
 }
 
 private func cardFreshness(_ provider: UsageProvider) -> String {
+    if provider.state == "waiting" { return tr("Waiting for snapshot") }
     if provider.state != "ready" { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "Unavailable") }
     guard let date = provider.updatedDate else { return tr(provider.isStale ? "Stale" : "Waiting") }
-    // Say how old a stale reading is; the word alone hides a two-day gap.
-    if provider.isStale { return tr("Stale · read %@", shortDateTime(date)) }
+    if provider.primaryWindow?.isExpired() == true { return tr("Previous cycle") + " · " + shortDateTime(date) }
+    if provider.lastObservation { return tr("Last reading") + " · " + shortDateTime(date) }
     return provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
 }
 
@@ -1924,6 +1990,12 @@ struct GaugeCard: View {
     private func textColor(pool: Int, ring: GaugeRing) -> Color { palette.text(pool: pool, ring: ring) }
 
     var body: some View {
+        GaugeInspection(provider: provider, merged: merged, rows: arrangedGauge?.rows ?? [], hovered: $highlighted) { reading in
+            card(reading)
+        }
+    }
+
+    private func card(_ reading: GaugeReading) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if let (gauge, rows) = arrangedGauge {
@@ -1931,9 +2003,10 @@ struct GaugeCard: View {
                     gauge: gauge,
                     arrangement: gaugeArrangement(gauge, stored: storedArrangement),
                     color: ringColor,
-                    highlighted: $highlighted,
+                    reading: reading,
+                    hovered: $highlighted,
                     onTap: { slot in
-                        if let row = rows.first(where: { $0.slot == slot }) { choose(row) } else { openDetails() }
+                        if let row = rows.first(where: { $0.slot == slot }) { choose(row, reading) } else { openDetails() }
                     }
                 )
                 .frame(width: 136, height: 108)
@@ -1941,15 +2014,21 @@ struct GaugeCard: View {
                 .padding(.top, 4)
                 // An old reading stays visible but must not look current.
                 .opacity(provider.isStale ? 0.45 : 1)
-                readouts(gauge, rows: rows)
+                readouts(gauge, rows: rows, reading: reading)
                     .opacity(provider.isStale ? 0.45 : 1)
             } else {
                 fallback
             }
             Spacer(minLength: 0)
+            if let pace = reading.comparison {
+                PaceCaption(pace: pace)
+                    .frame(height: 14)
+                    .padding(.bottom, 1)
+                    .allowsHitTesting(false)
+            }
             Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
-            infoLines
-            footer
+            infoLines(reading)
+            footer(reading)
         }
         .padding(EdgeInsets(top: 13, leading: 13, bottom: 7, trailing: 13))
         .frame(width: gaugeCardWidth, height: gaugeCardHeight, alignment: .topLeading)
@@ -1957,9 +2036,11 @@ struct GaugeCard: View {
         .overlay(GlassSheen())
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .task(id: CycleKey(rows: arrangedGauge?.rows.map(\.key) ?? [], current: current, chosen: chosen,
-                           paused: clockHovered, seconds: cycleSeconds)) { await cycle() }
+                           paused: clockHovered || reading.comparing, seconds: cycleSeconds)) {
+            if !reading.comparing { await cycle() }
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(provider.name), \(spokenSummary)")
+        .accessibilityLabel("\(provider.name), \(spokenSummary(reading))")
         .accessibilityHint(tr("Open quota and token details"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openDetails() }
@@ -2003,13 +2084,15 @@ struct GaugeCard: View {
 
     // The line the reset bar is showing; falls back to the top line if the
     // one we had went away (e.g. a limit the collector stopped sending).
-    private func currentRow(_ rows: [GaugeRow]) -> GaugeRow? {
-        rows.first { $0.key == current } ?? rows.first
+    private func currentRow(_ rows: [GaugeRow], reading: GaugeReading? = nil) -> GaugeRow? {
+        if let reading, reading.comparing { return reading.focused }
+        return rows.first { $0.key == current } ?? rows.first
     }
 
     // A click on a ring or line. Bumping `chosen` resets the cycle timer
     // even when the same line is clicked again.
-    private func choose(_ row: GaugeRow) {
+    private func choose(_ row: GaugeRow, _ reading: GaugeReading) {
+        reading.togglePin(row)
         current = row.key
         chosen += 1
     }
@@ -2031,9 +2114,9 @@ struct GaugeCard: View {
     // under it are abbreviated. Any line can be dragged to another's place,
     // and clicking one puts the reset bar on it. The line the bar is on is
     // named in its colour.
-    private func readouts(_ gauge: UsageGauge, rows: [GaugeRow]) -> some View {
+    private func readouts(_ gauge: UsageGauge, rows: [GaugeRow], reading: GaugeReading) -> some View {
         let shown = Array(rows.prefix(4))
-        let marked = rows.count > 1 ? currentRow(rows)?.key : nil
+        let marked = rows.count > 1 ? currentRow(rows, reading: reading)?.key : nil
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.key) { position, row in
                 Group {
@@ -2064,7 +2147,7 @@ struct GaugeCard: View {
                     }
                 }
                 .padding(.horizontal, 5)
-                .background(rowHighlight(row.slot))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(reading.focused?.slot == row.slot ? 0.08 : 0)))
                 .overlay(alignment: .leading) {
                     grip(hero: position == 0)
                         .opacity(shown.count > 1 && (draggedRow == row.key || draggedRow == nil && hoveredRow == row.key) ? 1 : 0)
@@ -2074,7 +2157,7 @@ struct GaugeCard: View {
                 .opacity(draggedRow == row.key ? 0.35 : 1)
                 .contentShape(Rectangle())
                 .onHover { hover(row, $0) }
-                .onTapGesture { choose(row) }
+                .onTapGesture { choose(row, reading) }
                 .gesture(rowDrag(row, in: rows, shown: shown.count))
             }
         }
@@ -2140,10 +2223,6 @@ struct GaugeCard: View {
             }
     }
 
-    private func rowHighlight(_ key: String) -> some View {
-        RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(highlighted == key ? 0.08 : 0))
-    }
-
     // Pointer over a line lights up its ring on the dial. Skipped mid-drag
     // so the dial doesn't flicker as the line passes over others.
     private func hover(_ row: GaugeRow, _ inside: Bool) {
@@ -2175,17 +2254,18 @@ struct GaugeCard: View {
     }
 
     private var summaryLabel: String {
+        if provider.state == "waiting" { return tr("Waiting for snapshot") }
         guard provider.state == "ready" else { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "No reading") }
         if provider.balance != nil { return tr("balance") }
         if provider.tokenUsage != nil { return tr("tokens") }
         return tr("No quota window")
     }
 
-    private var infoLines: some View {
+    private func infoLines(_ reading: GaugeReading) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Group {
                 if let (gauge, rows) = arrangedGauge {
-                    resetMeter(gauge, currentRow(rows) ?? rows[0])
+                    resetMeter(gauge, currentRow(rows, reading: reading) ?? rows[0], reading: reading)
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -2207,14 +2287,18 @@ struct GaugeCard: View {
     // and the time left beside it. It shows the limit last clicked and then
     // each in turn; the date itself is shown only while the pointer rests on
     // the bar.
-    private func resetMeter(_ gauge: UsageGauge, _ row: GaugeRow) -> some View {
+    private func resetMeter(_ gauge: UsageGauge, _ row: GaugeRow, reading: GaugeReading) -> some View {
         let resetsAt = ringResetDate(row.ring)
-        let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds, format: localizedShortDuration)
+        let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds,
+                               now: reading.now, format: localizedShortDuration)
         let name = gaugeLongName(gauge, pool: row.pool, ring: row.ring)
         let detail = [name, ringResetText(row.ring, capitalized: false)]
+            + (row.ring.billingCaption.map { [$0] } ?? [])
             + (resetsAt.map { $0 > Date() } == true ? [tr("%@ left", clock.countdown)] : [])
+        let projection = reading.projections[row.slot]
         return HStack(spacing: 8) {
-            ResetBar(share: clock.share, color: textColor(pool: row.pool, ring: row.ring))
+            ResetBar(share: reading.markers[row.slot]?.timeRemaining ?? clock.share,
+                     color: textColor(pool: row.pool, ring: row.ring), projection: projection)
             Text(clock.countdown)
                 .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
                 .frame(minWidth: 44, alignment: .trailing)
@@ -2225,7 +2309,7 @@ struct GaugeCard: View {
         .overlay(alignment: .topLeading) {
             Color.clear.frame(height: 0).overlay(alignment: .bottomLeading) {
                 if clockHovered {
-                    Text(detail.joined(separator: " · "))
+                    Text(detail.joined(separator: " · ") + (projection.map { "\n" + $0.descriptionText } ?? ""))
                         .font(.system(size: 11.5))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8).padding(.vertical, 4)
@@ -2255,12 +2339,17 @@ struct GaugeCard: View {
         return parts.isEmpty ? " " : parts.joined(separator: " · ")
     }
 
-    private var footer: some View {
+    private func footer(_ reading: GaugeReading) -> some View {
         HStack(spacing: 6) {
             Text(cardFreshness(provider))
                 .foregroundStyle(provider.isDegraded ? Color.orange : Color.secondary)
                 .lineLimit(1).minimumScaleFactor(0.85)
             Spacer(minLength: 0)
+            if let rows = arrangedGauge?.rows, let row = currentRow(rows, reading: reading),
+               let projection = reading.projections[row.slot] {
+                ProjectionCaption(projection: projection, includeSource: false)
+                    .layoutPriority(1)
+            }
             if let gauge, !arrangements.isEmpty { arrangementDots(gauge) }
             Image(systemName: "chevron.forward").foregroundStyle(tint)
         }
@@ -2295,12 +2384,16 @@ struct GaugeCard: View {
         }
     }
 
-    private var spokenSummary: String {
+    private func spokenSummary(_ reading: GaugeReading) -> String {
         guard let gauge else { return "\(summaryValue) \(summaryLabel), \(cardFreshness(provider))" }
         let limits = gauge.pools.enumerated().flatMap { poolIndex, pool in
-            pool.rings.map {
-                gaugeLongName(gauge, pool: poolIndex, ring: $0) + " " + tr("%@ remaining", formatPercent($0.remainingPercent))
-                    + ", " + ringResetText($0, capitalized: false)
+            pool.rings.enumerated().map { index, ring in
+                let pace = reading.markers["\(poolIndex)-\(index)"]
+                let forecast = reading.projections["\(poolIndex)-\(index)"]?.descriptionText
+                return gaugeLongName(gauge, pool: poolIndex, ring: ring) + " " + tr("%@ remaining", formatPercent(ring.remainingPercent))
+                    + ", " + ringResetText(ring, capitalized: false)
+                    + (pace.map { ", " + $0.targetText + ", " + $0.gapText } ?? "")
+                    + (forecast.map { ", " + $0 } ?? "")
             }
         }
         return (limits + [cardFreshness(provider)]).joined(separator: ", ")
@@ -2635,7 +2728,8 @@ struct ProviderRow: View {
 
     private var stateLabel: String {
         switch provider.state {
-        case "ready": return tr("Live")
+        case "waiting": return tr("Waiting for snapshot")
+        case "ready": return provider.lastObservation ? tr("Last reading") : tr("Live")
         case "needs_configuration": return tr("Needs setup")
         case "auth_error": return tr("Sign-in required")
         default: return tr("Connection error")
@@ -2988,11 +3082,7 @@ func resetMoment(day: String?, time: String?) -> Date? {
 // The start of that day here, not in UTC: a day on its own is the user's own day,
 // and the collector takes it the same way.
 private func parseResetDate(_ value: String?) -> Date? {
-    guard let components = value?.split(separator: "-").compactMap({ Int($0) }),
-          components.count == 3 else { return nil }
-    return Calendar.current.date(from: DateComponents(
-        year: components[0], month: components[1], day: components[2]
-    ))
+    UsageTimestamp.localDate(value)
 }
 
 private func resetLabel(_ window: UsageWindow) -> String {
@@ -3070,6 +3160,7 @@ func localDateTime(_ date: Date) -> String {
 func providerHealthColor(_ provider: UsageProvider) -> Color {
     if provider.state != "ready" { return .red }
     if provider.isStale { return .orange }
+    if provider.lastObservation { return .secondary }
     return .green
 }
 
@@ -4253,7 +4344,7 @@ struct DemoPlace {
     let section: SettingsSection
 
     static func names(plans: [String], prepaid: [String]) -> [String] {
-        ["overview", "tokens", "history", "prepaid", "settings"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
+        ["overview", "tokens", "history", "resets", "prepaid", "settings"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
     }
 
     init?(_ named: String?, plans: [String], prepaid: [String]) {
@@ -4263,6 +4354,7 @@ struct DemoPlace {
         case "prepaid": page = .prepaid
         case "tokens": page = .tokens
         case "history": page = .history
+        case "resets": page = .resets
         case let name? where name == "settings" || SettingsSection(rawValue: name) != nil: page = .settings
         case let name? where plans.contains(name): page = .detail(name)
         case let name? where prepaid.contains(name): page = .prepaid

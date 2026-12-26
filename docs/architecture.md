@@ -97,6 +97,7 @@ its plan's card and its own source is marked `mergedInto`.
 | `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise, and only what is newer than `since` when that is given. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
 | `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
 | `GET /api/widget` | the desktop widget | a short list: name, percentage left, reset, staleness, and the language to use |
+| `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand. Returns 503 if history is unavailable |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
 | `GET /league/…` | AI Usage League | its web page, scripts and the offline model catalog |
@@ -241,6 +242,37 @@ after sanitized history shows an actual percentage drop for that exact window.
 The midpoint between the last pre-reset and first post-reset samples becomes
 the anchor. The UI advances by the provider-reported duration and labels the
 result as estimated. Without an observed drop, the time remains unknown.
+
+### Account resets and public forecasts
+
+The calendar keeps three kinds of evidence separate.
+
+1. **Account deadlines.** `collector/billing-cycle.mjs` accepts a start
+   supplied for that exact meter. For Kimi and OpenCode Go, it can also
+   infer a monthly start when local readings on both sides of a normal
+   renewal are close enough and belong to the same account and meter. A
+   long gap or an early deadline change leaves the duration uncertain.
+   A fallback of 30 days is labeled approximate. For GitHub Copilot and
+   OpenRouter, a reset at the start of the next UTC month allows the actual
+   calendar length, including a leap February.
+2. **Recoveries on this computer.** `collector/reset-events.mjs` reads the
+   history for a connected account and checks that a later observation
+   confirms the gain. A later deadline indicates an early reset. An
+   unchanged deadline indicates a refill. The event time is the first
+   local observation. Ordinary rollovers and the rolling short windows of
+   Kimi and OpenCode Go are excluded. A sleeping or offline Mac can miss
+   an event. Reading the route starts no provider request.
+3. **Platform announcements.** The optional public feed supplies external
+   reports and 24/48-hour estimates. The app correlates events with
+   account readings locally. A public forecast can include a manually
+   redeemable reset, depending on its scope. An announcement score describes
+   confidence in an announced deadline. Neither number changes a personal
+   countdown. [Sources, forecast scope and credits](../worker/resets/README.md#evidence-and-credits)
+   document the normalization.
+
+The reset feed runs in a separate Worker. Dashboard or League deployments
+do not deploy it. Neither running the app nor testing these calculations
+requires deploying a Worker.
 
 ### Hosted application
 

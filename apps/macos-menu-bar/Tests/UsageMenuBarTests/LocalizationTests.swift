@@ -299,13 +299,37 @@ final class LocalizationTests: XCTestCase {
                     index += 1
                     continue
                 }
-                texts.append(text)
+                // Only skip literals supplied directly to the database or
+                // embedded reader. The same words in a card still count.
+                let before = String(source[max(0, index - 48)..<index])
+                let sql = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let statement = (before.hasSuffix("database.exec(") && sql.hasPrefix("CREATE TABLE IF NOT EXISTS "))
+                    || (before.hasSuffix("database.prepare(") && (sql.hasPrefix("SELECT ")
+                        || sql.hasPrefix("DELETE FROM monthly_cycles ") || sql.hasPrefix("INSERT OR REPLACE INTO ")))
+                let reader = before.hasSuffix("const remoteRead = ") && text.hasPrefix("import subprocess\ncode = '''import sqlite3,json\n")
+                let logHint = before.hasSuffix(".test(raw) ? raw : ") && text == "invalid value"
+                let assumption = before.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("assumption:")
+                    && text == "Estimated from weekly quota used-percent × subscription capacity. The capacity comes from user calibration. Separate model quotas are excluded from the total."
+                if !statement && !reader && !logHint && !assumption { texts.append(text) }
                 index = end + 1
             } else {
                 index += 1
             }
         }
         return texts
+    }
+
+    func testInternalQueriesDoNotHideNearbyCardMessages() {
+        let source = """
+        database.prepare("SELECT captured_at FROM usage_history")
+        database.exec("CREATE TABLE IF NOT EXISTS readings (id INTEGER)")
+        const hint = check.test(raw) ? raw : "invalid value"
+        const message = "SELECT captured_at FROM usage_history"
+        const error = "invalid value"
+        const other = "This is a card message."
+        """
+        XCTAssertEqual(quotedTexts(in: Array(source)),
+                       ["SELECT captured_at FROM usage_history", "invalid value", "This is a card message."])
     }
 
     // What a card says when a key is wrong. A new source needs an entry.

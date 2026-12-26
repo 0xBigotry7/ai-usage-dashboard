@@ -178,6 +178,8 @@ struct NotchIsland: View {
         // The limit on the first line of the card, in the order the user keeps.
         let order = KeptOrder.decode(UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
         let ring = provider.gauge?.value.flatMap { gaugeArranged($0, order: order).rows.first?.ring }
+        let expired = ring.flatMap { ringResetDate($0) }.map { $0 <= Date() } ?? false
+        let stale = provider.isStale(forExpiredWindow: expired)
         let color = (ring?.usedPercent ?? 0) >= alertAtUsed ? gaugeAlertColor : tint
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -194,12 +196,16 @@ struct NotchIsland: View {
             Color.clear.frame(width: state.notchWidth)
 
             HStack(spacing: 5) {
+                if stale || provider.olderReading {
+                    Image(systemName: "clock").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(stale ? Color.orange : Color.secondary)
+                }
                 RingMark(remaining: ring?.remainingPercent ?? 0, color: color, lineWidth: 2.6).frame(width: 12, height: 12)
-                Text(formatPercent(ring?.remainingPercent)).monospacedDigit()
+                Text((expired ? tr("Prior") + " " : "") + formatPercent(ring?.remainingPercent)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(color)
             // Dimmed as on its card: an old reading is not what is left now.
-            .opacity(provider.isStale ? 0.45 : 1)
+            .opacity(stale ? 0.45 : 1)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
             .padding(.trailing, 14)
         }
@@ -209,7 +215,7 @@ struct NotchIsland: View {
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([provider.name, tr("%@ remaining", formatPercent(ring?.remainingPercent))]
-            + (provider.isStale ? [tr("Stale data")] : [])).joined(separator: ", "))
+            + (stale ? [tr("Stale data")] : [])).joined(separator: ", "))
     }
 
     // The source's short name, whose mark carries the account's number; for a

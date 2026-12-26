@@ -28,6 +28,15 @@ async function configure(args, { input = "", envPath }) {
   return { code, ...output };
 }
 
+// The simulated terminal has cursor keys even on CI hosts with TERM=dumb.
+// Node's dumb-terminal mode deliberately disables readline editing.
+const terminalType = process.env.TERM;
+test.after(() => {
+  if (terminalType === undefined) delete process.env.TERM;
+  else process.env.TERM = terminalType;
+});
+process.env.TERM = "xterm";
+
 // A terminal as the line editor sees one: keys come in as they are pressed.
 function terminal() {
   const input = new PassThrough();
@@ -66,6 +75,27 @@ test("answers pasted together reach their own questions, and a pasted secret sta
   assert.equal(shown().includes("synthetic-token"), false);
   assert.match(shown(), /mira-quill/);
   prompt.close();
+});
+
+test("a token split across two paste chunks stays hidden and ordered", async () => {
+  const { input, prompt, shown } = terminal();
+  const user = prompt.ask("Account");
+  input.write("guest\rprivate-prefix");
+  assert.equal(await user, "guest");
+  const secret = prompt.ask("Key", { secret: true });
+  input.write("-suffix\r");
+  assert.equal(await secret, "private-prefix-suffix");
+  assert.equal(shown().includes("private-prefix"), false);
+  assert.equal(shown().includes("suffix"), false);
+  prompt.close();
+});
+
+test("a control character cannot be saved in a piped credential", async () => {
+  const envPath = join(scratch, "control.env");
+  const result = await configure(["kimi"], { input: "synthetic\x15unfinished\n", envPath });
+  assert.equal(result.code, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /synthetic/);
+  await assert.rejects(readFile(envPath), { code: "ENOENT" });
 });
 
 test("the end of the input is an empty answer", async () => {

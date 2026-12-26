@@ -45,7 +45,7 @@ export function useUsageData() {
   // Known only in the browser; the server renders the local wording.
   const [hosted, setHosted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  // Loads in a row that brought no readings, and whether any are held.
+  // Consecutive empty loads and whether the current round has completed.
   const emptyLoadsRef = useRef(0);
   const hasReadingsRef = useRef(false);
   const manualLoadRef = useRef(false);
@@ -55,6 +55,38 @@ export function useUsageData() {
   const historyRef = useRef<HistoryPoint[]>([]);
   const historyLoadedAtRef = useRef(0);
   const historyAbortRef = useRef<AbortController | null>(null);
+
+  // Keep a synchronous deadline too. A queued visibility event can arrive
+  // between locking the dashboard and React cleaning up its previous timer.
+  const pollDeadlineRef = useRef<number | null>(null);
+
+  const cancelReads = useCallback(() => {
+    loadSequenceRef.current++;
+    loadAbortRef.current?.abort();
+    historyAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    historyAbortRef.current = null;
+    manualLoadRef.current = false;
+    pollDeadlineRef.current = null;
+  }, []);
+
+  // Both hosted endpoints can be first to report an expired session. Clear
+  // the incremental history cursor as well as everything drawn on screen.
+  const lock = useCallback(() => {
+    cancelReads();
+    historyRef.current = [];
+    historyLoadedAtRef.current = 0;
+    hasReadingsRef.current = false;
+    emptyLoadsRef.current = 0;
+    lastLoadedAtRef.current = 0;
+    setLocked(true);
+    setData(null);
+    setHistory([]);
+    setHistoryTruncated(false);
+    setRefreshing(false);
+    setFailure(null);
+    setNextPollAt(null);
+  }, [cancelReads]);
 
   // History runs beside the usage read and never holds it back: it is the
   // larger answer by far, and the cards do not need it to be drawn.
@@ -68,17 +100,25 @@ export function useUsageData() {
       known,
       signal: controller.signal,
     });
+    if (historyAbortRef.current !== controller) return;
     historyAbortRef.current = null;
-    if (!answer || controller.signal.aborted) return;
+    if (!answer) return;
+    if ("locked" in answer) {
+      lock();
+      return;
+    }
     historyRef.current = answer.points;
     historyLoadedAtRef.current = Date.now();
     setHistory(answer.points);
     // Only a read of the whole period can say whether it was cut short.
-    if (!known.length) setHistoryTruncated(answer.truncated);
-  }, []);
+    if (!known.length || answer.truncated) setHistoryTruncated(answer.truncated);
+  }, [lock]);
 
   /** Resolves to how the read went. */
   const load = useCallback(async (manual = false) => {
+    // A timer and a visibility change can both become due on wake. Only a
+    // manual request can replace a pending automatic read.
+    if (manualLoadRef.current || (!manual && loadAbortRef.current)) return "superseded" as const;
     // A slow older response must never overwrite a newer one: bump the
     // sequence, abort the in-flight fetch, and ignore superseded results.
     const sequence = ++loadSequenceRef.current;
@@ -99,76 +139,74 @@ export function useUsageData() {
       signal: controller.signal,
     });
     if (sequence !== loadSequenceRef.current) return "superseded" as const;
-    manualLoadRef.current = false;
-    setRefreshing(false);
     if ("locked" in answer) {
-      hasReadingsRef.current = false;
-      setLocked(true);
-      setData(null);
-      setFailure(null);
-      // Nothing to ask for until the gate lets this browser in.
-      setNextPollAt(null);
+      lock();
       return "locked" as const;
     }
+    loadAbortRef.current = null;
+    manualLoadRef.current = false;
+    setRefreshing(false);
     const failed = "failure" in answer;
     if (!failed) hasReadingsRef.current = Boolean(answer.payload.generatedAt);
     emptyLoadsRef.current = hasReadingsRef.current && !failed
       ? 0
       : emptyLoadsRef.current + 1;
-    setNextPollAt(
-      Date.now() +
-        nextPollDelay({
-          waiting: !hasReadingsRef.current,
-          emptyLoads: emptyLoadsRef.current,
-          failed,
-          local: apiBase.length > 0,
-        }),
-    );
+    pollDeadlineRef.current = Date.now() + nextPollDelay({
+      waiting: !hasReadingsRef.current,
+      emptyLoads: emptyLoadsRef.current,
+      failed,
+      local: apiBase.length > 0,
+    });
+    setNextPollAt(pollDeadlineRef.current);
     if (failed) {
       // An HTTP error other than 401 came from behind the gate.
       if (answer.failure.kind === "status") setLocked(false);
       setFailure(answer.failure);
       return "failed" as const;
     }
-    setData(answer.payload);
+    // On restart a collector briefly reports an empty first round. Keep
+    // the old cards at their original age, show "starting" and retry soon.
+    // A completed round with no sources must still remove all old cards.
+    const starting = answer.payload.generatedAt === null && answer.payload.collector.state === "starting";
+    setData(previous => starting && previous?.generatedAt
+      ? { ...answer.payload, generatedAt: previous.generatedAt, providers: previous.providers }
+      : answer.payload);
     setNow(Date.now());
     setLocked(false);
     setFailure(stoppedCollector(answer.payload));
     lastLoadedAtRef.current = Date.now();
     return "loaded" as const;
-  }, [loadHistory]);
+  }, [loadHistory, lock]);
 
   const signOut = useCallback(async () => {
-    // Clears this browser's cookie. If the request fails the cookie stays,
-    // and the next load opens the page again.
+    // Drop private state immediately. A failed DELETE can leave the cookie
+    // valid on a reload, but never redraw the old account on this page.
+    lock();
     await fetch("/api/session", { method: "DELETE" }).catch(() => null);
-    historyAbortRef.current?.abort();
-    historyRef.current = [];
-    historyLoadedAtRef.current = 0;
-    setHistory([]);
-    await load();
-  }, [load]);
+  }, [lock]);
 
   useEffect(() => {
-    let mounted = true;
+    const probe = new AbortController();
+    const sequence = loadSequenceRef.current;
     const initialTimer = window.setTimeout(async () => {
       const isHosted = !getApiBase();
       setHosted(isHosted);
-      // A signed-out hosted page opens on the gate without first being
-      // refused by the data routes.
-      if (isHosted && (await isSignedOut())) {
-        if (mounted) setLocked(true);
-        return;
-      }
-      if (mounted) void load();
+      if (sequence !== loadSequenceRef.current) return;
+      // A manual read may have completed while the initial session probe
+      // was waiting. The newer response owns the gate in that case.
+      const signedOut = isHosted && await isSignedOut(probe.signal);
+      if (probe.signal.aborted || sequence !== loadSequenceRef.current) return;
+      if (signedOut) lock();
+      else void load();
     }, 0);
     const clockTimer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
     return () => {
-      mounted = false;
+      probe.abort();
+      cancelReads();
       window.clearTimeout(initialTimer);
       window.clearInterval(clockTimer);
     };
-  }, [load]);
+  }, [cancelReads, load, lock]);
 
   useEffect(() => {
     if (nextPollAt === null) return;
@@ -176,14 +214,14 @@ export function useUsageData() {
       // A manual refresh can take a while on the collector. Nothing automatic
       // may cut it short and hand back the data from before it. A hidden tab
       // waits: it reads again the moment it is shown.
-      if (!manualLoadRef.current && !document.hidden) void load();
+      if (pollDeadlineRef.current === nextPollAt && !document.hidden) void load();
     }, Math.max(0, nextPollAt - Date.now()));
     // A wall display or restored tab should show fresh data promptly, but not
     // by cutting off a refresh the user just asked for.
     const handleVisibility = () => {
       if (
         document.visibilityState === "visible" &&
-        !manualLoadRef.current &&
+        pollDeadlineRef.current === nextPollAt &&
         (Date.now() >= nextPollAt ||
           Date.now() - lastLoadedAtRef.current > 30_000)
       ) {

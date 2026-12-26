@@ -101,7 +101,9 @@ final class WindowPagesTests: XCTestCase {
 
         let claude = try XCTUnwrap(series["claude/weekly"])
         XCTAssertEqual(claude.map(\.left), [88, 80])
-        XCTAssertEqual(claude.first?.date, ISO8601DateFormatter().date(from: "2026-12-18T10:00:00Z"))
+        // Draw the latest sample at the time it was observed, not at the
+        // start of its bucket (up to two hours earlier in the month view).
+        XCTAssertEqual(claude.first?.date, ISO8601DateFormatter().date(from: "2026-12-18T10:04:00Z"))
 
         // Readings past the limit draw at zero, not below it; unreadable rows are skipped.
         XCTAssertEqual(series["codex/5h"]?.map(\.left), [0])

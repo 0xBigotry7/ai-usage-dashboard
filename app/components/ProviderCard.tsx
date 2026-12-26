@@ -1,3 +1,4 @@
+import { quotaPace } from "../../lib/quota-pace";
 import { memo } from "react";
 import {
   clamp,
@@ -43,6 +44,7 @@ export const ProviderCard = memo(function ProviderCard({
   trend,
   resets,
   warningThreshold,
+  showPace,
   remote,
   now,
 }: {
@@ -53,17 +55,13 @@ export const ProviderCard = memo(function ProviderCard({
   trend: TrendBars | undefined;
   resets: ResetLookup;
   warningThreshold: number;
+  showPace: boolean;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
 }) {
   const primary = getPrimaryWindow(provider);
-  // The short window's reset is the one a user waits for, so it gets the hero
-  // slot, unless the source listed the window without a reading.
-  const fiveHour = provider.windows.find(
-    (window) => window.id === "five_hour" && window.usedPercent !== null,
-  );
-  const resetWindow = fiveHour ?? primary;
-  const keyReset = lookupReset(resets, provider.id, resetWindow);
+  // The headline ring and its countdown always describe the same limit.
+  const keyReset = lookupReset(resets, provider.id, primary);
   const isReady = provider.state === "ready";
   const risk = providerRisk(provider, warningThreshold, now);
   const peakWindow = getPeakWindow(provider, now);
@@ -74,7 +72,8 @@ export const ProviderCard = memo(function ProviderCard({
   const usageDetails = provider.usageDetails;
   const usedPercent = primary?.usedPercent ?? null;
   const remainingPercent = usedPercent === null ? null : clamp(100 - usedPercent);
-  const resetDate = resetWindow?.resetDate;
+  const resetDate = primary?.resetDate;
+  const pace = primary && showPace && isReady && !stale ? quotaPace(primary, now) : null;
   const isSingleWindow = provider.windows.length === 1 && usedPercent !== null;
   const tokenEstimates = getTokenEstimates(provider);
   // A source that only counts tokens: the count is the one figure it has, so
@@ -114,15 +113,23 @@ export const ProviderCard = memo(function ProviderCard({
         <div className="provider-card__hero">
           <div className="usage-ring" aria-hidden="true" style={{
             "--ring-value": `${(remainingPercent ?? 0) * 3.6}deg`,
-          } as React.CSSProperties} />
+          } as React.CSSProperties}>
+            {pace && <i className="pace-marker" style={{ transform: "rotate(" + pace.share + "turn)" }} />}
+          </div>
           <div className="quota-facts">
             <span className="quota-facts__window">{primary?.label}</span>
             <dl className="quota-facts__figures">
               <div><dt>Remaining</dt><dd>{formatPercent(remainingPercent)}</dd></div>
             </dl>
+            {pace && (
+              <span className="pace-reading" title="White dot · time remaining in this quota cycle">
+                {pace.approximate ? "≈" : ""}{pace.target}% time left
+                <span> · {pace.delta === 0 ? "On pace" : Math.abs(pace.delta) + " pts " + (pace.delta > 0 ? "over pace" : "under pace")}</span>
+              </span>
+            )}
           </div>
           <div className="quota-reset">
-            <span>{fiveHour && fiveHour !== primary ? "5-hour reset" : "Resets"}</span>
+            <span>Resets</span>
             <div>
               {resetDate ? (
                 <time dateTime={resetDate}>{formatResetDate(resetDate)}</time>

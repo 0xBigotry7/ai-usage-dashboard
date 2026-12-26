@@ -57,6 +57,8 @@ export function outboundSnapshot(snapshot) {
   };
   // Every text, not only `message`: a hybrid card nests a second reading with
   // its own.
-  return JSON.parse(JSON.stringify(outgoing, (_, value) =>
-    typeof value === "string" ? withoutLocalDetails(value) : value));
+  return JSON.parse(JSON.stringify(outgoing, (key, value) => {
+    if (key === "cycleStartAt" || key === "cycleSource") return undefined;
+    return typeof value === "string" ? withoutLocalDetails(value) : value;
+  }));
 }

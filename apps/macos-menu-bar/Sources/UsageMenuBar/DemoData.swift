@@ -119,6 +119,19 @@ func menuBarDemoData(state: String? = nil, say: (String) -> String = { $0 }) -> 
         claude(2, suffix: "--demo", 71, fable: 44, resetDays: 4, today: 1_900_000),
         openCode, antigravity, codex, kimi, openAI, deepSeek,
     ]
+    // A mix of imminent, coincident and distant deadlines in the reset demo.
+    if ProcessInfo.processInfo.arguments.contains("--demo-reset-feed") {
+        let month = window("monthly", "Monthly", day * 30, 26, 19)
+        let hour = window("five_hour", "5-hour", 18_000, 29, 0.17)
+        let sample = plan("kimi", "Kimi Code", "KM", "#1796ff", windows: [hour, month],
+                          pools: [["id": "main", "rings": [
+                            ring("kimi", "monthly", "This month", "Mo", "Monthly", day * 30, 26, 19),
+                            fiveHour("kimi", 29, 0.17)
+                          ]]], views: ["concentric", "inside"], defaultView: "concentric")
+        if let index = providers.firstIndex(where: { $0["id"] as? String == "kimi" }) { providers[index] = sample }
+        providers[0] = claude(1, suffix: "", 36, fable: 12, resetDays: 0.62, today: 8_200_000)
+        providers[1] = claude(2, suffix: "--demo", 71, fable: 44, resetDays: 3.45, today: 1_900_000)
+    }
     switch state {
     case "empty":
         providers = []

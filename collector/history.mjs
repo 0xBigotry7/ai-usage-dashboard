@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { quotaTimestamp } from "./billing-cycle.mjs";
 
 const DEFAULT_DB_PATH = join(homedir(), ".usage-hub", "usage.db");
 
@@ -9,6 +10,9 @@ const DEFAULT_DB_PATH = join(homedir(), ".usage-hub", "usage.db");
 // with the amount in remaining_value.
 const BALANCE_WINDOW_ID = "balance";
 const DAY_SECONDS = 86_400;
+const HISTORY_MS = 31 * DAY_SECONDS * 1000;
+const finiteOrNull = value => Number.isFinite(value) ? value : null;
+const balanceUnit = value => typeof value === "string" && value.trim() ? value.trim() : null;
 
 function roundTo(value, decimals) {
   const factor = 10 ** decimals;
@@ -44,6 +48,13 @@ export class HistoryStore {
       );
       CREATE INDEX IF NOT EXISTS usage_history_time_idx
         ON usage_history(captured_at);
+      -- Keep the old table and its insert format usable on rollback. Older
+      -- balances have no verifiable currency and form a separate baseline.
+      CREATE TABLE IF NOT EXISTS balance_units (
+        history_id INTEGER PRIMARY KEY REFERENCES usage_history(id) ON DELETE CASCADE,
+        captured_at TEXT NOT NULL,
+        unit TEXT
+      );
     `);
     // The collector looks every minute and a row covers five, so most saves
     // repeat what is stored. Those write nothing: replacing each row every
@@ -60,11 +71,21 @@ export class HistoryStore {
         remaining_value = excluded.remaining_value,
         resets_at = excluded.resets_at,
         captured_at = excluded.captured_at
-      WHERE used_percent IS NOT excluded.used_percent
+      WHERE excluded.captured_at >= captured_at AND (
+        used_percent IS NOT excluded.used_percent
         OR used_value IS NOT excluded.used_value
         OR limit_value IS NOT excluded.limit_value
         OR remaining_value IS NOT excluded.remaining_value
         OR resets_at IS NOT excluded.resets_at
+        OR (excluded.window_id = '${BALANCE_WINDOW_ID}' AND (
+          SELECT unit FROM balance_units
+          WHERE history_id = usage_history.id AND captured_at = usage_history.captured_at
+        ) IS NOT ?)
+      )
+      RETURNING id
+    `);
+    this.saveUnit = this.database.prepare(`
+      INSERT OR REPLACE INTO balance_units (history_id, captured_at, unit) VALUES (?, ?, ?)
     `);
     this.query = this.database.prepare(`
       SELECT
@@ -73,20 +94,20 @@ export class HistoryStore {
         used_percent AS usedPercent,
         captured_at AS capturedAt
       FROM usage_history
-      WHERE captured_at >= ? AND window_id != '${BALANCE_WINDOW_ID}'
+      WHERE captured_at BETWEEN ? AND ? AND window_id != '${BALANCE_WINDOW_ID}'
       ORDER BY captured_at ASC
     `);
     this.balanceQuery = this.database.prepare(`
       SELECT
         remaining_value AS balance,
-        captured_at AS capturedAt
-      FROM usage_history
+        h.captured_at AS capturedAt, u.unit
+      FROM usage_history AS h LEFT JOIN balance_units AS u
+        ON u.history_id = h.id AND u.captured_at = h.captured_at
       WHERE provider_id = ?
         AND window_id = '${BALANCE_WINDOW_ID}'
         AND remaining_value IS NOT NULL
-        AND captured_at >= ?
-        AND captured_at <= ?
-      ORDER BY captured_at ASC
+        AND h.captured_at BETWEEN ? AND ?
+      ORDER BY h.captured_at ASC
     `);
     this.prune = this.database.prepare(`
       DELETE FROM usage_history WHERE captured_at < ?
@@ -107,38 +128,47 @@ export class HistoryStore {
   }
 
   saveRows(providers, capturedAt) {
-    // Drop rows older than 31 days so local history stays bounded.
-    this.prune.run(new Date(Date.now() - 31 * 24 * 3600_000).toISOString());
     const fallbackTime =
       capturedAt instanceof Date && !Number.isNaN(capturedAt.getTime())
         ? capturedAt
         : new Date();
+    // Prune and admit samples against the same clock. Re-reading an old
+    // cache must not put a just-pruned row back in the database.
+    const end = fallbackTime.getTime();
+    const start = end - HISTORY_MS;
+    this.prune.run(new Date(start).toISOString());
     for (const provider of providers) {
-      if (provider.state !== "ready") continue;
-      const providerTime = new Date(provider.updatedAt);
-      const observationTime =
-        !Number.isNaN(providerTime.getTime()) && providerTime <= fallbackTime
-          ? providerTime
-          : fallbackTime;
-      const capturedIso = observationTime.toISOString();
-      // One row per window every five minutes, however often it is polled.
-      const fiveMinuteBucket = Math.floor(observationTime.getTime() / 300_000);
-      for (const window of provider.windows) {
+      if (provider?.state !== "ready" || provider.historyOnly || provider.stale || provider.isStale ||
+          typeof provider.id !== "string" || !provider.id) continue;
+      const observed = quotaTimestamp(provider.updatedAt);
+      // A cached reading without its own time must not acquire a new one
+      // at each poll and thereby confirm an apparent recovery.
+      const cached = ["remote_snapshot", "local_cache", "session_log", "status_line"].includes(provider.sourceKind);
+      if (cached && !(observed <= end)) continue;
+      const providerTime = observed <= end ? observed : end;
+      for (const window of Array.isArray(provider.windows) ? provider.windows : []) {
+        if (typeof window?.id !== "string" || !window.id || window.id === BALANCE_WINDOW_ID) continue;
+        const time = window.updatedAt == null ? providerTime : quotaTimestamp(window.updatedAt);
+        if (!(start <= time && time <= end)) continue;
+        const reset = quotaTimestamp(window.resetsAt);
         this.insert.run(
           provider.id,
           window.id,
-          window.usedPercent ?? null,
-          window.used ?? null,
-          window.limit ?? null,
-          window.remaining ?? null,
-          window.resetsAt ?? null,
-          capturedIso,
-          fiveMinuteBucket,
+          finiteOrNull(window.usedPercent),
+          finiteOrNull(window.used),
+          finiteOrNull(window.limit),
+          finiteOrNull(window.remaining),
+          Number.isFinite(reset) ? new Date(reset).toISOString() : null,
+          new Date(time).toISOString(),
+          Math.floor(time / 300_000),
+          null,
         );
       }
       const balance = provider.balance?.value;
-      if (provider.billing === "prepaid" && Number.isFinite(balance)) {
-        this.insert.run(
+      if (provider.billing === "prepaid" && providerTime >= start && Number.isFinite(balance)) {
+        const unit = balanceUnit(provider.balance.unit);
+        const capturedIso = new Date(providerTime).toISOString();
+        const saved = this.insert.get(
           provider.id,
           BALANCE_WINDOW_ID,
           null,
@@ -147,8 +177,10 @@ export class HistoryStore {
           balance,
           null,
           capturedIso,
-          fiveMinuteBucket,
+          Math.floor(providerTime / 300_000),
+          unit,
         );
+        if (saved) this.saveUnit.run(saved.id, capturedIso, unit);
       }
     }
   }
@@ -158,15 +190,16 @@ export class HistoryStore {
   // readings is megabytes.
   recent(hours = 168, since = null) {
     const boundedHours = Math.max(1, Math.min(24 * 31, Number(hours) || 168));
-    const periodStart = Date.now() - boundedHours * 3600_000;
+    const now = Date.now();
+    const periodStart = now - boundedHours * 3600_000;
     const asked = Date.parse(since ?? "");
-    return this.query.all(new Date(asked > periodStart ? asked : periodStart).toISOString());
+    return this.query.all(new Date(asked > periodStart ? asked : periodStart).toISOString(), new Date(now).toISOString());
   }
 
   // What a prepaid balance lost over the last `days`: the sum of every drop
   // between consecutive readings. A rise is a top-up, not negative spend, so
   // it is left out. Null until two readings exist.
-  balanceSpend(providerId, days = 7, now = new Date()) {
+  balanceSpend(providerId, days = 7, now = new Date(), expectedUnit = undefined) {
     const end = new Date(now);
     const until = Number.isNaN(end.getTime()) ? new Date() : end;
     const boundedDays = Math.max(1, Math.min(31, Number(days) || 7));
@@ -177,12 +210,19 @@ export class HistoryStore {
       until.toISOString(),
     );
     if (rows.length < 2) return null;
+    // DeepSeek can switch from a depleted CNY balance to a USD one. A
+    // difference across currencies says nothing about spend in either.
+    const unit = rows.at(-1).unit;
+    if (expectedUnit !== undefined && unit !== balanceUnit(expectedUnit)) return null;
+    let first = rows.length - 1;
+    while (first > 0 && rows[first - 1].unit === unit) first--;
+    if (first === rows.length - 1) return null;
     let amount = 0;
-    for (let index = 1; index < rows.length; index += 1) {
+    for (let index = first + 1; index < rows.length; index += 1) {
       const drop = rows[index - 1].balance - rows[index].balance;
       if (drop > 0) amount += drop;
     }
-    const since = rows[0].capturedAt;
+    const since = rows[first].capturedAt;
     const last = rows[rows.length - 1].capturedAt;
     return {
       // Subtracting decimal amounts leaves binary noise (0.1299999…).
@@ -229,6 +269,8 @@ export function createHistoryStore(path) {
 export function estimateBalanceSpend(balance, summary) {
   if (!balance || !Number.isFinite(balance.value) || !summary) return null;
   const { amount, since, periodSeconds } = summary;
+  if (!Number.isFinite(amount) || amount < 0 ||
+      !Number.isFinite(periodSeconds) || periodSeconds <= 0) return null;
   const perDay =
     periodSeconds >= DAY_SECONDS ? amount / (periodSeconds / DAY_SECONDS) : null;
   return {
@@ -237,7 +279,7 @@ export function estimateBalanceSpend(balance, summary) {
     since,
     periodSeconds,
     perDay: perDay === null ? null : roundTo(perDay, 6),
-    runwayDays: perDay > 0 ? roundTo(balance.value / perDay, 1) : null,
+    runwayDays: perDay > 0 ? roundTo(Math.max(0, balance.value) / perDay, 1) : null,
     estimated: true,
   };
 }
@@ -255,7 +297,7 @@ export function withBalanceSpend(providers, history, now = new Date()) {
     let summary = null;
     if (provider.state === "ready") {
       try {
-        summary = history.balanceSpend(provider.id, 7, now);
+        summary = history.balanceSpend(provider.id, 7, now, provider.balance?.unit);
       } catch (error) {
         console.warn(
           `Failed to read balance history for ${provider.id}: ${

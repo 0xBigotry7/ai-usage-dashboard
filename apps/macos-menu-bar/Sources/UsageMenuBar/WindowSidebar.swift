@@ -25,6 +25,13 @@ struct WindowSidebar: View {
     @State private var edgePointed = false
     @Environment(\.layoutDirection) private var layoutDirection
 
+    private static func planName(_ provider: UsageProvider) -> String {
+        if let number = provider.accountNumber, provider.accountAlias?.isEmpty != false {
+            return provider.plainName + " #" + String(number)
+        }
+        return provider.nameBesideMark
+    }
+
     private var rail: Bool { width <= SidebarWidth.rail }
 
     // The window's close, minimize and zoom buttons sit over the sidebar's top.
@@ -37,7 +44,7 @@ struct WindowSidebar: View {
                     heading(tr("Usage"))
                     item(.overview, tr("Overview")) { SidebarSymbol(symbol: "square.grid.2x2", tint: PageTint.overview, lit: $0) }
                     ForEach(plans) { provider in
-                        item(.detail(provider.id), provider.nameBesideMark, full: provider.name, trailing: left(provider)) {
+                        item(.detail(provider.id), Self.planName(provider), full: provider.name, trailing: left(provider)) {
                             SidebarMark(provider: provider, lit: $0)
                         }
                     }
@@ -47,6 +54,7 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SidebarSymbol(symbol: "chart.bar.xaxis", tint: PageTint.tokens, lit: $0) }
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
+                    item(.resets, tr("Reset calendar")) { SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0) }
                     if leagueEnabled {
                         item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: Color(red: 0.76, green: 0.48, blue: 0.17), lit: $0) }
                     }
@@ -102,9 +110,9 @@ struct WindowSidebar: View {
             36 + 20 + 9 + measure(title, 13, .regular) + 13 + (trailing.map { 9 + measure($0, 11, .medium) } ?? 0) + 6
         }
         let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["AI Usage League"] : []
-        let pages = [tr("Overview"), tr("Token usage"), tr("History")] + league + SettingsSection.allCases.map(\.title)
+        let pages = [tr("Overview"), tr("Token usage"), tr("History"), tr("Reset calendar")] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
-                         plans.map { line($0.nameBesideMark, formatPercent(100)) }.max() ?? 0,
+                         plans.map { line(Self.planName($0), formatPercent(100)) }.max() ?? 0,
                          prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.0))
         return min(SidebarWidth.widest, max(200, (widest / 10).rounded(.up) * 10))
     }
@@ -396,9 +404,16 @@ struct OverviewStatusStrip: View {
     }
 
     private var limits: [Limit] {
-        plans.flatMap { provider -> [Limit] in
-            guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
-            return rows.map { Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: $0.pool, ring: $0.ring), ring: $0.ring) }
+        guard !store.collectionStopped else { return [] }
+        let now = Date()
+        return plans.flatMap { provider -> [Limit] in
+            guard !provider.isDegraded, let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
+            let merged = store.mergedSources(into: provider.id)
+            return rows.compactMap { row in
+                if let reset = ringResetDate(row.ring), reset <= now { return nil }
+                if merged.first(where: { $0.id == row.ring.source })?.isDegraded == true { return nil }
+                return Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: row.pool, ring: row.ring), ring: row.ring)
+            }
         }
     }
 

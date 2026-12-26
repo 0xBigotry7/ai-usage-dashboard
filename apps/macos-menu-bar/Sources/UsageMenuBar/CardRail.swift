@@ -9,6 +9,20 @@ func railWidth(cards: Int, scale: CGFloat) -> CGFloat {
     (CGFloat(cards) * gaugeCardWidth + CGFloat(max(0, cards - 1)) * gaugeCardSpacing) * scale
 }
 
+// Avoid a clipped last plan when the whole row fits at a supported size.
+// Preserve the original layout and scroll controls in genuinely narrow windows.
+func fittedRailScale(cards: Int, available: CGFloat) -> CGFloat {
+    guard cards > 1, available.isFinite, available > 0 else { return 1 }
+    // If the whole group cannot fit, show one more complete card when possible.
+    // Leave the natural width alone if doing so gains no additional plan.
+    let step = gaugeCardWidth + gaugeCardSpacing
+    let full = floor((available + gaugeCardSpacing) / step)
+    let fit = min(CGFloat(cards), floor((available / CardSize.medium.scale + gaugeCardSpacing) / step))
+    guard fit > full, fit >= 2 else { return 1 }
+    let ideal = fit * step - gaugeCardSpacing
+    return max(CardSize.medium.scale, min(1, (available - 0.5) / ideal))
+}
+
 // The part of a row of cards that shows, for the cards in it to measure from.
 let cardRailSpace = "card-rail"
 

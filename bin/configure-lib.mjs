@@ -159,12 +159,15 @@ export function openPrompt({ input = stdin, output = stdout } = {}) {
   return {
     /** The answer, trimmed; empty when there is none or the input has ended. */
     async ask(label, { secret = false } = {}) {
-      hidden = false;
-      reader.setPrompt(`${label}${secret && terminal ? " (input hidden)" : ""}: `);
-      reader.prompt();
+      const question = `${label}${secret && terminal ? " (input hidden)" : ""}: `;
+      // prompt() redraws any partial line a paste has already supplied,
+      // including a hidden answer, and can reset the cursor to the start.
+      // Write just the label and leave editing and the cursor to readline.
       hidden = secret;
+      reader.setPrompt(question);
+      output.write(question);
+      reader.resume();
       const { value = "" } = await lines.next();
-      hidden = false;
       // The Enter that ended the answer was not shown.
       if (secret || !terminal) output.write("\n");
       return value.trim();
@@ -288,6 +291,10 @@ export async function runConfigureProvider(
           : field.label,
         field,
       );
+      if (field.secret && /\p{Cc}/u.test(value)) {
+        console.error("Unexpected control character in input. Configuration unchanged.");
+        return 1;
+      }
       if (!value && !field.optional) {
         console.error(`${field.label} cannot be empty; configuration unchanged.`);
         return 1;
