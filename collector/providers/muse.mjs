@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { hostname } from "node:os";
 import { readJson } from "../shared.mjs";
 
 const DAY = 86_400_000;
+const MAX_MUSE_FILE_BYTES = 64 * 1024;
 // A figure the form cannot take. Its message names the field to correct and
 // is shown on the form as it is.
 export class MuseInputError extends Error {}
@@ -18,9 +19,27 @@ const identity = {
   sourceKind: "manual",
 };
 
+function parseCalendarDay(dateText) {
+  if (typeof dateText !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return NaN;
+  const [year, month, day] = dateText.split("-").map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) {
+    return NaN;
+  }
+  return Date.parse(`${dateText}T00:00:00`);
+}
+
+function endOfLocalDay(dateText) {
+  const start = parseCalendarDay(dateText);
+  if (!Number.isFinite(start)) return NaN;
+  const nextDay = new Date(`${dateText}T00:00:00`);
+  return nextDay.setDate(nextDay.getDate() + 1);
+}
+
 export async function readMuseUsage(path) {
   if (!path) return null;
   try {
+    const info = await stat(path);
+    if (!info.isFile() || info.size > MAX_MUSE_FILE_BYTES) return null;
     const input = await readJson(path);
     return normalizeMuseUsage(input, Date.parse(input.updatedAt), false);
   } catch {
@@ -32,15 +51,14 @@ export function normalizeMuseUsage(input, now = Date.now(), requireActive = true
   const remaining = input?.weeklyRemaining;
   const bonusTokens = input?.bonusTokens;
   const resetDate = input?.resetDate;
-  const resetDay = /^\d{4}-\d{2}-\d{2}$/.test(resetDate ?? "")
-    ? Date.parse(`${resetDate}T00:00:00`)
-    : NaN;
+  const resetDay = parseCalendarDay(resetDate);
   const resetTime = input?.resetsAt ? Date.parse(input.resetsAt) : null;
-  const lastValidTime = resetTime ?? (resetDay + DAY);
+  const lastValidTime = resetTime ?? endOfLocalDay(resetDate);
   if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100) {
     throw new MuseInputError("Free weekly remaining must be a percentage from 0 to 100.");
   }
   if (!Number.isFinite(now) || !Number.isFinite(lastValidTime) ||
+      (resetTime !== null && resetDate !== undefined && !Number.isFinite(resetDay)) ||
       (requireActive && (lastValidTime <= now || (resetTime ?? resetDay) > now + 8 * DAY))) {
     throw new MuseInputError("The weekly reset must be between now and 8 days from now.");
   }
@@ -74,7 +92,7 @@ export async function collectMuseUsage(env = process.env) {
   const data = await readMuseUsage(env.USAGE_HUB_MUSE_FILE?.trim());
   const expires = data?.resetsAt
     ? Date.parse(data.resetsAt)
-    : Date.parse(`${data?.resetDate}T00:00:00`) + DAY;
+    : endOfLocalDay(data?.resetDate);
   return {
     ...identity,
     host: hostname(),

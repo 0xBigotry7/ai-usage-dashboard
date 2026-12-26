@@ -11,6 +11,39 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- Quota pace markers on rings in the macOS app and browser dashboard compare
+  remaining allowance against an even pace over the window. Hide them under
+  **Settings › Appearance › Show time markers on quota rings** on the Mac or
+  **Manage › Time markers on rings** on the web.
+- **Reset calendar** in the macOS app (`--demo-page resets`) separates weekly,
+  monthly, and 5-hour deadlines and lists early recoveries and refills
+  confirmed in local history over the past 30 days (`/api/resets`). Opt-in
+  **Reset news and forecasts** (`--demo-reset-feed` in offline demos) reads the
+  normalized public feed in [`worker/resets/`](worker/resets/README.md). See
+  [account resets and public forecasts](docs/architecture.md#account-resets-and-public-forecasts).
+- CLI: `ai-usage-hub status [--json]` prints live quotas, pace, balances, and
+  today's observed tokens from the terminal; `ai-usage-hub doctor [--json]`
+  runs a read-only local health and permissions check without printing secrets.
+- Web dashboard: burn-rate exhaustion forecasts and safe daily/hourly pace
+  budgets on over-pace windows, 1-click copy setup command and hide controls on
+  unconfigured cards, a `90%` warning threshold, `M` and `?` keyboard shortcuts
+  with footer hints, ISO-4217 currency formatting for prepaid balances,
+  `/display?hide=...` / `?only=...` kiosk filters, and end-to-end custom
+  `USAGE_HUB_PORT` passthrough.
+- macOS app: one-click update pill with live download progress in the sidebar,
+  notch footer, and popover header for official releases (non-destructive
+  reminder for local builds), plus strict GitHub download host verification,
+  SemVer prerelease comparison, and 100% 8-language localization coverage.
+
+### Changed
+
+- The browser pairs a ring with its own deadline and hides empty token totals.
+- The Mac fits complete cards where space allows and distinguishes accounts in
+  the sidebar. History decoding now validates timestamps and avoids creating a
+  new date formatter for every point.
+
 ### Fixed
 
 - macOS app: a Claude Code or Codex account with no recent tokens in this Mac's
@@ -18,6 +51,15 @@ the version links below resolve once their tags are pushed.
   says that the logs have none for it, and that limits cover the whole account
   while tokens are counted only from logs on this Mac. The Token usage page no
   longer lists such an account among the sources that report only percentages.
+- A split terminal paste could expose the beginning of a hidden answer and
+  save the rest before it. The line editor now preserves the cursor and
+  writes only the prompt.
+- A collector restart preserves the last available web reading. A sign-out
+  clears the previous data even when older requests are still pending.
+- Measured billing dates take priority over monthly estimates. A weekly
+  capacity can no longer be used to convert a monthly allowance into tokens.
+- Balance spending restarts when the currency changes. Repeated snapshots
+  cannot confirm a new recovery on their own.
 
 ## [0.12.0] - 2026-12-25
 

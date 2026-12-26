@@ -10,6 +10,7 @@ import {
   writePrivateFile,
 } from "../bin/configure-lib.mjs";
 import { loadPrivateEnvironment } from "../collector/private-env.mjs";
+import { resolveHomePath } from "../collector/shared.mjs";
 
 const USAGE =
   "Usage: npm run configure:cloud -- https://your-dashboard.example\n" +
@@ -47,10 +48,12 @@ if (
 // the command line still wins over a saved one.
 const stored = { USAGE_HUB_ENV_FILE: process.env.USAGE_HUB_ENV_FILE };
 await loadPrivateEnvironment(stored);
-const viewCodePath =
+const rawViewCodePath =
   process.env.USAGE_HUB_VIEW_CODE_FILE?.trim() ||
-  stored.USAGE_HUB_VIEW_CODE_FILE?.trim() ||
-  join(directory, "view-code");
+  stored.USAGE_HUB_VIEW_CODE_FILE?.trim();
+const viewCodePath = rawViewCodePath
+  ? resolveHomePath(rawViewCodePath)
+  : join(directory, "view-code");
 let generatedSecrets;
 try {
   generatedSecrets = JSON.parse((await readPrivateFile(secretsPath)) || "{}");
@@ -73,6 +76,9 @@ const viewToken =
 if (![pushToken, viewToken].every((secret) => secret && typeof secret === "string")) {
   fail(USAGE);
 }
+if ([pushToken, viewToken].some((secret) => /[\p{Cc}\s]/u.test(secret))) {
+  fail("Cloud sync tokens must not contain control characters or whitespace.");
+}
 
 const saved = await saveEnvValues(privateEnvPath(), {
   USAGE_HUB_PUSH_URL: endpoint.href,
@@ -80,5 +86,9 @@ const saved = await saveEnvValues(privateEnvPath(), {
   USAGE_HUB_CLOUD_URL: `${endpoint.origin}/`,
 });
 if (!saved) process.exit(1);
-await writePrivateFile(viewCodePath, `${viewToken}\n`);
+try {
+  await writePrivateFile(viewCodePath, `${viewToken}\n`);
+} catch (error) {
+  fail(`Could not save ${viewCodePath}: ${error.message}`);
+}
 console.log("Cloud sync secrets saved to the local private configuration.");

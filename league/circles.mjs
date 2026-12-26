@@ -23,6 +23,47 @@ const token = s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
 const between = (x,max)=>Number.isSafeInteger(x) && x>0 && x<=max;
 // A browser may name the character set after the type.
 export const sendsJson = req=>/^application\/json\s*(;|$)/i.test(req.headers.get('Content-Type') ?? '');
+// Enforces a strict streaming UTF-8 byte cap in addition to Content-Length so
+// chunked or mismatched bodies cannot OOM the Worker.
+export async function readJsonBody(req,maxBytes) {
+  if(!sendsJson(req)) return {ok:false};
+  const rawLength=req.headers.get('Content-Length');
+  if(rawLength!==null && (!/^\d+$/.test(rawLength) || !between(Number(rawLength),maxBytes))) {
+    await req.body?.cancel?.().catch(()=>{});
+    return {ok:false};
+  }
+  let text;
+  if(req.body && typeof req.body.getReader==='function') {
+    const reader=req.body.getReader();
+    const decoder=new TextDecoder('utf-8',{fatal:true});
+    let total=0;
+    let out='';
+    try {
+      while(true) {
+        const {done,value}=await reader.read();
+        if(done) break;
+        const bytes=value instanceof Uint8Array ? value : new TextEncoder().encode(String(value));
+        total+=bytes.byteLength;
+        if(total>maxBytes) {
+          await reader.cancel().catch(()=>{});
+          return {ok:false};
+        }
+        out+=decoder.decode(bytes,{stream:true});
+      }
+      out+=decoder.decode();
+    } catch {
+      await reader.cancel().catch(()=>{});
+      return {ok:false};
+    }
+    if(total===0) return {ok:false};
+    text=out;
+  } else {
+    try { text=await req.text(); } catch { return {ok:false}; }
+    const byteLength=new TextEncoder().encode(text).byteLength;
+    if(byteLength===0 || byteLength>maxBytes) return {ok:false};
+  }
+  try { return {ok:true,value:JSON.parse(text)}; } catch { return {ok:false}; }
+}
 function split(value,max,accept) {
   return !!value && typeof value==='object' && !Array.isArray(value) &&
     Object.keys(value).length<=40 && Object.entries(value).every(([k,v])=>accept(k) && between(v,max)) &&
@@ -93,8 +134,9 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   if (req.method==='GET') return answer('Unknown action',404);
   if (req.method!=='PUT') return reply({error:'Method not allowed'},405,{Allow:'GET, PUT'});
   if (!owner) return answer('Key required',401);
-  if(!sendsJson(req) || !between(Number(req.headers.get('Content-Length')),8192)) return answer('Invalid payload');
-  const body=await req.json();
+  const parsed=await readJsonBody(req,8192);
+  if(!parsed.ok) return answer('Invalid payload');
+  const body=parsed.value;
   if(!body || typeof body!=='object') return answer('Invalid request');
   if(action==='create') {
     if(pub || !exact(body,'alias,listed,title') || !named(body.title) || !named(body.alias) || typeof body.listed!=='boolean')

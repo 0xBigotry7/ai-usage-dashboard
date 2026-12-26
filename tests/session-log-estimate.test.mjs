@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, copyFile, mkdtemp, mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, mkdtemp, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -1369,4 +1369,74 @@ test("two accounts read in turn keep a parse cache each", async () => {
       await scan(first);
       assert.deepEqual(_cacheStats(), { files: 1, hits: 1, misses: 0 });
     }));
+});
+
+test("Codex session scan survives unreadable subdirectories, symlink cycles, and future synthetic clocks", { skip: process.platform === "win32" }, async () => {
+  const now = Date.parse("2030-06-15T12:00:00.000Z");
+  const at = new Date(now - 60_000).toISOString();
+  const futureCorruptAt = "2099-01-01T00:00:00.000Z";
+  const quotaLine = (timestamp, usedPercent) => JSON.stringify({
+    timestamp,
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      rate_limits: {
+        limit_id: "codex",
+        plan_type: "pro",
+        secondary: {
+          used_percent: usedPercent,
+          window_minutes: 10_080,
+          resets_at: Math.floor(Date.parse(timestamp) / 1000) + 86_400,
+        },
+      },
+    },
+  });
+
+  const external = await mkdtemp(join(tmpdir(), "usage-hub-codex-linked-"));
+  try {
+    const linkedFile = join(external, "rollout-linked.jsonl");
+    await writeFile(linkedFile, `${tokenCountLine(at, { total: 400, last: 400 })}\n`);
+    await utimes(linkedFile, new Date(now - 60_000), new Date(now - 60_000));
+    await withSessionDir(
+      {
+        "rollout-main.jsonl": [
+          tokenCountLine(at, { total: 600, last: 600 }),
+          quotaLine(at, 42),
+          quotaLine(futureCorruptAt, 99),
+        ],
+      },
+      async (codexHome) => {
+        const mainFile = join(codexHome, "sessions", "2026", "07", "rollout-main.jsonl");
+        await utimes(mainFile, new Date(now - 60_000), new Date(now - 60_000));
+        const sessions = join(codexHome, "sessions");
+        // Symlinked folder + symlink loop back to sessions root.
+        await symlink(external, join(sessions, "linked"));
+        await symlink(sessions, join(external, "loop"));
+        // Unreadable subdirectory should mark approximate rather than aborting the scan.
+        const locked = join(sessions, "locked");
+        await mkdir(locked);
+        await chmod(locked, 0o000);
+        try {
+          const quota = {};
+          const estimates = await estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now, quota);
+          const week = estimates.find((estimate) => estimate.periodId !== "today");
+          assert.equal(week.totalTokens, 1_000);
+          // Skip assertion if running as root where chmod 0o000 is still readable.
+          if (process.getuid?.() !== 0) {
+            assert.equal(week.estimated, true);
+          }
+          // Future synthetic clock (2030) finds the valid quota event while skipping year 2099.
+          assert.equal(quota.latest.windows[0].usedPercent, 42);
+          // Warm cache hit preserves the exact same quota selection.
+          const quotaWarm = {};
+          await estimateCodexSessionLogTokenEstimates({ CODEX_HOME: codexHome }, now, quotaWarm);
+          assert.equal(quotaWarm.latest.windows[0].usedPercent, 42);
+        } finally {
+          await chmod(locked, 0o755);
+        }
+      },
+    );
+  } finally {
+    await rm(external, { recursive: true, force: true });
+  }
 });

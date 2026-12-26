@@ -100,6 +100,19 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
   request because too many came from the same address, the app reads the
   release pages on `github.com` instead. Either request carries the app's
   version and nothing else about the Mac or its accounts.
+- The Mac reset calendar reads `/api/resets` from the local collector. This
+  route rejects requests carrying an `Origin` header and does not fetch public
+  news. Other local programs can read this API under the same conditions as
+  the other loopback routes.
+- **Reset news and forecasts** is off by default. While enabled and collecting,
+  the Mac requests `https://ai-resets.sailinglabs.ai/v1/resets.json` roughly
+  every five minutes. A failure can trigger a retry after one minute. The
+  request uses a single public URL for all users. The service sees network
+  metadata such as the IP address. The app sends no provider selection,
+  account ID, usage, credentials or local history. It disables cookies and
+  redirects and matches notices locally. Turning the switch off or pausing
+  collection cancels the request and clears the in-memory public feed.
+  Following an external source link opens that site separately.
 - AI Usage League is off until it is turned on. Its **Leaderboards** ask
   whether to download public standings from `tokscale.ai` once a day, the
   Global board asks the same for `viberank.app` and `clawdboard.ai`, and

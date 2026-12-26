@@ -22,15 +22,17 @@ const SHARED_KINDS = new Set(["executable", "toggle"]);
 // reader the other. An account that gives one of them means both.
 const CLAUDE_FOLDERS = ["CLAUDE_CONFIG_DIR", "USAGE_HUB_CLAUDE_SIGNIN_DIR"];
 // Fable is read through the Claude sign-in, so it follows Claude's accounts.
-const FOLLOWS = { "claude-fable": "claude" };
+const FOLLOWS = new Map([["claude-fable", "claude"]]);
 
 export function accountOwner(id) {
-  return FOLLOWS[id] ?? id;
+  return FOLLOWS.get(id) ?? id;
 }
 
 export function splitAccountId(id) {
   const at = typeof id === "string" ? id.indexOf("--") : -1;
-  return at < 0 ? { base: id, key: null } : { base: id.slice(0, at), key: id.slice(at + 2) };
+  return at <= 0 || at + 2 >= id.length
+    ? { base: id, key: null }
+    : { base: id.slice(0, at), key: id.slice(at + 2) };
 }
 
 // What names an account: a directory, a file or a key, never the executable.
@@ -60,7 +62,9 @@ function accountValues(owner, entry) {
 }
 
 function alias(value) {
-  return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 18) : "";
+  return typeof value === "string"
+    ? value.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, " ").trim().replace(/\s+/g, " ").slice(0, 18)
+    : "";
 }
 
 // The default account's display name, shown once a source has more than one.
@@ -101,15 +105,17 @@ export function extraAccounts(id, desktop) {
 // The owner gets the method too, since Fable is off where Claude is not to
 // be queried.
 export function accountSettings(id, account, desktop) {
+  if (typeof id !== "string" || !id) return desktop;
   const owner = accountOwner(id);
   const record = desktop?.sources?.[id] ?? {};
+  const ownValues = account?.values && typeof account.values === "object" ? account.values : {};
   const values = {};
   for (const { key, kind } of catalog.get(id)?.fields ?? []) {
-    const value = SHARED_KINDS.has(kind) ? record.values?.[key] : account.values[key];
+    const value = SHARED_KINDS.has(kind) ? record.values?.[key] : ownValues[key];
     if (given(value)) values[key] = value;
   }
-  const method = canQuery(owner, account.values)
-    ? account.method ?? desktop?.sources?.[owner]?.method ?? "default"
+  const method = canQuery(owner, ownValues)
+    ? account?.method ?? desktop?.sources?.[owner]?.method ?? "default"
     : "passive";
   const sources = { ...desktop?.sources };
   sources[owner] = { ...sources[owner], method };

@@ -6,7 +6,7 @@
  */
 export default function PageError({ reset }: { reset: () => void }) {
   return (
-    <main className="dashboard">
+    <main className="dashboard" id="main-content" tabIndex={-1}>
       <div className="dashboard__shell">
         <div className="connection-alert" role="alert">
           <span aria-hidden="true">!</span>

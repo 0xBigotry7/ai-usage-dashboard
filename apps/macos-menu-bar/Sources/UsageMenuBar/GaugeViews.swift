@@ -7,6 +7,10 @@ struct RingMark: View {
     let remaining: Double
     let color: Color
     let lineWidth: CGFloat
+    var pace: QuotaPace? = nil
+    var projection: ResetProjection? = nil
+    var comparing = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let fraction = max(0, min(100, remaining)) / 100
@@ -17,6 +21,43 @@ struct RingMark: View {
                     .trim(from: 0, to: fraction)
                     .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: fraction >= 0.9995 ? .butt : .round))
                     .rotationEffect(.degrees(-90))
+            }
+            if let pace {
+                let dark = scheme == .dark
+                let contrast = dark ? Color.black : Color.white
+                // The reference and the gap stay inside the original stroke.
+                // Never wrap through twelve: 1% and 99% are far apart.
+                if comparing && pace.deltaPoints != 0 {
+                    let segment = Circle().trim(from: min(fraction, pace.timeRemaining),
+                                                to: max(fraction, pace.timeRemaining))
+                    ZStack {
+                        segment.stroke(contrast.opacity(0.8), style: StrokeStyle(lineWidth: lineWidth * 0.59, lineCap: .round))
+                        segment.stroke(pace.tint(dark: dark), style: StrokeStyle(lineWidth: lineWidth * 0.39, lineCap: .round))
+                    }
+                    .rotationEffect(.degrees(-90))
+                    .transition(.opacity)
+                }
+                GeometryReader { bounds in
+                    let angle = pace.timeRemaining * 2 * Double.pi
+                    // Both dots use the same remaining-time scale. When they
+                    // overlap keep the real pace bead and show the early date below.
+                    if let projection {
+                        let a = projection.share * 2 * Double.pi
+                        let distance = abs(sin((angle - a) / 2)) * bounds.size.width
+                        if distance > lineWidth * 1.05 {
+                            ResetDiamond(size: min(9, lineWidth * 0.82))
+                                .position(x: bounds.size.width * (1 + sin(a)) / 2,
+                                          y: bounds.size.height * (1 - cos(a)) / 2)
+                        }
+                    }
+                    let side = lineWidth * 0.91
+                    Circle().fill(dark ? .white : .black)
+                        .overlay(Circle().strokeBorder(contrast.opacity(0.92), lineWidth: lineWidth * 0.15))
+                        .frame(width: side, height: side)
+                        .position(x: bounds.size.width * (1 + sin(angle)) / 2,
+                                  y: bounds.size.height * (1 - cos(angle)) / 2)
+                }
+                .allowsHitTesting(false)
             }
         }
         .environment(\.layoutDirection, .leftToRight)
@@ -31,11 +72,14 @@ struct GaugeDial: View {
     let gauge: UsageGauge
     let arrangement: GaugeArrangement
     let color: (_ pool: Int, _ index: Int) -> Color
-    @Binding var highlighted: String?
+    let reading: GaugeReading
+    @Binding var hovered: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onTap: ((String?) -> Void)?
 
     var body: some View {
         let layout = dialLayout(gauge, arrangement)
+        let highlighted = reading.focused?.slot
         GeometryReader { proxy in
             let scale = min(proxy.size.width / gaugeDesignSize.width, proxy.size.height / gaugeDesignSize.height)
             let inset = CGSize(
@@ -47,7 +91,10 @@ struct GaugeDial: View {
                     RingMark(
                         remaining: gauge.pools[slot.pool].rings[slot.index].remainingPercent,
                         color: color(slot.pool, slot.index),
-                        lineWidth: slot.lineWidth * scale
+                        lineWidth: slot.lineWidth * scale,
+                        pace: reading.markers[slot.id],
+                        projection: reading.projections[slot.id],
+                        comparing: highlighted == slot.id
                     )
                     .frame(width: slot.radius * 2 * scale, height: slot.radius * 2 * scale)
                     .position(x: inset.width + slot.center.x * scale, y: inset.height + slot.center.y * scale)
@@ -60,15 +107,15 @@ struct GaugeDial: View {
                         .position(x: inset.width + label.center.x * scale, y: inset.height + label.center.y * scale)
                 }
             }
-            .animation(.easeOut(duration: 0.15), value: highlighted)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: highlighted)
             .contentShape(Rectangle())
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
                 case .active(let point):
                     let designPoint = CGPoint(x: (point.x - inset.width) / scale, y: (point.y - inset.height) / scale)
-                    highlighted = ringHit(layout, at: designPoint)
+                    hovered = ringHit(layout, at: designPoint)
                 case .ended:
-                    highlighted = nil
+                    hovered = nil
                 }
             }
             .gesture(SpatialTapGesture().onEnded { value in
@@ -227,13 +274,20 @@ struct ResetBar: View {
     let share: Double?
     let color: Color
     var height: CGFloat = 7
+    var projection: ResetProjection? = nil
 
     var body: some View {
         GeometryReader { proxy in
+            let clamped = min(1, max(0, share ?? 1))
             Capsule().fill(Color.primary.opacity(0.12))
             Capsule()
                 .fill(share == nil ? color.opacity(0.4) : color)
-                .frame(width: max(0, proxy.size.width * (share ?? 1)))
+                .frame(width: max(0, proxy.size.width * clamped))
+            if let projection {
+                ResetDiamond(size: height + 1)
+                    .position(x: proxy.size.width * min(1, max(0, projection.share)), y: height / 2)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(height: height)
     }

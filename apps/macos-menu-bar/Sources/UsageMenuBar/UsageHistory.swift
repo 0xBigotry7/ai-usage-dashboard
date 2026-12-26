@@ -58,6 +58,12 @@ struct HistoryPoint: Identifiable, Sendable {
 @MainActor
 final class UsageHistory: ObservableObject {
     static let shared = UsageHistory()
+    typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let fetch: Fetch
+
+    init(fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }) {
+        self.fetch = fetch
+    }
 
     @Published private(set) var range: HistoryRange?
     @Published private(set) var failed = false
@@ -78,20 +84,31 @@ final class UsageHistory: ObservableObject {
     func isReading(_ wanted: HistoryRange) -> Bool { range != wanted }
 
     func load(_ wanted: HistoryRange, demo providers: [UsageProvider]) async {
+        guard !Task.isCancelled else { return }
         latest += 1
         let this = latest
-        if range == wanted, let loadedAt, Date().timeIntervalSince(loadedAt) < 300 { return }
+        // A detail page asks for just one account in demo mode. Do not
+        // reuse that subset when the user opens the full history page.
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             series = demoHistory(providers, range: wanted)
             finish(wanted)
             return
         }
+        if range == wanted, !failed, let loadedAt, (0..<300).contains(Date().timeIntervalSince(loadedAt)) { return }
         guard let url = URL(string: "http://127.0.0.1:4317/api/history?hours=\(wanted.hours)") else { return }
+        // The next collector update retries a failed range. While switching
+        // ranges that retry must not supersede the user's newer request.
+        let replacingFailure = failed && range != wanted
+        if replacingFailure { failed = false }
+        defer {
+            if replacingFailure, this == latest, Task.isCancelled { failed = true }
+        }
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 15
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await fetch(request)
+            guard this == latest, !Task.isCancelled else { return }
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
             }
@@ -99,7 +116,7 @@ final class UsageHistory: ObservableObject {
             let read = try await Task.detached(priority: .userInitiated) {
                 try UsageHistory.decode(data, bucket: bucket)
             }.value
-            guard this == latest else { return }
+            guard this == latest, !Task.isCancelled else { return }
             series = read
             finish(wanted)
         } catch {
@@ -108,7 +125,7 @@ final class UsageHistory: ObservableObject {
             guard this == latest, !Task.isCancelled else { return }
             NSLog("Usage history read failed: %@", String(describing: error))
             // An older range is kept on screen only if it is the one asked for.
-            if range != wanted { series = [:]; range = wanted }
+            if range != wanted { series = [:]; range = wanted; loadedAt = nil }
             failed = true
         }
     }
@@ -127,24 +144,26 @@ final class UsageHistory: ObservableObject {
             let usedPercent: Double?
             let capturedAt: String
         }
-        struct Payload: Decodable { let points: [Row] }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let plain = ISO8601DateFormatter()
-        var grouped: [String: [HistoryPoint]] = [:]
-        for row in try JSONDecoder().decode(Payload.self, from: data).points {
-            guard let used = row.usedPercent,
-                  let date = fractional.date(from: row.capturedAt) ?? plain.date(from: row.capturedAt) else { continue }
-            let slot = Date(timeIntervalSince1970: (date.timeIntervalSince1970 / bucket).rounded(.down) * bucket)
-            let point = HistoryPoint(date: slot, left: max(0, min(100, 100 - used)))
+        struct Payload: Decodable { let points: [LossyDecodable<Row>] }
+        guard bucket.isFinite, bucket > 0 else { throw URLError(.cannotParseResponse) }
+        let rows = try JSONDecoder().decode(Payload.self, from: data).points
+        var grouped: [String: [Double: HistoryPoint]] = [:]
+        var valid = rows.isEmpty
+        for item in rows {
+            guard let row = item.value, !row.providerId.isEmpty, !row.windowId.isEmpty,
+                  let date = UsageTimestamp.parse(row.capturedAt) else { continue }
+            valid = true
+            guard let used = row.usedPercent, used.isFinite else { continue }
+            // A bucket chooses which sample to keep. Drawing at its start
+            // could move a reset nearly two hours earlier in the month view.
+            let slot = (date.timeIntervalSince1970 / bucket).rounded(.down)
+            guard slot.isFinite else { continue }
             let key = key(row.providerId, row.windowId)
-            if grouped[key]?.last?.date == slot {
-                grouped[key]![grouped[key]!.count - 1] = point
-            } else {
-                grouped[key, default: []].append(point)
-            }
+            if let saved = grouped[key]?[slot], saved.date > date { continue }
+            grouped[key, default: [:]][slot] = HistoryPoint(date: date, left: max(0, min(100, 100 - used)))
         }
-        return grouped
+        guard valid else { throw URLError(.cannotParseResponse) }
+        return grouped.mapValues { $0.values.sorted { $0.date < $1.date } }
     }
 }
 
@@ -156,7 +175,8 @@ private func demoHistory(_ providers: [UsageProvider], range: HistoryRange) -> [
     for provider in providers {
         for pool in provider.gauge?.value?.pools ?? [] {
             for ring in pool.rings {
-                guard let duration = ring.durationSeconds, let reset = parseISO8601(ring.resetsAt) else { continue }
+                guard let duration = ring.durationSeconds, duration.isFinite, duration > 0,
+                      let reset = parseISO8601(ring.resetsAt) else { continue }
                 let start = reset.addingTimeInterval(-duration)
                 let rate = ring.usedPercent / max(1, now.timeIntervalSince(start))
                 var points: [HistoryPoint] = []
@@ -176,16 +196,16 @@ private func demoHistory(_ providers: [UsageProvider], range: HistoryRange) -> [
 }
 
 // The ticks a date axis has room to label. A label starts at its tick, so one
-// too near the end would be cut off; and where the labels would touch, every
-// second or third tick is kept, counted from the newest.
+// too near the end would be cut off. Check the space between actual dates
+// from newest to oldest, since local midnights can be 23 or 25 hours apart.
 func axisTicks(_ ticks: [Date], from start: Date, to end: Date, plotWidth: CGFloat, labelWidth: CGFloat) -> [Date] {
-    guard plotWidth > labelWidth, end > start else { return [] }
+    guard plotWidth.isFinite, labelWidth > 0, plotWidth > labelWidth, end > start else { return [] }
     let label = end.timeIntervalSince(start) * Double(labelWidth / plotWidth)
-    let fitting = ticks.filter { $0.addingTimeInterval(label) <= end }
-    guard fitting.count > 1 else { return fitting }
-    let apart = fitting[1].timeIntervalSince(fitting[0])
-    let every = max(1, Int((label / apart).rounded(.up)))
-    return fitting.reversed().enumerated().filter { $0.offset % every == 0 }.map(\.element).reversed()
+    var result: [Date] = []
+    for tick in ticks.reversed() where tick >= start && (result.last ?? end).timeIntervalSince(tick) >= label {
+        result.append(tick)
+    }
+    return result.reversed()
 }
 
 // One limit's line on a chart.
@@ -351,7 +371,7 @@ struct HistoryChart: View {
         var ticks: [Date] = []
         while tick <= end {
             if tick >= start { ticks.append(tick) }
-            guard let next = calendar.date(byAdding: step.0, value: step.1, to: tick) else { break }
+            guard let next = calendar.date(byAdding: step.0, value: step.1, to: tick), next > tick else { break }
             tick = next
         }
         return axisTicks(ticks, from: start, to: end, plotWidth: width - sideAxisWidth, labelWidth: tickLabelWidth)

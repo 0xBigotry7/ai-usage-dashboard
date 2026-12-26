@@ -4,13 +4,18 @@ import {
   clampPercent,
   durationToWindow,
   expectAnswer,
-  fetchJson,
   HUB_VERSION,
   numberOrNull,
   providerError,
   readJson,
   toIsoTime,
 } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  sanitizeErrorText,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 import { estimateWeeklyQuotaTokens } from "../quota-estimate.mjs";
 import { estimateCodexSessionLogTokenEstimates } from "../session-log-estimate.mjs";
 import { describeDurationAgo, jwtExpiresAtMs } from "../jwt.mjs";
@@ -30,10 +35,13 @@ const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const EXPIRY_CLOCK_SKEW_MS = 60_000;
 
 function formatPlan(plan) {
-  if (!plan) return null;
-  if (plan === "prolite") return "Pro Lite";
-  return String(plan)
+  if (typeof plan !== "string") return null;
+  const trimmed = plan.trim().slice(0, 60);
+  if (!trimmed) return null;
+  if (trimmed === "prolite") return "Pro Lite";
+  return trimmed
     .split("_")
+    .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 }
@@ -43,13 +51,19 @@ export function normalizeCodexUsage(
   updatedAt = new Date().toISOString(),
   { source = "Local Codex OAuth", sourceKind = "oauth" } = {},
 ) {
-  expectAnswer(payload?.rate_limit || typeof payload?.plan_type === "string");
+  const rateLimit =
+    payload?.rate_limit &&
+    typeof payload.rate_limit === "object" &&
+    !Array.isArray(payload.rate_limit)
+      ? payload.rate_limit
+      : null;
+  expectAnswer(Boolean(rateLimit) || typeof payload?.plan_type === "string");
   const rawWindows = [
-    payload.rate_limit?.primary_window,
-    payload.rate_limit?.secondary_window,
+    rateLimit?.primary_window,
+    rateLimit?.secondary_window,
   ].filter(Boolean);
 
-  const windows = rawWindows
+  const parsedWindows = rawWindows
     .map((window) => {
       const durationSeconds = Number(window.limit_window_seconds);
       if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return null;
@@ -63,8 +77,10 @@ export function normalizeCodexUsage(
         resetsAt: toIsoTime(window.reset_at),
       };
     })
-    .filter(Boolean)
-    .sort((a, b) => a.durationSeconds - b.durationSeconds);
+    .filter(Boolean);
+  const windows = [
+    ...new Map(parsedWindows.map((window) => [window.id, window])).values(),
+  ].sort((a, b) => a.durationSeconds - b.durationSeconds);
 
   // Number(null) is 0, and "no credits reported" is not "0 credits left".
   const balanceNumber = numberOrNull(payload?.credits?.balance);
@@ -111,13 +127,20 @@ async function readStoredSignIn(authPath) {
     if (error instanceof SyntaxError) {
       throw signInProblem("The Codex sign-in file is damaged. Run codex on this machine to sign in again.");
     }
-    throw error;
+    if (error?.code === "EACCES" || error?.code === "EPERM" || error?.code === "EISDIR") {
+      throw signInProblem("Cannot read the Codex sign-in file. Check file permissions or run codex on this machine to sign in again.");
+    }
+    throw new Error("Could not read the Codex sign-in file.");
   }
-  const accessToken = auth?.tokens?.access_token;
+  const rawToken = auth?.tokens?.access_token;
+  const accessToken = typeof rawToken === "string" ? rawToken.trim() : "";
   if (!accessToken) {
     throw signInProblem(auth?.OPENAI_API_KEY
       ? "Codex is signed in with an API key, which has no plan limits to show. Run codex login to sign in with ChatGPT."
       : NOT_SIGNED_IN);
+  }
+  if (!isSafeHeaderValue(accessToken)) {
+    throw signInProblem("The Codex sign-in file is damaged. Run codex on this machine to sign in again.");
   }
   // The access token is a JWT; decode its exp locally so an expired login
   // gets a precise, actionable message instead of a doomed network call.
@@ -130,7 +153,9 @@ async function readStoredSignIn(authPath) {
       `Codex sign-in expired ${describeDurationAgo(Date.now() - expiresAtMs)}. Run codex on this machine to sign in again.`,
     );
   }
-  return { accessToken, accountId: auth.tokens.account_id };
+  const rawAccountId = typeof auth.tokens.account_id === "string" ? auth.tokens.account_id.trim() : "";
+  const accountId = isSafeHeaderValue(rawAccountId, { maxLength: 256 }) ? rawAccountId : null;
+  return { accessToken, accountId };
 }
 
 // Every Codex reading carries the same estimates, whichever way its weekly
@@ -169,7 +194,7 @@ export async function readCodexSessionQuota(env, now = Date.now()) {
 }
 
 export async function collectCodexUsage(env = process.env) {
-  const codexHome = env.CODEX_HOME || join(homedir(), ".codex");
+  const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
   const authPath = join(codexHome, "auth.json");
   const updatedAt = new Date().toISOString();
   let logEstimates = [];
@@ -178,7 +203,7 @@ export async function collectCodexUsage(env = process.env) {
   } catch (error) {
     // Quota collection should continue if local logs are unavailable.
     console.warn(
-      `Codex session-log token estimate failed: ${error?.message || error}`,
+      `Codex session-log token estimate failed: ${sanitizeErrorText(error?.message) || "unknown error"}`,
     );
   }
 
@@ -196,13 +221,13 @@ export async function collectCodexUsage(env = process.env) {
         env,
       );
     } catch (error) {
-      console.warn(`Codex CLI rate-limit request failed; using the stored sign-in: ${error?.message || error}`);
+      console.warn(`Codex CLI rate-limit request failed; using the stored sign-in: ${sanitizeErrorText(error?.message) || "unknown error"}`);
     }
   }
 
   try {
     const { accessToken, accountId } = await readStoredSignIn(authPath);
-    const payload = await fetchJson(USAGE_URL, {
+    const payload = await fetchProviderJson(USAGE_URL, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: "application/json",
@@ -216,13 +241,13 @@ export async function collectCodexUsage(env = process.env) {
       typeof error?.authMessage === "string" && error.authMessage
         ? { ...CODEX, authMessage: error.authMessage }
         : CODEX;
-    return {
+    return withRetryAfter({
       ...providerError(descriptor, error, "Local Codex OAuth", updatedAt),
       tokenUsage:
         logEstimates.find((estimate) => estimate.periodId === "today") ||
         logEstimates[0] ||
         null,
       tokenEstimates: logEstimates,
-    };
+    }, error);
   }
 }

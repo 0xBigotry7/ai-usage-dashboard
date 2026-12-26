@@ -1,13 +1,18 @@
 import { hostname } from "node:os";
+import { providerMonth } from "../billing-cycle.mjs";
 import {
   clampPercent,
   expectAnswer,
-  fetchJson,
   HUB_VERSION,
   numberOrNull,
   providerError,
   toIsoTime,
 } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 
 const OPENCODE_GO = {
   id: "opencode-go",
@@ -29,7 +34,7 @@ const USAGE_URLS = [
 // All paid Go models share one allowance, so these three meters cover
 // DeepSeek, GLM, Kimi and the rest together. The 5-hour window starts at
 // first use; weekly resets Monday 00:00 UTC; monthly follows the billing
-// period, so its duration is approximate.
+// period. Keep a nominal length until both boundaries are available.
 const METERS = [
   { key: "rolling", id: "five_hour", label: "5-hour", durationSeconds: 18_000 },
   { key: "weekly", id: "weekly", label: "Weekly", durationSeconds: 604_800 },
@@ -41,11 +46,14 @@ export function normalizeOpenCodeGoUsage(
   updatedAt = new Date().toISOString(),
 ) {
   const usage = payload?.usage ?? payload;
-  expectAnswer(METERS.some(({ key }) => usage?.[key] && typeof usage[key] === "object"));
+  expectAnswer(
+    METERS.some(({ key }) => usage?.[key] && typeof usage[key] === "object" && !Array.isArray(usage[key])),
+  );
   const windows = [];
   const limited = [];
   for (const meter of METERS) {
     const entry = usage[meter.key];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const usedPercent = clampPercent(numberOrNull(entry?.percent));
     if (usedPercent === null) continue;
     const status = typeof entry?.status === "string" ? entry.status : null;
@@ -54,6 +62,9 @@ export function normalizeOpenCodeGoUsage(
       id: meter.id,
       label: meter.label,
       durationSeconds: meter.durationSeconds,
+      ...(meter.id === "monthly"
+        ? providerMonth(entry?.startsAt, entry?.resetsAt, updatedAt)
+        : null),
       usedPercent,
       used: null,
       limit: null,
@@ -104,6 +115,19 @@ export async function collectOpenCodeGoUsage(env = process.env) {
     result.tokenUsage = null;
     return result;
   }
+  if (!isSafeHeaderValue(apiKey)) {
+    return {
+      ...providerError(
+        OPENCODE_GO,
+        new Error("OPENCODE_GO_API_KEY contains invalid characters. Re-copy the key without spaces or line breaks."),
+        "OpenCode Go usage endpoint",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+    };
+  }
 
   const headers = {
     Authorization: `Bearer ${apiKey}`,
@@ -113,17 +137,20 @@ export async function collectOpenCodeGoUsage(env = process.env) {
   let lastError = null;
   for (const url of USAGE_URLS) {
     try {
-      const payload = await fetchJson(url, { headers });
+      const payload = await fetchProviderJson(url, { headers });
       return normalizeOpenCodeGoUsage(payload, updatedAt);
     } catch (error) {
       lastError = error;
       if (error?.status !== 404) break;
     }
   }
-  return providerError(
-    OPENCODE_GO,
+  return withRetryAfter(
+    providerError(
+      OPENCODE_GO,
+      lastError,
+      "OpenCode Go usage endpoint",
+      updatedAt,
+    ),
     lastError,
-    "OpenCode Go usage endpoint",
-    updatedAt,
   );
 }

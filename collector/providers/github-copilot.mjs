@@ -1,12 +1,17 @@
 import { hostname } from "node:os";
 import {
   expectAnswer,
-  fetchJson,
   HUB_VERSION,
   numberOrNull,
   providerError,
   usagePercent,
 } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  stripTerminalStyling,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 
 const GITHUB_COPILOT = {
   id: "github-copilot",
@@ -17,9 +22,13 @@ const GITHUB_COPILOT = {
     "GitHub token is not usable; a fine-grained token with Plan: read permission is required.",
 };
 
+// Rejects path-traversal segments (".", ".."), "@handle", emails and URLs.
+const GITHUB_USERNAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}$/;
+
 // The report covers a UTC calendar month, so the count starts over with the next.
-function nextMonthUtc() {
-  const now = new Date();
+function nextMonthUtc(updatedAt) {
+  const parsed = Date.parse(updatedAt);
+  const now = Number.isFinite(parsed) ? new Date(parsed) : new Date();
   return new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
   ).toISOString();
@@ -34,21 +43,27 @@ export function normalizeGitHubCopilotUsage(
 ) {
   expectAnswer(Array.isArray(payload?.usageItems));
   const byModel = new Map();
-  let used = 0;
+  let usedRaw = 0;
 
   for (const item of payload.usageItems) {
     const product = String(item?.product || "");
     if (!/copilot|ai credit/i.test(product)) continue;
-    const quantity =
+    const rawQuantity =
       numberOrNull(item?.grossQuantity) ??
       numberOrNull(item?.netQuantity) ??
       0;
-    const model = String(item?.model || "Unattributed model").slice(0, 60);
-    used += quantity;
+    const quantity = rawQuantity > 0 ? rawQuantity : 0;
+    const model = stripTerminalStyling(String(item?.model || "Unattributed model"))
+      .replace(/\n+/g, " ")
+      .trim()
+      .slice(0, 60) || "Unattributed model";
+    usedRaw += quantity;
     byModel.set(model, (byModel.get(model) || 0) + quantity);
   }
 
-  const limit = numberOrNull(monthlyLimit);
+  const used = Math.round(usedRaw * 100) / 100;
+  const rawLimit = numberOrNull(monthlyLimit);
+  const limit = rawLimit !== null && rawLimit > 0 ? rawLimit : null;
   const remaining =
     limit !== null ? Math.max(0, Math.round((limit - used) * 100) / 100) : null;
   const topModels = Array.from(byModel, ([model, value]) => ({ model, value }))
@@ -76,7 +91,7 @@ export function normalizeGitHubCopilotUsage(
         used,
         limit,
         remaining,
-        resetsAt: nextMonthUtc(),
+        resetsAt: nextMonthUtc(updatedAt),
       },
     ],
     balance: {
@@ -96,7 +111,8 @@ export function normalizeGitHubCopilotUsage(
 }
 
 export async function collectGitHubCopilotUsage(env = process.env) {
-  const updatedAt = new Date().toISOString();
+  const now = new Date();
+  const updatedAt = now.toISOString();
   const token = env.GITHUB_COPILOT_TOKEN?.trim();
   const username = env.GITHUB_COPILOT_USERNAME?.trim();
   if (!token || !username) {
@@ -114,9 +130,34 @@ export async function collectGitHubCopilotUsage(env = process.env) {
     result.tokenUsage = null;
     return result;
   }
+  if (!GITHUB_USERNAME.test(username)) {
+    return {
+      ...providerError(
+        GITHUB_COPILOT,
+        new Error("GITHUB_COPILOT_USERNAME must be a GitHub username (without @ or URL)."),
+        "GitHub AI Credits Billing API",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+    };
+  }
+  if (!isSafeHeaderValue(token)) {
+    return {
+      ...providerError(
+        GITHUB_COPILOT,
+        new Error("GITHUB_COPILOT_TOKEN contains invalid characters. Re-copy the token without spaces or line breaks."),
+        "GitHub AI Credits Billing API",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+    };
+  }
 
   try {
-    const now = new Date();
     const endpoint = new URL(
       `https://api.github.com/users/${encodeURIComponent(
         username,
@@ -125,24 +166,31 @@ export async function collectGitHubCopilotUsage(env = process.env) {
     endpoint.searchParams.set("year", String(now.getUTCFullYear()));
     endpoint.searchParams.set("month", String(now.getUTCMonth() + 1));
 
-    const payload = await fetchJson(endpoint, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
+    const payload = await fetchProviderJson(
+      endpoint,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
+        },
       },
-    });
+      { maxBytes: 2 * 1024 * 1024 },
+    );
     return normalizeGitHubCopilotUsage(payload, {
       updatedAt,
       monthlyLimit: env.GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT,
     });
   } catch (error) {
-    return providerError(
-      GITHUB_COPILOT,
+    return withRetryAfter(
+      providerError(
+        GITHUB_COPILOT,
+        error,
+        "GitHub AI Credits Billing API",
+        updatedAt,
+      ),
       error,
-      "GitHub AI Credits Billing API",
-      updatedAt,
     );
   }
 }

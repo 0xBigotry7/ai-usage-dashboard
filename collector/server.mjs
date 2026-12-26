@@ -1,6 +1,9 @@
+import { localResetEvents } from "./reset-events.mjs";
+import { withBillingCycles } from "./billing-cycle.mjs";
 import { tokScale } from "./league/tokscale.mjs";
 import { serveLeague } from "./league/route.mjs";
 import { accountCards } from "./account-cards.mjs";
+import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { hostname } from "node:os";
@@ -11,14 +14,24 @@ import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
-import { outboundSnapshot } from "./outbound-snapshot.mjs";
+import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 import { HUB_VERSION, resolvePollIntervalMs } from "./shared.mjs";
 import { watchForWakes } from "./sleep-watch.mjs";
 
-const HOST = process.env.USAGE_HUB_HOST || "127.0.0.1";
-const PORT = Number(process.env.USAGE_HUB_PORT?.trim() || 4317);
+// Prevent broken stdio pipes (e.g. parent CLI exiting first) from throwing
+// an uncaught EPIPE before shutdown() can checkpoint SQLite WAL cleanly.
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on?.("error", (error) => {
+    if (error?.code === "EPIPE" || error?.code === "ERR_STREAM_DESTROYED") return;
+    throw error;
+  });
+}
+
+const HOST = process.env.USAGE_HUB_HOST?.trim() || "127.0.0.1";
+const rawPort = process.env.USAGE_HUB_PORT?.trim() || "";
+const PORT = rawPort === "" ? 4317 : /^\d+$/.test(rawPort) ? Number(rawPort) : NaN;
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
   console.error(`USAGE_HUB_PORT must be a port number from 1 to 65535, not "${process.env.USAGE_HUB_PORT}".`);
   process.exit(1);
@@ -29,14 +42,23 @@ const POLL_INTERVAL_MS = resolvePollIntervalMs(
 const STARTED_AT = new Date().toISOString();
 // The dashboard's own page, on its usual port and on the one PORT moves it to:
 // `ai-usage-hub` hands both processes the same environment.
-const ALLOWED_BROWSER_ORIGINS = new Set([3000, Number(process.env.PORT) || 3000].flatMap((port) => [
+const rawDashboardPort = process.env.PORT?.trim() || "";
+const configuredDashboardPort = /^\d+$/.test(rawDashboardPort) ? Number(rawDashboardPort) : NaN;
+const dashboardPorts = Number.isInteger(configuredDashboardPort) &&
+    configuredDashboardPort >= 1 && configuredDashboardPort <= 65_535
+  ? [3000, configuredDashboardPort]
+  : [3000];
+const ALLOWED_BROWSER_ORIGINS = new Set(dashboardPorts.flatMap((port) => [
   `http://localhost:${port}`,
   `http://127.0.0.1:${port}`,
+  `http://[::1]:${port}`,
 ]));
 
 await loadPrivateEnvironment();
 
-const history = createHistoryStore();
+// Opened once the collector holds its port, so a second launch on an occupied
+// port never touches or contends on ~/.usage-hub/usage.db.
+let history = null;
 let latest = {
   generatedAt: null,
   collector: {
@@ -58,19 +80,23 @@ let refreshIsForced = false;
 // Why the last reading could not be stored, so that a database which stays
 // broken is reported once and not on every cycle.
 let historyFailure = null;
+let billingCycleWarned = false;
 
 // How long a round waits for its sources before it is published. A source
 // that has not answered by then keeps the reading it had and is shown as soon
 // as it does answer: a vendor that hangs holds back nobody else.
 const ROUND_WAIT_MS = 3_000;
+const MAX_REFRESH_BODY_BYTES = 65_536;
+const MAX_LOGGED_FAILURES = 200;
 
 async function pushRemoteSnapshot(snapshot, { url, token }) {
   const endpoint = new URL(url);
-  if (endpoint.protocol !== "https:") {
-    throw new Error("Cloud sync URL must use HTTPS");
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) {
+    throw new Error("Cloud sync URL must use credential-free HTTPS");
   }
   const response = await fetch(endpoint, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
@@ -79,6 +105,7 @@ async function pushRemoteSnapshot(snapshot, { url, token }) {
     body: JSON.stringify(outboundSnapshot(snapshot)),
     signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
   });
+  await response.body?.cancel?.().catch(() => {});
   if (!response.ok) {
     throw new Error(`Cloud sync returned HTTP ${response.status}`);
   }
@@ -97,20 +124,36 @@ function publish() {
   if (!desktop) return;
   const collected = accountCards(
     shownLocalProviders(),
-    remoteProviders.filter(p => sourceConfiguration(p.id, desktop, process.env).mode !== "off"),
+    remoteProviders.filter(
+      (provider) => sourceConfiguration(splitAccountId(provider.id).base, desktop, process.env).mode !== "off",
+    ),
     desktop,
   );
   const generatedAt = new Date();
-  try {
-    history.save(collected, generatedAt);
-    historyFailure = null;
-  } catch (error) {
-    const reason = error?.message || "unknown error";
-    if (reason !== historyFailure) console.warn(`Failed to write history: ${reason}`);
-    historyFailure = reason;
+  if (history) {
+    try {
+      history.save(collected, generatedAt);
+      historyFailure = null;
+    } catch (error) {
+      const reason = error?.message || "unknown error";
+      if (reason !== historyFailure) console.warn(`Failed to write history: ${reason}`);
+      historyFailure = reason;
+    }
   }
   // After the save, so this cycle's reading is part of the spend it reports.
-  const providers = withGauges(withBalanceSpend(collected, history, generatedAt));
+  const priced = history ? withBalanceSpend(collected, history, generatedAt) : collected;
+  let timed = priced;
+  try {
+    timed = withBillingCycles(priced, history, generatedAt);
+    billingCycleWarned = false;
+  } catch {
+    // Losing the previous billing boundary must not interrupt live readings.
+    if (!billingCycleWarned) {
+      billingCycleWarned = true;
+      console.warn("Billing period unavailable, using provider durations");
+    }
+  }
+  const providers = withGauges(timed);
   // Only the directions that are set up: without this a hosted copy that has
   // stopped updating looks the same from here as one that is current.
   const cloud = {
@@ -174,40 +217,63 @@ async function refresh({ forceLocal = false } = {}) {
         if (published) publish();
       },
     });
+    const settled = round.then(
+      () => true,
+      (error) => {
+        console.warn(`Local collection failed: ${error?.message || "unknown error"}`);
+        return false;
+      },
+    );
+    let waitTimer;
     const complete = await Promise.race([
-      round.then(() => true),
-      new Promise((resolve) => setTimeout(resolve, ROUND_WAIT_MS, false)),
+      settled,
+      new Promise((resolve) => {
+        waitTimer = setTimeout(resolve, ROUND_WAIT_MS, false);
+        waitTimer.unref();
+      }),
     ]);
+    clearTimeout(waitTimer);
     // With nothing read yet, a first round is still starting, not empty.
     if (complete || shownLocalProviders().length) {
       publish();
       if (push) void cloudPush.run({ force: forceLocal }, latest, push);
     }
     published = true;
+    if (!complete) {
+      void settled.then((ok) => {
+        if (ok && desktop && push && latest.generatedAt) {
+          void cloudPush.run({ force: false }, latest, push);
+        }
+      });
+    }
     return latest;
   })().finally(() => {
     refreshPromise = null;
+    refreshIsForced = false;
   });
   return refreshPromise;
 }
 
 function corsHeaders(origin) {
-  return {
-    "Access-Control-Allow-Origin": ALLOWED_BROWSER_ORIGINS.has(origin)
-      ? origin
-      : "http://localhost:3000",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-League-Local",
-    Vary: "Origin",
-  };
+  if (origin && ALLOWED_BROWSER_ORIGINS.has(origin)) {
+    return {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-League-Local",
+      Vary: "Origin",
+    };
+  }
+  return { Vary: "Origin" };
 }
 
-function sendJson(response, status, payload, origin = "") {
+function sendJson(response, status, payload, origin = "", extraHeaders = {}) {
+  if (response.headersSent || response.writableEnded || response.destroyed) return;
   response.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     ...corsHeaders(origin),
+    ...extraHeaders,
   });
   response.end(JSON.stringify(payload));
 }
@@ -217,11 +283,32 @@ function sendJson(response, status, payload, origin = "") {
 function allowedHostHeader(host) {
   const port = server.address()?.port || PORT;
   const normalized = String(host || "").toLowerCase();
-  return (
+  if (
     normalized === `127.0.0.1:${port}` ||
     normalized === `localhost:${port}` ||
     normalized === `[::1]:${port}`
-  );
+  ) {
+    return true;
+  }
+  return port === 80 && (normalized === "127.0.0.1" || normalized === "localhost" || normalized === "[::1]");
+}
+
+function allowedBrowserOrigin(request) {
+  const origin = request.headers.origin || "";
+  if (origin) return ALLOWED_BROWSER_ORIGINS.has(origin);
+  const site = String(request.headers["sec-fetch-site"] || "").toLowerCase();
+  return site !== "cross-site";
+}
+
+function isDesktopOnlyViolation(request) {
+  const site = String(request.headers["sec-fetch-site"] || "").toLowerCase();
+  return Boolean(request.headers.origin) || (site !== "" && site !== "none");
+}
+
+function logFailureOnce(method, pathname, message) {
+  if (loggedFailures.has(message)) return;
+  if (loggedFailures.size < MAX_LOGGED_FAILURES) loggedFailures.add(message);
+  console.warn(`${method} ${pathname} failed: ${message}`);
 }
 
 const loggedFailures = new Set();
@@ -231,12 +318,15 @@ const loggedFailures = new Set();
 const ROUTE_METHODS = {
   "/muse": "GET, HEAD, POST",
   "/healthz": "GET, HEAD",
+  "/api/resets": "GET, HEAD",
   "/api/usage": "GET, HEAD",
   "/api/history": "GET, HEAD",
   "/api/sources": "GET, HEAD",
   "/api/widget": "GET, HEAD",
   "/api/refresh": "POST",
 };
+
+const DESKTOP_ONLY_ROUTES = new Set(["/api/sources", "/api/resets"]);
 
 // Only programs on this computer are served, also when USAGE_HUB_HOST binds a
 // wider address. The Host rule does not see to that: a caller on the network
@@ -247,15 +337,6 @@ const server = createServer(async (request, response) => {
   const origin = request.headers.origin || "";
   if (!LOCAL_PEERS.has(request.socket.remoteAddress) || !allowedHostHeader(request.headers.host)) {
     sendJson(response, 403, { error: "host_not_allowed" }, origin);
-    return;
-  }
-  if (request.method === "OPTIONS") {
-    if (origin && !ALLOWED_BROWSER_ORIGINS.has(origin)) {
-      sendJson(response, 403, { error: "origin_not_allowed" }, origin);
-      return;
-    }
-    response.writeHead(204, corsHeaders(origin));
-    response.end();
     return;
   }
 
@@ -273,6 +354,17 @@ const server = createServer(async (request, response) => {
     sendJson(response, 400, { error: "bad_request" }, origin);
     return;
   }
+
+  if (request.method === "OPTIONS") {
+    if (!allowedBrowserOrigin(request) || (origin && DESKTOP_ONLY_ROUTES.has(url.pathname))) {
+      sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+      return;
+    }
+    response.writeHead(204, corsHeaders(origin));
+    response.end();
+    return;
+  }
+
   // HEAD is GET without the body, which Node leaves out by itself.
   const method = request.method === "HEAD" ? "GET" : request.method;
   try {
@@ -304,13 +396,20 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (method === "GET" && url.pathname === "/api/widget") {
-      if (origin && !ALLOWED_BROWSER_ORIGINS.has(origin)) {
-        sendJson(response, 403, {error: "origin_not_allowed"}, origin);
+      if (!allowedBrowserOrigin(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
         return;
       }
-      const {widgetEnabled, language, sources} = await readDesktopPreferences();
-      const visible = latest.providers.filter(p => sources[p.id.replace(/--.*$/, "")]?.mode !== "off");
-      sendJson(response, 200, widgetSnapshot({providers: visible}, widgetEnabled, Date.now(), language), origin);
+      const desktopPrefs = await readDesktopPreferences();
+      const sources = desktopPrefs?.sources;
+      const visible = latest.providers.filter((provider) => {
+        const base = splitAccountId(provider.id).base;
+        if (sources && typeof sources === "object" && Object.hasOwn(sources, base) && sources[base]?.mode === "off") {
+          return false;
+        }
+        return sourceConfiguration(base, desktopPrefs, process.env).mode !== "off";
+      });
+      sendJson(response, 200, widgetSnapshot({ providers: visible }, desktopPrefs.widgetEnabled, Date.now(), desktopPrefs.language), origin);
       return;
     }
     if (method === "GET" && url.pathname === "/healthz") {
@@ -325,6 +424,24 @@ const server = createServer(async (request, response) => {
       }, origin);
       return;
     }
+    if (method === "GET" && url.pathname === "/api/resets") {
+      // Only requested by the calendar on this Mac. Never put local history
+      // on the sync payload or contact an external announcement service here.
+      if (isDesktopOnlyViolation(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+      } else if (!history?.database) {
+        sendJson(response, 503, { error: "history_unavailable" }, origin);
+      } else {
+        const recentWeekly = url.searchParams.get("recent") === "weekly";
+        try {
+          sendJson(response, 200, localResetEvents(history, latest.providers, new Date(), { recentWeekly }), origin);
+        } catch (error) {
+          logFailureOnce(request.method, url.pathname, error?.message || "history_unavailable");
+          sendJson(response, 503, { error: "history_unavailable" }, origin);
+        }
+      }
+      return;
+    }
     if (method === "GET" && url.pathname === "/api/usage") {
       sendJson(response, 200, latest, origin);
       return;
@@ -334,7 +451,7 @@ const server = createServer(async (request, response) => {
       // the dashboard's included, gets to read it. A page's <script> or <img>
       // sends no Origin, but the browser still says where it comes from:
       // another site, or another port of this computer ("same-site").
-      if (origin || ["cross-site", "same-site"].includes(request.headers["sec-fetch-site"])) {
+      if (isDesktopOnlyViolation(request)) {
         sendJson(response, 403, { error: "origin_not_allowed" }, origin);
         return;
       }
@@ -347,19 +464,28 @@ const server = createServer(async (request, response) => {
     if (method === "GET" && url.pathname === "/api/history") {
       sendJson(response, 200, {
         generatedAt: new Date().toISOString(),
-        points: history.recent(url.searchParams.get("hours"), url.searchParams.get("since")),
+        points: history ? history.recent(url.searchParams.get("hours"), url.searchParams.get("since")) : [],
       }, origin);
       return;
     }
     if (method === "POST" && url.pathname === "/api/refresh") {
-      if (origin && !ALLOWED_BROWSER_ORIGINS.has(origin)) {
+      if (!allowedBrowserOrigin(request)) {
         sendJson(response, 403, { error: "origin_not_allowed" }, origin);
         return;
       }
-      sendJson(response, 200, await refresh({ forceLocal: true }), origin);
+      const declaredLength = request.headers["content-length"];
+      if (declaredLength !== undefined) {
+        const length = Number(declaredLength);
+        if (!Number.isFinite(length) || length < 0 || length > MAX_REFRESH_BODY_BYTES) {
+          sendJson(response, 413, { error: "payload_too_large" }, origin, { Connection: "close" });
+          return;
+        }
+      }
+      const extraHeaders = request.headers["transfer-encoding"] ? { Connection: "close" } : {};
+      sendJson(response, 200, await refresh({ forceLocal: true }), origin, extraHeaders);
       return;
     }
-    const allowed = ROUTE_METHODS[url.pathname];
+    const allowed = Object.hasOwn(ROUTE_METHODS, url.pathname) ? ROUTE_METHODS[url.pathname] : null;
     if (allowed) {
       response.setHeader("Allow", allowed);
       sendJson(response, 405, { error: "method_not_allowed" }, origin);
@@ -369,19 +495,30 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     const message = error?.message || "Collector failed";
     // Clients poll: one line per kind of failure, not one per request.
-    if (!loggedFailures.has(message)) {
-      loggedFailures.add(message);
-      console.warn(`${request.method} ${url.pathname} failed: ${message}`);
+    logFailureOnce(request.method, url.pathname, message);
+    if (!response.headersSent && !response.writableEnded) {
+      sendJson(response, 500, { error: "collector_error", message: withoutLocalDetails(message) }, origin);
+    } else if (!response.writableEnded && !response.destroyed) {
+      response.end();
     }
-    sendJson(response, 500, { error: "collector_error", message }, origin);
   }
+});
+
+// Tight local-only server limits to prevent slowloris or header stalls.
+server.headersTimeout = 10_000;
+server.requestTimeout = 60_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 100;
+server.on("clientError", (error, socket) => {
+  if (error?.code === "ECONNRESET" || !socket.writable) return;
+  socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
 });
 
 function exitBecausePortIsTaken() {
   console.error(
-    `Port ${PORT} is already in use, perhaps by another collector. Stop that ` +
-      `program and start again. USAGE_HUB_PORT can move this collector, but the ` +
-      `web dashboard and the macOS app only look on port 4317.`,
+    `Port ${PORT} is already in use, perhaps by another program or collector. ` +
+      `Stop that program and start again, or set USAGE_HUB_PORT to move both ` +
+      `the collector and local web dashboard.`,
   );
   process.exit(1);
 }
@@ -389,13 +526,16 @@ function exitBecausePortIsTaken() {
 // macOS lets one address be bound while another program holds the port on
 // every address, and from then on hands this process that program's local
 // traffic. Listening would not fail, so ask first whether anything answers.
+const probeHost = HOST === "0.0.0.0" ? "127.0.0.1" : HOST === "::" ? "::1" : HOST;
 const taken = await new Promise((resolve) => {
-  const probe = connect({ host: HOST, port: PORT });
-  probe.once("error", () => resolve(false));
-  probe.once("connect", () => {
+  const probe = connect({ host: probeHost, port: PORT });
+  const finish = (answer) => {
     probe.destroy();
-    resolve(true);
-  });
+    resolve(answer);
+  };
+  probe.setTimeout(1_000, () => finish(false));
+  probe.once("error", () => finish(false));
+  probe.once("connect", () => finish(true));
 });
 if (taken) exitBecausePortIsTaken();
 
@@ -403,16 +543,18 @@ if (taken) exitBecausePortIsTaken();
 const LISTEN_FAILURES = {
   EACCES: `Port ${PORT} is reserved for the system. Set USAGE_HUB_PORT to one above 1023.`,
   EADDRNOTAVAIL: `USAGE_HUB_HOST=${HOST} is not an address of this computer.`,
+  EAFNOSUPPORT: `USAGE_HUB_HOST=${HOST} uses an address family not supported on this computer.`,
   ENOTFOUND: `USAGE_HUB_HOST=${HOST} is not a name this computer knows.`,
 };
 
 server.on("error", (error) => {
   if (error?.code === "EADDRINUSE") exitBecausePortIsTaken();
-  if (!LISTEN_FAILURES[error?.code]) throw error;
+  if (!error?.code || !Object.hasOwn(LISTEN_FAILURES, error.code)) throw error;
   console.error(LISTEN_FAILURES[error.code]);
   process.exit(1);
 });
 server.listen(PORT, HOST, () => {
+  history = createHistoryStore();
   tokScale.start();
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
@@ -450,14 +592,32 @@ const wakes = watchForWakes(async () => {
   await refreshQuietly();
 });
 
+// The menu bar app passes its own pid. If the app is killed without the
+// chance to stop this process, the collector is re-parented; stop then, so a
+// later launch starts current code instead of adopting a stale collector.
+// When launched with an IPC channel (e.g. by `ai-usage-hub`), disconnect fires
+// immediately (0ms) if the parent dies, keeping ownerInterval as a fallback.
+if (process.connected) {
+  process.on("disconnect", () => shutdown("parent IPC disconnected"));
+}
+const ownerPid = Number(process.env.USAGE_HUB_OWNER_PID);
+const ownerInterval = Number.isInteger(ownerPid) && ownerPid > 1
+  ? setInterval(() => {
+      if (process.ppid !== ownerPid) shutdown("the app that started it is gone");
+    }, 5_000).unref()
+  : null;
+
 // How long a request that is under way gets to finish once the collector has
 // been told to stop.
 const SHUTDOWN_GRACE_MS = 2_000;
 let stopping = false;
+let exited = false;
 
 function exit() {
+  if (exited) return;
+  exited = true;
   try {
-    history.close();
+    history?.close();
   } finally {
     process.exit(0);
   }
@@ -468,28 +628,29 @@ function shutdown(reason) {
   if (stopping) exit();
   stopping = true;
   // The log is where a collector that is no longer there gets explained.
-  console.log(`Collector stopping at ${new Date().toISOString()}: ${reason}.`);
+  try {
+    console.log(`Collector stopping at ${new Date().toISOString()}: ${reason}.`);
+  } catch {
+    // Parent stdout pipe may already be closed (EPIPE); still close SQLite cleanly.
+  }
   tokScale.stop();
   wakes.stop();
   clearInterval(interval);
+  if (ownerInterval) clearInterval(ownerInterval);
   server.close(exit);
+  // Drop idle keep-alive sockets immediately so normal shutdown does not wait
+  // the full grace period while active requests finish.
+  server.closeIdleConnections?.();
   // A client that stalls in the middle of a request would otherwise keep the
   // process alive for as long as it likes: neither the macOS app nor the
   // command line asks twice, and a replacement would start beside it.
-  setTimeout(() => server.closeAllConnections(), SHUTDOWN_GRACE_MS).unref();
+  setTimeout(() => {
+    server.closeAllConnections();
+    setTimeout(exit, 250).unref();
+  }, SHUTDOWN_GRACE_MS).unref();
 }
 
 // SIGHUP too: a closed terminal would otherwise end the collector mid-write.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => shutdown(`received ${signal}`));
-}
-
-// The menu bar app passes its own pid. If the app is killed without the
-// chance to stop this process, the collector is re-parented; stop then, so a
-// later launch starts current code instead of adopting a stale collector.
-const ownerPid = Number(process.env.USAGE_HUB_OWNER_PID);
-if (Number.isInteger(ownerPid) && ownerPid > 1) {
-  setInterval(() => {
-    if (process.ppid !== ownerPid) shutdown("the app that started it is gone");
-  }, 5_000).unref();
 }

@@ -9,20 +9,43 @@ struct AboutLine: View {
     @ObservedObject private var updater = Updater.shared
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(updater.versionText).foregroundStyle(.secondary).textSelection(.enabled)
-            dot
-            QuietLink(tr("User guide")) {
-                if let url = ProblemReport.guideURL(repository: updater.repository, language: AppLanguage.current) {
-                    NSWorkspace.shared.open(url)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                versionItem
+                dot
+                guideItem
+                dot
+                reportItem
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) {
+                versionItem
+                HStack(spacing: 6) {
+                    guideItem
+                    dot
+                    reportItem
                 }
             }
-            dot
-            QuietLink(tr("Report a problem…")) { report() }
-                .help(tr("Opens a new issue on GitHub with the app and macOS versions and each source's state filled in. Nothing is sent until you submit it there."))
         }
         .font(.system(size: 11))
         .padding(.horizontal, 14)
+    }
+
+    private var versionItem: some View {
+        Text(updater.versionText).monospacedDigit().foregroundStyle(.secondary).textSelection(.enabled)
+    }
+
+    private var guideItem: some View {
+        QuietLink(tr("User guide")) {
+            if let url = ProblemReport.guideURL(repository: updater.repository, language: AppLanguage.current) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    private var reportItem: some View {
+        QuietLink(tr("Report a problem…")) { report() }
+            .help(tr("Opens a new issue on GitHub with the app and macOS versions and each source's state filled in. Nothing is sent until you submit it there."))
     }
 
     private var dot: some View { Text("·").foregroundStyle(.secondary).accessibilityHidden(true) }

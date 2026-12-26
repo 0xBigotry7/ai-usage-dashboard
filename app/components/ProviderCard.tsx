@@ -1,16 +1,20 @@
-import { memo } from "react";
+import { quotaBurnForecast, quotaPace } from "../../lib/quota-pace";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   clamp,
   formatAge,
   formatCountdown,
+  formatPaceRate,
   formatPercent,
   formatProviderBalance,
   formatQuotaReset,
   formatResetDate,
+  formatShortDuration,
   formatTokens,
   formatUpdated,
 } from "../../lib/format";
 import {
+  getConfigureCommand,
   getPeakWindow,
   getPreferredTokenUsage,
   getPrimaryWindow,
@@ -43,8 +47,10 @@ export const ProviderCard = memo(function ProviderCard({
   trend,
   resets,
   warningThreshold,
+  showPace,
   remote,
   now,
+  onHideProvider,
 }: {
   provider: Provider;
   /** The hosted copy: this card was read on some other machine. */
@@ -53,17 +59,14 @@ export const ProviderCard = memo(function ProviderCard({
   trend: TrendBars | undefined;
   resets: ResetLookup;
   warningThreshold: number;
+  showPace: boolean;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
+  onHideProvider?: (providerId: Provider["id"]) => void;
 }) {
   const primary = getPrimaryWindow(provider);
-  // The short window's reset is the one a user waits for, so it gets the hero
-  // slot, unless the source listed the window without a reading.
-  const fiveHour = provider.windows.find(
-    (window) => window.id === "five_hour" && window.usedPercent !== null,
-  );
-  const resetWindow = fiveHour ?? primary;
-  const keyReset = lookupReset(resets, provider.id, resetWindow);
+  // The headline ring and its countdown always describe the same limit.
+  const keyReset = lookupReset(resets, provider.id, primary);
   const isReady = provider.state === "ready";
   const risk = providerRisk(provider, warningThreshold, now);
   const peakWindow = getPeakWindow(provider, now);
@@ -74,9 +77,54 @@ export const ProviderCard = memo(function ProviderCard({
   const usageDetails = provider.usageDetails;
   const usedPercent = primary?.usedPercent ?? null;
   const remainingPercent = usedPercent === null ? null : clamp(100 - usedPercent);
-  const resetDate = resetWindow?.resetDate;
+  const resetDate = primary?.resetDate;
+  const pace = primary && showPace && isReady && !stale ? quotaPace(primary, now) : null;
+  const forecast = pace && primary ? quotaBurnForecast(primary, now) : null;
   const isSingleWindow = provider.windows.length === 1 && usedPercent !== null;
   const tokenEstimates = getTokenEstimates(provider);
+  const isNeedsConfig = provider.state === "needs_configuration";
+  const configureCommand =
+    isNeedsConfig && !remote ? getConfigureCommand(provider.id) : null;
+  const [cmdCopyState, setCmdCopyState] = useState<"idle" | "copied" | "error">(
+    "idle",
+  );
+  const cmdCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (cmdCopyTimerRef.current !== null) {
+        window.clearTimeout(cmdCopyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function copyConfigureCommand() {
+    if (!configureCommand) return;
+    if (cmdCopyTimerRef.current !== null) {
+      window.clearTimeout(cmdCopyTimerRef.current);
+      cmdCopyTimerRef.current = null;
+    }
+    try {
+      await navigator.clipboard.writeText(configureCommand);
+      setCmdCopyState("copied");
+      cmdCopyTimerRef.current = window.setTimeout(() => {
+        cmdCopyTimerRef.current = null;
+        setCmdCopyState("idle");
+      }, 1800);
+    } catch {
+      setCmdCopyState("error");
+      cmdCopyTimerRef.current = window.setTimeout(() => {
+        cmdCopyTimerRef.current = null;
+        setCmdCopyState("idle");
+      }, 2200);
+    }
+  }
+
+  const pillLabel = stale
+    ? staleLabel(provider, now)
+    : isReady && risk !== "normal" && peakWindow
+      ? `${peakWindow.label} · ${riskLabel(peakWindow)}`
+      : providerStateLabel(provider, now);
   // A source that only counts tokens: the count is the one figure it has, so
   // it is not left folded away under the details.
   const onlyFigure =
@@ -87,6 +135,7 @@ export const ProviderCard = memo(function ProviderCard({
   return (
     <article
       className={`provider-card provider-card--${provider.id} provider-card--risk-${risk} ${stale ? "provider-card--stale" : ""}`}
+      aria-label={provider.name}
       data-provider={provider.id}
       style={{ "--provider-accent": brandAccent(provider) } as React.CSSProperties}
     >
@@ -94,19 +143,18 @@ export const ProviderCard = memo(function ProviderCard({
         <div className="provider-identity">
           <ProviderLogo provider={provider} />
           <div>
-            <h2>{provider.name}</h2>
-            <p>{provider.plan || "Plan unknown"}</p>
+            <h2 title={provider.name}>{provider.name}</h2>
+            <p title={provider.plan || "Plan unknown"}>
+              {provider.plan || "Plan unknown"}
+            </p>
           </div>
         </div>
         <span
           className={`state-pill state-pill--${provider.state} state-pill--risk-${risk} ${stale ? "state-pill--stale" : ""}`}
+          title={pillLabel}
         >
           <i />
-          {stale
-            ? staleLabel(provider, now)
-            : isReady && risk !== "normal" && peakWindow
-              ? `${peakWindow.label} · ${riskLabel(peakWindow)}`
-              : providerStateLabel(provider, now)}
+          <span className="state-pill__label">{pillLabel}</span>
         </span>
       </header>
 
@@ -114,15 +162,31 @@ export const ProviderCard = memo(function ProviderCard({
         <div className="provider-card__hero">
           <div className="usage-ring" aria-hidden="true" style={{
             "--ring-value": `${(remainingPercent ?? 0) * 3.6}deg`,
-          } as React.CSSProperties} />
+          } as React.CSSProperties}>
+            {pace && <i className="pace-marker" style={{ transform: "rotate(" + pace.share + "turn)" }} />}
+          </div>
           <div className="quota-facts">
             <span className="quota-facts__window">{primary?.label}</span>
             <dl className="quota-facts__figures">
               <div><dt>Remaining</dt><dd>{formatPercent(remainingPercent)}</dd></div>
             </dl>
+            {pace && (
+              <span className="pace-reading" title="White dot · time remaining in this quota cycle">
+                {pace.approximate ? "≈" : ""}{pace.target}% time left
+                <span> · {pace.delta === 0 ? "On pace" : Math.abs(pace.delta) + " pts " + (pace.delta > 0 ? "over pace" : "under pace")}</span>
+              </span>
+            )}
+            {forecast && (
+              <span className="pace-forecast">
+                At this pace: ~{formatShortDuration(forecast.exhaustsInMs)} left · keep under{" "}
+                {forecast.safeBudgetPerDay !== null
+                  ? `${formatPaceRate(forecast.safeBudgetPerDay)}/day`
+                  : `${formatPaceRate(forecast.safeBudgetPerHour ?? 0)}/hr`}
+              </span>
+            )}
           </div>
           <div className="quota-reset">
-            <span>{fiveHour && fiveHour !== primary ? "5-hour reset" : "Resets"}</span>
+            <span>Resets</span>
             <div>
               {resetDate ? (
                 <time dateTime={resetDate}>{formatResetDate(resetDate)}</time>
@@ -148,6 +212,7 @@ export const ProviderCard = memo(function ProviderCard({
                   reset={lookupReset(resets, provider.id, window)}
                   compact={isSingleWindow}
                   showReset={!isSingleWindow && (!isAntigravity || Boolean(window.resetsAt))}
+                  now={now}
                 />
               ))}
             </div>
@@ -173,6 +238,44 @@ export const ProviderCard = memo(function ProviderCard({
           <div>
             <strong>{providerStateLabel(provider, now)}</strong>
             <p>{provider.message}</p>
+            {isNeedsConfig && (configureCommand || onHideProvider) ? (
+              <div className="provider-action__controls">
+                {configureCommand ? (
+                  <button
+                    type="button"
+                    className={`provider-action__cmd ${cmdCopyState === "copied" ? "is-copied" : ""}`}
+                    onClick={() => void copyConfigureCommand()}
+                    title={`Copy "${configureCommand}"`}
+                  >
+                    <code>{configureCommand}</code>
+                    <span aria-hidden="true">
+                      {cmdCopyState === "copied"
+                        ? "✓ Copied"
+                        : cmdCopyState === "error"
+                          ? "! Failed"
+                          : "Copy"}
+                    </span>
+                  </button>
+                ) : null}
+                {onHideProvider ? (
+                  <button
+                    type="button"
+                    className="provider-action__hide"
+                    onClick={() => onHideProvider(provider.id)}
+                    title={`Hide ${provider.name} (re-enable anytime under Manage)`}
+                  >
+                    Hide
+                  </button>
+                ) : null}
+                <span className="visually-hidden" role="status">
+                  {cmdCopyState === "copied"
+                    ? "Copied setup command"
+                    : cmdCopyState === "error"
+                      ? "Copy failed"
+                      : ""}
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

@@ -155,7 +155,7 @@ function parseProviderList(env, variable) {
   // A name that is no source's would otherwise only show as a card that is
   // missing, or one that was meant to be off and is still there.
   const unknown = ids.filter((id) => !providerAdapters.some((adapter) => adapter.id === id));
-  if (unknown.length && !reportedLists.has(`${variable}=${value}`)) {
+  if (unknown.length && !reportedLists.has(`${variable}=${value}`) && reportedLists.size < 50) {
     reportedLists.add(`${variable}=${value}`);
     console.warn(
       `${variable} names no source called ${unknown.map((id) => `"${id}"`).join(" or ")}. ` +
@@ -200,6 +200,8 @@ function settingsProblem(adapter, problem) {
     id: adapter.id, name: adapter.name, shortName: adapter.id.slice(0, 2).toUpperCase(),
     accent: "#888888", updatedAt: null, state: "needs_configuration", windows: [],
     source: "Connection settings", balance: null, plan: null, message: problem,
+    ...(adapter.id === "deepseek" || adapter.id === "openrouter" ? { billing: "prepaid" } : {}),
+    tokenUsage: null, tokenEstimates: [],
   };
 }
 
@@ -239,6 +241,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     const ownerOff = sourceConfiguration(accountOwner(adapter.id), options.desktop, env).mode === "off";
     const extras = mode === "off" || ownerOff ? [] : extraAccounts(adapter.id, options.desktop);
     if (source.problem) {
+      coordinators.delete(adapter.id);
       runs.set(adapter.id, Promise.resolve([settingsProblem(adapter, source.problem)]));
     } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id))) {
       const alias = defaultAlias(adapter.id, options.desktop);
@@ -251,6 +254,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
         accountEnvironment(adapter.id, env, account));
       // An account's method is its owner's to report: Fable only follows it.
       if (own.problem && accountOwner(adapter.id) === adapter.id) {
+        coordinators.delete(clockId);
         runs.set(clockId, Promise.resolve([asAccountCard(settingsProblem(adapter, own.problem), account)]));
       } else if (own.mode !== "off") {
         runs.set(clockId, run(adapter, clockId, own).then(cards => cards.map(card => asAccountCard(card, account))));
@@ -258,9 +262,10 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     }
   }
   for (const id of coordinators.keys()) {
-    if (runs.has(id)) continue;
-    coordinators.delete(id);
-    shown.delete(id);
+    if (!runs.has(id)) coordinators.delete(id);
+  }
+  for (const id of shown.keys()) {
+    if (!runs.has(id)) shown.delete(id);
   }
   order = [...runs.keys()];
   await Promise.all([...runs].map(async ([clockId, answer]) => {

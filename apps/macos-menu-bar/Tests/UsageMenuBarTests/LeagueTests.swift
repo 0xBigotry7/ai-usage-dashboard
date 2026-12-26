@@ -113,4 +113,14 @@ final class LeagueTests: XCTestCase {
         XCTAssertNil(leagueWeeklyAverage(tokens: 1, period: "2026-W50", now: now))
         XCTAssertNil(leagueWeeklyAverage(tokens: 1, period: "all", now: now))
     }
+
+    func testSeasonPeriodValidationAndEmptyNamesBoard() {
+        for badPeriod in ["", "2026", "bad", "2026-04-01-01", "2026-04..2026-05"] {
+            XCTAssertNil(LeagueSeason(period: badPeriod, rank: 1, size: 50, tied: 1, local: true), badPeriod)
+        }
+        XCTAssertNotNil(LeagueSeason(period: "2026-04-15", rank: 1, size: 50, tied: 1, local: true))
+        let emptyNames = TokscaleBoard(period: "2026-01", fetched: 0, names: [], scores: [900, 700])
+        XCTAssertNil(emptyNames.position(500))
+        XCTAssertTrue(emptyNames.rows(500).isEmpty)
+    }
 }

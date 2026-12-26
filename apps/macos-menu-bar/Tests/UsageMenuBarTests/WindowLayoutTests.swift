@@ -3,6 +3,18 @@ import XCTest
 @testable import UsageMenuBar
 
 final class WindowLayoutTests: XCTestCase {
+    func testFitOnlyWhenTheCompleteRailRemainsReadable() {
+        XCTAssertEqual(fittedRailScale(cards: 0, available: 600), 1)
+        XCTAssertEqual(fittedRailScale(cards: 1, available: 600), 1)
+        XCTAssertEqual(fittedRailScale(cards: 5, available: 730), 1)
+        XCTAssertEqual(fittedRailScale(cards: 5, available: 1260), 1)
+        let visible = fittedRailScale(cards: 6, available: 1032)
+        XCTAssertLessThanOrEqual(railWidth(cards: 5, scale: visible), 1032)
+        let fit = fittedRailScale(cards: 5, available: 1032)
+        XCTAssertGreaterThanOrEqual(fit, CardSize.medium.scale)
+        XCTAssertLessThanOrEqual(railWidth(cards: 5, scale: fit), 1032)
+    }
+
     func testTheSidebarFitsItsNamesUntilItIsDragged() {
         func drawn(_ stored: Double, window: CGFloat = 1200, heldOpen: Bool = false) -> CGFloat {
             SidebarWidth.drawn(stored: stored, fitting: 220, window: window, heldOpen: heldOpen)

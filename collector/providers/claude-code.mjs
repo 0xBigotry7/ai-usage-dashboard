@@ -16,7 +16,8 @@ import {
   claudeProjectsDir,
   estimateClaudeSessionLogTokenEstimates,
 } from "../claude-session-log.mjs";
-import { NOT_ON_THIS_ACCOUNT, SERVER_ANSWERED } from "../shared.mjs";
+import { ASKED_TO_WAIT, NOT_ON_THIS_ACCOUNT, SERVER_ANSWERED } from "../shared.mjs";
+import { RETRY_AFTER_MS, sanitizeErrorText } from "../provider-refresh.mjs";
 
 const CLAUDE = {
   id: "claude",
@@ -88,6 +89,8 @@ function oauthFailure(oauth) {
     message: oauth.message,
     retryable: !signIn && !unconfigured,
     [SERVER_ANSWERED]: oauth.reason.startsWith("http_"),
+    [ASKED_TO_WAIT]: oauth.reason === "http_429",
+    ...(oauth.retryAfterMs != null ? { [RETRY_AFTER_MS]: oauth.retryAfterMs } : {}),
   };
 }
 
@@ -119,8 +122,8 @@ function subscriptionQuota(oauth, snapshot) {
   return { windows: [], readAt: null, source: null, sourceKind: "session_logs", note: unavailable };
 }
 
-export async function readClaudeStatusLine(env) {
-  const snapshot = await readClaudeQuota(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim());
+export async function readClaudeStatusLine(env, now = Date.now()) {
+  const snapshot = await readClaudeQuota(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim(), now);
   if (!snapshot) return null;
   return {
     ...baseProvider(CLAUDE, null),
@@ -161,6 +164,8 @@ export async function collectClaudeCodeUsage(env = process.env) {
       ...provider,
       state: failure?.state ?? "needs_configuration",
       [SERVER_ANSWERED]: Boolean(failure?.[SERVER_ANSWERED]),
+      [ASKED_TO_WAIT]: Boolean(failure?.[ASKED_TO_WAIT]),
+      ...(failure?.[RETRY_AFTER_MS] != null ? { [RETRY_AFTER_MS]: failure[RETRY_AFTER_MS] } : {}),
       message:
         quota.note ??
         waiting ??
@@ -177,7 +182,14 @@ export async function collectClaudeCodeUsage(env = process.env) {
     return {
       ...provider,
       state: missing?.state ?? "ready",
-      ...(missing ? { retryable: missing.retryable, [SERVER_ANSWERED]: missing[SERVER_ANSWERED] } : {}),
+      ...(missing
+        ? {
+            retryable: missing.retryable,
+            [SERVER_ANSWERED]: missing[SERVER_ANSWERED],
+            [ASKED_TO_WAIT]: missing[ASKED_TO_WAIT],
+            ...(missing[RETRY_AFTER_MS] != null ? { [RETRY_AFTER_MS]: missing[RETRY_AFTER_MS] } : {}),
+          }
+        : {}),
       message: quota.note ?? waiting ?? (
         !hasQuota && estimates.length === 0
           ? "No Claude Code token usage recorded on this machine in the last 7 days."
@@ -191,7 +203,7 @@ export async function collectClaudeCodeUsage(env = process.env) {
     };
   } catch (error) {
     console.warn(
-      `Claude Code session-log token estimate failed: ${error?.message || error}`,
+      `Claude Code session-log token estimate failed: ${sanitizeErrorText(error?.message) || "unknown error"}`,
     );
     return {
       ...provider,

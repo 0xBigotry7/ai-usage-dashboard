@@ -153,7 +153,7 @@ function portraits(service){
           cache.set(r.avatar,loaded);
         }
         const url=cache.get(r.avatar);
-        if(enabled&&url?.startsWith('data:image/')){
+        if(enabled&&typeof url==='string'&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url)){
           const image=el(tile,'img');image.alt='';image.src=url;image.onerror=()=>image.remove();
         }
       });
@@ -556,24 +556,32 @@ function library(root,db,t) {
 
 // The contribution total is authoritative. Never add client or model splits to it.
 export function publicDays(input) {
+  if(!input||!Array.isArray(input.contributions))throw Error();
   const rows=[],utc={},mix=[],seen=new Set();
   for(const d of input.contributions){
-    if(!/^\d{4}-\d\d-\d\d$/.test(d.date) || day(Date.parse(d.date))!==d.date || seen.has(d.date))throw Error();
+    if(!d||typeof d!=='object'||typeof d.date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(d.date)||
+       !Number.isFinite(Date.parse(d.date))||day(Date.parse(d.date))!==d.date||seen.has(d.date))throw Error();
     seen.add(d.date);
-    const total=d.totals.tokens;
+    const total=d.totals?.tokens;
     if(!Number.isSafeInteger(total)||total<0)throw Error();
     if(!total)continue;
     utc[d.date]=total;
     const b=d.tokenBreakdown??{};
     // Some public days have a zero placeholder despite populated client counts.
-    const clients=d.clients??[];
-    const messages=d.totals.messages>0?d.totals.messages:
-      clients.length&&clients.every(x=>Number.isSafeInteger(x.messages)&&x.messages>=0)
+    const clients=Array.isArray(d.clients)?d.clients:[];
+    const messages=Number.isSafeInteger(d.totals.messages)&&d.totals.messages>0?d.totals.messages:
+      clients.length&&clients.every(x=>x&&Number.isSafeInteger(x.messages)&&x.messages>=0)
         ?clients.reduce((sum,x)=>sum+x.messages,0):undefined;
-    mix.push({date:d.date,total,cost:d.totals.cost>=0?d.totals.cost:undefined,messages,input:b.input,cache:b.cacheRead,output:b.output,write:b.cacheWrite,reasoning:b.reasoning,exclusive:true});
-    for(const c of d.clients??[])for(const [model,m] of Object.entries(c.models??{})){
-      if(Number.isSafeInteger(m.tokens)&&m.tokens>0)rows.push({date:d.date,model,source:String(c.client),total:m.tokens,
-        messages:m.messages,cost:m.cost>=0?m.cost:undefined,input:m.input,cache:m.cacheRead,write:m.cacheWrite,output:m.output,reasoning:m.reasoning,exclusive:true});
+    const dayCost=Number.isFinite(d.totals.cost)&&d.totals.cost>=0?d.totals.cost:undefined;
+    mix.push({date:d.date,total,cost:dayCost,messages,input:b.input,cache:b.cacheRead,output:b.output,write:b.cacheWrite,reasoning:b.reasoning,exclusive:true});
+    for(const c of clients){
+      if(!c||typeof c!=='object')continue;
+      for(const [model,m] of Object.entries(c.models??{})){
+        if(m&&typeof m==='object'&&Number.isSafeInteger(m.tokens)&&m.tokens>0)rows.push({date:d.date,model,source:String(c.client),total:m.tokens,
+          messages:Number.isSafeInteger(m.messages)&&m.messages>=0?m.messages:undefined,
+          cost:Number.isFinite(m.cost)&&m.cost>=0?m.cost:undefined,
+          input:m.input,cache:m.cacheRead,write:m.cacheWrite,output:m.output,reasoning:m.reasoning,exclusive:true});
+      }
     }
   }
   return {rows,utc,mix,name:input.user?.displayName,username:input.user?.username,avatarId:input.user?.avatarId??null,
@@ -1586,10 +1594,11 @@ function devices(root,rows,r,t){
 // Tokscale graph v4 uses five disjoint counters. Keep only date, client and
 // total. Never add imported counters to Dashboard rows or pass them to ranks.
 const auditNames={codex:'Codex',claude:'Claude Code',kimi:'Kimi','antigravity-cli':'Antigravity CLI'};
-const auditSource=source=>({
+const auditAliases=Object.assign(Object.create(null),{
   'Codex':'codex','Claude Code':'claude','Kimi':'kimi','Kimi Code':'kimi',
   antigravity:'antigravity-cli'
-})[source]??source;
+});
+const auditSource=source=>auditAliases[source]??source;
 export function parseAuditGraph(data){
   if(!Array.isArray(data?.contributions)||data.contributions.length>20000||
      !data.meta||!data.summary)throw Error('graph');
@@ -1600,19 +1609,19 @@ export function parseAuditGraph(data){
     return n;
   };
   for(const d of data.contributions){
-    if(typeof d.date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(d.date)||
-       day(Date.parse(d.date))!==d.date||dates.has(d.date)||!Array.isArray(d.clients))throw Error('date');
+    if(!d||typeof d!=='object'||typeof d.date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(d.date)||
+       !Number.isFinite(Date.parse(d.date))||day(Date.parse(d.date))!==d.date||dates.has(d.date)||!Array.isArray(d.clients))throw Error('date');
     dates.add(d.date);
     const daily=new Map();
     let subtotal=0;
     for(const x of d.clients){
-      if(typeof x.client!=='string'||!x.client)throw Error('client');
+      if(!x||typeof x!=='object'||typeof x.client!=='string'||!x.client||!x.tokens||typeof x.tokens!=='object')throw Error('client');
       const n=['input','output','cacheRead','cacheWrite','reasoning'].reduce((v,k)=>v+count(x.tokens[k]),0);
       subtotal=count(subtotal+n);
       if(!Object.hasOwn(auditNames,x.client)){ignored+=n;continue;}
       daily.set(x.client,(daily.get(x.client)??0)+n);
     }
-    if(subtotal!==count(d.totals.tokens))throw Error('day total');
+    if(!d.totals||typeof d.totals!=='object'||subtotal!==count(d.totals.tokens))throw Error('day total');
     total=count(total+subtotal);
     for(const [source,value] of daily)if(value)rows.push({source,date:d.date,total:value});
   }
@@ -1893,7 +1902,7 @@ export function mount(data,db,service) {
     // A portrait is a request to GitHub: only after "Load GitHub avatars".
     if(!portraitsUI.on()||!avatarId||!/^\d{1,16}$/.test(avatarId)||!service?.avatar)return;
     const apply=url=>{
-      if(tile.isConnected&&url?.startsWith('data:image/')){
+      if(tile.isConnected&&typeof url==='string'&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url)){
         const img=el(tile,'img');img.alt='';img.src=url;img.onerror=()=>img.remove();
       }
     };

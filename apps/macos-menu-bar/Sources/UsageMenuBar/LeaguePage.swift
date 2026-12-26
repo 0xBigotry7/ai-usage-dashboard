@@ -43,7 +43,12 @@ private enum LeagueReader {
 
     static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false) async throws -> LeagueReport {
         let origin = "http://127.0.0.1:4317"
-        let session = URLSession(configuration: .ephemeral)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         var report = LeagueReport()
         for id in selected.sorted() where labels[id] != nil {
@@ -66,6 +71,7 @@ private enum LeagueReader {
             report.reach[id] = part.completeSince
             report.retainedDates?.append(contentsOf: part.retainedDates ?? [])
         }
+        report.retainedDates = Array(Set(report.retainedDates ?? [])).sorted()
         return report
     }
 }
@@ -185,6 +191,7 @@ struct LeaguePage: View {
     @State private var card: String?
     @State private var revision = UUID()
     @State private var busy = false
+    @State private var loadTask: Task<Void, Never>?
     @State private var showSources = false
     @State private var scanned = false
     @State private var message = ""
@@ -221,6 +228,10 @@ struct LeaguePage: View {
             }
         }
         .disclosureGroupStyle(WholeLineDisclosure())
+        .onDisappear {
+            loadTask?.cancel()
+            loadTask = nil
+        }
     }
 
     @ViewBuilder private var reportBody: some View {
@@ -271,11 +282,11 @@ struct LeaguePage: View {
             Button(tr("Delete saved history for selected tools…")) { confirmErase = true }
                 .disabled(selected.isEmpty || busy)
                 .confirmationDialog(tr("Delete selected League history and backup? Original logs are untouched."),isPresented:$confirmErase,titleVisibility:.visible) {
-                    Button(tr("Delete history"),role:.destructive) { Task { await load(erase:true) } }
+                    Button(tr("Delete history"),role:.destructive) { startLoad(erase:true) }
                 }
             Toggle(tr("Include all retained logs"),isOn:$fullHistory).toggleStyle(.checkbox).disabled(busy)
             HStack {
-                Button(tr("Read selected logs")) { Task { await load() } }
+                Button(tr("Read selected logs")) { startLoad() }
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
                 Button(tr("Import device…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
@@ -291,6 +302,9 @@ struct LeaguePage: View {
         panel.allowedContentTypes=[.json]
         guard panel.runModal() == .OK, let url=panel.url else {return}
         do {
+            if let fileSize = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, fileSize > 20_000_000 {
+                throw URLError(.dataLengthExceedsMaximum)
+            }
             let data=try Data(contentsOf:url,options:.mappedIfSafe)
             guard data.count<=20_000_000 else {throw URLError(.dataLengthExceedsMaximum)}
             let file=try JSONDecoder().decode(LeagueReport.self,from:data)
@@ -309,7 +323,8 @@ struct LeaguePage: View {
                 guard LeagueReader.labels[x.source] != nil, x.total>0,
                       x.date<=today,let parsed=parser.date(from:x.date),parser.string(from:parsed)==x.date,
                       nums.allSatisfy({(0...10_000_000_000_000).contains($0)}),
-                      nums[1]+nums[2]+nums[3]<=x.total,nums[4]<=nums[2],
+                      nums[1]+nums[2]+nums[3]<=x.total,
+                      x.reasoning == nil || (x.output != nil && nums[4] <= nums[2]),
                       x.key?.range(of:#"^[a-f0-9]{32}$"#,options:.regularExpression) != nil,
                       x.model.range(of:#"^[a-zA-Z0-9._-]{1,80}$"#,options:.regularExpression) != nil
                 else {throw URLError(.cannotDecodeContentData)}
@@ -330,18 +345,29 @@ struct LeaguePage: View {
         } catch {message=tr("Invalid League export")}
     }
 
+    private func startLoad(erase: Bool = false) {
+        loadTask?.cancel()
+        loadTask = Task {
+            await load(erase: erase)
+            if !Task.isCancelled { loadTask = nil }
+        }
+    }
+
     private func load(erase: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
             report = try await LeagueReader.read(selected,history:fullHistory,retain:retain,erase:erase)
+            guard !Task.isCancelled else { return }
             scanned = !erase
             revision = UUID()
             showSources=false
             date = Date()
             message = erase ? tr("History deleted") : tr("Last read %@",localDateTime(date))
         } catch {
-            message = tr("Read failed. Check source settings. Previous results retained.")
+            if !Task.isCancelled {
+                message = tr("Read failed. Check source settings. Previous results retained.")
+            }
         }
     }
 
@@ -354,7 +380,7 @@ struct LeaguePage: View {
                 Text(tr("Sources")).tag(false)
                 Text(tr("Models")).tag(true)
             }.labelsHidden().pickerStyle(.segmented)
-            ForEach(groups.keys.sorted { groups[$0]! > groups[$1]! }, id: \.self) { key in
+            ForEach(groups.keys.sorted { groups[$0]! != groups[$1]! ? groups[$0]! > groups[$1]! : $0 < $1 }, id: \.self) { key in
                 let count = groups[key]!
                 VStack(spacing: 5) {
                     HStack { Text(key); Spacer(); Text(count.formatted(.number.locale(AppLanguage.current.locale))).monospacedDigit() }

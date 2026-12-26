@@ -1,5 +1,11 @@
 import { hostname } from "node:os";
-import { expectAnswer, fetchJson, HUB_VERSION, providerError } from "../shared.mjs";
+import { expectAnswer, HUB_VERSION, providerError } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  stripTerminalStyling,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 
 const OPENAI_API = {
   id: "openai-api",
@@ -27,13 +33,14 @@ export function normalizeOpenAIAdminUsage(
   payload,
   updatedAt = new Date().toISOString(),
 ) {
+  expectAnswer(Array.isArray(payload?.data));
   const byModel = new Map();
   let totalTokens = 0;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let requestCount = 0;
 
-  for (const bucket of payload?.data || []) {
+  for (const bucket of payload.data) {
     const results = bucket?.results ?? [];
     expectAnswer(Array.isArray(results));
     for (const result of results) {
@@ -43,7 +50,10 @@ export function normalizeOpenAIAdminUsage(
       const outputTokens = safeCount(result?.output_tokens);
       const tokens = inputTokens + outputTokens;
       const requests = safeCount(result?.num_model_requests);
-      const model = String(result?.model || "unattributed").slice(0, 80);
+      const model = stripTerminalStyling(String(result?.model || "unattributed"))
+        .replace(/\n+/g, " ")
+        .trim()
+        .slice(0, 80) || "unattributed";
       const current = byModel.get(model) || {
         tokens: 0,
         inputTokens: 0,
@@ -128,6 +138,20 @@ export async function collectOpenAIAdminUsage(env = process.env) {
     result.tokenUsage = null;
     return result;
   }
+  if (!isSafeHeaderValue(adminKey)) {
+    return {
+      ...providerError(
+        OPENAI_API,
+        new Error("OPENAI_ADMIN_KEY contains invalid characters. Re-copy the key without spaces or line breaks."),
+        "OpenAI Organization Usage API",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+      tokenEstimates: [],
+    };
+  }
 
   try {
     const endpoint = new URL(DEFAULT_USAGE_URL);
@@ -150,7 +174,11 @@ export async function collectOpenAIAdminUsage(env = process.env) {
     for (let page = 0; page < MAX_USAGE_PAGES; page += 1) {
       const pageUrl = new URL(endpoint);
       if (pageCursor) pageUrl.searchParams.set("page", pageCursor);
-      const payload = await fetchJson(pageUrl, { headers });
+      const payload = await fetchProviderJson(
+        pageUrl,
+        { headers },
+        { maxBytes: 2 * 1024 * 1024 },
+      );
       expectAnswer(Array.isArray(payload?.data));
       data.push(...payload.data);
       if (!payload?.has_more || !payload?.next_page) break;
@@ -158,7 +186,7 @@ export async function collectOpenAIAdminUsage(env = process.env) {
     }
     return normalizeOpenAIAdminUsage({ data }, updatedAt);
   } catch (error) {
-    return {
+    return withRetryAfter({
       ...providerError(
         OPENAI_API,
         error,
@@ -167,6 +195,6 @@ export async function collectOpenAIAdminUsage(env = process.env) {
       ),
       tokenUsage: null,
       tokenEstimates: [],
-    };
+    }, error);
   }
 }

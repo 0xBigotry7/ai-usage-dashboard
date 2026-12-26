@@ -25,7 +25,10 @@ export async function collectExampleUsage(env = process.env) {
 }
 ```
 
-Register it in `collector/providers/index.mjs`.
+Register it in `collector/providers/index.mjs`. Add the exact public file
+path to the `files` array in `package.json`. Keep machine-specific adapters
+outside `collector/` since it also ships inside the Mac app. See
+[package checks](macos-release.md#package-checks).
 
 ## Required behavior
 

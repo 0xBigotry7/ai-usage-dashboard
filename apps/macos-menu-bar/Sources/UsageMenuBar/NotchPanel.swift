@@ -35,7 +35,7 @@ enum NotchMetrics {
 
     // Five cards across, or as much of that as the screen has room for.
     static func openWidth(scale: CGFloat, screenWidth: CGFloat) -> CGFloat {
-        min(max(640, railWidth(cards: 5, scale: scale) + 2 * sideInset), screenWidth - 24)
+        min(max(640, railWidth(cards: 5, scale: scale) + 2 * sideInset), max(320, screenWidth - 24))
     }
 }
 
@@ -67,12 +67,15 @@ struct NotchIsland: View {
     @ObservedObject var state: NotchState
     // Opens the app's window: at a plan's page, or where it was.
     let openWindow: (PanelPage?) -> Void
+    var openSettings: () -> Void = {}
+    @ObservedObject private var updates = Updater.shared
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
     @State private var pointedCard: String?
     @State private var cardLanding: Landing?
     @State private var movingStack: String?
     @State private var pointedBalance: String?
+    @State private var openPointed = false
     // The system's light or dark; the panel's window follows it.
     @Environment(\.colorScheme) private var systemScheme
     // With Reduce Motion on, the panel and its ears fade instead of moving.
@@ -178,6 +181,8 @@ struct NotchIsland: View {
         // The limit on the first line of the card, in the order the user keeps.
         let order = KeptOrder.decode(UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
         let ring = provider.gauge?.value.flatMap { gaugeArranged($0, order: order).rows.first?.ring }
+        let expired = ring.flatMap { ringResetDate($0) }.map { $0 <= Date() } ?? false
+        let stale = provider.isStale(forExpiredWindow: expired)
         let color = (ring?.usedPercent ?? 0) >= alertAtUsed ? gaugeAlertColor : tint
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -194,12 +199,16 @@ struct NotchIsland: View {
             Color.clear.frame(width: state.notchWidth)
 
             HStack(spacing: 5) {
+                if stale || provider.olderReading {
+                    Image(systemName: "clock").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(stale ? Color.orange : Color.secondary)
+                }
                 RingMark(remaining: ring?.remainingPercent ?? 0, color: color, lineWidth: 2.6).frame(width: 12, height: 12)
-                Text(formatPercent(ring?.remainingPercent)).monospacedDigit()
+                Text((expired ? tr("Prior") + " " : "") + formatPercent(ring?.remainingPercent)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(color)
             // Dimmed as on its card: an old reading is not what is left now.
-            .opacity(provider.isStale ? 0.45 : 1)
+            .opacity(stale ? 0.45 : 1)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
             .padding(.trailing, 14)
         }
@@ -209,7 +218,7 @@ struct NotchIsland: View {
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([provider.name, tr("%@ remaining", formatPercent(ring?.remainingPercent))]
-            + (provider.isStale ? [tr("Stale data")] : [])).joined(separator: ", "))
+            + (stale ? [tr("Stale data")] : [])).joined(separator: ", "))
     }
 
     // The source's short name, whose mark carries the account's number; for a
@@ -226,7 +235,7 @@ struct NotchIsland: View {
                 Text(store.displayMark)
                     .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
                 Spacer()
-                Text(updatedText).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary).lineLimit(1)
+                Text(updatedText).font(.system(size: 12 * state.scale)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 RailArrows(offset: $railOffset, maxOffset: railMax, scale: state.scale)
             }
             .frame(height: state.notchHeight)
@@ -275,24 +284,39 @@ struct NotchIsland: View {
             if !prepaid.isEmpty {
                 Text(tr("Pay-as-you-go")).foregroundStyle(.secondary)
                 ForEach(prepaid) { provider in
-                    HStack(spacing: 6) {
-                        GlassLogo(provider: provider, size: 22 * state.scale, playing: pointedBalance == provider.id)
-                        Text(provider.name).fontWeight(.semibold)
-                        Text(provider.balance.map { formatBalance($0) } ?? "—")
-                            .fontWeight(.semibold).monospacedDigit()
-                            .foregroundStyle(BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: !byDay))
-                            .opacity(provider.isStale ? 0.45 : 1)
+                    Button { openWindow(.prepaid) } label: {
+                        HStack(spacing: 6) {
+                            GlassLogo(provider: provider, size: 22 * state.scale, playing: pointedBalance == provider.id)
+                            Text(provider.name).fontWeight(.semibold).lineLimit(1)
+                            Text(provider.balance.map { formatBalance($0) } ?? "—")
+                                .fontWeight(.semibold).monospacedDigit()
+                                .foregroundStyle(BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: !byDay))
+                                .opacity(provider.isStale ? 0.45 : 1)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                     .onHover { inside in
                         if inside { pointedBalance = provider.id } else if pointedBalance == provider.id { pointedBalance = nil }
                     }
+                    .help(tr("View %@ balance and collection details", provider.name))
+                    .accessibilityLabel("\(provider.name), \(provider.balance.map { formatBalance($0) } ?? "—")")
                 }
             }
             Spacer()
+            if let pill = UpdatePillState(updater: updates) {
+                CompactUpdatePill(state: pill, scale: state.scale) {
+                    if pill.canDirectInstall && updates.canInstallDirectly {
+                        Task { await updates.installAvailableUpdate() }
+                    } else {
+                        openSettings()
+                    }
+                }
+            }
             Button(tr("Open %@", store.displayName)) { openWindow(nil) }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(openPointed ? .primary : .secondary)
+                .onHover { openPointed = $0 }
         }
         .font(.system(size: 12 * state.scale))
         .frame(height: NotchMetrics.footerHeight * state.scale)
@@ -423,10 +447,18 @@ final class NotchPanelController {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         // The panel follows the system's light and dark: it is glass by day.
-        let host = NSHostingView(rootView: NotchIsland(store: store, state: state, openWindow: { [weak self, store] page in
-            self?.setOpen(false)
-            store.openWindow(at: page)
-        }).modifier(SpeaksChosenLanguage()))
+        let host = NSHostingView(rootView: NotchIsland(
+            store: store,
+            state: state,
+            openWindow: { [weak self, store] page in
+                self?.setOpen(false)
+                store.openWindow(at: page)
+            },
+            openSettings: { [weak self, store] in
+                self?.setOpen(false)
+                store.openWindow(at: .settings, section: .general)
+            }
+        ).modifier(SpeaksChosenLanguage()))
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
@@ -501,8 +533,9 @@ final class NotchPanelController {
             width: state.panelWidth + 2 * NotchMetrics.margin,
             height: NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) + NotchMetrics.margin
         )
+        let centerX = place.clampedPanelMidX(panelWidth: state.panelWidth)
         panel.setFrame(
-            NSRect(x: place.midX - size.width / 2, y: place.top - size.height, width: size.width, height: size.height),
+            NSRect(x: centerX - size.width / 2, y: place.top - size.height, width: size.width, height: size.height),
             display: true
         )
     }
@@ -543,7 +576,8 @@ final class NotchPanelController {
 
         if state.isOpen {
             let height = NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale)
-            let body = NSRect(x: place.midX - state.panelWidth / 2, y: place.top - height, width: state.panelWidth, height: height + 2)
+            let centerX = place.clampedPanelMidX(panelWidth: state.panelWidth)
+            let body = NSRect(x: centerX - state.panelWidth / 2, y: place.top - height, width: state.panelWidth, height: height + 2)
                 .insetBy(dx: -8, dy: -8)
             // A drag that leaves the panel is still a drag on the panel.
             if body.contains(point) || NSEvent.pressedMouseButtons != 0 || now < holdUntil {

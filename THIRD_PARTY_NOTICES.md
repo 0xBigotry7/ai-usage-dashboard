@@ -125,6 +125,27 @@ and of the macOS app.
 `DATA-NOTICES.txt` names the Tokscale revision the data was taken from and
 carries the full notices.
 
+## Public reset feed
+
+None of the upstream reset feeds is bundled in the npm package or the macOS app.
+When the user enables **Reset news and forecasts** in the macOS app, the app
+reads a normalized public feed assembled by the separate Worker in
+`worker/resets/`, which links back to each publisher and primary source post:
+
+- **SI Resets** (<https://si-resets.com/>) — sourced reset announcements and
+  deadlines, licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **AI Resets** (<https://airesets.dev/>, forecasts at
+  <https://airesets.dev/forecast/>) — verified reset announcements and 24- /
+  48-hour forecast models, licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **codex-reset.com** (<https://codex-reset.com/>, developer feed documentation
+  at <https://codex-reset.com/developers/>) — Codex reset timeline, joint
+  cadence probabilities, and dated-commitment announcement scores.
+
+See [`worker/resets/README.md`](worker/resets/README.md#evidence-and-credits)
+and [Attribution and provenance](docs/attribution.md#public-reset-feed).
+
 ## Web dashboard runtime
 
 The built web dashboard under `dist/client/`, which the npm package ships,

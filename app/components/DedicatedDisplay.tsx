@@ -1,7 +1,11 @@
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { formatAge, formatClock } from "../../lib/format";
-import { healthSummary, type ResetLookup } from "../../lib/provider-selectors";
+import {
+  filterDisplayProviders,
+  healthSummary,
+  type ResetLookup,
+} from "../../lib/provider-selectors";
 import { describeLoadFailure, type LoadFailure } from "../../lib/usage-load";
 import type { Provider, UsagePayload } from "../../lib/usage-types";
 import { useWakeLock } from "../hooks/use-wake-lock";
@@ -49,6 +53,7 @@ function fitScreen() {
 export function DedicatedDisplay({
   data,
   providers,
+  allProviders,
   hasProviders,
   resets,
   failure,
@@ -63,6 +68,8 @@ export function DedicatedDisplay({
   data: UsagePayload | null;
   /** Providers currently visible on the dashboard. */
   providers: Provider[];
+  /** Every provider in the snapshot, for explicit `?only=` kiosk filters. */
+  allProviders?: Provider[];
   /** Whether the payload reported any providers at all, visible or hidden. */
   hasProviders: boolean;
   resets: ResetLookup;
@@ -79,7 +86,11 @@ export function DedicatedDisplay({
   onRefresh: () => void;
 }) {
   const [page, setPage] = useState(0);
-  const [{ scale, pageSize }, setScreen] = useState({ scale: 1, pageSize: 3 });
+  const [{ scale, pageSize, measured }, setScreen] = useState({
+    scale: 1,
+    pageSize: 3,
+    measured: false,
+  });
   const [paused, setPaused] = useState(false);
   // A reader who is choosing a page, or pointing at a tile, keeps it.
   const [held, setHeld] = useState(false);
@@ -92,9 +103,17 @@ export function DedicatedDisplay({
     () => true,
   );
   const [clock, setClock] = useState("--:--");
+  const [querySearch, setQuerySearch] = useState("");
 
   useEffect(() => {
-    const update = () => setScreen(fitScreen());
+    const syncSearch = () => setQuerySearch(window.location.search);
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    return () => window.removeEventListener("popstate", syncSearch);
+  }, []);
+
+  useEffect(() => {
+    const update = () => setScreen({ ...fitScreen(), measured: true });
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
@@ -102,11 +121,19 @@ export function DedicatedDisplay({
 
   useEffect(() => {
     // With Reduce Motion on, the pages wait for the reader to turn them.
+    // Safari < 14 kiosks expose addListener/removeListener instead of EventTarget.
+    if (typeof window.matchMedia !== "function") return;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const follow = () => setPaused(motion.matches);
     follow();
-    motion.addEventListener("change", follow);
-    return () => motion.removeEventListener("change", follow);
+    if (typeof motion.addEventListener === "function") {
+      motion.addEventListener("change", follow);
+      return () => motion.removeEventListener("change", follow);
+    }
+    if (typeof motion.addListener === "function") {
+      motion.addListener(follow);
+      return () => motion.removeListener(follow);
+    }
   }, []);
 
   useEffect(() => {
@@ -121,9 +148,14 @@ export function DedicatedDisplay({
     return () => window.clearTimeout(timer);
   }, []);
 
-  const pageCount = Math.max(1, Math.ceil(providers.length / pageSize));
+  const displayProviders = useMemo(
+    () => filterDisplayProviders(providers, querySearch, allProviders),
+    [providers, querySearch, allProviders],
+  );
+
+  const pageCount = Math.max(1, Math.ceil(displayProviders.length / pageSize));
   const activePage = page % pageCount;
-  const visible = providers.slice(
+  const visible = displayProviders.slice(
     activePage * pageSize,
     (activePage + 1) * pageSize,
   );
@@ -154,7 +186,7 @@ export function DedicatedDisplay({
     }
   }
 
-  const health = healthSummary(providers, now);
+  const health = healthSummary(displayProviders, now);
   const problem = failure ? describeLoadFailure(failure, hosted) : null;
   // With a failed load, the tiles show the snapshot from before it.
   const unreachable = Boolean(failure) && Boolean(data);
@@ -181,7 +213,11 @@ export function DedicatedDisplay({
     <section
       className="dedicated-display"
       aria-label="External always-on display"
-      style={{ zoom: scale }}
+      style={
+        measured
+          ? ({ "--display-zoom": scale } as React.CSSProperties)
+          : undefined
+      }
     >
       <header className="display-header">
         <div className="display-brand">
@@ -204,11 +240,11 @@ export function DedicatedDisplay({
                   ? hosted
                     ? "Waiting for data"
                     : "Waiting for collector"
-                  : !providers.length
+                  : !displayProviders.length
                     ? "Nothing to show"
                     : health.stale || health.unavailable
                       ? health.text
-                      : `${providers.length} ${providers.length === 1 ? "source" : "sources"} live`}
+                      : `${displayProviders.length} ${displayProviders.length === 1 ? "source" : "sources"} live`}
             </small>
           </div>
         </div>
@@ -267,6 +303,7 @@ export function DedicatedDisplay({
       <div
         className="display-grid"
         id="main-content"
+        tabIndex={-1}
         style={
           {
             "--display-columns": Math.max(1, visible.length),

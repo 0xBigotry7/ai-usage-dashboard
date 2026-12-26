@@ -23,10 +23,11 @@ balances, and real token counts — collected locally, shown your way.**
 Your AI coding tools each hide usage in a different place. This tool reads
 them all on your own machine and shows one honest picture on three surfaces:
 
-- **macOS app** (macOS 14 or later) — a window, a panel that opens from the
-  notch, a menu bar popover, and a desktop widget, in eight languages;
-- **Browser dashboard** — quota rings, reset countdowns, balances, layered
-  token views, history trends;
+- **macOS app** (macOS 14 or later) — a window with a reset calendar, a panel
+  that opens from the notch, a menu bar popover, and a desktop widget, in eight
+  languages;
+- **Browser dashboard** — quota rings, pace markers, reset countdowns,
+  balances, layered token views, history trends;
 - **Always-on display** — a `/display` view built for 480×320 / 800×480
   screens next to your monitor.
 
@@ -40,17 +41,21 @@ League score yourself: the collector runs on `127.0.0.1`, asks each vendor's
 own tool or billing endpoint for the numbers, and never exports message content
 or puts a provider credential in the repo or the browser.
 
-## Your keys never leave your machine
+## What stays local
 
-Worried a usage tool might phone home with your credentials? This one is
-built so it structurally cannot:
+Provider tools and billing endpoints authenticate requests to their own
+services. The browser and optional sync service receive no provider keys.
+The local API has no password, so other programs and users on this computer
+can read usage. Review [the local API boundaries](docs/security.md#network-boundaries)
+before running it on a shared computer.
 
 - **Local-only by default.** The collector binds `127.0.0.1` and rejects
   requests with a non-loopback `Host` header (`collector/server.mjs`). There
   is no telemetry and no analytics. To read your quotas, the collector contacts
   only the providers you use. The macOS app also asks GitHub for the latest
   release once a day; set **General › When a new version is out** to **Only
-  on request** to stop that. AI Usage League is off until you turn it on. It
+  on request** to stop that. **Reset news and forecasts** in the macOS app is
+  off until you turn it on. AI Usage League is off until you turn it on, and
   asks before it downloads
   [public standings](docs/league.md#global-board) from tokscale.ai,
   viberank.app and clawdboard.ai.
@@ -74,28 +79,34 @@ built so it structurally cannot:
   prompts, or raw logs (`lib/remote-usage.ts`, enforced by tests), and local
   paths and email addresses are taken out of error messages before they are
   sent (`collector/outbound-snapshot.mjs`).
-- **It's MIT-licensed and small.**
-  `grep -rn "https://" collector/ --include="*.mjs"` lists every address the
-  collector and its League page know, in about 25 lines; the vendors' own
-  tools make their own requests. Audit it in an afternoon.
 
 ## Quick start
 
-Requirements: macOS or Linux, Node.js 22.13+.
+For the published package, use macOS or Linux with Node.js 22.13 or newer.
+Run these commands in a terminal.
 
 ```bash
-npx ai-usage-hub            # on npm since v0.10.1
+node --version
+npx ai-usage-hub@latest
 ```
 
-This starts the local collector, serves the dashboard, and opens your
-browser. On a Mac with Apple silicon, `npx ai-usage-hub menubar` puts the
-bundled macOS app in `~/Applications` and opens it.
+The terminal prints the dashboard URL and opens <http://localhost:3000>.
+Leave it running while you use the page. Press **Ctrl-C** to stop. Use
+`npx ai-usage-hub@latest --no-open` to open the page yourself. If port 3000
+is busy, try `PORT=3100 npx ai-usage-hub@latest`. The collector uses
+`127.0.0.1:4317` by default (override with `USAGE_HUB_PORT` if another tool
+uses 4317; the local web server passes that port through automatically).
+Check live quotas or inspect local health from any terminal with
+`npx ai-usage-hub status [--json]` and `npx ai-usage-hub doctor [--json]`.
 
 <img src="docs/images/web-dashboard.png" alt="The web dashboard: a line of sources, today's token totals, and a card per subscription with a ring for the week and a bar for each limit" width="880">
 
 *The web dashboard, on made-up data.*
 
-Or from source:
+### Run from source
+
+Use Node.js 22.19+ for the locked build tools. Version 24.x is a good
+choice. Quit an existing collector first, including the one in the Mac app.
 
 ```bash
 git clone https://github.com/0xBigotry7/ai-usage-dashboard.git
@@ -104,10 +115,11 @@ npm ci
 npm run local
 ```
 
-Open <http://localhost:3000>. If you already use the Codex or Claude Code
-CLI on this machine, real data appears on the first load — no configuration.
-For Claude Code that is token counts at first; its plan limits take
-[one more setting](docs/configuration.md#subscription-quota-opt-in).
+Open <http://localhost:3000>. A signed-in Codex CLI or existing Claude Code
+logs can supply the first readings. Claude Code starts with token counts.
+For its plan limits, [choose the executable](docs/configuration.md#subscription-quota-opt-in).
+See [first run, updates and removal](docs/configuration.md#first-run-updates-and-removal)
+if the page stays empty or you already have a Mac app installed.
 
 Optional providers take one command each — no clone needed:
 
@@ -122,10 +134,16 @@ From a source checkout, `npm run configure:kimi` and
 ## The macOS app
 
 ```bash
-npx ai-usage-hub menubar        # the prebuilt app, for Apple silicon
+npx ai-usage-hub@latest menubar   # Apple silicon, macOS 14+
 ```
 
-Or build it yourself:
+The command opens an existing copy in `/Applications` if present. Otherwise it
+installs or upgrades the copy in `~/Applications`. The downloadable app is
+ad-hoc signed. Review the [signing notes](docs/macos-release.md) before first
+launch. The web dashboard works on Intel Macs too.
+
+To build for your own Mac, use the source checkout above with a Swift
+toolchain and the macOS SDK.
 
 ```bash
 npm run build:menubar
@@ -140,7 +158,36 @@ Developer membership to build and use it; builds are ad-hoc signed, so read
 [macOS packaging and signing](docs/macos-release.md) before handing one to
 someone else.
 
-To look around without connecting anything, run `npm run menubar -- --demo`.
+From a checkout, `npm run menubar -- --demo` opens an offline walkthrough
+using synthetic readings. It needs no account or running collector.
+
+### Reset calendar and time markers
+
+The dot on each ring shows the allowance that would remain at an even pace.
+Hover to compare. Halfway through a week, 40% remaining means you have used
+10 percentage points more than an even pace. Hide the dots under **Settings ›
+Appearance › Show time markers on quota rings**. In the browser use
+**Manage › Time markers on rings**. A day-only reading cannot place a dot
+on the clock. A nominal monthly span has an approximation sign until both
+billing boundaries are known.
+
+[**Reset calendar**](apps/macos-menu-bar/README.md#reset-calendar) shows upcoming account deadlines and recoveries observed
+on this Mac over the past 30 days. It works with local history alone.
+**Settings › General › Reset news and forecasts** is off by default. When
+enabled, the app requests a [shared public feed](worker/resets/README.md)
+about every five minutes while collecting. The service sees your IP address.
+It receives no account, usage or credentials. Platform forecasts cover the
+next 24 or 48 hours. Your own countdown still follows the provider reading.
+
+A gold diamond marks a corroborated Codex announcement with a score of 90%
+or higher and a deadline within 48 hours, before your normal weekly reset.
+That score describes the announcement. A confirmed early recovery clears
+the marker for that account alone. The marker also disappears when the
+deadline passes, the feed becomes unavailable or a public observation arrives.
+Check the account reading before assuming the allowance has returned.
+
+Try `npm run menubar -- --demo --demo-reset-feed` for a simulated feed.
+The [changelog](CHANGELOG.md) lists what is available in published versions.
 
 ### Cards that show what will stop you
 
@@ -172,7 +219,7 @@ you choose **Other places › Notch panel**.
 <img src="docs/images/source-detail.png" alt="The Claude Code page: its rings, each limit with its reset time, a seven-day trend, and today's tokens" width="880">
 
 The window lists its pages down the side: the overview, each source,
-pay-as-you-go balances, token usage, history, and the settings. A source's page
+pay-as-you-go balances, token usage, history, reset calendar, and the settings. A source's page
 has every limit, the pace you are on, the trend over a day, a week or a month,
 and the tokens recorded on this Mac.
 
@@ -357,6 +404,7 @@ collector/            History and token estimators
 lib/                  Snapshot sanitization and viewer authentication
 db/ + drizzle/        D1 schema and migration
 worker/               Cloudflare Worker entry point
+worker/resets/        Optional public reset feed, deployed separately
 league/               Optional service behind the League's community standings
 bin/                  The `ai-usage-hub` command
 scripts/              Local configuration and build scripts
@@ -370,6 +418,7 @@ tests/                Normalization, estimation, security, and render tests
 - [The macOS app, page by page](apps/macos-menu-bar/README.md)
 - [AI Usage League](docs/league.md)
 - [Architecture and data flow](docs/architecture.md)
+- [Reset detection, forecasts and data credits](docs/architecture.md#account-resets-and-public-forecasts)
 - [External display and kiosk setup](docs/external-display.md)
 - [macOS packaging, signing, and Homebrew](docs/macos-release.md)
 - [Configuration and Cloudflare deployment](docs/configuration.md)
@@ -385,8 +434,9 @@ windows stay visibly missing. Bundled provider artwork comes from
 [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)
 (MIT), stored locally. Product names and logos belong to their owners.
 AI Usage Dashboard is not affiliated with OpenAI, Anthropic, xAI, Google,
-Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare, CodexBar,
-Lobe Icons, or ccusage.
+Meta, Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare,
+CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets,
+AI Resets, or codex-reset.com.
 
 ## License
 

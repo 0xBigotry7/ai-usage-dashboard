@@ -22,7 +22,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
     partial: false,
     add(session, ms, raw, total, cache, output, write, reasoning, last, reset) {
       const date = day(ms);
-      const modelId = raw
+      const modelId = String(raw ?? '')
         .toLowerCase()
         .replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, '');
       const model = modelBucket(modelId);
@@ -41,7 +41,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
         output: 0,
         write: 0,
       };
-      if (Number.isSafeInteger(reasoning) && reasoning>=0 && reasoning<=output)
+      if (output !== null && Number.isSafeInteger(reasoning) && reasoning>=0 && reasoning<=output)
         row.reasoning=(row.reasoning??0)+reasoning;
       if (source === 'codex') row.check = recordTurnCheck(row.check, total, last, reset);
       row.total += total;
@@ -111,15 +111,82 @@ const text = (s, limit) =>
 // more than a day, which allows for a clock that is set wrong.
 const moment = (s, now) =>
   typeof s === 'string' && Date.parse(s) >= Date.UTC(2020) && Date.parse(s) <= now + 86400000 ? s : null;
+const isoDay = (s) => (typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) ? s : null);
+const stripProto = (key, value) => (key === '__proto__' || key === 'constructor' || key === 'prototype') ? undefined : value;
+async function readJsonBody(response, maxBytes) {
+  if (response.body === undefined && typeof response.json === 'function') return response.json();
+  const declared = Number(response.headers?.get?.('content-length'));
+  if (!response.body || declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw Error('Oversized response');
+  }
+  let raw = '', size = 0;
+  const decoder = new TextDecoder();
+  try {
+    for await (const chunk of response.body) {
+      size += chunk.byteLength ?? chunk.length;
+      if (size > maxBytes) throw Error('Oversized response');
+      raw += decoder.decode(chunk, { stream: true });
+    }
+  } catch (error) {
+    await response.body.cancel().catch(() => {});
+    throw error;
+  }
+  return JSON.parse(raw + decoder.decode(), stripProto);
+}
+function cleanContribution(d) {
+  if (!d || typeof d !== 'object' || !isoDay(d.date) || count(d.totals?.tokens) === null) return null;
+  const totals = { tokens: d.totals.tokens };
+  if (amount(d.totals.cost) !== null) totals.cost = d.totals.cost;
+  if (count(d.totals.messages) !== null) totals.messages = d.totals.messages;
+  const out = { date: d.date, totals };
+  if (d.tokenBreakdown && typeof d.tokenBreakdown === 'object') {
+    const b = {};
+    for (const k of ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning']) {
+      if (count(d.tokenBreakdown[k]) !== null) b[k] = d.tokenBreakdown[k];
+    }
+    if (Object.keys(b).length) out.tokenBreakdown = b;
+  }
+  if (Array.isArray(d.clients)) {
+    out.clients = d.clients.slice(0, 50).filter((c) => c && typeof c === 'object').map((c) => {
+      const client = { client: text(c.client, 80) ?? '' };
+      if (count(c.messages) !== null) client.messages = c.messages;
+      if (c.models && typeof c.models === 'object' && !Array.isArray(c.models)) {
+        const models = {};
+        for (const [k, m] of Object.entries(c.models).slice(0, 200)) {
+          const name = text(k, 120);
+          if (!name || !m || typeof m !== 'object' || count(m.tokens) === null) continue;
+          const entry = { tokens: m.tokens };
+          if (count(m.messages) !== null) entry.messages = m.messages;
+          if (amount(m.cost) !== null) entry.cost = m.cost;
+          for (const f of ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning']) {
+            if (count(m[f]) !== null) entry[f] = m[f];
+          }
+          models[name] = entry;
+        }
+        if (Object.keys(models).length) client.models = models;
+      }
+      return client;
+    });
+  }
+  return out;
+}
 // The handle in the body of `me`: null takes the mark away, undefined is no answer.
 async function handle(req) {
-  let body = '';
+  const chunks = [];
+  let size = 0;
   for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 1000) return undefined;
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    size += buf.length;
+    if (size > 1000) return undefined;
+    chunks.push(buf);
   }
   try {
-    const { name } = JSON.parse(body);
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const keys = Object.keys(parsed);
+    if (keys.length !== 1 || keys[0] !== 'name') return undefined;
+    const { name } = parsed;
     return name === null || validName(name) ? name : undefined;
   } catch {
     return undefined;
@@ -130,7 +197,8 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  const framePorts = [...new Set([3000, Number(process.env.PORT) || 3000])];
+  const envPort = Number(process.env.PORT);
+  const framePorts = [...new Set([3000, Number.isInteger(envPort) && envPort >= 1 && envPort <= 65535 ? envPort : 3000])];
   const dashboards = framePorts.flatMap((port) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
   const frameOrigins = dashboards.join(' ');
   res.setHeader(
@@ -163,7 +231,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
           : 'text/javascript';
     const file = await readFile(new URL(assets.get(path), import.meta.url));
     res.writeHead(200, { 'Content-Type': path === 'install-qr.png' ? 'image/png' : type + '; charset=utf-8' });
-    res.end(file);
+    res.end(req.method === 'HEAD' ? undefined : file);
     return;
   }
   const page = /^page\/(all|\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d)\/([1-9]\d{0,2})$/.exec(path);
@@ -175,7 +243,10 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
   const fromDashboard = path === 'tokscale/off' && dashboards.includes(req.headers.origin);
-  if (fromDashboard) res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+  if (fromDashboard) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    res.setHeader('Vary', 'Origin');
+  }
   if (
     (req.headers.origin !== url.origin && !fromDashboard) ||
     req.headers['x-league-local'] !== 'scan' ||
@@ -190,12 +261,15 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
         credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000),
       });
       const type=response.headers.get('content-type');
-      if(!response.ok||!['image/png','image/jpeg','image/webp'].includes(type))return fail(502);
+      if(!response.ok||!response.body||!['image/png','image/jpeg','image/webp'].includes(type)){
+        await response.body?.cancel().catch(()=>{});
+        return fail(502);
+      }
       const chunks=[];
       let size=0;
       for await(const chunk of response.body){
-        size+=chunk.length;
-        if(size>300000)return fail(502);
+        size+=chunk.byteLength??chunk.length;
+        if(size>300000){await response.body.cancel().catch(()=>{});return fail(502);}
         chunks.push(chunk);
       }
       res.writeHead(200,{'Content-Type':'application/json'});
@@ -216,14 +290,20 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       const upstream=await get('https://tokscale.ai/api/leaderboard?'+params,{
         redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000),
       });
-      if(!upstream.ok)return fail(502);
-      const {users,pagination,period:actual,sortBy}=await upstream.json();
+      if(!upstream.ok){await upstream.body?.cancel().catch(()=>{});return fail(502);}
+      const payload=await readJsonBody(upstream,2*1024*1024);
+      if(!payload||typeof payload!=='object')return fail(502);
+      const {users,pagination,period:actual,sortBy}=payload;
       if(actual!==period||sortBy!=='tokens'||!Array.isArray(users)||users.length>100)return fail(502);
       // The page counts and turns pages with these four.
       const {page:at,limit,totalUsers,totalPages}=pagination??{};
       if([at,limit,totalUsers,totalPages].some(n=>count(n)===null))return fail(502);
-      const list=users.map(({username,totalTokens,totalCost})=>({username,totalTokens,
-        ...(Number.isFinite(totalCost) && totalCost >= 0 ? {totalCost} : {})}));
+      const list=[];
+      for(const u of users){
+        if(!u||typeof u!=='object'||!validName(u.username)||count(u.totalTokens)===null)return fail(502);
+        list.push({username:u.username,totalTokens:u.totalTokens,
+          ...(amount(u.totalCost)!==null ? {totalCost:u.totalCost} : {})});
+      }
       for(const {username} of list){
         if(viewedNames.size>=1000)viewedNames.delete(viewedNames.values().next().value);
         viewedNames.add(username);
@@ -245,10 +325,22 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
           redirect:'error', credentials:'omit', signal:AbortSignal.timeout(8000),
         }).catch(()=>null),
       ]);
-      if (!upstream.ok) return fail(502);
-      const body = await upstream.json(), now = Date.now();
+      if (!upstream.ok) {
+        await upstream.body?.cancel().catch(()=>{});
+        await devicesResp?.body?.cancel().catch(()=>{});
+        return fail(502);
+      }
+      const body = await readJsonBody(upstream, 5 * 1024 * 1024), now = Date.now();
+      if (!body || typeof body !== 'object') {
+        await devicesResp?.body?.cancel().catch(()=>{});
+        return fail(502);
+      }
       const {contributions,user,stats,updatedAt,dateRange,chartRange,clients,models,mcpServers,modelUsage}=body;
-      if (!Array.isArray(contributions)) return fail(502);
+      if (!Array.isArray(contributions)) {
+        await devicesResp?.body?.cancel().catch(()=>{});
+        return fail(502);
+      }
+      const cleanContributions = contributions.slice(0, 5000).map(cleanContribution).filter(Boolean);
       const avatarId = githubAvatarId(user?.avatarUrl);
       if (avatarId) {
         if (viewedAvatars.size >= 1000) viewedAvatars.delete(viewedAvatars.values().next().value);
@@ -257,7 +349,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       let devices = [];
       if (devicesResp?.ok) {
         try {
-          const devJson = await devicesResp.json();
+          const devJson = await readJsonBody(devicesResp, 1024 * 1024);
           if (Array.isArray(devJson?.devices)) {
             devices = devJson.devices.slice(0, 50).map(d => ({
               displayName: text(d?.displayName, 80) ?? 'Unnamed device',
@@ -266,11 +358,13 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
               totalTokens: Number.isSafeInteger(d?.totalTokens) && d.totalTokens >= 0 ? d.totalTokens : 0,
               totalCost: Number.isFinite(d?.totalCost) && d.totalCost >= 0 ? d.totalCost : null,
               activeDays: Number.isSafeInteger(d?.activeDays) && d.activeDays >= 0 ? d.activeDays : 0,
-              firstDay: typeof d?.firstDay === 'string' ? d.firstDay : null,
-              lastDay: typeof d?.lastDay === 'string' ? d.lastDay : null,
+              firstDay: isoDay(d?.firstDay),
+              lastDay: isoDay(d?.lastDay),
             }));
           }
         } catch { /* Optional devices list. */ }
+      } else {
+        await devicesResp?.body?.cancel().catch(()=>{});
       }
       const cleanStrings = (arr, limit) => Array.isArray(arr)
         ? arr.filter(x => typeof x === 'string' && x.length > 0).slice(0, limit).map(x => text(x, 120))
@@ -283,12 +377,13 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
             percentage: Number.isFinite(m.percentage) && m.percentage >= 0 && m.percentage <= 100 ? m.percentage : null,
           }))
         : [];
+      const cleanRange = (r) => r && typeof r === 'object' ? { start: isoDay(r.start), end: isoDay(r.end) } : null;
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify({
-        contributions,
+        contributions: cleanContributions,
         updatedAt: moment(updatedAt, now),
-        dateRange: dateRange && typeof dateRange === 'object' ? { start: dateRange.start, end: dateRange.end } : null,
-        chartRange: chartRange && typeof chartRange === 'object' ? { start: chartRange.start, end: chartRange.end } : null,
+        dateRange: cleanRange(dateRange),
+        chartRange: cleanRange(chartRange),
         user: {
           username: text(user?.username, 100) ?? profile[1],
           displayName: text(user?.displayName, 80),

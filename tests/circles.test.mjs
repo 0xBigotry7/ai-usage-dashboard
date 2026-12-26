@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import zlib from 'node:zlib';
-import worker,{limitKey} from '../league/worker.mjs';
+import worker,{isAllowedLoopbackOrigin,limitKey} from '../league/worker.mjs';
 import {register} from 'node:module';
 import {rangeFor,countRows,boardPlaces,modelLines} from '../collector/league/atlas/atlas.mjs';
 import {validRange,validEntry} from '../league/circles.mjs';
@@ -203,11 +203,59 @@ test('A name with a blocked word is refused and leaves nothing behind',needsWran
   assert.deepEqual(await send(1,'open','join',{alias:'badword'}),[200,undefined]);
 });
 
-test('The rate limit counts an IPv6 network, not each of its addresses',()=>{
+test('The rate limit counts an IPv6 network, normalizes case/zeros, and survives malformed addresses',()=>{
   assert.equal(limitKey('203.0.113.7'),'203.0.113.7');
   assert.equal(limitKey('2001:db8:1:2:3:4:5:6'),limitKey('2001:db8:1:2::9'));
+  assert.equal(limitKey('2001:0DB8:0001:0002::9'),limitKey('2001:db8:1:2::9'));
+  assert.equal(limitKey('0000:0000:0000:0000::1'),limitKey('::1'));
   assert.notEqual(limitKey('2001:db8:1:2::9'),limitKey('2001:db8:1:3::9'));
   assert.equal(limitKey('2001:db8::1'),'2001:db8:0:0');
+  // Malformed IPv6 with >8 groups around "::" or multiple "::" must never throw RangeError.
+  for(const malformed of ['1:2:3:4:5::6:7:8:9','1:2:3:4:5:6:7:8::','2001::db8::1','2001:zzzz::1','']){
+    assert.equal(typeof limitKey(malformed),'string',malformed);
+  }
+  // Loopback origin check validates TCP port range 1..65535 strictly.
+  for(const ok of ['http://127.0.0.1:1','http://localhost:4317','http://[::1]:65535']){
+    assert.equal(isAllowedLoopbackOrigin(ok),true,ok);
+  }
+  for(const bad of ['http://127.0.0.1:0','http://localhost:00080','http://127.0.0.1:65536','http://localhost:99999','https://localhost:4317']){
+    assert.equal(isAllowedLoopbackOrigin(bad),false,bad);
+  }
+});
+
+test('League and Circles enforce streaming byte caps regardless of missing or forged Content-Length',async()=>{
+  const env={
+    LIMIT:allow,
+    LEAGUE:{prepare(){return {bind(){return {first:async()=>null,all:async()=>({results:[]}),run:async()=>({})};}};},batch:async()=>[]},
+  };
+  const auth='Bearer '+'a'.repeat(64);
+  const origin='http://127.0.0.1:4317';
+
+  // Streamed >256-byte body with forged small Content-Length on PUT /v1/league.
+  const bigLeague=JSON.stringify({period:'2026-01',tier:'Private',thousands:10,pad:'x'.repeat(300)});
+  for(const headers of [
+    {Origin:origin,Authorization:auth,'Content-Type':'application/json'},
+    {Origin:origin,Authorization:auth,'Content-Type':'application/json','Content-Length':'10'},
+  ]){
+    const res=await worker.fetch(new Request('https://example.org/v1/league',{method:'PUT',headers,body:bigLeague}),env);
+    assert.equal(res.status,400);
+    assert.equal((await res.json()).error,'Invalid payload');
+  }
+
+  // Streamed >8192-byte body with missing or forged Content-Length on PUT /v1/circles/...
+  const bigCircle=JSON.stringify({alias:'Sun',pad:'x'.repeat(9000)});
+  for(const headers of [
+    {Origin:origin,Authorization:auth,'Content-Type':'application/json'},
+    {Origin:origin,Authorization:auth,'Content-Type':'application/json','Content-Length':'16'},
+  ]){
+    const res=await worker.fetch(new Request('https://example.org/v1/circles/open/join',{method:'PUT',headers,body:bigCircle}),env);
+    assert.equal(res.status,400);
+    assert.equal((await res.json()).error,'Invalid payload');
+  }
+
+  // Invalid loopback port in Origin is rejected with 403.
+  const badPort=await worker.fetch(new Request('https://example.org/v1/league',{method:'GET',headers:{Origin:'http://127.0.0.1:65536'}}),env);
+  assert.equal(badPort.status,403);
 });
 
 test('The Worker expires old scores, answers a preflight and refuses a flood or a foreign page',needsWrangler,async t=>{
@@ -552,4 +600,47 @@ test('Community adoption deduplicates tools and tracks previous period separatel
   ]),{start:'2026-01-10',end:'2026-01-11'});
   assert.deepEqual([x.people,x.before,x.rows.length],[2,1,4]);
   assert.deepEqual(x.list.map(m=>[m.users.size,m.delta,m.top,m.total]),[[2,1,'b',126],[1,1,'b',42]]);
+});
+
+test('Circles tolerates corrupted localStorage and malformed preview responses without crashing',async t=>{
+  const {manage}=await import('../collector/league/atlas/circles.mjs');
+  for(const corrupt of ['null','[]','{"bad-id":{"key":"k"},"open":null,"open2":{"key":123}}','{broken']){
+    const store=new Map([['league/circles/v1',corrupt]]);
+    globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+    const root=new Piece('main');
+    const el=(parent,tag,text,cls)=>{const piece=new Piece(tag,text);piece.className=cls;parent.append(piece);return piece;};
+    manage({root,el,div:(p,c)=>el(p,'div',undefined,c),
+      btn:(p,text,click,cls)=>Object.assign(el(p,'button',text,cls),{onclick:click}),
+      select:(p,items,value)=>Object.assign(el(p,'select'),{value}),
+      modal:title=>new Piece('dialog',title),close(){},hero(){},render(){},valid:()=>true,member(){},
+      t:english=>english,single:count=>count===1,num:String,standings(){},
+      r:rangeFor('month',Date.now()),stats:{total:5e6,days:[],models:[],agents:[]},partial:false});
+    assert.deepEqual(JSON.parse(store.get('league/circles/v1')),{});
+    delete globalThis.localStorage;
+  }
+  const page=await circlesPage(t);
+  await page.open();
+  page.press('Join by invitation');
+  const [input]=page.dialog.querySelectorAll('input');
+  input.value='https://league-api.sailinglabs.ai/join#'+'a'.repeat(32)+'.'+'b'.repeat(64);
+  page.answer(json({title:'Alpha',listed:false,expires:NaN}));
+  await page.press('Preview · send code only');
+  assert.deepEqual(page.dialog.alerts(),['This invitation has expired or is not valid.']);
+});
+
+test('publicDays and audit graph reject impossible dates, null costs and prototype-named sources cleanly',async()=>{
+  const {publicDays,parseAuditGraph,auditRows}=await import('../collector/league/atlas/atlas.mjs');
+  assert.throws(()=>publicDays({contributions:[{date:'2026-99-99',totals:{tokens:10}}]}));
+  const parsed=publicDays({contributions:[{
+    date:'2026-02-28',
+    totals:{tokens:100,cost:null,messages:'5'},
+    clients:[{client:'codex',models:{'gpt-5.4':{tokens:100,cost:Infinity}}}],
+  }]});
+  assert.equal(parsed.mix[0].cost,undefined);
+  assert.equal(parsed.mix[0].messages,undefined);
+  assert.equal(parsed.rows[0].cost,undefined);
+  assert.throws(()=>parseAuditGraph({meta:{},summary:{totalTokens:1},contributions:[null]}),/date/);
+  assert.throws(()=>parseAuditGraph({meta:{},summary:{totalTokens:1},contributions:[{date:'2026-99-99',clients:[],totals:{tokens:0}}]}),/date/);
+  const audited=auditRows([{date:'2026-02-28',source:'toString',total:10}],null,{start:'2026-02-01',end:'2026-02-28'});
+  assert.equal(audited.list.length,0);
 });

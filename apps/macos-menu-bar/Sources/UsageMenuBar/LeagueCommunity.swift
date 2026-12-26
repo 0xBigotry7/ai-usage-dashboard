@@ -55,11 +55,20 @@ private final class LeagueTransport: NSObject, URLSessionTaskDelegate {
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 20
         let session = URLSession(configuration: configuration, delegate: LeagueTransport(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (data,response) = try await session.data(for: request)
+        let (bytes,response) = try await session.bytes(for: request)
         try Task.checkCancellation()
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let limit = 512 * 1024
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= limit
+            else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if data.count >= limit { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
         return data
     }
 }
@@ -166,7 +175,13 @@ struct LeagueCommunity: View {
                     if action == 2 { return }
                 }
                 try Task.checkCancellation()
-                var request = URLRequest(url:URL(string:endpoint + "?period=" + period + "&tier=Private")!)
+                var components = URLComponents(string: endpoint)
+                components?.queryItems = [
+                    URLQueryItem(name: "period", value: period),
+                    URLQueryItem(name: "tier", value: "Private")
+                ]
+                guard let url = components?.url else { throw URLError(.badURL) }
+                var request = URLRequest(url: url)
                 request.setValue("http://127.0.0.1:4317",forHTTPHeaderField:"Origin")
                 if participating, let key = credential { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
                 let data = try await LeagueTransport.send(request)

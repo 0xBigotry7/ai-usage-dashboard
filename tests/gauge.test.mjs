@@ -98,3 +98,89 @@ test("the installation's name and mark come from the environment, trimmed and bo
     { name: "Quota Board", mark: "[QB]" });
   assert.equal(branding({ USAGE_HUB_BRAND_MARK: "x".repeat(40) }).mark.length, 16);
 });
+
+test("a scoped card stays visible when merging would hide or displace a limit", () => {
+  const thin = plan("claude", [window("weekly", 604800, 14)]);
+  const full = plan("claude", [...thin.windows, window("monthly", 2592000, 20), window("five_hour", 18000, 44)]);
+  const fable = plan("claude-fable", [window("weekly", 604800, 48)]);
+  const two = { ...fable, windows: [...fable.windows, window("five_hour", 18000, 72)] };
+  for (const [host, scoped] of [[full, fable], [{ ...thin, billing: "prepaid" }, fable],
+    [{ ...thin, historyOnly: true }, fable], [thin, two]]) {
+    const [target, source] = withGauges([host, scoped]);
+    assert.equal(source.mergedInto, undefined);
+    assert.deepEqual(source.gauge, buildGauge(scoped));
+    assert.deepEqual(target.gauge ?? null, buildGauge(host));
+  }
+});
+
+test("recomputing a previous gauge removes obsolete merged and standalone state", () => {
+  const host = plan("claude--one", [window("weekly", 604800, 10)]);
+  const [standalone] = withGauges([plan("claude-fable--one", [window("weekly", 604800, 46)])]);
+  const [first, merged] = withGauges([host, standalone]);
+  assert.equal(merged.mergedInto, host.id);
+  assert.equal(merged.gauge, undefined);
+  const [empty, visible] = withGauges([{ ...first, windows: [] }, merged]);
+  assert.equal(empty.gauge, undefined);
+  assert.deepEqual(visible, standalone);
+  assert.equal(first.gauge.pools[0].rings.length, 2);
+});
+
+test("bad and duplicate readings cannot masquerade as full quota or produce duplicate ring keys", () => {
+  assert.equal(buildGauge(plan("demo", {})), null);
+  const gauge = buildGauge(plan("demo", [
+    null, window("monthly", 2592000, -1), window("session", 18000, 101), window("", 900, 1),
+    window("balance", 10, 45), window("weekly", 604800, 80), window("weekly", 604800, 90),
+    window("five_hour", 18000, 0),
+  ]));
+  assert.deepEqual(gauge.pools[0].rings.map(r => [r.id, r.usedPercent]), [["weekly", 90], ["five_hour", 0]]);
+});
+
+test("different groups mapping to one slug get independent stable IDs", () => {
+  const provider = plan("demo", [
+    window("weekly", 604800, 35, { group: "Plan A", groupRank: 1 }),
+    window("weekly", 604800, 55, { group: "Plan-A", groupRank: 0 }),
+  ]);
+  const gauge = buildGauge(provider);
+  assert.equal(new Set(gauge.pools.map(p => p.id)).size, 2);
+  assert.deepEqual(gauge.pools.map(p => p.rings[0].usedPercent), [55, 35]);
+  assert.deepEqual(buildGauge({ ...provider, windows: [...provider.windows].reverse() }), gauge);
+});
+
+test("custom long windows retain their labels and malformed dates stay off the gauge", () => {
+  const gauge = buildGauge(plan("demo", [
+    window("fortnight", 14 * 86400, 30, { label: "14 days", resetsAt: {} }),
+    window("annual", 365 * 86400, 20, { label: "Year", resetDate: 42 }),
+    window("monthly", 30 * 86400, 42, { cycleStartAt: "invalid", cycleSource: "history" }),
+  ]));
+  const [year, month, twoWeeks] = gauge.pools[0].rings;
+  assert.deepEqual([year.tag, month.tag, twoWeeks.tag], ["Year", "Mo", "14 days"]);
+  assert.equal(year.resetDate, null);
+  assert.equal(twoWeeks.resetsAt, null);
+  assert.equal(month.cycleSource, undefined);
+});
+
+test("duplicate scoped cards, blank labels, null entries, and BiDi/surrogate branding stay clean", () => {
+  assert.deepEqual(withGauges(null), []);
+  const cards = withGauges([
+    null,
+    plan("claude", [window("weekly", 604_800, 20)]),
+    plan("claude-fable", [window("weekly", 604_800, 15)]),
+    plan("claude-fable", [window("weekly", 604_800, 30)]),
+  ]);
+  const claude = cards.find(c => c?.id === "claude");
+  assert.equal(claude.gauge.pools[0].rings.length, 2);
+
+  const blankLabel = buildGauge(plan("demo", [
+    window("custom", 14 * 86_400, -0, { label: "   ", resetDate: "2026-05-01T00:00:00Z" }),
+  ]));
+  const [ring] = blankLabel.pools[0].rings;
+  assert.equal(ring.tag, "custom");
+  assert.equal(Object.is(ring.usedPercent, 0), true);
+  assert.equal(ring.resetDate, null);
+
+  assert.deepEqual(branding(null), { name: "AI Usage Dashboard", mark: null });
+  const emojiMark = branding({ USAGE_HUB_BRAND_MARK: "a" + "🔥".repeat(10), USAGE_HUB_BRAND_NAME: "Quota\u202e\nBoard" });
+  assert.equal(emojiMark.name, "QuotaBoard");
+  assert.equal(emojiMark.mark.length, 15);
+  assert.equal(emojiMark.mark.isWellFormed(), true);
+});

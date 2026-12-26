@@ -15,10 +15,16 @@
  * the user's real session. See docs/security.md.
  */
 
+const MAX_PAYLOAD_SEGMENT_LENGTH = 64 * 1024;
+
 export function decodeJwtPayload(token) {
   if (typeof token !== "string") return null;
   const parts = token.split(".");
-  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
+  if (
+    parts.length !== 3 ||
+    parts.some((part) => part.length === 0) ||
+    parts[1].length > MAX_PAYLOAD_SEGMENT_LENGTH
+  ) {
     return null;
   }
   try {
@@ -42,7 +48,8 @@ export function jwtExpiresAtMs(token) {
   if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= 0) {
     return null;
   }
-  return exp * 1000;
+  const ms = exp * 1000;
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**
@@ -50,6 +57,7 @@ export function jwtExpiresAtMs(token) {
  * "login expired" message needs: hours below two days, days beyond that.
  */
 export function describeDurationAgo(milliseconds) {
+  if (!Number.isFinite(milliseconds)) return "recently";
   const hours = Math.floor(milliseconds / 3_600_000);
   if (hours < 1) return "less than an hour ago";
   if (hours === 1) return "1 hour ago";

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clampPercent, HUB_VERSION, numberOrNull, toIsoTime } from "./shared.mjs";
+import { isSafeHeaderValue, parseRetryAfterMs, readBoundedText } from "./provider-refresh.mjs";
 
 // The stored-token route to Claude's plan usage. The collector reads the
 // access token Claude Code keeps and calls the usage endpoint with it. That
@@ -24,6 +25,8 @@ const RATE_LIMIT_WAIT_MS = 15 * 60_000;
 // A token this close to its expiry is treated as expired, so a request is
 // never sent with a token that lapses on the way.
 const EXPIRY_MARGIN_MS = 60_000;
+const MAX_CREDENTIALS_BYTES = 256 * 1024;
+const MAX_USAGE_RESPONSE_BYTES = 1024 * 1024;
 
 export function claudeOAuthUsageEnabled(env = process.env) {
   return env.USAGE_HUB_CLAUDE_OAUTH_USAGE?.trim() === "1";
@@ -45,9 +48,12 @@ const TIER_LABELS = { pro: "Pro", max: "Max", team: "Team", enterprise: "Enterpr
 
 export async function readClaudePlanName(env = process.env) {
   try {
-    const account = JSON.parse(await readFile(claudeAccountFile(env), "utf8"))?.oauthAccount;
+    const filePath = claudeAccountFile(env);
+    const info = await stat(filePath);
+    if (!info.isFile()) return null;
+    const account = JSON.parse(await readFile(filePath, "utf8"))?.oauthAccount;
     const name = account?.planDisplayName;
-    if (typeof name === "string" && name.trim()) return name.trim();
+    if (typeof name === "string" && name.trim()) return name.trim().slice(0, 60);
   } catch {
     // Fall through: no account file or no plan recorded yet.
   }
@@ -64,7 +70,7 @@ function keychainSecret() {
     execFile(
       "/usr/bin/security",
       ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
-      { timeout: 10_000, encoding: "utf8" },
+      { timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024, encoding: "utf8" },
       (error, stdout) => resolve(error ? null : stdout.trim() || null),
     );
   });
@@ -77,17 +83,26 @@ export async function readClaudeOAuthCredentials(env = process.env) {
   let raw = process.platform === "darwin" && !env.CLAUDE_CONFIG_DIR?.trim() ? await keychainSecret() : null;
   if (!raw) {
     try {
-      raw = await readFile(join(claudeConfigDir(env), ".credentials.json"), "utf8");
+      const credPath = join(claudeConfigDir(env), ".credentials.json");
+      const info = await stat(credPath);
+      if (!info.isFile() || info.size > MAX_CREDENTIALS_BYTES) return null;
+      raw = await readFile(credPath, "utf8");
     } catch {
       return null;
     }
   }
   try {
     const oauth = JSON.parse(raw)?.claudeAiOauth;
-    if (!oauth?.accessToken) return null;
+    const accessToken = typeof oauth?.accessToken === "string" ? oauth.accessToken.trim() : "";
+    if (!accessToken) return null;
+    const rawExpires = numberOrNull(oauth.expiresAt);
+    const expiresAt =
+      rawExpires !== null && rawExpires > 0 && rawExpires < 10_000_000_000
+        ? rawExpires * 1000
+        : rawExpires;
     return {
-      accessToken: oauth.accessToken,
-      expiresAt: numberOrNull(oauth.expiresAt),
+      accessToken,
+      expiresAt,
       subscriptionType: oauth.subscriptionType ?? null,
     };
   } catch {
@@ -165,7 +180,17 @@ async function fetchUsage(credentials, fetchImpl) {
   if (!credentials) {
     return { ok: false, reason: "no_credentials", message: "Claude Code is not signed in on this Mac." };
   }
+  if (!isSafeHeaderValue(credentials.accessToken)) {
+    return {
+      ok: false,
+      reason: "http_401",
+      subscriptionType: credentials.subscriptionType,
+      message: "Claude sign-in token is damaged. Run claude in a terminal to sign in again.",
+    };
+  }
   const response = await fetchImpl(USAGE_URL, {
+    redirect: "manual",
+    cache: "no-store",
     headers: {
       Authorization: `Bearer ${credentials.accessToken}`,
       "anthropic-beta": "oauth-2025-04-20",
@@ -174,7 +199,8 @@ async function fetchUsage(credentials, fetchImpl) {
     },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) {
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel?.().catch(() => {});
     return {
       ok: false,
       reason: `http_${response.status}`,
@@ -182,14 +208,81 @@ async function fetchUsage(credentials, fetchImpl) {
       message: `Claude usage endpoint answered HTTP ${response.status}.`,
     };
   }
+  if (!response.ok) {
+    if (response.status === 403) {
+      let bodyText = null;
+      let oversized = false;
+      try {
+        bodyText = await readBoundedText(response, 64 * 1024);
+      } catch (error) {
+        if (error?.message === "Service response exceeded size limit.") oversized = true;
+      }
+      if (oversized) {
+        return {
+          ok: false,
+          reason: "http_403_blocked",
+          subscriptionType: credentials.subscriptionType,
+          message: "Access blocked (HTTP 403)",
+        };
+      }
+      if (bodyText !== null) {
+        let parsed = null;
+        try {
+          parsed = bodyText ? JSON.parse(bodyText) : null;
+        } catch {
+          parsed = null;
+        }
+        if (parsed === null && bodyText.trim()) {
+          return {
+            ok: false,
+            reason: "http_403_blocked",
+            subscriptionType: credentials.subscriptionType,
+            message: "Access blocked (HTTP 403)",
+          };
+        }
+      }
+    } else {
+      await response.body?.cancel?.().catch(() => {});
+    }
+    const retryAfterMs =
+      response.status === 429
+        ? parseRetryAfterMs(response.headers?.get?.("retry-after"))
+        : null;
+    return {
+      ok: false,
+      reason: `http_${response.status}`,
+      subscriptionType: credentials.subscriptionType,
+      message: `Claude usage endpoint answered HTTP ${response.status}.`,
+      ...(retryAfterMs !== null ? { retryAfterMs } : {}),
+    };
+  }
   let payload;
   try {
-    payload = await response.json();
-  } catch {
+    const text = await readBoundedText(response, MAX_USAGE_RESPONSE_BYTES);
+    if (text !== null) payload = text ? JSON.parse(text) : null;
+    else if (typeof response.json === "function") payload = await response.json();
+    else payload = null;
+  } catch (error) {
+    if (error?.message === "Service response exceeded size limit.") {
+      return {
+        ok: false,
+        reason: "unexpected_answer",
+        subscriptionType: credentials.subscriptionType,
+        message: "Claude usage endpoint returned an unexpected answer.",
+      };
+    }
     payload = null;
   }
-  // A page from a proxy or an empty body: an answer, only not the usage.
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+  // A page from a proxy, an error envelope, or an empty object: an answer,
+  // only not the usage document.
+  const looksLikeUsage =
+    payload &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    (Object.hasOwn(payload, "five_hour") ||
+      Object.hasOwn(payload, "seven_day") ||
+      Object.hasOwn(payload, "limits"));
+  if (!looksLikeUsage) {
     return {
       ok: false,
       reason: "unexpected_answer",
@@ -213,6 +306,7 @@ export async function getClaudeOAuthUsage(
   { fetchImpl = fetch, now = Date.now() } = {},
 ) {
   if (!claudeOAuthUsageEnabled(env)) return null;
+  const fetchedAt = new Date(Number.isFinite(now) ? now : Date.now()).toISOString();
   const credentials = await readClaudeOAuthCredentials(env);
   if (isExpired(credentials, now)) {
     return {
@@ -222,7 +316,7 @@ export async function getClaudeOAuthUsage(
       message:
         "Claude sign-in has expired. It renews the next time Claude Code runs in a terminal on this Mac. " +
         "Set USAGE_HUB_CLAUDE_BIN to let Claude Code read its own usage instead.",
-      fetchedAt: new Date().toISOString(),
+      fetchedAt,
     };
   }
   // Hashed, so the token itself never sits in the cache as a key.
@@ -243,13 +337,19 @@ export async function getClaudeOAuthUsage(
       result = {
         ok: false,
         reason: "network",
-        message: `Claude usage endpoint unreachable: ${error?.name === "TimeoutError" ? "timeout" : "network error"}.`,
+        message: `Claude usage endpoint unreachable: ${error?.name === "TimeoutError" || error?.name === "AbortError" ? "timeout" : "network error"}.`,
       };
     }
-    result.fetchedAt = new Date().toISOString();
+    result.fetchedAt = fetchedAt;
     record.result = result;
-    record.until = result.ok ? now + CACHE_MS : result.reason === "http_429" ? now + RATE_LIMIT_WAIT_MS : now;
     record.pending = null;
+    if (result.ok) {
+      record.until = now + CACHE_MS;
+    } else if (result.reason === "http_429") {
+      record.until = now + Math.max(RATE_LIMIT_WAIT_MS, result.retryAfterMs ?? 0);
+    } else if (readings.get(key) === record) {
+      readings.delete(key);
+    }
     return result;
   })();
   return record.pending;

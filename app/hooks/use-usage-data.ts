@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   HISTORY_REFRESH_MS,
-  LOCAL_COLLECTOR,
+  getLocalCollectorUrl,
   isSignedOut,
   nextPollDelay,
   requestHistory,
@@ -19,7 +19,7 @@ const CLOCK_TICK_MS = 30_000;
 function getApiBase() {
   return window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1"
-    ? LOCAL_COLLECTOR
+    ? getLocalCollectorUrl()
     : "";
 }
 
@@ -40,26 +40,65 @@ export function useUsageData() {
   const [historyTruncated, setHistoryTruncated] = useState(false);
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [nextPollAt, setNextPollAt] = useState<number | null>(null);
+  const [pollState, setPollState] = useState<{ at: number; id: number } | null>(
+    null,
+  );
+  const nextPollAt = pollState?.at ?? null;
   const [locked, setLocked] = useState(false);
   // Known only in the browser; the server renders the local wording.
   const [hosted, setHosted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  // Loads in a row that brought no readings, and whether any are held.
+  // Consecutive empty loads and whether the current round has completed.
   const emptyLoadsRef = useRef(0);
   const hasReadingsRef = useRef(false);
   const manualLoadRef = useRef(false);
   const loadSequenceRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
-  const lastLoadedAtRef = useRef(0);
+  const lastAttemptAtRef = useRef(0);
+  const lastFailedRef = useRef(false);
   const historyRef = useRef<HistoryPoint[]>([]);
   const historyLoadedAtRef = useRef(0);
   const historyAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  // Monotonic poll generation: guarantees every finished load arms a fresh
+  // timer (even across backward clock jumps or coinciding timestamps) and
+  // ignores queued timers/visibility events from a cancelled cycle.
+  const pollSeqRef = useRef(0);
+
+  const cancelReads = useCallback(() => {
+    loadSequenceRef.current++;
+    pollSeqRef.current++;
+    loadAbortRef.current?.abort();
+    historyAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    historyAbortRef.current = null;
+    manualLoadRef.current = false;
+  }, []);
+
+  // Both hosted endpoints can be first to report an expired session. Clear
+  // the incremental history cursor as well as everything drawn on screen.
+  const lock = useCallback(() => {
+    cancelReads();
+    historyRef.current = [];
+    historyLoadedAtRef.current = 0;
+    hasReadingsRef.current = false;
+    emptyLoadsRef.current = 0;
+    lastAttemptAtRef.current = 0;
+    lastFailedRef.current = false;
+    setLocked(true);
+    setData(null);
+    setHistory([]);
+    setHistoryTruncated(false);
+    setRefreshing(false);
+    setFailure(null);
+    setPollState(null);
+  }, [cancelReads]);
 
   // History runs beside the usage read and never holds it back: it is the
   // larger answer by far, and the cards do not need it to be drawn.
   const loadHistory = useCallback(async (apiBase: string) => {
-    if (historyAbortRef.current) return;
+    if (!mountedRef.current || historyAbortRef.current) return;
     const controller = new AbortController();
     historyAbortRef.current = controller;
     const known = historyRef.current;
@@ -68,17 +107,26 @@ export function useUsageData() {
       known,
       signal: controller.signal,
     });
+    if (!mountedRef.current || historyAbortRef.current !== controller) return;
     historyAbortRef.current = null;
-    if (!answer || controller.signal.aborted) return;
+    if (!answer) return;
+    if ("locked" in answer) {
+      lock();
+      return;
+    }
     historyRef.current = answer.points;
     historyLoadedAtRef.current = Date.now();
     setHistory(answer.points);
     // Only a read of the whole period can say whether it was cut short.
-    if (!known.length) setHistoryTruncated(answer.truncated);
-  }, []);
+    if (!known.length || answer.truncated) setHistoryTruncated(answer.truncated);
+  }, [lock]);
 
   /** Resolves to how the read went. */
   const load = useCallback(async (manual = false) => {
+    if (!mountedRef.current) return "superseded" as const;
+    // A timer and a visibility change can both become due on wake. Only a
+    // manual request can replace a pending automatic read.
+    if (manualLoadRef.current || (!manual && loadAbortRef.current)) return "superseded" as const;
     // A slow older response must never overwrite a newer one: bump the
     // sequence, abort the in-flight fetch, and ignore superseded results.
     const sequence = ++loadSequenceRef.current;
@@ -90,7 +138,13 @@ export function useUsageData() {
       setRefreshing(true);
     }
     const apiBase = getApiBase();
-    if (manual || Date.now() - historyLoadedAtRef.current >= HISTORY_REFRESH_MS) {
+    const startedAt = Date.now();
+    if (
+      manual ||
+      historyLoadedAtRef.current === 0 ||
+      startedAt < historyLoadedAtRef.current ||
+      startedAt - historyLoadedAtRef.current >= HISTORY_REFRESH_MS
+    ) {
       void loadHistory(apiBase);
     }
     const answer = await requestUsage({
@@ -98,104 +152,139 @@ export function useUsageData() {
       refresh: manual,
       signal: controller.signal,
     });
-    if (sequence !== loadSequenceRef.current) return "superseded" as const;
-    manualLoadRef.current = false;
-    setRefreshing(false);
+    if (!mountedRef.current || sequence !== loadSequenceRef.current) {
+      return "superseded" as const;
+    }
     if ("locked" in answer) {
-      hasReadingsRef.current = false;
-      setLocked(true);
-      setData(null);
-      setFailure(null);
-      // Nothing to ask for until the gate lets this browser in.
-      setNextPollAt(null);
+      lock();
       return "locked" as const;
     }
+    loadAbortRef.current = null;
+    manualLoadRef.current = false;
+    setRefreshing(false);
     const failed = "failure" in answer;
     if (!failed) hasReadingsRef.current = Boolean(answer.payload.generatedAt);
     emptyLoadsRef.current = hasReadingsRef.current && !failed
       ? 0
       : emptyLoadsRef.current + 1;
-    setNextPollAt(
-      Date.now() +
-        nextPollDelay({
-          waiting: !hasReadingsRef.current,
-          emptyLoads: emptyLoadsRef.current,
-          failed,
-          local: apiBase.length > 0,
-        }),
-    );
+    const completedAt = Date.now();
+    lastAttemptAtRef.current = completedAt;
+    lastFailedRef.current = failed;
+    const nextDeadline =
+      completedAt +
+      nextPollDelay({
+        waiting: !hasReadingsRef.current,
+        emptyLoads: emptyLoadsRef.current,
+        failed,
+        local: apiBase.length > 0,
+      });
+    const pollId = ++pollSeqRef.current;
+    setPollState({ at: nextDeadline, id: pollId });
+    setNow(completedAt);
     if (failed) {
-      // An HTTP error other than 401 came from behind the gate.
-      if (answer.failure.kind === "status") setLocked(false);
+      // Only a 401 keeps the gate closed; any other failure opens the view so
+      // ConnectionAlert can explain the problem and offer Retry.
+      setLocked(false);
       setFailure(answer.failure);
       return "failed" as const;
     }
-    setData(answer.payload);
-    setNow(Date.now());
+    // On restart a collector briefly reports an empty first round. Keep
+    // the old cards at their original age, show "starting" and retry soon.
+    // A completed round with no sources must still remove all old cards.
+    const starting = answer.payload.generatedAt === null && answer.payload.collector.state === "starting";
+    setData(previous => starting && previous?.generatedAt
+      ? { ...answer.payload, generatedAt: previous.generatedAt, providers: previous.providers }
+      : answer.payload);
     setLocked(false);
     setFailure(stoppedCollector(answer.payload));
-    lastLoadedAtRef.current = Date.now();
     return "loaded" as const;
-  }, [loadHistory]);
+  }, [loadHistory, lock]);
 
   const signOut = useCallback(async () => {
-    // Clears this browser's cookie. If the request fails the cookie stays,
-    // and the next load opens the page again.
-    await fetch("/api/session", { method: "DELETE" }).catch(() => null);
-    historyAbortRef.current?.abort();
-    historyRef.current = [];
-    historyLoadedAtRef.current = 0;
-    setHistory([]);
-    await load();
-  }, [load]);
+    // Drop private state immediately. A failed DELETE can leave the cookie
+    // valid on a reload, but never redraw the old account on this page.
+    lock();
+    await fetch("/api/session", {
+      method: "DELETE",
+      cache: "no-store",
+    }).catch(() => null);
+  }, [lock]);
 
   useEffect(() => {
-    let mounted = true;
+    mountedRef.current = true;
+    const probe = new AbortController();
+    const sequence = loadSequenceRef.current;
     const initialTimer = window.setTimeout(async () => {
+      if (!mountedRef.current) return;
       const isHosted = !getApiBase();
       setHosted(isHosted);
-      // A signed-out hosted page opens on the gate without first being
-      // refused by the data routes.
-      if (isHosted && (await isSignedOut())) {
-        if (mounted) setLocked(true);
+      if (sequence !== loadSequenceRef.current) return;
+      // A manual read may have completed while the initial session probe
+      // was waiting. The newer response owns the gate in that case.
+      const signedOut = isHosted && await isSignedOut(probe.signal);
+      if (
+        !mountedRef.current ||
+        probe.signal.aborted ||
+        sequence !== loadSequenceRef.current
+      ) {
         return;
       }
-      if (mounted) void load();
+      if (signedOut) lock();
+      else void load();
     }, 0);
     const clockTimer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
     return () => {
-      mounted = false;
+      mountedRef.current = false;
+      probe.abort();
+      cancelReads();
       window.clearTimeout(initialTimer);
       window.clearInterval(clockTimer);
     };
-  }, [load]);
+  }, [cancelReads, load, lock]);
 
   useEffect(() => {
-    if (nextPollAt === null) return;
+    if (pollState === null) return;
+    const { at: deadline, id: pollId } = pollState;
     const timer = window.setTimeout(() => {
       // A manual refresh can take a while on the collector. Nothing automatic
       // may cut it short and hand back the data from before it. A hidden tab
       // waits: it reads again the moment it is shown.
-      if (!manualLoadRef.current && !document.hidden) void load();
-    }, Math.max(0, nextPollAt - Date.now()));
+      if (pollSeqRef.current === pollId && !document.hidden) void load();
+    }, Math.max(0, deadline - Date.now()));
     // A wall display or restored tab should show fresh data promptly, but not
-    // by cutting off a refresh the user just asked for.
+    // by cutting off a refresh the user just asked for or storming on rapid
+    // tab switches after a failure.
     const handleVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      const currentNow = Date.now();
+      setNow(currentNow);
       if (
-        document.visibilityState === "visible" &&
-        !manualLoadRef.current &&
-        (Date.now() >= nextPollAt ||
-          Date.now() - lastLoadedAtRef.current > 30_000)
+        pollSeqRef.current === pollId &&
+        (currentNow >= deadline ||
+          currentNow - lastAttemptAtRef.current > 30_000)
       ) {
         void load();
       }
     };
+    // Recover immediately when the device reconnects after an outage.
+    const handleOnline = () => {
+      if (
+        lastFailedRef.current &&
+        !document.hidden &&
+        pollSeqRef.current === pollId
+      ) {
+        setNow(Date.now());
+        void load();
+      }
+    };
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener?.("online", handleOnline);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener?.("online", handleOnline);
     };
-  }, [nextPollAt, load]);
+  }, [pollState, load]);
 
   return {
     data,

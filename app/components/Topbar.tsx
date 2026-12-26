@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { memo, useState, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import {
   buildCopySummary,
   type CopySummaryInput,
 } from "../../lib/copy-summary";
-import { LOCAL_COLLECTOR } from "../../lib/usage-load";
+import { getLocalCollectorUrl } from "../../lib/usage-load";
 import { ProviderLogo } from "../provider-logo";
 import { RefreshCountdown } from "./RefreshCountdown";
 
@@ -40,17 +40,36 @@ export const Topbar = memo(function Topbar({
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   async function copySummary() {
     if (!summary) return;
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     const text = buildCopySummary(summary);
     try {
       await navigator.clipboard.writeText(text);
       setCopyState("copied");
-      window.setTimeout(() => setCopyState("idle"), 1800);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopyState("idle");
+      }, 1800);
     } catch {
       setCopyState("error");
-      window.setTimeout(() => setCopyState("idle"), 2200);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopyState("idle");
+      }, 2200);
     }
   }
 
@@ -94,7 +113,7 @@ export const Topbar = memo(function Topbar({
         </a>}
         {shortcuts?.muse && <a className="utility-button" href="hatch://" title="Open the installed Muse app to check usage">Muse</a>}
         {canUpdateMuse ? (
-          <a className="utility-button" href={`${LOCAL_COLLECTOR}/muse`}>
+          <a className="utility-button" href={`${getLocalCollectorUrl()}/muse`}>
             Update Muse
           </a>
         ) : null}
@@ -107,7 +126,7 @@ export const Topbar = memo(function Topbar({
           Display
         </Link>
         <button
-          className="utility-button"
+          className="utility-button utility-button--summary"
           type="button"
           onClick={() => void copySummary()}
           // With nothing on screen there is nothing to copy but a header.

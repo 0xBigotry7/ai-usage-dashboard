@@ -114,7 +114,7 @@ private struct GlobalHandle: View {
                             }
                             Spacer(minLength:12)
                             Text(leagueAmount(entry.score)).monospacedDigit().foregroundStyle(.secondary)
-                            Button(tr("This is me")) { mark(entry.name) }.disabled(changing)
+                            Button(tr("This is me")) { text = ""; mark(entry.name) }.disabled(changing)
                         }
                     }
                     if found.isEmpty, !text.trimmingCharacters(in:.whitespaces).isEmpty {

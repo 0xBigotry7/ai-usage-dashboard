@@ -3,26 +3,34 @@
 The `/display` route is a purpose-built, glanceable surface for an always-on
 screen. It is not the responsive dashboard with controls hidden. The layout is
 designed to fit without scrolling at 480×320 and 800×480. On a larger screen
-it keeps the 800×480 arrangement, with more room around it; below about 460
-pixels of width the tiles no longer fit. The address takes no options.
+it scales the 800×480 drawing up so it stays readable from across the room, and
+on a portrait screen it stacks up to three tiles; below about 460 pixels of
+width in landscape the tiles no longer fit. You can optionally filter providers
+for a headless kiosk URL with `?hide=kimi,muse` or `?only=codex,claude`.
 
 ## What it shows
 
-- three providers per page below 680 pixels, or four at larger widths;
+- three providers per page below 680 pixels in landscape (or up to three stacked
+  in portrait), and four or more at wider widths;
 - up to three quota windows per provider, the ones closest to running out, with
   what is left and when they reset;
 - model-token information when a provider supplies it, and a balance for a
   source that has no quota window, such as a prepaid one;
 - provider freshness and collector connectivity;
-- automatic page changes every eight seconds when more providers are present.
+- automatic page changes every eight seconds when more providers are present,
+  with a pause button (`Ⅱ` / `▶`) in the footer; paging also holds still while a
+  mouse pointer rests on the tiles and starts paused when `prefers-reduced-motion`
+  is enabled.
 
 The header offers **Awake**, **Full screen**, **Refresh**, and **Dashboard**
-controls. On a keyboard, **R** refreshes and **D** goes to the dashboard.
-“Awake” has to be pressed again after every reload of the page, since a
-browser grants it only on a press. It requests the browser
+controls. On a keyboard, **R** refreshes and **D** goes to the dashboard (unless
+keyboard shortcuts were switched off under **Manage** on `/`).
+**Awake** is remembered in this browser profile and re-requested automatically
+when the page reloads or returns to the foreground, using the
 [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API).
-Browsers can release a wake lock when the tab is hidden, the battery is low, or
-the operating system overrides it. Kiosk mode alone does not disable operating
+Browsers can still refuse an unattended wake-lock request or release an active
+lock when the tab is hidden, the battery is low, or the operating system
+overrides it. Kiosk mode alone does not disable operating
 system sleep settings.
 
 ## Local display

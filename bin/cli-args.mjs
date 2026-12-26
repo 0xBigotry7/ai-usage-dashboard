@@ -8,7 +8,14 @@ import { parseArgs } from "node:util";
 
 export const MINIMUM_NODE_VERSION = "22.13.0";
 
-export const CLI_COMMANDS = ["start", "collector", "menubar", "configure"];
+export const CLI_COMMANDS = [
+  "start",
+  "collector",
+  "menubar",
+  "configure",
+  "status",
+  "doctor",
+];
 
 /**
  * Configure targets accepted by `ai-usage-hub configure <target>`.
@@ -49,20 +56,43 @@ export function meetsNodeRequirement(actual, minimum = MINIMUM_NODE_VERSION) {
 /**
  * Parse CLI argv (already stripped of the node binary and script path).
  *
- * Returns `{ command, commandArgs, help, version, open, error }` where
+ * Returns `{ command, commandArgs, help, version, open, json, error }` where
  * `error` is a message string when the input is invalid, and `command`
  * defaults to "start". Only the `configure` command accepts extra positional arguments;
  * they are returned untouched in `commandArgs`.
  */
 export function parseCliArgs(argv) {
+  // Allow negative numeric arguments for `configure capacity <provider> <value>`
+  // (e.g. `-100`, `-0.5`, `-10M`) to reach domain validation instead of failing
+  // parseArgs as unknown short flags like `-1`.
+  let parseInput = argv;
+  let restoredNegativeArgs = null;
+  if (Array.isArray(argv) && argv[0] === "configure") {
+    const placeholders = new Map();
+    let counter = 0;
+    parseInput = argv.map((arg, index) => {
+      if (index > 0 && typeof arg === "string" && /^-(?:\d|\.\d)/.test(arg)) {
+        let token = `__USAGE_HUB_NEG_${counter++}__`;
+        while (argv.includes(token)) {
+          token = `__USAGE_HUB_NEG_${counter++}__`;
+        }
+        placeholders.set(token, arg);
+        return token;
+      }
+      return arg;
+    });
+    if (placeholders.size > 0) restoredNegativeArgs = placeholders;
+  }
+
   let parsed;
   try {
     parsed = parseArgs({
-      args: argv,
+      args: parseInput,
       options: {
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
         "no-open": { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
       },
       allowPositionals: true,
       strict: true,
@@ -74,6 +104,7 @@ export function parseCliArgs(argv) {
       help: false,
       version: false,
       open: true,
+      json: false,
       // Node's own sentence for this goes on to explain "--", which no
       // command here takes.
       error:
@@ -83,33 +114,52 @@ export function parseCliArgs(argv) {
     };
   }
 
-  const { values, positionals } = parsed;
+  const { values } = parsed;
+  const positionals = restoredNegativeArgs
+    ? parsed.positionals.map((arg) => restoredNegativeArgs.get(arg) ?? arg)
+    : parsed.positionals;
   const result = {
     command: "start",
     commandArgs: [],
     help: Boolean(values.help),
     version: Boolean(values.version),
     open: !values["no-open"],
+    json: Boolean(values.json),
     error: null,
   };
-  if (positionals.length === 0) return result;
-  // Written as a command, the two flags are what was meant.
-  if (positionals.length === 1 && ["help", "version"].includes(positionals[0])) {
-    result[positionals[0]] = true;
-    return result;
+  if (positionals.length > 0) {
+    // Written as a command, the two flags are what was meant.
+    if (positionals.length === 1 && ["help", "version"].includes(positionals[0])) {
+      result[positionals[0]] = true;
+      return result;
+    }
+    if (!CLI_COMMANDS.includes(positionals[0])) {
+      result.command = null;
+      result.error = `Unknown command: ${positionals[0]}`;
+      return result;
+    }
+    result.command = positionals[0];
+    if (result.command === "configure") {
+      result.commandArgs = positionals.slice(1);
+    } else if (positionals.length > 1) {
+      result.command = null;
+      result.error = `Unexpected extra argument: ${positionals[1]}`;
+      return result;
+    }
   }
-  if (!CLI_COMMANDS.includes(positionals[0])) {
-    result.command = null;
-    result.error = `Unknown command: ${positionals[0]}`;
-    return result;
+
+  if (!result.help && !result.version) {
+    if (values["no-open"] && result.command !== "start") {
+      result.command = null;
+      result.error = "--no-open is only supported with the start command";
+      return result;
+    }
+    if (values.json && result.command !== "doctor" && result.command !== "status") {
+      result.command = null;
+      result.error = "--json is only supported with the status and doctor commands";
+      return result;
+    }
   }
-  result.command = positionals[0];
-  if (result.command === "configure") {
-    result.commandArgs = positionals.slice(1);
-  } else if (positionals.length > 1) {
-    result.command = null;
-    result.error = `Unexpected extra argument: ${positionals[1]}`;
-    return result;
-  }
+
   return result;
 }

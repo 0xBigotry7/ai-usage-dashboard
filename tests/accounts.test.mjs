@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  accountEnvironment, accountSettings, asAccountCard, defaultAlias, extraAccounts, splitAccountId, withAccount,
+  accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, extraAccounts, splitAccountId, withAccount,
 } from "../collector/accounts.mjs";
 import { canPublish, publishedName } from "../collector/account-cards.mjs";
 import { sourceConfiguration } from "../collector/desktop-preferences.mjs";
@@ -263,4 +263,16 @@ test("a new token capacity shows on the next round, not when the source is next 
   assert.equal(await round("1000"), 250);
   assert.equal(fetched.mock.callCount(), 1);
   assert.equal(await round("2000"), 500);
+});
+
+test("account helpers reject prototype keys, malformed split ids, and missing account values", () => {
+  assert.equal(accountOwner("claude-fable"), "claude");
+  assert.equal(accountOwner("constructor"), "constructor");
+  assert.equal(accountOwner("toString"), "toString");
+  assert.deepEqual(accountOwner({ toString: null }), { toString: null });
+  assert.deepEqual(splitAccountId("claude--"), { base: "claude--", key: null });
+  assert.deepEqual(splitAccountId("--c2"), { base: "--c2", key: null });
+  assert.deepEqual(splitAccountId(null), { base: null, key: null });
+  assert.equal(accountSettings("grok", {}, desktop).sources.grok.method, "passive");
+  assert.equal(accountSettings(null, {}, desktop), desktop);
 });

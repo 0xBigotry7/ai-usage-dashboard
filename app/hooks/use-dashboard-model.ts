@@ -5,7 +5,9 @@ import {
   buildTrendBars,
   providerRisk,
 } from "../../lib/provider-selectors";
-import type { HistoryPoint, UsagePayload } from "../../lib/usage-types";
+import type { HistoryPoint, Provider, UsagePayload } from "../../lib/usage-types";
+
+const EMPTY_PROVIDERS: Provider[] = [];
 
 /**
  * Memoized read-models over the usage payload that multiple dashboard
@@ -27,12 +29,15 @@ export function useDashboardModel({
   /** Ticking clock from useUsageData: a limit stops counting once it resets. */
   now: number;
 }) {
+  const providers = data?.providers ?? EMPTY_PROVIDERS;
+  const hasData = data !== null;
+  const generatedAt = data?.generatedAt ?? null;
+
+  const hiddenSet = useMemo(() => new Set(hiddenProviders), [hiddenProviders]);
+
   const visibleProviders = useMemo(
-    () =>
-      (data?.providers || []).filter(
-        (provider) => !hiddenProviders.includes(provider.id),
-      ),
-    [data, hiddenProviders],
+    () => providers.filter((provider) => !hiddenSet.has(provider.id)),
+    [providers, hiddenSet],
   );
 
   // A prepaid balance has no quota window to draw, so it leaves the card
@@ -53,8 +58,8 @@ export function useDashboardModel({
   // Resolve every reset once per payload; cards, the next-reset overview,
   // and the copy summary all read this map instead of re-deriving.
   const resolvedResets = useMemo(
-    () => buildResetLookup(data?.providers || [], history),
-    [data, history],
+    () => buildResetLookup(providers, history),
+    [providers, history],
   );
 
   const trends = useMemo(
@@ -75,14 +80,14 @@ export function useDashboardModel({
 
   const summary = useMemo<CopySummaryInput | null>(
     () =>
-      data
+      hasData
         ? {
-            generatedAt: data.generatedAt,
+            generatedAt,
             providers: visibleProviders,
             resets: resolvedResets,
           }
         : null,
-    [data, visibleProviders, resolvedResets],
+    [hasData, generatedAt, visibleProviders, resolvedResets],
   );
 
   return {

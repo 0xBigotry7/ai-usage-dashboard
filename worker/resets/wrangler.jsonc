@@ -1,0 +1,26 @@
+{
+  "name": "ai-usage-resets",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-09-11",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ARCHIVE",
+        "class_name": "ResetArchive"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "ResetArchive"
+      ]
+    }
+  ],
+  "observability": {
+    "enabled": false
+  }
+}

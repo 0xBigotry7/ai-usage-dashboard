@@ -816,3 +816,101 @@ test('Profile compares adjacent equal UTC spans without inventing inactive days'
   assert.equal(periodPulse({rows:[]},span),null);
   assert.equal(periodPulse({rows},{...span,id:'all'}),null);
 });
+
+test('League merge, challenge history, route and local logs harden against hostile inputs and huge lines', async (t) => {
+  // Impossible calendar dates & null rows throw Invalid League row, never RangeError/TypeError.
+  assert.throws(() => merge([{ version: 1, rows: [null] }]), /Invalid League row/);
+  assert.throws(() => merge([{ version: 1, rows: [{ ...fixture, date: '2025-99-99' }] }]), /Invalid League row/);
+
+  // Corrupted season history entries in storage are dropped instead of poisoning best with NaN.
+  const store = new Map([['league/seasons/v1/local/month', JSON.stringify({
+    '2026-01': null,
+    '2026-02': { rank: 1 },
+    '2026-03': { rank: 4, size: 50, best: 2 },
+  })]]);
+  const storage = { getItem: (k) => store.get(k), setItem: (k, v) => store.set(k, v) };
+  const recorded = recordSeason(storage, seasonResult({ period: '2026-04', rank: 5, size: 100, tied: 1, local: true }));
+  assert.equal(recorded['2026-01'], undefined);
+  assert.equal(recorded['2026-02'], undefined);
+  assert.equal(recorded['2026-03'].best, 2);
+  assert.equal(recorded['2026-04'].best, 5);
+
+  // Page route rejects malicious usernames, negative counts, and oversized responses without poisoning viewedNames.
+  const whole = { page: 1, limit: 100, totalUsers: 1, totalPages: 1 };
+  for (const badUsers of [
+    [{ username: '../admin', totalTokens: 100 }],
+    [{ username: '<script>', totalTokens: 100 }],
+    [{ username: 'ada', totalTokens: -5 }],
+    [null],
+  ]) {
+    const res = await leagueRoute('page/all/1', async () =>
+      Response.json({ users: badUsers, pagination: whole, period: 'all', sortBy: 'tokens' }));
+    assert.equal(res.status, 502);
+  }
+  const oversizedPage = await leagueRoute('page/all/1', async () =>
+    new Response('x', { headers: { 'Content-Length': String(3 * 1024 * 1024) } }));
+  assert.equal(oversizedPage.status, 502);
+
+  // Profile route strips bidi/control chars inside contributions and validates date ranges.
+  const { status, json } = await leagueRoute('profile/ada', async (address) => address.endsWith('/devices')
+    ? Response.json({ devices: [{ displayName: 'Mac', firstDay: 'not-a-day', lastDay: '2026-05-01', totalTokens: 10, activeDays: 1 }] })
+    : Response.json({
+      contributions: [{
+        date: '2026-05-01',
+        totals: { tokens: 500, cost: 'bad', messages: 2 },
+        clients: [{ client: 'cl\u202eaude', models: { 'claude\u2066-opus': { tokens: 500, cost: 1.5 } } }],
+      }],
+      dateRange: { start: '2026-05-01', end: { bad: true } },
+      chartRange: { start: 'bad', end: '2026-05-01' },
+      user: { username: 'ada' },
+    }),
+  { command: async () => ({ enabled: true, boards: [{ names: ['ada'] }] }) });
+  assert.equal(status, 200);
+  assert.equal(json.contributions[0].clients[0].client, 'claude');
+  assert.deepEqual(Object.keys(json.contributions[0].clients[0].models), ['claude-opus']);
+  assert.equal(json.contributions[0].totals.cost, undefined);
+  assert.deepEqual(json.dateRange, { start: '2026-05-01', end: null });
+  assert.deepEqual(json.chartRange, { start: null, end: '2026-05-01' });
+  assert.deepEqual([json.devices[0].firstDay, json.devices[0].lastDay], [null, '2026-05-01']);
+
+  // Invalid PORT env var cannot inject bogus tokens into CSP frame-ancestors.
+  const prevPort = process.env.PORT;
+  t.after(() => { if (prevPort === undefined) delete process.env.PORT; else process.env.PORT = prevPort; });
+  process.env.PORT = 'Infinity';
+  const cspHeaders = {};
+  await serveLeague(
+    { headers: {}, method: 'GET', socket: { remoteAddress: '127.0.0.1' } },
+    { setHeader(k, v) { cspHeaders[k] = v; }, writeHead() {}, end() {} },
+    new URL('http://127.0.0.1:4317/league/'),
+  );
+  assert.doesNotMatch(cspHeaders['Content-Security-Policy'], /Infinity/);
+
+  // Kimi bounded line reader handles >4MB lines without crashing and flags symlinked child folders/files as partial.
+  const home = await mkdtemp(join(tmpdir(), 'league-kimi-hardening-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const sessDir = join(home, '.kimi-code', 'sessions', 's1');
+  await mkdir(sessDir, { recursive: true });
+  const validUsage = JSON.stringify({
+    type: 'usage.record', time: now, model: 'kimi-k3.1-pro',
+    usage: { inputOther: 50, inputCacheRead: 100, inputCacheCreation: 0, output: 25 },
+  });
+  const hugeBenign = JSON.stringify({ type: 'tool_output', content: 'a'.repeat(4 * 1024 * 1024 + 64) });
+  await writeFile(join(sessDir, 'wire.jsonl'), hugeBenign + '\n' + validUsage + '\n');
+  const resBenign = await scan('kimi', { HOME: home }, now);
+  assert.equal(resBenign.partial, false);
+  assert.equal(resBenign.rows[0].total, 175);
+
+  const hugeUsage = '{"type":"usage.record","pad":"' + 'x'.repeat(4 * 1024 * 1024 + 64) + '"}';
+  await writeFile(join(sessDir, 'wire.jsonl'), hugeUsage + '\n' + validUsage + '\n');
+  const resPartial = await scan('kimi', { HOME: home }, now);
+  assert.equal(resPartial.partial, true);
+  assert.equal(resPartial.rows[0].total, 175);
+
+  // Symlink inside sessions marks partial instead of silently skipping.
+  const linkTarget = join(home, 'elsewhere');
+  await mkdir(linkTarget);
+  await writeFile(join(sessDir, 'wire.jsonl'), validUsage + '\n');
+  await symlink(linkTarget, join(home, '.kimi-code', 'sessions', 'linked-child'));
+  const resLinked = await scan('kimi', { HOME: home }, now);
+  assert.equal(resLinked.partial, true);
+});

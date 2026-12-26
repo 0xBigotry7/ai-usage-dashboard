@@ -14,22 +14,27 @@
  * - each flow returns a process exit code instead of exiting, so callers
  *   decide how to terminate.
  */
+import { constants as fsConstants } from "node:fs";
 import {
-  chmod,
+  lstat,
   mkdir,
+  open,
   readFile,
   realpath,
   rename,
   rm,
-  writeFile,
+  stat,
 } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { parseEnvAssignment } from "../collector/shared.mjs";
+import { parseEnvAssignment, resolveHomePath } from "../collector/shared.mjs";
+
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MAX_PRIVATE_FILE_BYTES = 1_048_576;
 
 export const PROVIDER_ALIASES = {
   openai: "openai-api",
@@ -159,12 +164,15 @@ export function openPrompt({ input = stdin, output = stdout } = {}) {
   return {
     /** The answer, trimmed; empty when there is none or the input has ended. */
     async ask(label, { secret = false } = {}) {
-      hidden = false;
-      reader.setPrompt(`${label}${secret && terminal ? " (input hidden)" : ""}: `);
-      reader.prompt();
+      const question = `${label}${secret && terminal ? " (input hidden)" : ""}: `;
+      // prompt() redraws any partial line a paste has already supplied,
+      // including a hidden answer, and can reset the cursor to the start.
+      // Write just the label and leave editing and the cursor to readline.
       hidden = secret;
+      reader.setPrompt(question);
+      output.write(question);
+      reader.resume();
       const { value = "" } = await lines.next();
-      hidden = false;
       // The Enter that ended the answer was not shown.
       if (secret || !terminal) output.write("\n");
       return value.trim();
@@ -178,27 +186,84 @@ export function openPrompt({ input = stdin, output = stdout } = {}) {
 // The file the collector reads, so what is saved here is what it finds.
 export function privateEnvPath(env = process.env) {
   const path = env.USAGE_HUB_ENV_FILE?.trim();
-  return path ? resolve(path) : join(homedir(), ".usage-hub", "env");
+  return path ? resolveHomePath(path) : join(homedir(), ".usage-hub", "env");
+}
+
+function assertOwnedByCurrentUser(fileStat) {
+  if (
+    typeof process.getuid === "function" &&
+    fileStat.uid !== process.getuid()
+  ) {
+    throw new Error("Refusing to access a file not owned by the current user");
+  }
+}
+
+async function resolvePrivateTarget(filePath) {
+  let linkStat;
+  try {
+    linkStat = await lstat(filePath);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  assertOwnedByCurrentUser(linkStat);
+  if (linkStat.isSymbolicLink()) {
+    let resolved;
+    try {
+      resolved = await realpath(filePath);
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        // Dangling symlink: never follow it to create a file elsewhere.
+        return { target: filePath, stat: null, danglingSymlink: true };
+      }
+      throw error;
+    }
+    const targetStat = await stat(resolved);
+    if (!targetStat.isFile()) {
+      throw new Error("Refusing to follow a symlink that does not point to a regular file");
+    }
+    assertOwnedByCurrentUser(targetStat);
+    return { target: resolved, stat: targetStat, danglingSymlink: false };
+  }
+  if (!linkStat.isFile()) {
+    throw new Error("Target path is not a regular file");
+  }
+  return { target: filePath, stat: linkStat, danglingSymlink: false };
 }
 
 export async function readPrivateFile(path) {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    return "";
+  const info = await resolvePrivateTarget(path);
+  if (!info || info.danglingSymlink) return "";
+  if (info.stat.size > MAX_PRIVATE_FILE_BYTES) {
+    throw new Error("Private configuration file exceeds maximum supported size");
   }
+  return readFile(info.target, "utf8");
 }
 
 /**
  * The env file's text with some keys changed, or removed where the new value
  * is null. Comments, blank lines and every other key stay as they were. A key
  * set twice ends up on one line, so a replaced secret is really gone.
+ *
+ * Refuses invalid keys and control characters (newlines, CR, NUL) so no caller
+ * can inject extra assignments into ~/.usage-hub/env.
  */
 export function withEnvValues(contents, changes) {
+  for (const [key, value] of Object.entries(changes)) {
+    if (!ENV_KEY_PATTERN.test(key)) {
+      throw new RangeError(`Invalid environment variable name: ${key}`);
+    }
+    if (value !== null) {
+      if (typeof value !== "string" || /\p{Cc}/u.test(value)) {
+        throw new RangeError(
+          `Invalid value for ${key}: control characters are not allowed.`,
+        );
+      }
+    }
+  }
   const pending = new Map(Object.entries(changes));
   const lines = [];
-  for (const line of String(contents ?? "").split(/\r?\n/)) {
+  for (const line of String(contents ?? "").split(/\r\n|\n|\r/)) {
     const key = parseEnvAssignment(line)?.key;
     if (key === undefined || !Object.hasOwn(changes, key)) {
       lines.push(line);
@@ -216,29 +281,45 @@ export function withEnvValues(contents, changes) {
 }
 
 /**
- * Write a private file with owner-only permissions via temp file + atomic
- * rename, so a crash can never leave a partially written credential file.
+ * Write a private file with owner-only permissions via an exclusively created
+ * 0600 temp file (O_EXCL | O_NOFOLLOW) + fchmod + atomic rename, so neither a
+ * crash nor a symlink race can leave a partially written or world-readable
+ * credential file.
  */
 export async function writePrivateFile(path, contents) {
-  // A link is followed, so that the file it points to is the one that changes:
-  // putting the new file in its place would leave the old key where it was.
-  try {
-    path = await realpath(path);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-  const directory = dirname(path);
+  // A user-owned symlink to a user-owned regular file is followed so that the
+  // target file changes and the link stays intact; unsafe or dangling symlinks
+  // are never followed.
+  const info = await resolvePrivateTarget(path);
+  const destination = info ? info.target : path;
+  const directory = dirname(destination);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = join(directory, `.env.${process.pid}.${randomUUID()}.tmp`);
+  const flags =
+    fsConstants.O_WRONLY |
+    fsConstants.O_CREAT |
+    fsConstants.O_EXCL |
+    (fsConstants.O_NOFOLLOW ?? 0);
+  let handle = null;
   try {
-    await writeFile(tempPath, contents, { encoding: "utf8", mode: 0o600 });
-    await chmod(tempPath, 0o600);
-    await rename(tempPath, path);
+    handle = await open(tempPath, flags, 0o600);
+    await handle.chmod(0o600);
+    await handle.writeFile(contents, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await rename(tempPath, destination);
   } finally {
+    if (handle) {
+      try {
+        await handle.close();
+      } catch {
+        // Ignore close failure on cleanup.
+      }
+    }
     // Gone already when the rename went through.
     await rm(tempPath, { force: true });
   }
-  await chmod(path, 0o600);
 }
 
 // True when the file was written. A folder that cannot be written to, or a path
@@ -288,7 +369,13 @@ export async function runConfigureProvider(
           : field.label,
         field,
       );
-      if (!value && !field.optional) {
+      if (/\p{Cc}/u.test(value)) {
+        console.error("Unexpected control character in input. Configuration unchanged.");
+        return 1;
+      }
+      const emptySecretQuotes =
+        field.secret && (value === '""' || value === "''");
+      if ((!value || emptySecretQuotes) && !field.optional) {
         console.error(`${field.label} cannot be empty; configuration unchanged.`);
         return 1;
       }

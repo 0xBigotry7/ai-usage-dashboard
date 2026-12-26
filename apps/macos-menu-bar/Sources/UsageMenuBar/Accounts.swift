@@ -11,7 +11,8 @@ extension UsageProvider {
     // The name to print beside a mark that carries the account's number.
     var nameBesideMark: String {
         guard accountNumber != nil else { return name }
-        return accountAlias.map { plainName + " · " + $0 } ?? plainName
+        if let alias = accountAlias, !alias.isEmpty { return plainName + " · " + alias }
+        return plainName
     }
 }
 

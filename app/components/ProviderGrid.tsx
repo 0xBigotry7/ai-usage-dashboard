@@ -17,8 +17,10 @@ export const ProviderGrid = memo(function ProviderGrid({
   trends,
   resets,
   warningThreshold,
+  showPace,
   now,
   onOpenControls,
+  onHideProvider,
 }: {
   /** Providers currently visible on the dashboard. */
   providers: Provider[];
@@ -31,15 +33,18 @@ export const ProviderGrid = memo(function ProviderGrid({
   trends: ReadonlyMap<Provider["id"], TrendBars>;
   resets: ResetLookup;
   warningThreshold: number;
+  showPace: boolean;
   /** Ticking clock from useUsageData; ages and staleness follow it. */
   now: number;
   onOpenControls: () => void;
+  onHideProvider?: (providerId: Provider["id"]) => void;
 }) {
   return (
     <section className="provider-grid" aria-label="AI provider usage">
       {providers.length ? (
         providers.map((provider) => (
           <ProviderCard
+            showPace={showPace}
             key={provider.id}
             provider={provider}
             remote={remote}
@@ -47,6 +52,7 @@ export const ProviderGrid = memo(function ProviderGrid({
             resets={resets}
             warningThreshold={warningThreshold}
             now={now}
+            onHideProvider={onHideProvider}
           />
         ))
       ) : hasProviders ? (

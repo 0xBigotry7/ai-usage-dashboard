@@ -58,6 +58,7 @@ enum NotchMode: String, CaseIterable {
 // without one gets a stand-in the size of a MacBook's notch, in the middle
 // of its menu bar.
 struct NotchPlace: Equatable {
+    var frame: CGRect
     var midX: CGFloat
     var top: CGFloat
     var notchWidth: CGFloat
@@ -71,11 +72,18 @@ struct NotchPlace: Equatable {
     // camera housing; only a screen with a notch has them. Only their widths
     // are used, which mean the same wherever the screen is arranged.
     init(frame: CGRect, visibleFrame: CGRect, safeTop: CGFloat, left: CGRect?, right: CGRect?) {
+        self.frame = frame
         top = frame.maxY
-        if safeTop > 0, let left, let right {
+        if safeTop > 0, let left, let right, left.width >= 0, right.width >= 0, left.width + right.width < frame.width {
             notchWidth = max(120, frame.width - left.width - right.width)
             notchHeight = safeTop
-            midX = frame.minX + left.width + notchWidth / 2
+            let rawMidX = frame.minX + left.width + notchWidth / 2
+            let halfClosed = notchWidth / 2 + NotchMetrics.earWidth
+            if frame.width >= 2 * halfClosed {
+                midX = min(max(rawMidX, frame.minX + halfClosed), frame.maxX - halfClosed)
+            } else {
+                midX = frame.midX
+            }
             hasNotch = true
         } else {
             // A menu bar that hides itself leaves no height to go by.
@@ -85,6 +93,15 @@ struct NotchPlace: Equatable {
             midX = frame.midX
             hasNotch = false
         }
+    }
+
+    // Keeps the expanded sheet inside the screen's horizontal edges even when
+    // the camera housing or auxiliary menu-bar regions sit slightly off-centre.
+    func clampedPanelMidX(panelWidth: CGFloat, inset: CGFloat = 12) -> CGFloat {
+        guard frame.width > 0 else { return midX }
+        let half = panelWidth / 2 + inset
+        guard frame.width >= 2 * half else { return frame.midX }
+        return min(max(midX, frame.minX + half), frame.maxX - half)
     }
 
     init(_ screen: NSScreen) {

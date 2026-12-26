@@ -65,20 +65,23 @@ export function merge(files, now = Date.now()) {
     )
       throw Error('Invalid League file');
     partial ||= file.partial === true;
-    for (const {
-      date,
-      source,
-      key,
-      model,
-      total,
-      cache,
-      output,
-      write, reasoning, check,
-    } of file.rows) {
+    for (const row of file.rows) {
+      if (!row || typeof row !== 'object') throw Error('Invalid League row');
+      const {
+        date,
+        source,
+        key,
+        model,
+        total,
+        cache,
+        output,
+        write, reasoning, check,
+      } = row;
+      const parsedDate = typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) ? Date.parse(date) : NaN;
       if (
-        !/^\d{4}-\d\d-\d\d$/.test(date) ||
+        !Number.isFinite(parsedDate) ||
         date > today ||
-        day(Date.parse(date)) !== date ||
+        day(parsedDate) !== date ||
         typeof source !== 'string' || !Object.hasOwn(sources, source) ||
         typeof key !== 'string' ||
         !/^[0-9a-f]{32}$/.test(key) ||
@@ -134,7 +137,7 @@ export function summarize(file, period) {
     if (!Number.isSafeInteger(total))
       throw Error('Total exceeds supported range');
     bySource[r.source] += r.total;
-    byModel[r.model] = (byModel[r.model] ?? 0) + r.total;
+    byModel[r.model] = (Object.hasOwn(byModel, r.model) ? byModel[r.model] : 0) + r.total;
     if (r.cache === null || r.output === null) continue;
     known += r.total;
     cache += r.cache;

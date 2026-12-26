@@ -70,6 +70,45 @@ would attach. It never creates a GitHub Release, updates Homebrew, or claims
 that the artifact is notarized. It needs no Apple certificate or repository secret and is safe to
 run from a fork.
 
+## Package checks
+
+Start from a reviewed public checkout. Keep local adapters, account-specific
+edits, settings, test captures and old app bundles out of that tree. The
+macOS build copies the whole collector into the app. Review changes to
+existing files as carefully as new filenames. The file list cannot prove
+that every line in a provider is safe to publish.
+
+Use Node.js 22.19+ for the locked build tools. Linux and macOS CI run
+`npm run check`. After building the web pages, `npm run test:built` runs
+`npm run verify:package` before it starts the packed CLI. To repeat that
+check on the same build, run the following command.
+
+```bash
+npm run verify:package
+```
+
+The check asks npm for its offline dry-run file list. It allows public
+runtime files named individually in `package.json`, browser assets, the two
+pages, the package metadata, both READMEs, licenses and the single app zip.
+It rejects extra runtime files, symlinks and unexpected package entries. It
+also checks the public CLI configuration and the League opt-in defaults.
+
+For the full check on macOS, after the web build, run the following commands
+in a clean checkout with Xcode selected.
+
+```bash
+npm run prebuilt:menubar
+npm pack --dry-run
+```
+
+The normal `prepack` requires the app zip. It checks its version and file
+list, then compares the embedded collector, manifest, notices and brand
+resources byte for byte with the checkout. Signature verification remains a
+separate release step. For web development only, `USAGE_HUB_ALLOW_INCOMPLETE_PACK=1`
+can permit missing build output. It cannot waive file-list failures or
+allow a mismatched app. Leave it unset for a release. Avoid `--ignore-scripts`
+for distribution because it skips npm lifecycle checks.
+
 ## Local verification
 
 ```bash

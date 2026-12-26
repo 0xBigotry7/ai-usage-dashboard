@@ -10,6 +10,8 @@ async function readDashboardSources() {
     new URL("../lib/copy-summary.ts", import.meta.url),
     new URL("../lib/format.ts", import.meta.url),
     new URL("../lib/provider-selectors.ts", import.meta.url),
+    new URL("../lib/quota-pace.ts", import.meta.url),
+    new URL("../lib/usage-load.ts", import.meta.url),
     new URL("../lib/usage-types.ts", import.meta.url),
   ];
   for (const dir of [
@@ -61,7 +63,11 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.match(dashboard, /Token usage · layered views/);
   assert.match(dashboard, /Tokens recorded today/);
   assert.match(dashboard, /Recorded this subscription cycle/);
+  assert.match(dashboard, /Tokens recorded past 7 days/);
   assert.match(dashboard, /Quota conversion/);
+  assert.match(dashboard, /At this pace:/);
+  assert.match(dashboard, /npx ai-usage-hub configure/);
+  assert.match(dashboard, /usage-hub-collector-port/);
   assert.match(dashboard, /Input \+ output = total/);
   assert.match(dashboard, /cached input and reasoning output are subsets, not added twice/);
   assert.match(dashboard, /counted over another period on the card/);

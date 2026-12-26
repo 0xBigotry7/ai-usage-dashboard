@@ -1,12 +1,16 @@
 import { hostname } from "node:os";
 import {
   expectAnswer,
-  fetchJson,
   HUB_VERSION,
   numberOrNull,
   providerError,
   usagePercent,
 } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 
 const OPENROUTER = {
   id: "openrouter",
@@ -32,8 +36,9 @@ const PERIODS = {
 
 // OpenRouter's days, weeks (Monday to Sunday) and months are UTC. The endpoint
 // names the period but gives no time for the reset, so it is worked out here.
-function nextBoundary(reset) {
-  const now = new Date();
+function nextBoundary(reset, updatedAt) {
+  const parsed = Date.parse(updatedAt);
+  const now = Number.isFinite(parsed) ? new Date(parsed) : new Date();
   if (reset === "daily") {
     return new Date(
       Date.UTC(
@@ -67,7 +72,8 @@ export function normalizeOpenRouterUsage(
 ) {
   const data = payload?.data;
   expectAnswer(data && typeof data === "object" && !Array.isArray(data));
-  const limit = numberOrNull(data.limit);
+  const rawLimit = numberOrNull(data.limit);
+  const limit = rawLimit !== null && rawLimit >= 0 ? rawLimit : null;
   // A limit with no reset lasts as long as the key does, so it is measured
   // against everything the key has spent. Without a limit there is nothing to
   // measure and no credit to show as a balance: the message then carries this
@@ -104,7 +110,7 @@ export function normalizeOpenRouterUsage(
         remaining,
         // Without a limit nothing resets, and a time here would be shown as
         // the next reset to wait for.
-        resetsAt: limit === null ? null : nextBoundary(reset),
+        resetsAt: limit === null ? null : nextBoundary(reset, updatedAt),
       },
     ],
     balance:
@@ -141,9 +147,23 @@ export async function collectOpenRouterUsage(env = process.env) {
     result.tokenUsage = null;
     return result;
   }
+  if (!isSafeHeaderValue(apiKey)) {
+    return {
+      ...providerError(
+        OPENROUTER,
+        new Error("OPENROUTER_API_KEY contains invalid characters. Re-copy the key without spaces or line breaks."),
+        "OpenRouter /api/v1/key",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      billing: BILLING,
+      tokenUsage: null,
+    };
+  }
 
   try {
-    const payload = await fetchJson(DEFAULT_USAGE_URL, {
+    const payload = await fetchProviderJson(DEFAULT_USAGE_URL, {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
@@ -152,9 +172,9 @@ export async function collectOpenRouterUsage(env = process.env) {
     });
     return normalizeOpenRouterUsage(payload, updatedAt);
   } catch (error) {
-    return {
+    return withRetryAfter({
       ...providerError(OPENROUTER, error, "OpenRouter /api/v1/key", updatedAt),
       billing: BILLING,
-    };
+    }, error);
   }
 }

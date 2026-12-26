@@ -1,9 +1,7 @@
-import { spawn } from "node:child_process";
-import { tmpdir } from "node:os";
 import { isAbsolute } from "node:path";
-import { createInterface } from "node:readline";
 import { resetTime, weeklyWindow } from "./claude-oauth-usage.mjs";
-import { clampPercent, clientEnvironment, killTool, notAProgram, numberOrNull, TOOL_PROCESS } from "./shared.mjs";
+import { clampPercent, clientEnvironment, notAProgram, numberOrNull } from "./shared.mjs";
+import { runJsonRpcLineProcess, sanitizeErrorText } from "./provider-refresh.mjs";
 
 // The preferred route to Claude's plan usage: Claude Code fetches it. The
 // collector starts the CLI in its stream mode and sends one control request,
@@ -41,42 +39,19 @@ function signInCommand(env) {
 }
 
 export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000) {
-  return new Promise((resolve, reject) => {
-    const signInDir = claudeSignInDir(env);
-    const child = spawn(binary, ARGUMENTS, {
-      cwd: tmpdir(),
-      env: { ...clientEnvironment(env), ...(signInDir ? { CLAUDE_CONFIG_DIR: signInDir } : {}) },
-      stdio: ["pipe", "pipe", "pipe"],
-      ...TOOL_PROCESS,
-    });
-    const lines = createInterface({ input: child.stdout });
-    // What the CLI says on its way out is the only clue to why it left: an
-    // older Claude Code, for one, names the option it does not know.
-    let complaint = "";
-    child.stderr.setEncoding("utf8").on("data", (text) => {
-      if (complaint.length < 2_000) complaint += text;
-    });
-    const timeout = setTimeout(() => finish(new Error("Claude Code did not answer in time.")), timeoutMs);
-    let settled = false;
-
-    function finish(error, result) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      lines.close();
-      child.stdin.destroy();
-      killTool(child);
-      if (error) reject(error);
-      else resolve(result);
-    }
-
-    child.on("error", finish);
-    child.stdin.on("error", () => finish(new Error("Claude Code stopped before answering.")));
-    child.on("close", () => {
-      const said = complaint.trim().split("\n")[0].slice(0, 160);
-      finish(new Error(said ? `Claude Code exited before answering: ${said}` : "Claude Code exited before answering."));
-    });
-    lines.on("line", (line) => {
+  const signInDir = claudeSignInDir(env);
+  return runJsonRpcLineProcess(binary, ARGUMENTS, {
+    env: { ...clientEnvironment(env), ...(signInDir ? { CLAUDE_CONFIG_DIR: signInDir } : {}) },
+    timeoutMs,
+    timeoutMessage: "Claude Code did not answer in time.",
+    startMessages: [
+      {
+        type: "control_request",
+        request_id: "usage",
+        request: { subtype: "get_usage", skip_behaviors: true },
+      },
+    ],
+    onLine(line, { finish }) {
       let message;
       try {
         message = JSON.parse(line);
@@ -86,17 +61,17 @@ export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000
       const reply = message?.type === "control_response" ? message.response : null;
       if (reply?.request_id !== "usage") return;
       if (reply.subtype !== "success") {
-        const said = typeof reply.error === "string" ? reply.error : reply.error?.message;
-        finish(new Error(String(said || "Claude Code rejected the usage request.").slice(0, 160)));
+        const raw = typeof reply.error === "string" ? reply.error : reply.error?.message;
+        const said = sanitizeErrorText(raw, 160);
+        finish(new Error(said || "Claude Code rejected the usage request."));
       } else {
         finish(null, reply.response ?? {});
       }
-    });
-    child.stdin.write(JSON.stringify({
-      type: "control_request",
-      request_id: "usage",
-      request: { subtype: "get_usage", skip_behaviors: true },
-    }) + "\n");
+    },
+    onExit({ complaint }) {
+      const said = sanitizeErrorText(complaint, 160);
+      return new Error(said ? `Claude Code exited before answering: ${said}` : "Claude Code exited before answering.");
+    },
   });
 }
 
@@ -147,15 +122,30 @@ export function resetClaudeCliUsageCache() {
 }
 
 // Shared by the Claude and Claude-per-model cards: one CLI run per cache
-// period no matter how many cards read it.
+// period no matter how many cards read it. Only successful readings are kept
+// past the in-flight call so retries, wakes and manual refresh are never
+// blocked by a cached failure.
 export async function getClaudeCliUsage(
   env = process.env,
   { request = requestClaudeUsage, now = Date.now() } = {},
 ) {
-  const binary = env.USAGE_HUB_CLAUDE_BIN.trim();
+  const binary = env.USAGE_HUB_CLAUDE_BIN?.trim();
+  const fetchedAt = new Date(Number.isFinite(now) ? now : Date.now()).toISOString();
+  if (!binary) {
+    return {
+      ok: false,
+      route: "cli",
+      reason: "not_a_program",
+      message: "USAGE_HUB_CLAUDE_BIN does not point to a program that can be run.",
+      fetchedAt,
+    };
+  }
   const key = JSON.stringify([binary, claudeSignInDir(env)]);
+  for (const [id, entry] of readings) {
+    if (!entry.pending && entry.until <= now) readings.delete(id);
+  }
   const previous = readings.get(key);
-  if (previous && (previous.pending || previous.until > now)) return previous.pending ?? previous.result;
+  if (previous) return previous.pending ?? previous.result;
   const record = {};
   readings.set(key, record);
   record.pending = (async () => {
@@ -164,19 +154,24 @@ export async function getClaudeCliUsage(
       result = normalizeClaudeCliUsage(await request(binary, env), env);
     } catch (error) {
       const wrongPath = notAProgram(error, "USAGE_HUB_CLAUDE_BIN");
+      const reason = sanitizeErrorText(error?.message, 160);
       result = wrongPath
         ? { ok: false, reason: "not_a_program", message: wrongPath }
         : {
             ok: false,
             reason: "cli_failed",
-            message: `Claude Code could not return usage: ${error?.message || "no answer"}`,
+            message: `Claude Code could not return usage: ${reason || "no answer"}`,
           };
     }
     result.route = "cli";
-    result.fetchedAt = new Date().toISOString();
+    result.fetchedAt = fetchedAt;
     record.result = result;
-    record.until = now + CACHE_MS;
     record.pending = null;
+    if (result.ok) {
+      record.until = now + CACHE_MS;
+    } else if (readings.get(key) === record) {
+      readings.delete(key);
+    }
     return result;
   })();
   return record.pending;

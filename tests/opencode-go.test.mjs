@@ -43,3 +43,25 @@ test("asks for configuration without a key", async () => {
   assert.equal(result.state, "needs_configuration");
   assert.deepEqual(result.windows, []);
 });
+
+test("rejects array meters, invalid keys, and HTTP redirects without fallback", async (t) => {
+  assert.throws(() => normalizeOpenCodeGoUsage({ usage: { weekly: [] } }));
+
+  const invalid = await collectOpenCodeGoUsage({ OPENCODE_GO_API_KEY: "bad\nkey" });
+  assert.equal(invalid.state, "needs_configuration");
+  assert.equal(invalid.retryable, false);
+
+  const calls = [];
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } });
+  };
+  const redirected = await collectOpenCodeGoUsage({ OPENCODE_GO_API_KEY: "synthetic-key" });
+  assert.equal(redirected.state, "error");
+  assert.equal(redirected.retryable, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.redirect, "manual");
+  assert.doesNotMatch(redirected.message, /evil\.example/);
+});

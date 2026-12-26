@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
 import { clampPercent, clientEnvironment, killTool, notAProgram, providerError, toIsoTime, TOOL_PROCESS } from "../shared.mjs";
+import { sanitizeErrorText, stripTerminalStyling } from "../provider-refresh.mjs";
 
 const ANTIGRAVITY = {
   id: "antigravity", name: "Antigravity", shortName: "AG", accent: "#94b9ff",
@@ -25,7 +26,8 @@ const SPANS = [
 //   Gemini Models<TAB>Weekly Limit Remaining<TAB>100%<TAB>2026-12-23T04:40:00Z
 // The reset column is empty while a limit has not been touched.
 function parseLimit(line) {
-  const [groupName, limitName, remainingText, resetText] = line.split("\t").map((cell) => cell.trim());
+  const [rawGroupName, limitName, remainingText, resetText] = line.split("\t").map((cell) => cell.trim());
+  const groupName = rawGroupName?.slice(0, 80);
   const span = SPANS.find(([pattern]) => pattern.test(limitName ?? ""));
   const remaining = /^\d+(\.\d+)?%$/.test(remainingText ?? "") ? Number.parseFloat(remainingText) : NaN;
   if (!groupName || !span || !Number.isFinite(remaining) || remaining < 0 || remaining > 100) return null;
@@ -47,10 +49,6 @@ function parseLimit(line) {
   };
 }
 
-// Colours and other terminal styling, which a CLI may add around its cells.
-// eslint-disable-next-line no-control-regex -- the escape character is what is looked for
-const TERMINAL_STYLING = /\x1b\[[0-9;]*[A-Za-z]/g;
-
 // Lines of the table that were not understood, each reported once: a limit
 // that goes missing from the card must leave a trace of why.
 const reportedLines = new Set();
@@ -59,15 +57,18 @@ function parseLine(line) {
   const limit = parseLimit(line);
   if (!limit && line.trim() && !reportedLines.has(line) && reportedLines.size < 50) {
     reportedLines.add(line);
-    console.warn(`agy usage printed a line that was not understood: ${line.trim().slice(0, 160)}`);
+    console.warn(`agy usage printed a line that was not understood: ${sanitizeErrorText(line, 160)}`);
   }
   return limit;
 }
 
 export function normalizeAntigravityUsage(output, updatedAt = new Date().toISOString()) {
-  const windows = String(output ?? "").replace(TERMINAL_STYLING, "").split(/\r?\n/)
+  const parsed = stripTerminalStyling(String(output ?? "")).split("\n")
     .map(parseLine)
-    .filter(Boolean)
+    .filter(Boolean);
+  const windows = [
+    ...new Map(parsed.map((window) => [window.id, window])).values(),
+  ]
     // The dashboards headline the last window, so weekly limits go after the
     // 5-hour ones and the tightest weekly limit goes last.
     .sort((left, right) => left.durationSeconds - right.durationSeconds || left.usedPercent - right.usedPercent);
@@ -102,11 +103,21 @@ function runUsage(binary, env) {
       ...TOOL_PROCESS,
     });
     const said = { stdout: "", stderr: "" };
-    const fail = (reason) => reject(new Error(`agy usage failed: ${reason}`));
+    let settled = false;
+
+    function finish(error, output) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve(output);
+    }
+
+    const fail = (reason) => finish(new Error(`agy usage failed: ${reason}`));
     // Answered here and not when the tool is seen to end: a process of its
     // own that it left holding the output would keep that from ever coming.
     function stop(reason) {
-      killTool(child);
+      if (child.pid) killTool(child);
       child.stdout.destroy();
       child.stderr.destroy();
       fail(reason);
@@ -114,21 +125,27 @@ function runUsage(binary, env) {
     const timeout = setTimeout(stop, TIME_LIMIT_MS, `no answer within ${TIME_LIMIT_MS / 1000} seconds`);
     for (const stream of ["stdout", "stderr"]) {
       child[stream].setEncoding("utf8").on("data", (text) => {
+        if (settled) return;
         said[stream] += text;
         if (said[stream].length > OUTPUT_LIMIT) stop("more output than a list of limits");
       });
     }
     // With its code: a path that is no program is told apart by it.
-    child.on("error", (error) => reject(Object.assign(new Error(`agy usage failed: ${error.message}`), error)));
+    child.on("error", (error) => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(Object.assign(new Error(`agy usage failed: ${sanitizeErrorText(error.message)}`), error));
+    });
     child.on("close", (code, signal) => {
-      clearTimeout(timeout);
+      const cleanStderr = stripTerminalStyling(said.stderr);
+      const cleanStdout = stripTerminalStyling(said.stdout);
       // The CLI can ask for a sign-in and still exit with 0.
-      if (NOT_SIGNED_IN.test(said.stderr) || NOT_SIGNED_IN.test(said.stdout)) {
-        return reject(Object.assign(new Error("agy sign-in is incomplete."), { status: 401 }));
+      if (NOT_SIGNED_IN.test(cleanStderr) || NOT_SIGNED_IN.test(cleanStdout)) {
+        return finish(Object.assign(new Error("agy sign-in is incomplete."), { status: 401 }));
       }
-      if (code === 0) return resolve(said.stdout);
+      if (code === 0) return finish(null, said.stdout);
       // Keep what the CLI said: it is the only clue to why a reading failed.
-      fail((said.stderr || said.stdout).trim().split("\n")[0].slice(0, 160) ||
+      fail(sanitizeErrorText(said.stderr || said.stdout, 160) ||
         (signal ? `ended by ${signal}` : `exit code ${code}`));
     });
   });

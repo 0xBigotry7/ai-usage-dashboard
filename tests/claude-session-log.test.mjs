@@ -676,3 +676,39 @@ test("two accounts read in turn keep a parse cache each", async () => {
       assert.deepEqual(_cacheStats(), { files: 1, hits: 1, misses: 0 });
     }));
 });
+
+test("handles symlinked .jsonl directories, duplicate file symlinks, Infinity token counters, and truncated final lines", { skip: process.platform === "win32" }, async () => {
+  const now = fixedNoon();
+  const recent = now - HOUR_MS;
+  const unkeyed = JSON.stringify({
+    sessionId: "session-unkeyed",
+    type: "assistant",
+    timestamp: new Date(recent).toISOString(),
+    message: {
+      model: "claude-test-model",
+      usage: { input_tokens: 100, output_tokens: 25 },
+    },
+  });
+  const infinityRecord = `{"sessionId":"session-inf","type":"assistant","timestamp":"${new Date(recent).toISOString()}","message":{"id":"msg-inf","model":"claude-test-model","usage":{"input_tokens":1e309,"output_tokens":10}}}`;
+  const truncatedTail = '{"type":"assistant","message":{"usage":{"input_tokens":50';
+
+  await withClaudeConfigDir(
+    {
+      "session-1.jsonl": [unkeyed, infinityRecord, truncatedTail],
+    },
+    async (configDir, projectDir) => {
+      // Symlink named .jsonl pointing to a directory must not crash the scan.
+      const subDir = join(projectDir, "real-subdir");
+      await mkdir(subDir);
+      await symlink(subDir, join(projectDir, "dir-link.jsonl"));
+      // Second symlink to the same .jsonl file must not double-count unkeyed lines.
+      await symlink(join(projectDir, "session-1.jsonl"), join(projectDir, "session-1-copy.jsonl"));
+
+      const estimates = await estimateClaudeSessionLogTokenEstimates({ CLAUDE_CONFIG_DIR: configDir }, now);
+      const rolling = estimates.find((estimate) => estimate.periodId === "rolling_7d");
+      assert.equal(rolling.totalTokens, 125);
+      assert.equal(rolling.estimated, true);
+      assert.match(rolling.assumption, /impossible token count/);
+    },
+  );
+});

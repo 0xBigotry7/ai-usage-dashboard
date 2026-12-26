@@ -16,7 +16,9 @@ protocol CollectorProcessHandle: AnyObject {
 
 extension Process: CollectorProcessHandle {
     func kill() {
-        Darwin.kill(processIdentifier, SIGKILL)
+        let pid = processIdentifier
+        guard isRunning, pid > 0 else { return }
+        Darwin.kill(pid, SIGKILL)
     }
 }
 
@@ -89,10 +91,8 @@ final class CollectorSupervisor {
         prepareLaunch: @escaping LaunchPreparation,
         restartDelays: [TimeInterval] = [2, 5, 15, 30, 60],
         restartSleep: @escaping CollectorRestartSleep = { delay in
-            guard delay > 0 else { return }
-            try await Task.sleep(
-                nanoseconds: UInt64(delay * 1_000_000_000)
-            )
+            guard delay.isFinite, delay > 0 else { return }
+            try await Task.sleep(for: .seconds(min(delay, 86_400)))
         },
         healthFailureThreshold: Int = 3,
         killGrace: TimeInterval = 3,
@@ -128,12 +128,13 @@ final class CollectorSupervisor {
     // Several in a row mean it hangs, and it is ended and started again.
     func checkHealth() async {
         // Nothing can answer until the launch being prepared has happened,
-        // so a check in the meantime doesn't count as a failure.
-        guard hasStarted, !isStopping, !isPreparingLaunch, !healthCheckInFlight else { return }
+        // and a child already being terminated must not be double-killed or
+        // double-reported while its exit settles.
+        guard hasStarted, !isStopping, !isPreparingLaunch, !healthCheckInFlight, endingChild == nil else { return }
         healthCheckInFlight = true
         let healthy = await probeHealth()
         healthCheckInFlight = false
-        guard !isStopping, !isPreparingLaunch else { return }
+        guard !isStopping, !isPreparingLaunch, endingChild == nil else { return }
 
         if healthy {
             noteHealthy()
@@ -162,6 +163,7 @@ final class CollectorSupervisor {
     func stop() {
         isStopping = true
         hasStarted = false
+        endingChild = nil
         activeHealthProbe?.task.cancel()
         activeHealthProbe = nil
         pendingRestartTask?.cancel()
@@ -172,12 +174,13 @@ final class CollectorSupervisor {
     }
 
     // At quit nothing runs afterwards to kill a collector that hangs, so this
-    // waits for it, a second at most, and then kills it.
+    // waits for it, a second at most (using monotonic uptime so clock jumps
+    // cannot extend shutdown), and then kills it.
     func stopBeforeQuit() {
         let process = child?.process
         stop()
-        let deadline = Date().addingTimeInterval(1)
-        while process?.isRunning == true, Date() < deadline { usleep(20_000) }
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        while process?.isRunning == true, ProcessInfo.processInfo.systemUptime < deadline { usleep(20_000) }
         if process?.isRunning == true { process?.kill() }
     }
 
@@ -186,6 +189,7 @@ final class CollectorSupervisor {
     private func end(_ process: any CollectorProcessHandle) {
         guard process.isRunning else { return }
         process.terminate()
+        guard process.isRunning else { return }
         Task { @MainActor [restartSleep, killGrace] in
             try? await restartSleep(killGrace)
             if process.isRunning { process.kill() }
@@ -210,9 +214,7 @@ final class CollectorSupervisor {
         do {
             let process = try launch(id, onExit)
             if isStopping {
-                if process.isRunning {
-                    process.terminate()
-                }
+                end(process)
                 return
             }
             child = Child(id: id, process: process)
@@ -248,8 +250,9 @@ final class CollectorSupervisor {
         }
 
         let index = min(restartAttempt, restartDelays.count - 1)
-        let delay = max(0, restartDelays[index])
-        restartAttempt += 1
+        let rawDelay = restartDelays[index]
+        let delay = rawDelay.isFinite ? max(0, rawDelay) : 60
+        restartAttempt = min(restartAttempt + 1, restartDelays.count)
         pendingRestartTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {

@@ -14,6 +14,12 @@ type WakeLockSentinelLike = {
   addEventListener?: (type: "release", listener: () => void) => void;
 };
 
+type NavigatorWithWakeLock = Navigator & {
+  wakeLock?: {
+    request: (type: "screen") => Promise<WakeLockSentinelLike>;
+  };
+};
+
 const subscribeToNothing = () => () => {};
 
 function rememberWanted(wanted: boolean) {
@@ -25,10 +31,26 @@ function rememberWanted(wanted: boolean) {
   }
 }
 
+function readWanted() {
+  try {
+    return window.localStorage.getItem(WAKE_LOCK_KEY) === "on";
+  } catch {
+    // Storage blocked: nothing was remembered.
+    return false;
+  }
+}
+
+function releaseQuietly(sentinel: WakeLockSentinelLike | null) {
+  if (!sentinel || sentinel.released) return Promise.resolve();
+  return Promise.resolve()
+    .then(() => sentinel.release())
+    .catch(() => {});
+}
+
 /**
  * Screen wake lock for the dedicated display: user-toggled, remembered in this
- * browser so a kiosk that restarts stays awake, re-acquired when the browser
- * drops it or the tab becomes visible again, and released on unmount.
+ * browser so a kiosk that restarts stays awake, re-acquired when the tab
+ * becomes visible again, and released on unmount.
  *
  * Two facts are kept apart: whether the user wants the screen on, and whether
  * a lock is held right now. The browser drops the lock whenever it likes, and
@@ -40,66 +62,75 @@ export function useWakeLock() {
   // another computer's address. Known only in the browser.
   const wakeLockSupported = useSyncExternalStore(
     subscribeToNothing,
-    () => "wakeLock" in navigator,
+    () =>
+      typeof navigator !== "undefined" &&
+      typeof (navigator as NavigatorWithWakeLock).wakeLock?.request ===
+        "function",
     () => true,
   );
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const wakeLockWantedRef = useRef(false);
+  const requestInFlightRef = useRef<Promise<boolean> | null>(null);
+  const mountedRef = useRef(true);
 
   const acquireWakeLock = useCallback(async () => {
-    const navigatorWithWakeLock = navigator as Navigator & {
-      wakeLock?: {
-        request: (type: "screen") => Promise<WakeLockSentinelLike>;
-      };
-    };
-    if (!navigatorWithWakeLock.wakeLock) return false;
-    try {
-      const sentinel = await navigatorWithWakeLock.wakeLock.request("screen");
-      if (wakeLockRef.current) {
-        // Two requests crossed. Keep one: a lock nobody holds a reference to
-        // could never be switched off.
-        void sentinel.release();
-        return true;
-      }
-      wakeLockRef.current = sentinel;
-      setWakeLockActive(true);
-      // The browser can release the lock on its own (tab hidden, battery);
-      // mirror that into state so the button never shows a dead lock.
-      sentinel.addEventListener?.("release", () => {
-        if (wakeLockRef.current === sentinel) {
-          wakeLockRef.current = null;
-          setWakeLockActive(false);
+    if (wakeLockRef.current && !wakeLockRef.current.released) return true;
+    if (requestInFlightRef.current) return requestInFlightRef.current;
+    const wakeLock =
+      typeof navigator !== "undefined"
+        ? (navigator as NavigatorWithWakeLock).wakeLock
+        : undefined;
+    if (typeof wakeLock?.request !== "function") return false;
+    const attempt = (async () => {
+      try {
+        const sentinel = await wakeLock.request("screen");
+        // If the component unmounted, the user switched Awake off, or another
+        // sentinel won while this request was pending, release immediately so
+        // no orphaned lock stays pinned on the device.
+        if (
+          !mountedRef.current ||
+          !wakeLockWantedRef.current ||
+          wakeLockRef.current ||
+          sentinel.released
+        ) {
+          void releaseQuietly(sentinel);
+          return wakeLockRef.current !== null && !wakeLockRef.current.released;
         }
-      });
-      return true;
-    } catch {
-      // A crossing request may have been granted, and that lock is still on.
-      return wakeLockRef.current !== null;
-    }
+        wakeLockRef.current = sentinel;
+        setWakeLockActive(true);
+        // The browser can release the lock on its own (tab hidden, battery);
+        // mirror that into state without triggering a tight re-acquire loop.
+        sentinel.addEventListener?.("release", () => {
+          if (wakeLockRef.current === sentinel) {
+            wakeLockRef.current = null;
+            if (mountedRef.current) setWakeLockActive(false);
+          }
+        });
+        return true;
+      } catch {
+        // A crossing request may have been granted, and that lock is still on.
+        return wakeLockRef.current !== null && !wakeLockRef.current.released;
+      }
+    })();
+    const settled = attempt.finally(() => {
+      if (requestInFlightRef.current === settled) {
+        requestInFlightRef.current = null;
+      }
+    });
+    requestInFlightRef.current = settled;
+    return settled;
   }, []);
 
   useEffect(() => {
-    try {
-      wakeLockWantedRef.current =
-        window.localStorage.getItem(WAKE_LOCK_KEY) === "on";
-    } catch {
-      // Storage blocked: nothing was remembered.
-    }
-  }, []);
-
-  useEffect(() => {
-    // Wanted and not held on a page in view: the page has just opened, or the
-    // browser dropped the lock. Ask for it; a refusal ends it there.
+    mountedRef.current = true;
+    wakeLockWantedRef.current = readWanted();
     if (
-      !wakeLockActive &&
       wakeLockWantedRef.current &&
-      document.visibilityState === "visible"
+      document.visibilityState === "visible" &&
+      !wakeLockRef.current
     ) {
       void acquireWakeLock();
     }
-  }, [wakeLockActive, acquireWakeLock]);
-
-  useEffect(() => {
     const handleVisibility = () => {
       if (
         document.visibilityState === "visible" &&
@@ -110,34 +141,39 @@ export function useWakeLock() {
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
-    return () =>
+    return () => {
+      mountedRef.current = false;
       document.removeEventListener("visibilitychange", handleVisibility);
-  }, [acquireWakeLock]);
-
-  useEffect(
-    () => () => {
       const sentinel = wakeLockRef.current;
       wakeLockRef.current = null;
-      if (sentinel && !sentinel.released) void sentinel.release();
-    },
-    [],
-  );
+      void releaseQuietly(sentinel);
+    };
+  }, [acquireWakeLock]);
 
-  async function toggleWakeLock() {
-    // Go by the lock itself, which is what the button shows. After the browser
-    // dropped it, a click means "on again", not "off".
-    if (wakeLockRef.current) {
+  const toggleWakeLock = useCallback(async () => {
+    // Go by the live or wanted-in-flight lock, which is what the button
+    // reflects. After the browser dropped a lock, clicking means "on again".
+    if (
+      wakeLockRef.current ||
+      (requestInFlightRef.current && wakeLockWantedRef.current)
+    ) {
       wakeLockWantedRef.current = false;
       const sentinel = wakeLockRef.current;
       wakeLockRef.current = null;
       setWakeLockActive(false);
       rememberWanted(false);
-      if (sentinel && !sentinel.released) await sentinel.release();
+      await releaseQuietly(sentinel);
       return;
     }
-    wakeLockWantedRef.current = await acquireWakeLock();
-    if (wakeLockWantedRef.current) rememberWanted(true);
-  }
+    wakeLockWantedRef.current = true;
+    const acquired = await acquireWakeLock();
+    if (!mountedRef.current) return;
+    if (!acquired || !wakeLockWantedRef.current) {
+      wakeLockWantedRef.current = false;
+      return;
+    }
+    rememberWanted(true);
+  }, [acquireWakeLock]);
 
   return { wakeLockActive, wakeLockSupported, toggleWakeLock };
 }

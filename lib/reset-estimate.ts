@@ -13,6 +13,8 @@ type EstimateResetInput = {
  * climbs within a cycle, so a drop marks a reset; the next one is that moment
  * plus whole cycles. Returns null until a drop has been seen.
  */
+const MAX_DATE_MS = 8.64e15;
+
 export function estimateNextResetAt({
   providerId,
   windowId,
@@ -20,52 +22,67 @@ export function estimateNextResetAt({
   history,
   now = Date.now(),
 }: EstimateResetInput) {
-  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return null;
+  const durationMilliseconds = durationSeconds * 1000;
+  if (
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds <= 0 ||
+    !Number.isFinite(durationMilliseconds) ||
+    durationMilliseconds <= 0 ||
+    !Number.isFinite(now)
+  ) {
+    return null;
+  }
 
-  const points = history
-    .filter(
-      (point) =>
-        point.providerId === providerId &&
-        point.windowId === windowId &&
-        point.usedPercent !== null &&
-        Number.isFinite(point.usedPercent) &&
-        Number.isFinite(new Date(point.capturedAt).getTime()),
-    )
-    .sort(
-      (left, right) =>
-        new Date(left.capturedAt).getTime() -
-        new Date(right.capturedAt).getTime(),
-    );
+  const points: { time: number; usedPercent: number }[] = [];
+  let sorted = true;
+  let previousTime = -Infinity;
+  for (const point of history) {
+    if (
+      point.providerId !== providerId ||
+      point.windowId !== windowId ||
+      point.usedPercent === null ||
+      !Number.isFinite(point.usedPercent)
+    ) {
+      continue;
+    }
+    const time = Date.parse(point.capturedAt);
+    if (!Number.isFinite(time)) continue;
+    if (time < previousTime) sorted = false;
+    previousTime = time;
+    points.push({ time, usedPercent: point.usedPercent });
+  }
+  if (points.length < 2) return null;
+  if (!sorted) points.sort((left, right) => left.time - right.time);
 
   // The latest drop wins: an old anchor drifts further with every cycle.
   let resetAnchor: number | null = null;
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1];
     const current = points[index];
+    // Less than a point down is rounding on the provider's side.
     if (
-      previous.usedPercent === null ||
-      current.usedPercent === null ||
-      // Less than a point down is rounding on the provider's side.
-      previous.usedPercent - current.usedPercent < 1
+      previous.usedPercent - current.usedPercent < 1 ||
+      current.time <= previous.time
     ) {
       continue;
     }
 
-    const previousTime = new Date(previous.capturedAt).getTime();
-    const currentTime = new Date(current.capturedAt).getTime();
-    if (currentTime <= previousTime) continue;
-
     // The exact reset happened between the last pre-reset and first post-reset
     // sample. The midpoint gives a neutral estimate without claiming precision.
-    resetAnchor = previousTime + (currentTime - previousTime) / 2;
+    resetAnchor = previous.time + (current.time - previous.time) / 2;
   }
 
   if (resetAnchor === null) return null;
 
-  const durationMilliseconds = durationSeconds * 1000;
+  // The anchor itself is a drop already observed, so the next reset is at
+  // least one full cycle after it even under slight local clock skew.
   const cyclesElapsed = Math.max(
-    0,
+    1,
     Math.floor((now - resetAnchor) / durationMilliseconds) + 1,
   );
-  return new Date(resetAnchor + cyclesElapsed * durationMilliseconds).toISOString();
+  const nextResetMs = resetAnchor + cyclesElapsed * durationMilliseconds;
+  if (!Number.isFinite(nextResetMs) || Math.abs(nextResetMs) > MAX_DATE_MS) {
+    return null;
+  }
+  return new Date(nextResetMs).toISOString();
 }

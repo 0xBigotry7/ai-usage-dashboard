@@ -1,11 +1,15 @@
 import { hostname } from "node:os";
 import {
   expectAnswer,
-  fetchJson,
   HUB_VERSION,
   numberOrNull,
   providerError,
 } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 
 const DEEPSEEK = {
   id: "deepseek",
@@ -28,10 +32,13 @@ export function normalizeDeepSeekBalance(
 ) {
   expectAnswer(Array.isArray(payload?.balance_infos));
   const balances = payload.balance_infos
-    .map((item) => ({
-      currency: String(item?.currency || "").toUpperCase().slice(0, 8),
-      total: numberOrNull(item?.total_balance),
-    }))
+    .map((item) => {
+      const currency = String(item?.currency || "").trim().toUpperCase();
+      return {
+        currency: /^[A-Z]{2,8}$/.test(currency) ? currency : "",
+        total: numberOrNull(item?.total_balance),
+      };
+    })
     .filter((item) => item.currency && item.total !== null);
   // An account topped up in dollars still lists a CNY balance, at zero. The
   // one with money in it is the balance; CNY first when both have.
@@ -41,7 +48,7 @@ export function normalizeDeepSeekBalance(
     candidates.find((item) => item.currency === "CNY") || candidates[0] || null;
   const others = funded
     .filter((item) => item !== primary)
-    .map((item) => `${item.total} ${item.currency}`);
+    .map((item) => `${Math.round(item.total * 100) / 100} ${item.currency}`);
 
   return {
     id: DEEPSEEK.id,
@@ -91,9 +98,23 @@ export async function collectDeepSeekBalance(env = process.env) {
     result.tokenUsage = null;
     return result;
   }
+  if (!isSafeHeaderValue(apiKey)) {
+    return {
+      ...providerError(
+        DEEPSEEK,
+        new Error("DEEPSEEK_API_KEY contains invalid characters. Re-copy the key without spaces or line breaks."),
+        "DeepSeek Balance API",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      billing: BILLING,
+      tokenUsage: null,
+    };
+  }
 
   try {
-    const payload = await fetchJson(DEFAULT_BALANCE_URL, {
+    const payload = await fetchProviderJson(DEFAULT_BALANCE_URL, {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
@@ -102,9 +123,9 @@ export async function collectDeepSeekBalance(env = process.env) {
     });
     return normalizeDeepSeekBalance(payload, updatedAt);
   } catch (error) {
-    return {
+    return withRetryAfter({
       ...providerError(DEEPSEEK, error, "DeepSeek Balance API", updatedAt),
       billing: BILLING,
-    };
+    }, error);
   }
 }

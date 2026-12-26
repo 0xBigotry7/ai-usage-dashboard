@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, lstat, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, lstat, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { openPrompt, parseTokenCount } from "../bin/configure-lib.mjs";
+import {
+  openPrompt,
+  parseTokenCount,
+  readPrivateFile,
+  withEnvValues,
+  writePrivateFile,
+} from "../bin/configure-lib.mjs";
+import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 
 const cli = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
 const scratch = await mkdtemp(join(tmpdir(), "usage-configure-test-"));
@@ -27,6 +34,15 @@ async function configure(args, { input = "", envPath }) {
   const [code] = await once(child, "close");
   return { code, ...output };
 }
+
+// The simulated terminal has cursor keys even on CI hosts with TERM=dumb.
+// Node's dumb-terminal mode deliberately disables readline editing.
+const terminalType = process.env.TERM;
+test.after(() => {
+  if (terminalType === undefined) delete process.env.TERM;
+  else process.env.TERM = terminalType;
+});
+process.env.TERM = "xterm";
 
 // A terminal as the line editor sees one: keys come in as they are pressed.
 function terminal() {
@@ -66,6 +82,27 @@ test("answers pasted together reach their own questions, and a pasted secret sta
   assert.equal(shown().includes("synthetic-token"), false);
   assert.match(shown(), /mira-quill/);
   prompt.close();
+});
+
+test("a token split across two paste chunks stays hidden and ordered", async () => {
+  const { input, prompt, shown } = terminal();
+  const user = prompt.ask("Account");
+  input.write("guest\rprivate-prefix");
+  assert.equal(await user, "guest");
+  const secret = prompt.ask("Key", { secret: true });
+  input.write("-suffix\r");
+  assert.equal(await secret, "private-prefix-suffix");
+  assert.equal(shown().includes("private-prefix"), false);
+  assert.equal(shown().includes("suffix"), false);
+  prompt.close();
+});
+
+test("a control character cannot be saved in a piped credential", async () => {
+  const envPath = join(scratch, "control.env");
+  const result = await configure(["kimi"], { input: "synthetic\x15unfinished\n", envPath });
+  assert.equal(result.code, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /synthetic/);
+  await assert.rejects(readFile(envPath), { code: "ENOENT" });
 });
 
 test("the end of the input is an empty answer", async () => {
@@ -164,10 +201,65 @@ test("a token count is read as people write one", () => {
 
 test("a mistake in how configure is called is a usage error with status 2", async () => {
   const envPath = join(scratch, "usage.env");
-  for (const args of [[], ["bogus"], ["kimi", "extra"], ["capacity"], ["capacity", "bogus", "5"], ["capacity", "codex", "0x10"], ["capacity", "codex", "5", "6"]]) {
+  for (const args of [[], ["bogus"], ["kimi", "extra"], ["capacity"], ["capacity", "bogus", "5"], ["capacity", "codex", "0x10"], ["capacity", "codex", "-100"], ["capacity", "codex", "5", "6"]]) {
     const { code, stderr } = await configure(args, { envPath });
     assert.equal(code, 2, args.join(" "));
     assert.match(stderr, /^(Usage: ai-usage-hub configure|Weekly token capacity must be)/, args.join(" "));
   }
   await assert.rejects(readFile(envPath), { code: "ENOENT" });
+});
+
+test("withEnvValues blocks .env newline/control-char injection and invalid keys", () => {
+  for (const badValue of ["tok\nUSAGE_HUB_CLAUDE_BIN=/tmp/pwn", "tok\rfoo", "tok\0bar", "tok\tbar"]) {
+    assert.throws(() => withEnvValues("", { KIMI_CODE_API_KEY: badValue }), RangeError);
+  }
+  for (const badKey of ["BAD=KEY", "123KEY", "BAD KEY", "BAD\nKEY"]) {
+    assert.throws(() => withEnvValues("", { [badKey]: "ok" }), RangeError);
+  }
+});
+
+test("dangling or directory symlinks are never followed when writing private files", async () => {
+  const danglingTarget = join(scratch, "never-created-target.env");
+  const danglingLink = join(scratch, "dangling.env");
+  await symlink(danglingTarget, danglingLink);
+  await writePrivateFile(danglingLink, "KIMI_CODE_API_KEY=synthetic\n");
+  assert.equal((await lstat(danglingLink)).isSymbolicLink(), false, "dangling link is replaced atomically");
+  assert.equal((await stat(danglingLink)).mode & 0o777, 0o600);
+  await assert.rejects(readFile(danglingTarget), { code: "ENOENT" }, "dangling target was never created");
+
+  const dirTarget = join(scratch, "dir-target");
+  const dirLink = join(scratch, "dir-link.env");
+  await mkdir(dirTarget);
+  await symlink(dirTarget, dirLink);
+  await assert.rejects(writePrivateFile(dirLink, "KIMI_CODE_API_KEY=x\n"), /regular file/);
+  await assert.rejects(readPrivateFile(dirLink), /regular file/);
+});
+
+test("empty quoted secrets and control chars on non-secret fields are refused", async () => {
+  const envPath = join(scratch, "quotes.env");
+  for (const input of ['""\n', "''\n"]) {
+    const result = await configure(["kimi"], { input, envPath });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /cannot be empty/);
+  }
+  const ctrlUser = await configure(["github-copilot"], { input: "alice\x07\ntoken\n\n", envPath });
+  assert.equal(ctrlUser.code, 1);
+  assert.match(ctrlUser.stderr, /Unexpected control character/);
+  await assert.rejects(readFile(envPath), { code: "ENOENT" });
+});
+
+test("loadPrivateEnvironment rejects control characters, directories, and oversized files", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const envFile = join(scratch, "private-env-ctrl.env");
+  await writeFile(envFile, "KIMI_CODE_API_KEY=good-key\nDEEPSEEK_API_KEY=bad\x00key\rOPENROUTER_API_KEY=after-cr\n");
+  const env = { USAGE_HUB_ENV_FILE: envFile };
+  await loadPrivateEnvironment(env);
+  assert.equal(env.KIMI_CODE_API_KEY, "good-key");
+  assert.equal(env.DEEPSEEK_API_KEY, undefined);
+  assert.equal(env.OPENROUTER_API_KEY, "after-cr");
+
+  const dirEnv = join(scratch, "env-as-dir");
+  await mkdir(dirEnv);
+  await loadPrivateEnvironment({ USAGE_HUB_ENV_FILE: dirEnv });
+  assert.match(warn.mock.calls.at(-1).arguments[0], /not a regular file/);
 });

@@ -121,8 +121,8 @@ async function shown({ child, exited, output }, text) {
 }
 
 // `fetch` tidies ".." out of an address before it is sent; this does not.
-const ask = (port, target, method = "GET") => new Promise((resolve, reject) => {
-  request({ host: "127.0.0.1", port, path: target, method }, (answer) => {
+const ask = (port, target, method = "GET", headers = {}) => new Promise((resolve, reject) => {
+  request({ host: "127.0.0.1", port, path: target, method, headers }, (answer) => {
     const chunks = [];
     answer.on("data", (chunk) => chunks.push(chunk));
     answer.on("end", () => resolve({ status: answer.statusCode, headers: answer.headers, body: Buffer.concat(chunks) }));
@@ -144,13 +144,19 @@ test("the packed package serves both pages and every file they use, then stops o
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(headers[name.toLowerCase()], value, `${page} ${name}`);
     }
-    // The page may reach the collector on this computer and nothing further.
+    // The page may reach the collector on this computer (at the active USAGE_HUB_PORT) and nothing further.
     const policy = headers["content-security-policy"];
     assert.match(policy, /default-src 'self'/, page);
+    assert.match(policy, /frame-ancestors 'none'/, page);
     assert.deepEqual(
       [...new Set(policy.match(/https?:[^\s;]+/g))].sort(),
-      ["http://127.0.0.1:4317", "http://localhost:4317"],
+      [`http://127.0.0.1:${collectorPort}`, `http://localhost:${collectorPort}`],
       page,
+    );
+    assert.match(
+      body.toString(),
+      new RegExp(`<head><meta name="usage-hub-collector-port" content="${collectorPort}">`),
+      `${page} injects collector port meta right after <head>`,
     );
     for (const [asset] of body.toString().matchAll(/\/_next\/static\/[\w/-]+\.(?:js|css)/g)) assets.add(asset);
   }
@@ -171,6 +177,9 @@ test("the packed package serves both pages and every file they use, then stops o
     assert.equal(status, 200, file);
     const type = { ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json; charset=utf-8" }[path.extname(file)];
     assert.equal(headers["content-type"], type, file);
+    if (file.endsWith(".svg")) {
+      assert.match(headers["content-security-policy"], /default-src 'none'.*sandbox/, file);
+    }
     assert.doesNotMatch(headers["cache-control"], /immutable/, file);
     assert.deepEqual(body, await readFile(path.join(root, "public", file)), file);
   }
@@ -183,10 +192,29 @@ test("the packed package serves both pages and every file they use, then stops o
   // A link on the page asks for the other page with a query; it gets the page.
   assert.deepEqual((await ask(port, "/display?_rsc=abc")).body, (await ask(port, "/display")).body);
   // The hosted app answers a closing slash the same way.
-  for (const [target, location] of [["/display/", "/display"], ["/display/?_rsc=abc", "/display?_rsc=abc"]]) {
+  for (const [target, location] of [
+    ["/display/", "/display"],
+    ["/display/?_rsc=abc", "/display?_rsc=abc"],
+    ["/display/?a=1?b=2", "/display?a=1?b=2"],
+  ]) {
     const moved = await ask(port, target);
     assert.equal(moved.status, 308, target);
     assert.equal(moved.headers.location, location, target);
+  }
+
+  // DNS rebinding Host headers are refused on loopback; uppercase & IPv6 loopback pass.
+  for (const badHost of [
+    `localhost.evil.com:${port}`,
+    `localhost.:${port}`,
+    `127.0.0.1.evil.com:${port}`,
+    `evil.com:${port}`,
+  ]) {
+    const denied = await ask(port, "/", "GET", { Host: badHost });
+    assert.equal(denied.status, 403, badHost);
+  }
+  for (const okHost of [`LOCALHOST:${port}`, `[::1]:${port}`]) {
+    const ok = await ask(port, "/", "GET", { Host: okHost });
+    assert.equal(ok.status, 200, okHost);
   }
 
   for (const target of [
@@ -195,11 +223,18 @@ test("the packed package serves both pages and every file they use, then stops o
     // Both of these are in the package, outside the folder that is served.
     "/../../package.json",
     "/..%2f..%2fpackage.json",
+    "/%2e%2e/%2e%2e/package.json",
+    "/%2E%2E/%2E%2E/package.json",
+    "/..%5c..%5cpackage.json",
+    "/..\\..\\package.json",
+    "/brands/%2e%2e/favicon.svg",
+    "/favicon.svg%00.html",
     // The build's own notes: the first is refused, the second is not packed.
     "/.vite/manifest.json",
     "/_headers",
     // No page, so nowhere to send it; and never to another site.
     "/brands/",
+    "//",
     "//example.com/",
     "/%E0%A4%A",
   ]) {
@@ -210,6 +245,73 @@ test("the packed package serves both pages and every file they use, then stops o
   const posted = await ask(port, "/", "POST");
   assert.equal(posted.status, 405);
   assert.equal(posted.headers.allow, "GET, HEAD");
+
+  // `ai-usage-hub doctor --json` runs directly from the packed tarball and sees this collector.
+  const { stdout: doctorOut } = await run(
+    process.execPath,
+    [path.join(installed, "bin", "cli.mjs"), "doctor", "--json"],
+    {
+      env: {
+        HOME: await mkdtemp(path.join(scratch, "doctor-home-")),
+        PATH: process.env.PATH,
+        USAGE_HUB_PORT: String(collectorPort),
+      },
+    },
+  );
+  const doctorReport = JSON.parse(doctorOut);
+  assert.equal(doctorReport.ok, true);
+  assert.equal(doctorReport.checks.find((c) => c.id === "collector").status, "ok");
+  assert.equal(doctorReport.checks.find((c) => c.id === "dashboard").status, "ok");
+
+  // `ai-usage-hub status` and `status --json` query the running collector on USAGE_HUB_PORT.
+  const { stdout: statusJsonOut } = await run(
+    process.execPath,
+    [path.join(installed, "bin", "cli.mjs"), "status", "--json"],
+    {
+      env: {
+        HOME: await mkdtemp(path.join(scratch, "status-home-")),
+        PATH: process.env.PATH,
+        USAGE_HUB_PORT: String(collectorPort),
+      },
+    },
+  );
+  const statusReport = JSON.parse(statusJsonOut);
+  assert.equal(statusReport.ok, true);
+  assert.equal(statusReport.collectorPort, collectorPort);
+  assert.ok(Array.isArray(statusReport.providers));
+
+  const { stdout: statusTextOut } = await run(
+    process.execPath,
+    [path.join(installed, "bin", "cli.mjs"), "status"],
+    {
+      env: {
+        HOME: await mkdtemp(path.join(scratch, "status-text-home-")),
+        PATH: process.env.PATH,
+        USAGE_HUB_PORT: String(collectorPort),
+      },
+    },
+  );
+  assert.match(statusTextOut, new RegExp(`127\\.0\\.0\\.1:${collectorPort}`));
+
+  // Offline status prints the exact actionable 1-line hint and exits 1.
+  const unusedPort = await freePort();
+  await assert.rejects(
+    run(process.execPath, [path.join(installed, "bin", "cli.mjs"), "status"], {
+      env: {
+        HOME: await mkdtemp(path.join(scratch, "status-off-home-")),
+        PATH: process.env.PATH,
+        USAGE_HUB_PORT: String(unusedPort),
+      },
+    }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(
+        error.stderr,
+        `Collector is not running on 127.0.0.1:${unusedPort}. Run "ai-usage-hub" or open the macOS app.\n`,
+      );
+      return true;
+    },
+  );
 
   assert.equal(await browserAddress(), `http://localhost:${port}\n`);
   assert.equal(await listening(collectorPort), true);
@@ -241,7 +343,7 @@ test("a taken dashboard port is one plain line and a failure, with nothing start
 });
 
 test("a PORT that is not a port, and one the system would choose, are refused in one line", { timeout: 30_000 }, async (t) => {
-  for (const port of ["abc", "0", "3170.5", "65536"]) {
+  for (const port of ["abc", "0", "3170.5", "65536", "0x10", "1e3"]) {
     const collectorPort = await freePort();
     const { exited, output } = await start(t, { port, collectorPort });
     assert.equal(await exited, 1, port);
@@ -250,6 +352,21 @@ test("a PORT that is not a port, and one the system would choose, are refused in
     assert.equal(await listening(collectorPort), false, port);
   }
   await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("symlinks planted inside dist/client cannot escape the served root", { timeout: 30_000 }, async (t) => {
+  const from = await copyOfPackage();
+  await symlink(path.join(from, "package.json"), path.join(from, "dist", "client", "leak.json"));
+  await symlink(from, path.join(from, "dist", "client", "escape"));
+  const port = await freePort();
+  const started = await start(t, { port, collectorPort: await freePort(), from, args: ["--no-open"] });
+  await shown(started, "Press Ctrl-C");
+
+  assert.equal((await ask(port, "/leak.json")).status, 404);
+  assert.equal((await ask(port, "/escape/package.json")).status, 404);
+  assert.equal((await ask(port, "/")).status, 200);
+  started.child.kill("SIGINT");
+  assert.equal(await started.exited, 0);
 });
 
 test("an address this computer does not have is one plain line and a failure", { timeout: 30_000 }, async (t) => {
@@ -293,15 +410,64 @@ test("Ctrl-C does not wait for a collector that will not stop", { timeout: 30_00
   assert.equal(await started.exited, 0);
 });
 
-test("a collector that cannot start is a failure, and no address is shown", { timeout: 30_000 }, async (t) => {
+test("a collector that cannot start is a failure, with no double-error and no address shown", { timeout: 30_000 }, async (t) => {
   const port = await freePort();
   // Something that is not a collector holds the port, so ours has to start.
   const collectorPort = await hold(t);
   const { exited, output } = await start(t, { port, collectorPort });
   assert.equal(await exited, 1);
-  assert.match(output.stderr, /collector exited unexpectedly \(1\)/);
+  assert.match(output.stderr, new RegExp(`Port ${collectorPort} is already in use`));
+  assert.doesNotMatch(output.stderr, /collector exited unexpectedly/);
   assert.doesNotMatch(output.stdout, /AI Usage Dashboard:/);
   await assert.rejects(readFile(opened), { code: "ENOENT" });
+});
+
+test("after ready, a crashed collector is auto-restarted with bounded backoff and clean SIGINT cancel", { timeout: 30_000 }, async (t) => {
+  const from = await copyOfPackage();
+  const counterFile = path.join(from, "starts.txt");
+  // First start reaches ready then crashes once; second start stays alive.
+  await writeFile(
+    path.join(from, "collector", "server.mjs"),
+    `import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(counterFile)}, "1\\n");
+const count = readFileSync(${JSON.stringify(counterFile)}, "utf8").trim().split("\\n").length;
+process.send("listening");
+if (count === 1) setTimeout(() => process.exit(1), 50);
+else {
+  process.on("SIGTERM", () => process.exit(0));
+  setInterval(() => {}, 60_000);
+}
+`,
+  );
+  const port = await freePort();
+  const started = await start(t, { port, collectorPort: await freePort(), from, args: ["--no-open"] });
+  await shown(started, "collector restarted and ready.");
+  assert.equal((await ask(port, "/")).status, 200, "dashboard remained up across collector restart");
+  started.child.kill("SIGINT");
+  assert.equal(await started.exited, 0);
+
+  // Bounded backoff: crashes 4 times in a row (initial + 3 restarts) -> gives up and exits 1.
+  const crashLoop = await copyOfPackage();
+  await writeFile(
+    path.join(crashLoop, "collector", "server.mjs"),
+    'process.send("listening");\nsetTimeout(() => process.exit(1), 40);\n',
+  );
+  const looped = await start(t, { port: await freePort(), collectorPort: await freePort(), from: crashLoop, args: ["--no-open"] });
+  assert.equal(await looped.exited, 1);
+  assert.match(looped.output.stderr, /after 3 restarts in 60s; shutting down/);
+
+  // SIGINT received while waiting on restart backoff cancels timer and exits 0 cleanly.
+  const waitStop = await copyOfPackage();
+  await writeFile(
+    path.join(waitStop, "collector", "server.mjs"),
+    'process.send("listening");\nsetTimeout(() => process.exit(1), 30);\n',
+  );
+  const cancelling = await start(t, { port: await freePort(), collectorPort: await freePort(), from: waitStop, args: ["--no-open"] });
+  while (!cancelling.output.stderr.includes("restarting in")) {
+    await delay(25);
+  }
+  cancelling.child.kill("SIGINT");
+  assert.equal(await cancelling.exited, 0);
 });
 
 test("a browser the system refuses to start leaves the dashboard up", { timeout: 30_000 }, async (t) => {
@@ -326,6 +492,7 @@ test("a collector that is already running is used, and outlives this command", {
       HOME: await mkdtemp(path.join(scratch, "home-")),
       PORT: String(port),
       USAGE_HUB_PORT: String(collectorPort),
+      USAGE_HUB_OWNER_PID: String(process.pid),
       USAGE_HUB_PROVIDERS: "muse",
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -349,15 +516,17 @@ test("a collector that is already running is used, and outlives this command", {
   assert.equal(elsewhere.output.stdout, "");
 });
 
-test("the collector stops when this command is killed outright", { timeout: 30_000 }, async (t) => {
+test("the collector stops immediately when this command is killed outright", { timeout: 30_000 }, async (t) => {
   const collectorPort = await freePort();
   const started = await start(t, { port: await freePort(), collectorPort });
   await shown(started, "Press Ctrl-C");
+  const killedAt = performance.now();
   started.child.kill("SIGKILL");
   await started.exited;
-  // It looks for the process that started it every five seconds.
-  for (let attempt = 0; attempt < 80 && (await listening(collectorPort)); attempt++) await delay(100);
+  // IPC disconnect reaps the collector right away without waiting for the 5s ownerInterval poll.
+  for (let attempt = 0; attempt < 40 && (await listening(collectorPort)); attempt++) await delay(50);
   assert.equal(await listening(collectorPort), false);
+  assert.ok(performance.now() - killedAt < 2_500, "collector should exit via IPC disconnect before 5s fallback");
 });
 
 test("closing the terminal stops the collector too", { timeout: 30_000 }, async (t) => {

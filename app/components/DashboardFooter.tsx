@@ -9,16 +9,27 @@ import { version as DASHBOARD_VERSION } from "../../package.json";
 export const DashboardFooter = memo(function DashboardFooter({
   version,
   hosted,
+  shortcutsEnabled = false,
 }: {
   version: string | undefined;
   hosted: boolean;
+  shortcutsEnabled?: boolean;
 }) {
   return (
     <footer className="dashboard-footer">
       <p>
-        <span />
+        <span className="dashboard-footer__dot" aria-hidden="true" />
         Usage layers are never summed · missing observations labeled as such
       </p>
+      {shortcutsEnabled ? (
+        <p className="dashboard-footer__shortcuts" aria-label="Keyboard shortcuts">
+          <span><kbd>R</kbd> Refresh</span>{" "}
+          <i aria-hidden="true">·</i>{" "}
+          <span><kbd>M</kbd> Manage</span>{" "}
+          <i aria-hidden="true">·</i>{" "}
+          <span><kbd>D</kbd> Display</span>
+        </p>
+      ) : null}
       <p>
         {version && !hosted ? "Collector" : "Dashboard"}{" "}
         {version || DASHBOARD_VERSION} ·

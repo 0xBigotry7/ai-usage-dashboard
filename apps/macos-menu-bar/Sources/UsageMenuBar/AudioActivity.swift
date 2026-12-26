@@ -5,13 +5,14 @@ import Foundation
 // system's audio server reports it. Asking opens no device and needs no
 // permission: it reads the state the server keeps for every process.
 enum AudioActivity {
-    enum Direction {
+    enum Direction: Sendable {
         case input, output
     }
 
     // True while `pid` has live input (mic) or output IO going. Cheap enough
     // to call a few times a second; it's two property reads, no IO setup.
     static func isRunning(_ direction: Direction, pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
             mScope: kAudioObjectPropertyScopeGlobal,

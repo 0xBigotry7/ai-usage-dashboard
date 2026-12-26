@@ -40,7 +40,7 @@ export async function readGrokCache(directory, now = Date.now()) {
   const end = usage?.nextResetMs;
   const at = reading?.readAtMs;
   const percent = usage?.percentUsed;
-  if (cache?.kind !== "present" || !Number.isSafeInteger(at) || at > now ||
+  if (cache?.kind !== "present" || !Number.isSafeInteger(at) || at <= 0 || at > now ||
       !Number.isSafeInteger(cache.expiresAtMs) || cache.expiresAtMs <= now ||
       !Number.isSafeInteger(end) || end <= now || end > at + 605100000 ||
       !Number.isFinite(percent) || percent < 0 || percent > 100 ||
@@ -49,7 +49,7 @@ export async function readGrokCache(directory, now = Date.now()) {
     id: "grok", name: "Grok Build", shortName: "GB", accent: "#d7d9e0",
     source: "Grok Bot desktop cache", sourceKind: "local_cache", state: "ready",
     updatedAt: toIsoTime(at), plan: null, balance: null, message: null,
-    windows: [{ ...durationToWindow(604800), usedPercent: clampPercent(percent), resetsAt: toIsoTime(end) }],
+    windows: [{ ...durationToWindow(604800), usedPercent: clampPercent(percent), used: null, limit: null, remaining: null, resetsAt: toIsoTime(end) }],
   };
 }
 
@@ -58,11 +58,11 @@ export async function readGrokCache(directory, now = Date.now()) {
 async function localReading(id, env, now, extraAccount) {
   switch (id) {
     case "codex": return readCodexSessionQuota(env, now);
-    case "claude": return readClaudeStatusLine(env);
+    case "claude": return readClaudeStatusLine(env, now);
     case "grok": return extraAccount ? null : readGrokCache(join(homedir(), "Library/Application Support/Grok Bot/sand-client-persistence"), now);
     case "antigravity":
     case "kimi": {
-      const path = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`];
+      const path = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`]?.trim();
       const data = await snapshot(path, id === "antigravity" ? 8 * 1024 * 1024 : undefined);
       if (id === "antigravity" && data?.series) return orcaAntigravity(data, now);
       const updatedAt = toIsoTime(data?.capturedAt);
@@ -88,7 +88,8 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
     (!w.resetsAt || Date.parse(w.resetsAt) > now)) ?? [];
   const reading = windows.length ? { ...local, windows } : null;
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
-  if (reading && now - Date.parse(reading.updatedAt) <= ttl) return [reading];
+  const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
+  if (reading && Number.isFinite(readAt) && readAt <= now && now - readAt <= ttl) return [reading];
 
   if (method === "hybrid") {
     const result = await active(activeEnv);

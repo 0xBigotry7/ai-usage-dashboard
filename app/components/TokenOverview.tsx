@@ -14,7 +14,8 @@ type TokenOverviewEntry = {
   usage: TokenUsage;
 };
 
-type RecordedPeriod = "today" | "weekly_cycle";
+const WEEK_PERIODS = ["weekly_cycle", "rolling_7d", "last_7_days"] as const;
+type RecordedPeriod = "today" | (typeof WEEK_PERIODS)[number];
 
 const DAY_MS = 86_400_000;
 
@@ -51,15 +52,26 @@ function findRecordedUsage(
   );
 }
 
+function findRecordedWeekUsage(provider: Provider, now: number) {
+  for (const periodId of WEEK_PERIODS) {
+    const found = findRecordedUsage(provider, periodId, now);
+    if (found) return found;
+  }
+  return null;
+}
+
 function recordedEntries(
   providers: Provider[],
-  periodId: RecordedPeriod,
+  period: "today" | "week",
   now: number,
 ) {
   return providers
     .map((provider) => ({
       provider,
-      usage: findRecordedUsage(provider, periodId, now),
+      usage:
+        period === "today"
+          ? findRecordedUsage(provider, "today", now)
+          : findRecordedWeekUsage(provider, now),
     }))
     .filter(
       (entry): entry is TokenOverviewEntry => Boolean(entry.usage),
@@ -81,6 +93,7 @@ function recordedCoverage(
   providers: Provider[],
   remote: boolean,
   now: number,
+  annotatePeriods = false,
 ) {
   const counted = new Set(entries.map(({ provider }) => provider.id));
   const elsewhere: string[] = [];
@@ -103,10 +116,15 @@ function recordedCoverage(
   return [
     entries.length
       ? entries
-          .map(
-            ({ provider, usage }) =>
-              `${provider.name} · ${tokenScopeLabel(usage, remote || isRelayed(provider))}`,
-          )
+          .map(({ provider, usage }) => {
+            const scope = tokenScopeLabel(
+              usage,
+              remote || isRelayed(provider),
+            );
+            return annotatePeriods
+              ? `${provider.name} · ${tokenPeriodLabel(usage).toLowerCase()}, ${scope}`
+              : `${provider.name} · ${scope}`;
+          })
           .join("; ")
       : "No token records for this period yet",
     elsewhere.length
@@ -161,7 +179,20 @@ export const TokenOverview = memo(function TokenOverview({
   now: number;
 }) {
   const todayEntries = recordedEntries(providers, "today", now);
-  const weeklyEntries = recordedEntries(providers, "weekly_cycle", now);
+  const weeklyEntries = recordedEntries(providers, "week", now);
+  const hasCycleEntries = weeklyEntries.some(
+    ({ usage }) => usage.periodId === "weekly_cycle",
+  );
+  const hasRollingEntries = weeklyEntries.some(
+    ({ usage }) => usage.periodId !== "weekly_cycle",
+  );
+  const mixedWeekPeriods = hasCycleEntries && hasRollingEntries;
+  const weeklyLabel =
+    !weeklyEntries.length || !hasRollingEntries
+      ? "Recorded this subscription cycle"
+      : !hasCycleEntries
+        ? "Tokens recorded past 7 days"
+        : "Recorded this cycle / 7 days";
   const quotaEntries = providers
     .map((provider) => ({
       provider,
@@ -192,11 +223,17 @@ export const TokenOverview = memo(function TokenOverview({
     },
     {
       id: "weekly",
-      label: "Recorded this subscription cycle",
+      label: weeklyLabel,
       total: tokenEntriesTotal(weeklyEntries),
       entries: weeklyEntries,
       composition: weeklyComposition,
-      caption: recordedCoverage(weeklyEntries, providers, remote, now),
+      caption: recordedCoverage(
+        weeklyEntries,
+        providers,
+        remote,
+        now,
+        mixedWeekPeriods,
+      ),
       estimated: weeklyEntries.some(({ usage }) => usage.estimated),
     },
     {
@@ -214,17 +251,21 @@ export const TokenOverview = memo(function TokenOverview({
     },
   ];
 
+  const visible = loading ? layers : layers.filter((layer) => layer.entries.length);
+  if (!visible.length) return null;
+
   return (
     <section className="token-overview" aria-label="Token usage overview">
       <header className="token-overview__heading">
         <div>
           <span className="eyebrow">Token usage</span>
-          <strong>Observed usage and quota estimates, kept separate</strong>
         </div>
-        <small>Input + output = total; cache and reasoning are not double-counted</small>
+        {visible.some((layer) => layer.composition) && (
+          <small>Input + output = total</small>
+        )}
       </header>
       <div className="token-overview__layers">
-        {layers.map((layer) => (
+        {visible.map((layer) => (
           <article
             className={`token-overview__layer token-overview__layer--${layer.id}`}
             key={layer.id}
@@ -242,9 +283,7 @@ export const TokenOverview = memo(function TokenOverview({
                     layer.entries.length ? exactTokens(layer.total) : undefined
                   }
                 >
-                  {layer.entries.length
-                    ? `${layer.estimated ? "≈" : ""}${formatTokens(layer.total)}`
-                    : "Not available"}
+                  {`${layer.estimated ? "≈" : ""}${formatTokens(layer.total)}`}
                 </strong>
                 {layer.composition ? (
                   <TokenComposition
@@ -259,11 +298,9 @@ export const TokenOverview = memo(function TokenOverview({
           </article>
         ))}
       </div>
-      <p className="token-overview__note">
-        The three layers are never summed: today and the subscription cycle come
-        from logs or official records; quota conversion is only a capacity
-        estimate, not observed tokens.
-      </p>
+      {visible.length > 1 && visible.some((layer) => layer.id === "quota") && (
+        <p className="token-overview__note">Quota conversion is an estimate. Counts for overlapping periods are shown separately.</p>
+      )}
     </section>
   );
 });

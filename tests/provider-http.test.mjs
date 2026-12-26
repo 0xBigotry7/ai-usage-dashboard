@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,13 +9,14 @@ import { cloudChannel } from "../collector/cloud-channel.mjs";
 import { readCodexRateLimits, usagePayloadFromRateLimits } from "../collector/codex-app-server.mjs";
 import { collectCodexUsage, normalizeCodexUsage } from "../collector/providers/codex.mjs";
 import { collectRemoteSnapshotProviders } from "../collector/providers/remote-snapshot.mjs";
-import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
-import { collectGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
+import { collectDeepSeekBalance, normalizeDeepSeekBalance } from "../collector/providers/deepseek.mjs";
+import { collectGitHubCopilotUsage, normalizeGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
 import { collectGrokUsage, normalizeGrokBilling } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
-import { collectOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
+import { collectOpenAIAdminUsage, normalizeOpenAIAdminUsage } from "../collector/providers/openai-api.mjs";
 import { collectOpenCodeGoUsage } from "../collector/providers/opencode-go.mjs";
-import { collectOpenRouterUsage } from "../collector/providers/openrouter.mjs";
+import { collectOpenRouterUsage, normalizeOpenRouterUsage } from "../collector/providers/openrouter.mjs";
+import { createProviderRefreshCoordinator, parseRetryAfterMs } from "../collector/provider-refresh.mjs";
 
 function mockFetch(handler) {
   const calls = [];
@@ -732,6 +733,274 @@ test("a hosted dashboard's session is not sent to another address, nor its cards
     await read("https://second.example");
     const sent = mock.calls.filter(({ url }) => url === "https://second.example/api/usage").map(({ options }) => options.headers.Cookie);
     assert.deepEqual(sent, ["viewer=https://second.example"]);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("HTTP providers never follow redirects with auth headers and enforce response size limits", async () => {
+  const providers = [
+    [collectKimiUsage, { KIMI_CODE_API_KEY: "synthetic-key", KIMI_CODE_HOME: "/nonexistent-kimi-home" }],
+    [collectDeepSeekBalance, { DEEPSEEK_API_KEY: "synthetic-key" }],
+    [collectOpenRouterUsage, { OPENROUTER_API_KEY: "synthetic-key" }],
+    [collectOpenAIAdminUsage, { OPENAI_ADMIN_KEY: "synthetic-key" }],
+    [collectGitHubCopilotUsage, { GITHUB_COPILOT_TOKEN: "synthetic-token", GITHUB_COPILOT_USERNAME: "octocat" }],
+    [collectOpenCodeGoUsage, { OPENCODE_GO_API_KEY: "synthetic-key" }],
+  ];
+  const redirectMock = mockFetch(() =>
+    new Response("moved", { status: 302, headers: { Location: "https://attacker.example/leak" } }),
+  );
+  try {
+    for (const [collect, env] of providers) {
+      const result = await collect(env);
+      assert.equal(result.state, "error", result.id);
+      assert.equal(result.retryable, false, result.id);
+      assert.match(result.message, /redirect.*302/i, result.id);
+      assert.doesNotMatch(result.message, /attacker\.example/, result.id);
+    }
+    for (const call of redirectMock.calls) {
+      assert.equal(call.options.redirect, "manual", call.url);
+    }
+  } finally {
+    redirectMock.restore();
+  }
+
+  // Declared Content-Length and streamed responses above the byte cap are rejected cleanly.
+  for (const responseFactory of [
+    () => new Response("{}", { status: 200, headers: { "Content-Length": String(5 * 1024 * 1024) } }),
+    () => new Response(new ReadableStream({
+      start(controller) {
+        const chunk = new Uint8Array(256 * 1024).fill(0x61);
+        for (let i = 0; i < 6; i += 1) controller.enqueue(chunk);
+        controller.close();
+      },
+    }), { status: 200 }),
+  ]) {
+    const sizeMock = mockFetch(responseFactory);
+    try {
+      const result = await collectDeepSeekBalance({ DEEPSEEK_API_KEY: "synthetic-key" });
+      assert.equal(result.state, "error");
+      assert.match(result.message, /size limit/);
+    } finally {
+      sizeMock.restore();
+    }
+  }
+});
+
+test("API providers reject keys with invalid header characters and invalid GitHub usernames before calling the network", async () => {
+  const mock = mockFetch(() => {
+    throw new Error("network must not be called for malformed settings");
+  });
+  try {
+    for (const [collect, env] of [
+      [collectDeepSeekBalance, { DEEPSEEK_API_KEY: "sk-bad\nkey" }],
+      [collectOpenRouterUsage, { OPENROUTER_API_KEY: "sk-bad key" }],
+      [collectOpenAIAdminUsage, { OPENAI_ADMIN_KEY: "sk-bad\u200bkey" }],
+      [collectKimiUsage, { KIMI_CODE_API_KEY: "sk-bad\rkey" }],
+      [collectGitHubCopilotUsage, { GITHUB_COPILOT_TOKEN: "ghp_bad\nkey", GITHUB_COPILOT_USERNAME: "octocat" }],
+      [collectGitHubCopilotUsage, { GITHUB_COPILOT_TOKEN: "synthetic-token", GITHUB_COPILOT_USERNAME: ".." }],
+      [collectGitHubCopilotUsage, { GITHUB_COPILOT_TOKEN: "synthetic-token", GITHUB_COPILOT_USERNAME: "@octocat" }],
+      [collectGitHubCopilotUsage, { GITHUB_COPILOT_TOKEN: "synthetic-token", GITHUB_COPILOT_USERNAME: "alice@example.com" }],
+    ]) {
+      const result = await collect(env);
+      assert.equal(result.state, "needs_configuration", result.id);
+      assert.equal(result.retryable, false, result.id);
+      assert.doesNotMatch(result.message, /sk-bad|ghp_bad/);
+    }
+    assert.equal(mock.calls.length, 0);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("429 Retry-After extends backoff without shortening it and stays out of snapshot JSON", async () => {
+  const now = Date.parse("2031-06-01T00:00:00.000Z");
+  assert.equal(parseRetryAfterMs("300", now), 300_000);
+  assert.equal(parseRetryAfterMs("999999", now), 60 * 60_000);
+  assert.equal(parseRetryAfterMs(new Date(now + 180_000).toUTCString(), now), 180_000);
+  assert.equal(parseRetryAfterMs("not-a-date", now), null);
+
+  let clock = now;
+  const mock = mockFetch(() => new Response("{}", { status: 429, headers: { "Retry-After": "600" } }));
+  try {
+    const coordinator = createProviderRefreshCoordinator({ now: () => clock });
+    const adapter = { id: "deepseek", name: "DeepSeek API", collect: collectDeepSeekBalance };
+    const [first] = await coordinator.collect([adapter], { DEEPSEEK_API_KEY: "synthetic-key" });
+    assert.equal(first.state, "error");
+    assert.equal(mock.calls.length, 1);
+    assert.ok(!JSON.stringify(first).includes("retryAfter"));
+    // Standard first backoff is 2 minutes; Retry-After: 600 holds it until 10 minutes.
+    clock += 5 * 60_000;
+    await coordinator.collect([adapter], { DEEPSEEK_API_KEY: "synthetic-key" });
+    assert.equal(mock.calls.length, 1);
+    clock += 6 * 60_000;
+    await coordinator.collect([adapter], { DEEPSEEK_API_KEY: "synthetic-key" });
+    assert.equal(mock.calls.length, 2);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("normalizer edge guards: Copilot float rounding & reset date, OpenRouter boundary, DeepSeek currency, OpenAI data guard, Grok card shape", () => {
+  const copilot = normalizeGitHubCopilotUsage(
+    {
+      usageItems: [
+        { product: "Copilot AI Credits", model: "gpt", grossQuantity: 0.1 },
+        { product: "Copilot AI Credits", model: "gpt", grossQuantity: 0.2 },
+        { product: "Copilot AI Credits", model: "gpt", grossQuantity: -5 },
+      ],
+    },
+    { updatedAt: "2030-01-31T23:59:59.000Z", monthlyLimit: -10 },
+  );
+  assert.equal(copilot.balance.value, 0.3);
+  assert.equal(copilot.windows[0].used, 0.3);
+  assert.equal(copilot.windows[0].limit, null);
+  assert.equal(copilot.windows[0].resetsAt, "2030-02-01T00:00:00.000Z");
+
+  const router = normalizeOpenRouterUsage(
+    { data: { limit: 100, limit_reset: "monthly", usage_monthly: 10 } },
+    "2030-01-31T23:59:59.000Z",
+  );
+  assert.equal(router.windows[0].resetsAt, "2030-02-01T00:00:00.000Z");
+  assert.equal(normalizeOpenRouterUsage({ data: { limit: -5, usage_monthly: 2 } }).windows[0].limit, null);
+
+  const ds = normalizeDeepSeekBalance({
+    balance_infos: [
+      { currency: "bad 123", total_balance: "99" },
+      { currency: " usd ", total_balance: "4.5" },
+    ],
+  });
+  assert.deepEqual([ds.balance.unit, ds.balance.value], ["USD", 4.5]);
+
+  assert.throws(() => normalizeOpenAIAdminUsage({}));
+
+  // Grok ready card never leaks authMessage and parses string prepaid cents.
+  const grok = normalizeGrokBilling({
+    subscription_tier: "  ",
+    config: {
+      creditUsagePercent: 15,
+      prepaidBalance: { val: "-1250" },
+      currentPeriod: {
+        type: "USAGE_PERIOD_TYPE_WEEKLY",
+        start: "2030-01-01T00:00:00Z",
+        end: "2030-01-08T00:00:00Z",
+      },
+    },
+  });
+  assert.equal("authMessage" in grok, false);
+  assert.equal(grok.plan, null);
+  assert.deepEqual(grok.balance, { label: "Prepaid credits", value: 12.5, unit: "USD" });
+});
+
+test("CLI adapters strip OSC/CSI ANSI escapes, redact credentials/paths in errors, and stop runaway stdout", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-cli-torture-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // Antigravity: OSC hyperlink + CSI cursor hide + colored NOT_SIGNED_IN + secret redaction.
+  const agyTable = "\x1b[?25l\x1b]8;;https://example.com\x07Gemini Models\x1b]8;;\x07\tWeekly Limit Remaining\t80%\t2030-01-06T00:00:00Z\nGemini Models\tWeekly Limit Remaining\t70%\t2030-01-06T00:00:00Z\n";
+  const agyParsed = normalizeAntigravityUsage(agyTable);
+  assert.equal(agyParsed.windows.length, 1);
+  assert.equal(agyParsed.windows[0].usedPercent, 30);
+
+  const agy = join(dir, "agy");
+  await writeFile(agy, "#!/bin/sh\nprintf '\\033[31mNot\\033[0m signed in as bob@example.com\\n' >&2\nexit 1\n", { mode: 0o755 });
+  const agySignedOut = await collectAntigravityUsage({ USAGE_HUB_AGY_BIN: agy, PATH: process.env.PATH });
+  assert.equal(agySignedOut.state, "auth_error");
+
+  await writeFile(agy, "#!/bin/sh\nprintf '\\033[31mfatal: Bearer secretToken123456789 at /Users/bob/file\\033[0m\\n' >&2\nexit 1\n", { mode: 0o755 });
+  const agyErr = await collectAntigravityUsage({ USAGE_HUB_AGY_BIN: agy, PATH: process.env.PATH });
+  assert.equal(agyErr.state, "error");
+  assert.ok(!agyErr.message.includes("\x1b"));
+  assert.doesNotMatch(agyErr.message, /secretToken123456789|\/Users\/bob/);
+
+  // Grok: runaway stdout is killed and rejected cleanly.
+  const grokFlood = join(dir, "grok-flood");
+  await writeFile(grokFlood, `#!${process.execPath}\nprocess.stdout.write("X".repeat(2 * 1024 * 1024));\n`, { mode: 0o755 });
+  const grokRes = await collectGrokUsage({ USAGE_HUB_GROK_BIN: grokFlood, PATH: process.env.PATH });
+  assert.equal(grokRes.state, "error");
+  assert.match(grokRes.message, /more output than expected/);
+
+  // Codex app-server: runaway stdout is killed and stderr secrets are redacted.
+  const codexErr = join(dir, "codex-err");
+  await writeFile(codexErr, "#!/bin/sh\nprintf '\\033[31mfailed with sk-proj-SECRET123456789 for alice@example.com\\033[0m\\n' >&2\nexit 1\n", { mode: 0o755 });
+  await assert.rejects(
+    readCodexRateLimits(codexErr, { PATH: process.env.PATH }),
+    (error) => {
+      assert.ok(!error.message.includes("\x1b"));
+      assert.doesNotMatch(error.message, /SECRET123456789|alice@example\.com/);
+      assert.match(error.message, /\[credential\]/);
+      return true;
+    },
+  );
+});
+
+test("remote snapshot refuses redirects, preserves multiple Set-Cookie headers, guards malformed/oversized payloads, and hides view-code paths", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-remote-torture-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const viewCode = join(home, "view-code");
+  await writeFile(viewCode, "synthetic-code");
+  t.mock.method(console, "warn", () => {});
+
+  // Missing view code file never leaks local path in error.
+  const missingRes = await collectRemoteSnapshotProviders({
+    USAGE_HUB_CLOUD_URL: "https://missing-vc.example",
+    USAGE_HUB_VIEW_CODE_FILE: join(home, "does-not-exist"),
+  });
+  assert.ok(!missingRes.error.message.includes(home));
+
+  // Query string in cloud URL is rejected.
+  const queryRes = await collectRemoteSnapshotProviders({
+    USAGE_HUB_CLOUD_URL: "https://query.example/?bad=1",
+    USAGE_HUB_VIEW_CODE_FILE: viewCode,
+  });
+  assert.match(queryRes.error.message, /HTTPS origin/);
+
+  let mode = "ok";
+  const mock = mockFetch((url, options) => {
+    assert.equal(options.redirect, "manual");
+    const { pathname } = new URL(url);
+    if (pathname === "/api/session") {
+      const headers = new Headers();
+      headers.append("Set-Cookie", "__cf_bm=edge123; Path=/; HttpOnly");
+      headers.append("Set-Cookie", "viewer=real-session; Path=/; HttpOnly");
+      return new Response("{}", { status: 200, headers });
+    }
+    if (mode === "redirect") {
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example" } });
+    }
+    if (mode === "empty_obj") {
+      return jsonResponse(200, { error: "maintenance" });
+    }
+    if (mode === "html") {
+      return new Response("<html>login</html>", { status: 200 });
+    }
+    if (mode === "oversized") {
+      return new Response("{}", { status: 200, headers: { "Content-Length": String(10 * 1024 * 1024) } });
+    }
+    return jsonResponse(200, {
+      providers: [
+        { id: "__proto__", name: "Evil", state: "ready" },
+        { id: "constructor", name: "Evil2", state: "ready" },
+        { id: "codex", name: "Codex", state: "ready" },
+      ],
+    });
+  });
+  const env = { USAGE_HUB_CLOUD_URL: "https://multi-cookie.example", USAGE_HUB_VIEW_CODE_FILE: viewCode };
+  try {
+    const good = await collectRemoteSnapshotProviders(env);
+    assert.equal(good.error, null);
+    assert.deepEqual(good.providers.map((p) => p.id), ["codex"]);
+    const usageCall = mock.calls.find(({ url }) => url.endsWith("/api/usage"));
+    assert.equal(usageCall.options.headers.Cookie, "__cf_bm=edge123; viewer=real-session");
+
+    // Redirect, malformed 200 {}, HTML 200, and oversized responses all report errors AND preserve last good cards!
+    for (const nextMode of ["redirect", "empty_obj", "html", "oversized"]) {
+      mode = nextMode;
+      const degraded = await collectRemoteSnapshotProviders(env);
+      assert.ok(degraded.error, nextMode);
+      assert.deepEqual(degraded.providers.map((p) => p.id), ["codex"], nextMode);
+      assert.doesNotMatch(degraded.error.message, /Unexpected token|evil\.example/);
+    }
   } finally {
     mock.restore();
   }

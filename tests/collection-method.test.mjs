@@ -176,3 +176,33 @@ test("one source with a bad entry says so on its card, and the others are still 
   const listed = await describeSources(desktop, {}, { ask: forbidden });
   assert.match(listed.find(({ id }) => id === "grok").problem, /"method"/);
 });
+
+test("passive Claude honors custom clock, future snapshots fail freshness, and Grok cache rejects non-positive timestamps", async (t) => {
+  const dir = await folder(t);
+  const file = join(dir, "quota.json");
+  const now = Date.parse("2031-06-01T12:00:00.000Z");
+  const capturedAt = new Date(now - 5_000).toISOString();
+  await writeFile(file, JSON.stringify({
+    capturedAt,
+    rateLimits: { five_hour: { used_percentage: 25, resets_at: Math.floor((now + 3600_000) / 1000) } },
+  }));
+  const [card] = await collectByMethod({ id: "claude", name: "Claude Code" }, "passive", { USAGE_HUB_CLAUDE_QUOTA_FILE: file }, forbidden, now);
+  assert.equal(card.state, "ready");
+  assert.equal(card.windows[0].usedPercent, 25);
+
+  // A reading captured in the future relative to `now` is ignored.
+  const [tooEarly] = await collectByMethod({ id: "claude", name: "Claude Code" }, "passive", { USAGE_HUB_CLAUDE_QUOTA_FILE: file }, forbidden, now - 60_000);
+  assert.equal(tooEarly.state, "needs_configuration");
+
+  // Grok cache with readAtMs <= 0 is rejected.
+  const grokDir = await folder(t);
+  const name = "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufz2gk43ufz3wkzllnr4s25ltmftwkltdmfrwqzi.blob";
+  await writeFile(join(grokDir, name), JSON.stringify({
+    value: {
+      kind: "present",
+      expiresAtMs: now + 60_000,
+      reading: { readAtMs: 0, usage: { percentUsed: 10, nextResetMs: now + 60_000, isTeamSeat: false } },
+    },
+  }));
+  assert.equal(await readGrokCache(grokDir, now), null);
+});

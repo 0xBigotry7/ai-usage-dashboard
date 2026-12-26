@@ -43,6 +43,13 @@ const PROVIDER_STATES = new Set([
   "auth_error",
   "error",
 ]);
+const COLLECTOR_STATES = new Set([
+  "online",
+  "attention",
+  "starting",
+  "error",
+]);
+const WINDOW_ID_PATTERN = /^[a-z0-9_]+$/;
 const TOKEN_PERIOD_IDS = new Set([
   "today",
   "weekly_cycle",
@@ -55,8 +62,19 @@ const TOKEN_SCOPES = new Set([
   "calibrated_quota",
 ]);
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function boundedString(value: unknown, maxLength: number) {
   return typeof value === "string" ? value.slice(0, maxLength) : null;
+}
+
+// Strips line breaks and invisible control/bidi characters without applying
+// credential heuristics (so long identifiers or unit names stay intact).
+function cleanBoundedString(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return null;
+  return value.replace(LINE_BREAKS, " ").replace(UNSEEN, "").slice(0, maxLength);
 }
 
 // What free text must not carry to a page other people can open: something
@@ -107,7 +125,21 @@ function providerId(value: unknown) {
 function safeIso(value: unknown) {
   if (typeof value !== "string") return null;
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  const time = date.getTime();
+  if (!Number.isFinite(time)) return null;
+  // Require 4-digit UTC years so canonical ISO strings always sort
+  // chronologically in SQLite/D1 TEXT columns.
+  const year = date.getUTCFullYear();
+  if (year < 1970 || year > 9999) return null;
+  return date.toISOString();
+}
+
+function safeCalendarDate(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const iso = safeIso(`${value}T00:00:00.000Z`);
+  return iso && iso.slice(0, 10) === value ? value : null;
 }
 
 // null when the sender gave no count. Callers leave the field out or drop the
@@ -118,11 +150,13 @@ function boundedToken(value: unknown) {
 }
 
 function sanitizeTokenModel(value: unknown, basis: string) {
-  if (!value || typeof value !== "object") return null;
-  const input = value as Record<string, unknown>;
+  if (!isPlainObject(value)) return null;
+  const input = value;
   const id = boundedString(input.id, 80);
   const label = boundedString(input.label, 60);
-  const windowId = boundedString(input.windowId, 40);
+  const rawWindowId = boundedString(input.windowId, 40);
+  const windowId =
+    rawWindowId && WINDOW_ID_PATTERN.test(rawWindowId) ? rawWindowId : null;
   const estimatedTokens = boundedToken(input.estimatedTokens);
   const inputTokens = boundedToken(input.inputTokens);
   const outputTokens = boundedToken(input.outputTokens);
@@ -138,10 +172,9 @@ function sanitizeTokenModel(value: unknown, basis: string) {
     !/^[a-zA-Z0-9._:/-]+$/.test(id) ||
     (basis === "quota_percentage" &&
       (!windowId ||
-        !/^[a-z0-9_]+$/.test(windowId) ||
         usedPercent === null ||
         capacityTokens === null)) ||
-    /[\u0000-\u001f\u007f]/.test(label)
+    /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(label)
   ) {
     return null;
   }
@@ -177,8 +210,8 @@ function sanitizeTokenModel(value: unknown, basis: string) {
 }
 
 function sanitizeTokenUsage(value: unknown) {
-  if (!value || typeof value !== "object") return null;
-  const input = value as Record<string, unknown>;
+  if (!isPlainObject(value)) return null;
+  const input = value;
   const basis = boundedString(input.basis, 40);
   const rawPeriodId = boundedString(input.periodId, 40);
   const rawScope = boundedString(input.scope, 40);
@@ -196,17 +229,24 @@ function sanitizeTokenUsage(value: unknown) {
   ) {
     return null;
   }
+  const seenModels = new Set<string>();
   const models = (Array.isArray(input.models) ? input.models : [])
     .slice(0, 24)
     .map((model) => sanitizeTokenModel(model, basis))
     .filter((model): model is NonNullable<typeof model> => Boolean(model))
-    .sort((left, right) => right.estimatedTokens - left.estimatedTokens);
+    .sort((left, right) => right.estimatedTokens - left.estimatedTokens)
+    .filter((model) => {
+      if (seenModels.has(model.id)) return false;
+      seenModels.add(model.id);
+      return true;
+    });
   if (models.length === 0) return null;
   if (basis === "quota_percentage") {
     const usedPercent = boundedNumber(input.usedPercent, 0, 100);
     const capacityTokens = boundedToken(input.capacityTokens);
     // This kind is percentage × capacity, so it needs both.
     if (usedPercent === null || capacityTokens === null) return null;
+    const rawWindowId = boundedString(input.windowId, 40);
     return {
       basis,
       periodId:
@@ -221,7 +261,10 @@ function sanitizeTokenUsage(value: unknown) {
       totalTokens,
       capacityTokens,
       usedPercent,
-      windowId: boundedString(input.windowId, 40) || "weekly",
+      windowId:
+        rawWindowId && WINDOW_ID_PATTERN.test(rawWindowId)
+          ? rawWindowId
+          : "weekly",
       models,
       assumption:
         freeText(input.assumption, 240) ||
@@ -229,7 +272,9 @@ function sanitizeTokenUsage(value: unknown) {
     };
   }
   if (basis === "api_usage") {
-    const requestCount = boundedNumber(input.requestCount, 0, 1_000_000_000);
+    const rawRequestCount = boundedNumber(input.requestCount, 0, 1_000_000_000);
+    const requestCount =
+      rawRequestCount === null ? null : Math.floor(rawRequestCount);
     return {
       basis,
       periodId:
@@ -252,7 +297,9 @@ function sanitizeTokenUsage(value: unknown) {
         "Per-model usage from the provider's official usage API.",
     };
   }
-  const sessionCount = boundedNumber(input.sessionCount, 0, 1_000_000);
+  const rawSessionCount = boundedNumber(input.sessionCount, 0, 1_000_000);
+  const sessionCount =
+    rawSessionCount === null ? null : Math.floor(rawSessionCount);
   const coverageNote = freeText(input.coverageNote, 240);
   return {
     basis,
@@ -280,15 +327,16 @@ function sanitizeTokenUsage(value: unknown) {
 }
 
 function sanitizeWindow(value: unknown) {
-  if (!value || typeof value !== "object") return null;
-  const input = value as Record<string, unknown>;
+  if (!isPlainObject(value)) return null;
+  const input = value;
   const id = boundedString(input.id, 40);
   const label = freeText(input.label, 40);
-  if (!id || !label || !/^[a-z0-9_]+$/.test(id)) return null;
+  if (!id || !label || !WINDOW_ID_PATTERN.test(id)) return null;
   // The pool a limit belongs to, where one card holds more than one: the
   // rings on a Mac that reads this copy are grouped by it.
   const group = freeText(input.group, 40);
   const groupRank = boundedNumber(input.groupRank, 0, 99);
+  const resetDate = safeCalendarDate(input.resetDate);
   return {
     id,
     label,
@@ -298,8 +346,7 @@ function sanitizeWindow(value: unknown) {
     limit: boundedNumber(input.limit, 0, Number.MAX_SAFE_INTEGER),
     remaining: boundedNumber(input.remaining, 0, Number.MAX_SAFE_INTEGER),
     resetsAt: safeIso(input.resetsAt),
-    ...(typeof input.resetDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.resetDate)
-      && safeIso(input.resetDate) ? { resetDate: input.resetDate } : {}),
+    ...(resetDate ? { resetDate } : {}),
     ...(group ? { group } : {}),
     ...(typeof input.groupBrand === "string" && PROVIDER_ID_PATTERN.test(input.groupBrand)
       ? { groupBrand: input.groupBrand } : {}),
@@ -307,31 +354,59 @@ function sanitizeWindow(value: unknown) {
   };
 }
 
+function sanitizeWindows(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const windows: NonNullable<ReturnType<typeof sanitizeWindow>>[] = [];
+  for (const item of value) {
+    if (windows.length >= 8) break;
+    const window = sanitizeWindow(item);
+    if (!window || seen.has(window.id)) continue;
+    seen.add(window.id);
+    windows.push(window);
+  }
+  return windows;
+}
+
 function sanitizeUsageDetails(value: unknown) {
-  return (Array.isArray(value) ? value : []).slice(0, 8).flatMap((detail) => {
-    const label = freeText(detail?.label, 55);
-    const value = freeText(detail?.value, 80);
-    return label && value ? [{ label, value }] : [];
-  });
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const details: { label: string; value: string }[] = [];
+  for (const detail of value) {
+    if (details.length >= 8) break;
+    if (!isPlainObject(detail)) continue;
+    const label = freeText(detail.label, 55);
+    const text = freeText(detail.value, 80);
+    if (!label || !text || seen.has(label)) continue;
+    seen.add(label);
+    details.push({ label, value: text });
+  }
+  return details;
 }
 
 function sanitizeReadings(value: unknown) {
-  return (Array.isArray(value) ? value : []).slice(0, 3).flatMap((reading) => {
-    const id = providerId(reading?.id);
-    const name = freeText(reading?.name, 40);
-    const scope = freeText(reading?.scope, 55);
-    if (!id || !name || !scope) return [];
-    const rawWindows: unknown[] = Array.isArray(reading.windows) ? reading.windows : [];
-    const windows = rawWindows.slice(0, 8)
-      .map(sanitizeWindow)
-      .filter((window): window is NonNullable<typeof window> => Boolean(window));
-    return [{
-      id, name, scope, windows,
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const readings = [];
+  for (const reading of value) {
+    if (readings.length >= 3) break;
+    if (!isPlainObject(reading)) continue;
+    const id = providerId(reading.id);
+    const name = freeText(reading.name, 40);
+    const scope = freeText(reading.scope, 55);
+    if (!id || !name || !scope || seen.has(id)) continue;
+    seen.add(id);
+    readings.push({
+      id,
+      name,
+      scope,
+      windows: sanitizeWindows(reading.windows),
       updatedAt: safeIso(reading.updatedAt),
       details: sanitizeUsageDetails(reading.details),
       message: freeText(reading.message, 240),
-    }];
-  });
+    });
+  }
+  return readings;
 }
 
 const DAY_SECONDS = 86_400;
@@ -346,12 +421,12 @@ function numberWithin(value: unknown, minimum: number, maximum: number) {
 // The amount, its unit and its starting time are the reading; without any of
 // them there is nothing honest to show, so the whole field is dropped.
 function sanitizeSpend(value: unknown) {
-  if (!value || typeof value !== "object") return null;
-  const input = value as Record<string, unknown>;
+  if (!isPlainObject(value)) return null;
+  const input = value;
   const amount = numberWithin(input.amount, 0, Number.MAX_SAFE_INTEGER);
   const periodSeconds = numberWithin(input.periodSeconds, 0, 31_536_000);
   const since = safeIso(input.since);
-  const unit = boundedString(input.unit, 20);
+  const unit = cleanBoundedString(input.unit, 20);
   if (amount === null || periodSeconds === null || !since || unit === null) {
     return null;
   }
@@ -374,8 +449,8 @@ function sanitizeSpend(value: unknown) {
 }
 
 function sanitizeProvider(value: unknown) {
-  if (!value || typeof value !== "object") return null;
-  const input = value as Record<string, unknown>;
+  if (!isPlainObject(value)) return null;
+  const input = value;
   const id = providerId(input.id);
   const state = boundedString(input.state, 40);
   if (
@@ -385,14 +460,8 @@ function sanitizeProvider(value: unknown) {
   ) {
     return null;
   }
-  const rawWindows = Array.isArray(input.windows) ? input.windows.slice(0, 8) : [];
-  const windows = rawWindows
-    .map(sanitizeWindow)
-    .filter((window): window is NonNullable<typeof window> => Boolean(window));
-  const balanceInput =
-    input.balance && typeof input.balance === "object"
-      ? (input.balance as Record<string, unknown>)
-      : null;
+  const windows = sanitizeWindows(input.windows);
+  const balanceInput = isPlainObject(input.balance) ? input.balance : null;
   // An overdrawn account reports a negative balance; pulling it up to zero
   // would hide the debt.
   const balanceValue = balanceInput
@@ -407,7 +476,7 @@ function sanitizeProvider(value: unknown) {
       ? {
           label: freeText(balanceInput.label, 40) || "Balance",
           value: balanceValue,
-          unit: boundedString(balanceInput.unit, 20) || "",
+          unit: cleanBoundedString(balanceInput.unit, 20) || "",
           ...(balanceInput.approximate === true ? { approximate: true } : {}),
         }
       : null;
@@ -418,7 +487,7 @@ function sanitizeProvider(value: unknown) {
     // As long as the logo tile is wide, counted in characters: half an emoji
     // is not one.
     shortName: [
-      ...(freeText(input.shortName, 8) || id.slice(0, 2).toUpperCase()),
+      ...(freeText(input.shortName, 8)?.trim() || id.slice(0, 2).toUpperCase()),
     ]
       .slice(0, 3)
       .join(""),
@@ -433,7 +502,7 @@ function sanitizeProvider(value: unknown) {
       : {}),
     plan: freeText(input.plan, 80),
     source: freeText(input.source, 80) || "Remote collector",
-    sourceKind: boundedString(input.sourceKind, 40),
+    sourceKind: cleanBoundedString(input.sourceKind, 40),
     // Never stamp the current time on a reading that came without one: an
     // empty value is shown as stale, which is the honest answer.
     updatedAt: safeIso(input.updatedAt) || "",
@@ -459,30 +528,36 @@ function sanitizeProvider(value: unknown) {
 }
 
 export function sanitizeRemoteSnapshot(value: unknown) {
-  if (!value || typeof value !== "object") {
+  if (!isPlainObject(value)) {
     throw new Error("Snapshot must be an object");
   }
-  const input = value as Record<string, unknown>;
-  // Validate first, cut after: an entry that is refused must not take the
-  // place of a good one further down the list.
-  const providers = (Array.isArray(input.providers) ? input.providers : [])
-    .map(sanitizeProvider)
-    .filter(
-      (provider): provider is NonNullable<typeof provider> => Boolean(provider),
-    )
-    .slice(0, MAX_PROVIDERS);
+  const input = value;
+  // Validate first, cut after: an entry that is refused or duplicated must
+  // not take the place of a good one further down the list.
+  const seenIds = new Set<string>();
+  const providers: NonNullable<ReturnType<typeof sanitizeProvider>>[] = [];
+  if (Array.isArray(input.providers)) {
+    for (const candidate of input.providers) {
+      if (providers.length >= MAX_PROVIDERS) break;
+      const provider = sanitizeProvider(candidate);
+      if (!provider || seenIds.has(provider.id)) continue;
+      seenIds.add(provider.id);
+      providers.push(provider);
+    }
+  }
   if (providers.length === 0) {
     throw new Error("Snapshot has no valid providers");
   }
-  const collector =
-    input.collector && typeof input.collector === "object"
-      ? (input.collector as Record<string, unknown>)
-      : {};
+  const collector = isPlainObject(input.collector) ? input.collector : {};
+  const rawCollectorState = cleanBoundedString(collector.state, 20);
   return {
     generatedAt: safeIso(input.generatedAt) || new Date().toISOString(),
     collector: {
-      version: boundedString(collector.version, 20) || "unknown",
-      state: boundedString(collector.state, 20) || "online",
+      version: cleanBoundedString(collector.version, 20) || "unknown",
+      state:
+        rawCollectorState && COLLECTOR_STATES.has(rawCollectorState)
+          ? rawCollectorState
+          : "online",
       startedAt: safeIso(collector.startedAt),
       syncMode: "sanitized-push",
     },
@@ -498,19 +573,35 @@ type RemoteSnapshotRow = {
 };
 
 export function mergeRemoteProviderRows(rows: RemoteSnapshotRow[]) {
-  const providers = rows
-    .filter((row) => PROVIDER_ID_PATTERN.test(row.id))
-    .map((row) => {
-      try {
-        const provider = sanitizeProvider(JSON.parse(row.payload));
-        return provider?.id === row.id ? provider : null;
-      } catch {
-        return null;
+  const byId = new Map<
+    string,
+    {
+      provider: NonNullable<ReturnType<typeof sanitizeProvider>>;
+      generatedAt: string | null;
+    }
+  >();
+  for (const row of rows) {
+    if (!PROVIDER_ID_PATTERN.test(row.id)) continue;
+    try {
+      const provider = sanitizeProvider(JSON.parse(row.payload));
+      if (provider?.id !== row.id) continue;
+      const rowGeneratedAt = safeIso(row.generatedAt);
+      const existing = byId.get(row.id);
+      if (
+        !existing ||
+        (rowGeneratedAt &&
+          (!existing.generatedAt || rowGeneratedAt >= existing.generatedAt))
+      ) {
+        byId.set(row.id, { provider, generatedAt: rowGeneratedAt });
       }
-    })
-    .filter(
-      (provider): provider is NonNullable<typeof provider> => Boolean(provider),
-    )
+    } catch {
+      // Ignore malformed rows; never let them poison valid cards or generatedAt.
+    }
+  }
+
+  const entries = [...byId.values()];
+  const providers = entries
+    .map(({ provider }) => provider)
     // By source, as on the local page: `codex--w` is one of Codex's accounts
     // and follows it, the first account leading. Sources this list does not
     // know come last, by id.
@@ -525,9 +616,8 @@ export function mergeRemoteProviderRows(rows: RemoteSnapshotRow[]) {
     });
 
   if (providers.length > 0) {
-    const generatedAt = rows
-      .filter((row) => PROVIDER_ID_PATTERN.test(row.id))
-      .map((row) => safeIso(row.generatedAt))
+    const generatedAt = entries
+      .map((entry) => entry.generatedAt)
       .filter((value): value is string => Boolean(value))
       .sort()
       .at(-1);

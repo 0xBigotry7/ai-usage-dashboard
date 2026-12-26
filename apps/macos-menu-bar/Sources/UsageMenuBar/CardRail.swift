@@ -9,6 +9,20 @@ func railWidth(cards: Int, scale: CGFloat) -> CGFloat {
     (CGFloat(cards) * gaugeCardWidth + CGFloat(max(0, cards - 1)) * gaugeCardSpacing) * scale
 }
 
+// Avoid a clipped last plan when the whole row fits at a supported size.
+// Preserve the original layout and scroll controls in genuinely narrow windows.
+func fittedRailScale(cards: Int, available: CGFloat) -> CGFloat {
+    guard cards > 1, available.isFinite, available > 0 else { return 1 }
+    // If the whole group cannot fit, show one more complete card when possible.
+    // Leave the natural width alone if doing so gains no additional plan.
+    let step = gaugeCardWidth + gaugeCardSpacing
+    let full = floor((available + gaugeCardSpacing) / step)
+    let fit = min(CGFloat(cards), floor((available / CardSize.medium.scale + gaugeCardSpacing) / step))
+    guard fit > full, fit >= 2 else { return 1 }
+    let ideal = fit * step - gaugeCardSpacing
+    return max(CardSize.medium.scale, min(1, (available - 0.5) / ideal))
+}
+
 // The part of a row of cards that shows, for the cards in it to measure from.
 let cardRailSpace = "card-rail"
 
@@ -53,6 +67,7 @@ struct CardRail<Content: View>: View {
     @State private var dragOrigin: CGFloat?
     @StateObject private var scroll = RailScroll()
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var contentWidth: CGFloat { railWidth(cards: count, scale: scale) }
     private var step: CGFloat { (gaugeCardWidth + gaugeCardSpacing) * scale }
@@ -64,7 +79,7 @@ struct CardRail<Content: View>: View {
     }
 
     private func rest(at place: CGFloat, limit: CGFloat) {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { offset = railRest(place, step: step, limit: limit) }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) { offset = railRest(place, step: step, limit: limit) }
     }
 
     var body: some View {
@@ -156,6 +171,8 @@ struct RailArrows: View {
     @Binding var offset: CGFloat
     let maxOffset: CGFloat
     var scale: CGFloat = 1
+    @State private var pointed: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if maxOffset > 0 {
@@ -167,16 +184,24 @@ struct RailArrows: View {
     }
 
     private func arrow(_ symbol: String, enabled: Bool, step: CGFloat) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.25)) {
+        let hovered = enabled && pointed == step
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                 offset = max(0, min(maxOffset, offset + step * 2 * (gaugeCardWidth + gaugeCardSpacing) * scale))
             }
         } label: {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovered ? 0.08 : 0)))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
         .disabled(!enabled)
+        .onHover { inside in
+            if inside { pointed = step } else if pointed == step { pointed = nil }
+        }
         .accessibilityLabel(tr(step < 0 ? "Earlier cards" : "More cards"))
     }
 }

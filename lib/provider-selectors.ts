@@ -16,9 +16,22 @@ const CLAUDE_STALE_AFTER_MS = 45 * 60 * 1000;
 
 /** Past its reset time, or past the end of a day-only reset date. */
 export function isWindowExpired(window: WindowUsage, now = Date.now()) {
+  if (!Number.isFinite(now)) return false;
   if (window.resetDate) {
-    const dayAfter = new Date(`${window.resetDate}T00:00:00`);
-    dayAfter.setDate(dayAfter.getDate() + 1);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(window.resetDate);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const dayStart = new Date(year, month - 1, day);
+    if (
+      dayStart.getFullYear() !== year ||
+      dayStart.getMonth() !== month - 1 ||
+      dayStart.getDate() !== day
+    ) {
+      return false;
+    }
+    const dayAfter = new Date(year, month - 1, day + 1);
     return dayAfter.getTime() <= now;
   }
   return window.resetsAt ? Date.parse(window.resetsAt) <= now : false;
@@ -32,10 +45,13 @@ function staleCause(provider: Provider, now: number): "reset" | "age" | null {
   // A reading taken before its window reset describes the last cycle.
   const primary = getPrimaryWindow(provider);
   if (primary && isWindowExpired(primary, now)) return "reset";
+  if (provider.historyOnly) return "age";
   // A manual snapshot stays valid until its window ends.
   if (provider.sourceKind === "manual") return null;
   const updatedAt = new Date(provider.updatedAt).getTime();
-  const staleAfterMs = provider.id.startsWith("claude")
+  const staleAfterMs = provider.attentionAfterSeconds && provider.attentionAfterSeconds > 0
+    ? provider.attentionAfterSeconds * 1000
+    : provider.id.startsWith("claude")
     ? CLAUDE_STALE_AFTER_MS
     : PROVIDER_STALE_AFTER_MS;
   return !Number.isFinite(updatedAt) || now - updatedAt > staleAfterMs
@@ -103,7 +119,7 @@ export function providerStateLabel(provider: Provider, now = Date.now()) {
 /** Weekly when it has a reading, otherwise the last window that has one. */
 export function getPrimaryWindow(provider: Provider) {
   const withReading = provider.windows.filter(
-    (window) => window.usedPercent !== null,
+    (window) => typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent),
   );
   return (
     withReading.find((window) => window.id === "weekly") ||
@@ -120,7 +136,9 @@ export function getPeakWindow(provider: Provider, now = Date.now()) {
   return provider.windows
     .filter(
       (window): window is WindowUsage & { usedPercent: number } =>
-        window.usedPercent !== null && !isWindowExpired(window, now),
+        typeof window.usedPercent === "number" &&
+        Number.isFinite(window.usedPercent) &&
+        !isWindowExpired(window, now),
     )
     .sort((left, right) => right.usedPercent - left.usedPercent)[0] || null;
 }
@@ -131,13 +149,16 @@ export function getPeakWindow(provider: Provider, now = Date.now()) {
  * very limit that is about to stop the user.
  */
 export function getTightestWindows(provider: Provider, count: number) {
+  if (!Number.isFinite(count) || count <= 0) return [];
   const withReading = provider.windows.filter(
-    (window) => window.usedPercent !== null,
+    (window): window is WindowUsage & { usedPercent: number } =>
+      typeof window.usedPercent === "number" &&
+      Number.isFinite(window.usedPercent),
   );
   const kept = new Set(
     [...withReading]
-      .sort((left, right) => (right.usedPercent ?? 0) - (left.usedPercent ?? 0))
-      .slice(0, count),
+      .sort((left, right) => right.usedPercent - left.usedPercent)
+      .slice(0, Math.floor(count)),
   );
   return withReading.filter((window) => kept.has(window));
 }
@@ -157,7 +178,9 @@ export function tokenPeriodLabel(usage: TokenUsage) {
   if (usage.periodId === "today") return "Today";
   if (usage.periodId === "weekly_cycle") return "Subscription cycle";
   if (usage.periodId === "weekly_quota") return "Weekly quota";
-  if (usage.periodId === "rolling_7d") return "Past 7 days";
+  if (usage.periodId === "rolling_7d" || usage.periodId === "last_7_days") {
+    return "Past 7 days";
+  }
   return usage.basis === "quota_percentage" ? "Weekly quota" : "Reporting period";
 }
 
@@ -191,7 +214,14 @@ export function windowRisk(
   now = Date.now(),
 ): Risk {
   const percent = window?.usedPercent;
-  if (!window || percent === null || percent === undefined) return "normal";
+  if (
+    !window ||
+    typeof percent !== "number" ||
+    !Number.isFinite(percent) ||
+    !Number.isFinite(warningThreshold)
+  ) {
+    return "normal";
+  }
   // Past its reset, the figure belongs to the cycle before.
   if (isWindowExpired(window, now)) return "normal";
   if (percent >= Math.min(95, warningThreshold + 20)) return "critical";
@@ -239,15 +269,24 @@ export function buildTrendBars(
     if (primary) series.set(`${provider.id}:${primary.id}`, provider.id);
   }
   const trends = new Map<Provider["id"], TrendBars>();
+  if (!series.size || !history.length) return trends;
   const newest = Date.parse(history.at(-1)?.capturedAt ?? "");
+  if (!Number.isFinite(newest)) return trends;
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const point = history[index];
-    const hoursBack = Math.floor(
-      (newest - Date.parse(point.capturedAt)) / HOUR_MS,
-    );
+    const capturedMs = Date.parse(point.capturedAt);
+    if (!Number.isFinite(capturedMs)) continue;
+    const hoursBack = Math.floor((newest - capturedMs) / HOUR_MS);
+    if (hoursBack < 0) continue;
     if (hoursBack >= TREND_HOURS) break;
     const providerId = series.get(`${point.providerId}:${point.windowId}`);
-    if (!providerId || point.usedPercent === null) continue;
+    if (
+      !providerId ||
+      typeof point.usedPercent !== "number" ||
+      !Number.isFinite(point.usedPercent)
+    ) {
+      continue;
+    }
     let bars = trends.get(providerId);
     if (!bars) {
       bars = new Array<number | null>(TREND_HOURS).fill(null);
@@ -261,7 +300,13 @@ export function buildTrendBars(
 
 /** The trend in words, for a reader who cannot see the bars. */
 export function describeTrend(bars: TrendBars) {
-  const readings = bars.filter((value) => value !== null);
+  const readings = bars.filter(
+    (value): value is number =>
+      typeof value === "number" && Number.isFinite(value),
+  );
+  if (!readings.length) {
+    return "Share used over the past 24 hours, no readings yet";
+  }
   return `Share used over the past 24 hours, one bar per hour: from ${Math.round(
     readings[0],
   )}% to ${Math.round(readings[readings.length - 1])}%`;
@@ -311,6 +356,75 @@ export function sourceOf(providerId: Provider["id"]): string {
   return providerId.split("--")[0];
 }
 
+const CONFIGURABLE_CLI_SOURCES = new Set([
+  "kimi",
+  "openai-api",
+  "openrouter",
+  "deepseek",
+  "opencode-go",
+  "github-copilot",
+]);
+
+/**
+ * Interactive CLI setup command for key-configured sources, or null when a
+ * source is configured another way (local vendor CLI login or manual form).
+ */
+export function getConfigureCommand(providerId: Provider["id"]): string | null {
+  if (typeof providerId !== "string" || !providerId) return null;
+  const normalized = providerId.toLowerCase();
+  const base = sourceOf(normalized);
+  const target = CONFIGURABLE_CLI_SOURCES.has(normalized)
+    ? normalized
+    : CONFIGURABLE_CLI_SOURCES.has(base)
+      ? base
+      : null;
+  return target ? `npx ai-usage-hub configure ${target}` : null;
+}
+
+function parseProviderListParam(
+  params: URLSearchParams,
+  key: string,
+): Set<string> {
+  const result = new Set<string>();
+  for (const raw of params.getAll(key)) {
+    for (const part of raw.split(",")) {
+      const token = part.trim().toLowerCase();
+      if (token) result.add(token);
+    }
+  }
+  return result;
+}
+
+function matchesProviderSet(providerId: string, targets: ReadonlySet<string>) {
+  const normalized = providerId.toLowerCase();
+  return targets.has(normalized) || targets.has(sourceOf(normalized));
+}
+
+/**
+ * Filters `/display` providers by kiosk URL parameters (`?only=codex,claude`
+ * and `?hide=kimi,muse`), matching case-insensitively on provider or base
+ * source ID. Without query filters, returns `providers` unchanged.
+ */
+export function filterDisplayProviders(
+  providers: Provider[],
+  search: string,
+  allProviders?: Provider[],
+): Provider[] {
+  if (!search) return providers;
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  const only = parseProviderListParam(params, "only");
+  const hide = parseProviderListParam(params, "hide");
+  if (!only.size && !hide.size) return providers;
+  const base = only.size ? (allProviders ?? providers) : providers;
+  return base.filter((provider) => {
+    if (only.size && !matchesProviderSet(provider.id, only)) return false;
+    if (hide.size && matchesProviderSet(provider.id, hide)) return false;
+    return true;
+  });
+}
+
 function resolveReset(
   providerId: Provider["id"],
   window: WindowUsage | undefined | null,
@@ -345,11 +459,36 @@ export function buildResetLookup(
   history: HistoryPoint[],
 ): ResetLookup {
   const resets = new Map<string, ResolvedReset>();
+  const needsEstimate: { key: string; providerId: Provider["id"]; window: WindowUsage }[] = [];
   for (const provider of providers) {
     for (const window of provider.windows) {
+      const key = `${provider.id}:${window.id}`;
+      if (window.resetsAt) {
+        resets.set(key, { resetsAt: window.resetsAt, estimated: false });
+      } else if (
+        sourceOf(provider.id) === "antigravity" ||
+        window.resetDate ||
+        window.durationSeconds === null
+      ) {
+        resets.set(key, NO_RESET);
+      } else {
+        needsEstimate.push({ key, providerId: provider.id, window });
+      }
+    }
+  }
+  if (needsEstimate.length > 0) {
+    // Partition history once across only the series that actually need an
+    // estimate, avoiding an O(windows × history) rescan on every update.
+    const grouped = new Map<string, HistoryPoint[]>();
+    for (const entry of needsEstimate) grouped.set(entry.key, []);
+    for (const point of history) {
+      const bucket = grouped.get(`${point.providerId}:${point.windowId}`);
+      if (bucket) bucket.push(point);
+    }
+    for (const entry of needsEstimate) {
       resets.set(
-        `${provider.id}:${window.id}`,
-        resolveReset(provider.id, window, history),
+        entry.key,
+        resolveReset(entry.providerId, entry.window, grouped.get(entry.key) || []),
       );
     }
   }
@@ -369,14 +508,16 @@ export function pickNextReset<T extends { resetsAt: string | null }>(
   resets: T[],
   now: number,
 ) {
-  return resets
-    .filter(
-      (reset) =>
-        reset.resetsAt && new Date(reset.resetsAt).getTime() > now,
-    )
-    .sort(
-      (a, b) =>
-        new Date(a.resetsAt || 0).getTime() -
-        new Date(b.resetsAt || 0).getTime(),
-    )[0];
+  if (!Number.isFinite(now)) return undefined;
+  let earliest: T | undefined;
+  let earliestTime = Infinity;
+  for (const reset of resets) {
+    if (!reset.resetsAt) continue;
+    const time = Date.parse(reset.resetsAt);
+    if (Number.isFinite(time) && time > now && time < earliestTime) {
+      earliest = reset;
+      earliestTime = time;
+    }
+  }
+  return earliest;
 }

@@ -47,21 +47,135 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(UpdateCheck.isNewer("nightly", than: "0.10.2"))
     }
 
+    func testSemVerPrereleaseVersionComparison() {
+        // Stable release beats its own release candidate.
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0", than: "1.0.0-rc.1"))
+        XCTAssertTrue(UpdateCheck.isNewer("v1.0.0", than: "1.0.0-rc.2"))
+        XCTAssertFalse(UpdateCheck.isNewer("1.0.0-rc.1", than: "1.0.0"))
+        // Prerelease ordering: numeric identifiers compare numerically; rc > beta > alpha.
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0-rc.2", than: "1.0.0-rc.1"))
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0-rc.10", than: "1.0.0-rc.2"))
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0-rc.1", than: "1.0.0-beta.9"))
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0-alpha.1", than: "1.0.0-alpha"))
+        XCTAssertTrue(UpdateCheck.isNewer("1.0.0-alpha", than: "1.0.0-1"))
+        XCTAssertFalse(UpdateCheck.isNewer("1.0.0-rc.1", than: "1.0.0-rc.1"))
+        // Build metadata does not affect precedence; malformed versions are rejected.
+        XCTAssertFalse(UpdateCheck.isNewer("1.0.0+build.2", than: "1.0.0+build.1"))
+        XCTAssertFalse(UpdateCheck.isNewer("1.0.0-", than: "0.9.0"))
+        XCTAssertFalse(UpdateCheck.isNewer("-1.0.0", than: "0.1.0"))
+    }
+
     func testLatestReleaseGivesTheAppZipItsChecksumAndTheChangeTitles() throws {
         let json = """
         {"tag_name":"v0.10.3","html_url":"https://github.com/o/r/releases/tag/v0.10.3",
          "published_at":"2026-12-20T08:00:00Z","draft":false,"prerelease":false,
          "body":"## What's Changed\\n* Give the desktop window a sidebar by @someone in https://github.com/o/r/pull/58\\n* Fix the dots by @someone in https://github.com/o/r/pull/60\\n\\n## New Contributors\\n* @someone made their first contribution in https://github.com/o/r/pull/58\\n\\n**Full Changelog**: https://github.com/o/r/compare/v0.10.2...v0.10.3",
          "assets":[
-          {"name":"AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256","browser_download_url":"https://example.com/a.zip.sha256"},
-          {"name":"AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip","browser_download_url":"https://example.com/a.zip"}]}
+          {"name":"AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256","browser_download_url":"https://github.com/o/r/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256"},
+          {"name":"AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip","browser_download_url":"https://objects.githubusercontent.com/release/a.zip"}]}
         """
         let offer = try XCTUnwrap(UpdateCheck.offer(from: Data(json.utf8)))
         XCTAssertEqual(offer.version, "0.10.3")
-        XCTAssertEqual(offer.archive.absoluteString, "https://example.com/a.zip")
-        XCTAssertEqual(offer.checksum?.absoluteString, "https://example.com/a.zip.sha256")
+        XCTAssertEqual(offer.archive.absoluteString, "https://objects.githubusercontent.com/release/a.zip")
+        XCTAssertEqual(offer.checksum?.absoluteString, "https://github.com/o/r/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256")
         XCTAssertEqual(offer.notes, ["Give the desktop window a sidebar", "Fix the dots"])
         XCTAssertNotNil(offer.publishedAt)
+    }
+
+    func testStrictHTTPSAndTrustedGitHubHostValidation() throws {
+        for trusted in [
+            "https://github.com/o/r/releases/download/v1.0.0/app.zip",
+            "https://objects.githubusercontent.com/github-production-release-asset/app.zip",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/app.zip",
+        ] {
+            XCTAssertTrue(UpdateCheck.isTrustedDownloadURL(try XCTUnwrap(URL(string: trusted))), trusted)
+        }
+        XCTAssertTrue(UpdateCheck.isTrustedPageURL(try XCTUnwrap(URL(string: "https://github.com/o/r/releases/tag/v1.0.0"))))
+        XCTAssertFalse(UpdateCheck.isTrustedPageURL(try XCTUnwrap(URL(string: "https://objects.githubusercontent.com/a"))))
+
+        for untrusted in [
+            "http://github.com/o/r/releases/download/v1.0.0/app.zip",
+            "https://example.com/app.zip",
+            "https://github.com.evil.test/o/r/app.zip",
+            "https://user@github.com/o/r/app.zip",
+            "https://github.com:8443/o/r/app.zip",
+            "file:///tmp/app.zip",
+        ] {
+            let url = try XCTUnwrap(URL(string: untrusted))
+            XCTAssertFalse(UpdateCheck.isTrustedDownloadURL(url), untrusted)
+            XCTAssertFalse(UpdateCheck.isTrustedPageURL(url), untrusted)
+        }
+
+        // Release JSON with untrusted archive host is rejected outright.
+        let badArchiveJSON = """
+        {"tag_name":"v1.0.0","html_url":"https://github.com/o/r/releases/tag/v1.0.0","assets":[
+          {"name":"AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip","browser_download_url":"https://example.com/a.zip"}]}
+        """
+        XCTAssertNil(try UpdateCheck.offer(from: Data(badArchiveJSON.utf8)))
+
+        // Release JSON with untrusted checksum host drops the checksum URL so it cannot be fetched.
+        let badChecksumJSON = """
+        {"tag_name":"v1.0.0","html_url":"https://github.com/o/r/releases/tag/v1.0.0","assets":[
+          {"name":"AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip","browser_download_url":"https://github.com/o/r/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip"},
+          {"name":"AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip.sha256","browser_download_url":"https://example.com/a.zip.sha256"}]}
+        """
+        let partial = try XCTUnwrap(UpdateCheck.offer(from: Data(badChecksumJSON.utf8)))
+        XCTAssertNil(partial.checksum)
+
+        // Web fallback ignores links belonging to other repositories and avoids tag prefix collisions.
+        let html = """
+        <a href="/evil/repo/releases/download/v1.0/AI-Usage-Dashboard-Menu-Bar-1.0-adhoc.zip">bad</a>
+        <a href="/o/r/releases/download/v1.0/AI-Usage-Dashboard-Menu-Bar-1.0-adhoc.zip">good</a>
+        """
+        let atom = """
+        <feed>
+          <entry><link href="https://github.com/o/r/releases/tag/v1.0.1"/><updated>2026-12-26T00:00:00Z</updated></entry>
+          <entry><link href="https://github.com/o/r/releases/tag/v1.0"/><updated>2026-12-20T00:00:00Z</updated></entry>
+        </feed>
+        """
+        let webOffer = try XCTUnwrap(UpdateCheck.offer(fromWebTag: "v1.0", repository: "o/r", expandedAssetsHTML: html, atomXML: atom))
+        XCTAssertEqual(webOffer.archive.absoluteString, "https://github.com/o/r/releases/download/v1.0/AI-Usage-Dashboard-Menu-Bar-1.0-adhoc.zip")
+        XCTAssertEqual(webOffer.publishedAt, parseISO8601("2026-12-20T00:00:00Z"))
+        XCTAssertNil(UpdateCheck.offer(fromWebTag: "v1.0", repository: "../bad", expandedAssetsHTML: html, atomXML: nil))
+    }
+
+    func testWebFallbackOfferCachesCleanlyAcrossRelaunches() throws {
+        let html = """
+        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip">zip</a></li>
+        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip.sha256">sha</a></li>
+        """
+        let atom = """
+        <feed><entry><link href="https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v1.0.0"/><updated>2026-12-27T12:00:00Z</updated></entry></feed>
+        """
+        let webOffer = try XCTUnwrap(UpdateCheck.offer(
+            fromWebTag: "v1.0.0",
+            repository: "0xBigotry7/ai-usage-dashboard",
+            expandedAssetsHTML: html,
+            atomXML: atom
+        ))
+        let encoded = try XCTUnwrap(UpdateCheck.encodeCachedOffer(webOffer))
+        let decoded = try XCTUnwrap(UpdateCheck.decodeCachedOffer(encoded))
+        XCTAssertEqual(decoded, webOffer)
+
+        // Web-fallback cached offer takes precedence over an older API JSON cache.
+        let legacyJSON = Data("""
+        {"tag_name":"v0.12.0","html_url":"https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.12.0",
+         "assets":[{"name":"AI-Usage-Dashboard-Menu-Bar-0.12.0-adhoc.zip",
+                    "browser_download_url":"https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v0.12.0/AI-Usage-Dashboard-Menu-Bar-0.12.0-adhoc.zip"}]}
+        """.utf8)
+        XCTAssertEqual(UpdateCheck.restoreCachedOffer(offerData: encoded, legacyReleaseData: legacyJSON)?.version, "1.0.0")
+        XCTAssertEqual(UpdateCheck.restoreCachedOffer(offerData: nil, legacyReleaseData: legacyJSON)?.version, "0.12.0")
+
+        // Untrusted offers are refused when encoding or decoding from cache.
+        let bad = UpdateOffer(
+            version: "1.0.0", publishedAt: nil, notes: [],
+            page: URL(string: "https://example.com/release")!,
+            archive: URL(string: "https://example.com/a.zip")!,
+            checksum: URL(string: "https://example.com/a.zip.sha256")
+        )
+        XCTAssertNil(UpdateCheck.encodeCachedOffer(bad))
+        let rawBad = try JSONEncoder().encode(bad)
+        XCTAssertNil(UpdateCheck.decodeCachedOffer(rawBad))
     }
 
     func testAReleaseWithoutTheAppZipOffersNothing() throws {
@@ -102,10 +216,21 @@ final class UpdaterTests: XCTestCase {
         try shell("/usr/bin/ditto", "-c", "-k", "--keepParent", app.path, zip.path)
         let sum = folder.appendingPathComponent(zip.lastPathComponent + ".sha256")
         try "\(UpdateCheck.sha256(of: zip))  \(zip.lastPathComponent)\n".write(to: sum, atomically: true, encoding: .utf8)
-        let offer = UpdateOffer(version: "9.9.9", publishedAt: nil, notes: [], page: URL(string: "https://example.com")!,
+        let offer = UpdateOffer(version: "9.9.9", publishedAt: nil, notes: [],
+                                page: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v9.9.9")!,
                                 archive: zip, checksum: sum)
 
-        let staged = try await Updater.stage(offer, bundleID: "dev.test.updater", team: nil)
+        // Default staging rejects file:// and untrusted hosts before downloading.
+        await assertStaging(offer, bundleID: "dev.test.updater", allowLocalFiles: false, fails: .untrustedSource)
+        let untrustedOffer = UpdateOffer(
+            version: "9.9.9", publishedAt: nil, notes: [],
+            page: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v9.9.9")!,
+            archive: URL(string: "http://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v9.9.9/a.zip")!,
+            checksum: URL(string: "https://example.com/a.zip.sha256")
+        )
+        await assertStaging(untrustedOffer, bundleID: "dev.test.updater", allowLocalFiles: false, fails: .untrustedSource)
+
+        let staged = try await Updater.stage(offer, bundleID: "dev.test.updater", team: nil, allowLocalFiles: true)
         XCTAssertEqual(staged.lastPathComponent, "AI Usage Dashboard Menu Bar.app")
         XCTAssertNil(Updater.signingTeam(of: staged))
         Updater.discard(staged)
@@ -113,11 +238,11 @@ final class UpdaterTests: XCTestCase {
 
         // Nothing is left behind when a check fails.
         let before = try stagingFolders()
-        await assertStaging(offer, bundleID: "dev.someone.else", fails: .wrongApp)
+        await assertStaging(offer, bundleID: "dev.someone.else", allowLocalFiles: true, fails: .wrongApp)
         // A copy signed by a team takes nothing that team didn't sign.
-        await assertStaging(offer, bundleID: "dev.test.updater", team: "ABCDE12345", fails: .unsigned)
+        await assertStaging(offer, bundleID: "dev.test.updater", team: "ABCDE12345", allowLocalFiles: true, fails: .unsigned)
         try "\(String(repeating: "0", count: 64))  \(zip.lastPathComponent)\n".write(to: sum, atomically: true, encoding: .utf8)
-        await assertStaging(offer, bundleID: "dev.test.updater", fails: .mismatch)
+        await assertStaging(offer, bundleID: "dev.test.updater", allowLocalFiles: true, fails: .mismatch)
         XCTAssertEqual(try stagingFolders(), before)
     }
 
@@ -147,15 +272,69 @@ final class UpdaterTests: XCTestCase {
         }
     }
 
+    func testHandOverAbortsCleanlyWhenProcessNeverExitsAndHandlesCustomPorts() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("hand-over-timeout-\(UUID().uuidString)", isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("Applications/My App.app")
+        let new = folder.appendingPathComponent("staged/app/My App.app")
+        for (app, version) in [(target, "old"), (new, "new")] {
+            try files.createDirectory(at: app, withIntermediateDirectories: true)
+            try version.write(to: app.appendingPathComponent("version"), atomically: true, encoding: .utf8)
+        }
+
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["30"]
+        try sleeper.run()
+        defer {
+            if sleeper.isRunning { sleeper.terminate() }
+        }
+
+        let start = Date()
+        let handover = Process()
+        handover.executableURL = URL(fileURLWithPath: "/bin/sh")
+        handover.environment = ProcessInfo.processInfo.environment.merging(["USAGE_HUB_HANDOVER_PID_TICKS": "3"]) { _, v in v }
+        handover.arguments = ["-c", Updater.handOverScript, "update", String(sleeper.processIdentifier),
+                              new.path, target.path, "4317", "/usr/bin/true"]
+        try handover.run()
+        handover.waitUntilExit()
+        XCTAssertNotEqual(handover.terminationStatus, 0)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("version"), encoding: .utf8), "old")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: target.deletingLastPathComponent().path), ["My App.app"])
+        XCTAssertFalse(files.fileExists(atPath: folder.appendingPathComponent("staged").path))
+
+        // Invalid or custom ports do not hang or break the swap.
+        for port in ["", "abc", "0", "99999", "4318"] {
+            let portFolder = files.temporaryDirectory.appendingPathComponent("hand-over-port-\(UUID().uuidString)", isDirectory: true)
+            defer { try? files.removeItem(at: portFolder) }
+            let portTarget = portFolder.appendingPathComponent("Applications/My App.app")
+            let portNew = portFolder.appendingPathComponent("staged/app/My App.app")
+            for (app, version) in [(portTarget, "old"), (portNew, "new")] {
+                try files.createDirectory(at: app, withIntermediateDirectories: true)
+                try version.write(to: app.appendingPathComponent("version"), atomically: true, encoding: .utf8)
+            }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+            proc.arguments = ["-c", Updater.handOverScript, "update", "999999", portNew.path, portTarget.path, port, "/usr/bin/true"]
+            try proc.run()
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0, "port=\(port)")
+            XCTAssertEqual(try String(contentsOf: portTarget.appendingPathComponent("version"), encoding: .utf8), "new")
+            XCTAssertFalse(files.fileExists(atPath: portFolder.appendingPathComponent("staged").path))
+        }
+    }
+
     private func stagingFolders() throws -> Set<String> {
         Set(try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
             .filter { $0.hasPrefix("ai-usage-update-") })
     }
 
-    private func assertStaging(_ offer: UpdateOffer, bundleID: String, team: String? = nil, fails expected: UpdateFailure,
-                               line: UInt = #line) async {
+    private func assertStaging(_ offer: UpdateOffer, bundleID: String, team: String? = nil, allowLocalFiles: Bool = false,
+                               fails expected: UpdateFailure, line: UInt = #line) async {
         do {
-            _ = try await Updater.stage(offer, bundleID: bundleID, team: team)
+            _ = try await Updater.stage(offer, bundleID: bundleID, team: team, allowLocalFiles: allowLocalFiles)
             XCTFail("staging should have failed", line: line)
         } catch {
             XCTAssertEqual(error as? UpdateFailure, expected, line: line)

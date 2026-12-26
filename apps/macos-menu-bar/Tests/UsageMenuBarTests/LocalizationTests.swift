@@ -267,6 +267,18 @@ final class LocalizationTests: XCTestCase {
             return index
         }
         func starts(_ word: String) -> Bool { source[index...].starts(with: word) }
+        func opensRegex(_ at: Int) -> Bool {
+            var cursor = at - 1
+            while cursor >= 0, source[cursor].isWhitespace { cursor -= 1 }
+            guard cursor >= 0 else { return true }
+            if "=(,[!:?&|;{}~+-*%^<>".contains(source[cursor]) { return true }
+            let wordEnd = cursor + 1
+            while cursor >= 0, source[cursor].isLetter || source[cursor].isNumber || source[cursor] == "_" || source[cursor] == "$" {
+                cursor -= 1
+            }
+            let word = String(source[(cursor + 1)..<wordEnd])
+            return ["return", "throw", "case", "typeof", "void", "delete", "in", "of", "await", "yield"].contains(word)
+        }
         while index < source.count {
             let quote = source[index]
             if starts("//") {
@@ -276,6 +288,30 @@ final class LocalizationTests: XCTestCase {
                 while index < source.count, !starts("*/") { index += 1 }
             } else if starts("console."), let bracket = source[index...].firstIndex(of: "(") {
                 index = closing(bracket, "(", ")")
+            } else if quote == "/", opensRegex(index) {
+                var end = index + 1
+                var inCharacterClass = false
+                while end < source.count, source[end] != "\n" {
+                    if source[end] == "\\", end + 1 < source.count {
+                        end += 2
+                        continue
+                    }
+                    if source[end] == "[" {
+                        inCharacterClass = true
+                    } else if source[end] == "]" {
+                        inCharacterClass = false
+                    } else if source[end] == "/", !inCharacterClass {
+                        break
+                    }
+                    end += 1
+                }
+                if end < source.count, source[end] == "/" {
+                    end += 1
+                    while end < source.count, source[end].isLetter { end += 1 }
+                    index = end
+                } else {
+                    index += 1
+                }
             } else if quote == "\"" || quote == "'" || quote == "`" {
                 var text = ""
                 var end = index + 1
@@ -299,13 +335,54 @@ final class LocalizationTests: XCTestCase {
                     index += 1
                     continue
                 }
-                texts.append(text)
+                // Only skip literals supplied directly to the database or
+                // embedded reader. The same words in a card still count.
+                let before = String(source[max(0, index - 48)..<index])
+                let sql = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let statement = (before.hasSuffix("database.exec(") && sql.hasPrefix("CREATE TABLE IF NOT EXISTS "))
+                    || (before.hasSuffix("database.prepare(") && (sql.hasPrefix("SELECT ")
+                        || sql.hasPrefix("DELETE FROM monthly_cycles ") || sql.hasPrefix("INSERT OR REPLACE INTO ")))
+                let reader = before.hasSuffix("const remoteRead = ") && text.hasPrefix("import subprocess\ncode = '''import sqlite3,json\n")
+                let logHint = before.hasSuffix(".test(raw) ? raw : ") && text == "invalid value"
+                let assumption = before.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("assumption:")
+                    && text == "Estimated from weekly quota used-percent × subscription capacity. The capacity comes from user calibration. Separate model quotas are excluded from the total."
+                if !statement && !reader && !logHint && !assumption { texts.append(text) }
                 index = end + 1
             } else {
                 index += 1
             }
         }
         return texts
+    }
+
+    func testInternalQueriesDoNotHideNearbyCardMessages() {
+        let source = """
+        database.prepare("SELECT captured_at FROM usage_history")
+        database.exec("CREATE TABLE IF NOT EXISTS readings (id INTEGER)")
+        const hint = check.test(raw) ? raw : "invalid value"
+        const message = "SELECT captured_at FROM usage_history"
+        const error = "invalid value"
+        const other = "This is a card message."
+        """
+        XCTAssertEqual(quotedTexts(in: Array(source)),
+                       ["SELECT captured_at FROM usage_history", "invalid value", "This is a card message."])
+    }
+
+    func testRegexLiteralsWithQuotesAndBackticksDoNotCorruptCollectorExtraction() {
+        let source = #"""
+        const LOCAL_PATH = /\/Users\/[^\s"'`,;:)]*|\b[A-Za-z]:\\[^\s"'`,;)]*/g;
+        const division = total / 2;
+        const first = `Unexpected redirect from service (HTTP ${status}); credentials were not forwarded.`;
+        // Comment with `backtick` inside
+        const second = "Service response exceeded size limit.";
+        """#
+        XCTAssertEqual(
+            quotedTexts(in: Array(source)),
+            [
+                "Unexpected redirect from service (HTTP %@); credentials were not forwarded.",
+                "Service response exceeded size limit.",
+            ]
+        )
     }
 
     // What a card says when a key is wrong. A new source needs an entry.
@@ -348,7 +425,47 @@ final class LocalizationTests: XCTestCase {
         for (english, arabic) in arabicWords {
             let outside = arabic.replacingOccurrences(of: "\u{2066}[^\u{2069}]*\u{2069}", with: "", options: .regularExpression)
             XCTAssertNil(outside.dropFirst(4).range(of: "%%"), english)
+            let opens = arabic.unicodeScalars.filter { $0.value == 0x2066 || $0.value == 0x2067 || $0.value == 0x2068 }.count
+            let closes = arabic.unicodeScalars.filter { $0.value == 0x2069 }.count
+            XCTAssertEqual(opens, closes, "Unbalanced bidi isolates in Arabic: \(english)")
         }
+    }
+
+    // Every direct and ternary `tr("…")` / `say("…")` wording across the app's
+    // Swift sources must exist in all seven non-English translation tables.
+    func testEveryAppWordPassedToTrIsTranslatedInAllSevenLanguages() throws {
+        let sourcesFolder = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/UsageMenuBar")
+        let files = try FileManager.default.contentsOfDirectory(at: sourcesFolder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Translations.swift" && $0.lastPathComponent != "DemoDriver.swift" }
+        var literals: Set<String> = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for match in text.matches(of: #/\b(?:tr|say)\(\s*"((?:[^"\\]|\\.)*)"/#) {
+                let raw = String(match.output.1)
+                guard !raw.contains(#"\("#) else { continue }
+                literals.insert(unescapeSwiftLiteral(raw))
+            }
+            for match in text.matches(of: #/\b(?:tr|say)\([^,\n?)]*\?\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"/#) {
+                for raw in [String(match.output.1), String(match.output.2)] where !raw.contains(#"\("#) {
+                    literals.insert(unescapeSwiftLiteral(raw))
+                }
+            }
+        }
+        XCTAssertGreaterThan(literals.count, 550)
+        for literal in literals {
+            for (language, table) in tables {
+                XCTAssertNotNil(table[literal], "\(language.rawValue) missing app literal: \(literal)")
+            }
+        }
+    }
+
+    private func unescapeSwiftLiteral(_ raw: String) -> String {
+        raw.replacingOccurrences(of: #"\\""#, with: "\"")
+            .replacingOccurrences(of: #"\\n"#, with: "\n")
+            .replacingOccurrences(of: #"\\t"#, with: "\t")
+            .replacingOccurrences(of: #"\\\\"#, with: "\\")
     }
 
     // French sets a space that cannot break before : ; ? ! and %.

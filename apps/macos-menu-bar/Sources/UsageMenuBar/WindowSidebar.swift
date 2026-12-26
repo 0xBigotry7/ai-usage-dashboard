@@ -25,6 +25,13 @@ struct WindowSidebar: View {
     @State private var edgePointed = false
     @Environment(\.layoutDirection) private var layoutDirection
 
+    private static func planName(_ provider: UsageProvider) -> String {
+        if let number = provider.accountNumber, provider.accountAlias?.isEmpty != false {
+            return provider.plainName + " #" + String(number)
+        }
+        return provider.nameBesideMark
+    }
+
     private var rail: Bool { width <= SidebarWidth.rail }
 
     // The window's close, minimize and zoom buttons sit over the sidebar's top.
@@ -37,7 +44,7 @@ struct WindowSidebar: View {
                     heading(tr("Usage"))
                     item(.overview, tr("Overview")) { SidebarSymbol(symbol: "square.grid.2x2", tint: PageTint.overview, lit: $0) }
                     ForEach(plans) { provider in
-                        item(.detail(provider.id), provider.nameBesideMark, full: provider.name, trailing: left(provider)) {
+                        item(.detail(provider.id), Self.planName(provider), full: provider.name, trailing: left(provider)) {
                             SidebarMark(provider: provider, lit: $0)
                         }
                     }
@@ -47,6 +54,7 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SidebarSymbol(symbol: "chart.bar.xaxis", tint: PageTint.tokens, lit: $0) }
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
+                    item(.resets, tr("Reset calendar")) { SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0) }
                     if leagueEnabled {
                         item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: Color(red: 0.76, green: 0.48, blue: 0.17), lit: $0) }
                     }
@@ -60,7 +68,25 @@ struct WindowSidebar: View {
                     }
                 }
                 .padding(.horizontal, rail ? 8 : 10)
-                .padding(.bottom, 10)
+                .padding(.bottom, updates.offer == nil ? 10 : 6)
+            }
+            if let pill = UpdatePillState(updater: updates) {
+                SidebarUpdatePill(
+                    state: pill,
+                    rail: rail,
+                    primaryAction: {
+                        if pill.canDirectInstall && updates.canInstallDirectly {
+                            Task { await updates.installAvailableUpdate() }
+                        } else {
+                            section = .general
+                            page = .settings
+                        }
+                    },
+                    openSettings: {
+                        section = .general
+                        page = .settings
+                    }
+                )
             }
             Divider().opacity(0.6)
             footer
@@ -102,23 +128,24 @@ struct WindowSidebar: View {
             36 + 20 + 9 + measure(title, 13, .regular) + 13 + (trailing.map { 9 + measure($0, 11, .medium) } ?? 0) + 6
         }
         let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["AI Usage League"] : []
-        let pages = [tr("Overview"), tr("Token usage"), tr("History")] + league + SettingsSection.allCases.map(\.title)
+        let pages = [tr("Overview"), tr("Token usage"), tr("History"), tr("Reset calendar")] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
-                         plans.map { line($0.nameBesideMark, formatPercent(100)) }.max() ?? 0,
+                         plans.map { line(Self.planName($0), formatPercent(100)) }.max() ?? 0,
                          prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.0))
         return min(SidebarWidth.widest, max(200, (widest / 10).rounded(.up) * 10))
     }
 
     @ViewBuilder private func heading(_ title: String) -> some View {
+        let compact = updates.offer != nil
         if rail {
-            Divider().opacity(0.5).padding(.vertical, 7)
+            Divider().opacity(0.5).padding(.vertical, compact ? 4 : 7)
         } else {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
-                .padding(.top, 12)
-                .padding(.bottom, 4)
+                .padding(.top, compact ? 8 : 12)
+                .padding(.bottom, compact ? 3 : 4)
         }
     }
 
@@ -145,7 +172,7 @@ struct WindowSidebar: View {
                 }
             }
             .padding(.horizontal, rail ? 0 : 8)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: rail ? .center : .leading)
+            .frame(maxWidth: .infinity, minHeight: updates.offer == nil ? 30 : 27.5, alignment: rail ? .center : .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(selected ? 0.13 : 0)))
             .contentShape(Rectangle())
         }
@@ -185,14 +212,8 @@ struct WindowSidebar: View {
         .controlSize(.mini)
         .labelsHidden()
         .help(health.switchHelp)
+        .accessibilityValue(health.short)
         let buttons = Group {
-            if let offer = updates.offer {
-                footerButton("arrow.down.circle.fill", tint: .accentColor,
-                             help: tr("Version %@ is available", offer.version)) {
-                    section = .general
-                    page = .settings
-                }
-            }
             footerButton(mark: "github", help: tr("View the source on GitHub")) {
                 if let url = URL(string: "https://github.com/\(updates.repository)") { NSWorkspace.shared.open(url) }
             }
@@ -396,9 +417,16 @@ struct OverviewStatusStrip: View {
     }
 
     private var limits: [Limit] {
-        plans.flatMap { provider -> [Limit] in
-            guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
-            return rows.map { Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: $0.pool, ring: $0.ring), ring: $0.ring) }
+        guard !store.collectionStopped else { return [] }
+        let now = Date()
+        return plans.flatMap { provider -> [Limit] in
+            guard !provider.isDegraded, let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
+            let merged = store.mergedSources(into: provider.id)
+            return rows.compactMap { row in
+                if let reset = ringResetDate(row.ring), reset <= now { return nil }
+                if merged.first(where: { $0.id == row.ring.source })?.isDegraded == true { return nil }
+                return Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: row.pool, ring: row.ring), ring: row.ring)
+            }
         }
     }
 
@@ -461,19 +489,20 @@ struct OverviewStatusStrip: View {
             Text(title).font(.system(size: 10.5)).foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
-                Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(valueColor).lineLimit(1)
+                Text(value).font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(valueColor).lineLimit(1)
             }
             if let caption {
-                Text(caption).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Text(caption).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
             // A long account name gives way in its middle: the figure is at the end.
             ForEach(Array(lines.prefix(3).enumerated()), id: \.offset) { _, line in
-                Text(line).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Text(line).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }
         }
         .frame(minWidth: Self.cellWidth, idealWidth: Self.cellWidth, maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -493,5 +522,312 @@ struct PrepaidPage: View {
         .frame(maxWidth: 560, alignment: .leading)
         // A page narrower than the window is otherwise centred in it.
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// Pure decision model for surfacing an available update across the sidebar,
+// notch panel, menu bar popover and settings tabs. Official release builds
+// with a valid checksum and no prior error offer one-click install; local
+// builds (where auto-replacing the bundle would drop local modifications) and
+// error states route safely to Settings › General instead.
+struct UpdatePillState: Equatable {
+    enum Action: Equatable {
+        case install
+        case openSettings
+    }
+
+    let version: String
+    let page: URL
+    let phase: Updater.Phase
+    let downloadProgress: Double?
+    let hasIssue: Bool
+    let action: Action
+
+    var isBusy: Bool { phase == .downloading || phase == .installing }
+    var canDirectInstall: Bool { action == .install }
+
+    init?(
+        offer: UpdateOffer?,
+        phase: Updater.Phase,
+        released: Bool,
+        downloadProgress: Double? = nil,
+        problem: String?,
+        failedVersion: String?
+    ) {
+        guard let offer else { return nil }
+        self.version = offer.version
+        self.page = offer.page
+        self.phase = phase
+        if phase == .downloading, let downloadProgress, downloadProgress.isFinite {
+            self.downloadProgress = min(1, max(0, downloadProgress))
+        } else {
+            self.downloadProgress = nil
+        }
+        let issue = problem != nil || failedVersion == offer.version
+        self.hasIssue = issue
+        self.action = (released && offer.checksum != nil && UpdateCheck.isTrustedOffer(offer) && !issue) ? .install : .openSettings
+    }
+
+    @MainActor
+    init?(updater: Updater) {
+        self.init(
+            offer: updater.offer,
+            phase: updater.phase,
+            released: updater.released && updater.canInstallDirectly,
+            downloadProgress: updater.downloadProgress,
+            problem: updater.problem,
+            failedVersion: updater.failedVersion
+        )
+    }
+
+    var title: String {
+        switch phase {
+        case .downloading:
+            if let progress = downloadProgress {
+                return tr("Downloading %@", formatPercent(progress * 100))
+            }
+            return tr("Downloading…")
+        case .installing: return tr("Installing…")
+        default:
+            if hasIssue { return tr("Update %@ failed", version) }
+            return canDirectInstall ? tr("Update to %@", version) : tr("Version %@ is available", version)
+        }
+    }
+
+    var subtitle: String {
+        switch phase {
+        case .downloading, .installing: return tr("Version %@", version)
+        default:
+            if hasIssue { return tr("View in Settings") }
+            return canDirectInstall ? tr("Click to install and reopen") : tr("View in Settings")
+        }
+    }
+
+    var compactTitle: String {
+        switch phase {
+        case .downloading:
+            if let progress = downloadProgress {
+                return tr("Downloading %@", formatPercent(progress * 100))
+            }
+            return tr("Downloading…")
+        case .installing: return tr("Installing…")
+        default:
+            if hasIssue { return tr("Update %@ failed", version) }
+            return canDirectInstall ? tr("Update to %@", version) : tr("Update %@ available", version)
+        }
+    }
+
+    var helpText: String {
+        if isBusy { return "\(title) · \(tr("Version %@", version))" }
+        if hasIssue { return "\(title) · \(tr("Open General in Settings to update."))" }
+        if canDirectInstall {
+            return tr("Version %@ is available", version) + "\n" + tr("Updating quits the app, replaces it and opens it again. Your settings stay.")
+        }
+        return tr("Version %@ is available", version) + "\n" + tr("Open General in Settings to update.")
+    }
+}
+
+struct UpdatePressStyle: ButtonStyle {
+    var enabled = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(enabled && !reduceMotion && configuration.isPressed ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// Restrained one-click update banner at the bottom of the dashboard sidebar.
+struct SidebarUpdatePill: View {
+    let state: UpdatePillState
+    let rail: Bool
+    let primaryAction: () -> Void
+    let openSettings: () -> Void
+    @State private var pointed = false
+    @State private var infoPointed = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var tint: Color { state.hasIssue ? .orange : .accentColor }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let fillOpacity = dark ? (pointed && !state.isBusy ? 0.21 : 0.14) : (pointed && !state.isBusy ? 0.16 : 0.10)
+        let strokeOpacity = dark ? 0.32 : 0.24
+        if rail {
+            Button(action: primaryAction) {
+                iconView
+                    .frame(width: 34, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(fillOpacity)))
+                    .overlay(alignment: .bottom) {
+                        if let progress = state.downloadProgress {
+                            progressBar(progress, dark: dark, height: 2.5)
+                                .padding(.horizontal, 4)
+                                .padding(.bottom, 2.5)
+                        }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(tint.opacity(strokeOpacity), lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(UpdatePressStyle(enabled: !state.isBusy))
+            .disabled(state.isBusy)
+            .onHover { pointed = $0 }
+            .help(state.helpText)
+            .accessibilityLabel("\(state.title), \(state.subtitle)")
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+        } else {
+            HStack(spacing: 4) {
+                Button(action: primaryAction) {
+                    HStack(spacing: 8) {
+                        iconView.frame(width: 16, height: 16)
+                        VStack(alignment: .leading, spacing: state.downloadProgress == nil ? 1 : 3) {
+                            Text(state.title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .monospacedDigit()
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.84)
+                            Text(state.subtitle)
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(state.hasIssue ? Color.orange : Color.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.84)
+                            if let progress = state.downloadProgress {
+                                progressBar(progress, dark: dark, height: 3)
+                            }
+                        }
+                        Spacer(minLength: 2)
+                        if !state.canDirectInstall && !state.isBusy {
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.leading, 9)
+                    .padding(.trailing, state.canDirectInstall && !state.isBusy ? 4 : 9)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(UpdatePressStyle(enabled: !state.isBusy))
+                .disabled(state.isBusy)
+                .help(state.helpText)
+                .accessibilityLabel("\(state.title), \(state.subtitle)")
+
+                if state.canDirectInstall && !state.isBusy {
+                    Button(action: openSettings) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(infoPointed ? Color.primary : Color.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(infoPointed ? 0.09 : 0)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { infoPointed = $0 }
+                    .help(tr("Release notes and options"))
+                    .accessibilityLabel(tr("Release notes and options"))
+                    .padding(.trailing, 5)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(fillOpacity)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(strokeOpacity), lineWidth: 1))
+            .onHover { pointed = $0 }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder private var iconView: some View {
+        if state.isBusy {
+            ProgressView().controlSize(.small)
+        } else if state.hasIssue {
+            Image(systemName: "exclamationmark.arrow.circlepath")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.orange)
+        } else {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+        }
+    }
+
+    private func progressBar(_ progress: Double, dark: Bool, height: CGFloat) -> some View {
+        Capsule()
+            .fill(tint.opacity(dark ? 0.24 : 0.18))
+            .frame(height: height)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: proxy.size.width * progress, height: height)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: progress)
+                }
+            }
+            .clipShape(Capsule())
+    }
+}
+
+// Compact capsule update pill for the notch panel, menu bar popover header,
+// and narrow settings strip.
+struct CompactUpdatePill: View {
+    let state: UpdatePillState
+    var scale: CGFloat = 1
+    let action: () -> Void
+    @State private var pointed = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var tint: Color { state.hasIssue ? .orange : .accentColor }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let fillOpacity = dark ? (pointed && !state.isBusy ? 0.24 : 0.16) : (pointed && !state.isBusy ? 0.18 : 0.11)
+        Button(action: action) {
+            HStack(spacing: 5 * scale) {
+                if state.isBusy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: state.hasIssue ? "exclamationmark.arrow.circlepath" : "arrow.down.circle.fill")
+                        .font(.system(size: 11.5 * scale, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                Text(state.compactTitle)
+                    .font(.system(size: 11 * scale, weight: .semibold))
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8.5 * scale)
+            .frame(minHeight: 22 * scale)
+            .background {
+                Capsule()
+                    .fill(tint.opacity(fillOpacity))
+                    .overlay(alignment: .leading) {
+                        if let progress = state.downloadProgress {
+                            GeometryReader { proxy in
+                                Rectangle()
+                                    .fill(tint.opacity(dark ? 0.22 : 0.16))
+                                    .frame(width: proxy.size.width * progress)
+                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: progress)
+                            }
+                        }
+                    }
+                    .clipShape(Capsule())
+            }
+            .overlay(Capsule().strokeBorder(tint.opacity(dark ? 0.36 : 0.26), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .buttonStyle(UpdatePressStyle(enabled: !state.isBusy))
+        .disabled(state.isBusy)
+        .onHover { pointed = $0 }
+        .help(state.helpText)
+        .accessibilityLabel("\(state.title), \(state.subtitle)")
     }
 }

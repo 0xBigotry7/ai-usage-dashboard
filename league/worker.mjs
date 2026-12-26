@@ -1,4 +1,4 @@
-import { circles, sendsJson } from './circles.mjs';
+import { circles, readJsonBody } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
@@ -75,12 +75,43 @@ async function standings(db, period, tier, owner) {
   return { size, personal, cuts: distribution(size, histogram.results) };
 }
 // One host or household holds a whole IPv6 /64, so the limit counts that and
-// not each of its addresses.
+// not each of its addresses. Normalizes case and leading zeros, and tolerates
+// malformed addresses (e.g. >8 groups around "::") without throwing RangeError.
 export function limitKey(address) {
-  if (!address.includes(':') || address.includes('.')) return address;
-  const [head, tail] = address.split('::').map((part) => part.split(':').filter(Boolean));
-  const left = tail ? 8 - head.length - tail.length : 0;
-  return [...head, ...Array(left).fill('0'), ...(tail ?? [])].slice(0, 4).join(':');
+  if (typeof address !== 'string') return 'unknown';
+  const trimmed = address.trim().toLowerCase();
+  if (!trimmed) return 'unknown';
+  if (!trimmed.includes(':') || trimmed.includes('.')) return trimmed;
+  const parts = trimmed.split('::');
+  if (parts.length > 2) return trimmed;
+  const head = parts[0] ? parts[0].split(':') : [];
+  const tail = parts.length === 2 && parts[1] ? parts[1].split(':') : [];
+  const validGroup = (group) => /^[0-9a-f]{1,4}$/.test(group);
+  if (!head.every(validGroup) || !tail.every(validGroup)) return trimmed;
+  const missing = parts.length === 2 ? 8 - head.length - tail.length : 0;
+  if (
+    (parts.length === 1 && head.length !== 8) ||
+    (parts.length === 2 && missing < 1)
+  ) {
+    return trimmed;
+  }
+  const normalizeGroup = (group) => group.replace(/^0+(?=[0-9a-f])/, '');
+  return [
+    ...head.map(normalizeGroup),
+    ...Array(missing).fill('0'),
+    ...tail.map(normalizeGroup),
+  ]
+    .slice(0, 4)
+    .join(':');
+}
+
+export function isAllowedLoopbackOrigin(origin) {
+  const match = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(
+    origin ?? '',
+  );
+  if (!match) return false;
+  const port = Number(match[1]);
+  return match[1] === String(port) && port >= 1 && port <= 65535;
 }
 const leagueWorker = {
   async scheduled(_, env) {
@@ -103,11 +134,7 @@ const leagueWorker = {
     };
     const reply = (payload, status = 200, more) =>
       new Response(JSON.stringify(payload), { status, headers: { ...headers, ...more } });
-    if (
-      !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}$/.test(
-        origin ?? '',
-      )
-    )
+    if (!isAllowedLoopbackOrigin(origin))
       return reply({ error: 'Origin not allowed' }, 403);
     headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
@@ -153,18 +180,9 @@ const leagueWorker = {
         return reply({ deleted: true });
       }
       if (req.method !== 'PUT') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET, PUT, DELETE' });
-      if (
-        !sendsJson(req) ||
-        !/^\d+$/.test(req.headers.get('Content-Length') || '') ||
-        Number(req.headers.get('Content-Length')) > 256
-      )
-        return reply({ error: 'Invalid payload' }, 400);
-      let s;
-      try {
-        s = await req.json();
-      } catch {
-        return reply({ error: 'Invalid payload' }, 400);
-      }
+      const parsed = await readJsonBody(req, 256);
+      if (!parsed.ok) return reply({ error: 'Invalid payload' }, 400);
+      const s = parsed.value;
       if (!validScore(s, now)) return reply({ error: 'Invalid score' }, 400);
       await db
         .prepare(

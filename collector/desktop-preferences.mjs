@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -8,16 +8,31 @@ const catalog = new Map(sources.map(source => [source.id, source]));
 const defaults = { widgetEnabled: true, language: null, shortcuts: {}, sources: {} };
 
 const SETTINGS_FILE = join(".usage-hub", "desktop-connections.json");
+const MAX_SETTINGS_BYTES = 2 * 1024 * 1024;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
 
 export async function readDesktopPreferences(path = join(homedir(), SETTINGS_FILE)) {
   try {
+    const info = await stat(path);
+    if (!info.isFile()) throw new Error("it is not a regular file");
+    if (info.size > MAX_SETTINGS_BYTES) throw new Error("the file is too large");
     const data = JSON.parse(await readFile(path, "utf8"));
     if (data?.version !== 1) throw new Error('it does not say "version": 1');
+    if (data.sources !== undefined && !isPlainObject(data.sources)) {
+      throw new Error('"sources" must be an object');
+    }
+    if (data.shortcuts !== undefined && !isPlainObject(data.shortcuts)) {
+      throw new Error('"shortcuts" must be an object');
+    }
     return {
       widgetEnabled: data.widgetEnabled !== false,
       // The language picked in the macOS app; null while it follows the system.
       language: typeof data.language === "string" ? data.language : null,
-      shortcuts: data.shortcuts ?? {}, sources: data.sources ?? {},
+      shortcuts: data.shortcuts ?? {},
+      sources: data.sources ?? {},
     };
   } catch (error) {
     if (error.code === "ENOENT") return defaults;
@@ -32,8 +47,21 @@ export async function readDesktopPreferences(path = join(homedir(), SETTINGS_FIL
 
 const SETTINGS = { mode: ["auto", "on", "off"], method: ["default", "active", "passive", "hybrid"] };
 
+// Extra env keys outside desktop-sources.json that affect a provider's output
+// or endpoint, so editing ~/.usage-hub/env immediately resets its refresh clock.
+const EXTRA_REVISION_KEYS = {
+  antigravity: ["USAGE_HUB_ANTIGRAVITY_PLAN"],
+  claude: ["USAGE_HUB_CLAUDE_LOG_ESTIMATE"],
+  codex: ["USAGE_HUB_CODEX_LOG_ESTIMATE"],
+  "github-copilot": ["GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT"],
+  kimi: ["KIMI_CODE_BASE_URL", "KIMI_CODE_HOME"],
+};
+
 // What is wrong with a source's own entry, in words for its card.
 function unknownSetting(record) {
+  if (record !== undefined && !isPlainObject(record)) {
+    return `This source entry must be an object in ~/${SETTINGS_FILE}. This source is off until that is corrected.`;
+  }
   for (const [name, known] of Object.entries(SETTINGS)) {
     if (record?.[name] !== undefined && !known.includes(record[name])) {
       return `"${name}" must be ${known.slice(0, -1).join(", ")} or ${known.at(-1)} in ~/${SETTINGS_FILE}. This source is off until that is corrected.`;
@@ -42,8 +70,13 @@ function unknownSetting(record) {
   return null;
 }
 
+function ownSourceRecord(desktop, id) {
+  const all = desktop?.sources;
+  return isPlainObject(all) && Object.hasOwn(all, id) ? all[id] : undefined;
+}
+
 export function sourceConfiguration(id, desktop, base) {
-  const record = desktop?.sources?.[id];
+  const record = ownSourceRecord(desktop, id);
   // A word this version does not know must never switch a source on or widen
   // what is asked of an account. That source is off and says why; the others
   // carry on.
@@ -61,8 +94,8 @@ export function sourceConfiguration(id, desktop, base) {
   }
   // Fable is read with Claude's own account query, so it follows Claude: not
   // asked while Claude is off, or is read without asking.
-  const parent = desktop?.sources?.claude;
-  const blocked = id === "claude-fable" && (parent?.mode === "off" || unknownSetting(parent) ||
+  const parent = ownSourceRecord(desktop, "claude");
+  const blocked = id === "claude-fable" && (parent?.mode === "off" || Boolean(unknownSetting(parent)) ||
     !["default", "active"].includes(parent?.method ?? "default"));
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   // The token capacity is one of them: it is worked into a reading when the
@@ -70,7 +103,8 @@ export function sourceConfiguration(id, desktop, base) {
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
   const capacity = env[`USAGE_HUB_${String(id).toUpperCase()}_WEEKLY_TOKEN_CAPACITY`];
-  const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key]), capacity])).digest("hex");
+  const extras = (Object.hasOwn(EXTRA_REVISION_KEYS, id) ? EXTRA_REVISION_KEYS[id] : []).map((key) => env[key]);
+  const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key]), capacity, ...extras])).digest("hex");
   return {mode: blocked ? "off" : mode, method, env, revision, problem};
 }
 
@@ -78,12 +112,28 @@ const STALE_AFTER_MS = 10 * 60_000;
 const CLAUDE_STALE_AFTER_MS = 45 * 60_000;
 
 // When a window stops being valid: at its reset time, or for a manually
-// entered day-only reset, at the end of that day.
+// entered day-only reset, at the end of that day. Returns -Infinity when a
+// supplied resetsAt/resetDate is malformed so corrupt windows are rejected
+// rather than kept alive forever (since NaN <= now is false).
 function windowExpiry(window) {
-  if (window.resetsAt) return Date.parse(window.resetsAt);
-  if (!window.resetDate) return NaN;
-  const nextDay = new Date(`${window.resetDate}T00:00:00`);
-  return nextDay.setDate(nextDay.getDate() + 1);
+  if (window.resetsAt != null && window.resetsAt !== "") {
+    if (typeof window.resetsAt !== "string") return -Infinity;
+    const parsed = Date.parse(window.resetsAt);
+    return Number.isFinite(parsed) ? parsed : -Infinity;
+  }
+  if (window.resetDate != null && window.resetDate !== "") {
+    if (typeof window.resetDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(window.resetDate)) {
+      return -Infinity;
+    }
+    const [year, month, day] = window.resetDate.split("-").map(Number);
+    if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) {
+      return -Infinity;
+    }
+    const nextDay = new Date(`${window.resetDate}T00:00:00`);
+    const end = nextDay.setDate(nextDay.getDate() + 1);
+    return Number.isFinite(end) ? end : -Infinity;
+  }
+  return NaN;
 }
 
 // Same staleness rule as the menu bar and the web dashboard: a manual
@@ -95,11 +145,12 @@ function windowExpiry(window) {
 export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = null) {
   if (!enabled) return {enabled: false, language, pools: []};
   const pools = [];
-  for (const provider of snapshot.providers) {
+  for (const provider of Array.isArray(snapshot?.providers) ? snapshot.providers : []) {
     // A prepaid source has no share left to show; a cap set on an OpenRouter key
     // is not what remains of the money.
-    if (provider.state !== "ready" || provider.billing === "prepaid") continue;
-    const withQuota = provider.windows.filter(w => Number.isFinite(w.usedPercent));
+    if (provider?.state !== "ready" || provider.billing === "prepaid") continue;
+    const withQuota = (Array.isArray(provider.windows) ? provider.windows : [])
+      .filter(w => Number.isFinite(w?.usedPercent));
     const window = withQuota.find(w => w.id === "weekly") ?? withQuota.at(-1);
     if (!window) continue;
     const expiry = windowExpiry(window);

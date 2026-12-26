@@ -16,6 +16,8 @@ export function ControlDock({
   onToggleProvider,
   onChooseWarningThreshold,
   shortcutsEnabled,
+  showPace,
+  onTogglePace,
   onToggleShortcuts,
   leagueEnabled,
   leagueDownloadsLeftOn,
@@ -30,6 +32,8 @@ export function ControlDock({
   onToggleProvider: (providerId: string) => void;
   onChooseWarningThreshold: (value: number) => void;
   shortcutsEnabled: boolean;
+  showPace: boolean;
+  onTogglePace: (enabled: boolean) => void;
   onToggleShortcuts: (enabled: boolean) => void;
   /** Undefined where there is no League to show: on a hosted copy. */
   leagueEnabled: boolean | undefined;
@@ -66,6 +70,7 @@ export function ControlDock({
                 type="button"
                 onClick={() => onToggleProvider(provider.id)}
                 aria-pressed={visible}
+                title={provider.name}
               >
                 <i style={{ background: brandAccent(provider) }} />
                 {provider.name}
@@ -99,18 +104,24 @@ export function ControlDock({
         </small>
       </div>
       <div className="control-dock__shortcuts">
-        <span className="eyebrow">Shortcuts</span>
-        <label className="control-dock__switch">
-          <input
-            type="checkbox"
-            checked={shortcutsEnabled}
-            onChange={(event) => onToggleShortcuts(event.target.checked)}
-          />
-          Keyboard shortcuts
-        </label>
+        <span className="eyebrow">Display</span>
+        <div className="control-dock__switches">
+          <label className="control-dock__switch">
+            <input type="checkbox" checked={showPace} onChange={(event) => onTogglePace(event.target.checked)} />
+            Time markers on rings
+          </label>
+          <label className="control-dock__switch">
+            <input
+              type="checkbox"
+              checked={shortcutsEnabled}
+              onChange={(event) => onToggleShortcuts(event.target.checked)}
+            />
+            Keyboard shortcuts
+          </label>
+        </div>
         <p>
           <kbd>R</kbd> refresh <kbd>D</kbd> display view{" "}
-          <kbd>,</kbd> manage
+          <kbd>M</kbd> <kbd>,</kbd> <kbd>?</kbd> manage
         </p>
         <small>Display preferences are stored only in this browser.</small>
       </div>

@@ -9,13 +9,28 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { text } from "node:stream/consumers";
 import { claudeSubscriptionLimits } from "./claude-quota.mjs";
 import { readDesktopPreferences, sourceConfiguration } from "./desktop-preferences.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 
+const MAX_STDIN_BYTES = 256 * 1024;
+
+async function readBoundedStdin() {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of process.stdin) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.byteLength;
+    if (total > MAX_STDIN_BYTES) {
+      throw new Error("the status-line input exceeded the size limit");
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function snapshotPath() {
-  if (process.argv[2]) return process.argv[2];
+  if (process.argv[2]?.trim()) return process.argv[2].trim();
   await loadPrivateEnvironment();
   const desktop = await readDesktopPreferences().catch(() => undefined);
   return sourceConfiguration("claude", desktop, process.env).env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
@@ -27,7 +42,8 @@ async function record() {
     throw new Error("Set USAGE_HUB_CLAUDE_QUOTA_FILE in ~/.usage-hub/env, or pass the snapshot path");
   }
 
-  const { rate_limits: reportedLimits } = JSON.parse(await text(process.stdin)) ?? {};
+  const parsed = JSON.parse(await readBoundedStdin());
+  const reportedLimits = parsed && typeof parsed === "object" ? parsed.rate_limits : null;
   const now = Date.now();
   const rateLimits = claudeSubscriptionLimits(reportedLimits, now);
   if (Object.keys(rateLimits).length === 0) return;

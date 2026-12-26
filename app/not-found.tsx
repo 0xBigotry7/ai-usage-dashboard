@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Page not found" };
 /** An address with no page behind it, such as /Display with a capital D. */
 export default function NotFound() {
   return (
-    <main className="dashboard">
+    <main className="dashboard" id="main-content" tabIndex={-1}>
       <div className="dashboard__shell">
         <div className="provider-empty-state">
           <span aria-hidden="true">◌</span>
