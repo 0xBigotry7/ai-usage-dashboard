@@ -122,6 +122,39 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(tokenLayers(provider).map(\.coverageNote), ["Some of it.", nil, nil])
     }
 
+    // "Reports only limits" is true of Grok, but not of a second Claude account
+    // that simply has no logs on this Mac.
+    func testMissingTokensAreBlamedOnTheLogsOnlyWhereLogsWouldHaveThem() throws {
+        func text(_ id: String, _ sourceKind: String) throws -> String {
+            noTokensText(try withoutTokens(id, name: "It", sourceKind: sourceKind))
+        }
+        let noLogs = tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", "It")
+        let limitsOnly = tr("%@ reports only how much of each limit is used, not tokens.", "It")
+        XCTAssertNotEqual(noLogs, limitsOnly)
+        for id in ["claude", "claude--ab12", "codex", "codex--c2"] { XCTAssertEqual(try text(id, "cli"), noLogs, id) }
+        for id in ["claude-fable", "grok", "grok--cd34"] { XCTAssertEqual(try text(id, "cli"), limitsOnly, id) }
+        // These readings may never have looked at this Mac's logs.
+        for kind in ["status_line", "local_cache", "remote_snapshot"] { XCTAssertEqual(try text("claude", kind), limitsOnly, kind) }
+    }
+
+    func testTheNoteUnderTheTokenTableKeepsTheTwoReasonsApart() throws {
+        let second = try withoutTokens("claude--ab12", name: "Claude Code #2", sourceKind: "cli")
+        let grok = try withoutTokens("grok", name: "Grok", sourceKind: "cli")
+        let api = try withoutTokens("deepseek", name: "DeepSeek", sourceKind: "api_key")
+        let unlogged = tr("No recent tokens in this Mac's logs: %@.", "Claude Code #2")
+        let percentOnly = tr("Only limit percentages, no tokens: %@.", "Grok")
+        let balance = tr("Pay-as-you-go sources report only a balance.")
+        XCTAssertNil(tokenTableNote(plans: [], prepaid: []))
+        XCTAssertEqual(tokenTableNote(plans: [second], prepaid: []), unlogged)
+        XCTAssertEqual(tokenTableNote(plans: [grok], prepaid: []), percentOnly)
+        XCTAssertEqual(tokenTableNote(plans: [grok, second], prepaid: [api]), [unlogged, percentOnly, balance].joined(separator: " "))
+    }
+
+    private func withoutTokens(_ id: String, name: String, sourceKind: String) throws -> UsageProvider {
+        let json = ##"{"id": "\##(id)", "name": "\##(name)", "shortName": "I", "accent": "#d97757", "state": "ready", "sourceKind": "\##(sourceKind)", "windows": []}"##
+        return try JSONDecoder().decode(UsageProvider.self, from: Data(json.utf8))
+    }
+
     func testACollectorIsStalledAfterThreeOfItsRoundsAndNoSoonerThanFiveMinutes() throws {
         XCTAssertEqual(collectorStallInterval(pollIntervalMs: nil), 300)
         XCTAssertEqual(collectorStallInterval(pollIntervalMs: 60_000), 300)
