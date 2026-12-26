@@ -102,6 +102,20 @@ a yes, and every row links to the public profile it came from.
 carries the full notices. [AI Usage League](league.md) says how the data is
 refreshed.
 
+## Public reset feed
+
+None of the upstream reset feeds is shipped with the npm package or the macOS
+app. When the user turns on **Reset news and forecasts** in the macOS app, it
+polls the normalized public feed served by the separate Worker in
+[`worker/resets/`](../worker/resets/README.md#evidence-and-credits), which
+deduplicates primary posts, preserves forecast scope, and credits each source:
+
+| Source | What is used | Terms |
+| --- | --- | --- |
+| [SI Resets](https://si-resets.com/) | Sourced reset announcements and deadlines | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [AI Resets](https://airesets.dev/) ([forecasts](https://airesets.dev/forecast/)) | Verified reset announcements and 24/48-hour forecast probabilities; 90-day empirical Antigravity reset frequency derived from verified items | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [codex-reset.com](https://codex-reset.com/) ([developers](https://codex-reset.com/developers/)) | Codex reset timeline, raw joint cadence probabilities, and 0–100 dated-commitment signal scores | Public developer feed, attributed with links to `codex-reset.com` |
+
 ## Direct dependencies
 
 The lockfile is the authoritative version record.
@@ -132,7 +146,8 @@ The lockfile is the authoritative version record.
 AI Usage Dashboard is not affiliated with, endorsed by, or sponsored by any of
 the companies or projects named here, including Anthropic, Apple, Cloudflare,
 DeepSeek, GitHub, Google, Meta, Moonshot AI, OpenAI, OpenCode, OpenRouter, xAI,
-CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, and clawdboard. Product names, model names, logos, and
+CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets, AI
+Resets, and codex-reset.com. Product names, model names, logos, and
 trademarks belong to their respective owners. Their inclusion identifies
 compatible services and does not imply endorsement.
 

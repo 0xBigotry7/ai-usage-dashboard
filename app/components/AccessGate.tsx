@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+
+const SESSION_TIMEOUT_MS = 15_000;
 
 // What /api/session answers when it turns a code down, and what to tell the
 // reader. Only the first is about the code itself.
@@ -28,6 +30,13 @@ export function AccessGate({
   const [viewCode, setViewCode] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   async function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,6 +44,14 @@ export function AccessGate({
       setUnlockError("Enter the view code.");
       return;
     }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SESSION_TIMEOUT_MS);
     setUnlocking(true);
     setUnlockError(null);
     try {
@@ -42,27 +59,39 @@ export function AccessGate({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code: viewCode }),
+        signal: controller.signal,
       }).catch(() => null);
+      if (abortRef.current !== controller) return;
       if (!response) {
-        setUnlockError("Cannot reach the dashboard. Check this device's connection.");
+        setUnlockError(
+          timedOut
+            ? "The dashboard did not answer in time. Check this device's connection and try again."
+            : "Cannot reach the dashboard. Check this device's connection.",
+        );
         return;
       }
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {
           error?: unknown;
         } | null;
+        if (abortRef.current !== controller) return;
         setUnlockError(refusalMessage(response.status, body?.error));
         return;
       }
       setViewCode("");
       // Accepted, and the very next read is refused: the cookie did not stay.
       if ((await onUnlocked()) === "locked") {
+        if (abortRef.current !== controller) return;
         setUnlockError(
           "The code is right, but this browser did not keep the sign-in. Allow cookies for this site and try again.",
         );
       }
     } finally {
-      setUnlocking(false);
+      window.clearTimeout(timer);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setUnlocking(false);
+      }
     }
   }
 
@@ -82,6 +111,10 @@ export function AccessGate({
           id="view-code"
           type="password"
           autoComplete="current-password"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
           // The gate is the whole page; there is nothing else to type into.
           autoFocus
           value={viewCode}

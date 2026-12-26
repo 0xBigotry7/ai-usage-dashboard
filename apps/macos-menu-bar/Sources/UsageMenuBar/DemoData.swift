@@ -169,14 +169,15 @@ func menuBarDemoData(state: String? = nil, say: (String) -> String = { $0 }) -> 
             layer["reasoningOutputTokens"] = total * 0.01
             if period == "weekly_cycle" { layer["periodStartAt"] = reset(-4) }
             layer["models"] = [
-                ["id": "a", "label": "Demo coding model with a long name", "estimatedTokens": total * 0.7],
-                ["id": "b", "label": "Demo small model", "estimatedTokens": total * 0.3],
+                ["id": "a", "label": say("Demo coding model with a long name"), "estimatedTokens": total * 0.7],
+                ["id": "b", "label": say("Demo small model"), "estimatedTokens": total * 0.3],
             ]
             return layer
         }
         var third = claude(3, suffix: "--work", 99, fable: 100, resetDays: 6, today: 420_000)
-        third["name"] = "Claude Code · Work laptop of the platform team"
-        third["accountAlias"] = "Work laptop of the platform team"
+        let workAlias = say("Work laptop of the platform team")
+        third["name"] = "Claude Code · " + workAlias
+        third["accountAlias"] = workAlias
         providers.insert(third, at: 2)
         providers = providers.map { provider in
             var provider = provider

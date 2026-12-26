@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { Agent, request } from "node:http";
 import { connect, createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { escapeHtml, localInputDate } from "../collector/muse-form.mjs";
 
 // The collector as it really runs: its own process, with a home directory that
 // has no sign-in, no key and no log in it, so nothing is asked of any vendor.
@@ -124,7 +126,9 @@ test("only this machine's own names and the dashboard's own page are served", as
   assert.equal(await allowed("http://localhost:3000"), "http://localhost:3000");
   // PORT moves the dashboard; the page there has to be let in too.
   assert.equal(await allowed("http://localhost:3456"), "http://localhost:3456");
-  assert.notEqual(await allowed("https://evil.example"), "https://evil.example");
+  // Unapproved origins and direct no-Origin requests must NOT receive a fallback ACAO header.
+  assert.equal(await allowed("https://evil.example"), undefined);
+  assert.equal((await ask("/api/usage")).headers["access-control-allow-origin"], undefined);
 
   const elsewhere = { headers: { Origin: "https://evil.example" } };
   assert.equal((await ask("/api/refresh", { method: "POST", ...elsewhere })).status, 403);
@@ -220,7 +224,26 @@ test("the manual Muse form is taken only from its own page", async (t) => {
     desktop: { sources: { muse: { mode: "on", values: { USAGE_HUB_MUSE_FILE: file } } } },
     env: { PORT: "3456" },
   });
-  assert.match((await ask("/muse")).text, /href="http:\/\/localhost:3456\/"/);
+  const formPage = await ask("/muse");
+  assert.match(formPage.text, /href="http:\/\/localhost:3456\/"/);
+  assert.equal(formPage.headers["x-frame-options"], "DENY");
+  assert.match(formPage.headers["content-security-policy"], /frame-ancestors 'none'/);
+  // Dark dashboard palette by default, with no white light-mode flash override.
+  assert.match(formPage.text, /--page:#0b0d10/);
+  assert.doesNotMatch(formPage.text, /prefers-color-scheme:\s*light/);
+  // UTF-8 multi-byte POST body > 4096 bytes (even with <4096 UTF-16 chars) is rejected cleanly.
+  const multiByteOverflow = await ask("/muse", {
+    method: "POST",
+    headers: { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: `weeklyRemaining=50&note=${"中".repeat(1_500)}`,
+  });
+  assert.equal(multiByteOverflow.status, 400);
+  assert.match(multiByteOverflow.text, /The update is too large\./);
+  // HTML escaping & corrupt/extreme timestamp resilience on Muse form helpers.
+  assert.equal(escapeHtml('<script>"x"&\'y\'</script>'), "&lt;script&gt;&quot;x&quot;&amp;&#39;y&#39;&lt;/script&gt;");
+  assert.equal(localInputDate("not-a-date"), "");
+  assert.equal(localInputDate("+275760-09-13T00:00:00.000Z"), "");
+  assert.equal(localInputDate("-000001-01-01T00:00:00.000Z"), "");
   const day = new Date(Date.now() + 3 * 86_400_000);
   const resetDate = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
   const post = (origin) => ask("/muse", {
@@ -321,4 +344,110 @@ test("reset history is a desktop-only read, unavailable to web origins", async (
   assert.equal((await ask("/api/resets", { headers: { Origin: "http://localhost:3000" } })).status, 403);
   assert.equal((await ask("/api/resets", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   assert.equal((await ask("/api/resets", { method:"POST" })).status, 405);
+});
+
+test("server hardens concurrency, malformed framing, CSRF metadata, oversized POSTs, and fast keep-alive shutdown", async (t) => {
+  const { ask, child, port } = await startCollector(t, { env: { PORT: "3456" } });
+
+  // Concurrent mixed requests across every read and refresh endpoint.
+  const paths = [
+    "/healthz",
+    "/api/usage",
+    "/api/history?hours=24",
+    "/api/history?hours=%ZZ&since=+033658-01-01T00:00:00.000Z",
+    "/api/widget",
+    "/api/sources",
+    "/api/resets",
+    "/api/resets?recent=weekly",
+  ];
+  const burst = await Promise.all([
+    ...Array.from({ length: 32 }, (_, i) => ask(paths[i % paths.length])),
+    ...Array.from({ length: 8 }, () => ask("/api/refresh", { method: "POST" })),
+  ]);
+  for (const answer of burst) assert.equal(answer.status, 200);
+
+  // Malformed raw TCP framing returns 400 and leaves the collector healthy.
+  const raw = connect(port, "127.0.0.1");
+  t.after(() => raw.destroy());
+  await once(raw, "connect");
+  raw.write("NOT_A_VALID_HTTP_REQUEST\r\n\r\n");
+  const rawText = await new Promise((resolve) => {
+    let data = "";
+    raw.setEncoding("utf8").on("data", (chunk) => { data += chunk; }).on("end", () => resolve(data)).on("close", () => resolve(data));
+  });
+  assert.match(rawText, /400 Bad Request/);
+  assert.equal((await ask("/healthz")).status, 200);
+
+  // Oversized or invalid Content-Length on POST /api/refresh is rejected.
+  assert.equal((await ask("/api/refresh", { method: "POST", headers: { "Content-Length": "99999999" } })).status, 413);
+
+  // Cross-site requests without Origin and same-origin requests to desktop-only routes are blocked.
+  assert.equal((await ask("/api/refresh", { method: "POST", headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal((await ask("/api/widget", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  assert.equal((await ask("/api/sources", { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 403);
+  assert.equal((await ask("/api/resets", { headers: { "Sec-Fetch-Site": "Same-Origin" } })).status, 403);
+  assert.equal((await ask("/api/sources", { method: "OPTIONS", headers: { Origin: "http://localhost:3000" } })).status, 403);
+  assert.equal((await ask("/api/resets", { method: "OPTIONS", headers: { Origin: "http://localhost:3000" } })).status, 403);
+
+  // IPv6 loopback dashboard origin is accepted in CORS, and unexpected methods return 405.
+  const ipv6Preflight = await ask("/api/usage", { method: "OPTIONS", headers: { Origin: "http://[::1]:3456" } });
+  assert.equal(ipv6Preflight.status, 204);
+  assert.equal(ipv6Preflight.headers["access-control-allow-origin"], "http://[::1]:3456");
+  for (const method of ["PUT", "PATCH", "TRACE"]) {
+    const res = await ask("/api/usage", { method });
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.allow, "GET, HEAD");
+  }
+
+  // A second collector started on an occupied port must fail before touching usage.db.
+  const secondHome = await mkdtemp(join(tmpdir(), "usage-hub-second-"));
+  t.after(() => rm(secondHome, { recursive: true, force: true }));
+  const second = spawn(process.execPath, [serverPath], {
+    env: { HOME: secondHome, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse" },
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  t.after(() => second.kill("SIGKILL"));
+  const [secondCode] = await once(second, "exit");
+  assert.equal(secondCode, 1);
+  assert.equal(existsSync(join(secondHome, ".usage-hub", "usage.db")), false);
+
+  // Idle keep-alive sockets are closed immediately on SIGTERM instead of waiting 2s.
+  const agent = new Agent({ keepAlive: true, maxSockets: 4 });
+  t.after(() => agent.destroy());
+  await new Promise((resolve, reject) => {
+    request({ host: "127.0.0.1", port, path: "/healthz", agent, headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+      res.resume();
+      res.on("end", resolve);
+    }).on("error", reject).end();
+  });
+  const startedStop = performance.now();
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const [exitCode] = await exited;
+  assert.equal(exitCode, 0);
+  assert.ok(performance.now() - startedStop < 1_000, "graceful shutdown waited too long on idle keep-alive sockets");
+});
+
+test("collector exits cleanly and immediately on IPC disconnect even when stdout pipe is closed (EPIPE)", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-ipc-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const port = await freePort();
+  const child = spawn(process.execPath, [serverPath], {
+    env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse" },
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+  await new Promise((resolve, reject) => {
+    child.once("message", resolve);
+    child.once("exit", (code) => reject(new Error(`collector exited with ${code}`)));
+  });
+  // Break stdout/stderr pipes so shutdown's console.log hits EPIPE, then disconnect IPC.
+  child.stdout.destroy();
+  child.stderr.destroy();
+  const startedDisconnect = performance.now();
+  const exited = once(child, "exit");
+  child.disconnect();
+  const [code] = await exited;
+  assert.equal(code, 0);
+  assert.ok(performance.now() - startedDisconnect < 1_500, "IPC disconnect should trigger immediate shutdown");
 });

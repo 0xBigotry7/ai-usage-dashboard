@@ -26,8 +26,8 @@ struct GaugeInspection<Content: View>: View {
     var body: some View {
         // Refresh locally, including when the collector has not sent a new
         // reading. SwiftUI suspends the timeline when it is not visible.
-        TimelineView(.everyMinute) { _ in
-            let reading = read(at: Date())
+        TimelineView(.everyMinute) { context in
+            let reading = read(at: context.date)
             content(reading)
                 .onChange(of: rows.filter { reading.markers[$0.slot] != nil }.map(\.key)) {
                     if let pinned, !rows.contains(where: { $0.key == pinned && reading.markers[$0.slot] != nil }) {
@@ -41,12 +41,12 @@ struct GaugeInspection<Content: View>: View {
         var markers: [String: QuotaPace] = [:]
         var projections: [String: ResetProjection] = [:]
         let notices = feed.currentNotices(at: now)
-        if enabled && !provider.isStale {
+        if enabled && !provider.isStale(at: now) {
             for row in rows {
                 let source = merged.first { $0.id == row.ring.source }
-                guard source?.isDegraded != true else { continue }
+                guard source?.isDegraded(at: now) != true else { continue }
                 markers[row.slot] = QuotaPace(ring: row.ring, now: now)
-                if !provider.isDegraded, markers[row.slot] != nil, !notices.isEmpty {
+                if !provider.isDegraded(at: now), markers[row.slot] != nil, !notices.isEmpty {
                     projections[row.slot] = ResetProjection.make(notices: notices, ring: row.ring, now: now)
                 }
             }
@@ -108,7 +108,7 @@ struct ResetDiamond: View {
 extension ResetProjection {
     var descriptionText: String {
         tr("Expected by %@", resetDateTime(deadline)) + " · " + tr("Announcement confidence") +
-        " \(confidence)% · codex-reset.com"
+        " \(formatPercent(Double(confidence))) · codex-reset.com"
     }
 }
 
@@ -123,7 +123,7 @@ struct ProjectionCaption: View {
         HStack(spacing: 5) {
             Text(tr("Expected by %@", date)).monospacedDigit().fontWeight(.medium)
             if includeSource {
-                Text("· \(projection.confidence)%")
+                Text("· \(formatPercent(Double(projection.confidence)))")
                 Link("codex-reset.com", destination: URL(string: "https://codex-reset.com/")!)
             }
         }

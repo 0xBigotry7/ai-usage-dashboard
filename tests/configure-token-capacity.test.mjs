@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -191,6 +191,24 @@ test("the cloud scripts answer a mistake in one line, and never replace secrets 
     await rm(envPath);
     await assert.rejects(run("configure-cloud-sync", "https://dash.example"), oneLine(/^Usage: /));
     await assert.rejects(readFile(envPath), { code: "ENOENT" });
+
+    // Newline / whitespace injection in cloud sync tokens must be refused cleanly.
+    await assert.rejects(
+      execFileAsync(process.execPath, [script("configure-cloud-sync"), "https://dash.example"], {
+        env: {
+          ...env,
+          USAGE_HUB_PUSH_TOKEN: "synthetic\nUSAGE_HUB_CLAUDE_BIN=/tmp/evil",
+          USAGE_HUB_VIEW_TOKEN: "synthetic-view",
+        },
+      }),
+      oneLine(/must not contain control characters or whitespace/),
+    );
+    await assert.rejects(readFile(envPath), { code: "ENOENT" });
+
+    // Re-generating secrets with --force tightens a loose file atomically to 0600.
+    await chmod(secrets, 0o644);
+    await run("generate-cloud-secrets", "--force");
+    assert.equal((await stat(secrets)).mode & 0o777, 0o600);
   } finally {
     await rm(home, { recursive: true });
   }

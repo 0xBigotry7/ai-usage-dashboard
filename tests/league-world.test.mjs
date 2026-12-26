@@ -487,3 +487,43 @@ test('The new actions answer this page on this computer only', async () => {
   for (const body of [undefined, '', 'ada', 'null', '{}', '{"name":7}', '{"name":"<b>"}', '{"name":"' + 'a'.repeat(101) + '"}', JSON.stringify({ name: 'ada', pad: 'x'.repeat(5000) })])
     assert.deepEqual(await post('me', body), { status: 400, asked: [] }, String(body).slice(0, 40));
 });
+
+test('Viberank rejects cross-page ranking regressions, oversized responses and invalid updatedAt types', async () => {
+  const many = Array.from({ length: 222 }, (_, i) => row('u' + i, 1000 - i));
+  // Page 2 starts with score higher than page 1 last row (801): cross-page regression must be rejected.
+  await assert.rejects(download('viberank', {
+    viberank: many,
+    change: {
+      viberank: (body, url) => {
+        if (url.endsWith('offset=200')) body.rows[0] = row('u200', 999);
+      },
+    },
+  }), /Invalid ranking/);
+  // Numeric updatedAt (non-string) is rejected.
+  await assert.rejects(download('viberank', {
+    change: { viberank: (body) => { body.updatedAt = clock; } },
+  }), /Another month/);
+  // Oversized response rejected before buffering.
+  await assert.rejects(download('clawdboard', {
+    change: { clawdboard: () => new Response('x', { headers: { 'Content-Length': String(5 * 1024 * 1024) } }) },
+  }), /Response too large/);
+  // Extra fields on tokscale/me are rejected.
+  assert.deepEqual(await post('me', '{"name":"ada","extra":1}'), { status: 400, asked: [] });
+});
+
+test('Empty or missing filtered Global site yields no rank and never crashes worldCard', () => {
+  const missingVibe = world({
+    entries: [{ name: 'Ada', score: 900, sources: ['tokscale'] }],
+    sources: known.map((s) => (s.id === 'viberank' ? { ...s, fetched: null } : s)),
+  });
+  const standing = worldStandings(missingVibe, 500, 'viberank');
+  assert.equal(standing.position, null);
+  assert.deepEqual(standing.rows, []);
+  const card = worldCard(missingVibe, standing, 500, false, 'viberank');
+  assert.equal(card.place, 'TOP 10');
+  assert.doesNotMatch(card.about, /undefined/);
+  // When only the user's marked handle exists on a site, local insertion leaves no field to rank against.
+  const alone = worldStandings(world({ entries: [{ name: 'Ada', score: 900, sources: ['tokscale'] }], me: 'ada' }), 500, 'tokscale');
+  assert.equal(alone.position, null);
+  assert.deepEqual(alone.rows, []);
+});

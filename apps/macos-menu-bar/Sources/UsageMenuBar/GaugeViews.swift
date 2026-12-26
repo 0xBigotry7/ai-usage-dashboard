@@ -278,13 +278,14 @@ struct ResetBar: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let clamped = min(1, max(0, share ?? 1))
             Capsule().fill(Color.primary.opacity(0.12))
             Capsule()
                 .fill(share == nil ? color.opacity(0.4) : color)
-                .frame(width: max(0, proxy.size.width * (share ?? 1)))
+                .frame(width: max(0, proxy.size.width * clamped))
             if let projection {
                 ResetDiamond(size: height + 1)
-                    .position(x: proxy.size.width * projection.share, y: height / 2)
+                    .position(x: proxy.size.width * min(1, max(0, projection.share)), y: height / 2)
                     .allowsHitTesting(false)
             }
         }

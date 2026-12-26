@@ -24,6 +24,7 @@ const outputAppPath = join(
 const stagingRoot = await mkdtemp(
   join(tmpdir(), "ai-usage-dashboard-menubar-"),
 );
+try {
 const swiftScratchPath = join(stagingRoot, "swift-build");
 const appPath = join(stagingRoot, "AI Usage Dashboard Menu Bar.app");
 const contentsPath = join(appPath, "Contents");
@@ -225,8 +226,9 @@ execFileSync("ditto", [appPath, outputAppPath], {
   cwd: root,
   stdio: "inherit",
 });
-await rm(stagingRoot, { recursive: true, force: true });
-
 console.log(
   `Built ${outputAppPath} (${version}, ${brandFiles.length} provider logos)`,
 );
+} finally {
+  await rm(stagingRoot, { recursive: true, force: true });
+}

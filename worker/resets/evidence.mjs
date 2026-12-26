@@ -30,12 +30,12 @@ function timestamp(value) {
 // same real calendar dates as announcements, even in the publisher metadata.
 export function publisherTime(value) {
   if (typeof value !== 'string') return NaN;
-  return timestamp(value.replace(/(T\d\d:\d\d)(?=Z|[+-]\d\d:\d\d$)/, '$1:00')) ?? NaN;
+  return timestamp(value.replace(/(T\d\d:\d\d)(?=(?:Z|[+-]\d\d:\d\d)$)/, '$1:00')) ?? NaN;
 }
 
 function freshSignalInput(value, nowMs) {
-  const ms = timestamp(value);
-  return ms != null && ms >= nowMs - SIGNAL_MAX_AGE && ms <= nowMs + SKEW;
+  const ms = publisherTime(value);
+  return Number.isFinite(ms) && ms >= nowMs - SIGNAL_MAX_AGE && ms <= nowMs + SKEW;
 }
 
 function reference(provider, link, tweetId) {
@@ -86,6 +86,7 @@ export function buildEvidence(raw, nowMs = Date.now()) {
     if (!event.sources.includes(source)) event.sources.push(source);
     if (event.kind !== kind ||
         (scheduled != null && event.scheduled != null && Math.abs(event.scheduled - scheduled) > SKEW) ||
+        (observed != null && event.observed != null && Math.abs(event.observed - observed) > SKEW) ||
         (expires != null && event.expires != null && Math.abs(event.expires - expires) > SKEW)) {
       event.conflict = true;
     }

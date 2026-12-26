@@ -1,16 +1,17 @@
 // The downloader has no dependency on user reports, local scans or League credentials.
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { periods } from './stats.mjs';
-import { downloadSite, newWorld, openWorld, others, validName, validScore, worldView } from './world.mjs';
+import { downloadSite, newWorld, openWorld, others, readBoundedJson, validName, validScore, worldView } from './world.mjs';
 
 const pageSize = 100;
 const day = 86400000;
 const kinds = ['custom', 'month', 'last-month'];
 function validBoard(b) {
-  return b && validScore(b.fetched) && Array.isArray(b.scores) &&
+  return b && typeof b.period === 'string' && validScore(b.fetched) && Array.isArray(b.scores) &&
     b.scores.length <= 20000 && b.scores.every((n,i) => validScore(n) && (!i || b.scores[i-1] >= n)) &&
     Array.isArray(b.names) && [b.scores.length,Math.min(b.scores.length,10)].includes(b.names.length) && b.names.every(validName);
 }
@@ -34,9 +35,13 @@ export async function downloadBoard(slot, signal, { get = fetch, now = Date.now,
       method:'GET', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
       signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),
     });
-    if (!res.ok) throw Error('HTTP ' + res.status);
-    const batch = await res.json();
-    const info = batch.pagination;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw Error('HTTP ' + res.status);
+    }
+    const batch = await readBoundedJson(res);
+    const info = batch?.pagination;
+    if (!batch || typeof batch !== 'object' || !info || typeof info !== 'object') throw Error('Inconsistent pages');
     if (page === 1) {
       count = info.totalUsers;
       pages = info.totalPages;
@@ -46,7 +51,9 @@ export async function downloadBoard(slot, signal, { get = fetch, now = Date.now,
         info.totalUsers !== count || info.totalPages !== pages || pages !== Math.ceil(count/pageSize) ||
         !Array.isArray(batch.users) || batch.users.length !== Math.min(pageSize,count-scores.length))
       throw Error('Inconsistent pages');
-    for (const {username,totalTokens,avatarUrl,totalCost} of batch.users) {
+    for (const user of batch.users) {
+      if (!user || typeof user !== 'object') throw Error('Invalid ranking');
+      const {username,totalTokens,avatarUrl,totalCost} = user;
       if (!validName(username) || seen.has(username.toLowerCase()) || !validScore(totalTokens) ||
           totalTokens > (scores.at(-1) ?? Infinity)) throw Error('Invalid ranking');
       seen.add(username.toLowerCase());
@@ -91,10 +98,14 @@ export function createTokscale(options = {}) {
   });
   async function persist(next) {
     await mkdir(dir,{recursive:true,mode:0o700});
-    const tmp = file + '.' + process.pid + '.tmp';
-    await writeFile(tmp, JSON.stringify(next), {mode:0o600});
-    await rename(tmp,file);
-    state = next;
+    const tmp = file + '.' + randomUUID() + '.tmp';
+    try {
+      await writeFile(tmp, JSON.stringify(next), {mode:0o600, flag:'wx', flush:true});
+      await rename(tmp,file);
+      state = next;
+    } finally {
+      await unlink(tmp).catch(() => {});
+    }
   }
   function view() {
     const active = periods(now()), boards = state.boards.filter(b => active.includes(b.period));

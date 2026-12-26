@@ -1,16 +1,27 @@
 /** Cloudflare Worker entry point for AI Usage Dashboard. */
 import handler from "vinext/server/app-router-entry";
-import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
+import {
+  DEFAULT_COLLECTOR_PORT,
+  applyWorkerSecurityHeaders,
+} from "../bin/security-headers.mjs";
 
 type HandlerArguments = Parameters<typeof handler.fetch>;
 
+function envCollectorPort(): number | string {
+  if (typeof process !== "undefined" && process.env?.USAGE_HUB_PORT) {
+    return process.env.USAGE_HUB_PORT;
+  }
+  return DEFAULT_COLLECTOR_PORT;
+}
+
 // Every response the Worker makes passes through here. Static files are
 // served by the assets layer without it; public/_headers gives them the same.
-function withSecurityHeaders(response: Response): Response {
+function withSecurityHeaders(response: Response, requestUrl: string): Response {
   const secured = new Response(response.body, response);
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    secured.headers.set(name, value);
-  }
+  applyWorkerSecurityHeaders(secured.headers, {
+    requestUrl,
+    collectorPort: envCollectorPort(),
+  });
   return secured;
 }
 
@@ -21,7 +32,7 @@ const worker = {
     ctx: HandlerArguments[2],
   ): Promise<Response> {
     const response = await handler.fetch(request, env, ctx);
-    return withSecurityHeaders(response);
+    return withSecurityHeaders(response, request.url);
   },
 };
 

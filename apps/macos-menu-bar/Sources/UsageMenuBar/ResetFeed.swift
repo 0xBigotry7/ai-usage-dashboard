@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-struct ResetEvent: Decodable, Identifiable {
+struct ResetEvent: Decodable, Identifiable, Sendable {
     let providerId, windowId, kind, observedAt, previousResetAt, nextResetAt: String
     let beforeRemaining, afterRemaining: Int
     var id: String { "\(providerId)/\(windowId)/\(observedAt)" }
@@ -95,20 +95,29 @@ struct ResetNotice: Identifiable, Decodable, Sendable {
               now.timeIntervalSince(stamp) < 20 * 60, !feed.inputs.isEmpty,
               feed.events.count <= 30, feed.forecasts.count <= 10 else { throw URLError(.cannotParseResponse) }
         var seen = Set<String>()
-        let notices = feed.events.filter { n in
-            guard services[n.provider] != nil, !n.id.isEmpty, source(n.link?.absoluteString) != nil,
+        let notices = feed.events.compactMap { raw -> ResetNotice? in
+            var n = raw
+            if let score = n.signalScore, !(0...100).contains(score) {
+                n.signalScore = nil
+            }
+            guard services[n.provider] != nil,
+                  !n.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  source(n.link?.absoluteString) != nil,
                   let published = n.announcedAt, now.timeIntervalSince(published) <= 30 * 86400,
                   published <= stamp.addingTimeInterval(300),
-                  !n.sources.isEmpty, n.sources.allSatisfy({ ["si", "codex", "ai"].contains($0) }) else { return false }
-            if let t = n.scheduled, t < published || t.timeIntervalSince(published) > 31 * 86400 { return false }
-            if let t = n.observedAt, t < published || t > now { return false }
-            return seen.insert(n.id).inserted
+                  !n.sources.isEmpty, n.sources.allSatisfy({ ["si", "codex", "ai"].contains($0) }) else { return nil }
+            if let t = n.scheduled, t < published || t.timeIntervalSince(published) > 31 * 86400 { return nil }
+            if let t = n.observedAt, t < published || t > now { return nil }
+            if let t = n.expires, t < published { return nil }
+            guard seen.insert(n.id).inserted else { return nil }
+            return n
         }
         seen.removeAll()
         let forecasts = feed.forecasts.filter { f in
             services[f.provider] != nil && f.asOf <= stamp.addingTimeInterval(300)
                 && now.timeIntervalSince(f.asOf) <= 12 * 3600 && f.p24 >= 0 && f.p48 <= 100
-                && f.p24 <= f.p48 && seen.insert(f.provider).inserted
+                && f.p24 <= f.p48 && (f.samples.map { $0 >= 0 } ?? true)
+                && seen.insert(f.provider).inserted
         }
         return (stamp, notices, forecasts, feed.inputs.values.contains { $0.status != "ok" })
     }
@@ -118,15 +127,21 @@ private final class ResetRequest: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
 
-    static func read(_ url: URL) async throws -> Data {
+    // One shared ephemeral session avoids per-poll session/delegate churn while
+    // keeping cookies, credentials, cache and redirects disabled.
+    private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForResource = 18
-        let session = URLSession(configuration: config, delegate: ResetRequest(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        return URLSession(configuration: config, delegate: ResetRequest(), delegateQueue: nil)
+    }()
+
+    static func read(_ url: URL) async throws -> Data {
+        let isLocalLoopback = url.scheme == "http" && url.host == "127.0.0.1"
+        guard url.scheme == "https" || isLocalLoopback else { throw URLError(.unsupportedURL) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("AI-Usage-Dashboard", forHTTPHeaderField: "User-Agent")
@@ -135,6 +150,9 @@ private final class ResetRequest: NSObject, URLSessionTaskDelegate {
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= limit
             else { throw URLError(.badServerResponse) }
         var data = Data()
+        if response.expectedContentLength > 0 {
+            data.reserveCapacity(min(limit, Int(response.expectedContentLength)))
+        }
         for try await byte in bytes {
             if data.count >= limit { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
@@ -150,8 +168,10 @@ final class ResetFeed: ObservableObject {
     private let demo = ProcessInfo.processInfo.arguments.contains("--demo")
     private var paused = true
     private var request: Task<Void, Never>?
+    private var requestGeneration = 0
     private var lastAttempt: Date?
     private var recoveryRequest: Task<Void, Never>?
+    private var recoveryGeneration = 0
     private var lastRecoveryRead: Date?
     private var recentRecoveries: [ResetEvent] = []
     @Published private(set) var notices = [ResetNotice]()
@@ -191,7 +211,9 @@ final class ResetFeed: ObservableObject {
     }
 
     func currentNotices(at now: Date) -> [ResetNotice] {
-        guard enabled, let updated, demo || now.timeIntervalSince(updated) < 20 * 60 else { return [] }
+        guard enabled, let updated,
+              demo || (-300..<(20 * 60)).contains(now.timeIntervalSince(updated))
+        else { return [] }
         if !failed { return notices }
         return notices.map { old in
             var copy = old
@@ -214,10 +236,12 @@ final class ResetFeed: ObservableObject {
     }
 
     private func clear() {
+        recoveryGeneration &+= 1
         recoveryRequest?.cancel()
         recoveryRequest = nil
         lastRecoveryRead = nil
         recentRecoveries = []
+        requestGeneration &+= 1
         request?.cancel()
         request = nil
         notices = []
@@ -237,10 +261,12 @@ final class ResetFeed: ObservableObject {
         else { return }
         if let lastRecoveryRead, (0..<45).contains(now.timeIntervalSince(lastRecoveryRead)) { return }
         lastRecoveryRead = now
+        recoveryGeneration &+= 1
+        let token = recoveryGeneration
         recoveryRequest = Task {
-            defer { if !Task.isCancelled { recoveryRequest = nil } }
+            defer { if recoveryGeneration == token { recoveryRequest = nil } }
             guard let events = try? await ResetEvent.read(recentWeekly: true),
-                  !Task.isCancelled, enabled, !paused else { return }
+                  !Task.isCancelled, recoveryGeneration == token, enabled, !paused else { return }
             recentRecoveries = events
             let next = ResetMatch.applying(events, to: notices, now: Date())
             if next.map(\.recoveredAccounts) != notices.map(\.recoveredAccounts) { notices = next }
@@ -256,12 +282,14 @@ final class ResetFeed: ObservableObject {
             if elapsed >= 0 && elapsed < (failed ? 60 : 300) { return }
         }
         lastAttempt = Date()
+        requestGeneration &+= 1
+        let token = requestGeneration
         request = Task {
-            defer { if !Task.isCancelled { request = nil } }
+            defer { if requestGeneration == token { request = nil } }
             do {
                 let data = try await ResetRequest.read(URL(string: "https://ai-resets.sailinglabs.ai/v1/resets.json")!)
                 let snapshot = try ResetNotice.decode(data, at: Date())
-                guard !Task.isCancelled, enabled, !paused else { return }
+                guard !Task.isCancelled, requestGeneration == token, enabled, !paused else { return }
                 updated = snapshot.date
                 notices = ResetMatch.applying(recentRecoveries, to: snapshot.notices, now: Date())
                 refreshRecoveriesIfDue()
@@ -269,9 +297,10 @@ final class ResetFeed: ObservableObject {
                 delayed = snapshot.delayed
                 failed = false
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, requestGeneration == token else { return }
                 failed = true
-                if Date().timeIntervalSince(updated ?? .distantPast) >= 20 * 60 {
+                let age = Date().timeIntervalSince(updated ?? .distantPast)
+                if age >= 20 * 60 || age < -300 {
                     notices = []
                     forecasts = []
                     updated = nil

@@ -9,9 +9,14 @@
       all fixtures are synthetic.
 - [ ] Tests added or updated (fixture-driven tests for provider response
       changes).
-- [ ] `npm run check` passes locally (lint, typecheck, collector tests, build,
-      rendered-output checks).
+- [ ] `npm run check` passes locally (lint, typecheck, unit tests, build,
+      package verification, rendered-output checks).
 - [ ] `git diff --check` is clean.
+- [ ] If runtime files were added or removed under `bin/` or `collector/`:
+      `package.json` `files` is updated (`npm run verify:package`).
+- [ ] If UI strings were added to the macOS app or AI Usage League: all eight
+      languages are updated in `Translations.swift` /
+      `collector/league/atlas/words.mjs`.
 - [ ] If logic, design, or code was adapted from another project:
       `docs/attribution.md` and `THIRD_PARTY_NOTICES.md` are updated with the
       source and license.

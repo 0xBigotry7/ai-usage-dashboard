@@ -70,6 +70,7 @@ export function ControlDock({
                 type="button"
                 onClick={() => onToggleProvider(provider.id)}
                 aria-pressed={visible}
+                title={provider.name}
               >
                 <i style={{ background: brandAccent(provider) }} />
                 {provider.name}
@@ -104,21 +105,23 @@ export function ControlDock({
       </div>
       <div className="control-dock__shortcuts">
         <span className="eyebrow">Display</span>
-        <label className="control-dock__switch">
-          <input type="checkbox" checked={showPace} onChange={(event) => onTogglePace(event.target.checked)} />
-          Time markers on rings
-        </label>
-        <label className="control-dock__switch">
-          <input
-            type="checkbox"
-            checked={shortcutsEnabled}
-            onChange={(event) => onToggleShortcuts(event.target.checked)}
-          />
-          Keyboard shortcuts
-        </label>
+        <div className="control-dock__switches">
+          <label className="control-dock__switch">
+            <input type="checkbox" checked={showPace} onChange={(event) => onTogglePace(event.target.checked)} />
+            Time markers on rings
+          </label>
+          <label className="control-dock__switch">
+            <input
+              type="checkbox"
+              checked={shortcutsEnabled}
+              onChange={(event) => onToggleShortcuts(event.target.checked)}
+            />
+            Keyboard shortcuts
+          </label>
+        </div>
         <p>
           <kbd>R</kbd> refresh <kbd>D</kbd> display view{" "}
-          <kbd>,</kbd> manage
+          <kbd>M</kbd> <kbd>,</kbd> <kbd>?</kbd> manage
         </p>
         <small>Display preferences are stored only in this browser.</small>
       </div>

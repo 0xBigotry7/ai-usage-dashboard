@@ -22,9 +22,9 @@
 每个 AI 编程工具都把用量藏在不同的地方。本工具在你自己的机器上读取它们，
 用三种界面呈现同一份诚实的数据：
 
-- **macOS 应用**（需 macOS 14 或更高版本）—— 独立窗口、从刘海展开的面板、
-  菜单栏弹窗和桌面小组件，支持八种语言；
-- **浏览器仪表盘** —— 配额环、重置倒计时、余额、分层 token 视图、历史趋势；
+- **macOS 应用**（需 macOS 14 或更高版本）—— 含重置日历的独立窗口、从刘海展开的
+  面板、菜单栏弹窗和桌面小组件，支持八种语言；
+- **浏览器仪表盘** —— 配额环、额度时间珠、重置倒计时、余额、分层 token 视图、历史趋势；
 - **常亮小屏** —— 专为 480×320 / 800×480 副屏设计的 `/display` 视图。
 
 开箱即支持 **OpenAI Codex、Claude Code、Grok Build、Antigravity、Kimi Code、
@@ -44,8 +44,9 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一�
 - **默认只在本地运行。** 采集器只绑定 `127.0.0.1`，并拒绝非本机 `Host`
   头的请求（`collector/server.mjs`）。没有遥测，也没有统计上报。读取额度时，
   采集器只联系你在用的服务商。macOS 应用另外每天向 GitHub 查询一次最新版本；
-  不需要的话，在「通用 › 有新版本时」里选「仅手动」。AI Usage League 默认关闭，
-  从 tokscale.ai、viberank.app 和 clawdboard.ai 下载[公开榜单](docs/league.md#global-board)之前会先问你。
+  不需要的话，在「通用 › 有新版本时」里选「仅手动」。macOS 应用的「联网查看重置动态与预测」
+  默认关闭。AI Usage League 也默认关闭，从 tokscale.ai、viberank.app 和 clawdboard.ai
+  下载[公开榜单](docs/league.md#global-board)之前会先问你。
 - **由各家自己的工具去问。** Claude Code、Codex、Grok Build 和 Antigravity
   都能报告自己的用量。告诉采集器工具在哪里，它就运行该工具并读取结果；登录
   和续期都由工具自己负责。没有指定 Codex 工具时，采集器会读取 Codex 已保存的
@@ -76,7 +77,9 @@ npx ai-usage-hub@latest
 终端会显示仪表盘地址，浏览器会打开 <http://localhost:3000>。使用时保持终端运行，
 按 **Ctrl-C** 停止。若想自己打开浏览器，用 `npx ai-usage-hub@latest --no-open`。
 如果 3000 端口已占用，可改用 `PORT=3100 npx ai-usage-hub@latest`。采集器请保留
-默认地址 `127.0.0.1:4317`，网页、Mac 应用和小组件都从这里读取数据。
+默认地址 `127.0.0.1:4317`（若端口冲突可用 `USAGE_HUB_PORT` 改端口，本地网页服务会自动透传给页面）。
+在终端里也可以随时运行 `npx ai-usage-hub status [--json]` 查看实时额度，或运行
+`npx ai-usage-hub doctor [--json]` 做只读健康诊断。
 
 <img src="docs/images/web-dashboard.png" alt="网页仪表盘：一行来源、今日 token 总量，每个订阅一张卡片，周限额画成环，每道限额一条进度条" width="880">
 
@@ -134,14 +137,14 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 在源码目录里运行 `npm run menubar -- --demo` 即可离线体验模拟数据，无需账号或采集器。
 
-### 源码版的重置日历与时间珠
+### 重置日历与额度时间珠
 
 环上的小圆点代表匀速使用时应剩的额度，悬停可查看差值。例如一周过半时还剩 40%，
 说明已比匀速多用 10 个百分点。可以在「设置 › 外观 › 显示额度时间珠」关闭。
 网页版的开关在「Manage › Time markers on rings」。只有日期、缺少具体时刻的额度不画时间珠。
 月度账期缺少起点时，按 30 天估算的数值会标「约」。
 
-「重置日历」显示账号的下次刷新时间和本机近 30 天观测到的提前恢复，只需本机历史即可使用。
+「[重置日历](apps/macos-menu-bar/README.zh-CN.md#重置日历)」显示账号的下次刷新时间和本机近 30 天观测到的提前恢复，只需本机历史即可使用。
 「设置 › 通用 › 联网查看重置动态与预测」默认关闭。开启后，采集期间约每 5 分钟读取一次
 [公共数据](worker/resets/README.md)。服务端能看到 IP 地址，收不到账号、用量或凭据。
 平台预测覆盖未来 24 或 48 小时，个人倒计时仍以服务商返回的账号读数为准。
@@ -178,7 +181,7 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 <img src="docs/images/zh-Hans/source-detail.png" alt="Claude Code 页面：表盘、每道限额及其重置时间、七天趋势和今日 token" width="880">
 
-窗口左侧列出全部页面：总览、各个来源、按量付费、Token 用量、历史趋势和设置。
+窗口左侧列出全部页面：总览、各个来源、按量付费、Token 用量、历史趋势、重置日历和设置。
 来源页里有每道限额、照当前速度到周期末会用掉多少、一天／一周／一月的走势，以及
 这台 Mac 上记录到的 token。
 
@@ -362,8 +365,9 @@ tests/                规范化、估算、安全与渲染测试
 早期开源项目，缺什么就如实空着：读不到的配额窗口就显示为缺失。内置
 服务商图标来自 [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)
 （MIT），本地存储。产品名称与 logo 归各自所有者。本项目与 OpenAI、
-Anthropic、xAI、Google、Moonshot AI、DeepSeek、OpenRouter、OpenCode、GitHub、
-Cloudflare、CodexBar、Lobe Icons、ccusage 均无关联。
+Anthropic、xAI、Google、Meta、Moonshot AI、DeepSeek、OpenRouter、OpenCode、
+GitHub、Cloudflare、CodexBar、Lobe Icons、ccusage、Tokscale、Viberank、
+clawdboard、SI Resets、AI Resets、codex-reset.com 均无关联。
 
 ## 许可证
 

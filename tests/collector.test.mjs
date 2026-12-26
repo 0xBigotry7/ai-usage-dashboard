@@ -28,8 +28,12 @@ import { summarizeTokenCountRecords } from "../collector/session-log-estimate.mj
 import {
   fetchJson,
   HUB_VERSION,
+  keepLeagueCacheWhileUsed,
+  killTool,
+  numberOrNull,
   parseEnvAssignment,
   resolvePollIntervalMs,
+  toIsoTime,
 } from "../collector/shared.mjs";
 import {
   createHistoryStore,
@@ -1518,4 +1522,45 @@ test("a list of sources that names Claude brings its Fable limit along, and a mi
   assert.equal(said.length, 2);
   assert.match(said[0], /^USAGE_HUB_PROVIDERS names no source called "deepseak"\. The ids are: codex, .*github-copilot/);
   assert.match(said[1], /^USAGE_HUB_DISABLE_PROVIDERS names no source called "copilot"/);
+});
+
+test("shared helpers harden poll bounds, env quotes, numeric/date coercion, fetchJson limits, cache timers and killTool", async (t) => {
+  t.mock.method(console, "warn", () => {});
+
+  // Poll interval caps at signed 32-bit timer max to prevent Node 1ms hot loops.
+  assert.equal(resolvePollIntervalMs("9999999999"), 2_147_483_647);
+  assert.equal(resolvePollIntervalMs(Symbol("bad")), 60_000);
+
+  // Single-character quote values and tab-separated exports are preserved.
+  assert.deepEqual(parseEnvAssignment('FOO="'), { key: "FOO", value: '"' });
+  assert.deepEqual(parseEnvAssignment("export\tFOO=bar"), { key: "FOO", value: "bar" });
+  assert.equal(parseEnvAssignment(null), null);
+
+  // Whitespace, booleans, arrays, epoch 0 and >9999 timestamps never coerce to 0 or bogus dates.
+  for (const bad of ["   ", true, false, [], {}, NaN, Infinity]) assert.equal(numberOrNull(bad), null);
+  assert.equal(numberOrNull(" 42.5 "), 42.5);
+  for (const bad of [false, true, 0, -100, 1e15, "   ", {}]) assert.equal(toIsoTime(bad), null);
+  assert.equal(toIsoTime(1785335055), "2026-07-29T14:24:15.000Z");
+
+  // fetchJson unwraps Node Happy Eyeballs AggregateError codes and enforces max body size.
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const agg = new AggregateError([Object.assign(new Error("refused"), { code: "ECONNREFUSED" })], "dual stack");
+  globalThis.fetch = async () => { throw new TypeError("fetch failed", { cause: agg }); };
+  await assert.rejects(fetchJson("https://example.invalid/usage"), /Connection refused \(ECONNREFUSED\)/);
+
+  globalThis.fetch = async () => new Response("{}", { headers: { "Content-Length": String(20 * 1024 * 1024) } });
+  await assert.rejects(fetchJson("https://example.invalid/usage"), /too large/);
+
+  // keepLeagueCacheWhileUsed ignores missing/primitive entries and guards against replaced caches.
+  const caches = new Map();
+  keepLeagueCacheWhileUsed(caches, "missing");
+  caches.set("k", { v: 1 });
+  keepLeagueCacheWhileUsed(caches, "k");
+
+  // killTool handles null and non-positive pid without signalling pid 0.
+  killTool(null);
+  let killed = false;
+  killTool({ pid: 0, kill(sig) { killed = sig; } });
+  assert.equal(killed, "SIGKILL");
 });

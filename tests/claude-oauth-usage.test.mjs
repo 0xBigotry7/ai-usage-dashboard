@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -317,4 +317,117 @@ test("a signed-out or unanswering Claude Code is reported as such, with the comm
   assert.equal(missing.reason, "not_a_program");
   assert.equal(missing.message, "USAGE_HUB_CLAUDE_BIN does not point to a program that can be run.");
   assert.equal((await collectClaudeFableUsage({ USAGE_HUB_CLAUDE_BIN: join(cli.dir, "missing"), PATH: process.env.PATH })).retryable, false);
+});
+
+test("Claude OAuth refuses redirects, detects WAF 403 blocks, rejects empty 200 envelopes, and respects Retry-After", async (t) => {
+  resetClaudeOAuthUsageCache();
+  const start = Date.parse("2031-06-01T00:00:00Z");
+  // Epoch seconds in expiresAt are normalized to milliseconds without treating them as 1970.
+  const { env } = await claudeProfile(Math.floor((start + 24 * HOUR) / 1000));
+  const seenOptions = [];
+
+  const redirected = await getClaudeOAuthUsage(env, {
+    now: start,
+    fetchImpl: async (_url, options) => {
+      seenOptions.push(options);
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example" } });
+    },
+  });
+  assert.equal(redirected.ok, false);
+  assert.equal(redirected.reason, "http_302");
+  assert.equal(seenOptions[0].redirect, "manual");
+  assert.equal(seenOptions[0].cache, "no-store");
+
+  // HTML 403 (WAF/firewall) is retryable access block, while JSON 403 is auth_error.
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => new Response("<html>Just a moment</html>", { status: 403 });
+  const blocked = await collectClaudeFableUsage(env);
+  assert.equal(blocked.state, "error");
+  assert.equal(blocked.retryable, true);
+  assert.equal(blocked.message, "Access blocked (HTTP 403)");
+
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "revoked" } }), { status: 403 });
+  const revoked = await collectClaudeFableUsage(env);
+  assert.equal(revoked.state, "auth_error");
+  assert.equal(revoked.retryable, false);
+
+  // Empty 200 JSON object / error envelope is rejected, not cached as healthy empty usage.
+  for (const body of ["{}", '{"error":"bad_token"}']) {
+    const empty = await getClaudeOAuthUsage(env, {
+      now: start + 1_000,
+      fetchImpl: async () => new Response(body, { status: 200 }),
+    });
+    assert.equal(empty.ok, false, body);
+    assert.equal(empty.reason, "unexpected_answer", body);
+  }
+
+  // Oversized 200 response is capped instead of buffering unbounded memory.
+  const oversized = await getClaudeOAuthUsage(env, {
+    now: start + 2_000,
+    fetchImpl: async () => new Response("x".repeat(1_200_000), { status: 200 }),
+  });
+  assert.equal(oversized.ok, false);
+  assert.equal(oversized.reason, "unexpected_answer");
+
+  // 429 with Retry-After > 15m extends the cache wait.
+  let calls = 0;
+  const rateLimitedFetch = async () => {
+    calls += 1;
+    return new Response("{}", { status: 429, headers: { "Retry-After": "1800" } });
+  };
+  assert.equal((await getClaudeOAuthUsage(env, { now: start + 3_000, fetchImpl: rateLimitedFetch })).reason, "http_429");
+  // Still cached at 20 minutes (within 30-minute Retry-After).
+  assert.equal((await getClaudeOAuthUsage(env, { now: start + 3_000 + 20 * 60_000, fetchImpl: rateLimitedFetch })).reason, "http_429");
+  assert.equal(calls, 1);
+  // Retries after 31 minutes.
+  await getClaudeOAuthUsage(env, { now: start + 3_000 + 31 * 60_000, fetchImpl: rateLimitedFetch });
+  assert.equal(calls, 2);
+});
+
+test("Claude CLI failures are not cached for 60s, runaway stdout is stopped, and stderr secrets are redacted", async (t) => {
+  resetClaudeCliUsageCache();
+  let attempts = 0;
+  const now = Date.parse("2031-06-01T00:00:00Z");
+  const env = { USAGE_HUB_CLAUDE_BIN: "/fake/claude" };
+  const first = await getClaudeCliUsage(env, {
+    now,
+    request: async () => {
+      attempts += 1;
+      throw new Error("temporary failure");
+    },
+  });
+  assert.equal(first.ok, false);
+  const second = await getClaudeCliUsage(env, {
+    now: now + 3_000,
+    request: async () => {
+      attempts += 1;
+      return SIGNED_IN;
+    },
+  });
+  assert.equal(second.ok, true);
+  assert.equal(attempts, 2);
+
+  // Runaway CLI stdout and noisy ANSI/secret stderr are bounded and sanitized.
+  resetClaudeCliUsageCache();
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-claude-bad-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const noisy = join(dir, "claude-noisy");
+  await writeFile(noisy, `#!/bin/sh
+printf '\\033[31merror for alice@example.com with sk-ant-api03-SECRET123456789 at /Users/alice/secret\\033[0m\\n' >&2
+exit 1
+`, { mode: 0o755 });
+  const noisyRes = await getClaudeCliUsage({ USAGE_HUB_CLAUDE_BIN: noisy, PATH: process.env.PATH });
+  assert.equal(noisyRes.ok, false);
+  assert.ok(!noisyRes.message.includes("\x1b"));
+  assert.doesNotMatch(noisyRes.message, /alice@example\.com|SECRET123456789|\/Users\/alice/);
+
+  resetClaudeCliUsageCache();
+  const flood = join(dir, "claude-flood");
+  await writeFile(flood, `#!${process.execPath}
+process.stdout.write("A".repeat(2 * 1024 * 1024));
+`, { mode: 0o755 });
+  const floodRes = await getClaudeCliUsage({ USAGE_HUB_CLAUDE_BIN: flood, PATH: process.env.PATH });
+  assert.equal(floodRes.ok, false);
+  assert.match(floodRes.message, /more output than expected/);
 });

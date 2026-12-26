@@ -2,14 +2,23 @@
 // dashboard, one code for reading it. With `-- --force` it replaces the pair
 // that is there, which the deployed dashboard and every collector still hold.
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { writePrivateFile } from "../bin/configure-lib.mjs";
 
 const directory = join(homedir(), ".usage-hub");
 const path = join(directory, "cloud-secrets.json");
-const replacing = existsSync(path);
+let replacing = false;
+try {
+  await lstat(path);
+  replacing = true;
+} catch (error) {
+  if (error?.code !== "ENOENT") {
+    console.error(`Could not inspect ${path}: ${error.message}`);
+    process.exit(1);
+  }
+}
 if (replacing && !process.argv.includes("--force")) {
   console.error(
     `${path} already holds the secrets of a deployment. New ones lock every ` +
@@ -18,17 +27,19 @@ if (replacing && !process.argv.includes("--force")) {
   );
   process.exit(1);
 }
-await mkdir(directory, { recursive: true, mode: 0o700 });
-await writeFile(
-  path,
-  `${JSON.stringify({
-    INGEST_TOKEN: randomBytes(32).toString("hex"),
-    // Shorter, since a person may have to type it.
-    VIEW_TOKEN: randomBytes(18).toString("base64url"),
-  })}\n`,
-  { encoding: "utf8", mode: 0o600 },
-);
-await chmod(path, 0o600);
+try {
+  await writePrivateFile(
+    path,
+    `${JSON.stringify({
+      INGEST_TOKEN: randomBytes(32).toString("hex"),
+      // Shorter, since a person may have to type it.
+      VIEW_TOKEN: randomBytes(18).toString("base64url"),
+    })}\n`,
+  );
+} catch (error) {
+  console.error(`Could not save ${path}: ${error.message}`);
+  process.exit(1);
+}
 console.log(`Cloud deployment secrets generated at ${path}.`);
 if (replacing) {
   console.log(

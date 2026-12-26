@@ -106,6 +106,42 @@ final class NodeDiscoveryTests: XCTestCase {
         let released = boundSocket()
         close(released.descriptor)
         XCTAssertFalse(loopbackPortIsTaken(released.port))
+        XCTAssertFalse(loopbackPortIsTaken(0))
+    }
+
+    @MainActor
+    func testDesktopPreferencesEnforceOwnerOnlyPermissionsAndAtomicWrites() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("prefs-perm-\(UUID().uuidString)", isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let dir = root.appendingPathComponent(".usage-hub", isDirectory: true)
+        let target = dir.appendingPathComponent("desktop-connections.json")
+
+        var savedCount = 0
+        let prefs = DesktopPreferences(file: target, catalog: [], onSave: { savedCount += 1 })
+        XCTAssertTrue(prefs.save { $0.widgetEnabled = false })
+        XCTAssertEqual(savedCount, 1)
+
+        let dirPerms = try XCTUnwrap(files.attributesOfItem(atPath: dir.path)[.posixPermissions] as? NSNumber).intValue
+        let filePerms = try XCTUnwrap(files.attributesOfItem(atPath: target.path)[.posixPermissions] as? NSNumber).intValue
+        XCTAssertEqual(dirPerms & 0o777, 0o700)
+        XCTAssertEqual(filePerms & 0o777, 0o600)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: dir.path), ["desktop-connections.json"])
+
+        // Loose permissions on an existing settings file are tightened on load.
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+        let reloaded = DesktopPreferences(file: target, catalog: [], onSave: {})
+        XCTAssertFalse(reloaded.choices.widgetEnabled)
+        let tightened = try XCTUnwrap(files.attributesOfItem(atPath: target.path)[.posixPermissions] as? NSNumber).intValue
+        XCTAssertEqual(tightened & 0o777, 0o600)
+
+        // An unreadable file is preserved and never overwritten with defaults.
+        let corrupt = Data("{not json".utf8)
+        try corrupt.write(to: target)
+        let locked = DesktopPreferences(file: target, catalog: [], onSave: {})
+        XCTAssertNotNil(locked.issue)
+        XCTAssertFalse(locked.save { $0.widgetEnabled = true })
+        XCTAssertEqual(try Data(contentsOf: target), corrupt)
     }
 
     func testAFailureIsOneSentenceAndNamesTheLogOnlyOnceItExists() {

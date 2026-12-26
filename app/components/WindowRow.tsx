@@ -17,16 +17,18 @@ export function WindowRow({
   reset,
   showReset = true,
   compact = false,
+  now,
 }: {
   window: WindowUsage;
   reset: ResolvedReset;
   showReset?: boolean;
   compact?: boolean;
+  now?: number;
 }) {
   const remaining = clamp(100 - (window.usedPercent ?? 0));
   const hasReset = showReset && (window.resetDate || reset.resetsAt);
   // Past its reset, the figure belongs to the previous cycle.
-  const expired = isWindowExpired(window);
+  const expired = isWindowExpired(window, now);
   return (
     <div className={compact ? "window-row window-row--compact" : "window-row"}>
       {!compact ? <div className="window-row__top">

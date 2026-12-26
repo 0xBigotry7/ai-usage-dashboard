@@ -69,7 +69,7 @@ function fixture(t) {
 test("the npm manifest lists individual runtime files and only one prebuilt archive", () => {
   assert.ok(runtime.length > 20);
   for (const file of runtime) assert.match(file, /^(bin|collector)\/(?:[\w-]+\/)*[\w.-]+\.[\w]+$/);
-  for (const file of ["bin/cli.mjs", "collector/server.mjs", "collector/billing-cycle.mjs", "collector/reset-events.mjs"]) {
+  for (const file of ["bin/cli.mjs", "bin/doctor.mjs", "bin/status.mjs", "collector/server.mjs", "collector/billing-cycle.mjs", "collector/reset-events.mjs"]) {
     assert.ok(runtime.includes(file), file);
   }
   assert.deepEqual(pkg.files.filter(file => file.startsWith("prebuilt")), ["prebuilt/menubar.zip"]);
@@ -136,4 +136,12 @@ test("a stale version or an additional app resource cannot pass an incomplete pa
   const extra = fixture(t);
   extra.zip({ extra: "Resources/collector/extra.mjs" });
   assert.throws(() => verifyPackage(extra.directory, { allowIncomplete: true }), /Unexpected entry/);
+
+  const linked = fixture(t);
+  linked.zip();
+  const bundle = "AI Usage Dashboard Menu Bar.app";
+  symlinkSync("/etc/passwd", join(linked.directory, bundle, "Contents", "Resources", "escape.link"));
+  rmSync(join(linked.directory, "prebuilt", "menubar.zip"));
+  execFileSync("zip", ["-qry", "prebuilt/menubar.zip", bundle], { cwd: linked.directory });
+  assert.throws(() => verifyPackage(linked.directory, { allowIncomplete: true }), /symlink entry/);
 });

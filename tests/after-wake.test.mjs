@@ -437,3 +437,59 @@ test("a Claude usage request the network wasn't ready for is sent again after th
   // One before the sleep, two into the dead network, one that got through.
   assert.equal(requests, 4);
 });
+
+test("rapid double wakes serialize in-flight rounds, cancel waits on stop, and survive throwing callbacks", async (t) => {
+  t.mock.method(console, "warn", () => {});
+
+  // Overlapping wake while round 1 is still running must never overlap execution.
+  let running = 0;
+  let maxRunning = 0;
+  let starts = 0;
+  const releases = [];
+  const rounds = createWakeRounds(async () => {
+    starts += 1;
+    running += 1;
+    maxRunning = Math.max(maxRunning, running);
+    await new Promise((resolve) => releases.push(resolve));
+    running -= 1;
+  }, { rounds: 1, gapMs: 10 });
+
+  const first = rounds.start();
+  await settle();
+  assert.equal(starts, 1);
+  const second = rounds.start();
+  await settle();
+  // Second wake waits for the in-flight round instead of running concurrently.
+  assert.equal(starts, 1);
+  assert.equal(maxRunning, 1);
+  releases.shift()();
+  await settle();
+  assert.equal(starts, 2);
+  assert.equal(maxRunning, 1);
+  releases.shift()();
+  await Promise.all([first, second]);
+
+  // Default pause resolves immediately when stop() aborts the active wait.
+  let waitDone = false;
+  const longWait = createWakeRounds(async () => {}, { rounds: 2, gapMs: 60_000 });
+  const runningPromise = longWait.start().then(() => { waitDone = true; });
+  await settle();
+  longWait.stop();
+  await runningPromise;
+  assert.equal(waitDone, true);
+
+  // Non-finite clock ticks, null sleptSince queries, and throwing wake callbacks do not crash or poison the watch.
+  let tick = Date.parse("2026-07-30T08:00:00.000Z");
+  const watch = createSleepWatch({ now: () => tick });
+  t.after(() => watch.stop());
+  const wakes = watchForWakes(async () => { throw new Error("boom"); }, { watch, rounds: 1 });
+  t.after(() => wakes.stop());
+  assert.equal(watch.sleptSince(null), false);
+  assert.equal(watch.sleptSince(NaN), false);
+  const beforeBad = tick;
+  tick = NaN;
+  assert.equal(watch.sleptSince(beforeBad), false);
+  tick = beforeBad + 10 * MINUTE;
+  assert.equal(watch.sleptSince(beforeBad), true);
+  await settle();
+});

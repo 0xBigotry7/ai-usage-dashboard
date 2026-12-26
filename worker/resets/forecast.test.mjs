@@ -87,3 +87,19 @@ test("omit the historical estimate for short, sparse or outdated ledgers", () =>
     assert.deepEqual(buildForecasts({ ai }, now), []);
   }
 });
+
+test("non-finite or string backtest edges keep lowConfidence and zero probabilities stay unsigned", () => {
+  const forecasts = [
+    { ...codex, provider: "claude", confidence: "High", sampleSize: 20, backtest: { edge: "1" }, p24: -0, p48: 0 },
+    { ...codex, provider: "grok", confidence: "High", sampleSize: 20, backtest: { edge: Infinity }, p24: 0.1, p48: 0.2 },
+  ];
+  const result = buildForecasts({ forecast: { forecasts } }, now);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].lowConfidence, true);
+  assert.equal(Object.is(result[0].p24, 0), true);
+  assert.equal(result[1].lowConfidence, true);
+  // Boundary-packed Antigravity reset days still maintain 0 <= p24 <= p48 <= 100.
+  const packed = { checkedAt: ago(1), items: [95, 1, 2, 3, 88, 89, 90].map(event) };
+  const [ag] = buildForecasts({ ai: packed }, now);
+  assert.ok(ag.p24 >= 0 && ag.p24 <= ag.p48 && ag.p48 <= 100);
+});

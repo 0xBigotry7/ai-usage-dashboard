@@ -4,7 +4,7 @@ import {
   remoteSnapshots,
   remoteUsageHistory,
 } from "../../../db/schema";
-import { isIngestAuthorized } from "../../../lib/remote-auth";
+import { isIngestAuthorized, readBoundedText } from "../../../lib/remote-auth";
 import { sanitizeRemoteSnapshot } from "../../../lib/remote-usage";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -15,6 +15,9 @@ const HISTORY_DAYS = 31;
 const SNAPSHOT_DAYS = 7;
 // D1 binds at most 100 values in one statement.
 const MAX_BOUND_VALUES = 100;
+const MAX_SOURCE_LENGTH = 80;
+const FALLBACK_SOURCE_SUFFIX = " · last good snapshot";
+const NO_STORE = { "Cache-Control": "private, no-store" };
 
 function chunks<T>(rows: T[], valuesPerRow: number) {
   const size = Math.floor(MAX_BOUND_VALUES / valuesPerRow);
@@ -31,38 +34,38 @@ function chunks<T>(rows: T[], valuesPerRow: number) {
  */
 export async function POST(request: Request) {
   if (!(await isIngestAuthorized(request))) {
-    return Response.json({ error: "unauthorized" }, { status: 401 });
+    return Response.json(
+      { error: "unauthorized" },
+      { status: 401, headers: NO_STORE },
+    );
   }
-  const declaredLength = Number(request.headers.get("content-length") || 0);
-  if (declaredLength > MAX_BODY_BYTES) {
-    return Response.json({ error: "payload_too_large" }, { status: 413 });
-  }
-
-  let rawBody: string;
-  try {
-    rawBody = await request.text();
-  } catch {
-    return Response.json({ error: "invalid_body" }, { status: 400 });
-  }
-  if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
-    return Response.json({ error: "payload_too_large" }, { status: 413 });
+  const body = await readBoundedText(request, MAX_BODY_BYTES);
+  if (!body.ok) {
+    return Response.json(
+      { error: body.error },
+      {
+        status: body.error === "payload_too_large" ? 413 : 400,
+        headers: NO_STORE,
+      },
+    );
   }
 
   let snapshot;
   try {
-    snapshot = sanitizeRemoteSnapshot(JSON.parse(rawBody));
+    snapshot = sanitizeRemoteSnapshot(JSON.parse(body.text));
   } catch (error) {
     return Response.json(
       {
         error: "invalid_snapshot",
         message: error instanceof Error ? error.message : "Invalid snapshot",
       },
-      { status: 400 },
+      { status: 400, headers: NO_STORE },
     );
   }
 
   const receivedAt = new Date().toISOString();
   const receivedAtMs = Date.parse(receivedAt);
+  const historyCutoffMs = receivedAtMs - HISTORY_DAYS * DAY_MS;
   // A sender whose clock runs fast must not date a reading or a history row in
   // the future: it would outrank every honest one until that moment came.
   const clampToReceivedAt = (value: string) =>
@@ -83,6 +86,7 @@ export async function POST(request: Request) {
           .from(remoteSnapshots)
           .where(inArray(remoteSnapshots.id, rateLimitedIds))
       : [];
+    const previousById = new Map(previousRows.map((row) => [row.id, row]));
 
     const snapshotRows = [];
     const historyRows = [];
@@ -94,7 +98,7 @@ export async function POST(request: Request) {
         ...provider,
         updatedAt: providerCapturedAt,
       };
-      const existing = previousRows.find((row) => row.id === provider.id);
+      const existing = previousById.get(provider.id);
       if (existing) {
         try {
           const previous = sanitizeRemoteSnapshot({
@@ -102,10 +106,15 @@ export async function POST(request: Request) {
             providers: [JSON.parse(existing.payload)],
           }).providers[0];
           if (previous?.state === "ready") {
+            const baseSource = previous.source
+              .replace(/(?: · last good snapshot)+$/, "")
+              .slice(0, MAX_SOURCE_LENGTH - FALLBACK_SOURCE_SUFFIX.length)
+              .trimEnd();
             storedProvider = {
               ...previous,
-              // The stored row may already be a fallback; label it once.
-              source: `${previous.source.replace(/(?: · last good snapshot)+$/, "")} · last good snapshot`,
+              // The stored row may already be a fallback; label it once within
+              // the 80-char source cap so re-reading never cuts the label in half.
+              source: `${baseSource}${FALLBACK_SOURCE_SUFFIX}`,
               message:
                 provider.message ||
                 "Provider usage API is temporarily rate limited; showing the last good snapshot.",
@@ -123,6 +132,8 @@ export async function POST(request: Request) {
       });
 
       if (provider.state !== "ready" || !providerCapturedAt) continue;
+      const capturedMs = Date.parse(providerCapturedAt);
+      if (!Number.isFinite(capturedMs) || capturedMs < historyCutoffMs) continue;
       for (const window of provider.windows) {
         // A null usedPercent carries no trend information; skip the dead row.
         if (window.usedPercent === null) continue;
@@ -133,7 +144,7 @@ export async function POST(request: Request) {
           capturedAt: providerCapturedAt,
           // One row per window every five minutes; later ones in the same
           // bucket hit the unique index and are dropped.
-          captureBucket: Math.floor(Date.parse(providerCapturedAt) / 300_000),
+          captureBucket: Math.floor(capturedMs / 300_000),
         });
       }
     }
@@ -146,7 +157,7 @@ export async function POST(request: Request) {
         .where(
           lt(
             remoteUsageHistory.capturedAt,
-            new Date(receivedAtMs - HISTORY_DAYS * DAY_MS).toISOString(),
+            new Date(historyCutoffMs).toISOString(),
           ),
         ),
       db
@@ -188,6 +199,6 @@ export async function POST(request: Request) {
       receivedAt,
       providers: snapshot.providers.map((provider) => provider.id),
     },
-    { status: 202 },
+    { status: 202, headers: NO_STORE },
   );
 }

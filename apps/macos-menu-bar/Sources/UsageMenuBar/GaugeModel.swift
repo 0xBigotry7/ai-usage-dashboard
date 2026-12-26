@@ -19,7 +19,7 @@ struct GaugeRing: Decodable, Identifiable, Equatable {
     var cycleStartAt: String?
     var cycleSource: String?
 
-    var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
+    var remainingPercent: Double { usedPercent.isFinite ? max(0, min(100, 100 - usedPercent)) : 0 }
 }
 
 // One allowance and the limits on it. Most plans have a single pool; a second one
@@ -74,7 +74,7 @@ struct DialLabel: Identifiable, Equatable {
     let text: String
     let center: CGPoint
 
-    var id: String { "\(text)@\(center.x)" }
+    var id: String { "\(text)@\(center.x),\(center.y)" }
 }
 
 struct DialLayout: Equatable {
@@ -106,18 +106,26 @@ func dialLayout(_ gauge: UsageGauge, _ arrangement: GaugeArrangement) -> DialLay
     switch (arrangement, second) {
     case (.beside, let second?), (.concentric, let second?):
         // Two allowances are never drawn as one set of concentric rings.
-        for index in main.rings.indices {
-            rings.append(RingSlot(pool: 0, index: index, center: CGPoint(x: 54, y: 60), radius: 46 - CGFloat(index) * 11.5, lineWidth: 9))
+        for index in main.rings.indices.prefix(3) {
+            let radius = 46 - CGFloat(index) * 11.5
+            guard radius > 0 else { break }
+            rings.append(RingSlot(pool: 0, index: index, center: CGPoint(x: 54, y: 60), radius: radius, lineWidth: 9))
         }
-        for index in second.rings.indices {
-            rings.append(RingSlot(pool: 1, index: index, center: CGPoint(x: 129, y: 86), radius: 20 - CGFloat(index) * 8.5, lineWidth: 6))
+        for index in second.rings.indices.prefix(2) {
+            let radius = 20 - CGFloat(index) * 8.5
+            guard radius > 0 else { break }
+            rings.append(RingSlot(pool: 1, index: index, center: CGPoint(x: 129, y: 86), radius: radius, lineWidth: 6))
         }
     case (.inside, let second?):
-        for index in main.rings.indices {
-            rings.append(RingSlot(pool: 0, index: index, center: middle, radius: 52 - CGFloat(index) * 10.5, lineWidth: 8))
+        for index in main.rings.indices.prefix(3) {
+            let radius = 52 - CGFloat(index) * 10.5
+            guard radius > 0 else { break }
+            rings.append(RingSlot(pool: 0, index: index, center: middle, radius: radius, lineWidth: 8))
         }
-        for index in second.rings.indices {
-            rings.append(RingSlot(pool: 1, index: index, center: middle, radius: 19 - CGFloat(index) * 8, lineWidth: 6))
+        for index in second.rings.indices.prefix(2) {
+            let radius = 19 - CGFloat(index) * 8
+            guard radius > 0 else { break }
+            rings.append(RingSlot(pool: 1, index: index, center: middle, radius: radius, lineWidth: 6))
         }
     case (.inside, nil) where main.rings.count > 1:
         rings.append(RingSlot(pool: 0, index: 0, center: middle, radius: 52, lineWidth: 8))

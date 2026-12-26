@@ -1,7 +1,8 @@
 // A change in *this account's* quota, not evidence of a service-wide reset.
 // The observation time is the first reading showing the recovery. Nothing
 // here triggers collection, stores another copy of history or contacts a feed.
-import { MAX_MONTH, quotaTimestamp } from "./billing-cycle.mjs";
+import { splitAccountId } from "./accounts.mjs";
+import { MAX_ISO_MS, MAX_MONTH, quotaTimestamp } from "./billing-cycle.mjs";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -86,51 +87,69 @@ function recovery(rows, index, duration) {
 
 function windowDurations(provider, recentWeekly) {
   const durations = new Map();
-  const [base] = provider.id.split("--");
+  const { base } = splitAccountId(provider.id);
   // Kimi releases usage in batches. OpenCode Go exposes a "rolling" meter.
   // Neither short meter is reliable evidence of an exceptional reset.
   const rolling = base === "kimi" || base === "opencode-go";
   for (const window of Array.isArray(provider.windows) ? provider.windows : []) {
     if (typeof window?.id !== "string" || !window.id || window.id === "balance") continue;
-    if (rolling && (window.id === "five_hour" || Number(window.durationSeconds) === 18_000)) continue;
+    if (rolling && (window.id === "five_hour" || window.durationSeconds === 18_000)) continue;
     const weeklyId = window.id === "weekly" || window.id.endsWith("_weekly");
     const duration = window.id === "monthly" ? MAX_MONTH :
-      weeklyId && window.durationSeconds == null ? 7 * DAY : window.durationSeconds * 1000;
+      weeklyId && window.durationSeconds == null ? 7 * DAY :
+      typeof window.durationSeconds === "number" ? window.durationSeconds * 1000 : NaN;
     if (recentWeekly && duration !== 7 * DAY) continue;
     if (Number.isFinite(duration) && duration > 0) durations.set(window.id, duration);
   }
   // A short window can disappear between sessions. Keep that history while
   // the account is connected, without reviving retired weekly or model pools.
   if (!recentWeekly && !rolling && durations.size) {
-    durations.set("five_hour", 5 * HOUR);
+    if (!durations.has("five_hour")) durations.set("five_hour", 5 * HOUR);
     if (base === "antigravity") {
-      durations.set("ag_gemini_5h", 5 * HOUR);
-      durations.set("gemini_5h", 5 * HOUR);
+      if (!durations.has("ag_gemini_5h")) durations.set("ag_gemini_5h", 5 * HOUR);
+      if (!durations.has("gemini_5h")) durations.set("gemini_5h", 5 * HOUR);
     }
   }
   return durations;
 }
 
 const iso = (time) => new Date(time).toISOString();
+const queries = new WeakMap();
+
+function historyQuery(database) {
+  let query = queries.get(database);
+  if (!query) {
+    // The unique (provider_id, window_id, capture_bucket) index separates
+    // accounts, keeps readings ordered and gives just one reading per bucket.
+    query = database.prepare(`
+      SELECT captured_at, used_percent, resets_at, limit_value FROM usage_history
+      WHERE provider_id = ? AND window_id = ? AND capture_bucket BETWEEN ? AND ?
+        AND captured_at BETWEEN ? AND ?
+      ORDER BY capture_bucket
+    `);
+    queries.set(database, query);
+  }
+  return query;
+}
 
 export function localResetEvents(history, providers, now = new Date(), options = {}) {
   const events = [];
-  const end = new Date(Number(now)).getTime();
-  if (!history?.database || !Array.isArray(providers) || !Number.isFinite(end)) return { events };
+  const end = now instanceof Date
+    ? now.getTime()
+    : typeof now === "number"
+      ? now
+      : typeof now === "string"
+        ? quotaTimestamp(now)
+        : NaN;
+  if (!history?.database || !Array.isArray(providers) ||
+      !Number.isFinite(end) || end <= 31 * DAY || end > MAX_ISO_MS) return { events };
   const recentWeekly = options?.recentWeekly === true;
   const start = end - (recentWeekly ? 1 : 30) * DAY;
   // One earlier day is needed for the first candidate's oscillation check.
   // Restrict the bucket index as well as the exact wall-clock interval.
   const from = start - DAY;
   const range = [Math.floor(from / 300_000), Math.floor(end / 300_000), iso(from), iso(end)];
-  // The unique (provider_id, window_id, capture_bucket) index separates
-  // accounts, keeps readings ordered and gives just one reading per bucket.
-  const query = history.database.prepare(`
-    SELECT captured_at, used_percent, resets_at, limit_value FROM usage_history
-    WHERE provider_id = ? AND window_id = ? AND capture_bucket BETWEEN ? AND ?
-      AND captured_at BETWEEN ? AND ?
-    ORDER BY capture_bucket
-  `);
+  const query = historyQuery(history.database);
   const seen = new Set();
   for (const provider of providers) {
     if (typeof provider?.id !== "string" || !provider.id || seen.has(provider.id) || provider.state !== "ready" ||

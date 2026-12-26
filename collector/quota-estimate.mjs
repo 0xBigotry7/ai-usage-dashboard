@@ -1,5 +1,6 @@
 // A capacity that cannot be used is read on every cycle and reported once.
 const reportedCapacities = new Set();
+const MAX_REPORTED_CAPACITIES = 100;
 
 function configuredCapacity(value, label) {
   const raw = typeof value === "string" ? value.trim() : value;
@@ -13,12 +14,26 @@ function configuredCapacity(value, label) {
   const hint = typeof raw === "string" && /^[\d,._+-]{1,24}[kmb]?$/i.test(raw) ? raw : "invalid value";
   const report = `${label}: ${hint}`;
   if (!reportedCapacities.has(report)) {
-    reportedCapacities.add(report);
+    if (reportedCapacities.size < MAX_REPORTED_CAPACITIES) reportedCapacities.add(report);
     console.warn(
       `The weekly token capacity set for ${label}, "${hint}", must be a positive whole number of tokens in decimal digits. No conversion is shown.`,
     );
   }
   return null;
+}
+
+function scaledTokens(capacity, usedPercent) {
+  // Use exact decimal BigInt rounding whenever the percentage is a fixed-point
+  // decimal (such as tenths or hundredths): 250 tokens at 64.6% would otherwise
+  // round 161.49999 down, and large safe-integer capacities would lose precision.
+  const decimal = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(usedPercent));
+  if (decimal) {
+    const fraction = decimal[2] ?? "";
+    const scaledPercent = BigInt(decimal[1] + fraction);
+    const denominator = 100n * 10n ** BigInt(fraction.length);
+    return Number((BigInt(capacity) * scaledPercent + denominator / 2n) / denominator);
+  }
+  return Math.round((capacity * usedPercent) / 100);
 }
 
 function estimateModel(window, { id, label, capacityTokens, countedInTotal }) {
@@ -31,13 +46,8 @@ function estimateModel(window, { id, label, capacityTokens, countedInTotal }) {
   // that are orders of magnitude off. Only convert when the user has
   // calibrated a capacity via USAGE_HUB_*_WEEKLY_TOKEN_CAPACITY.
   if (normalizedCapacity === null) return null;
-  const { usedPercent } = window;
-  // The standard adapters report tenths. Use integer rounding for those
-  // figures: 250 tokens at 64.6% would otherwise round 161.49999 down.
-  const tenths = usedPercent * 10;
-  const estimatedTokens = Number.isInteger(tenths)
-    ? Number((BigInt(normalizedCapacity) * BigInt(tenths) + 500n) / 1000n)
-    : Math.round((normalizedCapacity * usedPercent) / 100);
+  const usedPercent = window.usedPercent === 0 ? 0 : window.usedPercent;
+  const estimatedTokens = scaledTokens(normalizedCapacity, usedPercent);
   return {
     id,
     label,
@@ -51,16 +61,12 @@ function estimateModel(window, { id, label, capacityTokens, countedInTotal }) {
 
 export function estimateWeeklyQuotaTokens(
   windows,
-  {
-    id,
-    label,
-    capacityTokens,
-    scopedModels = [],
-  },
+  config = {},
 ) {
   // A monthly-only plan has no weekly percentage to multiply by the
   // configured weekly capacity. Its native gauge remains available.
-  if (!Array.isArray(windows)) return null;
+  if (!Array.isArray(windows) || !config || typeof config !== "object") return null;
+  const { id, label, capacityTokens, scopedModels = [] } = config;
   const weekly = windows.find((window) => window?.id === "weekly");
   const primary = estimateModel(weekly, {
     id,

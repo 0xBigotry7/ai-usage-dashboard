@@ -11,40 +11,61 @@ export const HUB_VERSION = JSON.parse(
 ).version;
 
 // How often the collector looks at its sources. How often a source is really
-// contacted is up to provider-refresh.mjs.
+// contacted is up to provider-refresh.mjs. Node's setInterval uses a signed
+// 32-bit integer and silently turns values above 2^31-1 ms into a 1ms loop.
+const MAX_TIMER_MS = 2_147_483_647;
+
 export function resolvePollIntervalMs(
   raw,
-  { fallbackMs = 60_000, minimumMs = 30_000 } = {},
+  { fallbackMs = 60_000, minimumMs = 30_000, maximumMs = MAX_TIMER_MS } = {},
 ) {
-  const trimmed = String(raw ?? "").trim();
+  const fallback = Math.min(maximumMs, Math.max(minimumMs, fallbackMs));
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw !== "string" && typeof raw !== "number") {
+    console.warn(
+      `Invalid USAGE_HUB_POLL_INTERVAL_MS value; falling back to ${fallbackMs}ms.`,
+    );
+    return fallback;
+  }
+  const trimmed = String(raw).trim();
   const parsed = trimmed === "" ? fallbackMs : Number(trimmed);
   if (!Number.isFinite(parsed)) {
     console.warn(
       `Invalid USAGE_HUB_POLL_INTERVAL_MS value "${raw}"; falling back to ${fallbackMs}ms.`,
     );
-    return Math.max(minimumMs, fallbackMs);
+    return fallback;
   }
   if (parsed < minimumMs) {
     console.warn(
       `USAGE_HUB_POLL_INTERVAL_MS=${trimmed} is below the minimum; using ${minimumMs}ms.`,
     );
+    return minimumMs;
   }
-  return Math.max(minimumMs, parsed);
+  if (parsed > maximumMs) {
+    console.warn(
+      `USAGE_HUB_POLL_INTERVAL_MS=${trimmed} exceeds the maximum; using ${maximumMs}ms.`,
+    );
+    return maximumMs;
+  }
+  return Math.round(parsed);
 }
 
 export function parseEnvAssignment(rawLine) {
-  const line = String(rawLine ?? "").trim();
+  if (typeof rawLine !== "string") return null;
+  const line = rawLine.trim();
   if (!line || line.startsWith("#")) return null;
-  const assignment = line.startsWith("export ")
-    ? line.slice("export ".length).trim()
+  const assignment = /^export\s+/.test(line)
+    ? line.replace(/^export\s+/, "").trim()
     : line;
   const separator = assignment.indexOf("=");
   if (separator <= 0) return null;
   const key = assignment.slice(0, separator).trim();
+  if (!key) return null;
   let value = assignment.slice(separator + 1).trim();
   if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
   ) {
     value = value.slice(1, -1);
   }
@@ -59,22 +80,31 @@ export function clampPercent(value) {
 }
 
 export function numberOrNull(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const parsed = Number(value);
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 }
+
+const MAX_ISO_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
 export function toIsoTime(value) {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return null;
     // Vendors send either unit. Ten billion is the year 2286 in seconds and
     // April 1970 in milliseconds, so no real time is ambiguous.
     const milliseconds = value < 10_000_000_000 ? value * 1000 : value;
-    const date = new Date(milliseconds);
-    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+    if (milliseconds <= 0 || milliseconds > MAX_ISO_MS) return null;
+    return new Date(milliseconds).toISOString();
   }
+  if (typeof value !== "string" && !(value instanceof Date)) return null;
+  if (typeof value === "string" && !value.trim()) return null;
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  const time = date.getTime();
+  return Number.isFinite(time) && time > 0 && time <= MAX_ISO_MS ? date.toISOString() : null;
 }
 
 export function durationToWindow(durationSeconds) {
@@ -122,9 +152,13 @@ export function resolveHomePath(path) {
 }
 
 // `fetch` reports every network failure as "fetch failed"; the reason is one
-// level down, in `cause`. Cards show this text, so it has to say what happened.
+// level down, in `cause` (or `cause.errors` for dual-stack AggregateError).
+// Cards show this text, so it has to say what happened.
 function detailedNetworkError(error) {
-  const code = error?.cause?.code || error?.code;
+  const code =
+    error?.cause?.code ||
+    error?.cause?.errors?.find((entry) => entry?.code)?.code ||
+    error?.code;
   if (!code) return null;
   const normalized = String(code).toUpperCase();
   let label = "Network connection failed";
@@ -155,16 +189,50 @@ export const ASKED_TO_WAIT = Symbol("askedToWait");
 // no card is made of it: nothing is wrong and the user has nothing to set up.
 export const NOT_ON_THIS_ACCOUNT = Symbol("notOnThisAccount");
 
+const MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+async function readBoundedText(response, maxBytes = MAX_JSON_RESPONSE_BYTES) {
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new Error("Service returned a response that is too large");
+  }
+  if (!response.body || typeof response.body[Symbol.asyncIterator] !== "function") {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error("Service returned a response that is too large");
+    }
+    return text;
+  }
+  const decoder = new TextDecoder("utf-8");
+  let bytes = 0;
+  let text = "";
+  for await (const chunk of response.body) {
+    const view = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    bytes += view.byteLength;
+    if (bytes > maxBytes) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new Error("Service returned a response that is too large");
+    }
+    text += typeof chunk === "string" ? chunk : decoder.decode(view, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
   try {
     const response = await fetch(url, {
       ...options,
       cache: "no-store",
-      signal: controller.signal,
+      signal,
     });
-    const text = await response.text();
+    const text = await readBoundedText(response);
     let payload = null;
     try {
       payload = text ? JSON.parse(text) : null;
@@ -183,7 +251,7 @@ export async function fetchJson(url, options = {}, timeoutMs = 20_000) {
     }
     return payload;
   } catch (error) {
-    if (error?.name === "AbortError") {
+    if (controller.signal.aborted || error?.name === "AbortError") {
       throw new Error("Connection timed out");
     }
     const detailed = detailedNetworkError(error);
@@ -210,9 +278,15 @@ const LEAGUE_CACHE_IDLE_MS = 10 * 60_000;
 const leagueCacheTimers = new WeakMap();
 
 export function keepLeagueCacheWhileUsed(caches, key) {
-  const cache = caches.get(key);
+  const cache = caches?.get?.(key);
+  if (!cache || (typeof cache !== "object" && typeof cache !== "function")) return;
   clearTimeout(leagueCacheTimers.get(cache));
-  leagueCacheTimers.set(cache, setTimeout(() => caches.delete(key), LEAGUE_CACHE_IDLE_MS).unref());
+  leagueCacheTimers.set(
+    cache,
+    setTimeout(() => {
+      if (caches.get(key) === cache) caches.delete(key);
+    }, LEAGUE_CACHE_IDLE_MS).unref(),
+  );
 }
 
 // The environment handed to a vendor's own CLI: enough to find its sign-in
@@ -225,9 +299,10 @@ const CLIENT_ENV_KEYS = [
 ];
 
 export function clientEnvironment(env = process.env, extraKeys = []) {
-  const result = { HOME: homedir(), PATH: env.PATH || "/usr/bin:/bin" };
+  const source = env ?? {};
+  const result = { HOME: homedir(), PATH: source.PATH || "/usr/bin:/bin" };
   for (const key of [...CLIENT_ENV_KEYS, ...extraKeys]) {
-    if (typeof env[key] === "string" && env[key].trim()) result[key] = env[key];
+    if (typeof source[key] === "string" && source[key].trim()) result[key] = source[key];
   }
   return result;
 }
@@ -240,12 +315,20 @@ export function clientEnvironment(env = process.env, extraKeys = []) {
 export const TOOL_PROCESS = { detached: process.platform !== "win32" };
 
 export function killTool(child) {
+  if (!child) return;
+  if (Number.isInteger(child.pid) && child.pid > 0) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // No such group: the tool never started or is gone, or this is Windows,
+      // which has none.
+    }
+  }
   try {
-    process.kill(-child.pid, "SIGKILL");
+    child.kill("SIGKILL");
   } catch {
-    // No such group: the tool never started or is gone, or this is Windows,
-    // which has none.
-    child.kill();
+    // Already gone.
   }
 }
 
@@ -285,7 +368,7 @@ export function providerError(provider, error, source, updatedAt = new Date().to
       ? provider.authMessage
       : blocked
         ? "Access blocked (HTTP 403)"
-        : error?.message || "Temporarily unable to fetch quota data",
+        : (typeof error?.message === "string" && error.message) || "Temporarily unable to fetch quota data",
     retryable,
     [SERVER_ANSWERED]: Boolean(error?.[SERVER_ANSWERED]),
     [ASKED_TO_WAIT]: status === 429,

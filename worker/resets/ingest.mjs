@@ -5,6 +5,7 @@ export const minute = 60_000;
 export const FETCH_MAX_AGE = 120 * minute;
 export const DOCUMENT_MAX_AGE = 1440 * minute;
 export const DELAYED_AFTER = 360 * minute;
+export const MAX_RETRY_AFTER = 60 * minute;
 export const feeds = {
   si:       ['https://si-resets.com/api/v1/trackers', 5, x => Array.isArray(x.data) && x.data.length && x.meta?.generated_at],
   timeline: ['https://codex-reset.com/api/timeline', 5, x => Array.isArray(x.events) && x.events.length && x.updated_at],
@@ -17,22 +18,34 @@ export const credits = [
   {name:'codex-reset.com', url:'https://codex-reset.com/'},
   {name:'AI Resets', url:'https://airesets.dev/', model:'https://airesets.dev/forecast/', license:'CC BY 4.0'},
 ];
-const iso = ms => ms ? new Date(ms).toISOString() : null;
+const iso = ms => Number.isFinite(ms) && ms !== 0 && Number.isFinite(new Date(ms).getTime()) ? new Date(ms).toISOString() : null;
 const maxBytes = 768 * 1024;
+const stripProto = (key, value) => (key === '__proto__' || key === 'constructor' || key === 'prototype') ? undefined : value;
 
 async function readJSON(response) {
-  if (!response.body || Number(response.headers.get('content-length')) > maxBytes) throw Error();
+  const declared = Number(response.headers.get('content-length'));
+  if (!response.body || declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw Error();
+  }
   let text = '', length = 0;
   const decoder = new TextDecoder();
-  for await (const chunk of response.body) {
-    if ((length += chunk.length) > maxBytes) throw Error();
-    text += decoder.decode(chunk, {stream:true});
+  try {
+    for await (const chunk of response.body) {
+      if ((length += chunk.byteLength ?? chunk.length) > maxBytes) throw Error();
+      text += decoder.decode(chunk, {stream:true});
+    }
+  } catch (e) {
+    await response.body.cancel().catch(() => {});
+    throw e;
   }
-  return JSON.parse(text + decoder.decode());
+  const data = JSON.parse(text + decoder.decode(), stripProto);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error();
+  return data;
 }
 
 export async function poll(key, old, now, request = fetch) {
-  if (old?.next > now) return old;
+  if (old?.next > now && old.next <= now + MAX_RETRY_AFTER) return old;
   const [url, interval, stamp] = feeds[key];
   let next = now + interval * minute;
   let error = 'network';
@@ -44,13 +57,17 @@ export async function poll(key, old, now, request = fetch) {
       signal: controller.signal, redirect: 'manual',
     });
     if (!res.ok) {
-      const retry = res.headers.get('retry-after');
-      if (retry) {
-        const after = /^\d+$/.test(retry) ? now + Number(retry)*1000 : Date.parse(retry);
-        if (Number.isFinite(new Date(after).getTime())) next = Math.max(next, after);
+      if (res.status === 429 || res.status === 503) {
+        const retry = res.headers.get('retry-after')?.trim();
+        if (retry) {
+          const after = /^\d+$/.test(retry) ? now + Number(retry)*1000 : Date.parse(retry);
+          if (Number.isFinite(new Date(after).getTime())) {
+            next = Math.min(now + MAX_RETRY_AFTER, Math.max(next, after));
+          }
+        }
       }
       error = 'http_' + res.status;
-      await res.body?.cancel();
+      await res.body?.cancel().catch(() => {});
       throw Error();
     }
     error = 'invalid';
@@ -66,7 +83,9 @@ export async function poll(key, old, now, request = fetch) {
       // No URL parameters or user-controlled input in this request.
       console.warn(key, String(e).slice(0,160));
     }
-    return {...old, error, next};
+    return old?.data !== undefined
+      ? {data: old.data, time: old.time, fetched: old.fetched, error, next}
+      : {error, next};
   } finally {
     clearTimeout(timeout);
   }
@@ -74,14 +93,17 @@ export async function poll(key, old, now, request = fetch) {
 
 export function assemble(records, now) {
   const raw = {}, inputs = {};
-  for (const [key, row] of Object.entries(records)) {
+  const validNow = Number.isFinite(now);
+  for (const [key, row] of Object.entries(records ?? {})) {
+    const entry = row && typeof row === 'object' ? row : {};
     // Drop unreachable feeds after two hours, and even freshly retrieved
     // documents if their publisher hasn't updated them for a full day.
-    const live = row.data && row.fetched <= now && row.time <= now + 5 * minute &&
-      now - row.fetched <= FETCH_MAX_AGE && now - row.time <= DOCUMENT_MAX_AGE;
-    if (live) raw[key] = row.data;
-    inputs[key] = {publishedAt:iso(row.time), fetchedAt:iso(row.fetched), nextCheck:iso(row.next),
-      status: !live ? 'unavailable' : row.error || now-row.time > DELAYED_AFTER ? 'delayed' : 'ok', error:row.error};
+    const live = Boolean(validNow && entry.data && Number.isFinite(entry.fetched) && Number.isFinite(entry.time) &&
+      entry.fetched <= now && entry.time <= now + 5 * minute &&
+      now - entry.fetched <= FETCH_MAX_AGE && now - entry.time <= DOCUMENT_MAX_AGE);
+    if (live) raw[key] = entry.data;
+    inputs[key] = {publishedAt:iso(entry.time), fetchedAt:iso(entry.fetched), nextCheck:iso(entry.next),
+      status: !live ? 'unavailable' : entry.error || now-entry.time > DELAYED_AFTER ? 'delayed' : 'ok', error:entry.error ?? null};
   }
   return {
     version:1, generatedAt:iso(now), inputs,

@@ -33,7 +33,10 @@ enum ResetMatch {
     static func applying(_ events: [ResetEvent], to notices: [ResetNotice], now: Date) -> [ResetNotice] {
         notices.map { original in
             var item = original
-            guard datedWindow(item) != nil else { return item }
+            guard datedWindow(item) != nil else {
+                item.recoveredAccounts = []
+                return item
+            }
             let matches = candidates(for: item, notices: notices, events: events, now: now)
             item.recoveredAccounts = Set(matches.map(\.providerId))
             return item
@@ -54,7 +57,7 @@ enum ResetMatch {
             .compactMap { datedWindow($0) ?? interval(for: $0) }
         var first = [Meter: (date: Date, event: ResetEvent)]()
         for event in events where notice.matches(event.providerId) {
-            let date = event.date
+            guard let date = parseISO8601(event.observedAt) else { continue }
             if dated != nil && event.windowId != "weekly" { continue }
             guard !event.windowId.isEmpty, event.kind == "early" || event.kind == "refill",
                   event.afterRemaining > event.beforeRemaining, date <= now, period.contains(date),

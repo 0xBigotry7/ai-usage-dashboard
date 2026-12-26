@@ -113,14 +113,20 @@ struct TokenLayerView: View {
             }
             if (cached ?? 0) + fresh + output > 0 {
                 GeometryReader { geometry in
-                    let total = (cached ?? 0) + fresh + output
-                    let room = max(0, geometry.size.width - 2)
+                    let cachedPart = max(0, cached ?? 0)
+                    let total = cachedPart + fresh + output
+                    let activeSegments = (cached != nil && cachedPart > 0 ? 1 : 0) + (fresh > 0 ? 1 : 0) + (output > 0 ? 1 : 0)
+                    let room = max(0, geometry.size.width - CGFloat(max(0, activeSegments - 1)))
                     HStack(spacing: 1) {
-                        if let cached {
-                            Rectangle().fill(cachedInputColor.opacity(0.85)).frame(width: room * cached / total)
+                        if cached != nil, cachedPart > 0 {
+                            Rectangle().fill(cachedInputColor.opacity(0.85)).frame(width: room * cachedPart / total)
                         }
-                        Rectangle().fill(cachedInputColor.opacity(0.42)).frame(width: room * fresh / total)
-                        Rectangle().fill(outputColor).frame(width: room * output / total)
+                        if fresh > 0 {
+                            Rectangle().fill(cachedInputColor.opacity(0.42)).frame(width: room * fresh / total)
+                        }
+                        if output > 0 {
+                            Rectangle().fill(outputColor).frame(width: room * output / total)
+                        }
                     }
                 }
                 .frame(height: 7)
@@ -138,21 +144,28 @@ struct TokenLayerView: View {
                         Text(tr("(reasoning %@, counted in output)", formatTokens(reasoning)))
                     }
                 }
-                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
             }
             ForEach(Array(models), id: \.0.id) { model, tokens in
                 HStack(spacing: 8) {
-                    Text(model.label).font(.system(size: 11)).lineLimit(1).frame(width: 130, alignment: .leading)
+                    Text(model.label)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: 130, alignment: .leading)
+                        .help(model.label)
                     GeometryReader { geometry in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.08))
-                            Capsule().fill(accent).frame(width: geometry.size.width * tokens / max(largest, 1))
+                            Capsule().fill(accent).frame(width: geometry.size.width * min(1, max(0, tokens / max(largest, 1))))
                         }
                     }
                     .frame(height: 5)
+                    .accessibilityHidden(true)
                     Text(formatTokens(tokens)).font(.system(size: 11, weight: .medium)).monospacedDigit()
                         .frame(minWidth: 44, alignment: .trailing)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
     }

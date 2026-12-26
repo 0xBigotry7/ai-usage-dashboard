@@ -1,21 +1,27 @@
+import { splitAccountId } from "./accounts.mjs";
+
 // Monthly meters do not all follow the same calendar. A reset alone is an
 // end point, never a reason to assume that the cycle started a month ago.
 const DAY = 86_400_000;
 const OFFSET_ALLOWANCE = 2 * 3_600_000;
 export const MAX_MONTH = 31 * DAY + OFFSET_ALLOWANCE;
+export const MAX_ISO_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 const UTC_MONTHS = new Set(["github-copilot", "openrouter"]);
 const SUBSCRIPTIONS = new Set(["kimi", "opencode-go"]);
 
 export function quotaTimestamp(value) {
   if (Number.isFinite(value)) {
-    return new Date(value < 10_000_000_000 ? value * 1000 : value).getTime();
+    if (value <= 0) return NaN;
+    const ms = value < 10_000_000_000 ? value * 1000 : value;
+    return ms > 0 && ms <= MAX_ISO_MS ? ms : NaN;
   }
   // Do not turn a date-only label or a zone-less local time into an instant.
   if (typeof value !== "string" ||
-      !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/i.test(value)) return NaN;
+      !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.test(value)) return NaN;
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
-  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return NaN;
-  return Date.parse(value);
+  if (year < 1970 || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return NaN;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_ISO_MS ? parsed : NaN;
 }
 
 function cycle(start, end, at, source) {
@@ -58,7 +64,9 @@ function cycleStore(database, now) {
         // or omit the fractional part. Compare instants, not their text.
         last: database.prepare(`
           SELECT captured_at, resets_at, limit_value FROM usage_history
-          WHERE provider_id=? AND window_id=? AND captured_at<=? AND julianday(resets_at) IS NOT julianday(?)
+          WHERE provider_id=? AND window_id=? AND captured_at<=?
+            AND resets_at IS NOT NULL AND julianday(resets_at) IS NOT NULL
+            AND julianday(resets_at) IS NOT julianday(?)
           ORDER BY capture_bucket DESC LIMIT 1`),
         first: database.prepare(`
           SELECT captured_at FROM usage_history
@@ -108,14 +116,15 @@ function subscriptionMonth(store, id, window, end, at) {
 }
 
 export function withBillingCycles(providers, history, now = new Date()) {
-  const time = now.getTime();
-  if (!Number.isFinite(time)) return providers;
+  if (!Array.isArray(providers)) return [];
+  const time = now instanceof Date ? now.getTime() : NaN;
+  if (!Number.isFinite(time) || time <= 0 || time > MAX_ISO_MS) return providers;
   const store = cycleStore(history?.database, time);
   return providers.map((provider) => {
     if (provider?.state !== "ready" || typeof provider.id !== "string" ||
         provider.historyOnly || provider.stale || provider.isStale ||
         !Array.isArray(provider.windows)) return provider;
-    const [base] = provider.id.split("--");
+    const { base } = splitAccountId(provider.id);
     if (!UTC_MONTHS.has(base) && !SUBSCRIPTIONS.has(base)) return provider;
     const at = quotaTimestamp(provider.updatedAt);
     if (!(at <= time)) return provider;

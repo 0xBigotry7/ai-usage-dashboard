@@ -7,10 +7,10 @@ body:
     attributes:
       value: |
         Please read [docs/provider-development.md](https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/provider-development.md)
-        for the adapter contract and the "Design rules for expansion" in
-        [docs/roadmap.md](https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/roadmap.md)
-        first. A long list of logos backed by fragile scraping is not a project
-        goal — candidates need a trustworthy data source.
+        for the adapter contract and the [Design rules for expansion](https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/roadmap.md#design-rules-for-expansion)
+        in `docs/roadmap.md` first. A long list of logos backed by fragile
+        scraping is not a project goal — candidates need a trustworthy data
+        source.
   - type: input
     id: provider-name
     attributes:
@@ -34,6 +34,7 @@ body:
       label: Is the data source documented and public?
       options:
         - Documented, public API
+        - Vendor's own official CLI usage command
         - Public but undocumented endpoint
         - Local logs / state files
         - Requires browser cookies or session scraping (unlikely to be accepted as default)

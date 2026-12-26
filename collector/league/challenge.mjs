@@ -14,10 +14,25 @@ export function seasonResult({period,rank,size,tied,local,partial=false,global=f
 
 export function recordSeason(storage,season) {
   const {key,day,rank,size,period} = season;
-  let history = {};
+  const history = {};
   try {
     const data = JSON.parse(storage.getItem(key));
-    if (data && typeof data === 'object' && !Array.isArray(data)) history = data;
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      for (const [k, v] of Object.entries(data)) {
+        if (/^\d{4}-\d{2}(-\d{2})?$/.test(k) && v && typeof v === 'object' &&
+            Number.isSafeInteger(v.rank) && v.rank >= 1 &&
+            Number.isSafeInteger(v.size) && v.size >= 2 &&
+            Number.isSafeInteger(v.best) && v.best >= 1) {
+          history[k] = {
+            rank: v.rank,
+            size: v.size,
+            earned: [1, 5, 10].includes(v.earned) ? v.earned : undefined,
+            previous: Number.isSafeInteger(v.previous) && v.previous >= 1 ? v.previous : undefined,
+            best: v.best,
+          };
+        }
+      }
+    }
   } catch { /* Storage may be disabled. */ }
   const old = history[period];
   const earned = [1,5,10].find(p => p === season.medal || p === old?.earned);

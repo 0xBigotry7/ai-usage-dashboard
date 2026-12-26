@@ -1,6 +1,6 @@
 import * as zlib from "node:zlib";
 import { createReadStream } from "node:fs";
-import { opendir, stat } from "node:fs/promises";
+import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
@@ -60,20 +60,30 @@ const TOKEN_EVENT_PATTERN =
 // fork/resume fields whenever they are available.
 const INHERITED_COUNTER_RATIO = 3;
 
-async function* jsonlFiles(directory) {
+// Session subfolders can be symlinks; resolve realpath so symlink cycles never
+// loop forever, and report unreadable directories instead of aborting the scan.
+async function* jsonlFiles(directory, onError, seen = new Set()) {
   let entries;
   try {
+    const real = await realpath(directory);
+    if (seen.has(real)) return;
+    seen.add(real);
     entries = await opendir(directory);
   } catch (error) {
-    if (error?.code === "ENOENT") return;
-    throw error;
+    if (error?.code !== "ENOENT") onError?.(error);
+    return;
   }
 
   for await (const entry of entries) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      yield* jsonlFiles(path);
-    } else if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) {
+    const isRolloutName = /\.jsonl(?:\.zst)?$/.test(entry.name);
+    const linkedFolder =
+      entry.isSymbolicLink() &&
+      !isRolloutName &&
+      (await stat(path).catch(() => null))?.isDirectory();
+    if (entry.isDirectory() || linkedFolder) {
+      yield* jsonlFiles(path, onError, seen);
+    } else if ((entry.isFile() || entry.isSymbolicLink()) && isRolloutName) {
       yield path;
     }
   }
@@ -174,7 +184,7 @@ async function* boundedJsonlLines(path, onOversizedLine) {
   if (dropped !== null) {
     onOversizedLine(dropped);
   } else if (tail) {
-    yield tail;
+    yield tail.endsWith("\r") ? tail.slice(0, -1) : tail;
   }
 }
 
@@ -187,7 +197,7 @@ async function readTokenCountRecords(path) {
   // Lines dropped for their length that may have carried usage, and events
   // dropped for an impossible count.
   let lostRecords = 0;
-  let latestQuota = null;
+  const quotaReadings = [];
 
   for await (const line of boundedJsonlLines(path, (start) => {
     if (mayCarryUsage(start)) lostRecords += 1;
@@ -236,10 +246,12 @@ async function readTokenCountRecords(path) {
     if (event.payload?.type !== "token_count") continue;
 
     const timestamp = new Date(event.timestamp).getTime();
-    // Some quota-only events have no token counters.
+    // Some quota-only events have no token counters. Keep all valid quota
+    // readings without comparing against wall-clock Date.now() so cached files
+    // stay deterministic across synthetic clocks and minor clock skew.
     const limits = event.payload.rate_limits;
     if (event.type === "event_msg" && limits && (limits.limit_id == null || limits.limit_id === "codex") &&
-        Number.isFinite(timestamp) && timestamp <= Date.now() && (!latestQuota || timestamp >= latestQuota.timestamp)) {
+        Number.isFinite(timestamp)) {
       const windows = [limits.primary, limits.secondary].flatMap((entry) => {
         const window = normalizedRateLimitWindow(entry);
         const used = entry?.used_percent;
@@ -258,7 +270,15 @@ async function readTokenCountRecords(path) {
           }
         : null;
       const planType = typeof limits.plan_type === "string" && limits.plan_type.trim() ? limits.plan_type.trim() : null;
-      if (windows.length) latestQuota = { timestamp, windows, credits, planType };
+      if (windows.length) {
+        const reading = { timestamp, windows, credits, planType };
+        const previous = quotaReadings.at(-1);
+        if (previous && previous.timestamp === timestamp) {
+          quotaReadings[quotaReadings.length - 1] = reading;
+        } else {
+          quotaReadings.push(reading);
+        }
+      }
     }
     // Left out, the running total simply continues from the event before.
     if (beyond(event.payload.info?.total_token_usage, MAX_SESSION_TOKENS) ||
@@ -315,7 +335,7 @@ async function readTokenCountRecords(path) {
       model,
     });
   }
-  return { rolloutId, parentRolloutId, records, lostRecords, latestQuota };
+  return { rolloutId, parentRolloutId, records, lostRecords, quotaReadings };
 }
 
 function cumulativeStateKey(record) {
@@ -736,11 +756,11 @@ export async function estimateCodexSessionLogTokenEstimates(
   quota = null,
   league = null,
 ) {
-  const skipEstimates = /^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CODEX_LOG_ESTIMATE || "");
+  const skipEstimates = /^(?:0|false|off|no)$/i.test((env.USAGE_HUB_CODEX_LOG_ESTIMATE || "").trim());
   if (!quota && skipEstimates) return [];
 
   const fallbackSinceMs = league?.since ?? now - WEEK_SECONDS * 1000;
-  const codexHome = env.CODEX_HOME || join(homedir(), ".codex");
+  const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
   const records = [];
   const pathsByRollout = new Map();
   const statByPath = new Map();
@@ -757,9 +777,14 @@ export async function estimateCodexSessionLogTokenEstimates(
 
   // Archiving a thread moves its rollout; the usage in it was still used.
   // Prefer the newest copy of a moved rollout, active on a tie.
-  for (const folder of ["sessions", "archived_sessions"]) for await (const path of jsonlFiles(join(codexHome, folder))) {
+  const markUnreadableDir = () => {
+    coverageIncomplete = true;
+  };
+  const seenDirs = new Set();
+  for (const folder of ["sessions", "archived_sessions"]) for await (const path of jsonlFiles(join(codexHome, folder), markUnreadableDir, seenDirs)) {
     try {
       const metadata = await stat(path);
+      if (!metadata.isFile()) continue;
       const id = rolloutIdForPath(path);
       const existing = pathsByRollout.get(id);
       if (existing) {
@@ -817,9 +842,17 @@ export async function estimateCodexSessionLogTokenEstimates(
         }
       }
       visitedPaths.add(path);
-      const reading = result.latestQuota;
-      if (quota && reading && reading.timestamp <= now && (!quota.latest || reading.timestamp > quota.latest.timestamp)) {
-        quota.latest = reading;
+      if (quota && result.quotaReadings?.length) {
+        let best = null;
+        for (let index = result.quotaReadings.length - 1; index >= 0; index -= 1) {
+          const candidate = result.quotaReadings[index];
+          if (candidate.timestamp <= now && (!best || candidate.timestamp > best.timestamp)) {
+            best = candidate;
+          }
+        }
+        if (best && (!quota.latest || best.timestamp > quota.latest.timestamp)) {
+          quota.latest = best;
+        }
       }
       for (const record of result.records) records.push(record);
       lostRecordCount += result.lostRecords;

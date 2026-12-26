@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { HistoryStore, estimateBalanceSpend, withBalanceSpend } from "../collector/history.mjs";
+import { createHistoryStore, HistoryStore, estimateBalanceSpend, withBalanceSpend } from "../collector/history.mjs";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -121,4 +124,81 @@ test("estimates reject invalid summaries and never report negative time left", (
   for (const extra of [{ amount: Infinity }, { amount: -1 }, { periodSeconds: NaN }, { periodSeconds: -1 }]) {
     assert.equal(estimateBalanceSpend(source, { ...summary, ...extra }), null);
   }
+  // Tiny sub-millionth spend rounds perDay to 0 and must not emit a trillion-day runway.
+  const tiny = estimateBalanceSpend({ value: 100, unit: "USD" }, { amount: 1e-10, since: iso(now - day), periodSeconds: 86400 });
+  assert.equal(tiny.perDay, 0);
+  assert.equal(tiny.runwayDays, null);
+});
+
+test("out-of-range percentages are stored as null and future/6-digit-year cursors never dump history", t => {
+  const history = memory(t);
+  history.save([
+    card("codex", now - 2 * hour, [week(-5), quota("five_hour", 150, now + hour)]),
+    card("claude", now - hour, [week(-0), quota("five_hour", 42, now + hour)]),
+  ], current);
+  const rows = history.recent(24);
+  assert.equal(rows.find(p => p.providerId === "codex" && p.windowId === "weekly").usedPercent, null);
+  assert.equal(rows.find(p => p.providerId === "codex" && p.windowId === "five_hour").usedPercent, null);
+  assert.equal(Object.is(rows.find(p => p.providerId === "claude" && p.windowId === "weekly").usedPercent, 0), true);
+
+  // A 6-digit year sorts before "2026-..." in ASCII; recent() must return [] instead of all rows.
+  assert.deepEqual(history.recent(1, "+033658-09-27T01:46:40.000Z"), []);
+  assert.deepEqual(history.recent(24, "2099-01-01T00:00:00.000Z"), []);
+  assert.equal(history.recent(-5).length, rows.length);
+  assert.equal(history.balanceSpend("deepseek", -5, null), null);
+});
+
+test("corrupt or truncated databases fall back safely and concurrent WAL writers coexist", t => {
+  const dir = mkdtempSync(join(tmpdir(), "usage-history-torture-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(console, "warn", () => {});
+
+  for (const [name, payload] of [
+    ["truncated.db", Buffer.from("SQLite format 3\0").subarray(0, 10)],
+    ["corrupt-page.db", Buffer.concat([Buffer.from("SQLite format 3\0"), Buffer.alloc(4096, 0xff)])],
+  ]) {
+    const file = join(dir, name);
+    writeFileSync(file, payload);
+    const store = createHistoryStore(file);
+    assert.equal(store instanceof HistoryStore, false);
+    store.save([card("codex", now, [week(10)])], current);
+    assert.deepEqual(store.recent(24), []);
+    store.close();
+  }
+
+  const shared = join(dir, "concurrent.db");
+  const writerA = new HistoryStore(shared);
+  const writerB = new HistoryStore(shared);
+  t.after(() => { writerA.close(); writerB.close(); });
+  for (let i = 0; i < 20; i++) {
+    const at = now - (20 - i) * 5 * minute;
+    writerA.save([card("codex", at, [week(i)])], new Date(at));
+    writerB.save([card("claude", at, [week(i + 1)])], new Date(at));
+  }
+  assert.equal(writerA.recent(24).length, 40);
+  // Idempotent close must not throw when called twice.
+  writerA.close();
+  writerA.close();
+});
+
+test("HistoryStore restricts usage.db and WAL/SHM sibling permissions to 0600", { skip: process.platform === "win32" }, t => {
+  const dir = mkdtempSync(join(tmpdir(), "usage-history-mode-"));
+  chmodSync(dir, 0o755);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbFile = join(dir, "usage.db");
+  const store = new HistoryStore(dbFile);
+  t.after(() => store.close());
+  store.save([card("codex", now, [week(25)])], current);
+  assert.equal(statSync(dbFile).mode & 0o777, 0o600);
+  for (const suffix of ["-wal", "-shm"]) {
+    if (existsSync(`${dbFile}${suffix}`)) {
+      assert.equal(statSync(`${dbFile}${suffix}`).mode & 0o777, 0o600, suffix);
+    }
+  }
+  store.close();
+  // Re-opening a loose pre-existing DB file tightens it back to 0600.
+  chmodSync(dbFile, 0o644);
+  const reopened = new HistoryStore(dbFile);
+  t.after(() => reopened.close());
+  assert.equal(statSync(dbFile).mode & 0o777, 0o600);
 });

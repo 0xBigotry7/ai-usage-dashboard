@@ -1,6 +1,53 @@
 import AppKit
+import Darwin
 import SwiftUI
 import WidgetKit
+
+// Writes sensitive local data (API keys, cached snapshots) with owner-only
+// 0600 permissions from creation through atomic rename, ensuring parent
+// directory permissions stay owner-only (0700) and leaving no partial file or
+// world-readable window.
+func writePrivateAtomically(_ data: Data, to file: URL) throws {
+    let manager = FileManager.default
+    let parent = file.deletingLastPathComponent()
+    try manager.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+    let temporary = parent.appendingPathComponent(".\(file.lastPathComponent).tmp-" + UUID().uuidString)
+    defer { try? manager.removeItem(at: temporary) }
+    let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+    guard fd >= 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    var closed = false
+    defer { if !closed { _ = Darwin.close(fd) } }
+    guard Darwin.fchmod(fd, S_IRUSR | S_IWUSR) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    try data.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var remaining = raw.count
+        var offset = 0
+        while remaining > 0 {
+            let written = Darwin.write(fd, base.advanced(by: offset), remaining)
+            if written < 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            offset += written
+            remaining -= written
+        }
+    }
+    guard Darwin.fsync(fd) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    closed = true
+    guard Darwin.close(fd) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    guard Darwin.rename(temporary.path, file.path) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}
 
 // The settings the app shares with the collector, in
 // ~/.usage-hub/desktop-connections.json: which sources are on, how each is
@@ -106,18 +153,35 @@ final class DesktopPreferences: ObservableObject {
     @Published private(set) var choices = DesktopChoices()
     @Published var issue: String?
     let catalog: [SourceSetup]
-    private let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".usage-hub/desktop-connections.json")
+    private let file: URL
+    private let onSave: () -> Void
     // Set when the file is there but can't be read. Saving is refused from then
     // on: writing the defaults over it would wipe the user's keys.
     private var unreadable = false
 
-    init() {
-        let paths = [Bundle.main.resourceURL?.appendingPathComponent("collector/desktop-sources.json"),
-                     URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("collector/desktop-sources.json")]
-        catalog = paths.compactMap { $0 }.lazy.compactMap { url in
-            try? JSONDecoder().decode([SourceSetup].self, from: Data(contentsOf: url))
-        }.first ?? []
+    init(
+        file: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".usage-hub/desktop-connections.json"),
+        catalog: [SourceSetup]? = nil,
+        onSave: @escaping () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: "AIUsageQuotaPools") }
+    ) {
+        self.file = file
+        self.onSave = onSave
+        if let catalog {
+            self.catalog = catalog
+        } else {
+            let paths = [Bundle.main.resourceURL?.appendingPathComponent("collector/desktop-sources.json"),
+                         URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("collector/desktop-sources.json")]
+            self.catalog = paths.compactMap { $0 }.lazy.compactMap { url in
+                try? JSONDecoder().decode([SourceSetup].self, from: Data(contentsOf: url))
+            }.first ?? []
+        }
         if FileManager.default.fileExists(atPath: file.path) {
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+               attrs[.type] as? FileAttributeType == .typeRegular,
+               let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue,
+               (perms & 0o077) != 0 {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
             do {
                 choices = try JSONDecoder().decode(DesktopChoices.self, from: Data(contentsOf: file))
                 if choices.version != 1 { throw CocoaError(.fileReadUnknown) }
@@ -142,23 +206,13 @@ final class DesktopPreferences: ObservableObject {
         guard !unreadable else { return false }
         var updated = choices
         change(&updated)
-        let manager = FileManager.default
-        let parent = file.deletingLastPathComponent()
-        let temporary = parent.appendingPathComponent(".desktop-" + UUID().uuidString)
-        defer { try? manager.removeItem(at: temporary) }
         do {
-            try manager.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            guard manager.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            let handle = try FileHandle(forWritingTo: temporary)
-            defer { try? handle.close() }
-            try handle.write(contentsOf: JSONEncoder().encode(updated))
-            try handle.synchronize()
-            guard rename(temporary.path, file.path) == 0 else { throw POSIXError(.EIO) }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try writePrivateAtomically(encoder.encode(updated), to: file)
             choices = updated
             issue = nil
-            WidgetCenter.shared.reloadTimelines(ofKind: "AIUsageQuotaPools")
+            onSave()
             return true
         } catch {
             issue = tr("Could not save the private connection settings.")

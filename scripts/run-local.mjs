@@ -41,6 +41,11 @@ function stop(exitCode = 0) {
 }
 
 for (const child of children) {
+  child.on("error", (error) => {
+    if (stopping) return;
+    console.error(`Could not start local service: ${error.message}`);
+    stop(1);
+  });
   // Neither service ends by itself, so one that does has failed, whatever
   // status it leaves with.
   child.on("exit", (code, signal) => {

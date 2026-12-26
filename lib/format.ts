@@ -6,16 +6,34 @@ import type { BalanceSpend, Provider } from "./usage-types";
 const LOCALE = "en-US";
 
 // Dates read in English as well, but 14:30 against 2:30 PM stays the reader's
-// own habit.
+// own habit. Cache formatters to avoid reconstructing Intl instances per card.
+let cachedHourCycle: Intl.DateTimeFormatOptions["hourCycle"];
+let hourCycleResolved = false;
+const dateFormatCache = new Map<string, Intl.DateTimeFormat>();
+
+function resolveHourCycle() {
+  if (!hourCycleResolved) {
+    cachedHourCycle = new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+    }).resolvedOptions().hourCycle as Intl.DateTimeFormatOptions["hourCycle"];
+    hourCycleResolved = true;
+  }
+  return cachedHourCycle;
+}
+
 function dateFormat(options: Intl.DateTimeFormatOptions) {
-  const hourCycle = options.hour
-    ? new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions()
-        .hourCycle
-    : undefined;
-  return new Intl.DateTimeFormat(LOCALE, { ...options, hourCycle });
+  const key = JSON.stringify(options);
+  let formatter = dateFormatCache.get(key);
+  if (!formatter) {
+    const hourCycle = options.hour ? resolveHourCycle() : undefined;
+    formatter = new Intl.DateTimeFormat(LOCALE, { ...options, hourCycle });
+    dateFormatCache.set(key, formatter);
+  }
+  return formatter;
 }
 
 export function clamp(value: number) {
+  if (Number.isNaN(value)) return 0;
   return Math.max(0, Math.min(100, value));
 }
 
@@ -24,56 +42,102 @@ export function clamp(value: number) {
  * to all of it: 0.4% left is not "0% remaining".
  */
 export function formatPercent(value: number | null, maximumFractionDigits = 0) {
-  if (value === null) return "—";
+  if (value === null || !Number.isFinite(value)) return "—";
+  const normalized = value === 0 ? 0 : value;
   if (maximumFractionDigits === 0) {
-    const rounded = Math.round(value);
-    if (rounded === 0 && value > 0) return "<1%";
-    if (rounded === 100 && value < 100) return ">99%";
-    return `${rounded}%`;
+    const rounded = Math.round(normalized);
+    if (rounded === 0 && normalized > 0) return "<1%";
+    if (rounded === 100 && normalized < 100) return ">99%";
+    return `${rounded === 0 ? 0 : rounded}%`;
   }
-  return `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits }).format(value)}%`;
+  return `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits }).format(normalized)}%`;
 }
 
 export function formatNumber(value: number | null) {
-  if (value === null) return "—";
+  if (value === null || !Number.isFinite(value)) return "—";
+  const normalized = value === 0 ? 0 : value;
   return new Intl.NumberFormat(LOCALE, {
-    maximumFractionDigits: value % 1 ? 1 : 0,
-  }).format(value);
+    maximumFractionDigits: normalized % 1 ? 1 : 0,
+  }).format(normalized);
 }
 
 export function formatTokens(value: number | null) {
-  if (value === null) return "—";
+  if (value === null || !Number.isFinite(value)) return "—";
+  const normalized = value === 0 ? 0 : value;
+  const magnitude = Math.abs(normalized);
   return new Intl.NumberFormat(LOCALE, {
-    notation: value >= 10_000 ? "compact" : "standard",
-    maximumFractionDigits: value >= 1_000_000 ? 2 : 1,
-  }).format(value);
+    notation: magnitude >= 10_000 ? "compact" : "standard",
+    maximumFractionDigits: magnitude >= 1_000_000 ? 2 : 1,
+  }).format(normalized);
 }
 
 export function exactTokens(value: number) {
-  return `${new Intl.NumberFormat(LOCALE).format(value)} tokens`;
+  if (!Number.isFinite(value)) return "—";
+  const normalized = value === 0 ? 0 : value;
+  return `${new Intl.NumberFormat(LOCALE).format(normalized)} tokens`;
 }
 
-// Units that are money. Any other is a name the source made up.
-const CURRENCIES = new Set(["USD", "CNY"]);
+// ISO-4217 currencies supported by the runtime. Non-ISO 3-letter units (such
+// as "PTS" or "RPM") stay plain counts rather than turning into "PTS 10.00".
+const ISO_CURRENCIES: ReadonlySet<string> | null = (() => {
+  try {
+    return typeof Intl.supportedValuesOf === "function"
+      ? new Set(Intl.supportedValuesOf("currency"))
+      : null;
+  } catch {
+    return null;
+  }
+})();
 
 /**
- * Money always shows its cents: one decimal would turn $1.52 into $1.5 and a
- * ¥0.04 spend into ¥0. An overdrawn balance reads -$3.20. Credits and bare
- * counts keep the short form.
+ * Money always shows its minor units: one decimal would turn $1.52 into $1.5
+ * and €42.80 into 42.8 EUR. An overdrawn balance reads -$3.20. Credits and
+ * bare counts keep the short form.
  */
 export function formatBalance(value: number, unit: string) {
-  const normalizedUnit = unit.toUpperCase();
-  if (CURRENCIES.has(normalizedUnit)) {
-    return new Intl.NumberFormat(LOCALE, {
-      style: "currency",
-      currency: normalizedUnit,
-      // "¥", not "CN¥".
-      currencyDisplay: "narrowSymbol",
-    }).format(value);
+  if (!Number.isFinite(value)) return "—";
+  const normalized = value === 0 ? 0 : value;
+  const normalizedUnit = (unit || "").trim().toUpperCase();
+  if (
+    /^[A-Z]{3}$/.test(normalizedUnit) &&
+    (ISO_CURRENCIES === null || ISO_CURRENCIES.has(normalizedUnit))
+  ) {
+    try {
+      return new Intl.NumberFormat(LOCALE, {
+        style: "currency",
+        currency: normalizedUnit,
+        // "¥", not "CN¥"; "$", not "CA$".
+        currencyDisplay: "narrowSymbol",
+      }).format(normalized);
+    } catch {
+      // Fall through to plain number + unit when currency is unsupported.
+    }
   }
   const suffix =
     !normalizedUnit || normalizedUnit === "CREDITS" ? "" : ` ${normalizedUnit}`;
-  return `${formatNumber(value)}${suffix}`;
+  return `${formatNumber(normalized)}${suffix}`;
+}
+
+/** Compact duration without leading "in", for projections like "~1d 18h". */
+export function formatShortDuration(durationMs: number) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return "—";
+  const minutes = Math.max(1, Math.floor(durationMs / 60_000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const restMinutes = minutes % 60;
+  if (days > 0) return hours ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return restMinutes ? `${hours}h ${restMinutes}m` : `${hours}h`;
+  return `${restMinutes}m`;
+}
+
+/** Percentage burn-rate allowance ("4.6%", "12%", "<0.1%"). */
+export function formatPaceRate(value: number) {
+  if (!Number.isFinite(value) || value < 0) return "—";
+  if (value === 0) return "0%";
+  if (value < 0.1) return "<0.1%";
+  return `${new Intl.NumberFormat(LOCALE, {
+    maximumFractionDigits: value >= 10 ? 0 : 1,
+  }).format(value)}%`;
 }
 
 /**
@@ -196,6 +260,7 @@ export function formatUpdated(value: string | null) {
 }
 
 export function formatClock(date: Date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "--:--";
   // "9:58 PM" on a 12-hour clock; a 24-hour one keeps "09:58".
   return dateFormat({ hour: "numeric", minute: "2-digit" }).format(date);
 }

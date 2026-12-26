@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   durationToWindow,
   expectAnswer,
-  fetchJson,
   HUB_VERSION,
   numberOrNull,
   providerError,
@@ -12,6 +11,11 @@ import {
   toIsoTime,
   usagePercent,
 } from "../shared.mjs";
+import {
+  fetchProviderJson,
+  isSafeHeaderValue,
+  withRetryAfter,
+} from "../provider-refresh.mjs";
 import { estimateWeeklyQuotaTokens } from "../quota-estimate.mjs";
 import { providerMonth } from "../billing-cycle.mjs";
 
@@ -47,10 +51,10 @@ function durationInSeconds(window) {
   // TIME_UNIT_MILLISECOND as seconds (a 1000x error).
   const secondsPerUnit = SECONDS_BY_TIME_UNIT.get(normalized);
   if (!secondsPerUnit) {
-    if (!warnedUnknownTimeUnits.has(unit)) {
+    if (!warnedUnknownTimeUnits.has(unit) && warnedUnknownTimeUnits.size < 50) {
       warnedUnknownTimeUnits.add(unit);
       console.warn(
-        `Kimi usage API returned unrecognized time unit "${window?.timeUnit}"; skipping that quota window.`,
+        `Kimi usage API returned unrecognized time unit "${String(window?.timeUnit ?? "").slice(0, 40)}"; skipping that quota window.`,
       );
     }
     return null;
@@ -78,10 +82,14 @@ export function normalizeKimiUsage(
 ) {
   const limits = payload?.limits ?? [];
   const quotaUsages =
-    payload?.usages && typeof payload.usages === "object"
+    payload?.usages && typeof payload.usages === "object" && !Array.isArray(payload.usages)
       ? payload.usages
       : null;
-  expectAnswer(Array.isArray(limits) && (quotaUsages || payload?.usage || payload?.limits));
+  const accountUsage =
+    payload?.usage && typeof payload.usage === "object" && !Array.isArray(payload.usage)
+      ? payload.usage
+      : null;
+  expectAnswer(Array.isArray(limits) && Boolean(quotaUsages || accountUsage || payload?.limits));
   const windows = [];
 
   const fromRatio = (entry) => {
@@ -102,7 +110,7 @@ export function normalizeKimiUsage(
 
   if (quotaUsages) {
     const addUsageWindow = (entry, descriptor) => {
-      if (!entry) return;
+      if (!entry || typeof entry !== "object") return;
       const detail = fromRatio(entry);
       if (detail) windows.push({ ...detail, ...descriptor });
     };
@@ -123,9 +131,9 @@ export function normalizeKimiUsage(
   }
 
   if (!windows.length) {
-    if (payload.usage) {
+    if (accountUsage) {
       windows.push(
-        normalizeDetail(payload.usage, {
+        normalizeDetail(accountUsage, {
           id: "weekly",
           label: "Weekly",
           durationSeconds: 604_800,
@@ -135,7 +143,7 @@ export function normalizeKimiUsage(
 
     for (const limit of limits) {
       const durationSeconds = durationInSeconds(limit?.window);
-      if (!durationSeconds || !limit?.detail) continue;
+      if (!durationSeconds || !limit?.detail || typeof limit.detail !== "object") continue;
       windows.push(
         normalizeDetail(limit.detail, durationToWindow(durationSeconds)),
       );
@@ -172,29 +180,35 @@ export function normalizeKimiUsage(
 // The CLI renews it; the collector never does, or the two would end each
 // other's session.
 async function readCliCredential(env) {
-  const kimiHome = env.KIMI_CODE_HOME || join(homedir(), ".kimi-code");
+  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(homedir(), ".kimi-code");
   try {
     const credential = await readJson(
       join(kimiHome, "credentials", "kimi-code.json"),
     );
-    const expiresAt = Number(credential?.expires_at);
+    const token = typeof credential?.access_token === "string"
+      ? credential.access_token.trim()
+      : "";
+    const rawExpiry = Number(credential?.expires_at);
+    const expiresAt = rawExpiry >= 10_000_000_000 ? rawExpiry / 1000 : rawExpiry;
     if (
-      !credential?.access_token ||
+      !token ||
+      !isSafeHeaderValue(token) ||
       !Number.isFinite(expiresAt) ||
       expiresAt <= Date.now() / 1000 + 60
     ) {
       return null;
     }
-    return credential.access_token;
+    return token;
   } catch {
     return null;
   }
 }
 
 async function readDeviceId(env) {
-  const kimiHome = env.KIMI_CODE_HOME || join(homedir(), ".kimi-code");
+  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(homedir(), ".kimi-code");
   try {
-    return (await readFile(join(kimiHome, "device_id"), "utf8")).trim();
+    const id = (await readFile(join(kimiHome, "device_id"), "utf8")).trim();
+    return isSafeHeaderValue(id, { maxLength: 128 }) ? id : null;
   } catch {
     return null;
   }
@@ -227,6 +241,20 @@ function usageEndpoint(rawBase) {
 export async function collectKimiUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const apiKey = env.KIMI_CODE_API_KEY?.trim();
+  if (apiKey && !isSafeHeaderValue(apiKey)) {
+    return {
+      ...providerError(
+        KIMI,
+        new Error("KIMI_CODE_API_KEY contains invalid characters. Re-copy the key without spaces or line breaks."),
+        "Kimi Code API Key",
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+      tokenEstimates: [],
+    };
+  }
   const cliToken = apiKey ? null : await readCliCredential(env);
   const token = apiKey || cliToken;
   const source = apiKey ? "Kimi Code API Key" : "Kimi CLI temporary session";
@@ -268,7 +296,7 @@ export async function collectKimiUsage(env = process.env) {
   try {
     const deviceId = await readDeviceId(env);
 
-    const payload = await fetchJson(endpoint, {
+    const payload = await fetchProviderJson(endpoint, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/json",
@@ -284,10 +312,10 @@ export async function collectKimiUsage(env = process.env) {
     });
     return withQuotaEstimate(provider, env);
   } catch (error) {
-    return {
+    return withRetryAfter({
       ...providerError(KIMI, error, source, updatedAt),
       tokenUsage: null,
       tokenEstimates: [],
-    };
+    }, error);
   }
 }

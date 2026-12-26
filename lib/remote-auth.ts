@@ -11,8 +11,12 @@ type RuntimeSecrets = {
   VIEW_TOKEN?: string;
 };
 
-function runtimeSecrets() {
-  return process.env as RuntimeSecrets;
+function runtimeSecrets(): RuntimeSecrets {
+  const env = process.env as RuntimeSecrets;
+  return {
+    INGEST_TOKEN: env.INGEST_TOKEN?.trim() || undefined,
+    VIEW_TOKEN: env.VIEW_TOKEN?.trim() || undefined,
+  };
 }
 
 function parseCookie(header: string | null, name: string) {
@@ -82,11 +86,74 @@ export async function isIngestAuthorized(request: Request) {
   const ingestToken = runtimeSecrets().INGEST_TOKEN;
   if (!ingestToken) return false;
   const authorization = request.headers.get("authorization") || "";
-  const token = authorization.startsWith("Bearer ")
-    ? authorization.slice("Bearer ".length).trim()
-    : "";
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  const token = match ? match[1].trim() : "";
   if (!token) return false;
   return secureEqual(token, ingestToken);
+}
+
+/**
+ * Defense-in-depth CSRF check for cookie-authenticated mutations. Requests from
+ * another site carry a mismatched Origin or Sec-Fetch-Site: cross-site; same-
+ * origin browser fetches and non-browser clients pass.
+ */
+export function isSameOriginRequest(request: Request) {
+  const secFetchSite = request.headers.get("sec-fetch-site")?.toLowerCase();
+  if (secFetchSite === "cross-site") return false;
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  try {
+    return origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
+export type BoundedTextResult =
+  | { ok: true; text: string }
+  | { ok: false; error: "payload_too_large" | "invalid_body" };
+
+/**
+ * Reads a UTF-8 request body while enforcing a hard byte cap on the stream so
+ * chunked uploads without Content-Length cannot exhaust Worker memory.
+ */
+export async function readBoundedText(
+  request: Request,
+  maxBytes: number,
+): Promise<BoundedTextResult> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null) {
+    const trimmed = declared.trim();
+    if (/^\d+$/.test(trimmed) && Number(trimmed) > maxBytes) {
+      return { ok: false, error: "payload_too_large" };
+    }
+  }
+  if (!request.body) return { ok: true, text: "" };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, error: "payload_too_large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, error: "invalid_body" };
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
 }
 
 export async function viewerCookie() {
@@ -97,5 +164,5 @@ export async function viewerCookie() {
 }
 
 export function expiredViewerCookie() {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }

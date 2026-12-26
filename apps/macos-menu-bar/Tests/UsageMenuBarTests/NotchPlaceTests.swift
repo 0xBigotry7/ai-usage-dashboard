@@ -63,4 +63,30 @@ final class NotchPlaceTests: XCTestCase {
         XCTAssertEqual(NotchMode.stored("off", notched: true, legacy: true), .off)
         XCTAssertEqual(NotchMode.stored("always", notched: false, legacy: false), .always)
     }
+
+    func testOffCentreOrTransientNotchGeometryStaysInsideScreenBounds() {
+        // Off-centre auxiliary widths must never let the open sheet overhang the screen's edges.
+        let skewed = NotchPlace(
+            frame: CGRect(x: 100, y: 0, width: 1200, height: 900),
+            visibleFrame: CGRect(x: 100, y: 0, width: 1200, height: 868),
+            safeTop: 32,
+            left: CGRect(x: 100, y: 868, width: 150, height: 32),
+            right: CGRect(x: 450, y: 868, width: 850, height: 32)
+        )
+        let panelWidth: CGFloat = 1000
+        let centerX = skewed.clampedPanelMidX(panelWidth: panelWidth, inset: 12)
+        XCTAssertGreaterThanOrEqual(centerX - panelWidth / 2, 100 + 12)
+        XCTAssertLessThanOrEqual(centerX + panelWidth / 2, 1300 - 12)
+
+        // Transient resolution switch where old auxiliary widths exceed the new frame falls back safely.
+        let transient = NotchPlace(
+            frame: CGRect(x: 0, y: 0, width: 1024, height: 768),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1024, height: 744),
+            safeTop: 32,
+            left: CGRect(x: 0, y: 744, width: 700, height: 32),
+            right: CGRect(x: 900, y: 744, width: 700, height: 32)
+        )
+        XCTAssertFalse(transient.hasNotch)
+        XCTAssertEqual(transient.midX, 512)
+    }
 }

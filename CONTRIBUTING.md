@@ -67,8 +67,8 @@ matters. Plain sentences; no restating the line below.
   logs, home-directory paths, or deployment resource IDs.
 - Do not estimate a missing quota percentage.
 - Label inferred reset times and token values as estimates.
-- Update `docs/attribution.md` when adapting logic, design, or code from another
-  project.
+- Update `docs/attribution.md` and `THIRD_PARTY_NOTICES.md` when adapting logic,
+  design, data, or code from another project.
 - When a user would notice the change, update `CHANGELOG.md` and the README, and
   the Chinese versions (`README.zh-CN.md`,
   `apps/macos-menu-bar/README.zh-CN.md`) with it.

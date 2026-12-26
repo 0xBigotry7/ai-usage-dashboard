@@ -97,7 +97,7 @@ its plan's card and its own source is marked `mergedInto`.
 | `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise, and only what is newer than `since` when that is given. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
 | `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
 | `GET /api/widget` | the desktop widget | a short list: name, percentage left, reset, staleness, and the language to use |
-| `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand. Returns 503 if history is unavailable |
+| `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand; any request from a web page is refused. Returns 503 if history is unavailable |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
 | `GET /league/…` | AI Usage League | its web page, scripts and the offline model catalog |
@@ -194,11 +194,13 @@ in `apps/macos-menu-bar/Sources/UsageMenuBar`:
 | --- | --- |
 | `UsageMenuBarApp.swift` | App delegate, data model, the panel and its pages, the status item |
 | `CollectorSupervisor.swift` | Starting, checking and restarting the bundled collector |
-| `GaugeModel.swift`, `GaugeViews.swift` | The rings of a card: what to draw, and drawing it |
+| `GaugeModel.swift`, `GaugeViews.swift`, `GaugeInspection.swift` | The rings of a card: what to draw, drawing it, and hover inspection |
+| `QuotaPace.swift`, `QuotaPaceText.swift` | Time markers on quota rings and even-pace comparisons |
 | `CardRail.swift`, `CardReorder.swift`, `CardStack.swift` | The row of cards, dragging them, several accounts in one place |
 | `NotchPanel.swift`, `NotchPlace.swift`, `AudioActivity.swift` | The notch panel, when it shows, and when it makes way |
 | `WindowSidebar.swift`, `SidebarWidth.swift` | The window's sidebar |
-| `UsageHistory.swift`, `TokenViews.swift`, `MenuPresentation.swift` | Trends, token totals, prepaid balances |
+| `UsageHistory.swift`, `UsageTimestamp.swift`, `TokenViews.swift`, `MenuPresentation.swift` | Trends, ISO timestamp validation, token totals, prepaid balances |
+| `ResetCalendarPage.swift` and the other `Reset*.swift` | Reset calendar, local recovery matching, and the opt-in public reset feed |
 | `SettingsPage.swift`, `SourcesPage.swift`, `AboutLine.swift` | Settings |
 | `LeaguePage.swift` and the other `League*.swift` | [AI Usage League](league.md) |
 | `DesktopPreferences.swift`, `Accounts.swift` | The settings file shared with the collector; telling accounts apart |

@@ -158,3 +158,29 @@ test("custom long windows retain their labels and malformed dates stay off the g
   assert.equal(twoWeeks.resetsAt, null);
   assert.equal(month.cycleSource, undefined);
 });
+
+test("duplicate scoped cards, blank labels, null entries, and BiDi/surrogate branding stay clean", () => {
+  assert.deepEqual(withGauges(null), []);
+  const cards = withGauges([
+    null,
+    plan("claude", [window("weekly", 604_800, 20)]),
+    plan("claude-fable", [window("weekly", 604_800, 15)]),
+    plan("claude-fable", [window("weekly", 604_800, 30)]),
+  ]);
+  const claude = cards.find(c => c?.id === "claude");
+  assert.equal(claude.gauge.pools[0].rings.length, 2);
+
+  const blankLabel = buildGauge(plan("demo", [
+    window("custom", 14 * 86_400, -0, { label: "   ", resetDate: "2026-05-01T00:00:00Z" }),
+  ]));
+  const [ring] = blankLabel.pools[0].rings;
+  assert.equal(ring.tag, "custom");
+  assert.equal(Object.is(ring.usedPercent, 0), true);
+  assert.equal(ring.resetDate, null);
+
+  assert.deepEqual(branding(null), { name: "AI Usage Dashboard", mark: null });
+  const emojiMark = branding({ USAGE_HUB_BRAND_MARK: "a" + "🔥".repeat(10), USAGE_HUB_BRAND_NAME: "Quota\u202e\nBoard" });
+  assert.equal(emojiMark.name, "QuotaBoard");
+  assert.equal(emojiMark.mark.length, 15);
+  assert.equal(emojiMark.mark.isWellFormed(), true);
+});

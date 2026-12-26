@@ -55,4 +55,14 @@ final class QuotaPaceTests: XCTestCase {
             XCTAssertNil(QuotaPace(ring: invalid, now: now))
         }
     }
+
+    func testBillingCaptionRejectsNonFiniteOrMismatchedDurations() {
+        var infinite = ring(.infinity, used: 20, reset: "2026-02-01T00:00:00Z")
+        infinite.cycleStartAt = "2026-01-01T00:00:00Z"
+        XCTAssertNil(infinite.billingCaption)
+
+        var mismatched = ring(28 * 86_400, used: 20, reset: "2026-02-01T00:00:00Z")
+        mismatched.cycleStartAt = "2026-01-01T00:00:00Z"
+        XCTAssertNil(mismatched.billingCaption)
+    }
 }

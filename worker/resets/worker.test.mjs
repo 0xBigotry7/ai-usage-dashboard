@@ -429,3 +429,65 @@ test('twelve simulated hours include a partial outage, a total outage, restart a
   assert.equal(h.calls.length, 144 * 3 + 48 * 2);
   assert.equal(h.actions.length, 144);
 });
+
+test('alarm failure keeps the recurring alarm armed, sets error state, and recovers on next tick', async t => {
+  const h = setup(t);
+  t.mock.method(console, 'warn', () => {});
+  const originalPut = h.storage.put.bind(h.storage);
+  let failOnce = true;
+  h.storage.put = async (key, value) => {
+    if (failOnce && key === 'state' && value === 'storing') {
+      failOnce = false;
+      throw Error('transient sqlite write error');
+    }
+    return originalPut(key, value);
+  };
+  await h.alarm();
+  assert.equal(h.store.get('state'), 'error');
+  assert.equal(h.storage.due, initial + 5 * minute + 2000);
+  // Also survive a failure of the very first setAlarm call by retrying in catch.
+  const originalSetAlarm = h.storage.setAlarm.bind(h.storage);
+  let failAlarmOnce = true;
+  h.storage.setAlarm = async at => {
+    if (failAlarmOnce) {
+      failAlarmOnce = false;
+      throw Error('transient alarm error');
+    }
+    return originalSetAlarm(at);
+  };
+  await h.alarm();
+  assert.equal(h.store.get('state'), 'error');
+  assert.ok(h.storage.due > Date.now());
+  // Next alarm recovers cleanly to ready and serves 200.
+  await h.alarm();
+  assert.equal(h.store.get('state'), 'ready');
+  assert.equal((await h.request()).status, 200);
+});
+
+test('every endpoint sets X-Content-Type-Options and oversized If-None-Match does not crash or match', async t => {
+  const h = setup(t);
+  await h.alarm();
+  const tag = (await h.request()).headers.get('etag');
+  const responses = [
+    await h.request('/'),
+    await h.request(path),
+    await h.request('/healthz'),
+    await h.request('/missing'),
+    await h.request(path, 'POST'),
+    await h.request(path, 'GET', { 'If-None-Match': tag }),
+  ];
+  for (const res of responses) {
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  }
+  const hugeInm = Array(5000).fill('"x"').join(',') + ',' + tag;
+  const full = await h.request(path, 'GET', { 'If-None-Match': hugeInm });
+  assert.equal(full.status, 200);
+  // Missing a single feed key in storage during re-projection still projects all inputs cleanly.
+  h.store.delete('timeline');
+  h.store.get('si').fetched = initial - 120 * minute;
+  h.rebuild();
+  h.cache.clear();
+  h.advance(1);
+  const reprojected = await (await h.request()).json();
+  assert.equal(reprojected.inputs.timeline.status, 'unavailable');
+});

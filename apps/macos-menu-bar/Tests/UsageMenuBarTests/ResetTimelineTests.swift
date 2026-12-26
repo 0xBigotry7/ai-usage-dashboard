@@ -44,4 +44,16 @@ final class ResetTimelineTests: XCTestCase {
         XCTAssertEqual(result.map(\.date), [now.addingTimeInterval(604800)])
         XCTAssertEqual(ResetPoint.schedule(items, [], providers: [provider], now: now, period: .day).count, 0)
     }
+
+    func testExpiredPublicNoticeIsExcludedFromTimeline() throws {
+        let provider = try account("codex", 1)
+        let expired = ResetNotice(id: "expired-post", provider: "codex", kind: .full,
+                                  announcedAt: now.addingTimeInterval(-3600),
+                                  scheduled: now.addingTimeInterval(7200),
+                                  observedAt: nil,
+                                  expires: now.addingTimeInterval(-1),
+                                  provisional: true, link: nil, sources: ["si", "codex"],
+                                  conflict: false, signalScore: 95)
+        XCTAssertTrue(ResetPoint.schedule([], [expired], providers: [provider], now: now, period: .week).isEmpty)
+    }
 }

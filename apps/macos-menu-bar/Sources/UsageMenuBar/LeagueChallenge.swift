@@ -14,7 +14,8 @@ struct LeagueSeason: Equatable {
     let global: Bool
 
     init?(period:String, rank:Int, size:Int, tied:Int, local:Bool, partial:Bool = false, global:Bool = false) {
-        guard size > 1, size < 1_000_000_000, rank > 0, rank <= size,
+        guard period.range(of: #"^\d{4}-\d{2}(-\d{2})?$"#, options: .regularExpression) != nil,
+              size > 1, size < 1_000_000_000, rank > 0, rank <= size,
               tied > 0, tied <= size - rank + 1, local || (size >= 20 && !partial) else { return nil }
         self.period = period
         self.rank = rank
@@ -164,7 +165,7 @@ struct LeagueChallenge: View {
     var body: some View {
         let badge = LeagueInsignia(medal:season.medal)
         let previous = history[season.period]?.previous
-        let best = history.filter { $0.key <= season.period }.values.map(\.best).min() ?? season.rank
+        let best = min(season.rank, history.filter { $0.key <= season.period }.values.map(\.best).min() ?? season.rank)
         VStack(alignment:.leading,spacing:10) {
             HStack(spacing:14) {
                 badge.frame(width:94,height:94)

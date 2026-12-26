@@ -192,4 +192,45 @@ final class CardLogicRegressionTests: XCTestCase {
         XCTAssertFalse(history.failed)
         XCTAssertFalse(history.isReading(.week))
     }
+
+    func testNonFiniteValuesNeverTrapFormattersOrPaceCalculations() {
+        for bad in [Double.nan, .infinity, -.infinity] {
+            XCTAssertEqual(formatPercent(bad), "—")
+            XCTAssertEqual(formatTokens(bad), "—")
+            XCTAssertEqual(formatCompactNumber(bad), "—")
+            let window = UsageWindow(id: "weekly", label: "Weekly", durationSeconds: 604_800, usedPercent: bad,
+                                     used: nil, limit: nil, remaining: nil,
+                                     resetsAt: newYear.addingTimeInterval(302_400).ISO8601Format(), resetDate: nil)
+            XCTAssertNil(window.remainingPercent)
+            XCTAssertNil(paceForWindow(window, now: newYear))
+            var alerts = QuotaAlertLog()
+            XCTAssertFalse(alerts.isDue("p:w:80", usedPercent: bad, threshold: 80, reset: nil))
+        }
+        let infiniteDuration = UsageWindow(id: "weekly", label: "Weekly", durationSeconds: .infinity, usedPercent: 50,
+                                           used: nil, limit: nil, remaining: nil,
+                                           resetsAt: newYear.addingTimeInterval(302_400).ISO8601Format(), resetDate: nil)
+        XCTAssertNil(paceForWindow(infiniteDuration, now: newYear))
+    }
+
+    func testEmptyAccountAliasDoesNotLeaveDanglingSeparatorAndInvalidLinksAndPidsAreSafe() throws {
+        let json = Data("""
+        {"id":"codex--work","name":"Codex #2","sourceName":"Codex","shortName":"CX","accent":"#7864ff",
+         "accountNumber":2,"accountAlias":"","state":"ready","windows":[]}
+        """.utf8)
+        let provider = try JSONDecoder().decode(UsageProvider.self, from: json)
+        XCTAssertEqual(provider.nameBesideMark, "Codex")
+
+        // Deep pool paths are not treated as valid pool IDs.
+        XCTAssertEqual(AppLink(try XCTUnwrap(URL(string: "aiusage-dashboard://pool/foo/bar"))), .dashboard)
+        XCTAssertFalse(AudioActivity.isRunning(.input, pid: 0))
+        XCTAssertFalse(AudioActivity.isRunning(.output, pid: -1))
+    }
+
+    func testTinyHistoryBucketOverflowDoesNotCollapseIntoInfiniteSlot() throws {
+        let data = Data("""
+        {"points":[{"providerId":"codex","windowId":"weekly","usedPercent":25,"capturedAt":"2026-01-01T00:00:00Z"}]}
+        """.utf8)
+        let lines = try UsageHistory.decode(data, bucket: 1e-320)
+        XCTAssertTrue(lines.isEmpty)
+    }
 }

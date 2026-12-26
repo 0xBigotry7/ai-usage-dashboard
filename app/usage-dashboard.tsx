@@ -14,7 +14,7 @@ import { Topbar } from "./components/Topbar";
 import { useDashboardModel } from "./hooks/use-dashboard-model";
 import { useDashboardShortcuts } from "./hooks/use-dashboard-shortcuts";
 import { usePreferences } from "./hooks/use-preferences";
-import { stopLeagueDownloads } from "../lib/usage-load";
+import { getLocalCollectorUrl, stopLeagueDownloads } from "../lib/usage-load";
 import { useUsageData } from "./hooks/use-usage-data";
 
 /**
@@ -62,6 +62,7 @@ export function UsageDashboard({
   }, []);
   const [controlsOpen, setControlsOpen] = useState(false);
   const manageButtonRef = useRef<HTMLButtonElement>(null);
+  const leagueToggleSeqRef = useRef(0);
 
   const {
     visibleProviders,
@@ -93,6 +94,7 @@ export function UsageDashboard({
     manageButtonRef.current?.focus();
   }, []);
   const toggleLeague = useCallback((enabled: boolean) => {
+    const sequence = ++leagueToggleSeqRef.current;
     setLeagueEnabled(enabled);
     setLeagueOpen(false);
     try { localStorage.setItem("dashboard.league", enabled ? "on" : "off"); }
@@ -102,10 +104,17 @@ export function UsageDashboard({
     // The collector downloads public standings once a day after a yes in the
     // League. With the League put away, nothing on this page could
     // stop it again, so putting it away stops it.
-    void stopLeagueDownloads().then((stopped) =>
-      setLeagueDownloadsLeftOn(!stopped),
-    );
+    void stopLeagueDownloads().then((stopped) => {
+      if (leagueToggleSeqRef.current === sequence) {
+        setLeagueDownloadsLeftOn(!stopped);
+      }
+    });
   }, []);
+  const handleSignOut = useCallback(() => {
+    setControlsOpen(false);
+    setLeagueOpen(false);
+    void signOut();
+  }, [signOut]);
   // The League is served by the collector on this computer; a hosted copy
   // has nothing to frame.
   const leagueAvailable = leagueEnabled && !hosted;
@@ -116,6 +125,7 @@ export function UsageDashboard({
     displayMode,
     onRefresh: refresh,
     onToggleControls: toggleControls,
+    onOpenControls: openControls,
   });
 
   return (
@@ -146,6 +156,7 @@ export function UsageDashboard({
             <DedicatedDisplay
               data={data}
               providers={visibleProviders}
+              allProviders={data?.providers}
               hasProviders={Boolean(data?.providers.length)}
               resets={resolvedResets}
               failure={failure}
@@ -189,7 +200,7 @@ export function UsageDashboard({
                   // The answer to "off" can arrive after the League is on again.
                   leagueDownloadsLeftOn={leagueDownloadsLeftOn && !leagueEnabled}
                   onToggleLeague={toggleLeague}
-                  onSignOut={hosted ? signOut : undefined}
+                  onSignOut={hosted ? handleSignOut : undefined}
                   onClose={closeControls}
                 />
               ) : null}
@@ -198,7 +209,9 @@ export function UsageDashboard({
                 // The frame lives on the collector. When that is not there, a
                 // browser draws its own broken-page icon; say what is wrong.
                 failure && failure.kind !== "stopped" ? (
-                  <ConnectionAlert failure={failure} hosted={hosted} retrying={refreshing} onRetry={refresh} />
+                  <div id="main-content" tabIndex={-1}>
+                    <ConnectionAlert failure={failure} hosted={hosted} retrying={refreshing} onRetry={refresh} />
+                  </div>
                 ) : (
                   <iframe
                     className="league-frame"
@@ -209,7 +222,7 @@ export function UsageDashboard({
                     allow="clipboard-write; web-share"
                     // The League keeps its settings and circle keys by address,
                     // so it stays on the name this page was opened with.
-                    src={`http://${window.location.hostname === "localhost" ? "localhost" : "127.0.0.1"}:4317/league/#dashboard`}
+                    src={`${getLocalCollectorUrl(window.location.hostname)}/league/#dashboard`}
                   />
                 )
               ) : <>
@@ -228,7 +241,7 @@ export function UsageDashboard({
 
               <TokenOverview
                 providers={visibleProviders}
-                loading={!data}
+                loading={!data && !failure}
                 remote={hosted}
                 now={now}
               />
@@ -251,6 +264,7 @@ export function UsageDashboard({
                   warningThreshold={warningThreshold}
                   now={now}
                   onOpenControls={openControls}
+                  onHideProvider={toggleProvider}
                 />
               ) : null}
 
@@ -263,7 +277,11 @@ export function UsageDashboard({
               <BalanceStrip providers={prepaidProviders} now={now} />
 
               </>}
-              <DashboardFooter version={data?.collector.version} hosted={hosted} />
+              <DashboardFooter
+                version={data?.collector.version}
+                hosted={hosted}
+                shortcutsEnabled={shortcutsEnabled && !locked}
+              />
             </>
           )}
         </div>

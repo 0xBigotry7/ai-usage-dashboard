@@ -157,20 +157,28 @@ struct UsageProvider: Decodable, Identifiable {
     // Same rule as lib/provider-selectors.ts and the widget feed in
     // collector/desktop-preferences.mjs; keep the three in step.
     var isStale: Bool {
-        isStale(forExpiredWindow: primaryWindow?.isExpired() == true)
+        isStale(at: Date())
     }
 
-    func isStale(forExpiredWindow expired: Bool) -> Bool {
+    func isStale(at now: Date) -> Bool {
+        isStale(forExpiredWindow: primaryWindow?.isExpired(now: now) == true, at: now)
+    }
+
+    func isStale(forExpiredWindow expired: Bool, at now: Date = Date()) -> Bool {
         if expired || historyOnly == true { return true }
         // A manual snapshot stays valid until its window ends.
         if sourceKind == "manual" { return false }
         guard let updatedDate else { return true }
         let threshold = attentionAfterSeconds ?? (id.hasPrefix("claude") ? claudeStaleInterval : defaultStaleInterval)
-        return Date().timeIntervalSince(updatedDate) > threshold
+        return now.timeIntervalSince(updatedDate) > threshold
     }
 
     var isDegraded: Bool {
-        state != "ready" || isStale
+        isDegraded(at: Date())
+    }
+
+    func isDegraded(at now: Date) -> Bool {
+        state != "ready" || isStale(at: now)
     }
 
     var effectiveTokenEstimates: [TokenEstimate] {
@@ -194,7 +202,7 @@ struct UsageWindow: Decodable, Identifiable {
     let resetDate: String?
 
     var remainingPercent: Double? {
-        usedPercent.map { max(0, min(100, 100 - $0)) }
+        usedPercent.flatMap { $0.isFinite ? max(0, min(100, 100 - $0)) : nil }
     }
 
     func isExpired(now: Date = Date()) -> Bool {
@@ -465,12 +473,29 @@ final class UsageStore: ObservableObject {
     // from before the sleep until the minute timer comes round.
     private func readAfterWake() {
         readsAfterWake?.cancel()
+        guard !collectionStopped else {
+            readsAfterWake = nil
+            return
+        }
         readsAfterWake = Task {
             for pause in [3, 5, 7, 10, 10, 10, 10, 10, 10] {
                 try? await Task.sleep(for: .seconds(pause))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !collectionStopped else { return }
                 await refresh()
             }
+        }
+    }
+
+    func shutdown() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        firstRound?.cancel()
+        firstRound = nil
+        readsAfterWake?.cancel()
+        readsAfterWake = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
         }
     }
 
@@ -540,6 +565,8 @@ final class UsageStore: ObservableObject {
         } else {
             firstRound?.cancel()
             firstRound = nil
+            readsAfterWake?.cancel()
+            readsAfterWake = nil
             collectionStopped = true
             awaitingCollector = false
             defaults.set(true, forKey: CollectorSwitch.stoppedKey)
@@ -553,11 +580,8 @@ final class UsageStore: ObservableObject {
 
     private func keepReading() {
         guard let lastPayload else { return }
-        let url = CollectorSwitch.keptReadingURL
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try lastPayload.write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try writePrivateAtomically(lastPayload, to: CollectorSwitch.keptReadingURL)
         } catch {
             NSLog("Could not keep the last reading: %@", String(describing: error))
         }
@@ -623,7 +647,9 @@ final class UsageStore: ObservableObject {
                 : nil)
             evaluateQuotaNotifications()
         } catch {
-            if collectionStopped { return }
+            if collectionStopped || Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return
+            }
             // The collector boots alongside us and isn't listening yet for the
             // first several seconds. That's expected, not "disconnected", so
             // don't say so (or log it) until the startup wait is over.
@@ -670,10 +696,15 @@ final class UsageStore: ObservableObject {
 
     func lookForWebDashboard() async {
         guard let webDashboardURL else { return }
-        var request = URLRequest(url: webDashboardURL)
+        var request = URLRequest(url: webDashboardURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 2
-        webDashboardAnswers = (try? await URLSession.shared.data(for: request)) != nil
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse
+        else {
+            webDashboardAnswers = false
+            return
+        }
+        webDashboardAnswers = (200..<400).contains(http.statusCode)
     }
 
     func openWebDashboard() {
@@ -844,9 +875,9 @@ final class UsageStore: ObservableObject {
         let before = sentQuotaAlerts
         for provider in providers where provider.state == "ready" && !provider.lastObservation {
             for window in provider.windows where !window.isExpired() {
-                guard let percent = window.usedPercent else { continue }
+                guard let percent = window.usedPercent, percent.isFinite else { continue }
                 let key = QuotaAlertLog.key(provider: provider.id, window: window.id, threshold: notificationThreshold)
-                let reset = parseISO8601(window.resetsAt)
+                let reset = resetMoment(day: window.resetDate, time: window.resetsAt)
                 guard sentQuotaAlerts.isDue(key, usedPercent: percent, threshold: Double(notificationThreshold), reset: reset),
                       pendingNotificationKeys.insert(key).inserted else { continue }
                 deliverQuotaNotification(provider: provider, window: window, percent: percent, key: key, reset: reset)
@@ -956,6 +987,7 @@ private struct MenuBarPanel: View {
     @AppStorage(HistoryRange.preferenceKey) private var historyRange = HistoryRange.week.rawValue
     @ObservedObject private var history = UsageHistory.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let popoverWidth: CGFloat = 640
 
@@ -1220,7 +1252,15 @@ private struct MenuBarPanel: View {
             }
 
             if page == .overview {
-                ResetShortcut(showIcon: !showsSidebar, providers: store.providers) { page = .resets }
+                ResetShortcut(
+                    showIcon: !showsSidebar,
+                    providers: store.providers,
+                    openSettings: {
+                        settingsSection = .general
+                        page = .settings
+                    },
+                    open: { page = .resets }
+                )
             }
             Button {
                 Task { await store.refresh(collect: true) }
@@ -1228,11 +1268,13 @@ private struct MenuBarPanel: View {
                 Image(systemName: "arrow.clockwise")
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
-                    .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
+                    .rotationEffect(.degrees(store.isRefreshing && !reduceMotion ? 360 : 0))
                     .animation(
-                        store.isRefreshing
-                            ? .linear(duration: 0.8).repeatForever(autoreverses: false)
-                            : .default,
+                        reduceMotion
+                            ? nil
+                            : (store.isRefreshing
+                                ? .linear(duration: 0.8).repeatForever(autoreverses: false)
+                                : .default),
                         value: store.isRefreshing
                     )
             }
@@ -1639,6 +1681,7 @@ private struct PlanDetail: View {
     @AppStorage(HistoryRange.preferenceKey) private var historyRange = HistoryRange.week.rawValue
     @ObservedObject private var history = UsageHistory.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var highlighted: String?
     @State private var width: CGFloat = 0
 
@@ -1768,7 +1811,7 @@ private struct PlanDetail: View {
                     }
                     // The time left stays in one piece: a line that has to
                     // break does so before it, not inside "2 d".
-                    Text(([ringResetText(row.ring, capitalized: true)] + (resetsAt.map { $0 > Date() } == true
+                    Text(([ringResetText(row.ring, capitalized: true, now: reading.now)] + (resetsAt.map { $0 > reading.now } == true
                         ? [tr("%@ left", clock.countdown).replacingOccurrences(of: " ", with: "\u{00A0}")] : [])).joined(separator: " · "))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1921,11 +1964,11 @@ func ringResetWhen(_ ring: GaugeRing) -> String? {
     return parseISO8601(ring.resetsAt).map { resetDateTime($0) }
 }
 
-private func ringResetText(_ ring: GaugeRing, capitalized: Bool) -> String {
+private func ringResetText(_ ring: GaugeRing, capitalized: Bool, now: Date = Date()) -> String {
     guard let date = ringResetDate(ring), let when = ringResetWhen(ring) else {
         return tr(capitalized ? "Not started yet" : "not started yet")
     }
-    if date < Date() { return tr(capitalized ? "Awaiting refresh" : "awaiting refresh") }
+    if date < now { return tr(capitalized ? "Awaiting refresh" : "awaiting refresh") }
     return tr(capitalized ? "Resets %@" : "resets %@", when)
 }
 
@@ -2069,7 +2112,8 @@ struct GaugeCard: View {
     // it has room.
     private var subtitle: String {
         let plan = provider.plan ?? tr("Usage")
-        return provider.accountAlias.map { plan + " · " + $0 } ?? plan
+        if let alias = provider.accountAlias, !alias.isEmpty { return plan + " · " + alias }
+        return plan
     }
 
     // Anything that should restart the reset bar's rotation timer. Used as
@@ -2292,9 +2336,9 @@ struct GaugeCard: View {
         let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds,
                                now: reading.now, format: localizedShortDuration)
         let name = gaugeLongName(gauge, pool: row.pool, ring: row.ring)
-        let detail = [name, ringResetText(row.ring, capitalized: false)]
+        let detail = [name, ringResetText(row.ring, capitalized: false, now: reading.now)]
             + (row.ring.billingCaption.map { [$0] } ?? [])
-            + (resetsAt.map { $0 > Date() } == true ? [tr("%@ left", clock.countdown)] : [])
+            + (resetsAt.map { $0 > reading.now } == true ? [tr("%@ left", clock.countdown)] : [])
         let projection = reading.projections[row.slot]
         return HStack(spacing: 8) {
             ResetBar(share: reading.markers[row.slot]?.timeRemaining ?? clock.share,
@@ -2391,7 +2435,7 @@ struct GaugeCard: View {
                 let pace = reading.markers["\(poolIndex)-\(index)"]
                 let forecast = reading.projections["\(poolIndex)-\(index)"]?.descriptionText
                 return gaugeLongName(gauge, pool: poolIndex, ring: ring) + " " + tr("%@ remaining", formatPercent(ring.remainingPercent))
-                    + ", " + ringResetText(ring, capitalized: false)
+                    + ", " + ringResetText(ring, capitalized: false, now: reading.now)
                     + (pace.map { ", " + $0.targetText + ", " + $0.gapText } ?? "")
                     + (forecast.map { ", " + $0 } ?? "")
             }
@@ -2844,8 +2888,11 @@ private struct ModelTokenRow: View {
            let cached = model.cachedInputTokens,
            model.tokens > 0,
            cached > 0 {
-            let share = Int((cached / model.tokens * 100).rounded())
-            text += " · " + tr("%d%% cached", share)
+            let ratio = cached / model.tokens * 100
+            if ratio.isFinite, ratio >= 0, ratio <= 1_000 {
+                let share = Int(ratio.rounded())
+                text += " · " + tr("%d%% cached", share)
+            }
         }
         return text
     }
@@ -2961,9 +3008,10 @@ enum BrandAssets {
     @MainActor private static var images: [String: NSImage?] = [:]
 
     @MainActor static func image(for providerID: String) -> NSImage? {
-        if let cached = images[providerID] { return cached }
-        let image = loadImage(for: accountBaseID(providerID))
-        images[providerID] = image
+        let base = accountBaseID(providerID)
+        if let cached = images[base] { return cached }
+        let image = loadImage(for: base)
+        images[base] = image
         return image
     }
 
@@ -3021,6 +3069,7 @@ struct QuotaAlertLog: Equatable {
     // Whether a limit is due an alert at this reading. One that has fallen
     // clear of the threshold is forgotten, and alerts again when it is back.
     mutating func isDue(_ key: String, usedPercent: Double, threshold: Double, reset: Date?) -> Bool {
+        guard usedPercent.isFinite else { return false }
         guard usedPercent >= threshold else {
             if usedPercent < threshold - Self.slack { sent[key] = nil }
             return false
@@ -3056,7 +3105,7 @@ func freshnessText(_ date: Date) -> String {
 
 // French sets a narrow no-break space before the sign, as its wording does.
 func formatPercent(_ value: Double?) -> String {
-    guard let value else { return "—" }
+    guard let value, value.isFinite, abs(value) < Double(Int.max / 2) else { return "—" }
     return "\(Int(value.rounded()))" + (AppLanguage.current == .french ? "\u{202F}%" : "%")
 }
 
@@ -3076,7 +3125,10 @@ private func resetText(_ value: String?) -> String {
 // reading) sends no time, and the limit holds until that day is over.
 func resetMoment(day: String?, time: String?) -> Date? {
     guard let day = parseResetDate(day) else { return parseISO8601(time) }
-    return Calendar.current.date(byAdding: .day, value: 1, to: day)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return nil }
+    return calendar.startOfDay(for: next)
 }
 
 // The start of that day here, not in UTC: a day on its own is the user's own day,
@@ -3100,8 +3152,10 @@ func paceForWindow(
 ) -> WindowPace? {
     guard
         let percent = window.usedPercent,
+        percent.isFinite,
         percent >= 0,
         let duration = window.durationSeconds,
+        duration.isFinite,
         duration > 0,
         let resetDate = parseISO8601(window.resetsAt)
     else {
@@ -3117,7 +3171,7 @@ func paceForWindow(
     let elapsedFraction = elapsed / duration
     let projectedPercent = min(999, percent / elapsedFraction)
     // A limit not touched yet has no pace, and one used up has run its course.
-    guard projectedPercent >= 0.5, percent < 100 else { return nil }
+    guard projectedPercent.isFinite, projectedPercent >= 0.5, percent < 100 else { return nil }
     let exhaustionDate: Date?
     if percent > 0 {
         let secondsToFull = elapsed / (percent / 100)
@@ -3138,8 +3192,9 @@ func paceForWindow(
 // A moment ahead: "in 12m", "in 3.5h", or the date.
 func futureText(_ date: Date) -> String {
     let seconds = date.timeIntervalSinceNow
+    guard seconds.isFinite else { return localDateTime(date) }
     if seconds < 3_600 {
-        return tr("in %dm", max(1, Int(seconds / 60)))
+        return tr("in %dm", max(1, Int(max(0, seconds) / 60)))
     }
     if seconds < 86_400 {
         let hours = seconds / 3_600
@@ -3148,12 +3203,30 @@ func futureText(_ date: Date) -> String {
     return localDateTime(date)
 }
 
-func localDateTime(_ date: Date) -> String {
+private final class LockedFormatter<Formatter>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let formatter: Formatter
+    init(_ formatter: Formatter) { self.formatter = formatter }
+    func with<Result>(_ body: (Formatter) -> Result) -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(formatter)
+    }
+}
+
+private let localDateFormatter: LockedFormatter<DateFormatter> = {
     let formatter = DateFormatter()
-    formatter.locale = AppLanguage.current.locale
     formatter.dateStyle = .medium
     formatter.timeStyle = .short
-    return formatter.string(from: date)
+    return LockedFormatter(formatter)
+}()
+
+func localDateTime(_ date: Date) -> String {
+    let locale = AppLanguage.current.locale
+    return localDateFormatter.with { formatter in
+        formatter.locale = locale
+        return formatter.string(from: date)
+    }
 }
 
 // The dot on a card: red can't be read, orange is old, green is current.
@@ -3206,6 +3279,7 @@ func formatSpend(_ spend: UsageSpend) -> String {
 // ten thousand, then K with one decimal and M, B and T with two. The unit is
 // chosen after rounding, so 999,950 is 1M and not 1,000K.
 func formatTokens(_ value: Double) -> String {
+    guard value.isFinite else { return "—" }
     guard value >= 10_000 else { return formatCompactNumber(value, maximumFractionDigits: 0) }
     let units: [(symbol: String, size: Double, decimals: Int)] = [("K", 1e3, 1), ("M", 1e6, 2), ("B", 1e9, 2), ("T", 1e12, 2)]
     func rounded(_ unit: (symbol: String, size: Double, decimals: Int)) -> Double {
@@ -3216,13 +3290,12 @@ func formatTokens(_ value: Double) -> String {
     return formatCompactNumber(rounded(unit), maximumFractionDigits: unit.decimals) + unit.symbol
 }
 
-// NumberFormatter is expensive to create; all call sites are on the main
-// thread, so a single shared instance, set for each call to the app's language
-// and the fraction wanted, is safe here.
-private let compactNumberFormatter: NumberFormatter = {
+// NumberFormatter is expensive to create; guarding a single shared instance
+// with a lock keeps formatting fast and thread-safe from any actor or test.
+private let compactNumberFormatter: LockedFormatter<NumberFormatter> = {
     let formatter = NumberFormatter()
     formatter.numberStyle = .decimal
-    return formatter
+    return LockedFormatter(formatter)
 }()
 
 func formatCompactNumber(
@@ -3230,10 +3303,14 @@ func formatCompactNumber(
     minimumFractionDigits: Int = 0,
     maximumFractionDigits: Int = 1
 ) -> String {
-    compactNumberFormatter.locale = AppLanguage.current.locale
-    compactNumberFormatter.minimumFractionDigits = minimumFractionDigits
-    compactNumberFormatter.maximumFractionDigits = maximumFractionDigits
-    return compactNumberFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    guard value.isFinite else { return "—" }
+    let locale = AppLanguage.current.locale
+    return compactNumberFormatter.with { formatter in
+        formatter.locale = locale
+        formatter.minimumFractionDigits = minimumFractionDigits
+        formatter.maximumFractionDigits = maximumFractionDigits
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
 }
 
 private func basisLabel(_ basis: String) -> String {
@@ -3487,6 +3564,7 @@ func capturedOutput(
     process.executableURL = URL(fileURLWithPath: executablePath)
     process.arguments = arguments
     let stdout = Pipe()
+    defer { try? stdout.fileHandleForReading.close() }
     process.standardOutput = stdout
     process.standardError = FileHandle.nullDevice
     let exited = DispatchSemaphore(value: 0)
@@ -3500,7 +3578,11 @@ func capturedOutput(
         NSLog("Gave up on %@ after %.0f seconds", executablePath, timeout)
         // Process gives each child a process group of its own, so this also
         // ends whatever a login shell was stuck waiting for.
-        kill(-process.processIdentifier, SIGKILL)
+        let pid = process.processIdentifier
+        if pid > 0 {
+            kill(-pid, SIGKILL)
+            kill(pid, SIGKILL)
+        }
         return nil
     }
     guard process.terminationStatus == 0 else { return nil }
@@ -3510,7 +3592,10 @@ func capturedOutput(
     let descriptor = stdout.fileHandleForReading.fileDescriptor
     _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
     var buffer = [UInt8](repeating: 0, count: 65_536)
-    let count = read(descriptor, &buffer, buffer.count)
+    var count: Int
+    repeat {
+        count = read(descriptor, &buffer, buffer.count)
+    } while count < 0 && errno == EINTR
     guard count > 0 else { return nil }
     return String(bytes: buffer[..<count], encoding: .utf8)
 }
@@ -3525,12 +3610,16 @@ private func openCollectorLog() -> FileHandle? {
     do {
         try fileManager.createDirectory(
             at: directory,
-            withIntermediateDirectories: true
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
         )
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         let attributes = try? fileManager.attributesOfItem(atPath: logURL.path)
         let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
         if attributes == nil || size > collectorLogMaxBytes {
-            try Data().write(to: logURL)
+            try writePrivateAtomically(Data(), to: logURL)
+        } else if attributes?[.type] as? FileAttributeType == .typeRegular {
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
         }
         let handle = try FileHandle(forWritingTo: logURL)
         try handle.seekToEnd()
@@ -3575,6 +3664,7 @@ extension CollectorFailure {
 // started there would fail, or, where the other program listens on every
 // address, take the connections meant for it.
 func loopbackPortIsTaken(_ port: UInt16) -> Bool {
+    guard port > 0 else { return false }
     let descriptor = socket(AF_INET, SOCK_STREAM, 0)
     guard descriptor >= 0 else { return false }
     defer { close(descriptor) }
@@ -3592,11 +3682,19 @@ func loopbackPortIsTaken(_ port: UInt16) -> Bool {
     if connected == 0 { return true }
     guard errno == EINPROGRESS else { return false }
     // Nobody refusing within half a second is a listener too busy to accept.
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.5
     var waiting = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
-    guard poll(&waiting, 1, 500) > 0 else { return true }
+    var ready: Int32 = 0
+    while true {
+        let remainingMs = Int32(max(1, ((deadline - ProcessInfo.processInfo.systemUptime) * 1000).rounded(.up)))
+        ready = poll(&waiting, 1, remainingMs)
+        if ready < 0 && errno == EINTR && ProcessInfo.processInfo.systemUptime < deadline { continue }
+        break
+    }
+    guard ready > 0 else { return ready == 0 }
     var failure: Int32 = 0
     var length = socklen_t(MemoryLayout<Int32>.size)
-    getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &failure, &length)
+    guard getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &failure, &length) == 0 else { return false }
     return failure == 0
 }
 
@@ -3694,6 +3792,7 @@ private func launchBundledCollector(
         try process.run()
         return process
     } catch {
+        try? logHandle?.close()
         NSLog(
             "Bundled collector failed to start: %@",
             String(describing: error)
@@ -4191,10 +4290,27 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
-        if let dashboardCloseObserver { NotificationCenter.default.removeObserver(dashboardCloseObserver) }
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+            self.defaultsObserver = nil
+        }
+        if let dashboardCloseObserver {
+            NotificationCenter.default.removeObserver(dashboardCloseObserver)
+            self.dashboardCloseObserver = nil
+        }
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+            self.activeObserver = nil
+        }
+        statusUpdateCancellable?.cancel()
+        statusUpdateCancellable = nil
+        collectorStart?.cancel()
+        collectorStart = nil
         collectorHealthTimer?.invalidate()
         collectorHealthTimer = nil
+        Updater.shared.stop()
+        ResetFeed.shared.setPaused(true)
+        store.shutdown()
         notchPanel?.stop()
         collectorSupervisor?.stopBeforeQuit()
     }
@@ -4212,16 +4328,16 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         }
         collectorSupervisor = nil
         guard running else { return }
-        let recentlyStopped = collectorStoppedAt.map { Date().timeIntervalSince($0) < 10 } ?? false
+        let recentlyStopped = collectorStoppedAt.map { (0..<10).contains(Date().timeIntervalSince($0)) } ?? false
         collectorStart = Task { @MainActor [weak self] in
             // A collector told to stop a moment ago may still hold the port,
             // and a new one can't start until it lets go.
             var waited = 0
-            while recentlyStopped, waited < 10, await bundledCollectorIsHealthy() {
+            while recentlyStopped, waited < 10, !Task.isCancelled, await bundledCollectorIsHealthy() {
                 try? await Task.sleep(for: .milliseconds(500))
                 waited += 1
             }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, !self.store.collectionStopped else { return }
             self.configureBundledCollector(reportingTo: self.store)
         }
     }
@@ -4268,7 +4384,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             }
         )
         collectorSupervisor = supervisor
-        Task { @MainActor in
+        collectorStart = Task { @MainActor in
             await supervisor.start()
         }
         // This is a loopback-only liveness probe. Provider polling remains
@@ -4374,7 +4490,7 @@ enum AppLink: Equatable {
         switch url.host {
         case "settings": self = .settings
         case "notch": self = .notch
-        case "pool" where url.lastPathComponent.range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil:
+        case "pool" where url.pathComponents.count == 2 && url.lastPathComponent.range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil:
             self = .pool(url.lastPathComponent)
         default: self = .dashboard
         }

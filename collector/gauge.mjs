@@ -29,7 +29,7 @@ function span(window) {
   if (seconds >= 28 * DAY - 7200 && seconds <= MAX_MONTH / 1000) return { caption: "This month", tag: "Mo", long: "Monthly" };
   if (seconds === 7 * DAY) return { caption: "This week", tag: "Wk", long: "Weekly" };
   if (seconds === 18_000) return { caption: "This session", tag: "5h", long: "5-hour" };
-  const label = String(window.label ?? window.id ?? "Limit");
+  const label = (typeof window.label === "string" && window.label.trim()) || String(window.id ?? "Limit");
   return { caption: label, tag: label, long: label };
 }
 
@@ -40,6 +40,7 @@ function ring(source, window, scope = null) {
   const measured = ["provider", "history", "calendar"].includes(window.cycleSource) &&
     names.tag === "Mo" && (end - start) / 1000 === window.durationSeconds;
   const dayOnly = typeof window.resetDate === "string" &&
+    /^\d{4}-\d\d-\d\d$/.test(window.resetDate) &&
     Number.isFinite(quotaTimestamp(`${window.resetDate}T00:00:00Z`));
   return {
     id: scope ? `${source}:${window.id}` : String(window.id),
@@ -50,7 +51,7 @@ function ring(source, window, scope = null) {
     tag: scope ?? names.tag,
     long: scope ? `${scope} ${names.long.toLowerCase()}` : names.long,
     durationSeconds: Number.isFinite(window.durationSeconds) && window.durationSeconds > 0 ? window.durationSeconds : null,
-    usedPercent: window.usedPercent,
+    usedPercent: window.usedPercent === 0 ? 0 : window.usedPercent,
     resetsAt: Number.isFinite(end) ? (typeof window.resetsAt === "string" ? window.resetsAt : new Date(end).toISOString()) : null,
     ...(measured ? { cycleStartAt: new Date(start).toISOString(), cycleSource: window.cycleSource } : {}),
     resetDate: dayOnly ? window.resetDate : null,
@@ -81,7 +82,9 @@ export function buildGauge(provider, scopedRings = []) {
         rings: new Map(),
       });
     }
-    pools.get(key).rings.set(window.id, ring(provider.id, window));
+    const pool = pools.get(key);
+    if (!pool.brand && typeof window.groupBrand === "string") pool.brand = window.groupBrand;
+    pool.rings.set(window.id, ring(provider.id, window));
   }
   if (!pools.size) return null;
 
@@ -113,11 +116,16 @@ export function buildGauge(provider, scopedRings = []) {
 // Adds `gauge` to every source that has limits to draw, and `mergedInto` to
 // a source whose only limit now sits on another source's card.
 export function withGauges(providers) {
-  const byId = new Map(providers.map((provider) => [provider.id, provider]));
+  if (!Array.isArray(providers)) return [];
+  const byId = new Map();
+  for (const provider of providers) {
+    if (provider && typeof provider.id === "string" && provider.id) byId.set(provider.id, provider);
+  }
   const scoped = new Map();
   const merged = new Map();
   // Each account's Fable joins the card of the same account.
   for (const source of providers) {
+    if (!source || typeof source.id !== "string" || !source.id || merged.has(source.id)) continue;
     const { base, key } = splitAccountId(source.id);
     if (!Object.hasOwn(SCOPED_SOURCES, base)) continue;
     const sourceId = source.id;
@@ -136,6 +144,7 @@ export function withGauges(providers) {
     merged.set(sourceId, into);
   }
   return providers.map((provider) => {
+    if (!provider || typeof provider !== "object") return provider;
     const gauge = merged.has(provider.id) ? null : buildGauge(provider, scoped.get(provider.id));
     const card = { ...provider };
     if (gauge) card.gauge = gauge;
@@ -149,11 +158,19 @@ export function withGauges(providers) {
 // The name and mark this installation shows; the defaults are the project's.
 export function branding(env = process.env) {
   const text = (value, limit) => {
-    const trimmed = typeof value === "string" ? value.trim() : "";
-    return trimmed ? trimmed.slice(0, limit) : null;
+    if (typeof value !== "string") return null;
+    const cleaned = value.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+    if (!cleaned) return null;
+    // Slice cleanly without leaving a lone trailing UTF-16 high surrogate.
+    let bounded = cleaned.slice(0, limit);
+    if (bounded.length > 0) {
+      const last = bounded.charCodeAt(bounded.length - 1);
+      if (last >= 0xd800 && last <= 0xdbff) bounded = bounded.slice(0, -1);
+    }
+    return bounded || null;
   };
   return {
-    name: text(env.USAGE_HUB_BRAND_NAME, 40) ?? "AI Usage Dashboard",
-    mark: text(env.USAGE_HUB_BRAND_MARK, 16),
+    name: text(env?.USAGE_HUB_BRAND_NAME, 40) ?? "AI Usage Dashboard",
+    mark: text(env?.USAGE_HUB_BRAND_MARK, 16),
   };
 }

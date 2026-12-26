@@ -341,3 +341,31 @@ test("a moving deadline must stop moving once first use pins the new cycle", t =
   point(anchor + 15 * MINUTE, 2, next + 15 * MINUTE);
   assert.deepEqual(run(), []);
 });
+
+test("invalid clocks, epoch 0, far-future dates and non-numeric durations return safely and cache statements", t => {
+  const { db, point } = fixture(t);
+  point(anchor - HOUR, 60, previous);
+  point(anchor, 1, next);
+  point(anchor + 10 * MINUTE, 2, next);
+
+  for (const badNow of [null, 0, -1000, NaN, new Date(1e15), "not-a-date"]) {
+    assert.deepEqual(localResetEvents(db, [source("codex")], badNow), { events: [] });
+  }
+  assert.deepEqual(
+    localResetEvents(db, [source("codex", { windows: [{ id: "custom", durationSeconds: true }] })], now),
+    { events: [] },
+  );
+
+  let prepares = 0;
+  const wrapped = {
+    database: {
+      prepare(sql) {
+        prepares += 1;
+        return db.database.prepare(sql);
+      },
+    },
+  };
+  assert.equal(localResetEvents(wrapped, [source("codex")], now).events.length, 1);
+  assert.equal(localResetEvents(wrapped, [source("codex")], now).events.length, 1);
+  assert.equal(prepares, 1);
+});

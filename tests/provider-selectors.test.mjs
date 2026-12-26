@@ -72,12 +72,15 @@ register(`data:text/javascript,${encodeURIComponent(`
 
 const { buildCopySummary } = await import("../lib/copy-summary.ts");
 const {
-  formatAge, formatBalance, formatClock, formatCountdown, formatPercent, formatProviderBalance, formatQuotaReset, formatRunway,
-  formatSpend, formatUpdated,
+  clamp, exactTokens, formatAge, formatBalance, formatClock, formatCountdown, formatNumber, formatPaceRate, formatPercent, formatProviderBalance, formatQuotaReset, formatRunway,
+  formatShortDuration, formatSpend, formatTokens, formatUpdated,
 } = await import("../lib/format.ts");
 const {
+  buildResetLookup,
   buildTrendBars,
   describeTrend,
+  filterDisplayProviders,
+  getConfigureCommand,
   getPeakWindow,
   getPrimaryWindow,
   getTightestWindows,
@@ -91,8 +94,10 @@ const {
   riskLabel,
   sourceOf,
   staleLabel,
+  tokenPeriodLabel,
   windowRisk,
 } = await import("../lib/provider-selectors.ts");
+const { estimateNextResetAt } = await import("../lib/reset-estimate.ts");
 const { mergeRemoteProviderRows, sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 const {
   describeLoadFailure, isSignedOut, mergeHistory, nextPollDelay, readUsagePayload, requestHistory, requestUsage, stoppedCollector,
@@ -252,7 +257,12 @@ test("money keeps its cents; credits and bare counts keep the short form", () =>
     [37.5, "credits", "37.5"],
     [629.7, "", "629.7"],
     [1_000, "credits", "1,000"],
-    [12.34, "EUR", "12.3 EUR"],
+    [12.34, "EUR", "€12.34"],
+    [42.8, "EUR", "€42.80"],
+    [-42.8, "eur", "-€42.80"],
+    [15, "GBP", "£15.00"],
+    [1_200, "JPY", "¥1,200"],
+    [12.34, "PTS", "12.3 PTS"],
   ]) {
     assert.equal(formatProviderBalance({ label: "", value, unit }), expected);
   }
@@ -877,4 +887,394 @@ test("a collector that reads no source says why, over the cards it still has", (
   for (const state of ["online", "attention", "starting"]) {
     assert.equal(stoppedCollector({ collector: { version: "1", state }, providers: [] }), null);
   }
+});
+
+test("session route enforces cookie attributes, CSRF checks, IPv6 loopback, streaming size caps, and rate limiting", async (t) => {
+  const { session } = await hosted(t);
+  const origin = "https://dashboard.invalid";
+
+  // Verify HttpOnly, Secure, SameSite=Strict, Path=/, and Max-Age on login & logout cookies.
+  const ok = await session.POST(new Request(`${origin}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ code: "view-fixture" }),
+  }));
+  assert.equal(ok.status, 200);
+  const setCookie = ok.headers.get("set-cookie");
+  assert.match(setCookie, /\bHttpOnly\b/);
+  assert.match(setCookie, /\bSecure\b/);
+  assert.match(setCookie, /\bSameSite=Strict\b/);
+  assert.match(setCookie, /\bPath=\//);
+  assert.match(setCookie, /\bMax-Age=2592000\b/);
+
+  // IPv6 loopback is treated as local like localhost and 127.0.0.1.
+  const ipv6 = await session.POST(new Request("http://[::1]:3000/api/session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: "view-fixture" }),
+  }));
+  assert.equal(ipv6.status, 200);
+
+  // Cross-origin Origin or Sec-Fetch-Site: cross-site refused on both POST and DELETE.
+  for (const headers of [
+    { "content-type": "application/json", origin: "https://evil.invalid" },
+    { "content-type": "application/json", "sec-fetch-site": "cross-site" },
+  ]) {
+    const postBlocked = await session.POST(new Request(`${origin}/api/session`, {
+      method: "POST", headers, body: JSON.stringify({ code: "view-fixture" }),
+    }));
+    assert.equal(postBlocked.status, 403);
+    assert.equal((await postBlocked.json()).error, "origin_not_allowed");
+
+    const delBlocked = await session.DELETE(new Request(`${origin}/api/session`, {
+      method: "DELETE", headers,
+    }));
+    assert.equal(delBlocked.status, 403);
+    assert.equal((await delBlocked.json()).error, "origin_not_allowed");
+  }
+
+  const signOut = await session.DELETE(new Request(`${origin}/api/session`, {
+    method: "DELETE", headers: { origin },
+  }));
+  assert.equal(signOut.status, 200);
+  const expiredCookie = signOut.headers.get("set-cookie");
+  assert.match(expiredCookie, /\bMax-Age=0\b/);
+  assert.match(expiredCookie, /\bExpires=Thu, 01 Jan 1970 00:00:00 GMT\b/);
+
+  // Streaming chunked body without Content-Length stops before buffering oversized bodies.
+  let chunksPulled = 0;
+  const hugeStream = new ReadableStream({
+    pull(controller) {
+      chunksPulled += 1;
+      controller.enqueue(new Uint8Array(600).fill(97));
+      if (chunksPulled >= 20) controller.close();
+    },
+  });
+  const streamedTooLarge = await session.POST(new Request(`${origin}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: hugeStream,
+    duplex: "half",
+  }));
+  assert.equal(streamedTooLarge.status, 413);
+  assert.equal((await streamedTooLarge.json()).error, "payload_too_large");
+  assert.ok(chunksPulled <= 3, `expected early stream abort, pulled ${chunksPulled} chunks`);
+
+  // Non-object JSON payloads return 401 cleanly without crashing.
+  for (const body of ["null", "[]", "\"view-fixture\"", "123"]) {
+    const res = await session.POST(new Request(`${origin}/api/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.10" },
+      body,
+    }));
+    assert.equal(res.status, 401);
+  }
+
+  // Sliding-window brute-force throttle: 10 bad guesses -> 429 on 11th even with right code.
+  let fakeNow = Date.parse("2035-01-01T00:00:00Z");
+  t.mock.method(Date, "now", () => fakeNow);
+  const attackerIp = "203.0.113.42";
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const res = await session.POST(new Request(`${origin}/api/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": attackerIp },
+      body: JSON.stringify({ code: `guess-${attempt}` }),
+    }));
+    assert.equal(res.status, 401);
+  }
+  const throttled = await session.POST(new Request(`${origin}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "cf-connecting-ip": attackerIp },
+    body: JSON.stringify({ code: "view-fixture" }),
+  }));
+  assert.equal(throttled.status, 429);
+  assert.equal((await throttled.json()).error, "too_many_attempts");
+  assert.ok(Number(throttled.headers.get("retry-after")) >= 1);
+
+  // Another client IP is unaffected; original IP recovers once the window passes.
+  const bystander = await session.POST(new Request(`${origin}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.99" },
+    body: JSON.stringify({ code: "view-fixture" }),
+  }));
+  assert.equal(bystander.status, 200);
+  fakeNow += 61_000;
+  const recovered = await session.POST(new Request(`${origin}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "cf-connecting-ip": attackerIp },
+    body: JSON.stringify({ code: "view-fixture" }),
+  }));
+  assert.equal(recovered.status, 200);
+});
+
+test("auth trims secret newlines, rejects whitespace-only secrets, and accepts case-insensitive Bearer", async (t) => {
+  const site = await hosted(t);
+  const ingest = await import("../app/api/ingest/route.ts");
+  process.env.VIEW_TOKEN = "   \n  ";
+  process.env.INGEST_TOKEN = "   ";
+  const unconfigured = await site.session.POST(new Request("https://dashboard.invalid/api/session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: "   " }),
+  }));
+  assert.equal(unconfigured.status, 503);
+  const denied = await ingest.POST(new Request("https://dashboard.invalid/api/ingest", {
+    method: "POST",
+    headers: { authorization: "Bearer anything" },
+    body: JSON.stringify({ providers: [provider("codex")] }),
+  }));
+  assert.equal(denied.status, 401);
+  assert.match(denied.headers.get("cache-control"), /no-store/);
+
+  process.env.VIEW_TOKEN = "secret-view\n";
+  process.env.INGEST_TOKEN = " secret-ingest \n";
+  const loginOk = await site.session.POST(new Request("https://dashboard.invalid/api/session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: "secret-view" }),
+  }));
+  assert.equal(loginOk.status, 200);
+  const ingestOk = await ingest.POST(new Request("https://dashboard.invalid/api/ingest", {
+    method: "POST",
+    headers: { authorization: "bearer secret-ingest" },
+    body: JSON.stringify({ generatedAt: recent(0), providers: [provider("codex", { updatedAt: recent(0) })] }),
+  }));
+  assert.equal(ingestOk.status, 202);
+  assert.match(ingestOk.headers.get("cache-control"), /no-store/);
+});
+
+test("ingest caps streamed bodies, bounds repeated 429 fallback labels, skips expired history, and history blocks +010000 since bypass", async (t) => {
+  const site = await hosted(t);
+  const ingest = await import("../app/api/ingest/route.ts");
+
+  // Chunked body over 64KB without Content-Length is refused with 413.
+  let pulls = 0;
+  const largeStream = new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(new Uint8Array(20_000).fill(32));
+      if (pulls >= 10) controller.close();
+    },
+  });
+  const tooBig = await ingest.POST(new Request("https://dashboard.invalid/api/ingest", {
+    method: "POST",
+    headers: { authorization: "Bearer ingest-fixture" },
+    body: largeStream,
+    duplex: "half",
+  }));
+  assert.equal(tooBig.status, 413);
+  assert.ok(pulls <= 5);
+
+  // Repeated 429 fallbacks on a max-length source stay <= 80 chars and do not corrupt the label.
+  const longSource = "A".repeat(80);
+  await site.push({
+    generatedAt: recent(5),
+    providers: [provider("codex", { updatedAt: recent(5), source: longSource })],
+  });
+  for (let round = 0; round < 3; round += 1) {
+    await site.push({
+      generatedAt: recent(4 - round),
+      providers: [provider("codex", { state: "error", message: "HTTP 429 rate limit", updatedAt: recent(4 - round) })],
+    });
+  }
+  const [codex] = (await (await site.usage()).json()).providers;
+  assert.ok(codex.source.length <= 80);
+  assert.ok(codex.source.endsWith(" · last good snapshot"));
+  assert.equal(codex.source.match(/last good snapshot/g).length, 1);
+
+  // Readings older than 31 days are not inserted into remote_usage_history.
+  const fortyDaysAgo = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  await site.push({
+    generatedAt: recent(0),
+    providers: [provider("kimi", { updatedAt: fortyDaysAgo })],
+  });
+  const histAfterOld = await (await site.history("?hours=744")).json();
+  assert.equal(histAfterOld.points.some((p) => p.providerId === "kimi"), false);
+
+  // A 5-digit ISO year (`+010000-...`) must never sort ahead of `2026-...` and bypass `periodStart`.
+  await site.push({
+    generatedAt: recent(0),
+    providers: [provider("claude", { updatedAt: recent(180) })],
+  });
+  const oneHour = await (await site.history("?hours=1")).json();
+  const bypassAttempt = await (await site.history(`?hours=1&since=${encodeURIComponent("+010000-01-01T00:00:00Z")}`)).json();
+  assert.deepEqual(bypassAttempt.points, oneHour.points);
+  assert.equal(bypassAttempt.points.some((p) => p.providerId === "claude"), false);
+});
+
+test("sanitizer deduplicates ids, rejects impossible calendar dates and out-of-range years, and strips unseen chars", () => {
+  assert.throws(() => sanitizeRemoteSnapshot([]), /object/);
+  const snapshot = sanitizeRemoteSnapshot({
+    generatedAt: "+010000-01-01T00:00:00Z",
+    collector: { version: "1.0\u202E\n", state: "corrupted-state" },
+    providers: [
+      provider("codex", {
+        shortName: "   ",
+        sourceKind: "cli\u202E\u0007",
+        balance: { label: "Bal", value: 10, unit: "USD\u202E" },
+        usageDetails: [{ label: "Tier", value: "Pro" }, { label: "Tier", value: "Dup" }],
+        windows: [
+          weekly({ id: "weekly", usedPercent: 30, resetDate: "2026-02-31" }),
+          weekly({ id: "weekly", usedPercent: 99 }), // duplicate window id dropped
+          weekly({ id: "five_hour", usedPercent: 10, resetDate: "2028-02-29" }), // valid leap day kept
+        ],
+        tokenUsage: {
+          basis: "quota_percentage",
+          totalTokens: 500,
+          capacityTokens: 1000,
+          usedPercent: 50,
+          windowId: "bad window!",
+          models: [
+            { id: "m1", label: "Model 1", windowId: "weekly", usedPercent: 50, capacityTokens: 1000, estimatedTokens: 500 },
+            { id: "m1", label: "Model 1 Dup", windowId: "weekly", usedPercent: 10, capacityTokens: 1000, estimatedTokens: 100 },
+            { id: "m2", label: "Evil\u202E", windowId: "weekly", usedPercent: 10, capacityTokens: 1000, estimatedTokens: 100 },
+          ],
+        },
+      }),
+      provider("codex", { name: "Duplicate Codex" }),
+    ],
+  });
+  assert.equal(snapshot.collector.state, "online");
+  assert.equal(snapshot.collector.version, "1.0 ");
+  assert.equal(snapshot.providers.length, 1);
+  const [card] = snapshot.providers;
+  assert.equal(card.shortName, "CO");
+  assert.equal(card.sourceKind, "cli");
+  assert.equal(card.balance.unit, "USD");
+  assert.deepEqual(card.usageDetails, [{ label: "Tier", value: "Pro" }]);
+  assert.deepEqual(card.windows.map((w) => [w.id, w.usedPercent, w.resetDate]), [
+    ["weekly", 30, undefined],
+    ["five_hour", 10, "2028-02-29"],
+  ]);
+  assert.equal(card.tokenUsage.windowId, "weekly");
+  assert.deepEqual(card.tokenUsage.models.map((m) => m.id), ["m1"]);
+
+  // mergeRemoteProviderRows ignores corrupted row generatedAt.
+  const merged = mergeRemoteProviderRows([
+    { id: "codex", payload: JSON.stringify(provider("codex")), generatedAt: "2030-01-01T00:00:00.000Z", receivedAt: "2030-01-01T00:00:01.000Z" },
+    { id: "claude", payload: "{not-json", generatedAt: "2035-01-01T00:00:00.000Z", receivedAt: "2035-01-01T00:00:01.000Z" },
+  ]);
+  assert.equal(merged.generatedAt, "2030-01-01T00:00:00.000Z");
+  assert.deepEqual(merged.providers.map((p) => p.id), ["codex"]);
+});
+
+test("selectors, formatters, reset-estimate, copy-summary, and payload guards survive NaN, Infinity, and bad dates", () => {
+  assert.equal(clamp(Number.NaN), 0);
+  assert.equal(clamp(Number.POSITIVE_INFINITY), 100);
+  assert.equal(clamp(Number.NEGATIVE_INFINITY), 0);
+  assert.equal(formatPercent(Number.NaN), "—");
+  assert.equal(formatPercent(Number.POSITIVE_INFINITY), "—");
+  assert.equal(formatPercent(-0), "0%");
+  assert.equal(formatNumber(Number.NaN), "—");
+  assert.equal(formatTokens(Number.POSITIVE_INFINITY), "—");
+  assert.equal(exactTokens(Number.NaN), "—");
+  assert.equal(formatBalance(Number.NaN, "USD"), "—");
+  assert.equal(formatBalance(-0, "USD"), "$0.00");
+  assert.equal(formatClock(new Date("not-a-date")), "--:--");
+
+  // Impossible calendar resetDate must not silently roll over to March and falsely expire.
+  assert.equal(isWindowExpired(weekly({ resetsAt: null, resetDate: "2026-02-31" }), Date.parse("2030-01-01T00:00:00Z")), false);
+  assert.equal(isWindowExpired(weekly(), Number.NaN), false);
+
+  // NaN / Infinity usedPercent and count <= 0 never corrupt peak/tightest/risk.
+  const messy = provider("codex", {
+    windows: [
+      weekly({ id: "bad", usedPercent: Number.NaN }),
+      weekly({ id: "inf", usedPercent: Number.POSITIVE_INFINITY }),
+      weekly({ id: "good", usedPercent: 40 }),
+    ],
+  });
+  assert.equal(getPeakWindow(messy, now).id, "good");
+  assert.deepEqual(getTightestWindows(messy, 0), []);
+  assert.deepEqual(getTightestWindows(messy, -2), []);
+  assert.deepEqual(getTightestWindows(messy, 2).map((w) => w.id), ["good"]);
+  assert.equal(windowRisk(weekly({ usedPercent: Number.POSITIVE_INFINITY }), 70, now), "normal");
+  assert.equal(windowRisk(weekly({ usedPercent: 90 }), Number.NaN, now), "normal");
+
+  // buildTrendBars ignores unsorted future points instead of writing bars[24+], and handles bad newest.
+  const skewedHistory = [
+    { providerId: "codex", windowId: "weekly", usedPercent: 99, capturedAt: minutesAgo(-120) },
+    { providerId: "codex", windowId: "weekly", usedPercent: Number.NaN, capturedAt: minutesAgo(10) },
+    { providerId: "codex", windowId: "weekly", usedPercent: 42, capturedAt: minutesAgo(0) },
+  ];
+  const skewedBars = buildTrendBars([provider("codex")], skewedHistory).get("codex");
+  assert.equal(skewedBars.length, 24);
+  assert.equal(skewedBars[23], 42);
+  assert.equal(buildTrendBars([provider("codex")], [{ providerId: "codex", windowId: "weekly", usedPercent: 10, capturedAt: "invalid" }]).size, 0);
+  assert.equal(describeTrend([null, null]), "Share used over the past 24 hours, no readings yet");
+
+  // estimateNextResetAt survives NaN now, overflowing durations, and clock-skewed future drops.
+  const dropHistory = [
+    { providerId: "codex", windowId: "five_hour", usedPercent: 50, capturedAt: "2030-01-03T10:00:00.000Z" },
+    { providerId: "codex", windowId: "five_hour", usedPercent: 0, capturedAt: "2030-01-03T10:10:00.000Z" },
+  ];
+  assert.equal(estimateNextResetAt({ providerId: "codex", windowId: "five_hour", durationSeconds: 18_000, history: dropHistory, now: Number.NaN }), null);
+  assert.equal(estimateNextResetAt({ providerId: "codex", windowId: "five_hour", durationSeconds: 1e306, history: dropHistory, now }), null);
+  // Even if local clock lags behind the observed drop midpoint (10:05), next reset is 1 cycle later (15:05), never 10:05.
+  assert.equal(
+    estimateNextResetAt({ providerId: "codex", windowId: "five_hour", durationSeconds: 18_000, history: dropHistory, now: Date.parse("2030-01-03T10:00:00.000Z") }),
+    "2030-01-03T15:05:00.000Z",
+  );
+  // buildResetLookup pre-indexes history once across multiple windows.
+  const resets = buildResetLookup([provider("codex", { windows: [weekly({ id: "five_hour", resetsAt: null, durationSeconds: 18_000 })] })], dropHistory);
+  assert.equal(resets.get("codex:five_hour").estimated, true);
+
+  // buildCopySummary marks an expired estimated reset cleanly instead of "resets ≈ awaiting refresh".
+  const summary = buildCopySummary({
+    generatedAt: minutesAgo(0),
+    now,
+    resets: new Map([["Codex:weekly", { resetsAt: minutesAgo(5), estimated: true }]]),
+    providers: [provider("Codex", { updatedAt: minutesAgo(1), windows: [weekly({ resetsAt: null })] })],
+  });
+  assert.match(summary, /Codex: Weekly 80% remaining · reset passed, awaiting refresh$/m);
+
+  // readUsagePayload rejects null entries inside usageDetails, reading.details, and models, plus non-finite amounts.
+  const collector = { version: "1", state: "online", startedAt: null };
+  for (const broken of [
+    provider("bad", { usageDetails: [null] }),
+    provider("bad", { readings: [{ id: "r", name: "R", scope: "s", windows: [], details: [null], updatedAt: null, message: null }] }),
+    provider("bad", { tokenUsage: { basis: "session_logs", totalTokens: 1, models: [null], estimated: false, assumption: "" } }),
+    provider("bad", { balance: { label: "B", value: Number.NaN, unit: "USD" } }),
+    provider("bad", { windows: [weekly({ usedPercent: Number.NaN })] }),
+  ]) {
+    assert.equal(readUsagePayload({ collector, providers: [broken] }), null);
+  }
+
+  // Burn-rate duration & rate helpers, CLI setup commands, 7-day period labels, and /display kiosk URL filters.
+  assert.equal(formatShortDuration(Number.NaN), "—");
+  assert.equal(formatShortDuration(0), "—");
+  assert.equal(formatShortDuration(42 * 3_600_000), "1d 18h");
+  assert.equal(formatShortDuration(48 * 3_600_000), "2d");
+  assert.equal(formatShortDuration(45 * 60_000), "45m");
+  assert.equal(formatPaceRate(4.64), "4.6%");
+  assert.equal(formatPaceRate(14.2), "14%");
+  assert.equal(formatPaceRate(0.04), "<0.1%");
+  assert.equal(formatPaceRate(0), "0%");
+  assert.equal(formatPaceRate(-1), "—");
+
+  for (const id of ["kimi", "openai-api", "openrouter", "deepseek", "opencode-go", "github-copilot"]) {
+    assert.equal(getConfigureCommand(id), `npx ai-usage-hub configure ${id}`);
+  }
+  assert.equal(getConfigureCommand("kimi--work"), "npx ai-usage-hub configure kimi");
+  for (const nonCli of ["codex", "claude", "muse", "antigravity", "grok", ""]) {
+    assert.equal(getConfigureCommand(nonCli), null);
+  }
+
+  assert.equal(tokenPeriodLabel({ basis: "session_logs", periodId: "rolling_7d", estimated: false, totalTokens: 1, models: [], assumption: "" }), "Past 7 days");
+  assert.equal(tokenPeriodLabel({ basis: "session_logs", periodId: "last_7_days", estimated: false, totalTokens: 1, models: [], assumption: "" }), "Past 7 days");
+
+  const roster = [provider("codex"), provider("claude--work"), provider("kimi"), provider("muse")];
+  assert.equal(filterDisplayProviders(roster, ""), roster);
+  assert.deepEqual(
+    filterDisplayProviders(roster, "?hide=KIMI,muse").map((p) => p.id),
+    ["codex", "claude--work"],
+  );
+  assert.deepEqual(
+    filterDisplayProviders(roster.slice(0, 1), "?only=Codex,CLAUDE", roster).map((p) => p.id),
+    ["codex", "claude--work"],
+  );
+  assert.deepEqual(
+    filterDisplayProviders(roster, "?only=codex,claude,kimi&hide=kimi").map((p) => p.id),
+    ["codex", "claude--work"],
+  );
 });

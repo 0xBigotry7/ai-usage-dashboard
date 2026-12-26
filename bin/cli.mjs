@@ -8,6 +8,9 @@
  *   menubar          macOS: install and launch the bundled menu bar app.
  *   configure        Save optional provider credentials or a token-capacity
  *                    calibration to ~/.usage-hub/env.
+ *   status           Print live AI quotas, pace, reset times, balances, and
+ *                    today's tokens from the running local collector.
+ *   doctor           Run read-only local health and security checks.
  *
  * Dependency-free by design: node builtins only.
  */
@@ -63,20 +66,25 @@ Commands:
                                                      opencode-go, github-copilot)
                  ai-usage-hub configure capacity <codex|kimi> <tokens|clear>
                Without a terminal, each answer is read as a line of input.
+  status       Show live AI quotas, pace, reset countdowns, balances, and
+               today's tokens from the running local collector (read-only).
+  doctor       Check Node.js, collector port 4317, ~/.usage-hub/env permissions,
+               and detected local tools (read-only, prints no secrets).
 
 Options:
   -h, --help       Show this help.
   -v, --version    Print the package version.
       --no-open    start: do not open the browser.
+      --json       status/doctor: output machine-readable JSON.
 
 Environment:
   PORT                    Dashboard HTTP port (default 3000).
   HOST                    Dashboard bind address (default: this computer
                           only). The page shows usage only when it is opened
                           as localhost or 127.0.0.1, on this computer.
-  USAGE_HUB_PORT          Collector HTTP port (default 4317). The dashboard
-                          and the macOS app look for it on 4317; change it
-                          only for a client of your own.
+  USAGE_HUB_PORT          Collector HTTP port (default 4317). Moves the
+                          collector, local web dashboard, status, and doctor
+                          together (useful if OpenTelemetry uses 4317).
   USAGE_HUB_HOST          Collector bind address (default 127.0.0.1). Requests
                           that name another host are refused.
   USAGE_HUB_ENV_FILE      File that holds your keys (default ~/.usage-hub/env).
@@ -108,10 +116,13 @@ function openBrowser(url) {
 }
 
 function portFromEnvironment(name, fallback) {
-  const port = Number(process.env[name] || fallback);
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const trimmed = raw.trim();
+  const port = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
   if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
   console.error(
-    `${name} must be a whole number from 1 to 65535, not "${process.env[name]}".`,
+    `${name} must be a whole number from 1 to 65535, not "${raw}".`,
   );
   process.exit(1);
 }
@@ -133,12 +144,27 @@ function spawnCollector(stdio) {
 // The page is served where "localhost" can lead, so that the address shown
 // cannot be another program's: one that holds the port on either loopback
 // address makes the port taken. A computer without IPv6 has no second one.
-async function serveOnLocalhost(port) {
-  await serveDashboard({ host: "127.0.0.1", port });
+async function serveOnLocalhost(port, collectorPort) {
+  const ipv4 = await serveDashboard({ host: "127.0.0.1", port, collectorPort });
   try {
-    await serveDashboard({ host: "::1", port });
+    const ipv6 = await serveDashboard({ host: "::1", port, collectorPort });
+    return [ipv4, ipv6];
   } catch (error) {
-    if (error.code !== "EADDRNOTAVAIL" && error.code !== "EAFNOSUPPORT") throw error;
+    if (error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT") {
+      return [ipv4];
+    }
+    ipv4.close();
+    throw error;
+  }
+}
+
+function closeServers(servers) {
+  for (const server of servers) {
+    try {
+      server.close();
+    } catch {
+      // Already closed.
+    }
   }
 }
 
@@ -150,6 +176,7 @@ async function collectorAlreadyRunning(port, origin) {
       headers: { Origin: origin },
       signal: AbortSignal.timeout(2_000),
     });
+    if (!answer.ok) return null;
     const { ok, version } = await answer.json();
     if (ok !== true) return null;
     return {
@@ -167,7 +194,8 @@ async function runStart({ open }) {
   // would then be one nothing answers on.
   const dashboardPort = portFromEnvironment("PORT", 3000);
   const collectorPort = portFromEnvironment("USAGE_HUB_PORT", 4317);
-  const host = process.env.HOST;
+  const rawHost = process.env.HOST?.trim();
+  const host = rawHost ? rawHost.replace(/^\[(.*)\]$/, "$1") : undefined;
   // An address that means "every interface" is not one a browser can open.
   const shownHost =
     !host || host === "0.0.0.0" || host === "::"
@@ -179,19 +207,24 @@ async function runStart({ open }) {
 
   // The page is served from this process, so whether it can be is known here,
   // before a collector is started or an address is shown.
+  let servers;
   try {
-    if (host) await serveDashboard({ host, port: dashboardPort });
-    else await serveOnLocalhost(dashboardPort);
+    servers = host
+      ? [await serveDashboard({ host, port: dashboardPort, collectorPort })]
+      : await serveOnLocalhost(dashboardPort, collectorPort);
   } catch (error) {
     console.error(
       error.code === "EADDRINUSE"
         ? `Port ${dashboardPort} is already in use. Stop the program that ` +
             "holds it, or set PORT to a free port and retry."
-        : error.code === "ENOENT"
-          ? `The web dashboard's pages are missing (${error.path}). In a ` +
-            'source checkout, run "npm run build"; otherwise install ' +
-            "ai-usage-hub again."
-          : `Cannot serve the dashboard on ${host}:${dashboardPort}: ${error.message}`,
+        : error.code === "EACCES"
+          ? `Port ${dashboardPort} is reserved for the system. Set PORT to a ` +
+              "port above 1023 and retry."
+          : error.code === "ENOENT"
+            ? `The web dashboard's pages are missing (${error.path}). In a ` +
+              'source checkout, run "npm run build"; otherwise install ' +
+              "ai-usage-hub again."
+            : `Cannot serve the dashboard on ${host || "localhost"}:${dashboardPort}: ${error.message}`,
     );
     process.exit(1);
   }
@@ -213,6 +246,7 @@ async function runStart({ open }) {
   const running = await collectorAlreadyRunning(collectorPort, url);
   if (running) {
     if (!running.page) {
+      closeServers(servers);
       console.error(
         `A collector is already running on port ${collectorPort}, and it answers only ` +
           "the dashboard it was started for. Stop it, or run without PORT and HOST.",
@@ -223,40 +257,134 @@ async function runStart({ open }) {
       `Using the collector already running on port ${collectorPort} (version ${running.version}).`,
     );
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-      process.on(signal, () => process.exit(0));
+      process.on(signal, () => {
+        closeServers(servers);
+        process.exit(0);
+      });
     }
     ready();
     return;
   }
 
-  const collector = spawnCollector(["ignore", "pipe", "pipe", "ipc"]);
-  // A burst of output holds several lines, and each one is the collector's.
-  for (const [from, to] of [[collector.stdout, process.stdout], [collector.stderr, process.stderr]]) {
-    createInterface({ input: from }).on("line", (line) => to.write(`[collector] ${line}\n`));
-  }
+  const RESTART_WINDOW_MS = 60_000;
+  const MAX_RESTARTS_IN_WINDOW = 3;
+  const RESTART_BACKOFF_MS = [500, 1_500, 3_000];
 
+  let collector = null;
+  let collectorEverReady = false;
+  let restartTimer = null;
+  let forceExitTimer = null;
+  const restartTimestamps = [];
   let stopping = false;
+
   const stop = () => {
+    if (stopping) return;
     stopping = true;
-    collector.kill("SIGTERM");
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    closeServers(servers);
+    if (!collector || collector.exitCode !== null || collector.signalCode !== null) {
+      process.exit(0);
+    }
+    try {
+      collector.kill("SIGTERM");
+    } catch {
+      process.exit(0);
+    }
     // Half a second for the collector to close its database; a slow one must
     // not keep the terminal.
-    setTimeout(() => process.exit(0), 500);
+    forceExitTimer = setTimeout(() => process.exit(0), 500);
+    forceExitTimer.unref();
   };
   // SIGHUP: the terminal was closed, or the service manager is done with us.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
 
-  // The page is of no use without its collector, so this process ends with it,
-  // and not with success unless it was asked to stop.
-  collector.on("close", (code, signal) => {
-    if (stopping) process.exit(0);
-    console.error(
-      `[ai-usage-hub] collector exited unexpectedly (${signal || code}); shutting down.`,
-    );
-    process.exit(code || 1);
-  });
+  function launchCollector({ isRestart = false } = {}) {
+    if (stopping) return;
+    const child = spawnCollector(["ignore", "pipe", "pipe", "ipc"]);
+    collector = child;
+    let loggedError = false;
+    let settled = false;
 
-  collector.once("message", ready);
+    // A burst of output holds several lines, and each one is the collector's.
+    for (const [from, to, isErr] of [
+      [child.stdout, process.stdout, false],
+      [child.stderr, process.stderr, true],
+    ]) {
+      createInterface({ input: from }).on("line", (line) => {
+        if (isErr && line.trim()) loggedError = true;
+        if (!to.destroyed) to.write(`[collector] ${line}\n`);
+      });
+    }
+
+    child.once("message", () => {
+      if (stopping || collector !== child) return;
+      if (!collectorEverReady) {
+        collectorEverReady = true;
+        ready();
+      } else if (isRestart) {
+        console.log("[ai-usage-hub] collector restarted and ready.");
+      }
+    });
+
+    const handleExit = (code, signal, spawnError = null) => {
+      if (settled) return;
+      settled = true;
+      if (collector === child) collector = null;
+      if (stopping) {
+        if (forceExitTimer) clearTimeout(forceExitTimer);
+        closeServers(servers);
+        process.exit(0);
+      }
+      if (!collectorEverReady) {
+        closeServers(servers);
+        if (spawnError) {
+          console.error(`[ai-usage-hub] could not start collector: ${spawnError.message}`);
+        } else if (!loggedError) {
+          console.error(
+            `[ai-usage-hub] collector failed to start (${signal || code}); shutting down.`,
+          );
+        }
+        process.exit(code || 1);
+      }
+
+      // After initial startup succeeds, supervise unexpected collector crashes
+      // with bounded backoff (up to 3 restarts in 60s) so the dashboard stays up.
+      const now = Date.now();
+      while (
+        restartTimestamps.length &&
+        now - restartTimestamps[0] >= RESTART_WINDOW_MS
+      ) {
+        restartTimestamps.shift();
+      }
+      if (restartTimestamps.length >= MAX_RESTARTS_IN_WINDOW) {
+        closeServers(servers);
+        console.error(
+          `[ai-usage-hub] collector exited unexpectedly (${signal || code}) after ${MAX_RESTARTS_IN_WINDOW} restarts in 60s; shutting down.`,
+        );
+        process.exit(code || 1);
+      }
+
+      const attempt = restartTimestamps.length;
+      restartTimestamps.push(now);
+      const delayMs =
+        RESTART_BACKOFF_MS[Math.min(attempt, RESTART_BACKOFF_MS.length - 1)];
+      console.error(
+        `[ai-usage-hub] collector exited unexpectedly (${signal || code}); restarting in ${delayMs}ms (attempt ${attempt + 1}/${MAX_RESTARTS_IN_WINDOW})...`,
+      );
+      restartTimer = setTimeout(() => {
+        restartTimer = null;
+        launchCollector({ isRestart: true });
+      }, delayMs);
+    };
+
+    child.on("error", (error) => handleExit(1, null, error));
+    child.on("close", (code, signal) => handleExit(code, signal));
+  }
+
+  launchCollector();
 }
 
 function runCollectorOnly() {
@@ -265,12 +393,15 @@ function runCollectorOnly() {
   // Forward termination signals so the collector also dies when only the
   // CLI process is signalled (Ctrl-C additionally reaches the child via the
   // shared process group).
-  process.on("SIGINT", () => child.kill("SIGINT"));
-  process.on("SIGTERM", () => child.kill("SIGTERM"));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => child.kill(signal));
+  }
   // Mirror the child's exit so scripted callers observe its status. Being
   // asked to stop is a clean end; killed by anything else is not.
   child.on("exit", (code, signal) => {
-    process.exit(signal ? Number(signal !== "SIGINT" && signal !== "SIGTERM") : (code ?? 0));
+    const cleanSignal =
+      signal === "SIGINT" || signal === "SIGTERM" || signal === "SIGHUP";
+    process.exit(signal ? Number(!cleanSignal) : (code ?? 0));
   });
 }
 
@@ -388,6 +519,35 @@ async function runConfigure(commandArgs) {
   );
 }
 
+async function runStatusCommand({ json }) {
+  const collectorPort = portFromEnvironment("USAGE_HUB_PORT", 4317);
+  const { formatStatusReport, runStatus } = await import("./status.mjs");
+  const report = await runStatus({ collectorPort });
+  if (json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else if (report.ok) {
+    const color = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+    process.stdout.write(formatStatusReport(report, { color }));
+  } else {
+    console.error(report.message);
+  }
+  process.exit(report.ok ? 0 : 1);
+}
+
+async function runDoctorCommand({ json }) {
+  const { formatDoctorReport, runDoctor } = await import("./doctor.mjs");
+  const report = await runDoctor({
+    packageRoot,
+    packageVersion: pkg.version,
+  });
+  if (json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(formatDoctorReport(report));
+  }
+  process.exit(report.ok ? 0 : 1);
+}
+
 const args = parseCliArgs(process.argv.slice(2));
 if (args.error) {
   console.error(`ai-usage-hub: ${args.error}`);
@@ -411,4 +571,8 @@ if (args.command === "start") {
   runMenubar();
 } else if (args.command === "configure") {
   await runConfigure(args.commandArgs);
+} else if (args.command === "status") {
+  await runStatusCommand(args);
+} else if (args.command === "doctor") {
+  await runDoctorCommand(args);
 }

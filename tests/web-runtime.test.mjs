@@ -7,7 +7,12 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveConfig } from "vite";
-import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
+import {
+  HOSTED_CONTENT_SECURITY_POLICY,
+  HSTS_HEADER_VALUE,
+  SECURITY_HEADERS,
+  SVG_CONTENT_SECURITY_POLICY,
+} from "../bin/security-headers.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -51,13 +56,17 @@ test("built Workers runtime renders both views and rejects unauthorized requests
   }
   assert.ok(ready, `Preview failed to start: ${output}`);
   // A page comes from the Worker and a picture from the assets layer, which
-  // does not ask it: both carry the same headers.
+  // does not ask it: both carry the same base headers plus Content-Security-Policy.
   for (const [route, content] of [["/", /AI Usage Dashboard/], ["/display", /AI Usage Dashboard/], ["/favicon.svg", /<svg/]]) {
     const response = await fetch(origin + route);
     assert.equal(response.status, 200, route);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(response.headers.get(name), value, `${route} ${name}`);
     }
+    const csp = response.headers.get("content-security-policy");
+    assert.ok(csp, `${route} must set Content-Security-Policy`);
+    assert.match(csp, /default-src 'self'/, route);
+    assert.match(csp, /frame-ancestors 'none'/, route);
     assert.match(await response.text(), content);
   }
   // An address with no page behind it shows the way back to both.
@@ -87,8 +96,15 @@ test("built Workers runtime renders both views and rejects unauthorized requests
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     assert.equal(response.status, status, route);
+    assert.match(response.headers.get("cache-control") || "", /no-store/, route);
     await response.arrayBuffer();
   }
+  const crossSiteLogout = await fetch(`${origin}/api/session`, {
+    method: "DELETE",
+    headers: { Origin: "https://evil.invalid" },
+  });
+  assert.equal(crossSiteLogout.status, 403);
+  await crossSiteLogout.arrayBuffer();
 });
 
 test("the development server uses the port the collector answers, or none", async (t) => {
@@ -104,4 +120,13 @@ test("the development server uses the port the collector answers, or none", asyn
     assert.equal(server.port, port);
     assert.equal(server.strictPort, true);
   }
+});
+
+test("Worker security headers set hosted CSP and HTTPS-only HSTS", async () => {
+  // Check the built Worker helper expectations directly against public/_headers.
+  const { readFile } = await import("node:fs/promises");
+  const headersFile = await readFile(path.join(root, "public", "_headers"), "utf8");
+  assert.ok(headersFile.includes(`Content-Security-Policy: ${HOSTED_CONTENT_SECURITY_POLICY}`));
+  assert.ok(headersFile.includes(`Strict-Transport-Security: ${HSTS_HEADER_VALUE}`));
+  assert.match(SVG_CONTENT_SECURITY_POLICY, /default-src 'none'.*sandbox/);
 });

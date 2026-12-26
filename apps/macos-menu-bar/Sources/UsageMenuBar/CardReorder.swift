@@ -302,7 +302,7 @@ struct CardMove: ViewModifier {
             .simultaneousGesture(holdThenDrag($shift, from: pickup) { translation in
                 guard let from = order.firstIndex(of: id), let to = landingPlace(translation) else { return }
                 dragLog.notice("dropped card \(id, privacy: .public) from \(from) at \(to)")
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                     landing = nil
                     if to != from { commit(moved(order, from: from, to: to)) }
                 }
@@ -322,6 +322,7 @@ struct LineMove: ViewModifier {
     @Binding var landing: Landing?
     let commit: ([String]) -> Void
     @State private var shift: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Same idea as CardMove's, one axis only.
     private func landingPlace(_ dy: CGFloat) -> Int? {
@@ -353,7 +354,7 @@ struct LineMove: ViewModifier {
                             if landing?.id == id { landing = nil }
                             return
                         }
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                             landing = nil
                             if to != from { commit(moved(order, from: from, to: to)) }
                         }
@@ -364,12 +365,12 @@ struct LineMove: ViewModifier {
                     }
                 )
             }
-            .scaleEffect(shift == nil ? 1 : 1.02)
+            .scaleEffect(shift == nil || reduceMotion ? 1 : 1.02)
             .shadow(color: .black.opacity(shift == nil ? 0 : 0.35), radius: 10, y: 5)
             .offset(y: shift ?? room)
             .zIndex(shift == nil ? 0 : 1)
-            .animation(.easeOut(duration: 0.15), value: shift == nil)
-            .animation(.easeOut(duration: 0.18), value: room)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: shift == nil)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: room)
     }
 }
 

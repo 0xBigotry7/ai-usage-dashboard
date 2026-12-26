@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "../collector/desktop-preferences.mjs";
+import { claudeSubscriptionLimits, readClaudeQuota } from "../collector/claude-quota.mjs";
+import { normalizeMuseUsage } from "../collector/providers/muse.mjs";
+import { orcaAntigravity } from "../collector/orca-antigravity.mjs";
 
 test("desktop overrides are allowlisted and scoped to a selected source", () => {
   const settings = {sources: {deepseek: {mode:"on", values:{DEEPSEEK_API_KEY:"sample", PATH:"ignored"}}, claude:{mode:"off"}}};
@@ -93,12 +96,13 @@ test("the private env file sets only allowlisted keys, and a removed line stops 
 });
 
 // Nothing expands "~" on the way out of a file; .env.example writes paths with it.
-test("a path under ~/ in the private env file is under the home folder", async () => {
+test("a path under ~ or ~/ in the private env file is under the home folder", async () => {
   const file = join(await mkdtemp(join(tmpdir(), "usage-hub-env-")), "env");
   const env = { USAGE_HUB_ENV_FILE: file };
-  await writeFile(file, "USAGE_HUB_DB=~/.usage-hub/usage.db\nKIMI_CODE_API_KEY=a~/b\n");
+  await writeFile(file, "USAGE_HUB_DB=~/.usage-hub/usage.db\nKIMI_CODE_HOME=~\nKIMI_CODE_API_KEY=a~/b\n");
   await loadPrivateEnvironment(env);
   assert.equal(env.USAGE_HUB_DB, join(homedir(), ".usage-hub", "usage.db"));
+  assert.equal(env.KIMI_CODE_HOME, homedir());
   assert.equal(env.KIMI_CODE_API_KEY, "a~/b");
 });
 
@@ -159,4 +163,87 @@ test("the Claude status line writes its snapshot where the collector is configur
     assert.equal(said.stdout, "");
     assert.ok(said.stderr.trim().split("\n").length <= 1, said.stderr);
   }
+});
+
+test("malformed desktop-connections source entries fail closed, prototype keys are ignored, and extra env keys bust revisions", async (t) => {
+  // Hand-edited string value like { "claude": "off" } must fail closed (mode: "off"), not stay auto/on!
+  const handEdited = sourceConfiguration("claude", { sources: { claude: "off" } }, {});
+  assert.equal(handEdited.mode, "off");
+  assert.match(handEdited.problem, /must be an object/);
+  assert.equal(sourceConfiguration("claude-fable", { sources: { claude: "off" } }, {}).mode, "off");
+
+  // Prototype keys never match Object.prototype methods.
+  const proto = sourceConfiguration("constructor", { sources: {} }, {});
+  assert.equal(proto.problem, null);
+  assert.equal(proto.mode, "auto");
+
+  // Extra provider env vars bust the refresh clock revision.
+  assert.notEqual(
+    sourceConfiguration("kimi", {}, { KIMI_CODE_BASE_URL: "https://a.example" }).revision,
+    sourceConfiguration("kimi", {}, { KIMI_CODE_BASE_URL: "https://b.example" }).revision,
+  );
+  assert.notEqual(
+    sourceConfiguration("github-copilot", {}, { GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT: "100" }).revision,
+    sourceConfiguration("github-copilot", {}, { GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT: "200" }).revision,
+  );
+
+  // Non-object "sources" and "shortcuts" in desktop-connections.json are rejected.
+  const badDir = await mkdtemp(join(tmpdir(), "usage-hub-bad-prefs-"));
+  t.after(() => rm(badDir, { recursive: true, force: true }));
+  const file = join(badDir, "desktop-connections.json");
+  await writeFile(file, JSON.stringify({ version: 1, sources: [] }));
+  await assert.rejects(readDesktopPreferences(file), /"sources" must be an object/);
+  await writeFile(file, JSON.stringify({ version: 1, shortcuts: [] }));
+  await assert.rejects(readDesktopPreferences(file), /"shortcuts" must be an object/);
+  await writeFile(file, JSON.stringify({ version: 1, shortcuts: "yes" }));
+  await assert.rejects(readDesktopPreferences(file), /"shortcuts" must be an object/);
+
+  // Malformed resetDate / resetsAt in widgetSnapshot must be rejected, never kept alive forever.
+  const now = Date.parse("2030-01-03T12:00:00Z");
+  const makeCard = (id, win) => ({
+    id,
+    name: id,
+    state: "ready",
+    sourceKind: "manual",
+    updatedAt: new Date(now).toISOString(),
+    windows: [{ id: "weekly", usedPercent: 40, ...win }],
+  });
+  const snap = widgetSnapshot({
+    providers: [
+      makeCard("bad-day", { resetsAt: null, resetDate: "2030-02-31" }),
+      makeCard("bad-text", { resetsAt: null, resetDate: "not-a-date" }),
+      makeCard("bad-num", { resetsAt: null, resetDate: 20300105 }),
+      makeCard("bad-iso", { resetsAt: "not-a-timestamp" }),
+      makeCard("good-day", { resetsAt: null, resetDate: "2030-01-05" }),
+    ],
+  }, true, now);
+  assert.deepEqual(snap.pools.map((p) => p.id), ["good-day"]);
+});
+
+test("claude-quota millisecond resets, Muse calendar dates, and Orca malformed series are strictly validated", async (t) => {
+  const now = Date.parse("2030-06-01T12:00:00.000Z");
+  // Millisecond reset timestamp in the past must be rejected (not multiplied by 1000 into year 50000).
+  assert.deepEqual(
+    claudeSubscriptionLimits({ seven_day: { used_percentage: 20, resets_at: now - 60_000 } }, now),
+    {},
+  );
+  assert.ok(
+    claudeSubscriptionLimits({ seven_day: { used_percentage: 20, resets_at: now + 60_000 } }, now).seven_day,
+  );
+  // Oversized quota file is rejected safely.
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-big-quota-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bigFile = join(dir, "quota.json");
+  await writeFile(bigFile, "x".repeat(300 * 1024));
+  assert.equal(await readClaudeQuota(bigFile, now), null);
+
+  // Impossible calendar dates like Feb 31 must not silently roll over to March 3.
+  assert.throws(
+    () => normalizeMuseUsage({ weeklyRemaining: 50, resetDate: "2030-02-31", bonusTokens: 0 }, Date.parse("2030-02-28T00:00:00Z")),
+    /weekly reset/i,
+  );
+
+  // Orca rejects array series and NaN clocks cleanly.
+  assert.equal(orcaAntigravity({ version: 1, series: [] }, now), null);
+  assert.equal(orcaAntigravity({ version: 1, series: {} }, Number.NaN), null);
 });

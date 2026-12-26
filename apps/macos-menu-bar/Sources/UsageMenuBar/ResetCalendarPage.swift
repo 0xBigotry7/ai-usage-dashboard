@@ -19,8 +19,10 @@ struct ResetFeedToggle: View {
 
 struct ResetShortcut: View {
     @ObservedObject private var feed = ResetFeed.shared
+    @ObservedObject private var updates = Updater.shared
     let showIcon: Bool
     let providers: [UsageProvider]
+    var openSettings: () -> Void = {}
     let open: () -> Void
     var body: some View {
         TimelineView(.everyMinute) { context in
@@ -34,25 +36,37 @@ struct ResetShortcut: View {
                     }
                 }
             }
-            if showIcon || notice != nil {
+            let updatePill = showIcon ? UpdatePillState(updater: updates) : nil
+            if showIcon || notice != nil || updatePill != nil {
                 HStack(spacing: 7) {
-                    Button(action: open) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "calendar.badge.clock")
-                            if let notice, !showIcon, let score = notice.activeScore(now) {
-                                Text(notice.title + " · " + tr("Scheduled reset") + " \(score)%")
-                                    .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                    if let pill = updatePill {
+                        CompactUpdatePill(state: pill) {
+                            if pill.canDirectInstall && updates.canInstallDirectly {
+                                Task { await updates.installAvailableUpdate() }
+                            } else {
+                                openSettings()
                             }
                         }
-                        .foregroundStyle(notice == nil ? Color.secondary : Color.orange)
-                        .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(tr("Reset calendar"))
-                    .help(notice?.scheduled.map { tr("Expected by %@", resetDateTime($0)) } ?? tr("Reset calendar"))
-                    if notice != nil && !showIcon {
-                        Link("codex-reset.com", destination: URL(string: "https://codex-reset.com/")!)
-                            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    if showIcon || notice != nil {
+                        Button(action: open) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "calendar.badge.clock")
+                                if let notice, !showIcon, let score = notice.activeScore(now) {
+                                    Text(notice.title + " · " + tr("Scheduled reset") + " " + formatPercent(Double(score)))
+                                        .font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(notice == nil ? Color.secondary : Color.orange)
+                            .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(tr("Reset calendar"))
+                        .help(notice?.scheduled.map { tr("Expected by %@", resetDateTime($0)) } ?? tr("Reset calendar"))
+                        if notice != nil && !showIcon {
+                            Link("codex-reset.com", destination: URL(string: "https://codex-reset.com/")!)
+                                .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                 }
             }
@@ -90,6 +104,7 @@ struct ResetCalendarPage: View {
     @State private var focusedHistory: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var layoutDirection
     private var accent: Color { scheme == .dark ? PageTint.history : Color(red: 0.03, green: 0.38, blue: 0.6) }
     private var mint: Color { scheme == .dark ? PageTint.payAsYouGo : Color(red: 0, green: 0.42, blue: 0.28) }
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.16) }
@@ -219,7 +234,7 @@ struct ResetCalendarPage: View {
                         note(meter).lineLimit(1)
                         Capsule().fill(tint.opacity(0.15)).frame(width: 42, height: 4)
                             .overlay(alignment: .leading) {
-                                Capsule().fill(tint).frame(width: 42 * (window.remainingPercent ?? 0) / 100)
+                                Capsule().fill(tint).frame(width: 42 * min(1, max(0, (window.remainingPercent ?? 0) / 100)))
                             }
                         Text(formatPercent(window.remainingPercent)).font(.system(size: 11, weight: .medium))
                             .monospacedDigit().foregroundStyle(.secondary)
@@ -236,7 +251,9 @@ struct ResetCalendarPage: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(accent.opacity(active ? 0.10 : 0)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(item.provider.resetAccountName), \(meter), \(tr("%@ remaining", formatPercent(window.remainingPercent))), \(localizedShortDuration(item.date.timeIntervalSince(now))), \(resetDateTime(item.date))")
+        .accessibilityAddTraits(active ? .isSelected : [])
         .help(cycle ?? (item.provider.name + " · " + meter + " · " + resetDateTime(item.date)))
     }
 
@@ -307,12 +324,12 @@ struct ResetCalendarPage: View {
         let days = (0...6).compactMap { calendar.date(byAdding: .day, value: $0 - 6 - 7 * week, to: today) }
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
-                Button { changeWeek(week + 1) } label: { Image(systemName: "chevron.left").frame(width: 21, height: 22) }
+                Button { changeWeek(week + 1) } label: { Image(systemName: "chevron.backward").frame(width: 21, height: 22).contentShape(Rectangle()) }
                     .disabled(week >= 4).help(tr("Previous week")).accessibilityLabel(tr("Previous week"))
                 Text(days.first.map(dayLabel) ?? "")
                 Text("–")
                 Text(days.last.map(dayLabel) ?? "")
-                Button { changeWeek(week - 1) } label: { Image(systemName: "chevron.right").frame(width: 21, height: 22) }
+                Button { changeWeek(week - 1) } label: { Image(systemName: "chevron.forward").frame(width: 21, height: 22).contentShape(Rectangle()) }
                     .disabled(week == 0).help(tr("Next week")).accessibilityLabel(tr("Next week"))
                 Spacer(minLength: 2)
                 if selected == nil && week == 0 {
@@ -347,7 +364,9 @@ struct ResetCalendarPage: View {
         } label: {
             VStack(spacing: 5) {
                 Text(weekday).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-                Text(day.formatted(.dateTime.day())).font(.system(size: 16, weight: .medium, design: .rounded))
+                Text(day.formatted(.dateTime.day().locale(AppLanguage.current.locale)))
+                    .font(.system(size: 16, weight: .medium, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(day == today || active ? accent : .primary)
                 HStack(spacing: 3) {
                     ForEach(records.prefix(4)) { event in
@@ -361,7 +380,7 @@ struct ResetCalendarPage: View {
         }
         .buttonStyle(.plain)
         .disabled(day < (calendar.date(byAdding: .day, value: -30, to: today) ?? today))
-        .accessibilityLabel("\(dayLabel(day)) · \(records.count)")
+        .accessibilityLabel(records.isEmpty ? dayLabel(day) : "\(dayLabel(day)), \(records.count == 1 ? tr("1 reset") : tr("%d resets", records.count))")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -388,18 +407,21 @@ struct ResetCalendarPage: View {
                     Spacer(minLength: 3)
                     VStack(alignment: .trailing, spacing: 4) {
                         HStack(spacing: 6) {
-                            Text("\(event.beforeRemaining)%").foregroundStyle(.secondary)
-                            Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(.secondary)
-                            Text("\(event.afterRemaining)%").fontWeight(.semibold)
+                            Text(formatPercent(Double(event.beforeRemaining))).foregroundStyle(.secondary)
+                            Image(systemName: "arrow.forward").font(.system(size: 10)).foregroundStyle(.secondary)
+                            Text(formatPercent(Double(event.afterRemaining))).fontWeight(.semibold)
                         }.monospacedDigit().font(.system(size: 13))
                         Text(early ? tr("Early reset") : tr("Quota refill"))
                             .font(.system(size: 11)).foregroundStyle(early ? accent : mint)
                     }.fixedSize()
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
+                    Image(systemName: "chevron.forward").font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(open ? (layoutDirection == .rightToLeft ? -90 : 90) : 0))
                 }.padding(.horizontal, 5).frame(height: 55).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .help(open ? tr("Hide details") : tr("Show details"))
+                .accessibilityHint(open ? tr("Hide details") : tr("Show details"))
+                .accessibilityAddTraits(open ? .isSelected : [])
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     detail(tr("As observed on this Mac"), resetDateTime(event.date))

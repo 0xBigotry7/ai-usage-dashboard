@@ -16,6 +16,7 @@ struct ResetPlatformPanel: View {
     @State private var hovering: String?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private var active: Bool { feed.enabled && !stopped }
     private var blue: Color { scheme == .dark ? PageTint.history : Color(red: 0.03, green: 0.36, blue: 0.59) }
@@ -35,7 +36,7 @@ struct ResetPlatformPanel: View {
         (["codex","claude","gemini","kimi","grok"]).compactMap { id in
             guard let provider = providers.first(where: { ResetNotice.matches(id, account: $0.id) }) else { return nil }
             let rounds = notices.filter { $0.provider == id }
-            let estimate = feed.forecasts.first { $0.provider == id && now.timeIntervalSince($0.asOf) < 43200 }
+            let estimate = feed.forecasts.first { $0.provider == id && (-300..<43_200).contains(now.timeIntervalSince($0.asOf)) }
             guard !rounds.isEmpty || estimate != nil else { return nil }
             return Row(id: id, provider: provider, rounds: rounds, estimate: estimate)
         }
@@ -56,8 +57,10 @@ struct ResetPlatformPanel: View {
             HStack(spacing: 10) {
                 Text(tr("Platform resets")).font(.system(size: 15, weight: .semibold))
                 if active && (feed.failed || feed.delayed) {
+                    let warning = tr(feed.failed ? "Announcements unavailable" : "Some sources delayed")
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(amber)
-                        .help(tr(feed.failed ? "Announcements unavailable" : "Some sources delayed"))
+                        .help(warning)
+                        .accessibilityLabel(warning)
                 }
                 if hasData && wide { note(disclaimer(list)) }
                 Spacer(minLength: 0)
@@ -68,6 +71,7 @@ struct ResetPlatformPanel: View {
                         Text(wide ? tr("Next 48h") : "48h").tag(48)
                     }
                     .pickerStyle(.segmented).controlSize(.small).labelsHidden().fixedSize()
+                    .accessibilityLabel(tr("Forecast"))
                 }
                 Toggle(tr("Reset news and forecasts"), isOn: Binding(get: { feed.enabled }, set: { feed.setEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
@@ -153,7 +157,7 @@ struct ResetPlatformPanel: View {
                         HStack(spacing: 8) {
                             Text(tr("Announcement confidence")).font(.system(size: 11, weight: .medium))
                                 .lineLimit(1).minimumScaleFactor(0.75)
-                            Text("\(score)%").font(.system(size: wide ? 18 : 15, weight: .semibold, design: .rounded))
+                            Text(formatPercent(Double(score))).font(.system(size: wide ? 18 : 15, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                         }
                         .foregroundStyle(amber)
@@ -166,9 +170,9 @@ struct ResetPlatformPanel: View {
                     } else {
                         probability(row.estimate)
                     }
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .rotationEffect(.degrees(expanded ? (layoutDirection == .rightToLeft ? -90 : 90) : 0))
                 }
                 if !wide, let item = row.rounds.first { stages(item).padding(.leading, 35) }
             }
@@ -176,7 +180,10 @@ struct ResetPlatformPanel: View {
             .background(RoundedRectangle(cornerRadius: 9).fill(blue.opacity(expanded ? 0.09 : hovering == row.id ? 0.055 : 0)))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
-        .onHover { inside in hovering = inside ? row.id : nil }
+        .onHover { inside in
+            if inside { hovering = row.id } else if hovering == row.id { hovering = nil }
+        }
+        .accessibilityAddTraits(expanded ? .isSelected : [])
         .accessibilityHint(tr(expanded ? "Hide announcements" : "View announcements"))
     }
 
@@ -193,18 +200,19 @@ struct ResetPlatformPanel: View {
 
     @ViewBuilder private func probability(_ forecast: ResetEstimate?) -> some View {
         if let f = forecast {
-            let n = horizon == 24 ? f.p24 : f.p48
+            let n = min(100, max(0, horizon == 24 ? f.p24 : f.p48))
+            let percentText = formatPercent(Double(n))
             HStack(spacing: 10) {
                 Capsule().fill(blue.opacity(0.15)).frame(width: wide ? 117 : 46, height: 5)
                     .overlay(alignment: .leading) {
                         Capsule().fill(blue).frame(width: (wide ? 117.0 : 46.0) * CGFloat(n) / 100)
                     }
-                Text("\(n)%").font(.system(size: wide ? 18 : 15, weight: .semibold, design: .rounded))
+                Text(percentText).font(.system(size: wide ? 18 : 15, weight: .semibold, design: .rounded))
                     .monospacedDigit().contentTransition(.numericText()).foregroundStyle(blue)
                     .frame(width: wide ? 53 : 46, alignment: .trailing)
             }
             .animation(motion, value: n)
-            .help(model(f)).accessibilityLabel(tr("Forecast") + " · \(horizon)h · \(n)%")
+            .help(model(f)).accessibilityLabel(tr("Forecast") + " · \(horizon)h · " + percentText)
         } else {
             note(tr("No forecast yet")).frame(width: wide ? 180 : 102, alignment: .trailing)
         }
@@ -273,7 +281,7 @@ struct ResetPlatformPanel: View {
                 if !row.rounds.isEmpty { Divider().opacity(0.6) }
                 let axis = wide ? AnyLayout(HStackLayout(spacing: 13)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
                 axis {
-                    Text("\(tr("Historical baseline"))   24h  \(f.p24)%   ·   48h  \(f.p48)%")
+                    Text("\(tr("Historical baseline"))   24h  \(formatPercent(Double(f.p24)))   ·   48h  \(formatPercent(Double(f.p48)))")
                         .fontWeight(.semibold).foregroundStyle(blue).fixedSize()
                     note(model(f))
                 }
@@ -293,7 +301,7 @@ struct ResetPlatformPanel: View {
                 if item.conflict { note(tr("Sources disagree")) }
                 else if recovered(item) { Text(tr("Recovered locally")).foregroundStyle(green) }
                 else if let score = item.activeScore(now) {
-                    Text(tr("Announcement confidence") + " · \(score)%").foregroundStyle(amber)
+                    Text(tr("Announcement confidence") + " · " + formatPercent(Double(score))).foregroundStyle(amber)
                 } else if item.provisional { note(tr("Waiting for confirmation")) }
                 Spacer(minLength: 0)
                 if let url = item.link {
@@ -316,7 +324,8 @@ struct ResetPlatformPanel: View {
                 note(tr("Observed elsewhere") + " · " + observed + "    " + tr("On this Mac") + " · " + local)
                 ForEach(match) { event in
                     let name = providers.first { $0.id == event.providerId }?.nameBesideMark ?? item.title
-                    Text("\(name) · \(meterName(event.windowId)) · \(event.beforeRemaining)% → \(event.afterRemaining)% · \(resetDateTime(event.date))")
+                    let change = "\u{2066}\(formatPercent(Double(event.beforeRemaining))) → \(formatPercent(Double(event.afterRemaining)))\u{2069}"
+                    Text("\(name) · \(meterName(event.windowId)) · \(change) · \(resetDateTime(event.date))")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(green)
                 }
             }

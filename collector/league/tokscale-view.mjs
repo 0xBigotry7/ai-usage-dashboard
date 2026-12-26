@@ -27,16 +27,22 @@ export function worldCard(world,standing,total,partial,source) {
   const {position,size,rows,atBest,missing} = standing;
   const used = world.sources.filter(s => (!source || s.id === source) && s.fetched !== null);
   const first = rows.slice(0,10);
-  if (position > 10) first.push(rows[position-1]);
+  if (position > 10 && rows[position-1]) first.push(rows[position-1]);
+  const about = used.length
+    ? ['One public leaderboard','Two public leaderboards','Three public leaderboards'][used.length-1]+', not every AI user'
+    : 'No public leaderboard snapshot yet';
+  const foot = used.length
+    ? used.map(s => hosts[s.id]).join(' · ')+'   /   '+utcTime(Math.min(...used.map(s => s.fetched)))
+    : 'No verified snapshot';
   return {mark:'GLOBAL BOARD'+(source ? '  /  '+siteNames[source].toUpperCase()+' ONLY' : ''), period:world.period,
-    about:['One public leaderboard','Two public leaderboards','Three public leaderboards'][used.length-1]+', not every AI user',
+    about,
     place:position ? '#'+position+' / '+size+(atBest?'+':'') : 'TOP 10',
     line:position ? (atBest?'AT BEST   ·   ':'')+total.toLocaleString('en-US')+' TOKENS' : size+' PUBLIC ENTRIES',
     rows:first.map(r => r.local ? r : {...r,name:'@'+r.name}),
     note:[position ? 'Local estimate · not submitted' : 'Public snapshot',position && partial ? 'partial logs' : '',
       missing.length ? 'incomplete, without '+missing.map(id => siteNames[id]).join(' and ') : ''].filter(Boolean).join(' · '),
     // The oldest copy says how old the picture can be.
-    foot:used.map(s => hosts[s.id]).join(' · ')+'   /   '+utcTime(Math.min(...used.map(s => s.fetched)))};
+    foot};
 }
 
 function draw(canvas,{mark,period,about,place,line,rows,note,foot}) {
@@ -152,7 +158,7 @@ export function setupTokscale(words,toMonth) {
     }
     // The Tokscale board is its picture. The combined one has rows on the page, so its picture waits folded.
     if(shown!==combined) { shown=combined; el('publicPicture').open=!combined; }
-    if(standing) draw(canvas,worldCard(state.world,standing,total,report.partial,world.source));
+    if(standing && standing.rows.length) draw(canvas,worldCard(state.world,standing,total,report.partial,world.source));
     else if(enabled && board) draw(canvas,tokscaleCard(board,total,report.partial));
     else canvas.getContext('2d').clearRect(0,0,1200,1500);
   }

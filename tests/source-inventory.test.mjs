@@ -75,5 +75,39 @@ test("a version is read from what each command line prints", () => {
   assert.equal(versionFromOutput("2.1.299 (Claude Code)"), "2.1.299");
   assert.equal(versionFromOutput("codex-cli 0.179.0-alpha.5.1"), "0.179.0-alpha.5.1");
   assert.equal(versionFromOutput("grok 1.0.116"), "1.0.116");
+  assert.equal(versionFromOutput("tool 1.2.3-beta-1."), "1.2.3-beta-1");
   assert.equal(versionFromOutput("no version here"), null);
+});
+
+test("transient version failures are not permanently cached and directories are not executed", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "usage-hub-inv-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = join(dir, "tool");
+  await writeFile(bin, "#!/bin/sh\necho 1.2.3 >&2\n");
+  await chmod(bin, 0o755);
+
+  let attempts = 0;
+  const flakyAsk = async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("timeout");
+    return "tool 3.4.5\n";
+  };
+  const first = await describeSources({}, { USAGE_HUB_CLAUDE_BIN: bin }, { ask: flakyAsk });
+  assert.equal(first.find(s => s.id === "claude").version, null);
+  assert.equal(attempts, 1);
+
+  const second = await describeSources({}, { USAGE_HUB_CLAUDE_BIN: bin }, { ask: flakyAsk });
+  assert.equal(second.find(s => s.id === "claude").version, "3.4.5");
+  assert.equal(attempts, 2);
+
+  // Directories must be skipped without invoking ask.
+  let dirAsked = false;
+  const dirResult = await describeSources({}, { USAGE_HUB_GROK_BIN: dir }, {
+    ask: async () => { dirAsked = true; return "1.0.0"; },
+  });
+  assert.equal(dirResult.find(s => s.id === "grok").version, null);
+  assert.equal(dirAsked, false);
+
+  // askVersion reads stderr when stdout is empty.
+  assert.equal(versionFromOutput(await askVersion(bin, process.env, 10_000)), "1.2.3");
 });

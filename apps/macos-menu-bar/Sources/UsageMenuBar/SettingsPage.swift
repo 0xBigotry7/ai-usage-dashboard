@@ -55,43 +55,79 @@ struct SettingsSectionList: View {
     let sections: [SettingsSection]
     @Binding var chosen: SettingsSection
     var look = Look.list
+    @ObservedObject private var updates = Updater.shared
     @State private var pointed: SettingsSection?
 
     var body: some View {
         let asTabs = look != .list
+        let hasUpdate = updates.offer != nil
         let layout = asTabs
             ? AnyLayout(HStackLayout(spacing: 4))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-        layout {
-            ForEach(sections) { section in
-                let isChosen = section == chosen
-                Button { chosen = section } label: {
-                    HStack(spacing: 9) {
-                        SidebarSymbol(symbol: section.symbol, tint: section.tint, lit: isChosen || pointed == section)
-                        if look != .iconTabs || isChosen {
-                            Text(section.title)
-                                .font(.system(size: 13))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: asTabs, vertical: false)
+        VStack(alignment: .leading, spacing: 8) {
+            layout {
+                ForEach(sections) { section in
+                    let isChosen = section == chosen
+                    let showBadge = section == .general && hasUpdate
+                    Button { chosen = section } label: {
+                        HStack(spacing: 9) {
+                            SidebarSymbol(symbol: section.symbol, tint: section.tint, lit: isChosen || pointed == section)
+                                .overlay(alignment: .topTrailing) {
+                                    if showBadge && look == .iconTabs && !isChosen {
+                                        Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 1, y: -1)
+                                    }
+                                }
+                            if look != .iconTabs || isChosen {
+                                Text(section.title)
+                                    .font(.system(size: 13))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: asTabs, vertical: false)
+                            }
+                            if showBadge && (look != .iconTabs || isChosen) {
+                                Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                            }
+                            if !asTabs { Spacer(minLength: 0) }
                         }
-                        if !asTabs { Spacer(minLength: 0) }
+                        .padding(.horizontal, asTabs ? 7 : 8)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(isChosen ? 0.13 : pointed == section ? 0.05 : 0)))
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, asTabs ? 7 : 8)
-                    .frame(height: 30)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(isChosen ? 0.13 : 0)))
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { pointed = section } else if pointed == section { pointed = nil }
+                    }
+                    .help(section.title)
+                    .accessibilityLabel(showBadge
+                        ? "\(section.title), \(updates.offer.map { tr("Version %@ is available", $0.version) } ?? "")"
+                        : section.title)
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside { pointed = section } else if pointed == section { pointed = nil }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(tr("Settings"))
+
+            // In the popover or a narrow window, General's Updates group sits
+            // far below the fold; surface a restrained one-click banner right
+            // below the tab bar whenever an update is waiting.
+            if asTabs, let pill = UpdatePillState(updater: updates), let offer = updates.offer {
+                HStack(spacing: 10) {
+                    CompactUpdatePill(state: pill) {
+                        if pill.canDirectInstall && updates.canInstallDirectly {
+                            Task { await updates.installAvailableUpdate() }
+                        } else {
+                            chosen = .general
+                        }
+                    }
+                    if !pill.isBusy, UpdateCheck.isTrustedPageURL(offer.page) {
+                        Link(tr("Release page"), destination: offer.page)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .help(section.title)
-                .accessibilityLabel(section.title)
-                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(tr("Settings"))
     }
 }
 
@@ -159,6 +195,7 @@ struct ChoiceStrip<Value: Hashable>: View {
     let title: (Value) -> String
     let help: (Value) -> String
     let choose: (Value) -> Void
+    @State private var pointed: Value?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -168,13 +205,16 @@ struct ChoiceStrip<Value: Hashable>: View {
                     Text(title(option))
                         .lineLimit(1).fixedSize()
                         .fontWeight(chosen ? .semibold : .regular)
-                        .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                        .foregroundStyle(chosen ? Color.primary : pointed == option ? Color.primary.opacity(0.85) : Color.secondary)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 24, minHeight: 22)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(chosen ? 0.16 : 0)))
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(chosen ? 0.16 : pointed == option ? 0.06 : 0)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { pointed = option } else if pointed == option { pointed = nil }
+                }
                 .help(help(option))
                 .accessibilityLabel(help(option))
                 .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -369,9 +409,11 @@ struct CardOrderList: View {
                     GlassLogo(provider: provider, size: 22)
                     Text(stack.cards.count == 1 ? provider.nameBesideMark : provider.plainName)
                         .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                     Spacer(minLength: 8)
                     Text(stack.cards.count == 1 ? provider.plan ?? "" : tr("%d accounts", stack.cards.count))
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: lineHeight)

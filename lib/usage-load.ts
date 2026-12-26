@@ -4,9 +4,55 @@
  */
 import type { HistoryPoint, UsagePayload } from "./usage-types";
 
-// The collector's default port. USAGE_HUB_PORT moves the collector but not the
-// page, which always looks here.
-export const LOCAL_COLLECTOR = "http://127.0.0.1:4317";
+// The collector's default port. When USAGE_HUB_PORT moves the collector,
+// dashboard-server injects <meta name="usage-hub-collector-port"> so the
+// browser follows it automatically.
+export const DEFAULT_COLLECTOR_PORT = 4317;
+export const LOCAL_COLLECTOR = `http://127.0.0.1:${DEFAULT_COLLECTOR_PORT}`;
+
+export function parseCollectorPort(raw: string | null | undefined): number {
+  if (typeof raw !== "string") return DEFAULT_COLLECTOR_PORT;
+  const trimmed = raw.trim();
+  if (!/^\d{1,5}$/.test(trimmed)) return DEFAULT_COLLECTOR_PORT;
+  const port = Number(trimmed);
+  return Number.isInteger(port) && port >= 1 && port <= 65535
+    ? port
+    : DEFAULT_COLLECTOR_PORT;
+}
+
+/**
+ * Reads the local collector port from `<meta name="usage-hub-collector-port">`,
+ * validating `1..65535` and falling back to `4317`.
+ */
+export function getLocalCollectorPort(): number {
+  if (
+    typeof document === "undefined" ||
+    typeof document.querySelector !== "function"
+  ) {
+    return DEFAULT_COLLECTOR_PORT;
+  }
+  try {
+    const meta = document.querySelector(
+      'meta[name="usage-hub-collector-port"]',
+    ) as { getAttribute?: (name: string) => string | null; content?: unknown } | null;
+    if (!meta) return DEFAULT_COLLECTOR_PORT;
+    const raw =
+      typeof meta.getAttribute === "function"
+        ? meta.getAttribute("content")
+        : typeof meta.content === "string"
+          ? meta.content
+          : null;
+    return parseCollectorPort(raw);
+  } catch {
+    return DEFAULT_COLLECTOR_PORT;
+  }
+}
+
+/** Loopback collector origin, preserving `localhost` when requested (League). */
+export function getLocalCollectorUrl(hostname?: string): string {
+  const host = hostname === "localhost" ? "localhost" : "127.0.0.1";
+  return `http://${host}:${getLocalCollectorPort()}`;
+}
 
 const READ_TIMEOUT_MS = 15_000;
 // A forced round waits for every vendor's command line to answer.
@@ -74,16 +120,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const hasModels = (usage: unknown) =>
-  isRecord(usage) && Array.isArray(usage.models);
-
 function isWindow(value: unknown) {
   return (
     isRecord(value) &&
     typeof value.id === "string" &&
-    typeof value.label === "string"
+    typeof value.label === "string" &&
+    (value.usedPercent === null ||
+      value.usedPercent === undefined ||
+      (typeof value.usedPercent === "number" &&
+        Number.isFinite(value.usedPercent)))
   );
 }
+
+function isUsageDetail(value: unknown) {
+  return (
+    isRecord(value) &&
+    typeof value.label === "string" &&
+    typeof value.value === "string"
+  );
+}
+
+const hasModels = (usage: unknown) =>
+  isRecord(usage) &&
+  Array.isArray(usage.models) &&
+  usage.models.every(
+    (model) =>
+      isRecord(model) &&
+      typeof model.id === "string" &&
+      typeof model.label === "string",
+  );
 
 function isAmount(
   value: unknown,
@@ -92,6 +157,7 @@ function isAmount(
   return (
     isRecord(value) &&
     typeof value[amount] === "number" &&
+    Number.isFinite(value[amount]) &&
     typeof value.unit === "string"
   );
 }
@@ -113,7 +179,9 @@ function isCard(value: unknown) {
     (value.tokenEstimates === undefined ||
       (Array.isArray(value.tokenEstimates) &&
         value.tokenEstimates.every(hasModels))) &&
-    (value.usageDetails === undefined || Array.isArray(value.usageDetails)) &&
+    (value.usageDetails === undefined ||
+      (Array.isArray(value.usageDetails) &&
+        value.usageDetails.every(isUsageDetail))) &&
     (value.readings === undefined ||
       (Array.isArray(value.readings) &&
         value.readings.every(
@@ -121,7 +189,8 @@ function isCard(value: unknown) {
             isRecord(reading) &&
             Array.isArray(reading.windows) &&
             reading.windows.every(isWindow) &&
-            Array.isArray(reading.details),
+            Array.isArray(reading.details) &&
+            reading.details.every(isUsageDetail),
         )))
   );
 }
@@ -160,13 +229,70 @@ function isPoint(value: unknown) {
     isRecord(value) &&
     typeof value.providerId === "string" &&
     typeof value.windowId === "string" &&
-    (value.usedPercent === null || typeof value.usedPercent === "number") &&
-    Number.isFinite(Date.parse(String(value.capturedAt)))
+    (value.usedPercent === null ||
+      (typeof value.usedPercent === "number" &&
+        Number.isFinite(value.usedPercent))) &&
+    typeof value.capturedAt === "string" &&
+    Number.isFinite(Date.parse(value.capturedAt))
   );
 }
 
 function isTimeout(error: unknown) {
-  return error instanceof Error && error.name === "TimeoutError";
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name: unknown }).name === "TimeoutError"
+  );
+}
+
+// Older kiosk browsers (for example Safari < 17.4 on wall-mounted iPads) lack
+// AbortSignal.any / AbortSignal.timeout. Compose a bounded signal with cleanup
+// so a request never throws synchronously before fetch runs.
+function createRequestSignal(
+  timeoutMs: number,
+  parent?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void } {
+  const hasTimeout =
+    typeof AbortSignal !== "undefined" &&
+    typeof AbortSignal.timeout === "function";
+  const hasAny =
+    typeof AbortSignal !== "undefined" &&
+    typeof AbortSignal.any === "function";
+  if (hasTimeout && (!parent || hasAny)) {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    return {
+      signal: parent ? AbortSignal.any([parent, timeoutSignal]) : timeoutSignal,
+      cleanup: () => {},
+    };
+  }
+  const controller = new AbortController();
+  const onParentAbort = () => {
+    controller.abort(parent?.reason);
+  };
+  if (parent) {
+    if (parent.aborted) {
+      controller.abort(parent.reason);
+      return { signal: controller.signal, cleanup: () => {} };
+    }
+    parent.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    const reason =
+      typeof DOMException === "function"
+        ? new DOMException("The operation timed out.", "TimeoutError")
+        : Object.assign(new Error("The operation timed out."), {
+            name: "TimeoutError",
+          });
+    controller.abort(reason);
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parent?.removeEventListener("abort", onParentAbort);
+    },
+  };
 }
 
 /**
@@ -184,46 +310,58 @@ export async function requestUsage({
 }): Promise<UsageAnswer> {
   const local = apiBase.length > 0;
   const forced = refresh && local;
+  const requestSignal = createRequestSignal(
+    forced ? REFRESH_TIMEOUT_MS : READ_TIMEOUT_MS,
+    signal,
+  );
   let response: Response;
   try {
     response = await fetch(`${apiBase}/api/${forced ? "refresh" : "usage"}`, {
       method: forced ? "POST" : "GET",
       cache: "no-store",
-      signal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(forced ? REFRESH_TIMEOUT_MS : READ_TIMEOUT_MS),
-      ]),
+      signal: requestSignal.signal,
     });
   } catch (error) {
+    requestSignal.cleanup();
     if (isTimeout(error)) return { failure: { kind: "timeout" } };
     if (!local || signal.aborted) return { failure: { kind: "unreachable" } };
     // A collector that does not allow this page's origin looks like no
     // collector at all to a normal request. An opaque one still gets through.
-    const listening = await fetch(`${apiBase}/healthz`, {
-      mode: "no-cors",
-      cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
-    }).then(
-      () => true,
-      () => false,
-    );
+    const probeSignal = createRequestSignal(READ_TIMEOUT_MS, signal);
+    let listening = false;
+    try {
+      await fetch(`${apiBase}/healthz`, {
+        mode: "no-cors",
+        cache: "no-store",
+        signal: probeSignal.signal,
+      });
+      listening = true;
+    } catch {
+      listening = false;
+    } finally {
+      probeSignal.cleanup();
+    }
     return { failure: { kind: listening ? "origin" : "unreachable" } };
   }
-  if (response.status === 401 && !local) return { locked: true };
-  let body: unknown;
   try {
-    body = await response.json();
-  } catch (error) {
-    if (isTimeout(error)) return { failure: { kind: "timeout" } };
-    body = null;
+    if (response.status === 401 && !local) return { locked: true };
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error) {
+      if (isTimeout(error)) return { failure: { kind: "timeout" } };
+      body = null;
+    }
+    if (!response.ok) {
+      const code =
+        isRecord(body) && typeof body.error === "string" ? body.error : undefined;
+      return { failure: { kind: "status", status: response.status, code } };
+    }
+    const payload = readUsagePayload(body);
+    return payload ? { payload } : { failure: { kind: "format" } };
+  } finally {
+    requestSignal.cleanup();
   }
-  if (!response.ok) {
-    const code =
-      isRecord(body) && typeof body.error === "string" ? body.error : undefined;
-    return { failure: { kind: "status", status: response.status, code } };
-  }
-  const payload = readUsagePayload(body);
-  return payload ? { payload } : { failure: { kind: "format" } };
 }
 
 /**
@@ -231,17 +369,19 @@ export async function requestUsage({
  * answer, or none, leaves it to the data routes to say what is wrong.
  */
 export async function isSignedOut(signal?: AbortSignal) {
+  const requestSignal = createRequestSignal(READ_TIMEOUT_MS, signal);
   try {
     const response = await fetch("/api/session", {
       cache: "no-store",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)])
-        : AbortSignal.timeout(READ_TIMEOUT_MS),
+      signal: requestSignal.signal,
     });
+    if (!response.ok) return false;
     const body: unknown = await response.json();
     return isRecord(body) && body.authenticated === false;
   } catch {
     return false;
+  } finally {
+    requestSignal.cleanup();
   }
 }
 
@@ -261,16 +401,15 @@ export async function requestHistory({
 }): Promise<{ points: HistoryPoint[]; truncated: boolean } | { locked: true } | null> {
   const newest = known.at(-1);
   const query = new URLSearchParams({ hours: String(HISTORY_HOURS) });
-  if (newest) {
-    query.set(
-      "since",
-      new Date(Date.parse(newest.capturedAt) - HISTORY_OVERLAP_MS).toISOString(),
-    );
+  const newestMs = newest ? Date.parse(newest.capturedAt) : NaN;
+  if (Number.isFinite(newestMs)) {
+    query.set("since", new Date(newestMs - HISTORY_OVERLAP_MS).toISOString());
   }
+  const requestSignal = createRequestSignal(READ_TIMEOUT_MS, signal);
   try {
     const response = await fetch(`${apiBase}/api/history?${query}`, {
       cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
+      signal: requestSignal.signal,
     });
     if (!apiBase && response.status === 401) return { locked: true };
     if (!response.ok) return null;
@@ -285,6 +424,8 @@ export async function requestHistory({
     };
   } catch {
     return null;
+  } finally {
+    requestSignal.cleanup();
   }
 }
 
@@ -294,15 +435,19 @@ export async function requestHistory({
  * would not listen.
  */
 export async function stopLeagueDownloads() {
+  const requestSignal = createRequestSignal(READ_TIMEOUT_MS);
   try {
-    const response = await fetch(`${LOCAL_COLLECTOR}/league/tokscale/off`, {
+    const response = await fetch(`${getLocalCollectorUrl()}/league/tokscale/off`, {
       method: "POST",
+      cache: "no-store",
       headers: { "X-League-Local": "scan" },
-      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+      signal: requestSignal.signal,
     });
     return response.ok;
   } catch {
     return false;
+  } finally {
+    requestSignal.cleanup();
   }
 }
 
@@ -316,15 +461,40 @@ export function mergeHistory(
   fresh: HistoryPoint[],
   now = Date.now(),
 ) {
-  if (!fresh.length) return known;
-  const from = Date.parse(fresh[0].capturedAt);
-  const oldest = now - HISTORY_HOURS * 3_600_000;
+  const referenceNow = Number.isFinite(now) ? now : Date.now();
+  const oldest = referenceNow - HISTORY_HOURS * 3_600_000;
+  if (!fresh.length) {
+    let pruned = false;
+    const retained: HistoryPoint[] = [];
+    for (const point of known) {
+      const capturedAt = Date.parse(point.capturedAt);
+      if (Number.isFinite(capturedAt) && capturedAt >= oldest) {
+        retained.push(point);
+      } else {
+        pruned = true;
+      }
+    }
+    return pruned ? retained : known;
+  }
+  const datedFresh: { point: HistoryPoint; time: number }[] = [];
+  let sorted = true;
+  let previousTime = -Infinity;
+  for (const point of fresh) {
+    const time = Date.parse(point.capturedAt);
+    if (!Number.isFinite(time)) continue;
+    if (time < previousTime) sorted = false;
+    previousTime = time;
+    datedFresh.push({ point, time });
+  }
+  if (!datedFresh.length) return mergeHistory(known, [], referenceNow);
+  if (!sorted) datedFresh.sort((left, right) => left.time - right.time);
+  const from = datedFresh[0].time;
   return [
     ...known.filter((point) => {
       const capturedAt = Date.parse(point.capturedAt);
-      return capturedAt < from && capturedAt >= oldest;
+      return Number.isFinite(capturedAt) && capturedAt < from && capturedAt >= oldest;
     }),
-    ...fresh,
+    ...datedFresh.map(({ point }) => point),
   ];
 }
 
@@ -360,12 +530,12 @@ export function describeLoadFailure(
               : "Cannot reach the dashboard server. Check this device's connection.",
     };
   }
+  const port = getLocalCollectorPort();
   switch (failure.kind) {
     case "unreachable":
       return {
         title: "Collector not connected",
-        detail:
-          "Nothing is answering on 127.0.0.1:4317. Start the collector with npx ai-usage-hub, or open the macOS app.",
+        detail: `Nothing is answering on 127.0.0.1:${port}. Start the collector with npx ai-usage-hub, or open the macOS app.`,
       };
     case "origin":
       return {
@@ -387,8 +557,7 @@ export function describeLoadFailure(
     case "format":
       return {
         title: "Not the usage collector",
-        detail:
-          "Something else is answering on port 4317. Stop it, then start the collector with npx ai-usage-hub.",
+        detail: `Something else is answering on port ${port}. Stop it, then start the collector with npx ai-usage-hub.`,
       };
     case "stopped":
       return { title: "Collector reads no source", detail: failure.message };

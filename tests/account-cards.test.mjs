@@ -64,3 +64,16 @@ test("percentage-only windows cannot interrupt another account's history", async
     history.close();
   }
 });
+
+test("accountCards honors mode off for extra and follower accounts and canPublish blocks split/extra ids", () => {
+  const grokExtra = { id: "grok--k3f9", name: "Grok Build · Work", sourceKind: "remote_snapshot" };
+  const fable = { id: "claude-fable", name: "Claude Fable", sourceKind: "cli" };
+  const fableExtra = { id: "claude-fable--c2", name: "Claude Fable · Work", sourceKind: "cli" };
+  const desktop = { sources: { grok: { mode: "off" }, claude: { mode: "off" } } };
+  assert.deepEqual(accountCards([fable, fableExtra, null], [grokExtra, null], desktop), []);
+  assert.deepEqual(accountCards(null, null, null), []);
+  assert.equal(canPublish(null), false);
+  assert.equal(canPublish({ id: "codex--local", sourceKind: "cli" }), false);
+  assert.equal(canPublish({ id: "grok--k3f9", sourceKind: "cli" }), false);
+  assert.equal(canPublish({ id: "grok--k3f9", accountKey: "k3f9", accountPublish: true, sourceKind: "cli" }), true);
+});

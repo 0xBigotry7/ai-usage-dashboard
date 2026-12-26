@@ -29,8 +29,8 @@ function nextChange(data) {
     include(event.scheduledAt, 1440 * minute + 1);
     if (event.signalScore == null) continue;
     include(event.scheduledAt, 0);
-    include(data.inputs.si?.publishedAt, SIGNAL_MAX_AGE + 1);
-    include(data.inputs.odds?.publishedAt, SIGNAL_MAX_AGE + 1);
+    include(data.inputs?.si?.publishedAt, SIGNAL_MAX_AGE + 1);
+    include(data.inputs?.odds?.publishedAt, SIGNAL_MAX_AGE + 1);
   }
   return until;
 }
@@ -49,8 +49,10 @@ export class ResetArchive extends DurableObject {
     if (!available(data, now) || nextChange(data) > now) return data;
     // Re-project only the stored records. A read never contacts a publisher,
     // writes a replacement snapshot, or extends a stalled alarm's lifetime.
-    const rows = await this.db.get(Object.keys(feeds));
-    return { ...assemble(Object.fromEntries(rows), now), generatedAt: data.generatedAt };
+    const keys = Object.keys(feeds);
+    const rows = await this.db.get(keys);
+    const records = Object.fromEntries(keys.map(key => [key, rows.get(key)]));
+    return { ...assemble(records, now), generatedAt: data.generatedAt };
   }
 
   async health() {
@@ -61,18 +63,28 @@ export class ResetArchive extends DurableObject {
 
   async alarm() {
     const now = Date.now();
-    await this.db.setAlarm(now + 5*minute + 2000);
-    const keys = Object.keys(feeds);
-    await this.db.put('state','fetching');
-    const old = await this.db.get(keys);
-    const rows = await Promise.all(keys.map(key => poll(key, old.get(key), now)));
-    const records = Object.fromEntries(keys.map((key,i) => [key, rows[i]]));
-    await this.db.put('state','normalizing');
-    const result = assemble(records, Date.now());
-    await this.db.put('state','storing');
-    const changes = {snapshot:result, state:'ready'};
-    for (const key of keys) if (records[key] !== old.get(key)) changes[key] = records[key];
-    await this.db.put(changes);
+    let armed = false;
+    try {
+      await this.db.setAlarm(now + 5*minute + 2000);
+      armed = true;
+      const keys = Object.keys(feeds);
+      await this.db.put('state','fetching');
+      const old = await this.db.get(keys);
+      const rows = await Promise.all(keys.map(key => poll(key, old.get(key), now)));
+      const records = Object.fromEntries(keys.map((key,i) => [key, rows[i]]));
+      await this.db.put('state','normalizing');
+      const result = assemble(records, Date.now());
+      await this.db.put('state','storing');
+      const changes = {snapshot:result, state:'ready'};
+      for (const key of keys) if (records[key] !== old.get(key)) changes[key] = records[key];
+      await this.db.put(changes);
+    } catch (e) {
+      console.warn('alarm', String(e).slice(0, 160));
+      await this.db.put('state', 'error').catch(() => {});
+      if (!armed || (await this.db.getAlarm().catch(() => null)) == null) {
+        await this.db.setAlarm(Date.now() + 5*minute + 2000).catch(() => {});
+      }
+    }
   }
 }
 
@@ -83,7 +95,7 @@ const home = 'AI Usage Dashboard · Public resets\nGET ' + path +
   'Codex timeline and cadence by codex-reset.com https://codex-reset.com/\n' +
   'Normalized, deduplicated, rounded. Antigravity is an empirical 90-day frequency. All times UTC.\n';
 const unavailable = () => Response.json({error:'temporarily unavailable'}, {status:503,
-  headers:{'Retry-After':'15','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}});
+  headers:{'Retry-After':'15','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*'}});
 
 async function readFeed(request, env, ctx, url) {
   const key = new Request(url.origin + path);
@@ -119,10 +131,13 @@ async function readFeed(request, env, ctx, url) {
     }
   }
   const tag = response.headers.get('etag');
-  const validators = request.headers.get('if-none-match')?.split(',').map(x => x.trim()) ?? [];
+  const inm = request.headers.get('if-none-match');
+  const validators = tag && inm && inm.length <= 4096 ? inm.split(',').map(x => x.trim()) : [];
   if (validators.some(x => x === '*' || x === tag || x === tag.slice(2))) {
+    response.body?.cancel().catch(() => {});
     return new Response(null, {status:304, headers:{
-      ETag:tag, 'Cache-Control':response.headers.get('cache-control'), 'Access-Control-Allow-Origin':'*',
+      ETag:tag, 'Cache-Control':response.headers.get('cache-control'),
+      'X-Content-Type-Options':'nosniff', 'Access-Control-Allow-Origin':'*',
     }});
   }
   return response;
@@ -131,22 +146,31 @@ async function readFeed(request, env, ctx, url) {
 const resetService = {
   async fetch(request,env,ctx) {
     const url = new URL(request.url);
-    if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
-    if (url.search || !['/',path,'/healthz'].includes(url.pathname)) return new Response(null,{status:404});
+    if (!['GET','HEAD'].includes(request.method)) {
+      return new Response(null,{status:405,headers:{Allow:'GET, HEAD','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    }
+    if (url.search || !['/',path,'/healthz'].includes(url.pathname)) {
+      return new Response(null,{status:404,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    }
     let response;
     try {
       if (url.pathname === '/healthz') {
         const health = await env.ARCHIVE.getByName('global').health();
-        response = Response.json(health,{status:available(health, Date.now()) ? 200 : 503, headers:{'Cache-Control':'no-store'}});
+        response = Response.json(health,{status:available(health, Date.now()) ? 200 : 503,
+          headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
       } else if (url.pathname === '/') {
-        response = new Response(home,{headers:{'Content-Type':'text/plain; charset=utf-8'}});
+        response = new Response(home,{headers:{'Content-Type':'text/plain; charset=utf-8','X-Content-Type-Options':'nosniff'}});
       } else {
         response = await readFeed(request, env, ctx, url);
       }
     } catch {
       response = unavailable();
     }
-    return request.method === 'HEAD' ? new Response(null, {status:response.status, headers:response.headers}) : response;
+    if (request.method === 'HEAD') {
+      response.body?.cancel().catch(() => {});
+      return new Response(null, {status:response.status, headers:response.headers});
+    }
+    return response;
   }
 };
 

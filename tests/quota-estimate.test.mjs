@@ -62,3 +62,15 @@ test("model conversions stay separate from the combined allowance and exclude no
   assert.deepEqual(result.models.map(m => [m.id, m.countedInTotal, m.estimatedTokens]),
     [["demo", true, 250000], ["extra", false, 600]]);
 });
+
+test("handles missing config, normalizes -0, and preserves BigInt precision for multi-decimal percents", () => {
+  assert.equal(estimateWeeklyQuotaTokens([weekly]), null);
+  assert.equal(estimateWeeklyQuotaTokens([weekly], null), null);
+  const zero = estimate(1000, { ...weekly, usedPercent: -0 });
+  assert.equal(Object.is(zero.usedPercent, 0), true);
+  assert.equal(zero.totalTokens, 0);
+  assert.equal(
+    estimate(Number.MAX_SAFE_INTEGER, { ...weekly, usedPercent: 99.99 }).totalTokens,
+    Number((BigInt(Number.MAX_SAFE_INTEGER) * 9999n + 5000n) / 10000n),
+  );
+});

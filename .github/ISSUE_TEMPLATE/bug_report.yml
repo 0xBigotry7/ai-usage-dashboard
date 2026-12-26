@@ -21,8 +21,8 @@ body:
     id: node-version
     attributes:
       label: Node.js version
-      description: Output of `node --version`. The project requires Node >= 22.13.0.
-      placeholder: "v22.13.0"
+      description: Output of `node --version`. The published CLI and collector require Node >= 22.13.0; building from source requires Node >= 22.19.0.
+      placeholder: "v22.19.0"
     validations:
       required: true
   - type: dropdown
@@ -31,6 +31,7 @@ body:
       label: Install method
       options:
         - "`npx ai-usage-hub`"
+        - "`npx ai-usage-hub menubar`"
         - macOS app from a GitHub release
         - Cloned repo, `npm run local`
         - Cloned repo, collector + web dev server separately
@@ -68,8 +69,7 @@ body:
     attributes:
       label: Collector log snippet (redacted)
       description: |
-        Relevant collector output. Remove tokens, account IDs, hostnames, and
-        raw provider payloads before pasting.
+        Relevant collector output (for the packaged macOS app: `~/Library/Logs/AIUsageDashboard/collector.log`). Remove tokens, account IDs, hostnames, paths, and raw provider payloads before pasting.
       render: text
     validations:
       required: false

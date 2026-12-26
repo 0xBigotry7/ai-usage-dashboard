@@ -97,4 +97,14 @@ final class ResetMatchTests: XCTestCase {
         XCTAssertEqual(ResetMatch.candidates(for: round, notices: [round], events: [event(60)],
                                               now: start.addingTimeInterval(120)).count, 1)
     }
+
+    func testApplyingClearsStaleRecoveriesAndIgnoresMalformedEventTimestamps() {
+        var conflicting = notice("c", announced: start, scheduled: start.addingTimeInterval(2 * hour), conflict: true)
+        conflicting.recoveredAccounts = ["codex"]
+        let malformed = ResetEvent(providerId: "codex", windowId: "weekly", kind: "refill",
+                                   observedAt: "not-a-timestamp", previousResetAt: "", nextResetAt: "",
+                                   beforeRemaining: 10, afterRemaining: 100)
+        let applied = ResetMatch.applying([malformed], to: [conflicting], now: start.addingTimeInterval(hour))
+        XCTAssertTrue(applied[0].recoveredAccounts.isEmpty)
+    }
 }

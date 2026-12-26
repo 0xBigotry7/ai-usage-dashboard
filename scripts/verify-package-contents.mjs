@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { versionInPlist } from "../bin/menubar-install.mjs";
+import { validateAppZip, versionInPlist } from "../bin/menubar-install.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = "AI Usage Dashboard Menu Bar.app/Contents/";
@@ -55,6 +55,7 @@ function publicDefaults(directory) {
 
 function verifyApp(directory, version, runtime, brands) {
   const zip = join(directory, zipPath);
+  validateAppZip(zip, "AI Usage Dashboard Menu Bar.app");
   const entries = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trimEnd().split("\n");
   const files = entries.filter(name => !name.endsWith("/"));
   if (new Set(files).size !== files.length) throw new Error(`Duplicate file in ${zipPath}`);

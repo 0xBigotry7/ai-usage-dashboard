@@ -128,7 +128,7 @@ async function* boundedJsonlLines(path, onOversizedLine) {
   if (dropped !== null) {
     onOversizedLine(dropped);
   } else if (tail) {
-    yield tail;
+    yield tail.endsWith("\r") ? tail.slice(0, -1) : tail;
   }
 }
 
@@ -163,6 +163,16 @@ async function readAssistantUsageRecords(path) {
     const timestamp = new Date(record.timestamp).getTime();
     if (!Number.isFinite(timestamp)) continue;
 
+    const rawCounts = [
+      usage.input_tokens,
+      usage.cache_creation_input_tokens,
+      usage.cache_read_input_tokens,
+      usage.output_tokens,
+    ];
+    if (rawCounts.some((raw) => raw != null && raw !== "" && Number(raw) > MAX_RECORD_TOKENS)) {
+      lostRecords += 1;
+      continue;
+    }
     const inputTokens = finiteTokenCount(usage.input_tokens);
     const cacheCreationTokens = finiteTokenCount(
       usage.cache_creation_input_tokens,
@@ -175,10 +185,6 @@ async function readAssistantUsageRecords(path) {
       cacheReadTokens === null &&
       outputTokens === null
     ) {
-      continue;
-    }
-    if ([inputTokens, cacheCreationTokens, cacheReadTokens, outputTokens].some((count) => count > MAX_RECORD_TOKENS)) {
-      lostRecords += 1;
       continue;
     }
 
@@ -307,7 +313,7 @@ export async function estimateClaudeSessionLogTokenEstimates(
   now = Date.now(),
   league = null,
 ) {
-  if (/^(?:0|false|off|no)$/i.test(env.USAGE_HUB_CLAUDE_LOG_ESTIMATE || "")) {
+  if (/^(?:0|false|off|no)$/i.test((env.USAGE_HUB_CLAUDE_LOG_ESTIMATE || "").trim())) {
     return [];
   }
 
@@ -327,9 +333,16 @@ export async function estimateClaudeSessionLogTokenEstimates(
   fileCaches.set(cacheKey, fileCache);
   if (league) keepLeagueCacheWhileUsed(fileCaches, cacheKey);
 
+  const seenInodes = new Set();
   for await (const path of jsonlFiles(folder, countUnreadable)) {
     try {
       const metadata = await stat(path);
+      if (!metadata.isFile()) continue;
+      if (metadata.ino > 0) {
+        const inodeKey = `${metadata.dev}:${metadata.ino}`;
+        if (seenInodes.has(inodeKey)) continue;
+        seenInodes.add(inodeKey);
+      }
       if (metadata.mtimeMs >= mtimeCutoffMs) {
         recentFiles.push({
           path,

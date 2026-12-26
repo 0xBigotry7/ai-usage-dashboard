@@ -493,6 +493,7 @@ $('export').onclick = () =>
   );
 $('import').onchange = async (e) => {
   const files = Array.from(e.target.files);
+  if (!files.length) return;
   $('sheet').close();
   try {
     if (files.length > 10 || files.reduce((n, f) => n + f.size, 0) > 20000000)
@@ -616,6 +617,9 @@ function showBoard(result, tier) {
     Number.isSafeInteger(p.place) &&
     p.place > 0 &&
     p.place <= result.size &&
+    Number.isSafeInteger(p.tied) &&
+    p.tied >= 1 &&
+    p.place + p.tied - 1 <= result.size &&
     Number.isInteger(p.top) &&
     p.top > 0 &&
     p.top <= 100 &&
@@ -641,12 +645,19 @@ function showBoard(result, tier) {
     );
   if (!p && report.total && Array.isArray(result.cuts)) {
     const score = Math.floor(report.total / 1000);
-    let lo = 0, hi = result.size;
-    for (const {lessThan, below} of result.cuts) {
-      if (score >= lessThan) lo = below;
-      else { hi = below; break; }
+    let lo = 0, hi = result.size, last = 0, prev = 0, valid = true;
+    for (const cut of result.cuts) {
+      if (!cut || typeof cut !== 'object' || !Number.isSafeInteger(cut.lessThan) || cut.lessThan <= last ||
+          !Number.isSafeInteger(cut.below) || cut.below < prev + 5 || cut.below > result.size - 5) {
+        valid = false;
+        break;
+      }
+      if (score >= cut.lessThan) lo = cut.below;
+      else if (hi === result.size) hi = cut.below;
+      last = cut.lessThan;
+      prev = cut.below;
     }
-    line(lo === 0 && hi === result.size
+    line(!valid || (lo === 0 && hi === result.size)
       ? t('Not enough separation to estimate a range.', '成绩分布不够分散，无法估计范围。')
       : t('Local comparison · about #% of entries below this score. No exact rank.', '本机对比 · 约 #% 的成绩低于这个分数。没有确切名次。')
         .replace('#', Math.floor(100*lo/result.size) + '–' + Math.ceil(100*hi/result.size)));

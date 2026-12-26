@@ -32,6 +32,7 @@ struct ResetPoint: Identifiable {
         let published: [Self] = notices.compactMap { notice in
             guard period.weekly, !notice.conflict, notice.observedAt == nil,
                   notice.kind == .full || notice.kind == .partial,
+                  notice.expires.map({ $0 > now }) ?? true,
                   let date = notice.scheduled, date > now, date.timeIntervalSince(now) <= period.span,
                   let provider = providers.first(where: { notice.pending(for: $0.id) }) else { return nil }
             return Self(provider: provider, date: date, category: notice.category, notice: notice, id: notice.id)
@@ -172,7 +173,7 @@ struct ResetTimeline: View {
                 logo(point, size: 22)
                 Text(point.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 if let score {
-                    Text("\(score)%").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    Text(formatPercent(Double(score))).font(.system(size: 12, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(gold).help(tr("Announcement confidence") + " · codex-reset.com")
                 }
                 Text(point.category).font(.system(size: 11, weight: .medium)).foregroundStyle(tint)
@@ -188,8 +189,8 @@ struct ResetTimeline: View {
                 .accessibilityLabel(tr(point.isPublic ? "Time until the announcement deadline" : "Time until reset")
                                      + " · " + localizedShortDuration(point.date.timeIntervalSince(now)))
             HStack(spacing: 6) {
-                Text(point.isPublic ? tr("Check by %@", resetDateTime(point.date)) :
-                         tr("Reset time") + " · " + resetDateTime(point.date))
+                Text(point.isPublic ? tr("Check by %@", resetDateTime(point.date, now: now)) :
+                         tr("Reset time") + " · " + resetDateTime(point.date, now: now))
                     .font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.78)
                 if let source = point.notice?.link {
                     Link(destination: source) { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold)) }
@@ -211,6 +212,7 @@ struct ResetTimeline: View {
     }
 
     private func countdown(_ seconds: TimeInterval) -> AttributedString {
+        guard seconds.isFinite else { return AttributedString("—") }
         var text = AttributedString()
         var digits = false
         for character in localizedShortDuration(max(60, seconds)) {
@@ -255,7 +257,7 @@ struct ResetTimeline: View {
         let label = item.isPublic ? item.title + " · " + tr("Public estimate") : name
         let style = Date.FormatStyle.dateTime.locale(AppLanguage.current.locale)
         let stamp = item.date.formatted(period.days == 1 ? style.hour().minute() : style.month(.defaultDigits).day().hour().minute())
-        let description = "\(item.title) · \(item.category) · \(resetDateTime(item.date))"
+        let description = "\(item.title) · \(item.category) · \(resetDateTime(item.date, now: now))"
         return Button {
             hover = nil
             selection = selection == item.id ? nil : item.id

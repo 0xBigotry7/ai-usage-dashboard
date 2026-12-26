@@ -87,7 +87,8 @@ final class ResetCalendarTests: XCTestCase {
             ["announcedAt": "2025-12-01T00:00:00Z", "scheduledAt": NSNull()],
             ["announcedAt": "2026-01-01T00:05:01Z"],
             ["scheduledAt": "2025-12-31T12:59:59Z"], ["scheduledAt": "2026-02-01T00:00:00Z"],
-            ["observedAt": "2025-12-31T12:59:59Z"], ["observedAt": "2026-01-01T00:00:01Z"]
+            ["observedAt": "2025-12-31T12:59:59Z"], ["observedAt": "2026-01-01T00:00:01Z"],
+            ["expiresAt": "2025-12-31T12:59:59Z"], ["id": "   "]
         ]
         let data = try bulletin(["events": bad.map(event)])
         let feed = try ResetNotice.decode(data, at: now)
@@ -98,7 +99,8 @@ final class ResetCalendarTests: XCTestCase {
     func testForecastRejectsOutOfRangeDecreasingAndStaleProbabilities() throws {
         let bad: [Row] = [
             ["p24": -1], ["p48": 101], ["p24": 40, "p48": 39], ["provider": "unknown"],
-            ["asOf": "2025-12-31T11:59:59Z"], ["asOf": "2026-01-01T00:05:01Z"]
+            ["asOf": "2025-12-31T11:59:59Z"], ["asOf": "2026-01-01T00:05:01Z"],
+            ["samples": -1]
         ]
         let valid = forecast(["asOf": "2025-12-31T12:00:00Z", "p24": 0, "p48": 100])
         let data = try bulletin(["forecasts": bad.map(forecast) + [valid, forecast()]])
@@ -139,5 +141,19 @@ final class ResetCalendarTests: XCTestCase {
             let invalid = try bulletin(changes)
             XCTAssertThrowsError(try ResetNotice.decode(invalid, at: now))
         }
+    }
+
+    func testDecodeValidatesSignalScoreWithinZeroToHundredRange() throws {
+        let events: [Row] = [
+            event(["id": "neg", "signalScore": -1]),
+            event(["id": "over", "signalScore": 101]),
+            event(["id": "zero", "signalScore": 0]),
+            event(["id": "high", "signalScore": 94]),
+            event(["id": "full", "signalScore": 100]),
+        ]
+        let feed = try ResetNotice.decode(try bulletin(["events": events]), at: now)
+        XCTAssertEqual(feed.notices.map(\.id), ["neg", "over", "zero", "high", "full"])
+        XCTAssertEqual(feed.notices.map(\.signalScore), [nil, nil, 0, 94, 100])
+        XCTAssertEqual(feed.notices.map { $0.activeScore(now) }, [nil, nil, nil, 94, 100])
     }
 }

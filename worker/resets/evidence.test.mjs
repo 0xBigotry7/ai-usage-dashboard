@@ -189,3 +189,18 @@ test('drop malformed or expired data and bound history while preserving latest o
   assert.deepEqual(buildEvidence({ si: { data: [null] }, ai: {}, timeline: { events: null } }, now), []);
   assert.deepEqual(buildEvidence(undefined, now), []);
 });
+
+test('conflicting observation times on the same reference flag conflict and minute-precision stamps validate signalScore', () => {
+  const obsA = { ...observed, id: '11', url: url(11), observed_at: time(-20) };
+  const obsB = { ...observed, id: '11', url: url(11), observed_at: time(-1) };
+  const [conflicted] = buildEvidence({ si: freshSi, timeline: { events: [obsA, obsB] } }, now);
+  assert.equal(conflicted.conflict, true);
+  assert.equal(conflicted.observedAt, null);
+  assert.equal(conflicted.scheduledAt, null);
+  assert.equal(Object.hasOwn(conflicted, 'signalScore'), false);
+
+  const minuteSi = { ...freshSi, meta: { generated_at: '2025-03-01T11:59Z' } };
+  const minuteOdds = { ...freshOdds, updated_at: '2025-03-01T11:58Z' };
+  const [scored] = buildEvidence({ si: minuteSi, odds: minuteOdds }, now);
+  assert.equal(scored.signalScore, 93);
+});

@@ -18,7 +18,7 @@ function estimate(provider, time, p24, p48, scope, source, samples, lowConfidenc
   if (samples != null && (!Number.isSafeInteger(samples) || samples < 1)) return null;
   return {
     provider, asOf: new Date(time).toISOString(),
-    p24: Math.round(100 * p24), p48: Math.round(100 * p48),
+    p24: Math.round(100 * p24) || 0, p48: Math.round(100 * p48) || 0,
     scope, source, lowConfidence, samples: samples ?? null,
   };
 }
@@ -42,7 +42,7 @@ function aiForecast(row, nowMs) {
   if (!["codex", "claude", "grok"].includes(row?.provider)) return null;
   const samples = row.sampleSize ?? row.weibull?.n;
   const lowConfidence = !["Medium", "High"].includes(row.confidence)
-    || !(row.backtest?.edge > 0) || !(samples >= 10);
+    || !(Number.isFinite(row.backtest?.edge) && row.backtest.edge > 0) || !(samples >= 10);
   return estimate(
     row.provider, freshTime(row.asOf, nowMs), row.p24, row.p48,
     row.provider === "claude" ? "full_or_banked" : "full",
@@ -60,7 +60,7 @@ function antigravityHistory(ai, nowMs) {
   const start = end - WINDOW_DAYS;
   const days = new Set();
   let hasCoverage = false;
-  for (const row of ai.items) {
+  for (const row of ai.items.slice(0, 10_000)) {
     if (row?.provider !== "gemini" || row.kind !== "hard-reset" || row.evidence !== "verified") continue;
     if (![row.id, row.headline, row.body].some(x => typeof x === "string" && /\bantigravity\b/i.test(x))) continue;
     const day = Math.floor(publisherTime(row.publishedAt) / DAY);
@@ -91,7 +91,7 @@ export function buildForecasts(raw, nowMs) {
   }
   consider(codexOutlook(raw?.odds, nowMs));
   if (Array.isArray(raw?.forecast?.forecasts)) {
-    for (const row of raw.forecast.forecasts) consider(aiForecast(row, nowMs));
+    for (const row of raw.forecast.forecasts.slice(0, 512)) consider(aiForecast(row, nowMs));
   }
   consider(antigravityHistory(raw?.ai, nowMs));
   return Array.from(best.values());

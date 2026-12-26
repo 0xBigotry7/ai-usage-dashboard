@@ -287,7 +287,7 @@ there is a [Chinese version](../apps/macos-menu-bar/README.zh-CN.md) too.
 
 ### Reset calendar
 
-This checkout includes a local calendar in the macOS app. It shows the next
+The macOS app includes a local **Reset calendar** page. It shows the next
 provider reset and recent early recoveries. Collection and a readable local
 history database are needed to identify recoveries. A new installation may
 have no entries.
@@ -488,6 +488,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_UPDATE_REPO` | macOS build | `owner/name` of the GitHub repository whose releases the app follows |
 | `USAGE_HUB_DASHBOARD_URL` | macOS build | Web dashboard the app links to |
 | `USAGE_HUB_SIGN_IDENTITY` | macOS build | Code-signing identity; ad-hoc when unset |
+| `USAGE_HUB_DEMO_UPDATE` | macOS `--demo` | Synthetic version string offered as an available update in offline demo mode |
 
 Most **local collector** variables can be set in `~/.usage-hub/env`, which is
 read again on every cycle. A few belong in the environment the collector is

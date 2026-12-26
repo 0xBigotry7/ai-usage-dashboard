@@ -39,7 +39,19 @@ function explain(e,t){
 const lost=e=>e instanceof Failure&&[401,403,404].includes(e.status);
 export function read(period){return request('open','board',null,null,period);}
 function load(){
-  const state=JSON.parse(localStorage.getItem(storageKey)??'{}');
+  let parsed={};
+  try{
+    const raw=JSON.parse(localStorage.getItem(storageKey)??'{}');
+    if(raw&&typeof raw==='object'&&!Array.isArray(raw))parsed=raw;
+  }catch{
+    parsed={};
+  }
+  const state={};
+  for(const [id,room] of Object.entries(parsed)){
+    if(/^(open|[a-f0-9]{32})$/.test(id)&&room&&typeof room==='object'&&!Array.isArray(room)&&typeof room.key==='string'&&room.key.length>0){
+      state[id]=room;
+    }
+  }
   localStorage.setItem(storageKey,JSON.stringify(state));
   return state;
 }
@@ -184,11 +196,13 @@ export function manage(api){
     link.placeholder='https://league-api.sailinglabs.ai/join#...';
     const see=btn(p,t('Preview · send code only','预览 · 只发送邀请码'),null,'primary');
     run(see,p,async()=>{
-      const parsed=invitation.exec(link.value.trim().split('#').at(-1));
+      const parsed=invitation.exec(link.value.trim().split('#').at(-1).trim());
       if(!parsed)throw Error(t('Invalid invitation','无效邀请'));
       const [,id,code]=parsed;
       if(rooms[id]&&!rooms[id].pending)throw Error(t('Already joined','已加入'));
       const info=await request(id,'preview',random(32),{code});
+      if(!info||typeof info.title!=='string'||!info.title||!Number.isFinite(info.expires)||!Number.isFinite(new Date(info.expires).getTime()))
+        throw new Failure('preview',404);
       const join=modal(info.title);
       el(join,'p',info.listed?t('Circle totals are public at three scores.','满三人后公开圈名和总量。'):t('Members only','仅成员可见'));
       el(join,'p',t('Expires ','过期时间 ')+new Date(info.expires).toISOString().slice(0,16).replace('T',' ')+' UTC');
@@ -279,7 +293,7 @@ export function manage(api){
       }else{
         // The member's own entry is a real row of the board: `self` marks it, and
         // it keeps its place and its share. `mine` is for a trial row beside a board.
-        const ranked=info.humans.map(x=>({...x,value:x.thousands*1000,self:x.name===info.alias,open:()=>api.member(x,id)}));
+        const ranked=(Array.isArray(info.humans)?info.humans:[]).map(x=>({...x,value:x.thousands*1000,self:x.name===info.alias,open:()=>api.member(x,id)}));
         const own=ranked.find(x=>x.self);
         if(own){
           // A board longer than one answer sends the place of a row below its top.
@@ -294,7 +308,7 @@ export function manage(api){
         const drawList=k=>{
           [...sub.children].forEach((b,i)=>b.setAttribute('aria-pressed',modes[i][0]===k));
           list.replaceChildren();
-          const entries=k==='humans'?ranked:info[k].map(x=>({...x,value:x.thousands*1000}));
+          const entries=k==='humans'?ranked:(Array.isArray(info[k])?info[k]:[]).map(x=>({...x,value:x.thousands*1000}));
           if(!entries.length){el(list,'p',t('No optional breakdowns yet.','尚无分类汇总。'));return;}
           if(standings)standings(list,entries,t,k,{},entries);
           else table(list,entries,t);
@@ -328,7 +342,7 @@ export function manage(api){
             const code=random(32);
             await request(id,'invite',room.key,{code,days:+days.value,uses:+uses.value});
             const url=base+'/join#'+id+'.'+code;
-            remember(id,{...room,inviteUrl:url});
+            remember(id,{...(load()[id]??room),inviteUrl:url});
             rooms=load();
             card(info.title,url);await open(id);
           });
@@ -338,7 +352,7 @@ export function manage(api){
             await request(id,'revoke',room.key,{});forgetInvitation();
           },true),'danger');
         }
-        const others=info.roster.filter(a=>a!==info.alias);
+        const others=(Array.isArray(info.roster)?info.roster:[]).filter(a=>a!==info.alias);
         if(others.length){
           const who=select(line,others.map(x=>[x,x]),others[0],()=>{});
           who.setAttribute('aria-label',t('Member','成员'));

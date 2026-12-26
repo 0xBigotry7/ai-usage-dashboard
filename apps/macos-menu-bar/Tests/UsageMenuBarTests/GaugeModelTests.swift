@@ -216,4 +216,18 @@ final class GaugeModelTests: XCTestCase {
         XCTAssertEqual(gaugeShortName("GitHub Copilot"), "Copilot")
         XCTAssertEqual(gaugeShortName("Antigravity"), "Antigravity")
     }
+
+    func testOversizedPoolsNeverProduceNonPositiveRadiiAndNaNRemainingIsZero() {
+        let manyMain = (0..<5).map { ring("m\($0)", tag: "M\($0)", used: 10) }
+        let manySecond = (0..<4).map { ring("s\($0)", tag: "S\($0)", used: 20) }
+        let oversized = gauge([manyMain, manySecond], names: ["Main", "Extra"], views: ["beside", "inside", "concentric"], defaultView: "beside")
+        for arrangement in GaugeArrangement.allCases {
+            let layout = dialLayout(oversized, arrangement)
+            XCTAssertFalse(layout.rings.isEmpty)
+            XCTAssertTrue(layout.rings.allSatisfy { $0.radius > 0 }, "\(arrangement)")
+            XCTAssertLessThanOrEqual(layout.rings.filter { $0.pool == 0 }.count, 3)
+            XCTAssertLessThanOrEqual(layout.rings.filter { $0.pool == 1 }.count, 2)
+        }
+        XCTAssertEqual(ring("nan", tag: "NaN", used: .nan).remainingPercent, 0)
+    }
 }

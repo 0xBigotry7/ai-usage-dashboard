@@ -67,6 +67,7 @@ struct CardRail<Content: View>: View {
     @State private var dragOrigin: CGFloat?
     @StateObject private var scroll = RailScroll()
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var contentWidth: CGFloat { railWidth(cards: count, scale: scale) }
     private var step: CGFloat { (gaugeCardWidth + gaugeCardSpacing) * scale }
@@ -78,7 +79,7 @@ struct CardRail<Content: View>: View {
     }
 
     private func rest(at place: CGFloat, limit: CGFloat) {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { offset = railRest(place, step: step, limit: limit) }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) { offset = railRest(place, step: step, limit: limit) }
     }
 
     var body: some View {
@@ -170,6 +171,8 @@ struct RailArrows: View {
     @Binding var offset: CGFloat
     let maxOffset: CGFloat
     var scale: CGFloat = 1
+    @State private var pointed: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if maxOffset > 0 {
@@ -181,16 +184,24 @@ struct RailArrows: View {
     }
 
     private func arrow(_ symbol: String, enabled: Bool, step: CGFloat) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.25)) {
+        let hovered = enabled && pointed == step
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                 offset = max(0, min(maxOffset, offset + step * 2 * (gaugeCardWidth + gaugeCardSpacing) * scale))
             }
         } label: {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovered ? 0.08 : 0)))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
         .disabled(!enabled)
+        .onHover { inside in
+            if inside { pointed = step } else if pointed == step { pointed = nil }
+        }
         .accessibilityLabel(tr(step < 0 ? "Earlier cards" : "More cards"))
     }
 }

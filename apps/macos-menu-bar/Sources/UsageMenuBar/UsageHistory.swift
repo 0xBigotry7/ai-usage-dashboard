@@ -153,10 +153,11 @@ final class UsageHistory: ObservableObject {
             guard let row = item.value, !row.providerId.isEmpty, !row.windowId.isEmpty,
                   let date = UsageTimestamp.parse(row.capturedAt) else { continue }
             valid = true
-            guard let used = row.usedPercent else { continue }
+            guard let used = row.usedPercent, used.isFinite else { continue }
             // A bucket chooses which sample to keep. Drawing at its start
             // could move a reset nearly two hours earlier in the month view.
             let slot = (date.timeIntervalSince1970 / bucket).rounded(.down)
+            guard slot.isFinite else { continue }
             let key = key(row.providerId, row.windowId)
             if let saved = grouped[key]?[slot], saved.date > date { continue }
             grouped[key, default: [:]][slot] = HistoryPoint(date: date, left: max(0, min(100, 100 - used)))
@@ -370,7 +371,7 @@ struct HistoryChart: View {
         var ticks: [Date] = []
         while tick <= end {
             if tick >= start { ticks.append(tick) }
-            guard let next = calendar.date(byAdding: step.0, value: step.1, to: tick) else { break }
+            guard let next = calendar.date(byAdding: step.0, value: step.1, to: tick), next > tick else { break }
             tick = next
         }
         return axisTicks(ticks, from: start, to: end, plotWidth: width - sideAxisWidth, labelWidth: tickLabelWidth)

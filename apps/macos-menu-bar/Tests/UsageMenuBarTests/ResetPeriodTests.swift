@@ -47,7 +47,7 @@ final class ResetPeriodTests: XCTestCase {
         for days in [27.9, 28, 29, 30, 31, 31.1] {
             XCTAssertEqual(periods(days * 86_400), [.month])
         }
-        for span in [nil, 0, 86_400, 27.9 * 86_400 - 1, 31.1 * 86_400 + 1] as [Double?] {
+        for span in [nil, 0, -604_800, .nan, .infinity, 86_400, 27.9 * 86_400 - 1, 31.1 * 86_400 + 1] as [Double?] {
             XCTAssertEqual(periods(span), [])
         }
         XCTAssertEqual(ResetPeriod.allCases.filter { $0.includes("monthly", seconds: 604_800) }, [.month])
@@ -170,5 +170,29 @@ final class ResetPeriodTests: XCTestCase {
         XCTAssertNil(ResetProjection.make(notices: ended, ring: ring(), now: deadline))
         XCTAssertNil(ended[0].observedAt)
         XCTAssertTrue(ended[0].recoveredAccounts.isEmpty)
+    }
+
+    func testEqualDeadlineProjectionsBreakTiesDeterministicallyByHigherConfidence() {
+        let low = ResetNotice(id: "a", provider: "codex", kind: .full, announcedAt: now.addingTimeInterval(-3600),
+                              scheduled: now.addingTimeInterval(7200), observedAt: nil, expires: nil,
+                              provisional: true, link: nil, sources: ["si", "codex"], conflict: false, signalScore: 91)
+        let high = ResetNotice(id: "b", provider: "codex", kind: .full, announcedAt: now.addingTimeInterval(-3600),
+                               scheduled: now.addingTimeInterval(7200), observedAt: nil, expires: nil,
+                               provisional: true, link: nil, sources: ["si", "codex"], conflict: false, signalScore: 98)
+        XCTAssertEqual(ResetProjection.make(notices: [low, high], ring: ring(), now: now)?.confidence, 98)
+        XCTAssertEqual(ResetProjection.make(notices: [high, low], ring: ring(), now: now)?.confidence, 98)
+    }
+
+    func testProjectionDescriptionFormatsConfidenceWithLocalizedPercentageSpacing() throws {
+        let projection = try XCTUnwrap(ResetProjection.make(notices: [notice(score: 93)], ring: ring(), now: now))
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+
+        defaults.set("en", forKey: AppLanguage.preferenceKey)
+        XCTAssertTrue(projection.descriptionText.contains("93%"), projection.descriptionText)
+
+        defaults.set("fr", forKey: AppLanguage.preferenceKey)
+        XCTAssertTrue(projection.descriptionText.contains("93\u{202F}%"), projection.descriptionText)
     }
 }

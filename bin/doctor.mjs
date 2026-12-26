@@ -1,0 +1,742 @@
+/**
+ * Read-only local environment diagnostics for `ai-usage-hub doctor`.
+ *
+ * Strictly read-only: never modifies files, never executes external binaries,
+ * and never prints or returns credential values.
+ */
+import { constants as fsConstants } from "node:fs";
+import { access, lstat, readFile, realpath, stat } from "node:fs/promises";
+import { connect } from "node:net";
+import { homedir } from "node:os";
+import path from "node:path";
+import {
+  MINIMUM_NODE_VERSION,
+  compareVersions,
+  meetsNodeRequirement,
+} from "./cli-args.mjs";
+import { readAppVersion } from "./menubar-install.mjs";
+import { redactCloudError } from "../collector/cloud-channel.mjs";
+import { parseEnvAssignment } from "../collector/shared.mjs";
+
+const MAX_ENV_FILE_BYTES = 1_048_576;
+
+const LOCAL_TOOLS = [
+  { id: "codex", binKey: "USAGE_HUB_CODEX_BIN", binary: "codex", dirKey: "CODEX_HOME", defaultDir: ".codex" },
+  { id: "claude", binKey: "USAGE_HUB_CLAUDE_BIN", binary: "claude", dirKey: "CLAUDE_CONFIG_DIR", defaultDir: ".claude" },
+  { id: "antigravity", binKey: "USAGE_HUB_AGY_BIN", binary: "agy", dirKey: null, defaultDir: null },
+  { id: "grok", binKey: "USAGE_HUB_GROK_BIN", binary: "grok", dirKey: "GROK_HOME", defaultDir: ".grok" },
+];
+
+const API_PROVIDER_KEYS = [
+  ["kimi", "KIMI_CODE_API_KEY"],
+  ["openai-api", "OPENAI_ADMIN_KEY"],
+  ["openrouter", "OPENROUTER_API_KEY"],
+  ["deepseek", "DEEPSEEK_API_KEY"],
+  ["opencode-go", "OPENCODE_GO_API_KEY"],
+  ["github-copilot", "GITHUB_COPILOT_TOKEN"],
+];
+
+function homeRelative(targetPath, home) {
+  if (!targetPath) return "";
+  const normalizedHome = path.resolve(home);
+  const normalizedTarget = path.resolve(targetPath);
+  if (normalizedTarget === normalizedHome) return "~";
+  if (normalizedTarget.startsWith(`${normalizedHome}${path.sep}`)) {
+    return `~/${normalizedTarget.slice(normalizedHome.length + 1).replaceAll(path.sep, "/")}`;
+  }
+  return normalizedTarget;
+}
+
+function shellQuote(value) {
+  if (/^[~A-Za-z0-9_./:-]+$/.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+async function isExecutableFile(filePath) {
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return false;
+    await access(filePath, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isExistingDirectory(dirPath) {
+  try {
+    return (await stat(dirPath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function findExecutable(name, pathEnv, platform) {
+  const dirs = String(pathEnv || "")
+    .split(path.delimiter)
+    .filter(Boolean);
+  const extensions =
+    platform === "win32"
+      ? String(process.env.PATHEXT || ".EXE;.CMD;.BAT")
+          .split(";")
+          .filter(Boolean)
+      : [""];
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const candidate = path.join(dir, `${name}${ext}`);
+      if (await isExecutableFile(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function probeTcpPort(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const done = (open) => {
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(1_000, () => done(false));
+    socket.once("error", () => done(false));
+    socket.once("connect", () => done(true));
+  });
+}
+
+function resolveEnvTarget(raw, home, fallback) {
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  if (trimmed === "~") return home;
+  if (trimmed.startsWith("~/")) return path.resolve(home, trimmed.slice(2));
+  return path.resolve(trimmed);
+}
+
+async function inspectPrivateEnv(envPath, { home, platform, currentUid }) {
+  const display = homeRelative(envPath, home);
+  const keyNames = new Set();
+  const pathOverrides = new Map();
+  const trackedPaths = new Set([
+    ...LOCAL_TOOLS.map((tool) => tool.binKey),
+    ...LOCAL_TOOLS.map((tool) => tool.dirKey).filter(Boolean),
+    "USAGE_HUB_DB",
+    "USAGE_HUB_VIEW_CODE_FILE",
+  ]);
+
+  let linkStat;
+  try {
+    linkStat = await lstat(envPath);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return {
+        check: {
+          id: "private-env",
+          label: "Private env file",
+          status: "info",
+          summary: `${display} does not exist yet (optional; needed only for API-key providers)`,
+          fix: "ai-usage-hub configure <provider>",
+        },
+        keyNames,
+        pathOverrides,
+      };
+    }
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "fail",
+        summary: `Cannot inspect ${display}: ${error.code || error.message}`,
+        fix: `ls -la ${shellQuote(display)}`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  if (typeof currentUid === "number" && linkStat.uid !== currentUid) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "fail",
+        summary: `${display} is not owned by the current user`,
+        fix: `Replace ${display} with a regular file owned by you (chmod 600)`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  let targetPath = envPath;
+  let targetStat = linkStat;
+  if (linkStat.isSymbolicLink()) {
+    try {
+      targetPath = await realpath(envPath);
+      targetStat = await stat(targetPath);
+    } catch {
+      return {
+        check: {
+          id: "private-env",
+          label: "Private env file",
+          status: "fail",
+          summary: `${display} is a broken symlink`,
+          fix: `rm ${shellQuote(display)} && ai-usage-hub configure <provider>`,
+        },
+        keyNames,
+        pathOverrides,
+      };
+    }
+  }
+
+  if (!targetStat.isFile()) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "fail",
+        summary: `${display} is not a regular file`,
+        fix: `Replace ${display} with a regular 0600 file`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  if (typeof currentUid === "number" && targetStat.uid !== currentUid) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "fail",
+        summary: `${display} points to a file not owned by the current user`,
+        fix: `Replace ${display} with a regular file owned by you (chmod 600)`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  if (targetStat.size > MAX_ENV_FILE_BYTES) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "fail",
+        summary: `${display} exceeds the 1 MB limit and will not be loaded by the collector`,
+        fix: `Trim ${shellQuote(display)} to keep only valid KEY=VALUE lines`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  let badControlLines = 0;
+  try {
+    const text = await readFile(targetPath, "utf8");
+    for (const rawLine of text.split(/\r\n|\n|\r/)) {
+      const parsed = parseEnvAssignment(rawLine);
+      if (!parsed) continue;
+      if (/\p{Cc}/u.test(parsed.value)) {
+        badControlLines += 1;
+        continue;
+      }
+      if (parsed.value) {
+        keyNames.add(parsed.key);
+        if (trackedPaths.has(parsed.key)) {
+          pathOverrides.set(parsed.key, parsed.value);
+        }
+      }
+    }
+  } catch (error) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "fail",
+        summary: `Cannot read ${display}: ${error.code || error.message}`,
+        fix: `chmod 600 ${shellQuote(display)}`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  const mode = targetStat.mode & 0o777;
+  const octal = mode.toString(8).padStart(4, "0");
+  if (platform !== "win32" && (mode & 0o077) !== 0) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "warn",
+        summary: `${display} permissions are ${octal} (accessible to group/others; should be 0600)`,
+        fix: `chmod 600 ${shellQuote(homeRelative(targetPath, home))}`,
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  if (badControlLines > 0) {
+    return {
+      check: {
+        id: "private-env",
+        label: "Private env file",
+        status: "warn",
+        summary: `${display} has ${badControlLines} line(s) with control characters that the collector will ignore`,
+        fix: "ai-usage-hub configure <provider>",
+      },
+      keyNames,
+      pathOverrides,
+    };
+  }
+
+  const permSummary = platform === "win32" ? "" : `mode ${octal}, `;
+  return {
+    check: {
+      id: "private-env",
+      label: "Private env file",
+      status: "ok",
+      summary: `${display} (${permSummary}${keyNames.size} setting${keyNames.size === 1 ? "" : "s"} configured)`,
+      fix: null,
+    },
+    keyNames,
+    pathOverrides,
+  };
+}
+
+async function checkHistoryDatabase(dbPath, home) {
+  const display = homeRelative(dbPath, home);
+  try {
+    const info = await stat(dbPath);
+    if (!info.isFile()) {
+      return {
+        id: "history-db",
+        label: "History database",
+        status: "fail",
+        summary: `${display} exists but is not a regular file`,
+        fix: `Set USAGE_HUB_DB to a valid file path or remove ${shellQuote(display)}`,
+      };
+    }
+    await access(dbPath, fsConstants.R_OK | fsConstants.W_OK);
+    const kb = Math.max(1, Math.round(info.size / 1024));
+    return {
+      id: "history-db",
+      label: "History database",
+      status: "ok",
+      summary: `${display} (readable/writable, ${kb} KB)`,
+      fix: null,
+    };
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      return {
+        id: "history-db",
+        label: "History database",
+        status: "fail",
+        summary: `${display} is not accessible (${error.code || error.message})`,
+        fix: `chmod 600 ${shellQuote(display)}`,
+      };
+    }
+  }
+
+  // Not created yet: find the nearest existing ancestor directory and verify writability.
+  let ancestor = path.dirname(dbPath);
+  while (true) {
+    try {
+      const info = await stat(ancestor);
+      if (!info.isDirectory()) {
+        return {
+          id: "history-db",
+          label: "History database",
+          status: "fail",
+          summary: `${homeRelative(ancestor, home)} is not a directory`,
+          fix: "Set USAGE_HUB_DB to a path inside a writable directory",
+        };
+      }
+      await access(ancestor, fsConstants.W_OK);
+      return {
+        id: "history-db",
+        label: "History database",
+        status: "info",
+        summary: `${display} not created yet (will be initialized when the collector starts)`,
+        fix: null,
+      };
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) break;
+        ancestor = parent;
+        continue;
+      }
+      return {
+        id: "history-db",
+        label: "History database",
+        status: "fail",
+        summary: `Directory ${homeRelative(ancestor, home)} is not writable (${error.code || error.message})`,
+        fix: `chmod 700 ${shellQuote(homeRelative(ancestor, home))}`,
+      };
+    }
+  }
+  return {
+    id: "history-db",
+    label: "History database",
+    status: "fail",
+    summary: `Cannot verify parent directory for ${display}`,
+    fix: "Set USAGE_HUB_DB to a path inside a writable directory",
+  };
+}
+
+/**
+ * Runs read-only diagnostics on the local installation and environment.
+ */
+export async function runDoctor({
+  env = process.env,
+  homeDir = homedir(),
+  packageRoot,
+  packageVersion = "unknown",
+  nodeVersion = process.versions.node,
+  platform = process.platform,
+  arch = process.arch,
+  currentUid = typeof process.getuid === "function" ? process.getuid() : null,
+  fetchImpl = globalThis.fetch,
+  probePortImpl = probeTcpPort,
+  readAppVersionImpl = readAppVersion,
+} = {}) {
+  const checks = [];
+
+  // 1. Node.js version
+  if (meetsNodeRequirement(nodeVersion, MINIMUM_NODE_VERSION)) {
+    checks.push({
+      id: "node",
+      label: "Node.js",
+      status: "ok",
+      summary: `v${nodeVersion} (requires >= ${MINIMUM_NODE_VERSION})`,
+      fix: null,
+    });
+  } else {
+    checks.push({
+      id: "node",
+      label: "Node.js",
+      status: "fail",
+      summary: `v${nodeVersion} is below minimum ${MINIMUM_NODE_VERSION}`,
+      fix: `Install Node.js >= ${MINIMUM_NODE_VERSION} from https://nodejs.org`,
+    });
+  }
+
+  // 2. Dashboard prebuilt pages
+  if (packageRoot) {
+    const pages = ["index.html", "display.html"];
+    const missing = [];
+    for (const page of pages) {
+      try {
+        await access(
+          path.join(packageRoot, "dist", "server", "prerendered-routes", page),
+          fsConstants.R_OK,
+        );
+      } catch {
+        missing.push(page);
+      }
+    }
+    if (missing.length === 0) {
+      checks.push({
+        id: "dashboard",
+        label: "Dashboard bundle",
+        status: "ok",
+        summary: "Prebuilt web pages present (/, /display)",
+        fix: null,
+      });
+    } else {
+      checks.push({
+        id: "dashboard",
+        label: "Dashboard bundle",
+        status: "fail",
+        summary: `Missing prebuilt page(s): ${missing.join(", ")}`,
+        fix: "npm run build",
+      });
+    }
+  }
+
+  // 3. Collector health on USAGE_HUB_PORT (default 4317)
+  const rawCollectorPort = env.USAGE_HUB_PORT?.trim() || "";
+  const collectorPort =
+    rawCollectorPort === ""
+      ? 4317
+      : /^\d+$/.test(rawCollectorPort)
+        ? Number(rawCollectorPort)
+        : NaN;
+  if (!Number.isInteger(collectorPort) || collectorPort < 1 || collectorPort > 65_535) {
+    checks.push({
+      id: "collector",
+      label: "Collector",
+      status: "fail",
+      summary: `Invalid USAGE_HUB_PORT "${env.USAGE_HUB_PORT}"`,
+      fix: "Unset USAGE_HUB_PORT or set a whole number from 1 to 65535",
+    });
+  } else {
+    let healthy = null;
+    try {
+      const response = await fetchImpl(`http://127.0.0.1:${collectorPort}/healthz`, {
+        signal: AbortSignal.timeout(1_500),
+      });
+      if (response.ok) {
+        const body = await response.json();
+        if (body?.ok === true) healthy = body;
+      }
+    } catch {
+      // Handled below via port probe.
+    }
+
+    if (healthy) {
+      if (healthy.state === "error") {
+        const detail = redactCloudError(new Error(healthy.message || "collector reported an error"));
+        checks.push({
+          id: "collector",
+          label: "Collector",
+          status: "warn",
+          summary: `Running on 127.0.0.1:${collectorPort} (v${healthy.version || "?"}) with error: ${detail}`,
+          fix: "Check ~/.usage-hub/desktop-connections.json and restart the collector",
+        });
+      } else {
+        checks.push({
+          id: "collector",
+          label: "Collector",
+          status: "ok",
+          summary: `Running on http://127.0.0.1:${collectorPort} (v${healthy.version || "?"}, state: ${healthy.state || "online"})`,
+          fix: null,
+        });
+      }
+    } else if (await probePortImpl(collectorPort)) {
+      checks.push({
+        id: "collector",
+        label: "Collector",
+        status: "fail",
+        summary: `Port ${collectorPort} is held by another program (not ai-usage-hub)`,
+        fix:
+          platform === "darwin"
+            ? `lsof -nP -iTCP:${collectorPort} -sTCP:LISTEN`
+            : `Stop the program listening on port ${collectorPort} or set USAGE_HUB_PORT`,
+      });
+    } else {
+      checks.push({
+        id: "collector",
+        label: "Collector",
+        status: "warn",
+        summary: `Not running on port ${collectorPort}`,
+        fix: "ai-usage-hub",
+      });
+    }
+  }
+
+  // 4. ~/.usage-hub directory permissions & private env file
+  const stateDir = path.join(homeDir, ".usage-hub");
+  if (platform !== "win32") {
+    try {
+      const dirStat = await stat(stateDir);
+      const dirMode = dirStat.mode & 0o777;
+      if (dirStat.isDirectory() && (dirMode & 0o077) !== 0) {
+        checks.push({
+          id: "state-dir",
+          label: "Config directory",
+          status: "warn",
+          summary: `${homeRelative(stateDir, homeDir)} permissions are ${dirMode.toString(8).padStart(4, "0")} (should be 0700)`,
+          fix: `chmod 700 ${shellQuote(homeRelative(stateDir, homeDir))}`,
+        });
+      }
+    } catch {
+      // Directory may not exist yet.
+    }
+  }
+
+  const envPath = resolveEnvTarget(
+    env.USAGE_HUB_ENV_FILE,
+    homeDir,
+    path.join(stateDir, "env"),
+  );
+  const envResult = await inspectPrivateEnv(envPath, {
+    home: homeDir,
+    platform,
+    currentUid,
+  });
+  checks.push(envResult.check);
+
+  // 5. Optional cloud credential file permissions (only if present)
+  if (platform !== "win32") {
+    const viewCodePath = resolveEnvTarget(
+      env.USAGE_HUB_VIEW_CODE_FILE || envResult.pathOverrides.get("USAGE_HUB_VIEW_CODE_FILE"),
+      homeDir,
+      path.join(stateDir, "view-code"),
+    );
+    const cloudCandidates = [
+      path.join(stateDir, "cloud-secrets.json"),
+      viewCodePath,
+    ];
+    const looseCloudFiles = [];
+    for (const candidate of cloudCandidates) {
+      try {
+        const info = await stat(candidate);
+        if (info.isFile() && (info.mode & 0o077) !== 0) {
+          looseCloudFiles.push({
+            display: homeRelative(candidate, homeDir),
+            octal: (info.mode & 0o777).toString(8).padStart(4, "0"),
+          });
+        }
+      } catch {
+        // Not present.
+      }
+    }
+    if (looseCloudFiles.length > 0) {
+      checks.push({
+        id: "cloud-files",
+        label: "Cloud credentials",
+        status: "warn",
+        summary: looseCloudFiles
+          .map((item) => `${item.display} has mode ${item.octal} (should be 0600)`)
+          .join("; "),
+        fix: `chmod 600 ${looseCloudFiles.map((item) => shellQuote(item.display)).join(" ")}`,
+      });
+    }
+  }
+
+  // 6. History DB check
+  const dbPath = resolveEnvTarget(
+    env.USAGE_HUB_DB || envResult.pathOverrides.get("USAGE_HUB_DB"),
+    homeDir,
+    path.join(stateDir, "usage.db"),
+  );
+  checks.push(await checkHistoryDatabase(dbPath, homeDir));
+
+  // 7. Local AI tools & configured API providers (zero secrets!)
+  const detectedTools = [];
+  for (const tool of LOCAL_TOOLS) {
+    const configuredBin =
+      env[tool.binKey]?.trim() || envResult.pathOverrides.get(tool.binKey)?.trim();
+    const binPath = configuredBin
+      ? (await isExecutableFile(resolveEnvTarget(configuredBin, homeDir, configuredBin)))
+        ? configuredBin
+        : null
+      : await findExecutable(tool.binary, env.PATH, platform);
+    const dirCandidate = tool.defaultDir
+      ? resolveEnvTarget(
+          env[tool.dirKey] || envResult.pathOverrides.get(tool.dirKey),
+          homeDir,
+          path.join(homeDir, tool.defaultDir),
+        )
+      : null;
+    const hasDir = dirCandidate ? await isExistingDirectory(dirCandidate) : false;
+    if (binPath || hasDir) {
+      const how = binPath && hasDir ? "CLI + data" : binPath ? "CLI" : "data";
+      detectedTools.push(`${tool.id} (${how})`);
+    }
+  }
+
+  const configuredApis = [];
+  for (const [providerId, keyName] of API_PROVIDER_KEYS) {
+    const presentInEnv = typeof env[keyName] === "string" && env[keyName].trim().length > 0;
+    if (presentInEnv || envResult.keyNames.has(keyName)) {
+      configuredApis.push(providerId);
+    }
+  }
+
+  if (detectedTools.length === 0 && configuredApis.length === 0) {
+    checks.push({
+      id: "sources",
+      label: "AI sources",
+      status: "warn",
+      summary: "No local AI tools (codex/claude/agy/grok) or API keys detected",
+      fix: "ai-usage-hub configure openrouter",
+    });
+  } else {
+    const parts = [];
+    if (detectedTools.length) parts.push(`local: ${detectedTools.join(", ")}`);
+    if (configuredApis.length) parts.push(`API keys set: ${configuredApis.join(", ")}`);
+    checks.push({
+      id: "sources",
+      label: "AI sources",
+      status: "ok",
+      summary: parts.join(" | "),
+      fix: null,
+    });
+  }
+
+  // 8. macOS menu bar app status
+  if (platform === "darwin") {
+    const appName = "AI Usage Dashboard Menu Bar.app";
+    const systemApp = path.join("/Applications", appName);
+    const userApp = path.join(homeDir, "Applications", appName);
+    const systemVersion = readAppVersionImpl(systemApp);
+    const userVersion = readAppVersionImpl(userApp);
+    const installedPath = systemVersion ? systemApp : userVersion ? userApp : null;
+    const installedVersion = systemVersion || userVersion;
+
+    if (installedVersion) {
+      if (
+        packageVersion !== "unknown" &&
+        installedPath === userApp &&
+        compareVersions(installedVersion, packageVersion) < 0
+      ) {
+        checks.push({
+          id: "menubar",
+          label: "macOS menu bar",
+          status: "warn",
+          summary: `v${installedVersion} installed at ${homeRelative(installedPath, homeDir)} (v${packageVersion} bundled)`,
+          fix: "ai-usage-hub menubar",
+        });
+      } else {
+        checks.push({
+          id: "menubar",
+          label: "macOS menu bar",
+          status: "ok",
+          summary: `v${installedVersion} installed at ${homeRelative(installedPath, homeDir)}`,
+          fix: null,
+        });
+      }
+    } else if (arch === "arm64") {
+      checks.push({
+        id: "menubar",
+        label: "macOS menu bar",
+        status: "info",
+        summary: "Not installed yet (optional native menu bar app)",
+        fix: "ai-usage-hub menubar",
+      });
+    }
+  }
+
+  return {
+    version: packageVersion,
+    ok: checks.every((check) => check.status !== "fail"),
+    checks,
+  };
+}
+
+const BADGE = {
+  ok: "[OK]  ",
+  warn: "[WARN]",
+  fail: "[FAIL]",
+  info: "[INFO]",
+};
+
+export function formatDoctorReport(report) {
+  const lines = [`ai-usage-hub doctor (v${report.version})`, ""];
+  for (const check of report.checks) {
+    const badge = BADGE[check.status] || "[INFO]";
+    lines.push(`${badge} ${check.label}: ${check.summary}`);
+    if (check.fix) {
+      const prefix = check.status === "info" ? "Hint" : "Fix";
+      lines.push(`       ${prefix}: ${check.fix}`);
+    }
+  }
+  const fails = report.checks.filter((check) => check.status === "fail").length;
+  const warns = report.checks.filter((check) => check.status === "warn").length;
+  lines.push("");
+  if (fails > 0) {
+    lines.push(
+      `Summary: ${fails} failure(s), ${warns} warning(s). Address the failures above before starting.`,
+    );
+  } else if (warns > 0) {
+    lines.push(
+      `Summary: 0 failures, ${warns} warning(s). Everything essential is ready.`,
+    );
+  } else {
+    lines.push("Summary: All checks passed.");
+  }
+  return `${lines.join("\n")}\n`;
+}

@@ -97,6 +97,7 @@ export const OverviewStrip = memo(function OverviewStrip({
     <section
       className="overview-strip"
       id="main-content"
+      tabIndex={-1}
       aria-label="Collector status"
     >
       <div>

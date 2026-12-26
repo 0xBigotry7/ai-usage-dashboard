@@ -67,7 +67,7 @@ struct SidebarEdge: NSViewRepresentable {
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
+            for area in trackingAreas { removeTrackingArea(area) }
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         }
 
@@ -79,7 +79,7 @@ struct SidebarEdge: NSViewRepresentable {
         private func reach(_ event: NSEvent) -> CGFloat {
             let x = event.locationInWindow.x
             guard AppLanguage.current.layoutDirection == .rightToLeft, let window else { return x }
-            return window.frame.width - x
+            return (window.contentView?.bounds.width ?? window.frame.width) - x
         }
 
         override func mouseDown(with event: NSEvent) {

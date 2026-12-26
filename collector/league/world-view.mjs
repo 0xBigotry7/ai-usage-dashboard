@@ -19,11 +19,11 @@ export function worldStandings(world,total,source='') {
   // Nobody knows how many people the cut-off rows of a site would add.
   const atBest = sites.some(s => s.truncated);
   let position = null, tied = 0, ahead = null;
-  if (total) {
+  if (total && others.length) {
     const higher = others.filter(e => e.score > total).length;
     position = higher + 1;
     tied = 1 + others.filter(e => e.score === total).length;
-    if (others.length && !atBest) ahead = Math.floor(100*(others.length-higher-tied+1)/others.length);
+    if (!atBest) ahead = Math.floor(100*(others.length-higher-tied+1)/others.length);
     rows.splice(higher,0,{name:'YOU',score:total,sources:[],local:true});
   }
   let rank = 0;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assemble, feeds, minute, poll } from './ingest.mjs';
+import { assemble, feeds, MAX_RETRY_AFTER, minute, poll } from './ingest.mjs';
 
 const now = Date.UTC(2025, 3, 15, 8);
 const stamp = (minutes = 0) => new Date(now + minutes * minute).toISOString();
@@ -222,4 +222,62 @@ test('when a cadence publisher drops out, the other model retains its own window
   assert.equal(fallback[0].scope, 'full');
   assert.equal(fallback[0].asOf, alternate.asOf);
   assert.equal(fallback[0].p24, 9);
+});
+
+test('hostile Retry-After headers are clamped, ignored outside 429/503, and stale future next values recover', async () => {
+  const first = await ok('si');
+  // 31+ years in seconds and year 2099 HTTP-date must be clamped to MAX_RETRY_AFTER, not freeze the source.
+  for (const status of [429, 503]) {
+    for (const retry of ['999999999', 'Wed, 01 Jan 2099 00:00:00 GMT']) {
+      const row = await poll('si', first, first.next, async () =>
+        new Response(null, { status, headers: { 'Retry-After': retry } }));
+      assert.equal(row.error, 'http_' + status);
+      assert.equal(row.next, first.next + MAX_RETRY_AFTER);
+    }
+  }
+  // Redirects and other non-retryable statuses must ignore Retry-After completely.
+  for (const status of [302, 404, 500]) {
+    const row = await poll('si', first, first.next, async () =>
+      new Response(null, { status, headers: { 'Retry-After': '3600' } }));
+    assert.equal(row.error, 'http_' + status);
+    assert.equal(row.next, first.next + 5 * minute);
+  }
+  // A corrupted/clock-skewed stored next far beyond MAX_RETRY_AFTER does not permanently wedge polling.
+  let calls = 0;
+  const recovered = await poll('si', { ...first, next: now + 365 * 24 * 60 * minute }, now, async () => {
+    calls++;
+    return Response.json(payloads.si);
+  });
+  assert.equal(calls, 1);
+  assert.equal(recovered.error, null);
+});
+
+test('oversized Content-Length cancels body, prototype keys are stripped, and malformed stored rows never crash assemble', async () => {
+  let cancelled = false;
+  const bigBody = new ReadableStream({
+    cancel() { cancelled = true; },
+  });
+  const oversized = await poll('si', null, now, async () =>
+    new Response(bigBody, { headers: { 'Content-Length': String(768 * 1024 + 10) } }));
+  assert.equal(oversized.error, 'invalid');
+  assert.equal(cancelled, true);
+
+  // Prototype pollution keys are stripped from parsed JSON and stray keys on failed old rows are dropped.
+  const rawJson = '{"__proto__":{"polluted":true},"constructor":{"bad":1},"meta":{"generated_at":"' + stamp() +
+    '"},"data":[{"id":"codex","latest_reset":' + JSON.stringify(announcement) + '}]}';
+  const clean = await poll('si', null, now, async () => new Response(rawJson, { headers: { 'Content-Type': 'application/json' } }));
+  assert.equal(clean.error, null);
+  assert.equal(Object.hasOwn(clean.data, '__proto__'), false);
+  assert.equal(Object.hasOwn(clean.data, 'constructor'), false);
+  assert.equal(({}).polluted, undefined);
+
+  const failedWithStray = await poll('si', { secret: 'leak' }, now, async () => new Response(null, { status: 500 }));
+  assert.deepEqual(failedWithStray, { error: 'http_500', next: now + 5 * minute });
+
+  // assemble tolerates null/undefined rows and non-finite timestamps without throwing RangeError/TypeError.
+  const snapshot = assemble({ si: null, ai: undefined, odds: { time: Infinity, fetched: NaN, next: 1e20 } }, now);
+  assert.equal(snapshot.inputs.si.status, 'unavailable');
+  assert.equal(snapshot.inputs.ai.status, 'unavailable');
+  assert.equal(snapshot.inputs.odds.publishedAt, null);
+  assert.equal(snapshot.inputs.odds.nextCheck, null);
 });

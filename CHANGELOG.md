@@ -13,10 +13,29 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
-- Compare remaining quota to elapsed time on the Mac and in the browser.
-  Time markers can be switched off in each client.
-- View weekly, monthly and five-hour deadlines separately on the Mac, with
-  a 30-day history of early recoveries. Public reset news is opt-in.
+- Quota pace markers on rings in the macOS app and browser dashboard compare
+  remaining allowance against an even pace over the window. Hide them under
+  **Settings › Appearance › Show time markers on quota rings** on the Mac or
+  **Manage › Time markers on rings** on the web.
+- **Reset calendar** in the macOS app (`--demo-page resets`) separates weekly,
+  monthly, and 5-hour deadlines and lists early recoveries and refills
+  confirmed in local history over the past 30 days (`/api/resets`). Opt-in
+  **Reset news and forecasts** (`--demo-reset-feed` in offline demos) reads the
+  normalized public feed in [`worker/resets/`](worker/resets/README.md). See
+  [account resets and public forecasts](docs/architecture.md#account-resets-and-public-forecasts).
+- CLI: `ai-usage-hub status [--json]` prints live quotas, pace, balances, and
+  today's observed tokens from the terminal; `ai-usage-hub doctor [--json]`
+  runs a read-only local health and permissions check without printing secrets.
+- Web dashboard: burn-rate exhaustion forecasts and safe daily/hourly pace
+  budgets on over-pace windows, 1-click copy setup command and hide controls on
+  unconfigured cards, a `90%` warning threshold, `M` and `?` keyboard shortcuts
+  with footer hints, ISO-4217 currency formatting for prepaid balances,
+  `/display?hide=...` / `?only=...` kiosk filters, and end-to-end custom
+  `USAGE_HUB_PORT` passthrough.
+- macOS app: one-click update pill with live download progress in the sidebar,
+  notch footer, and popover header for official releases (non-destructive
+  reminder for local builds), plus strict GitHub download host verification,
+  SemVer prerelease comparison, and 100% 8-language localization coverage.
 
 ### Changed
 

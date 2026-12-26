@@ -20,7 +20,7 @@ enum ResetPeriod: CaseIterable, Equatable {
         if id == "five_hour" || id.hasSuffix("_five_hour") || id.hasSuffix("_5h") || id == "5h" {
             return self == .session
         }
-        guard let seconds else { return false }
+        guard let seconds, seconds.isFinite, seconds > 0 else { return false }
         if seconds == 18_000 { return self == .session }
         if seconds == 604_800 { return weekly }
         return self == .month && (27.9 * 86400 ... 31.1 * 86400).contains(seconds)
@@ -39,9 +39,17 @@ struct ResetProjection: Equatable {
               span == 604_800, end > now, end.timeIntervalSince(now) <= span,
               let item = notices.filter({ n in
                   n.pending(for: ring.source) && n.activeScore(now) != nil && (n.scheduled ?? .distantFuture) < end
-              }).min(by: { ($0.scheduled ?? .distantFuture) < ($1.scheduled ?? .distantFuture) }),
+              }).min(by: { lhs, rhs in
+                  let lDate = lhs.scheduled ?? .distantFuture
+                  let rDate = rhs.scheduled ?? .distantFuture
+                  if lDate != rDate { return lDate < rDate }
+                  let lScore = lhs.activeScore(now) ?? 0
+                  let rScore = rhs.activeScore(now) ?? 0
+                  if lScore != rScore { return lScore > rScore }
+                  return lhs.id < rhs.id
+              }),
               let deadline = item.scheduled, let confidence = item.activeScore(now) else { return nil }
-        return Self(deadline: deadline, confidence: confidence, share: deadline.timeIntervalSince(now) / span)
+        return Self(deadline: deadline, confidence: confidence, share: min(1, max(0, deadline.timeIntervalSince(now) / span)))
     }
 }
 

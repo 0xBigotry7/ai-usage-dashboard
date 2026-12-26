@@ -207,6 +207,7 @@ struct SourcesPage: View {
     @State private var editing: SourceSetup?
     @State private var signingIn: String?
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
 
@@ -343,7 +344,7 @@ struct SourcesPage: View {
     private func group(_ title: String, _ note: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title).font(.system(size: 12, weight: .semibold))
-            Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(note)
         }
         .padding(.top, 6)
     }
@@ -451,7 +452,7 @@ struct SourcesPage: View {
                 .font(.system(size: 11)).foregroundStyle(state.attention ? warningText : Color.secondary)
                 .help(([state.text] + [state.freshness].compactMap { $0 }).joined(separator: " · "))
                 if let version = status?.version, mode(source.id) != "off" {
-                    Text(version).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    Text(version).font(.system(size: 10.5, design: .monospaced)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
                 Spacer(minLength: 6)
                 fixButton(state.fix, source: source, status: status)
@@ -463,7 +464,7 @@ struct SourcesPage: View {
                     .disabled(blockedByClaude(source.id))
                     .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", source.title))
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
@@ -731,6 +732,7 @@ struct SourceEditor: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if draft.mode != "off" {
                             Text(tr(source.help)).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         if ["antigravity", "codex", "grok", "kimi"].contains(source.id), draft.mode != "off" {
                             Toggle(tr("Separate local and remote accounts"), isOn: $draft.separateAccounts)

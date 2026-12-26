@@ -23,15 +23,19 @@ struct LeagueExplorer: NSViewRepresentable {
         view.load(URLRequest(url:Coordinator.home,cachePolicy:.reloadIgnoringLocalCacheData))
         return view
     }
-    func updateNSView(_ view:WKWebView,context:Context) {}
+    func updateNSView(_ view:WKWebView,context:Context) {
+        context.coordinator.page = self
+    }
     static func dismantleNSView(_ view:WKWebView,coordinator:Coordinator) {
         view.stopLoading()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName:"atlas")
     }
 
     @MainActor final class Coordinator:NSObject,WKScriptMessageHandler,WKNavigationDelegate,WKUIDelegate {
         static let home=URL(string:"http://127.0.0.1:4317/league/atlas/index.html")!
-        let page:LeagueExplorer
+        var page:LeagueExplorer
         init(_ page:LeagueExplorer) { self.page=page }
         func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction) async -> WKNavigationActionPolicy {
             navigationAction.request.url == Self.home ? .allow : .cancel

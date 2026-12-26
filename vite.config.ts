@@ -1,8 +1,9 @@
 import vinext from "vinext";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { sites } from "./build/sites-vite-plugin";
+
+const sitesPluginUrl = new URL("./build/sites-vite-plugin.ts", import.meta.url);
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
@@ -67,7 +68,10 @@ export default defineConfig(async () => {
   process.env.CLOUDFLARE_CF_FETCH_ENABLED ??= "false";
 
   // Wrangler snapshots its log path while the Cloudflare plugin is imported.
-  const { cloudflare } = await import("@cloudflare/vite-plugin");
+  const [{ cloudflare }, { sites }] = await Promise.all([
+    import("@cloudflare/vite-plugin"),
+    import(sitesPluginUrl.href) as Promise<{ sites: () => Plugin }>,
+  ]);
 
   return {
     // The collector only answers pages on port 3000, or on PORT when it is set.

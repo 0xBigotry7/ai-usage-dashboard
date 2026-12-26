@@ -8,7 +8,7 @@ struct TokscaleBoard: Decodable {
     let scores: [Int]
 
     func position(_ tokens: Int) -> Int? {
-        guard tokens > 0, !scores.isEmpty else { return nil }
+        guard tokens > 0, !scores.isEmpty, !names.isEmpty else { return nil }
         return 1 + scores.prefix { $0 > tokens }.count
     }
 
@@ -83,7 +83,12 @@ private enum TokscaleCollector {
             req.setValue("application/json",forHTTPHeaderField:"Content-Type")
             req.httpBody = body
         }
-        let session = URLSession(configuration:.ephemeral)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let (data,response) = try await session.data(for:req)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }

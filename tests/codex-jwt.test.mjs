@@ -221,3 +221,48 @@ test("a server-side 401 with an unexpired JWT keeps the generic sign-in message"
     mock.restore();
   }
 });
+
+test("decodeJwtPayload, jwtExpiresAtMs and describeDurationAgo handle extreme inputs safely", () => {
+  const hugePayload = "a".repeat(70 * 1024);
+  assert.equal(decodeJwtPayload(`hdr.${hugePayload}.sig`), null);
+  assert.equal(jwtExpiresAtMs(fakeJwt({ exp: 1e308 })), null);
+  assert.equal(describeDurationAgo(Number.NaN), "recently");
+  assert.equal(describeDurationAgo(Number.POSITIVE_INFINITY), "recently");
+  assert.equal(describeDurationAgo(-5_000), "less than an hour ago");
+});
+
+test("malformed Codex access tokens and unreadable auth files never leak paths or call the network", async () => {
+  const mock = mockFetch(() => {
+    throw new Error("network must not be reached");
+  });
+  try {
+    for (const badToken of ["token\nwith-newline", "token with spaces", "tok\u200ben", 12345]) {
+      const result = await withCodexHome(
+        { tokens: { access_token: badToken } },
+        (env) => collectCodexUsage(env),
+      );
+      assert.equal(result.state, "auth_error");
+      assert.equal(result.retryable, false);
+      assert.match(result.message, /damaged|not signed in/i);
+      assert.equal(mock.calls.length, 0);
+    }
+
+    // auth.json as a directory triggers EISDIR and must not leak its path on the card.
+    const codexHome = await mkdtemp(join(tmpdir(), "usage-codex-eisdir-"));
+    try {
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(join(codexHome, "auth.json"));
+      const result = await collectCodexUsage({
+        CODEX_HOME: codexHome,
+        USAGE_HUB_CODEX_LOG_ESTIMATE: "off",
+      });
+      assert.equal(result.state, "auth_error");
+      assert.equal(result.retryable, false);
+      assert.ok(!result.message.includes(codexHome), result.message);
+    } finally {
+      await rm(codexHome, { recursive: true, force: true });
+    }
+  } finally {
+    mock.restore();
+  }
+});

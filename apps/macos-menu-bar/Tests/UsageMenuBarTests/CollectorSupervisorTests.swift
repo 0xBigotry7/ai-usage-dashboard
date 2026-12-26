@@ -264,6 +264,67 @@ final class CollectorSupervisorTests: XCTestCase {
         XCTAssertEqual(failures, [.exited(status: 1)])
     }
 
+    func testHealthChecksWhileEndingHungChildDoNotDoubleKillOrDoubleReport() async {
+        let harness = CollectorHarness(healthResults: Array(repeating: false, count: 10))
+        harness.ignoresTerminate = true
+        let sleeper = HeldSleep()
+        var failures: [CollectorFailure] = []
+        let supervisor = makeSupervisor(
+            harness: harness,
+            restartSleep: { _ in await sleeper.wait() },
+            onFailure: { failures.append($0) }
+        )
+
+        await supervisor.start()
+        let hung = harness.launches[0].process
+        for _ in 0..<3 { await supervisor.checkHealth() }
+        await waitUntilAsync { await sleeper.waiting == 1 }
+        // Additional checks while the hung child is still waiting out killGrace are ignored.
+        for _ in 0..<4 { await supervisor.checkHealth() }
+        XCTAssertEqual(hung.terminateCount, 1)
+        XCTAssertEqual(failures, [.notAnswering])
+        hung.ignoresTerminate = false
+        supervisor.stop()
+        await sleeper.release()
+    }
+
+    func testExponentialBackoffGrowsAndResetsAfterRecovery() async {
+        actor DelayLog {
+            var values: [TimeInterval] = []
+            func record(_ delay: TimeInterval) { values.append(delay) }
+        }
+        let log = DelayLog()
+        let harness = CollectorHarness(healthResults: [false, false, false, false, false, true, false])
+        let supervisor = makeSupervisor(
+            harness: harness,
+            restartDelays: [2, 5, 15],
+            restartSleep: { delay in await log.record(delay) }
+        )
+
+        await supervisor.start()
+        for attempt in 0..<4 {
+            harness.exitLaunch(at: attempt, status: 1)
+            await waitUntil { harness.launches.count == attempt + 2 }
+        }
+        let backoff = await log.values
+        XCTAssertEqual(backoff, [2, 5, 15, 15])
+
+        // Healthy check resets the backoff sequence back to the first delay.
+        await supervisor.checkHealth()
+        harness.exitLaunch(at: 4, status: 1)
+        await waitUntil { harness.launches.count == 6 }
+        let afterRecovery = await log.values
+        XCTAssertEqual(afterRecovery.last, 2)
+        supervisor.stop()
+    }
+
+    func testUnlaunchedProcessKillIsASafeNoOp() {
+        let unlaunched = Process()
+        XCTAssertFalse(unlaunched.isRunning)
+        XCTAssertEqual(unlaunched.processIdentifier, 0)
+        unlaunched.kill()
+    }
+
     private func makeSupervisor(
         harness: CollectorHarness,
         restartDelays: [TimeInterval] = [0],

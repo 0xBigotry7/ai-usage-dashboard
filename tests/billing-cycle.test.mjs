@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { providerMonth, withBillingCycles } from "../collector/billing-cycle.mjs";
+import { providerMonth, quotaTimestamp, withBillingCycles } from "../collector/billing-cycle.mjs";
 import { HistoryStore } from "../collector/history.mjs";
 import { normalizeKimiUsage } from "../collector/providers/kimi.mjs";
 import { normalizeOpenCodeGoUsage } from "../collector/providers/opencode-go.mjs";
@@ -210,4 +210,31 @@ test("read-only history does not block a live explicitly measured month", t => {
   const actual = withBillingCycles([provider], history, new Date(after))[0].windows[0];
   assert.equal(actual.cycleSource, "provider");
   assert.equal(actual.durationSeconds, 29 * DAY);
+});
+
+test("quotaTimestamp rejects epoch 0, negative numbers, impossible offsets, non-leap centuries and >9999 years", () => {
+  for (const bad of [
+    0, -1, -1e12, 1e15, NaN, Infinity, null, undefined, {},
+    "1969-12-31T23:59:59Z", "0000-02-29T00:00:00Z", "2100-02-29T00:00:00Z",
+    "2040-02-15T12:99:00Z", "2040-02-15T12:00:60Z", "2040-02-15T12:00:00+25:00",
+    "9999-12-31T23:59:59.999-23:59",
+  ]) {
+    assert.equal(Number.isNaN(quotaTimestamp(bad)), true, `expected NaN for ${String(bad)}`);
+  }
+  assert.equal(quotaTimestamp("2000-02-29T00:00:00Z"), Date.UTC(2000, 1, 29));
+  assert.equal(quotaTimestamp("2040-02-29T00:00:00Z"), Date.UTC(2040, 1, 29));
+  assert.deepEqual(withBillingCycles(null, null, null), []);
+  const sample = card("kimi", after, next);
+  assert.deepEqual(withBillingCycles([sample], null, null), [sample]);
+});
+
+test("a transient row without resets_at does not poison rollover detection", t => {
+  const history = memory(t);
+  read(card("kimi", before, boundary), history);
+  // Simulate a transient reading right after rollover where the vendor omitted resetsAt.
+  history.insert.run("kimi", "monthly", 21, null, null, null, null, "2040-02-15T00:01:00.000Z", Math.floor(Date.parse("2040-02-15T00:01:00.000Z") / 300_000));
+  const measured = read(card("kimi", "2040-02-15T00:10:00.000Z", next), history);
+  assert.equal(measured.cycleSource, "history");
+  assert.equal(measured.cycleStartAt, boundary);
+  assert.equal(measured.durationSeconds, 29 * DAY);
 });

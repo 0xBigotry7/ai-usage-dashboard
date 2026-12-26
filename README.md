@@ -23,10 +23,11 @@ balances, and real token counts — collected locally, shown your way.**
 Your AI coding tools each hide usage in a different place. This tool reads
 them all on your own machine and shows one honest picture on three surfaces:
 
-- **macOS app** (macOS 14 or later) — a window, a panel that opens from the
-  notch, a menu bar popover, and a desktop widget, in eight languages;
-- **Browser dashboard** — quota rings, reset countdowns, balances, layered
-  token views, history trends;
+- **macOS app** (macOS 14 or later) — a window with a reset calendar, a panel
+  that opens from the notch, a menu bar popover, and a desktop widget, in eight
+  languages;
+- **Browser dashboard** — quota rings, pace markers, reset countdowns,
+  balances, layered token views, history trends;
 - **Always-on display** — a `/display` view built for 480×320 / 800×480
   screens next to your monitor.
 
@@ -53,7 +54,8 @@ before running it on a shared computer.
   is no telemetry and no analytics. To read your quotas, the collector contacts
   only the providers you use. The macOS app also asks GitHub for the latest
   release once a day; set **General › When a new version is out** to **Only
-  on request** to stop that. AI Usage League is off until you turn it on. It
+  on request** to stop that. **Reset news and forecasts** in the macOS app is
+  off until you turn it on. AI Usage League is off until you turn it on, and
   asks before it downloads
   [public standings](docs/league.md#global-board) from tokscale.ai,
   viberank.app and clawdboard.ai.
@@ -92,7 +94,10 @@ The terminal prints the dashboard URL and opens <http://localhost:3000>.
 Leave it running while you use the page. Press **Ctrl-C** to stop. Use
 `npx ai-usage-hub@latest --no-open` to open the page yourself. If port 3000
 is busy, try `PORT=3100 npx ai-usage-hub@latest`. The collector uses
-`127.0.0.1:4317`. Keep that port for the web page, Mac app and widget.
+`127.0.0.1:4317` by default (override with `USAGE_HUB_PORT` if another tool
+uses 4317; the local web server passes that port through automatically).
+Check live quotas or inspect local health from any terminal with
+`npx ai-usage-hub status [--json]` and `npx ai-usage-hub doctor [--json]`.
 
 <img src="docs/images/web-dashboard.png" alt="The web dashboard: a line of sources, today's token totals, and a card per subscription with a ring for the week and a bar for each limit" width="880">
 
@@ -156,7 +161,7 @@ someone else.
 From a checkout, `npm run menubar -- --demo` opens an offline walkthrough
 using synthetic readings. It needs no account or running collector.
 
-### Reset calendar and time markers in this checkout
+### Reset calendar and time markers
 
 The dot on each ring shows the allowance that would remain at an even pace.
 Hover to compare. Halfway through a week, 40% remaining means you have used
@@ -166,7 +171,7 @@ Appearance › Show time markers on quota rings**. In the browser use
 on the clock. A nominal monthly span has an approximation sign until both
 billing boundaries are known.
 
-**Reset calendar** shows upcoming account deadlines and recoveries observed
+[**Reset calendar**](apps/macos-menu-bar/README.md#reset-calendar) shows upcoming account deadlines and recoveries observed
 on this Mac over the past 30 days. It works with local history alone.
 **Settings › General › Reset news and forecasts** is off by default. When
 enabled, the app requests a [shared public feed](worker/resets/README.md)
@@ -214,7 +219,7 @@ you choose **Other places › Notch panel**.
 <img src="docs/images/source-detail.png" alt="The Claude Code page: its rings, each limit with its reset time, a seven-day trend, and today's tokens" width="880">
 
 The window lists its pages down the side: the overview, each source,
-pay-as-you-go balances, token usage, history, and the settings. A source's page
+pay-as-you-go balances, token usage, history, reset calendar, and the settings. A source's page
 has every limit, the pace you are on, the trend over a day, a week or a month,
 and the tokens recorded on this Mac.
 
@@ -429,8 +434,9 @@ windows stay visibly missing. Bundled provider artwork comes from
 [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)
 (MIT), stored locally. Product names and logos belong to their owners.
 AI Usage Dashboard is not affiliated with OpenAI, Anthropic, xAI, Google,
-Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare, CodexBar,
-Lobe Icons, or ccusage.
+Meta, Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare,
+CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets,
+AI Resets, or codex-reset.com.
 
 ## License
 

@@ -12,12 +12,15 @@ const HISTORY_LIMIT = 20_000;
 const RAW_FETCH_LIMIT = 150_000;
 const RAW_WINDOW_MS = 48 * 3_600_000;
 const HOUR_MS = 3_600_000;
+// Years above 9999 serialize with a leading "+" ("+010000-..."), which sorts
+// BEFORE "2026-..." in SQLite TEXT comparisons and would bypass `periodStart`.
+const MAX_SAFE_ISO_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
 // Long windows would starve weekly reset estimation under a flat row limit:
 // keep the newest 48 hours raw and aggregate anything older into hourly
 // buckets (average usedPercent per provider/window/hour).
-function downsample(chronological: HistoryPoint[]): HistoryPoint[] {
-  const rawCutoffMs = Date.now() - RAW_WINDOW_MS;
+function downsample(chronological: HistoryPoint[], nowMs: number): HistoryPoint[] {
+  const rawCutoffMs = nowMs - RAW_WINDOW_MS;
   const recent: HistoryPoint[] = [];
   const buckets = new Map<
     string,
@@ -31,11 +34,14 @@ function downsample(chronological: HistoryPoint[]): HistoryPoint[] {
   >();
   for (const row of chronological) {
     const capturedMs = Date.parse(row.capturedAt);
+    if (!Number.isFinite(capturedMs)) continue;
     if (capturedMs >= rawCutoffMs) {
       recent.push(row);
       continue;
     }
-    if (row.usedPercent === null || !Number.isFinite(capturedMs)) continue;
+    if (typeof row.usedPercent !== "number" || !Number.isFinite(row.usedPercent)) {
+      continue;
+    }
     const hourMs = Math.floor(capturedMs / HOUR_MS) * HOUR_MS;
     const key = `${row.providerId}|${row.windowId}|${hourMs}`;
     const bucket = buckets.get(key);
@@ -53,7 +59,12 @@ function downsample(chronological: HistoryPoint[]): HistoryPoint[] {
     }
   }
   const aggregated = [...buckets.values()]
-    .sort((left, right) => left.hourMs - right.hourMs)
+    .sort(
+      (left, right) =>
+        left.hourMs - right.hourMs ||
+        left.providerId.localeCompare(right.providerId) ||
+        left.windowId.localeCompare(right.windowId),
+    )
     .map((bucket) => ({
       providerId: bucket.providerId,
       windowId: bucket.windowId,
@@ -74,20 +85,24 @@ export async function GET(request: Request) {
     );
   }
 
+  const nowMs = Date.now();
   const url = new URL(request.url);
   // Seven days unless told otherwise, as the collector's own route answers.
   const hours = Math.max(
     1,
     Math.min(24 * 31, Number(url.searchParams.get("hours")) || HISTORY_HOURS),
   );
-  const periodStart = new Date(Date.now() - hours * 3_600_000).toISOString();
+  const periodStartMs = nowMs - hours * HOUR_MS;
+  const periodStart = new Date(periodStartMs).toISOString();
   // A page that already holds the period asks only for what came after its
   // newest point. Every row read counts against D1's daily allowance, and an
   // open page asks all day.
-  const requested = new Date(url.searchParams.get("since") || "");
+  const requestedMs = Date.parse(url.searchParams.get("since") || "");
   const since =
-    requested.getTime() > Date.parse(periodStart)
-      ? requested.toISOString()
+    Number.isFinite(requestedMs) &&
+    requestedMs > periodStartMs &&
+    requestedMs <= MAX_SAFE_ISO_MS
+      ? new Date(requestedMs).toISOString()
       : periodStart;
   // Take the newest rows first so a limit hit drops the oldest samples
   // instead of freezing the trend days in the past, then restore
@@ -111,7 +126,7 @@ export async function GET(request: Request) {
   let truncated = rows.length > RAW_FETCH_LIMIT;
   const chronological = rows.slice(0, RAW_FETCH_LIMIT).reverse();
 
-  let points = hours > 48 ? downsample(chronological) : chronological;
+  let points = hours > 48 ? downsample(chronological, nowMs) : chronological;
   if (points.length > HISTORY_LIMIT) {
     truncated = true;
     points = points.slice(points.length - HISTORY_LIMIT);
@@ -119,7 +134,7 @@ export async function GET(request: Request) {
 
   return Response.json(
     {
-      generatedAt: new Date().toISOString(),
+      generatedAt: new Date(nowMs).toISOString(),
       truncated,
       points,
     },
