@@ -417,6 +417,7 @@ test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and 
   assert.equal(costUsd.rate, 1);
   assert.equal(costUsd.ratesSource, "floor");
   assert.equal(costUsd.supportedCurrencies.length, 15);
+  assert.deepEqual(costUsd.supportedCurrencies.slice(0, 4), ["USD", "CNY", "JPY", "SGD"]);
   assert.ok(costUsd.today.apiEquivalentUsd > 0);
   assert.match(costUsd.today.apiEquivalentDisplay, /^\$/);
   assert.ok(costUsd.today.grossCacheSavingsUsd > 0);
@@ -430,6 +431,13 @@ test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and 
   assert.ok(Array.isArray(costUsd.payback.byProvider));
   assert.equal(typeof costUsd.burnRate.idle, "boolean");
   assert.ok(["none", "native_timed", "wall_clock"].includes(costUsd.burnRate.basis));
+
+  const costSgdRes = await ask("/api/cost?currency=SGD&live=0");
+  assert.equal(costSgdRes.status, 200);
+  const costSgd = JSON.parse(costSgdRes.text);
+  assert.equal(costSgd.currency, "SGD");
+  assert.equal(costSgd.currencySymbol, "S$");
+  assert.match(costSgd.today.apiEquivalentDisplay, /^S\$/);
 
   const costCnyRes = await ask("/api/cost?currency=CNY&live=0");
   assert.equal(costCnyRes.status, 200);
@@ -580,6 +588,117 @@ test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and 
   assert.equal(summary.devices[0].deviceId, "mac-mini-01");
   assert.equal(summary.devices[0].todayTokens, 500_000);
   assert.ok(Array.isArray(summary.limits));
+});
+
+test("collector /api/cost and /api/subscriptions auto-infer payback with zero manual entries and honor manual overrides", async (t) => {
+  const nowIso = new Date().toISOString();
+  const { ask } = await startCollector(t, {
+    env: {
+      USAGE_HUB_PROVIDERS: "claude",
+    },
+    setupHome: async (h) => {
+      // Claude account plan metadata (Max -> $100/mo via Rule B) with ZERO subscriptions.json!
+      await writeFile(
+        join(h, ".claude.json"),
+        JSON.stringify({ oauthAccount: { planDisplayName: "Max" } }),
+      );
+      const projDir = join(h, ".claude", "projects", "auto-payback-demo");
+      await mkdir(projDir, { recursive: true });
+      await writeFile(
+        join(projDir, "session.jsonl"),
+        `${JSON.stringify({
+          type: "assistant",
+          timestamp: nowIso,
+          sessionId: "auto-payback-session",
+          requestId: "req-auto-1",
+          message: {
+            id: "msg-auto-1",
+            model: "claude-sonnet-4-6",
+            usage: {
+              input_tokens: 1_000_000,
+              cache_read_input_tokens: 2_000_000,
+              cache_creation_input_tokens: 100_000,
+              output_tokens: 200_000,
+            },
+          },
+        })}\n`,
+      );
+    },
+  });
+
+  const refreshed = await ask("/api/refresh", { method: "POST" });
+  assert.equal(refreshed.status, 200);
+
+  // Zero manual entries -> /api/cost automatically computes non-null payback.valueMultiple!
+  const costRes = await ask("/api/cost");
+  assert.equal(costRes.status, 200);
+  const cost = JSON.parse(costRes.text);
+  assert.deepEqual(cost.supportedCurrencies.slice(0, 4), ["USD", "CNY", "JPY", "SGD"]);
+  assert.equal(cost.payback.monthlyPaidUsd, 100);
+  assert.ok(cost.payback.monthlyUsageUsd > 0);
+  assert.ok(typeof cost.payback.valueMultiple === "number" && cost.payback.valueMultiple > 0);
+  assert.equal(cost.payback.autoDetectedCount, 1);
+  assert.equal(cost.payback.inferredEntries.length, 1);
+  assert.equal(cost.payback.inferredEntries[0].id, "auto:claude");
+  assert.equal(cost.payback.inferredEntries[0].provider, "claude");
+  assert.equal(cost.payback.inferredEntries[0].amountMinor, 10_000);
+  assert.equal(cost.payback.inferredEntries[0].source, "auto");
+
+  // GET /api/subscriptions keeps manual entries empty while exposing inferredEntries & effectiveEntries.
+  const subsGet = JSON.parse((await ask("/api/subscriptions")).text);
+  assert.deepEqual(subsGet.entries, []);
+  assert.equal(subsGet.inferredEntries.length, 1);
+  assert.equal(subsGet.effectiveEntries.length, 1);
+  assert.equal(subsGet.payback.autoDetectedCount, 1);
+  assert.equal(subsGet.payback.monthlyPaidUsd, 100);
+
+  // POST /api/subscriptions strips entries with source === "auto" and persists only manual entries.
+  const todayDate = new Date().toISOString().slice(0, 10);
+  const postAutoOnly = await ask("/api/subscriptions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" },
+    body: JSON.stringify({ version: 1, entries: subsGet.effectiveEntries }),
+  });
+  assert.equal(postAutoOnly.status, 200);
+  const afterAutoPost = JSON.parse(postAutoOnly.text);
+  assert.deepEqual(afterAutoPost.entries, []);
+  assert.equal(afterAutoPost.payback.autoDetectedCount, 1);
+
+  // Saving an explicit manual entry for claude suppresses auto-inference cleanly.
+  const postManual = await ask("/api/subscriptions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" },
+    body: JSON.stringify({
+      version: 1,
+      entries: [
+        ...subsGet.inferredEntries,
+        {
+          id: "manual-claude-200",
+          provider: "claude",
+          kind: "subscription",
+          label: "Claude Max 20x",
+          currency: "USD",
+          periods: [
+            {
+              startDate: `${todayDate.slice(0, 7)}-01`,
+              endDate: null,
+              amountMinor: 20_000,
+              currency: "USD",
+              interval: "month",
+              intervalCount: 1,
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  assert.equal(postManual.status, 200);
+  const afterManual = JSON.parse(postManual.text);
+  assert.equal(afterManual.entries.length, 1);
+  assert.equal(afterManual.entries[0].id, "manual-claude-200");
+  assert.equal(afterManual.inferredEntries.length, 0);
+  assert.equal(afterManual.payback.autoDetectedCount, 0);
+  assert.equal(afterManual.payback.monthlyPaidUsd, 200);
 });
 
 test("palette.json and MIT third-party notices cover all Wave 2 providers and upstream projects", async () => {

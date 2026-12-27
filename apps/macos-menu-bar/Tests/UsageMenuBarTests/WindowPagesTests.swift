@@ -310,6 +310,7 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(appearance.page, .settings)
         XCTAssertEqual(appearance.section, .appearance)
         XCTAssertEqual(place("settings")?.section, .general)
+        XCTAssertEqual(place("connect")?.page, .connect)
         XCTAssertNil(place("league"))
         XCTAssertNil(place("overveiw"))
         // Every name the demo lists opens a page.

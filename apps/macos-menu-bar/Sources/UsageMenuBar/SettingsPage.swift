@@ -1019,15 +1019,204 @@ struct CloudSyncSettingsView: View {
     }
 }
 
-// Dedicated Apple-HIG sheet for creating or linking a Cloud Sync account.
+// Tactile press-scale button style for primary and OAuth sign-in controls.
+private struct TactileSignInButtonStyle: ButtonStyle {
+    var pressScale: CGFloat = 0.97
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(!reduceMotion && configuration.isPressed ? pressScale : 1)
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.86), value: configuration.isPressed)
+    }
+}
+
+// Crisp 4-color official Google "G" vector emblem (24×24 canonical grid).
+private struct GoogleGMark: View {
+    var size: CGFloat = 15
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height) / 24.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+
+            var blue = Path()
+            blue.move(to: pt(22.56, 12.25))
+            blue.addCurve(to: pt(22.36, 10.00), control1: pt(22.56, 11.47), control2: pt(22.49, 10.72))
+            blue.addLine(to: pt(12.00, 10.00))
+            blue.addLine(to: pt(12.00, 14.26))
+            blue.addLine(to: pt(17.92, 14.26))
+            blue.addCurve(to: pt(15.71, 17.57), control1: pt(17.66, 15.63), control2: pt(16.88, 16.79))
+            blue.addLine(to: pt(15.71, 20.34))
+            blue.addLine(to: pt(19.28, 20.34))
+            blue.addCurve(to: pt(22.56, 12.25), control1: pt(21.36, 18.42), control2: pt(22.56, 15.60))
+            blue.closeSubpath()
+            context.fill(blue, with: .color(Color(red: 0.259, green: 0.522, blue: 0.957)))
+
+            var green = Path()
+            green.move(to: pt(12.00, 23.00))
+            green.addCurve(to: pt(19.28, 20.34), control1: pt(14.97, 23.00), control2: pt(17.46, 22.02))
+            green.addLine(to: pt(15.71, 17.57))
+            green.addCurve(to: pt(12.00, 18.63), control1: pt(14.73, 18.23), control2: pt(13.48, 18.63))
+            green.addCurve(to: pt(5.84, 14.10), control1: pt(9.14, 18.63), control2: pt(6.71, 16.70))
+            green.addLine(to: pt(2.18, 14.10))
+            green.addLine(to: pt(2.18, 16.94))
+            green.addCurve(to: pt(12.00, 23.00), control1: pt(3.99, 20.53), control2: pt(7.70, 23.00))
+            green.closeSubpath()
+            context.fill(green, with: .color(Color(red: 0.204, green: 0.659, blue: 0.325)))
+
+            var yellow = Path()
+            yellow.move(to: pt(5.84, 14.09))
+            yellow.addCurve(to: pt(5.49, 12.00), control1: pt(5.62, 13.43), control2: pt(5.49, 12.73))
+            yellow.addCurve(to: pt(5.84, 9.91), control1: pt(5.49, 11.27), control2: pt(5.62, 10.57))
+            yellow.addLine(to: pt(5.84, 7.07))
+            yellow.addLine(to: pt(2.18, 7.07))
+            yellow.addCurve(to: pt(1.00, 12.00), control1: pt(1.43, 8.55), control2: pt(1.00, 10.22))
+            yellow.addCurve(to: pt(2.18, 16.93), control1: pt(1.00, 13.78), control2: pt(1.43, 15.45))
+            yellow.addLine(to: pt(5.03, 14.71))
+            yellow.addLine(to: pt(5.84, 14.09))
+            yellow.closeSubpath()
+            context.fill(yellow, with: .color(Color(red: 0.984, green: 0.737, blue: 0.020)))
+
+            var red = Path()
+            red.move(to: pt(12.00, 5.38))
+            red.addCurve(to: pt(16.21, 7.02), control1: pt(13.62, 5.38), control2: pt(15.06, 5.94))
+            red.addLine(to: pt(19.36, 3.87))
+            red.addCurve(to: pt(12.00, 1.00), control1: pt(17.45, 2.09), control2: pt(14.97, 1.00))
+            red.addCurve(to: pt(2.18, 7.07), control1: pt(7.70, 1.00), control2: pt(3.99, 3.47))
+            red.addLine(to: pt(5.84, 9.91))
+            red.addCurve(to: pt(12.00, 5.38), control1: pt(6.71, 7.31), control2: pt(9.14, 5.38))
+            red.closeSubpath()
+            context.fill(red, with: .color(Color(red: 0.918, green: 0.263, blue: 0.208)))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+// Crisp official GitHub Octocat vector mark (24×24 canonical grid, fallback when bundle assets aren't loaded).
+private struct GitHubOctocatMark: View {
+    var size: CGFloat = 15.5
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height) / 24.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+
+            var p = Path()
+            p.move(to: pt(12.000, 0.000))
+            p.addCurve(to: pt(24.000, 11.790), control1: pt(18.630, 0.000), control2: pt(24.000, 5.276))
+            p.addCurve(to: pt(15.825, 22.977), control1: pt(23.999, 16.857), control2: pt(20.710, 21.357))
+            p.addCurve(to: pt(15.000, 22.417), control1: pt(15.225, 23.095), control2: pt(15.000, 22.727))
+            p.addCurve(to: pt(15.015, 19.175), control1: pt(15.000, 22.019), control2: pt(15.015, 20.752))
+            p.addCurve(to: pt(14.205, 16.994), control1: pt(15.015, 18.070), control2: pt(14.640, 17.362))
+            p.addCurve(to: pt(19.680, 11.172), control1: pt(16.875, 16.699), control2: pt(19.680, 15.697))
+            p.addCurve(to: pt(18.450, 8.003), control1: pt(19.680, 9.875), control2: pt(19.215, 8.828))
+            p.addCurve(to: pt(18.330, 4.878), control1: pt(18.570, 7.708), control2: pt(18.990, 6.500))
+            p.addCurve(to: pt(15.030, 6.087), control1: pt(18.330, 4.878), control2: pt(17.325, 4.554))
+            p.addQuadCurve(to: pt(12.030, 5.689), control: pt(13.530, 5.748))
+            p.addCurve(to: pt(9.030, 6.087), control1: pt(11.010, 5.689), control2: pt(9.990, 5.822))
+            p.addCurve(to: pt(5.730, 4.878), control1: pt(6.735, 4.569), control2: pt(5.730, 4.878))
+            p.addCurve(to: pt(5.610, 8.003), control1: pt(5.070, 6.500), control2: pt(5.490, 7.708))
+            p.addCurve(to: pt(4.380, 11.172), control1: pt(4.845, 8.828), control2: pt(4.380, 9.890))
+            p.addCurve(to: pt(9.840, 16.994), control1: pt(4.380, 15.682), control2: pt(7.170, 16.699))
+            p.addCurve(to: pt(9.075, 18.571), control1: pt(9.495, 17.288), control2: pt(9.180, 17.804))
+            p.addCurve(to: pt(5.580, 17.598), control1: pt(8.385, 18.881), control2: pt(6.660, 19.381))
+            p.addCurve(to: pt(3.735, 16.389), control1: pt(5.355, 17.244), control2: pt(4.680, 16.375))
+            p.addCurve(to: pt(3.750, 17.170), control1: pt(2.730, 16.404), control2: pt(3.330, 16.949))
+            p.addCurve(to: pt(4.980, 18.836), control1: pt(4.260, 17.450), control2: pt(4.845, 18.497))
+            p.addCurve(to: pt(9.015, 20.221), control1: pt(5.220, 19.499), control2: pt(6.000, 20.766))
+            p.addCurve(to: pt(9.030, 22.417), control1: pt(9.015, 21.209), control2: pt(9.030, 22.137))
+            p.addCurve(to: pt(8.205, 22.977), control1: pt(9.030, 22.727), control2: pt(8.805, 23.081))
+            p.addCurve(to: pt(0.000, 11.791), control1: pt(3.303, 21.374), control2: pt(-0.003, 16.867))
+            p.addCurve(to: pt(12.000, 0.000), control1: pt(0.000, 5.276), control2: pt(5.370, 0.000))
+            p.closeSubpath()
+            context.fill(p, with: .foreground)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+// Reusable Liquid Glass input well replacing `.textFieldStyle(.roundedBorder)`.
+private struct GlassInputField<FocusValue: Hashable>: View {
+    let icon: String
+    let placeholder: String
+    @Binding var text: String
+    var isMonospaced: Bool = false
+    var focusBinding: FocusState<FocusValue?>.Binding
+    var focusValue: FocusValue
+    var submitAction: (() -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isFocused: Bool { focusBinding.wrappedValue == focusValue }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let accentFocus = dark
+            ? Color(red: 0.97, green: 0.64, blue: 0.16)
+            : Color(red: 0.88, green: 0.45, blue: 0.08)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        HStack(spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isFocused ? accentFocus : Color.secondary.opacity(dark ? 0.78 : 0.72))
+                .frame(width: 16, alignment: .center)
+
+            TextField(
+                "",
+                text: $text,
+                prompt: Text(placeholder).foregroundStyle(Color.secondary.opacity(dark ? 0.74 : 0.68))
+            )
+            .textFieldStyle(.plain)
+            .font(isMonospaced
+                ? .system(size: 13, weight: .medium, design: .monospaced)
+                : .system(size: 13))
+            .focused(focusBinding, equals: focusValue)
+            .onSubmit { submitAction?() }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background {
+            shape.fill(
+                dark
+                    ? Color.white.opacity(isFocused ? 0.085 : 0.06)
+                    : (isFocused ? Color.white.opacity(0.95) : Color.black.opacity(0.032))
+            )
+        }
+        .overlay {
+            shape.strokeBorder(
+                isFocused
+                    ? accentFocus.opacity(dark ? 0.82 : 0.75)
+                    : (dark ? Color.white.opacity(0.115) : Color.black.opacity(0.088)),
+                lineWidth: isFocused ? 1.25 : 0.85
+            )
+        }
+        .shadow(
+            color: isFocused ? accentFocus.opacity(dark ? 0.20 : 0.14) : .clear,
+            radius: isFocused ? 4 : 0
+        )
+        .contentShape(shape)
+        .onTapGesture {
+            focusBinding.wrappedValue = focusValue
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
+    }
+}
+
+// Studio-grade Liquid Glass sign-in modal for creating or linking a Cloud Sync account.
 struct CloudSyncConnectSheet: View {
     private enum AuthChannel: String, CaseIterable, Identifiable {
-        case recoveryCode, emailOtp
+        case emailOtp, recoveryCode
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .recoveryCode: return tr("Recovery Code")
             case .emailOtp: return tr("Email 6-Digit Code")
+            case .recoveryCode: return tr("Recovery Code")
             }
         }
     }
@@ -1054,12 +1243,20 @@ struct CloudSyncConnectSheet: View {
         }
     }
 
+    private enum InputField: Hashable {
+        case email, emailHandle, emailCode, handle, recoveryCode, deviceName, handoffCode
+    }
+
     @ObservedObject var client: CloudSyncClient
     let isDemo: Bool
+    var onClose: (() -> Void)? = nil
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var channel: AuthChannel = .recoveryCode
+    @State private var channel: AuthChannel
+    @State private var userSelectedChannel = false
     @State private var mode: SetupMode = .create
     @State private var handleInput = ""
     @State private var deviceNameInput: String
@@ -1070,122 +1267,197 @@ struct CloudSyncConnectSheet: View {
     @State private var activeOAuth: OAuthProvider?
     @State private var oauthHandoffCode = ""
     @State private var showInspector = false
+    @State private var hoveredOAuth: OAuthProvider?
+    @State private var hoveredClose = false
+    @State private var hoveredInspector = false
+    @FocusState private var focusedField: InputField?
+    @Namespace private var channelSwitcherNS
+    @Namespace private var modeSwitcherNS
 
     private var defaultDevicePlaceholder: String { isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName }
+    private var showsGitHub: Bool { isDemo || (client.providers.github && client.providers.githubStartUrl != nil) }
+    private var showsGoogle: Bool { isDemo || (client.providers.google && client.providers.googleStartUrl != nil) }
+    private var showsSocialSection: Bool { showsGitHub || showsGoogle }
+    private var emailOtpEnabled: Bool { isDemo || client.providers.emailOtp }
 
-    init(client: CloudSyncClient, isDemo: Bool) {
+    init(client: CloudSyncClient, isDemo: Bool, onClose: (() -> Void)? = nil) {
         self.client = client
         self.isDemo = isDemo
+        self.onClose = onClose
         _deviceNameInput = State(initialValue: isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName)
+        _channel = State(initialValue: (isDemo || client.providers.emailOtp) ? .emailOtp : .recoveryCode)
+    }
+
+    private func closeSheet() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     var body: some View {
         let dark = colorScheme == .dark
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(PageTint.sync.opacity(dark ? 0.2 : 0.13))
-                    Image(systemName: "icloud.and.arrow.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(PageTint.sync)
-                }
-                .frame(width: 30, height: 30)
+        let surfaceFill = dark
+            ? Color(red: 0.082, green: 0.094, blue: 0.122)
+            : Color(red: 0.986, green: 0.988, blue: 0.994)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tr("Connect Cloud Sync"))
-                        .font(.system(size: 15, weight: .semibold))
-                    Text(tr("Optional. Syncs only sanitized daily token totals and hourly quota history across your devices and links your BurnBoard rank. Prompts, file paths, and API keys never leave this Mac."))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-            }
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    heroHeader(dark: dark)
 
-            Divider().opacity(0.5)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
                     if let code = client.pendingRecoveryCode {
                         CloudSyncRecoveryCodeCallout(code: code) {
                             client.dismissRecoveryCode()
-                            if client.status.connected { dismiss() }
+                            if client.status.connected { closeSheet() }
                         }
+                        .padding(.top, 18)
                     }
 
                     if !client.status.connected {
-                        HStack(spacing: 10) {
-                            ChoiceStrip(
-                                options: AuthChannel.allCases,
-                                selected: channel,
-                                title: \.title,
-                                help: \.title,
-                                choose: {
-                                    channel = $0
-                                    client.errorMessage = nil
-                                    client.infoMessage = nil
-                                }
-                            )
-                            .font(.system(size: 11.5))
+                        if showsSocialSection {
+                            socialSignInSection(dark: dark)
+                                .padding(.top, 20)
 
-                            Spacer(minLength: 6)
-
-                            Button {
-                                showInspector = true
-                            } label: {
-                                Label(tr("Inspect outbound data"), systemImage: "doc.text.magnifyingglass")
-                                    .font(.system(size: 11, weight: .medium))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-
-                        if channel == .recoveryCode {
-                            recoveryCodeChannelView(dark: dark)
+                            hairlineDivider(label: tr("or continue without a password"), dark: dark)
+                                .padding(.top, 18)
+                                .padding(.bottom, 15)
                         } else {
-                            emailOtpChannelView(dark: dark)
+                            Spacer().frame(height: 18)
                         }
 
-                        if client.providers.hasOAuthProviders {
-                            oauthProvidersSection(dark: dark)
+                        channelPillSwitcher(dark: dark)
+
+                        Group {
+                            if channel == .emailOtp {
+                                emailOtpChannelView(dark: dark)
+                            } else {
+                                recoveryCodeChannelView(dark: dark)
+                            }
                         }
+                        .padding(.top, 14)
                     }
 
                     if let info = client.infoMessage, !info.isEmpty {
-                        HStack(spacing: 6) {
+                        HStack(alignment: .top, spacing: 7) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(PageTint.payAsYouGo)
+                                .padding(.top, 1)
                             Text(info)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(PageTint.payAsYouGo.opacity(dark ? 0.13 : 0.09))
+                        )
+                        .padding(.top, 12)
+                        .transition(.opacity)
                     }
 
                     if let error = client.errorMessage, !error.isEmpty {
-                        SettingsIssue(error)
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(warningText)
+                                .padding(.top, 1)
+                            Text(error)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(warningText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(warningText.opacity(dark ? 0.12 : 0.08))
+                        )
+                        .padding(.top, 12)
+                        .transition(.opacity)
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 28)
+                .padding(.bottom, 18)
+
+                privacyTrustFooter(dark: dark)
             }
 
-            Divider().opacity(0.5)
+            // Quiet circular dismiss control anchored top-right (replaces clunky footer Cancel bar).
+            Button {
+                closeSheet()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hoveredClose ? Color.primary : Color.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        Circle()
+                            .fill(Color.primary.opacity(hoveredClose ? (dark ? 0.15 : 0.11) : (dark ? 0.085 : 0.055)))
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.primary.opacity(dark ? 0.12 : 0.07), lineWidth: 0.6)
+                    )
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
+            .keyboardShortcut(.cancelAction)
+            .onHover { hoveredClose = $0 }
+            .help(tr("Close"))
+            .accessibilityLabel(tr("Close"))
+            .padding(.top, 10)
+            .padding(.trailing, 10)
+        }
+        .frame(width: 440)
+        .background {
+            ZStack(alignment: .top) {
+                surfaceFill
 
-            HStack {
-                Spacer()
-                Button(client.status.connected ? tr("Done") : tr("Cancel")) {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .controlSize(.regular)
+                // Restrained Liquid Glass ambient bloom behind the Solar Ring Mark (zero disco glare).
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.96, green: 0.60, blue: 0.08).opacity(dark ? 0.12 : 0.08),
+                        Color(red: 0.94, green: 0.44, blue: 0.10).opacity(dark ? 0.04 : 0.025),
+                        Color.clear,
+                    ],
+                    center: UnitPoint(x: 0.42, y: 0.04),
+                    startRadius: 8,
+                    endRadius: 210
+                )
+                .frame(height: 230)
+                .allowsHitTesting(false)
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.24, green: 0.56, blue: 0.98).opacity(dark ? 0.10 : 0.06),
+                        Color.clear,
+                    ],
+                    center: UnitPoint(x: 0.64, y: 0.07),
+                    startRadius: 6,
+                    endRadius: 190
+                )
+                .frame(height: 220)
+                .allowsHitTesting(false)
             }
         }
-        .padding(18)
-        .frame(width: 500, height: 460)
+        .onAppear {
+            if !userSelectedChannel {
+                channel = emailOtpEnabled ? .emailOtp : .recoveryCode
+            }
+        }
+        .onChange(of: client.providers.emailOtp) { _, enabled in
+            if !userSelectedChannel && enabled {
+                channel = .emailOtp
+            }
+        }
         .onChange(of: client.status.connected) {
             if client.status.connected && client.pendingRecoveryCode == nil {
-                dismiss()
+                closeSheet()
             }
         }
         .sheet(isPresented: $showInspector) {
@@ -1195,336 +1467,643 @@ struct CloudSyncConnectSheet: View {
         }
     }
 
-    private func recoveryCodeChannelView(dark: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(tr("Fastest · No email needed · Direct connect"))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(PageTint.payAsYouGo)
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.17 : 0.11)))
+    // MARK: - Hero Header
 
-                Spacer(minLength: 6)
-
-                ChoiceStrip(
-                    options: SetupMode.allCases,
-                    selected: mode,
-                    title: \.title,
-                    help: \.title,
-                    choose: {
-                        mode = $0
-                        client.errorMessage = nil
-                    }
+    private func heroHeader(dark: Bool) -> some View {
+        VStack(spacing: 0) {
+            MeterTile(size: 52, cornerRadius: 13)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(Color.white.opacity(dark ? 0.22 : 0.42), lineWidth: 0.75)
                 )
-                .font(.system(size: 11))
-            }
+                .shadow(color: Color.black.opacity(dark ? 0.48 : 0.14), radius: 5, y: 2)
+                .shadow(color: Color(red: 0.95, green: 0.56, blue: 0.08).opacity(dark ? 0.24 : 0.16), radius: 16, y: 7)
 
-            VStack(alignment: .leading, spacing: 8) {
-                fieldRow(tr("Handle")) {
-                    TextField("@handle", text: $handleInput)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 260)
-                }
-                if mode == .link {
-                    fieldRow(tr("Recovery sync code")) {
-                        TextField("sync-…", text: $recoveryCodeInput)
-                            .font(.system(size: 12, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 260)
-                    }
-                }
-                fieldRow(tr("Device name")) {
-                    TextField(defaultDevicePlaceholder, text: $deviceNameInput)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 260)
-                }
-            }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+            Text(tr("Sign in to BurnRings"))
+                .font(.system(size: 20, weight: .semibold))
+                .tracking(-0.3)
+                .multilineTextAlignment(.center)
+                .padding(.top, 14)
 
-            let recoveryDisabled = client.isMutating || CloudSyncClient.normalizedHandle(handleInput).isEmpty
-                || (mode == .link && recoveryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            HStack(spacing: 10) {
-                cloudSyncPrimaryButton(
-                    title: mode == .create ? tr("Create Cloud Sync account") : tr("Link this Mac"),
-                    loading: client.isMutating,
-                    disabled: recoveryDisabled,
-                    dark: dark
-                ) {
-                    Task {
-                        switch mode {
-                        case .create:
-                            await client.register(handle: handleInput, deviceName: deviceNameInput)
-                        case .link:
-                            await client.link(handle: handleInput, recoveryCode: recoveryCodeInput, deviceName: deviceNameInput)
-                        }
-                    }
-                }
-                Spacer()
+            Text(tr("Sync sanitized daily totals across Macs and join BurnBoard."))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+                .frame(maxWidth: 320)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Promoted Social Sign-In
+
+    private func socialSignInSection(dark: Bool) -> some View {
+        VStack(spacing: 9) {
+            if showsGitHub {
+                githubSignInButton(dark: dark)
+            }
+            if showsGoogle {
+                googleSignInButton(dark: dark)
+            }
+            if let provider = activeOAuth {
+                oauthHandoffCard(provider: provider, dark: dark)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
     }
+
+    private func githubSignInButton(dark: Bool) -> some View {
+        let hovered = hoveredOAuth == .github
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) {
+                activeOAuth = .github
+            }
+            client.errorMessage = nil
+            client.infoMessage = nil
+            if !isDemo, let githubURL = client.providers.githubStartUrl {
+                NSWorkspace.shared.open(githubURL)
+            }
+        } label: {
+            HStack(spacing: 9) {
+                if let image = BrandAssets.image(for: "github") {
+                    Image(nsImage: image)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 15.5, height: 15.5)
+                } else {
+                    GitHubOctocatMark(size: 15.5)
+                }
+                Text(tr("Continue with GitHub"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(-0.1)
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background {
+                if dark {
+                    shape.fill(Color.white.opacity(hovered ? 0.15 : 0.11))
+                } else {
+                    shape.fill(
+                        hovered
+                            ? Color(red: 0.145, green: 0.153, blue: 0.180)
+                            : Color(red: 0.110, green: 0.114, blue: 0.133)
+                    )
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(dark ? 0.24 : 0.18),
+                            Color.white.opacity(dark ? 0.08 : 0.04),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+            }
+            .shadow(
+                color: Color.black.opacity(dark ? (hovered ? 0.34 : 0.24) : (hovered ? 0.18 : 0.12)),
+                radius: hovered ? 8 : 5,
+                y: hovered ? 3 : 2
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(TactileSignInButtonStyle())
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                hoveredOAuth = inside ? .github : (hoveredOAuth == .github ? nil : hoveredOAuth)
+            }
+        }
+    }
+
+    private func googleSignInButton(dark: Bool) -> some View {
+        let hovered = hoveredOAuth == .google
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) {
+                activeOAuth = .google
+            }
+            client.errorMessage = nil
+            client.infoMessage = nil
+            if !isDemo, let googleURL = client.providers.googleStartUrl {
+                NSWorkspace.shared.open(googleURL)
+            }
+        } label: {
+            HStack(spacing: 9) {
+                GoogleGMark(size: 15.5)
+                Text(tr("Continue with Google"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(-0.1)
+            }
+            .foregroundStyle(dark ? Color.white.opacity(0.95) : Color(red: 0.110, green: 0.114, blue: 0.133))
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background {
+                if dark {
+                    shape.fill(Color.white.opacity(hovered ? 0.135 : 0.10))
+                } else {
+                    shape.fill(hovered ? Color(red: 0.980, green: 0.984, blue: 0.992) : Color.white)
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    dark ? Color.white.opacity(hovered ? 0.20 : 0.14) : Color.black.opacity(hovered ? 0.14 : 0.10),
+                    lineWidth: 1
+                )
+            }
+            .shadow(
+                color: Color.black.opacity(dark ? 0.22 : (hovered ? 0.085 : 0.055)),
+                radius: hovered ? 8 : 5,
+                y: hovered ? 3 : 2
+            )
+            .shadow(
+                color: dark ? .clear : Color.black.opacity(0.03),
+                radius: 1.5,
+                y: 0.5
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(TactileSignInButtonStyle())
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                hoveredOAuth = inside ? .google : (hoveredOAuth == .google ? nil : hoveredOAuth)
+            }
+        }
+    }
+
+    private func oauthHandoffCard(provider: OAuthProvider, dark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text(tr("Paste the handoff code from %@", provider.name))
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                Button(tr("Cancel")) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                        activeOAuth = nil
+                        oauthHandoffCode = ""
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            }
+
+            GlassInputField(
+                icon: "key.fill",
+                placeholder: "handoff-…",
+                text: $oauthHandoffCode,
+                isMonospaced: true,
+                focusBinding: $focusedField,
+                focusValue: .handoffCode
+            )
+
+            GlassInputField(
+                icon: "laptopcomputer",
+                placeholder: defaultDevicePlaceholder,
+                text: $deviceNameInput,
+                focusBinding: $focusedField,
+                focusValue: .deviceName
+            )
+
+            cloudSyncPrimaryButton(
+                title: tr("Finish %@ sign-in", provider.name),
+                loading: client.isMutating,
+                disabled: client.isMutating,
+                dark: dark
+            ) {
+                Task {
+                    switch provider {
+                    case .github:
+                        await client.exchangeGitHub(handoffCode: oauthHandoffCode, deviceName: deviceNameInput)
+                    case .google:
+                        await client.exchangeGoogle(handoffCode: oauthHandoffCode, deviceName: deviceNameInput)
+                    }
+                    if client.status.connected {
+                        activeOAuth = nil
+                        oauthHandoffCode = ""
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(shape.fill(Color.primary.opacity(dark ? 0.055 : 0.038)))
+        .overlay(shape.strokeBorder(Color.primary.opacity(dark ? 0.11 : 0.085), lineWidth: 0.85))
+    }
+
+    // MARK: - Divider & Switcher
+
+    private func hairlineDivider(label: String, dark: Bool) -> some View {
+        let lineColor = Color.primary.opacity(dark ? 0.20 : 0.13)
+        return HStack(spacing: 11) {
+            LinearGradient(
+                stops: [
+                    .init(color: Color.clear, location: 0),
+                    .init(color: lineColor, location: 0.35),
+                    .init(color: lineColor, location: 1),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 0.75)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            LinearGradient(
+                stops: [
+                    .init(color: lineColor, location: 0),
+                    .init(color: lineColor, location: 0.65),
+                    .init(color: Color.clear, location: 1),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 0.75)
+        }
+    }
+
+    private func channelPillSwitcher(dark: Bool) -> some View {
+        HStack(spacing: 3) {
+            ForEach(AuthChannel.allCases) { option in
+                let selected = channel == option
+                Button {
+                    userSelectedChannel = true
+                    client.errorMessage = nil
+                    client.infoMessage = nil
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                        channel = option
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(dark ? Color.white.opacity(0.14) : Color.white)
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(
+                                                dark ? Color.white.opacity(0.16) : Color.black.opacity(0.06),
+                                                lineWidth: 0.65
+                                            )
+                                    )
+                                    .shadow(
+                                        color: Color.black.opacity(dark ? 0.28 : 0.08),
+                                        radius: 3.5,
+                                        y: 1
+                                    )
+                                    .matchedGeometryEffect(id: "activeChannelPill", in: channelSwitcherNS)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.primary.opacity(dark ? 0.075 : 0.055)))
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(dark ? 0.09 : 0.065), lineWidth: 0.65))
+    }
+
+    // MARK: - Passwordless Channels
 
     private func emailOtpChannelView(dark: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !client.providers.emailOtp {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "envelope.badge.shield.half.filled")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 1)
-                    Text(tr("Email sign-in is not configured on this sync server yet. Use Recovery Code for instant setup without an email."))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if !emailOtpEnabled {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "envelope.badge.shield.half.filled")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 1)
+                        Text(tr("Email sign-in is not configured on this sync server yet. Use Recovery Code for instant setup without an email."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(tr("Switch to Recovery Code")) {
+                        userSelectedChannel = true
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                            channel = .recoveryCode
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.038)))
             } else if let sentEmail = client.emailOtpSentTo {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text(tr("Enter the 6-digit code sent to %@", sentEmail))
-                            .font(.system(size: 11.5, weight: .medium))
-                        Spacer()
-                        Button(tr("Use another email")) {
-                            emailCodeInput = ""
-                            client.resetEmailOtp()
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11))
+                HStack(spacing: 6) {
+                    Text(tr("Enter the 6-digit code sent to %@", sentEmail))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button(tr("Use another email")) {
+                        emailCodeInput = ""
+                        client.resetEmailOtp()
                     }
-                    fieldRow(tr("6-digit code")) {
-                        TextField("000000", text: $emailCodeInput)
-                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 180)
-                    }
-                    fieldRow(tr("Device name")) {
-                        TextField(defaultDevicePlaceholder, text: $deviceNameInput)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 260)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                }
+
+                GlassInputField(
+                    icon: "number",
+                    placeholder: "000000",
+                    text: $emailCodeInput,
+                    isMonospaced: true,
+                    focusBinding: $focusedField,
+                    focusValue: .emailCode
+                )
+
+                GlassInputField(
+                    icon: "laptopcomputer",
+                    placeholder: defaultDevicePlaceholder,
+                    text: $deviceNameInput,
+                    focusBinding: $focusedField,
+                    focusValue: .deviceName
+                )
+
+                cloudSyncPrimaryButton(
+                    title: tr("Verify & connect"),
+                    loading: client.isMutating,
+                    disabled: client.isMutating,
+                    dark: dark
+                ) {
+                    Task {
+                        await client.verifyEmailOtp(
+                            email: sentEmail,
+                            code: emailCodeInput,
+                            handle: emailHandleInput,
+                            deviceName: deviceNameInput
+                        )
                     }
                 }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+                .padding(.top, 2)
 
-                HStack(spacing: 10) {
-                    cloudSyncPrimaryButton(
-                        title: tr("Verify & connect"),
-                        loading: client.isMutating,
-                        disabled: client.isMutating || emailCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        dark: dark
-                    ) {
-                        Task {
-                            await client.verifyEmailOtp(
-                                email: sentEmail,
-                                code: emailCodeInput,
-                                handle: emailHandleInput,
-                                deviceName: deviceNameInput
-                            )
-                        }
-                    }
-
+                HStack {
+                    Spacer()
                     Button(tr("Resend code")) {
                         Task { await client.startEmailOtp(email: sentEmail, handle: emailHandleInput) }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
                     .disabled(client.isMutating)
-
                     Spacer()
                 }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    fieldRow(tr("Email")) {
-                        TextField("you@example.com", text: $emailInput)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 260)
-                    }
-                    fieldRow(tr("Handle (optional)")) {
-                        TextField("@handle", text: $emailHandleInput)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 260)
-                    }
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+                GlassInputField(
+                    icon: "envelope",
+                    placeholder: "you@example.com",
+                    text: $emailInput,
+                    focusBinding: $focusedField,
+                    focusValue: .email,
+                    submitAction: submitEmailOtpStart
+                )
 
-                HStack(spacing: 10) {
-                    cloudSyncPrimaryButton(
-                        title: tr("Send 6-digit code"),
-                        loading: client.isMutating,
-                        disabled: client.isMutating || !emailInput.contains("@"),
-                        dark: dark
-                    ) {
-                        Task {
-                            await client.startEmailOtp(email: emailInput, handle: emailHandleInput)
-                        }
-                    }
-                    Spacer()
-                }
+                GlassInputField(
+                    icon: "at",
+                    placeholder: tr("Handle (optional)"),
+                    text: $emailHandleInput,
+                    focusBinding: $focusedField,
+                    focusValue: .emailHandle,
+                    submitAction: submitEmailOtpStart
+                )
+
+                cloudSyncPrimaryButton(
+                    title: tr("Send 6-digit code"),
+                    loading: client.isMutating,
+                    disabled: client.isMutating,
+                    dark: dark,
+                    action: submitEmailOtpStart
+                )
+                .padding(.top, 2)
             }
         }
     }
 
-    private func oauthProvidersSection(dark: Bool) -> some View {
-        let hairline = Color.primary.opacity(dark ? 0.14 : 0.10)
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                Rectangle().fill(hairline).frame(height: 1)
-                Text(tr("or continue with"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                Rectangle().fill(hairline).frame(height: 1)
-            }
+    private func submitEmailOtpStart() {
+        Task {
+            await client.startEmailOtp(email: emailInput, handle: emailHandleInput)
+        }
+    }
 
+    private func recoveryCodeChannelView(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                if client.providers.github, let githubURL = client.providers.githubStartUrl {
-                    Button {
-                        activeOAuth = .github
-                        client.errorMessage = nil
-                        if !isDemo { NSWorkspace.shared.open(githubURL) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if let image = BrandAssets.image(for: "github") {
-                                Image(nsImage: image)
-                                    .renderingMode(.template)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 13, height: 13)
-                            } else {
-                                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            Text(tr("Continue with GitHub"))
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 3)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                HStack(spacing: 4) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text(tr("Fastest · No email needed"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
                 }
+                .foregroundStyle(PageTint.payAsYouGo)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.17 : 0.11)))
 
-                if client.providers.google, let googleURL = client.providers.googleStartUrl {
-                    Button {
-                        activeOAuth = .google
-                        client.errorMessage = nil
-                        if !isDemo { NSWorkspace.shared.open(googleURL) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "g.circle.fill")
-                                .font(.system(size: 12.5))
-                            Text(tr("Continue with Google"))
-                                .font(.system(size: 11.5, weight: .medium))
+                Spacer(minLength: 4)
+
+                HStack(spacing: 2) {
+                    ForEach(SetupMode.allCases) { option in
+                        let chosen = mode == option
+                        Button {
+                            client.errorMessage = nil
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.9)) {
+                                mode = option
+                            }
+                        } label: {
+                            Text(option.title)
+                                .font(.system(size: 10.5, weight: chosen ? .semibold : .medium))
+                                .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background {
+                                    if chosen {
+                                        Capsule()
+                                            .fill(dark ? Color.white.opacity(0.13) : Color.white)
+                                            .shadow(color: Color.black.opacity(dark ? 0.22 : 0.07), radius: 2, y: 0.5)
+                                            .matchedGeometryEffect(id: "activeModePill", in: modeSwitcherNS)
+                                    }
+                                }
+                                .contentShape(Capsule())
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 3)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(dark ? 0.07 : 0.05)))
             }
 
-            if let provider = activeOAuth {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text(tr("Paste the handoff code from %@", provider.name))
-                            .font(.system(size: 11.5, weight: .medium))
-                        Spacer()
-                        Button(tr("Cancel")) {
-                            activeOAuth = nil
-                            oauthHandoffCode = ""
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    }
-                    fieldRow(tr("Handoff code")) {
-                        TextField("handoff-…", text: $oauthHandoffCode)
-                            .font(.system(size: 12, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 260)
-                    }
-                    fieldRow(tr("Device name")) {
-                        TextField(defaultDevicePlaceholder, text: $deviceNameInput)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 260)
-                    }
-                    HStack(spacing: 10) {
-                        cloudSyncPrimaryButton(
-                            title: tr("Finish %@ sign-in", provider.name),
-                            loading: client.isMutating,
-                            disabled: client.isMutating || oauthHandoffCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                            dark: dark
-                        ) {
-                            Task {
-                                switch provider {
-                                case .github:
-                                    await client.exchangeGitHub(handoffCode: oauthHandoffCode, deviceName: deviceNameInput)
-                                case .google:
-                                    await client.exchangeGoogle(handoffCode: oauthHandoffCode, deviceName: deviceNameInput)
-                                }
-                                if client.status.connected {
-                                    activeOAuth = nil
-                                    oauthHandoffCode = ""
-                                }
-                            }
-                        }
-                        Spacer()
-                    }
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+            GlassInputField(
+                icon: "at",
+                placeholder: "@handle",
+                text: $handleInput,
+                focusBinding: $focusedField,
+                focusValue: .handle,
+                submitAction: submitRecoveryCode
+            )
+
+            if mode == .link {
+                GlassInputField(
+                    icon: "key.fill",
+                    placeholder: "sync-…",
+                    text: $recoveryCodeInput,
+                    isMonospaced: true,
+                    focusBinding: $focusedField,
+                    focusValue: .recoveryCode,
+                    submitAction: submitRecoveryCode
+                )
+            }
+
+            GlassInputField(
+                icon: "laptopcomputer",
+                placeholder: defaultDevicePlaceholder,
+                text: $deviceNameInput,
+                focusBinding: $focusedField,
+                focusValue: .deviceName,
+                submitAction: submitRecoveryCode
+            )
+
+            cloudSyncPrimaryButton(
+                title: mode == .create ? tr("Create Cloud Sync account") : tr("Link this Mac"),
+                loading: client.isMutating,
+                disabled: client.isMutating,
+                dark: dark,
+                action: submitRecoveryCode
+            )
+            .padding(.top, 2)
+        }
+    }
+
+    private func submitRecoveryCode() {
+        Task {
+            switch mode {
+            case .create:
+                await client.register(handle: handleInput, deviceName: deviceNameInput)
+            case .link:
+                await client.link(handle: handleInput, recoveryCode: recoveryCodeInput, deviceName: deviceNameInput)
             }
         }
     }
+
+    // MARK: - Primary CTA & Privacy Trust Footer
 
     private func cloudSyncPrimaryButton(title: String, loading: Bool, disabled: Bool, dark: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if loading { ProgressView().controlSize(.mini) }
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-            }
-            .foregroundStyle(disabled ? Color.primary.opacity(dark ? 0.45 : 0.48) : Color.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5.5)
-            .background {
-                if disabled {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(dark ? 0.08 : 0.065))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(dark ? 0.14 : 0.14), lineWidth: 0.75)
-                        )
-                } else {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.accentColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
-                        )
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        return Button(action: action) {
+            HStack(spacing: 7) {
+                if loading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
                 }
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(-0.1)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .foregroundStyle(Color.white.opacity(disabled ? 0.65 : 1))
+            .frame(maxWidth: .infinity)
+            .frame(height: 38)
+            .background {
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.961, green: 0.565, blue: 0.098),
+                            Color(red: 0.902, green: 0.365, blue: 0.125),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .opacity(disabled ? 0.55 : 1)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.36),
+                            Color.white.opacity(0.06),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+            }
+            .shadow(
+                color: Color(red: 0.918, green: 0.400, blue: 0.110).opacity(disabled ? 0 : (dark ? 0.30 : 0.24)),
+                radius: 9,
+                y: 4
+            )
+            .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileSignInButtonStyle())
         .disabled(disabled)
     }
 
-    private func fieldRow<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
-        HStack(spacing: 10) {
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 118, alignment: .leading)
-            field()
-            Spacer(minLength: 0)
+    private func privacyTrustFooter(dark: Bool) -> some View {
+        let linkTint = dark
+            ? Color(red: 0.98, green: 0.69, blue: 0.28)
+            : Color(red: 0.78, green: 0.39, blue: 0.05)
+
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.primary.opacity(dark ? 0.09 : 0.075))
+                .frame(height: 0.5)
+
+            VStack(spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(tr("Prompts, file paths, and API keys never leave this Mac."))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                Button {
+                    showInspector = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(tr("Inspect outbound data"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundStyle(linkTint.opacity(hoveredInspector ? 1 : 0.88))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveredInspector = $0 }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(dark ? 0.025 : 0.018))
         }
     }
 }

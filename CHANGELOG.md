@@ -6,10 +6,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Versions 0.8.0 and later are published as
-[GitHub releases](https://github.com/0xBigotry7/ai-usage-dashboard/releases);
+[GitHub releases](https://github.com/0xBigotry7/burnrings/releases);
 the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- **Brand & visual identity**: Rebranded across the CLI, web dashboard, and
+  macOS app to **BurnRings**, **BurnBoard** (rankings & global standings), and
+  **NextReset** (reset calendar & forecasts), featuring the new Solar Liquid
+  Glass app icon and full-width pace beads on quota rings.
+- **Unlimited local history & opt-in Cloud Sync**: Local SQLite history now
+  retains unlimited tiered history (raw samples, hourly rollups, and daily
+  rollups) with opt-in Cloud Sync backed by 4-channel passwordless
+  authentication (GitHub, Google, 6-digit email verification code, and Recovery
+  Code), an **Outbound Transparency Inspector** for auditing every uploaded
+  payload, and a first-run privacy onboarding flow.
+- **macOS Settings & alerts**: Reorganized into an Apple-HIG 4-tab Settings
+  window, added a **Reset Beacon** history chart, switched alert thresholds to
+  remaining percentage (`5%`–`50%`), and surfaced the sidebar footer update
+  pill with live download progress.
+- **API value, FX, auto-inferred payback, burn rate & export**:
+  - Offline-first API equivalent cost and gross/net prompt-cache savings across
+    frontier and domestic models with optional live catalog refresh.
+  - 15-currency exchange-rate conversion prioritizing `USD · CNY · JPY · SGD`
+    first, backed by offline floor rates and all-or-nothing live FX validation.
+  - Zero-typing **Auto-Inferred Subscription Payback (`×`)** that reads
+    explicit plan prices (e.g. `"$20/月"`, `"$100/月"`, `"¥99/mo"`, `"S$30/mo"`)
+    and well-known vendor plan tiers across multi-account setups while always
+    honoring manual overrides in `~/.usage-hub/subscriptions.json`.
+  - Live burn rate (`tok/min` and output `tok/s`) with native timed throughput
+    and rolling wall-clock fallback, plus privacy-safe 4-file CSV/JSON export
+    (`/api/export`).
+- **Domestic & relay quota adapters**: First-class adapters and `burnrings
+  configure` flows for Z.AI / GLM (BigModel CN & Global), MiniMax M Plan,
+  Volcengine Ark, Alibaba Bailian (`bl` CLI), and New API / One API / Sub2API /
+  Custom Relay endpoints.
+- **Multi-CLI passive local token log parsers**: Zero-network local session
+  log scanners for Kimi Code, Antigravity, OpenCode, Gemini CLI, Qwen Code,
+  and Command Code feeding both dashboard telemetry and BurnBoard rankings.
+- **Headless multi-machine agent & fleet aggregation**: New `burnrings agent`
+  subcommand with `--passive-only` isolation for headless servers and
+  `/api/fleet/*` hub aggregation across devices.
+- **Attribution**: Added verbatim MIT license notices and upstream attribution
+  for [`Javis603/token-monitor`](https://github.com/Javis603/token-monitor) and
+  [`junhoyeo/tokscale`](https://github.com/junhoyeo/tokscale) in
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
+  [`docs/attribution.md`](docs/attribution.md).
 
 ## [1.0.0] - 2026-12-27
 
@@ -613,16 +659,17 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/ai-usage-dashboard/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v1.0.0
-[0.12.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.12.0
-[0.11.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.11.0
-[0.10.2]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.2
-[0.10.1]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.1
-[0.10.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.0
-[0.9.1]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.9.1
-[0.9.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.9.0
-[0.8.3]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.8.3
-[0.8.2]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.8.2
-[0.8.1]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.8.1
-[0.8.0]: https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.8.0
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.0
+[1.0.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.0.0
+[0.12.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.12.0
+[0.11.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.11.0
+[0.10.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.10.2
+[0.10.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.10.1
+[0.10.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.10.0
+[0.9.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.9.1
+[0.9.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.9.0
+[0.8.3]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.8.3
+[0.8.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.8.2
+[0.8.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.8.1
+[0.8.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.8.0

@@ -7,6 +7,7 @@ export const SUPPORTED_CURRENCIES = Object.freeze([
   "USD",
   "CNY",
   "JPY",
+  "SGD",
   "HKD",
   "EUR",
   "GBP",
@@ -16,7 +17,6 @@ export const SUPPORTED_CURRENCIES = Object.freeze([
   "CHF",
   "INR",
   "KRW",
-  "SGD",
   "TRY",
   "TWD",
 ]);
@@ -25,6 +25,7 @@ export const CURRENCY_META = Object.freeze({
   USD: Object.freeze({ code: "USD", symbol: "$", decimals: 2 }),
   CNY: Object.freeze({ code: "CNY", symbol: "¥", decimals: 2 }),
   JPY: Object.freeze({ code: "JPY", symbol: "JP¥", decimals: 0 }),
+  SGD: Object.freeze({ code: "SGD", symbol: "S$", decimals: 2 }),
   HKD: Object.freeze({ code: "HKD", symbol: "HK$", decimals: 2 }),
   EUR: Object.freeze({ code: "EUR", symbol: "€", decimals: 2 }),
   GBP: Object.freeze({ code: "GBP", symbol: "£", decimals: 2 }),
@@ -34,7 +35,6 @@ export const CURRENCY_META = Object.freeze({
   CHF: Object.freeze({ code: "CHF", symbol: "CHF ", decimals: 2 }),
   INR: Object.freeze({ code: "INR", symbol: "₹", decimals: 2 }),
   KRW: Object.freeze({ code: "KRW", symbol: "₩", decimals: 0 }),
-  SGD: Object.freeze({ code: "SGD", symbol: "S$", decimals: 2 }),
   TRY: Object.freeze({ code: "TRY", symbol: "₺", decimals: 2 }),
   TWD: Object.freeze({ code: "TWD", symbol: "NT$", decimals: 2 }),
 });
@@ -43,6 +43,7 @@ export const FLOOR_RATES = Object.freeze({
   USD: 1,
   CNY: 6.8,
   JPY: 158,
+  SGD: 1.28,
   HKD: 7.8,
   EUR: 0.89,
   GBP: 0.74,
@@ -52,7 +53,6 @@ export const FLOOR_RATES = Object.freeze({
   CHF: 0.82,
   INR: 93.62,
   KRW: 1380,
-  SGD: 1.28,
   TRY: 51.03,
   TWD: 31.5,
 });
