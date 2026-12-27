@@ -2,9 +2,10 @@ import SwiftUI
 
 struct ResetFeedToggle: View {
     @ObservedObject private var feed = ResetFeed.shared
+    @ObservedObject private var alerts = ResetAnnouncementAlertState.shared
     let stopped: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             SettingsRow(tr("Reset news and forecasts")) {
                 Toggle(tr("Reset news and forecasts"), isOn: Binding(
                     get: { feed.enabled }, set: { feed.setEnabled($0) }
@@ -13,6 +14,15 @@ struct ResetFeedToggle: View {
             }
             Text(stopped ? tr("Collection stopped") : tr("Every 5 minutes, ai-resets.sailinglabs.ai receives a request from your IP. No accounts, usage or credentials are sent."))
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if feed.enabled {
+                Divider().opacity(0.45).padding(.vertical, 2)
+                SettingsRow(tr("Notify on official reset announcements")) {
+                    Toggle(tr("Notify on official reset announcements"), isOn: $alerts.notifyEnabled)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                Text(tr("Only for your connected plans when a verified vendor post gives a reset deadline (≥ 80% confidence). Sent once per round."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -144,6 +154,12 @@ struct ResetCalendarPage: View {
             .onChange(of: points.map(\.id)) {
                 if let focusedPoint, !points.contains(where: { $0.id == focusedPoint }) { self.focusedPoint = nil }
             }
+            .onAppear {
+                markOfficialResetsSeen(at: now)
+            }
+            .onChange(of: feed.notices.map(\.id)) {
+                markOfficialResetsSeen(at: Date())
+            }
         }
         .task(id: store.collectionStopped ? nil : store.lastUpdated) {
             if demo {
@@ -166,6 +182,16 @@ struct ResetCalendarPage: View {
         }
     }
 
+
+    private func markOfficialResetsSeen(at now: Date) {
+        guard !demo, feed.enabled, !store.collectionStopped else { return }
+        let eligible = ResetAnnouncementAlertPolicy.eligibleNotices(
+            from: feed.currentNotices(at: now),
+            providers: store.providers,
+            now: now
+        )
+        ResetAnnouncementAlertState.shared.markSeen(eligible)
+    }
 
     private func note(_ text: String) -> some View {
         Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

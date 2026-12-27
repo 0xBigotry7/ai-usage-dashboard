@@ -367,6 +367,7 @@ final class UsageStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private var sentQuotaAlerts = QuotaAlertLog()
     private var pendingNotificationKeys: Set<String> = []
+    private var resetNoticeCancellable: AnyCancellable?
 
     var hasDegradedData: Bool {
         activeCollectorFailure != nil
@@ -465,6 +466,9 @@ final class UsageStore: ObservableObject {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.readAfterWake() }
+        }
+        resetNoticeCancellable = ResetFeed.shared.$notices.sink { [weak self] _ in
+            Task { @MainActor in self?.evaluateResetAnnouncementNotifications() }
         }
     }
 
@@ -646,6 +650,7 @@ final class UsageStore: ObservableObject {
                 ? tr("Skipped %d provider(s) with incompatible data", payload.skippedProviderCount)
                 : nil)
             evaluateQuotaNotifications()
+            evaluateResetAnnouncementNotifications()
         } catch {
             if collectionStopped || Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return
@@ -926,6 +931,18 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    private func evaluateResetAnnouncementNotifications() {
+        guard !collectionStopped, ResetFeed.shared.enabled else { return }
+        let now = Date()
+        ResetAnnouncementAlertState.shared.deliverPendingNotifications(
+            from: ResetFeed.shared.currentNotices(at: now),
+            providers: providers,
+            feedEnabled: ResetFeed.shared.enabled,
+            notificationsEnabled: notificationsEnabled,
+            now: now
+        )
+    }
+
     private func persistSentQuotaAlerts() {
         defaults.set(sentQuotaAlerts.sent, forKey: PreferenceKey.sentQuotaAlerts)
     }
@@ -960,6 +977,8 @@ private struct MenuBarPanel: View {
     let style: PanelStyle
     @ObservedObject private var preferences = DesktopPreferences.shared
     @ObservedObject private var cloudSync = CloudSyncClient.shared
+    @ObservedObject private var resetFeed = ResetFeed.shared
+    @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
     @AppStorage(PrivacyNetworkMode.cloudSyncBannerDismissedKey) private var cloudSyncBannerDismissed = false
@@ -1415,6 +1434,25 @@ private struct MenuBarPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
+                        if resetFeed.enabled, !store.collectionStopped,
+                           let officialReset = resetAlerts.bannerNotice(
+                               from: resetFeed.currentNotices(at: Date()),
+                               providers: store.providers,
+                               now: Date()
+                           ) {
+                            OverviewResetAnnouncementBanner(
+                                notice: officialReset,
+                                providers: store.providers,
+                                now: Date(),
+                                openResetCalendar: {
+                                    resetAlerts.markSeen([officialReset])
+                                    page = .resets
+                                },
+                                dismiss: {
+                                    resetAlerts.dismissBanner(id: officialReset.id)
+                                }
+                            )
+                        }
                         if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSyncBannerDismissed {
                             CloudSyncWelcomeBanner(
                                 openSettings: {
@@ -4270,6 +4308,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         Task { @MainActor in
             if id.hasPrefix(Updater.reminderID) {
                 store.openWindow(at: .settings, section: .general)
+            } else if id.hasPrefix(ResetAnnouncementAlertState.notificationIDPrefix) {
+                store.openWindow(at: .resets)
             } else {
                 store.openWindow()
             }
