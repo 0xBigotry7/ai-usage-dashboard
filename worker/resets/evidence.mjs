@@ -33,7 +33,112 @@ export function publisherTime(value) {
   return timestamp(value.replace(/(T\d\d:\d\d)(?=(?:Z|[+-]\d\d:\d\d)$)/, '$1:00')) ?? NaN;
 }
 
-function freshSignalInput(value, nowMs) {
+const FIXED_TZ_OFFSETS = {
+  PST: -480, PDT: -420,
+  EST: -300, EDT: -240,
+  CST: -360, CDT: -300,
+  MST: -420, MDT: -360,
+  UTC: 0, GMT: 0,
+};
+const IANA_TZ_MAP = {
+  PT: 'America/Los_Angeles',
+  ET: 'America/New_York',
+  CT: 'America/Chicago',
+  MT: 'America/Denver',
+};
+
+function tzWallParts(ms, timeZone) {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const map = {};
+  for (const part of fmt.formatToParts(new Date(ms))) {
+    if (part.type !== 'literal') map[part.type] = Number(part.value);
+  }
+  return {
+    year: map.year, month: map.month, day: map.day,
+    hour: map.hour === 24 ? 0 : map.hour, minute: map.minute,
+  };
+}
+
+// Deterministically parse an explicit official vendor deadline phrase (e.g.
+// "Tomorrow there is another one... Lands by 4pm PST.") when upstream omits a
+// structured window.target_at. Strictly anchored to the mentioned timezone's
+// local calendar date at announcedMs and bounded to (announcedMs, +7d].
+export function parseOfficialDeadline(text, announcedMs) {
+  if (typeof text !== 'string' || text.length === 0 || text.length > 2000 || !Number.isFinite(announcedMs)) {
+    return null;
+  }
+  const clean = text.replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim();
+  const sentences = clean.split(/[.!?\n]+/).map(s => s.trim()).filter(Boolean);
+  const timePattern = /\b(?:by|at|around|before)\s+(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?\s*(PST|PDT|PT|EST|EDT|ET|CST|CDT|CT|MST|MDT|MT|UTC|GMT)\b/i;
+  const pastPattern = /\b(?:yesterday|was\s+at|ended\s+(?:at|by)|finished\s+(?:at|by)|completed\s+(?:at|by))\b/i;
+  const deliveryPattern = /\b(?:lands?|landing|resets?|resetting|rolls?\s+out|drops?|dropping|goes?\s+live|live|starts?|starting)\b/i;
+
+  for (let i = 0; i < sentences.length; i++) {
+    const sentence = sentences[i];
+    if (pastPattern.test(sentence)) continue;
+    const match = timePattern.exec(sentence);
+    if (!match) continue;
+    const rawHour = Number(match[1]);
+    const minuteStr = match[2];
+    const meridiem = match[3]?.toLowerCase() ?? null;
+    const zone = match[4].toUpperCase();
+    let hour24;
+    if (meridiem) {
+      if (rawHour < 1 || rawHour > 12) continue;
+      hour24 = meridiem === 'pm' ? (rawHour === 12 ? 12 : rawHour + 12) : (rawHour === 12 ? 0 : rawHour);
+    } else {
+      if (minuteStr == null || rawHour < 0 || rawHour > 23) continue;
+      hour24 = rawHour;
+    }
+    const minute = minuteStr == null ? 0 : Number(minuteStr);
+
+    const prev = i > 0 && !pastPattern.test(sentences[i - 1]) ? sentences[i - 1] : '';
+    let dayOffset = null;
+    if (/\btomorrow\b/i.test(sentence)) {
+      dayOffset = 1;
+    } else if (/\btoday\b|\btonight\b/i.test(sentence)) {
+      dayOffset = 0;
+    } else if (prev && /\btomorrow\b/i.test(prev) && !/\bdone\s+now\b/i.test(prev)) {
+      dayOffset = 1;
+    } else if (deliveryPattern.test(sentence)) {
+      dayOffset = 0;
+    }
+    if (dayOffset == null) continue;
+
+    let targetMs;
+    if (Object.hasOwn(FIXED_TZ_OFFSETS, zone)) {
+      const offsetMs = FIXED_TZ_OFFSETS[zone] * 60000;
+      const local = new Date(announcedMs + offsetMs);
+      targetMs = Date.UTC(
+        local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + dayOffset,
+        hour24, minute, 0, 0
+      ) - offsetMs;
+    } else if (Object.hasOwn(IANA_TZ_MAP, zone)) {
+      const iana = IANA_TZ_MAP[zone];
+      const parts = tzWallParts(announcedMs, iana);
+      const wallUtc = Date.UTC(parts.year, parts.month - 1, parts.day + dayOffset, hour24, minute, 0, 0);
+      targetMs = wallUtc;
+      for (let step = 0; step < 2; step++) {
+        const atGuess = tzWallParts(targetMs, iana);
+        const guessWall = Date.UTC(atGuess.year, atGuess.month - 1, atGuess.day, atGuess.hour, atGuess.minute, 0, 0);
+        targetMs += wallUtc - guessWall;
+      }
+    } else {
+      continue;
+    }
+
+    if (Number.isFinite(targetMs) && targetMs > announcedMs && targetMs <= announcedMs + 7 * DAY) {
+      return iso(targetMs);
+    }
+  }
+  return null;
+}
+
+export function freshSignalInput(value, nowMs) {
   const ms = publisherTime(value);
   return Number.isFinite(ms) && ms >= nowMs - SIGNAL_MAX_AGE && ms <= nowMs + SKEW;
 }
@@ -66,9 +171,9 @@ export function buildEvidence(raw, nowMs = Date.now()) {
     const announced = timestamp(at);
     if (!ref || announced == null || announced < nowMs - 30 * DAY || announced > nowMs + SKEW) return;
     let event = groups.get(ref.id);
-    // The Codex deadline feed lacks grant type. It can corroborate an existing
-    // announcement, but cannot by itself establish a full quota restoration.
-    if (options.corroborate && !event?.sources.includes('si')) return;
+    // The Codex deadline feed lacks grant type unless corroborated by SI/AI or
+    // explicitly marked as a global official announcement with high confidence.
+    if (options.corroborate && !(event?.sources.includes('si') || (options.allowAiCorroborate && event?.sources.includes('ai')))) return;
     if (options.corroborate) kind = event.kind;
     if (!['full', 'partial', 'banked', 'boost'].includes(kind)) return;
     const scheduled = timestamp(options.scheduled);
@@ -92,10 +197,13 @@ export function buildEvidence(raw, nowMs = Date.now()) {
     }
     event.announced = Math.min(event.announced, announced);
     event.provisional &&= !!options.provisional;
-    // Compare against SI's own deadline before filling missing fields. Even
-    // within the ordinary merge tolerance, the score needs an exact match.
-    if (options.corroborate && event.kind === 'full' && event.scheduled === scheduled &&
-        scheduled > nowMs && options.signalScore != null) {
+    // Compare against SI's own deadline before filling missing fields. For a
+    // verified official promise whose tweet SI ingested in latest_reset without
+    // populating scheduled_reset, allow attaching the parsed future deadline.
+    const scheduleAligned = event.scheduled === scheduled ||
+      (options.allowUnscheduledCorroborate && event.scheduled == null && scheduled != null);
+    if ((options.corroborate || options.allowStandalone) && event.kind === 'full' &&
+        scheduleAligned && scheduled > nowMs && options.signalScore != null) {
       event.signalScore = options.signalScore;
     }
     event.scheduled ??= scheduled;
@@ -136,18 +244,41 @@ export function buildEvidence(raw, nowMs = Date.now()) {
   }
   const signal = raw?.odds?.official_signal;
   const alert = raw?.odds?.latest_alert;
-  if (signal?.kind === 'signal' && signal.signal_type === 'dated_commitment' &&
-      signal.window?.target_kind === 'deadline' && signal.window.target_at &&
+  const signalType = signal?.signal_type;
+  const isCommitment = signalType === 'dated_commitment' &&
+    signal.window?.target_kind === 'deadline' && Boolean(signal.window.target_at);
+  const isPromise = signalType === 'promise' &&
+    (signal.window == null || signal.window.target_kind === 'deadline');
+  if (signal?.kind === 'signal' && (isCommitment || isPromise) &&
       !signal.corrected && !signal.retracted && !alert?.corrected && !alert?.retracted &&
       (alert?.state == null || alert.state === 'active')) {
     const value = signal.score?.value;
+    const announcedMs = timestamp(signal.at);
+    const existing = typeof signal.tweet_id === 'string'
+      ? groups.get('codex:x:' + signal.tweet_id) : undefined;
+    const explicitTarget = signal.window?.target_kind === 'deadline' ? signal.window.target_at : null;
+    const inferredTarget = !explicitTarget && isPromise && announcedMs != null && existing?.scheduled == null
+      ? parseOfficialDeadline(signal.summary ?? alert?.summary, announcedMs)
+      : null;
+    const scheduledTarget = explicitTarget ?? inferredTarget ?? (existing?.scheduled != null ? iso(existing.scheduled) : null);
+    const displaySignal = raw?.odds?.reset_outlook?.display_signal;
+    const allowStandalone = !existing && displaySignal?.tweet_id === signal.tweet_id &&
+      displaySignal?.reset_type === 'global' && Number.isInteger(value) && value >= 80 && scheduledTarget != null;
+    const freshInputs = freshSignalInput(raw.odds.updated_at, nowMs) &&
+      (existing?.sources.includes('si') ? freshSignalInput(raw.si?.meta?.generated_at, nowMs) : true);
     const valid = Number.isInteger(value) && value >= 0 && value <= 100 &&
       typeof signal.tweet_id === 'string' && (alert?.id == null || alert.id === signal.tweet_id) &&
-      (alert?.window?.target_at == null || timestamp(alert.window.target_at) === timestamp(signal.window.target_at)) &&
-      freshSignalInput(raw.odds.updated_at, nowMs) && freshSignalInput(raw.si?.meta?.generated_at, nowMs);
-    add('codex', 'codex', signal.url, null, signal.at,
-      { scheduled: signal.window.target_at, tweetId: signal.tweet_id, provisional: true,
-        corroborate: true, signalScore: valid ? value : null });
+      (alert?.window?.target_at == null || explicitTarget == null || timestamp(alert.window.target_at) === timestamp(explicitTarget)) &&
+      freshInputs;
+    if (scheduledTarget) {
+      add('codex', 'codex', signal.url, allowStandalone ? 'full' : null, signal.at,
+        { scheduled: scheduledTarget, tweetId: signal.tweet_id, provisional: true,
+          corroborate: !allowStandalone,
+          allowStandalone,
+          allowAiCorroborate: isPromise,
+          allowUnscheduledCorroborate: isPromise,
+          signalScore: valid ? value : null });
+    }
   }
 
   // Reserve space for the newest announcement and latest meter observation.
@@ -165,7 +296,7 @@ export function buildEvidence(raw, nowMs = Date.now()) {
       scheduledAt: e.conflict ? null : iso(e.scheduled),
       observedAt: e.conflict ? null : iso(e.observed),
       expiresAt: e.conflict ? null : iso(e.expires),
-      provisional: e.provisional || e.conflict,
+      provisional: e.provisional || e.conflict || (e.observed == null && e.scheduled != null && e.scheduled > nowMs),
       sourceUrl: e.sourceUrl, sources: e.sources, conflict: e.conflict,
       ...(!e.conflict && e.observed == null && e.signalScore != null ? { signalScore: e.signalScore } : {}),
     });

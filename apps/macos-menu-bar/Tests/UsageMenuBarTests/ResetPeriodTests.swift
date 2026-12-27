@@ -77,9 +77,10 @@ final class ResetPeriodTests: XCTestCase {
     }
 
     func testScoreThresholdAndDateBoundaries() {
-        XCTAssertEqual(notice(announced: 0, deadline: 1, score: 90).activeScore(now), 90)
+        XCTAssertEqual(notice(announced: 0, deadline: 1, score: 80).activeScore(now), 80)
+        XCTAssertEqual(notice(announced: 0, deadline: 1, score: 83).activeScore(now), 83)
         XCTAssertEqual(notice(deadline: 172_800, expires: 172_801, score: 100).activeScore(now), 100)
-        for value in [notice(score: nil), notice(score: 89), notice(score: 101),
+        for value in [notice(score: nil), notice(score: 79), notice(score: 101),
                       notice(announced: nil), notice(announced: 1), notice(deadline: nil),
                       notice(deadline: -1), notice(deadline: 0), notice(deadline: 172_801),
                       notice(expires: -1), notice(expires: 0)] {
@@ -91,17 +92,20 @@ final class ResetPeriodTests: XCTestCase {
     func testInactiveAndUncorroboratedNoticesAreExcluded() {
         for value in [notice(provider: "claude"), notice(kind: .partial), notice(kind: .banked),
                       notice(kind: .boost), notice(observed: -1), notice(conflict: true),
-                      notice(sources: ["si"]), notice(sources: ["codex"]), notice(sources: ["si", "si"]),
-                      notice(sources: ["ai", "codex"]), notice(sources: ["si", "ai"])] {
+                      notice(sources: ["si"]), notice(sources: ["si", "si"]),
+                      notice(sources: ["si", "ai"])] {
             XCTAssertNil(value.activeScore(now))
             XCTAssertNil(ResetProjection.make(notices: [value], ring: ring(source: value.provider), now: now))
         }
+        // Official Codex announcement corroborated by AI or standalone first-mover activates cleanly.
+        XCTAssertEqual(notice(sources: ["ai", "codex"], score: 83).activeScore(now), 83)
+        XCTAssertEqual(notice(sources: ["codex"], score: 83).activeScore(now), 83)
         XCTAssertNil(ResetProjection.make(notices: [], ring: ring(), now: now))
     }
 
     func testEarliestActiveProjectionUsesOriginalWeeklyCycle() {
         let plans = [notice(deadline: 60, conflict: true), notice(deadline: 10_800, score: 99),
-                     notice(deadline: 7200, score: 91), notice(deadline: 3600, score: 89)]
+                     notice(deadline: 7200, score: 91), notice(deadline: 3600, score: 79)]
         let account = ring("plan_weekly", source: "codex--work")
         let projection = ResetProjection.make(notices: plans, ring: account, now: now)
         XCTAssertEqual(projection?.deadline, now.addingTimeInterval(7200))

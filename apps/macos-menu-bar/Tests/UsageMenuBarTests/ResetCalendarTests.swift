@@ -156,4 +156,16 @@ final class ResetCalendarTests: XCTestCase {
         XCTAssertEqual(feed.notices.map(\.signalScore), [nil, nil, 0, 94, 100])
         XCTAssertEqual(feed.notices.map { $0.activeScore(now) }, [nil, nil, nil, 94, 100])
     }
+
+    func testDecodeOfficialAnnouncementForecastBasisAndPromiseScore() throws {
+        let promise = event(["id": "promise83", "sources": ["si", "ai", "codex"], "signalScore": 83])
+        let boosted = forecast(["p24": 83, "p48": 83, "lowConfidence": false,
+                                "basis": "official_announcement", "historicalP24": 18, "historicalP48": 33])
+        let feed = try ResetNotice.decode(try bulletin(["events": [promise], "forecasts": [boosted]]), at: now)
+        XCTAssertEqual(feed.notices.first?.activeScore(now), 83)
+        XCTAssertEqual(feed.forecasts.first?.basis, .official_announcement)
+        XCTAssertEqual(feed.forecasts.first?.p24, 83)
+        XCTAssertEqual(feed.forecasts.first?.historicalP24, 18)
+        XCTAssertEqual(feed.forecasts.first?.historicalP48, 33)
+    }
 }

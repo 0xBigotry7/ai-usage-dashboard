@@ -61,8 +61,8 @@ extension ResetNotice {
               let announcedAt, announcedAt <= now, let scheduled, scheduled > now,
               scheduled.timeIntervalSince(now) <= 48 * 3600,
               expires.map({ $0 > now }) ?? true,
-              sources.contains("si"), sources.contains("codex"),
-              let score = signalScore, (90...100).contains(score) else { return nil }
+              sources.contains("codex"),
+              let score = signalScore, (80...100).contains(score) else { return nil }
         return score
     }
 }

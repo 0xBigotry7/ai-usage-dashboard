@@ -103,3 +103,50 @@ test("non-finite or string backtest edges keep lowConfidence and zero probabilit
   const [ag] = buildForecasts({ ai: packed }, now);
   assert.ok(ag.p24 >= 0 && ag.p24 <= ag.p48 && ag.p48 <= 100);
 });
+
+test("active verified official announcements take precedence over historical cadence baselines", () => {
+  const realNow = Date.parse("2026-12-27T09:08:00.000Z");
+  const odds = {
+    updated_at: "2026-12-27T09:06:48.501Z",
+    reset_outlook: {
+      scope: "global_or_new_banked",
+      updated_at: "2026-12-27T09:06:48.501Z",
+      mode: "announced",
+      pace: { sample: 4 },
+      probabilities: { raw_24h: 0.1795, raw_48h: 0.3268, commitment_floor_percent: 83 },
+    },
+  };
+  const events = [{
+    id: "codex:x:2136995950824673692",
+    provider: "codex",
+    kind: "full",
+    announcedAt: "2026-12-27T01:21:52.000Z",
+    scheduledAt: "2026-12-28T00:00:00.000Z",
+    observedAt: null,
+    provisional: true,
+    sources: ["si", "ai", "codex"],
+    conflict: false,
+    signalScore: 83,
+  }];
+  const [within24h] = buildForecasts({ odds }, realNow, events);
+  assert.equal(within24h.p24, 83);
+  assert.equal(within24h.p48, 83);
+  assert.equal(within24h.lowConfidence, false);
+  assert.equal(within24h.basis, "official_announcement");
+  assert.equal(within24h.historicalP24, 18);
+  assert.equal(within24h.historicalP48, 33);
+
+  // When deadline is 30 hours away, only p48 lifts while p24 keeps historical baseline.
+  const laterEvent = [{ ...events[0], scheduledAt: "2026-12-28T15:08:00.000Z" }];
+  const [within48h] = buildForecasts({ odds }, realNow, laterEvent);
+  assert.equal(within48h.p24, 18);
+  assert.equal(within48h.p48, 83);
+  assert.equal(within48h.basis, "official_announcement");
+
+  // Once observed or conflicted, forecast falls back cleanly to pure historical cadence.
+  const observedEvent = [{ ...events[0], observedAt: "2026-12-27T09:05:00.000Z" }];
+  const [afterReset] = buildForecasts({ odds }, realNow, observedEvent);
+  assert.equal(afterReset.p24, 18);
+  assert.equal(afterReset.p48, 33);
+  assert.equal(afterReset.basis, undefined);
+});
