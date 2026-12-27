@@ -117,7 +117,7 @@ final class ResetAnnouncementAlertsTests: XCTestCase {
         XCTAssertTrue(copy.body.contains("34%"))
     }
 
-    func testAlertStateEnforcesAllFourGatesAndSingleLifetimeDelivery() throws {
+    func testAlertStateEnforcesDecoupledGatesAndSingleLifetimeDelivery() throws {
         let defaults = isolatedDefaults()
         let state = ResetAnnouncementAlertState(defaults: defaults)
         let codex = try makeProvider(id: "codex", weeklyUsed: 66)
@@ -127,25 +127,25 @@ final class ResetAnnouncementAlertsTests: XCTestCase {
         XCTAssertEqual(state.unreadNotices(from: [official], providers: [codex], now: now).map(\.id), [official.id])
         XCTAssertEqual(state.bannerNotice(from: [official], providers: [codex], now: now)?.id, official.id)
 
-        // Gate checks: demo, feed off, system notifications off, or dedicated toggle off block push.
-        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, notificationsEnabled: true, isDemo: true, now: now).isEmpty)
-        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: false, notificationsEnabled: true, isDemo: false, now: now).isEmpty)
-        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, notificationsEnabled: false, isDemo: false, now: now).isEmpty)
+        // Gate checks: demo, feed off, or dedicated reset toggle off block push.
+        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, isDemo: true, now: now).isEmpty)
+        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: false, isDemo: false, now: now).isEmpty)
 
         state.notifyEnabled = false
-        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, notificationsEnabled: true, isDemo: false, now: now).isEmpty)
+        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, isDemo: false, now: now).isEmpty)
 
-        // All gates open -> due once.
+        // Decoupled from quota alerts: enabling reset notifications works independently
+        // without requiring quota threshold notifications to be enabled.
         state.notifyEnabled = true
-        let pending = state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, notificationsEnabled: true, isDemo: false, now: now)
+        let pending = state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, isDemo: false, now: now)
         XCTAssertEqual(pending.count, 1)
         XCTAssertEqual(pending.first?.notice.id, official.id)
 
         // After markNotified, never sent again (even across fresh state reload from UserDefaults).
         state.markNotified(official.id)
-        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, notificationsEnabled: true, isDemo: false, now: now).isEmpty)
+        XCTAssertTrue(state.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, isDemo: false, now: now).isEmpty)
         let reloaded = ResetAnnouncementAlertState(defaults: defaults)
-        XCTAssertTrue(reloaded.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, notificationsEnabled: true, isDemo: false, now: now).isEmpty)
+        XCTAssertTrue(reloaded.pendingNotifications(from: [official], providers: [codex], feedEnabled: true, isDemo: false, now: now).isEmpty)
 
         // Opening Reset calendar clears unread amber dot; dismissing banner clears banner too.
         state.markSeen([official])

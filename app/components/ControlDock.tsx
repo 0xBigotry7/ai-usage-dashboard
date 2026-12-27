@@ -4,8 +4,8 @@ import type { Provider } from "../../lib/usage-types";
 import { WARNING_LEVELS } from "../hooks/use-preferences";
 
 /**
- * The Manage panel: which providers to show, when to call one low, whether the
- * single-key shortcuts work, and, on this computer, whether the League has a
+ * The Manage panel: which providers to show, when to alert on low remaining
+ * quota, display toggles, and, on this computer, whether BurnBoard has a
  * button. A hosted copy offers its sign-out here instead.
  */
 export function ControlDock({
@@ -15,10 +15,8 @@ export function ControlDock({
   riskCount,
   onToggleProvider,
   onChooseWarningThreshold,
-  shortcutsEnabled,
   showPace,
   onTogglePace,
-  onToggleShortcuts,
   leagueEnabled,
   leagueDownloadsLeftOn,
   onToggleLeague,
@@ -31,10 +29,10 @@ export function ControlDock({
   riskCount: number;
   onToggleProvider: (providerId: string) => void;
   onChooseWarningThreshold: (value: number) => void;
-  shortcutsEnabled: boolean;
+  shortcutsEnabled?: boolean;
   showPace: boolean;
   onTogglePace: (enabled: boolean) => void;
-  onToggleShortcuts: (enabled: boolean) => void;
+  onToggleShortcuts?: (enabled: boolean) => void;
   /** Undefined where there is no League to show: on a hosted copy. */
   leagueEnabled: boolean | undefined;
   /** Switching the League off could not stop the collector's downloads. */
@@ -81,7 +79,7 @@ export function ControlDock({
         {providers.length ? null : <small>No sources to show yet.</small>}
       </div>
       <div className="control-dock__group control-dock__threshold">
-        <span className="eyebrow">Warn when used reaches</span>
+        <span className="eyebrow">Alert when remaining drops to</span>
         <div>
           {WARNING_LEVELS.map((value) => (
             <button
@@ -91,7 +89,7 @@ export function ControlDock({
               onClick={() => onChooseWarningThreshold(value)}
               aria-pressed={warningThreshold === value}
             >
-              {value}%
+              {100 - value}%
             </button>
           ))}
         </div>
@@ -107,16 +105,13 @@ export function ControlDock({
         <span className="eyebrow">Display</span>
         <div className="control-dock__switches">
           <label className="control-dock__switch">
-            <input type="checkbox" checked={showPace} onChange={(event) => onTogglePace(event.target.checked)} />
-            Time markers on rings
-          </label>
-          <label className="control-dock__switch">
             <input
               type="checkbox"
-              checked={shortcutsEnabled}
-              onChange={(event) => onToggleShortcuts(event.target.checked)}
+              role="switch"
+              checked={showPace}
+              onChange={(event) => onTogglePace(event.target.checked)}
             />
-            Keyboard shortcuts
+            Time markers on rings
           </label>
         </div>
         <p>
@@ -130,16 +125,15 @@ export function ControlDock({
           <label className="control-dock__switch">
             <input
               type="checkbox"
+              role="switch"
               checked={leagueEnabled}
               onChange={(event) => onToggleLeague(event.target.checked)}
             />
             Show BurnBoard
           </label>
           <small>
-            Needs the collector on this computer. BurnBoard asks before it
-            downloads public standings from tokscale.ai, viberank.app and
-            clawdboard.ai once a day; switching it off here asks the collector
-            to stop that. Nothing is submitted automatically.
+            Local collector only — compares your usage against public standings;
+            nothing is uploaded automatically.
           </small>
           {leagueDownloadsLeftOn ? (
             <small className="control-dock__warning" role="status">

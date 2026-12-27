@@ -13,8 +13,9 @@ import UserNotifications
 // 3. Visual cues use a warm amber dot (never an alarming red badge) on the
 //    Reset calendar sidebar row plus a single dismissible banner on Overview;
 //    opening Reset calendar clears the unread dot immediately.
-// 4. Native macOS notifications require feed enabled + notifications enabled +
-//    the dedicated opt-out toggle enabled, and fire strictly once per notice ID.
+// 4. Native macOS notifications require feed enabled + the dedicated
+//    reset-announcement toggle enabled (decoupled from quota alerts),
+//    and fire strictly once per notice ID.
 enum ResetAnnouncementAlertPolicy {
     static func eligibleNotices(
         from notices: [ResetNotice],
@@ -175,11 +176,10 @@ final class ResetAnnouncementAlertState: ObservableObject {
         from notices: [ResetNotice],
         providers: [UsageProvider],
         feedEnabled: Bool,
-        notificationsEnabled: Bool,
         isDemo: Bool,
         now: Date = Date()
     ) -> [(notice: ResetNotice, title: String, body: String)] {
-        guard !isDemo, feedEnabled, notificationsEnabled, notifyEnabled else { return [] }
+        guard !isDemo, feedEnabled, notifyEnabled else { return [] }
         return ResetAnnouncementAlertPolicy.eligibleNotices(from: notices, providers: providers, now: now)
             .compactMap { notice in
                 guard !notifiedIDs.contains(notice.id), !pendingDeliveryIDs.contains(notice.id),
@@ -200,7 +200,6 @@ final class ResetAnnouncementAlertState: ObservableObject {
         from notices: [ResetNotice],
         providers: [UsageProvider],
         feedEnabled: Bool,
-        notificationsEnabled: Bool,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
         now: Date = Date()
     ) {
@@ -208,7 +207,6 @@ final class ResetAnnouncementAlertState: ObservableObject {
             from: notices,
             providers: providers,
             feedEnabled: feedEnabled,
-            notificationsEnabled: notificationsEnabled,
             isDemo: isDemo,
             now: now
         )
@@ -227,8 +225,26 @@ final class ResetAnnouncementAlertState: ObservableObject {
             )
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let center = UNUserNotificationCenter.current()
+                let status = await center.notificationSettings().authorizationStatus
+                switch status {
+                case .authorized, .provisional, .ephemeral:
+                    break
+                case .notDetermined:
+                    let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+                    guard granted else {
+                        self.pendingDeliveryIDs.remove(noticeId)
+                        return
+                    }
+                case .denied:
+                    self.pendingDeliveryIDs.remove(noticeId)
+                    return
+                @unknown default:
+                    self.pendingDeliveryIDs.remove(noticeId)
+                    return
+                }
                 do {
-                    try await UNUserNotificationCenter.current().add(request)
+                    try await center.add(request)
                     self.markNotified(noticeId)
                 } catch {
                     self.pendingDeliveryIDs.remove(noticeId)

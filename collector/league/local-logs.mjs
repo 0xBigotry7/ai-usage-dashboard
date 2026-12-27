@@ -167,11 +167,18 @@ async function openConversation(path) {
 
 export async function antigravity(env, now, league) {
   const root = join(env.HOME || homedir(), '.gemini', 'antigravity-cli', 'conversations');
+  const filterByMtime = league.since > 0 && Math.abs(now - Date.now()) < 86_400_000;
   const seen = new Set();
   const decoder = new TextDecoder();
   for await (const path of files(root, league)) {
     let db;
     try {
+      if (filterByMtime) {
+        const info = await stat(path);
+        const walInfo = await stat(`${path}-wal`).catch(() => null);
+        const latestMtime = Math.max(info.mtimeMs, walInfo?.mtimeMs ?? 0);
+        if (latestMtime < league.since - 86_400_000) continue;
+      }
       db = await openConversation(path);
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
       const times = new Map(), indices = new Map();

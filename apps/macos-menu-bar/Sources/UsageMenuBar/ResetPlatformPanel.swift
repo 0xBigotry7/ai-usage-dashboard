@@ -10,10 +10,12 @@ struct ResetPlatformPanel: View {
     let now: Date
     let stopped: Bool
     let wide: Bool
+    var openSyncSettings: (() -> Void)? = nil
 
     @State private var horizon = 24
     @State private var opened: String?
     @State private var hovering: String?
+    @State private var badgeHovered = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.layoutDirection) private var layoutDirection
@@ -73,9 +75,38 @@ struct ResetPlatformPanel: View {
                     .pickerStyle(.segmented).controlSize(.small).labelsHidden().fixedSize()
                     .accessibilityLabel(tr("Forecast"))
                 }
-                Toggle(tr("Reset news and forecasts"), isOn: Binding(get: { feed.enabled }, set: { feed.setEnabled($0) }))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    .disabled(ProcessInfo.processInfo.arguments.contains("--demo")).help(privacy)
+                if feed.enabled {
+                    if let openSyncSettings {
+                        Button(action: openSyncSettings) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(stopped ? Color.orange : green)
+                                    .frame(width: 6, height: 6)
+                                Text(tr("Live feed"))
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(badgeHovered ? Color.primary : Color.secondary)
+                            }
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule().fill(Color.primary.opacity(badgeHovered ? 0.095 : 0.055))
+                            )
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { badgeHovered = $0 }
+                        .help(tr("Manage in Sync & Privacy") + "\n" + privacy)
+                        .accessibilityLabel(tr("Live feed") + " · " + tr("Manage in Sync & Privacy"))
+                    }
+                } else {
+                    Button(tr("Enable")) {
+                        feed.setEnabled(true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(ProcessInfo.processInfo.arguments.contains("--demo"))
+                    .help(privacy)
+                }
             }
             if !active {
                 note(stopped ? tr("Collection stopped") : privacy)

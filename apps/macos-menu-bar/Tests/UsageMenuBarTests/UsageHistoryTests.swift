@@ -190,6 +190,120 @@ final class UsageHistoryTests: XCTestCase {
         let summary = historyRangeSummary(series: [line], range: .week, start: base)
         XCTAssertEqual(summary, HistoryRangeSummary(minLeft: 18, maxLeft: 100, resetCount: 2))
     }
+
+    func testHistoryCycleBandsAlternateShadingAcrossPrimaryResetsOnly() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let end = start.addingTimeInterval(7 * 86_400)
+        let primary = HistorySeries(id: "claude/weekly", label: "Weekly", color: .orange, level: 0, points: [])
+        let secondary = HistorySeries(id: "claude/5h", label: "5-hour", color: .orange, level: 1, points: [])
+
+        func marker(_ series: HistorySeries, offset: TimeInterval, jump: Double = 62) -> HistoryResetMarker {
+            let at = start.addingTimeInterval(offset)
+            return HistoryResetMarker(
+                id: "\(series.id)#\(Int(offset))",
+                series: series,
+                previous: HistoryPoint(date: at.addingTimeInterval(-300), left: max(0, 100 - jump)),
+                point: HistoryPoint(date: at, left: 100),
+                jump: jump,
+                isAdjacent: true
+            )
+        }
+
+        // No resets -> no cycle bands.
+        XCTAssertTrue(historyCycleBands(resets: [], start: start, end: end, primaryOnly: true).isEmpty)
+
+        // Secondary-only resets stay hidden in multi-series view, but appear when isolated.
+        let secondaryReset = [marker(secondary, offset: 2 * 86_400)]
+        XCTAssertTrue(historyCycleBands(resets: secondaryReset, start: start, end: end, primaryOnly: true).isEmpty)
+        let isolated = historyCycleBands(resets: secondaryReset, start: start, end: end, primaryOnly: false)
+        XCTAssertEqual(isolated.map(\.shaded), [true, false])
+
+        // 1 primary reset -> prior cycle shaded, current cycle clean.
+        let oneReset = [marker(primary, offset: 3 * 86_400)]
+        let twoCycles = historyCycleBands(resets: oneReset, start: start, end: end, primaryOnly: true)
+        XCTAssertEqual(twoCycles.count, 2)
+        XCTAssertEqual(twoCycles.map(\.shaded), [true, false])
+        XCTAssertEqual(twoCycles[0].start, start)
+        XCTAssertEqual(twoCycles[0].end, start.addingTimeInterval(3 * 86_400))
+        XCTAssertEqual(twoCycles[1].start, start.addingTimeInterval(3 * 86_400))
+        XCTAssertEqual(twoCycles[1].end, end)
+
+        // 2 primary resets (plus a simultaneous pool reset within 60s and out-of-range reset)
+        // -> 3 alternating cycles with the active cycle unshaded.
+        let twoResets = [
+            marker(primary, offset: 0), // at domain start: ignored
+            marker(primary, offset: 2 * 86_400),
+            marker(primary, offset: 2 * 86_400 + 30), // within 60s: collapsed
+            marker(primary, offset: 5 * 86_400),
+            marker(secondary, offset: 4 * 86_400), // secondary: ignored when primaryOnly
+        ]
+        let threeCycles = historyCycleBands(resets: twoResets, start: start, end: end, primaryOnly: true)
+        XCTAssertEqual(threeCycles.count, 3)
+        XCTAssertEqual(threeCycles.map(\.shaded), [false, true, false])
+    }
+
+    func testHistoryNearbyResetMatchesClosestMarkerForSameSeriesWithinHoverReach() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let claude = HistorySeries(id: "claude/weekly", label: "Weekly", color: .orange, level: 0, points: [])
+        let codex = HistorySeries(id: "codex/weekly", label: "Weekly", color: .purple, level: 0, points: [])
+        let r1 = HistoryResetMarker(
+            id: "claude#1",
+            series: claude,
+            previous: HistoryPoint(date: base.addingTimeInterval(3_300), left: 38),
+            point: HistoryPoint(date: base.addingTimeInterval(3_600), left: 100),
+            jump: 62,
+            isAdjacent: true
+        )
+        let r2 = HistoryResetMarker(
+            id: "claude#2",
+            series: claude,
+            previous: HistoryPoint(date: base.addingTimeInterval(200_000), left: 20),
+            point: HistoryPoint(date: base.addingTimeInterval(200_300), left: 100),
+            jump: 80,
+            isAdjacent: true
+        )
+        let other = HistoryResetMarker(
+            id: "codex#1",
+            series: codex,
+            previous: HistoryPoint(date: base.addingTimeInterval(3_500), left: 10),
+            point: HistoryPoint(date: base.addingTimeInterval(3_600), left: 100),
+            jump: 90,
+            isAdjacent: true
+        )
+
+        let weekReach = historyResetHoverReach(range: .week, span: 7 * 86_400)
+        XCTAssertGreaterThanOrEqual(weekReach, HistoryRange.week.reach)
+
+        // Hovering near r1 matches r1 for claude, not codex's marker.
+        let hit = historyNearbyReset(
+            for: "claude/weekly",
+            at: base.addingTimeInterval(4_800),
+            resets: [r1, r2, other],
+            reach: weekReach
+        )
+        XCTAssertEqual(hit?.id, "claude#1")
+        XCTAssertEqual(hit?.jump, 62)
+
+        // Far away from both resets -> nil.
+        XCTAssertNil(
+            historyNearbyReset(
+                for: "claude/weekly",
+                at: base.addingTimeInterval(100_000),
+                resets: [r1, r2, other],
+                reach: weekReach
+            )
+        )
+
+        // Unmatched series never inherits another series's reset.
+        XCTAssertNil(
+            historyNearbyReset(
+                for: "kimi/weekly",
+                at: base.addingTimeInterval(3_600),
+                resets: [r1, r2, other],
+                reach: weekReach
+            )
+        )
+    }
 }
 
 private final class LockedBox<Value>: @unchecked Sendable {

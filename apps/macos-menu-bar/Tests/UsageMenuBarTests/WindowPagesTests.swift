@@ -124,8 +124,8 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(tokenLayers(provider).map(\.coverageNote), ["Some of it.", nil, nil])
     }
 
-    // "Reports only limits" is true of Grok, but not of a second Claude account
-    // that simply has no logs on this Mac.
+    // "Reports only limits" is true of Grok, but not of local-log sources
+    // (Claude Code, Codex, Kimi Code, Antigravity) that simply have no logs on this Mac.
     func testMissingTokensAreBlamedOnTheLogsOnlyWhereLogsWouldHaveThem() throws {
         func text(_ id: String, _ sourceKind: String) throws -> String {
             noTokensText(try withoutTokens(id, name: "It", sourceKind: sourceKind))
@@ -133,10 +133,23 @@ final class WindowPagesTests: XCTestCase {
         let noLogs = tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", "It")
         let limitsOnly = tr("%@ reports only how much of each limit is used, not tokens.", "It")
         XCTAssertNotEqual(noLogs, limitsOnly)
-        for id in ["claude", "claude--ab12", "codex", "codex--c2"] { XCTAssertEqual(try text(id, "cli"), noLogs, id) }
-        for id in ["claude-fable", "grok", "grok--cd34"] { XCTAssertEqual(try text(id, "cli"), limitsOnly, id) }
+        for id in ["claude", "claude--ab12", "codex", "codex--c2", "kimi", "kimi--k2", "antigravity", "antigravity--work"] {
+            XCTAssertTrue(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: "cli")), id)
+            XCTAssertEqual(try text(id, "cli"), noLogs, id)
+        }
+        XCTAssertTrue(countsTokensFromLocalLogs(try withoutTokens("kimi", name: "Kimi Code", sourceKind: "cli_session")))
+        XCTAssertTrue(countsTokensFromLocalLogs(try withoutTokens("antigravity", name: "Antigravity", sourceKind: "session_logs")))
+        for id in ["claude-fable", "grok", "grok--cd34"] {
+            XCTAssertFalse(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: "cli")), id)
+            XCTAssertEqual(try text(id, "cli"), limitsOnly, id)
+        }
         // These readings may never have looked at this Mac's logs.
-        for kind in ["status_line", "local_cache", "remote_snapshot"] { XCTAssertEqual(try text("claude", kind), limitsOnly, kind) }
+        for id in ["claude", "kimi", "antigravity"] {
+            for kind in ["status_line", "local_cache", "remote_snapshot"] {
+                XCTAssertFalse(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: kind)), "\(id)/\(kind)")
+                XCTAssertEqual(try text(id, kind), limitsOnly, "\(id)/\(kind)")
+            }
+        }
     }
 
     func testTheNoteUnderTheTokenTableKeepsTheTwoReasonsApart() throws {

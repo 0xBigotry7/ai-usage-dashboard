@@ -280,8 +280,18 @@ struct SourcesPage: View {
                 shortcut("gemini", tr("Gemini app"), "com.google.GeminiMacOS",
                          note: tr("Its allowance shows only on gemini.google.com."))
                 Divider().opacity(0.5)
-                shortcut("muse", "Muse", "com.meta.endo", note: tr("No readable usage; you can keep a snapshot by hand."))
-                lines(manual)
+                if let muse = manual.first(where: { $0.id == "muse" }) {
+                    line(muse, displayTitle: "Muse", appBundleID: "com.meta.endo",
+                         idleNote: tr("No readable usage; you can keep a snapshot by hand."))
+                } else {
+                    shortcut("muse", "Muse", "com.meta.endo",
+                             note: tr("No readable usage; you can keep a snapshot by hand."))
+                }
+                let otherManual = manual.filter { $0.id != "muse" }
+                if !otherManual.isEmpty {
+                    Divider().opacity(0.5)
+                    lines(otherManual)
+                }
             }
             if let issue = preferences.issue { SettingsIssue(issue) }
         }
@@ -317,12 +327,23 @@ struct SourcesPage: View {
             }
             Spacer(minLength: 8)
             if health.stopped {
-                Button(tr("Start collecting")) { store.setCollecting(true) }
+                Button(tr("Resume")) { store.setCollecting(true) }
+                    .buttonStyle(.borderedProminent)
+                    .help(tr("Resume collecting usage data."))
             } else {
-                Button(tr("Check again")) { Task { await model.check() } }
-                    .disabled(model.checking)
-                Button(tr("Refresh now")) { Task { await store.refresh(collect: true); await model.check() } }
-                    .disabled(store.isRefreshing)
+                Button(tr("Refresh")) {
+                    if store.collectorNotAnswering {
+                        store.setCollecting(true)
+                    } else {
+                        Task {
+                            await store.refresh(collect: true)
+                            await model.check()
+                        }
+                    }
+                }
+                .disabled(store.isRefreshing || model.checking)
+                Button(tr("Pause")) { store.setCollecting(false) }
+                    .help(tr("Pause collecting; cards keep their last reading."))
             }
             Button {
                 NSWorkspace.shared.open(collectorLogURL)
@@ -429,40 +450,53 @@ struct SourcesPage: View {
     }
 
     // A source's line, and its details underneath once opened.
-    private func line(_ source: SourceSetup) -> some View {
+    private func line(
+        _ source: SourceSetup,
+        displayTitle: String? = nil,
+        appBundleID: String? = nil,
+        idleNote: String? = nil
+    ) -> some View {
         let provider = provider(source)
         let status = model.statuses[source.id]
         let isOpen = expanded == source.id
-        let isKeyed = source.fields.contains { $0.kind == "secret" }
+        let title = displayTitle ?? source.title
+        let appURL = appBundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         let state = model.checking && status == nil
             ? Condition(color: .secondary, text: tr("Checking…"))
             : condition(source)
+        let statusText = (state.fix == .setUp ? idleNote : nil) ?? state.text
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Circle().fill(state.color).frame(width: 7, height: 7)
-                ProviderLogo(id: source.id, name: source.title, shortName: String(source.name.prefix(1)),
-                             accent: provider?.accent ?? "#8E8E93", size: 20)
-                Text(source.title).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
+                if let appURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                        .resizable().scaledToFit()
+                        .frame(width: 20, height: 20)
+                } else {
+                    ProviderLogo(id: source.id, name: title, shortName: String(source.name.prefix(1)),
+                                 accent: provider?.accent ?? "#8E8E93", size: 20)
+                }
+                Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
                 // How fresh the reading is goes first when the line is short of
                 // room; half of it says nothing.
                 ViewThatFits(in: .horizontal) {
-                    if let freshness = state.freshness { Text(state.text + " · " + freshness).lineLimit(1) }
-                    Text(state.text).lineLimit(1).truncationMode(.tail)
+                    if let freshness = state.freshness { Text(statusText + " · " + freshness).lineLimit(1) }
+                    Text(statusText).lineLimit(1).truncationMode(.tail)
                 }
                 .font(.system(size: 11)).foregroundStyle(state.attention ? warningText : Color.secondary)
-                .help(([state.text] + [state.freshness].compactMap { $0 }).joined(separator: " · "))
+                .help(([statusText] + [state.freshness].compactMap { $0 }).joined(separator: " · "))
                 if let version = status?.version, mode(source.id) != "off" {
                     Text(version).font(.system(size: 10.5, design: .monospaced)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
                 Spacer(minLength: 6)
                 fixButton(state.fix, source: source, status: status)
-                if isKeyed || source.supportsMethods, state.fix != .setUp {
+                if !source.fields.isEmpty, state.fix != .setUp {
                     Button(tr("Edit…")) { editing = source }.controlSize(.small)
                 }
-                Toggle(source.title, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
+                Toggle(title, isOn: Binding(get: { mode(source.id) != "off" }, set: { turn(source.id, on: $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .disabled(blockedByClaude(source.id))
-                    .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", source.title))
+                    .help(blockedByClaude(source.id) ? tr("Fable is read with Claude’s account query, so it stops when that does.") : tr("Collect and show %@", title))
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { expanded = isOpen ? nil : source.id }
                 } label: {
@@ -541,8 +575,23 @@ struct SourcesPage: View {
                 Text(tr("The collector did not say which files it reads. Choose Check Again once it is running."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
+            if source.id == "muse" {
+                let museApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.meta.endo")
+                HStack(spacing: 8) {
+                    Text(museApp == nil ? tr("%@ (not installed)", tr("Show Muse shortcut in menu bar")) : tr("Show Muse shortcut in menu bar"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    Toggle(tr("Show Muse shortcut in menu bar"), isOn: Binding(
+                        get: { preferences.choices.shortcuts["muse"] == true },
+                        set: { enabled in if preferences.save({ $0.shortcuts["muse"] = enabled }) { Task { await store.applyConnections() } } }
+                    ))
+                    .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                    .disabled(museApp == nil && preferences.choices.shortcuts["muse"] != true)
+                    .help(tr("Show a button that opens %@ under the cards in the menu bar panel", "Muse"))
+                }
+            }
             HStack(spacing: 8) {
-                Button(tr("Change…")) { editing = source }
                 if signInCommand(source.id, status) != nil, preferences.choices.sources[source.id]?.method != "passive", !blockedByClaude(source.id) {
                     signInButton(source, status: status, title: tr("How to sign in…"))
                 }
@@ -670,11 +719,23 @@ struct SignInSteps: View {
     }
 }
 
-// Sets up one source: whether it follows the collector's own configuration,
-// uses values set here, or is off; and those values. A saved key shows as
-// dots, never as text. Saving asks the collector to read again and says
-// what came back.
+// Sets up one source's fields and overrides. On/Off collection is controlled
+// directly by the row's switch on the Sources page; quota collection strategy
+// lives inside a collapsed Advanced disclosure with a human-readable dropdown.
 struct SourceEditor: View {
+    private enum QuotaMethod: String, CaseIterable, Identifiable {
+        case `default`, passive, hybrid, active
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .default: return tr("Automatic (recommended)")
+            case .passive: return tr("Local files only (passive)")
+            case .hybrid: return tr("Local first, query if stale (hybrid)")
+            case .active: return tr("Always query account (active)")
+            }
+        }
+    }
+
     let choices: [SourceSetup]
     let status: [String: SourceStatus]
     @ObservedObject var store: UsageStore
@@ -685,6 +746,7 @@ struct SourceEditor: View {
     @State private var draft: ConnectionChoice
     @State private var result: String?
     @State private var working = false
+    @State private var showAdvanced = false
 
     init(source: SourceSetup, choices: [SourceSetup], status: [String: SourceStatus], store: UsageStore,
          preferences: DesktopPreferences, saved: @escaping () -> Void) {
@@ -702,7 +764,7 @@ struct SourceEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let source {
-                Text(source.title).font(.headline)
+                Text(source.id == "muse" ? "Muse" : source.title).font(.headline)
                 if choices.count > 1 {
                     Picker(tr("Source"), selection: $sourceID) {
                         ForEach(choices) { Text($0.title).tag($0.id) }
@@ -714,27 +776,10 @@ struct SourceEditor: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker(tr("Collect"), selection: $draft.mode) {
-                            Text(tr("Automatic")).tag("auto")
-                            Text(tr("On")).tag("on")
-                            Text(tr("Off")).tag("off")
-                        }
-                        .pickerStyle(.segmented)
-                        if source.supportsMethods && draft.mode != "off" {
-                            Picker(tr("Quota"), selection: $draft.method) {
-                                Text(tr("Default")).tag("default")
-                                Text(tr("Passive")).tag("passive")
-                                Text(tr("Hybrid")).tag("hybrid")
-                                Text(tr("Active")).tag("active")
-                            }
-                            .pickerStyle(.segmented)
-                            Text(methodHelp(source)).font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else if draft.mode != "off" {
-                            Text(tr(source.help)).font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if ["antigravity", "codex", "grok", "kimi"].contains(source.id), draft.mode != "off" {
+                        Text(tr(source.help)).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(source.fields.filter(showField)) { field in fieldView(field) }
+                        if ["antigravity", "codex", "grok", "kimi"].contains(source.id) {
                             Toggle(tr("Separate local and remote accounts"), isOn: $draft.separateAccounts)
                             if draft.separateAccounts {
                                 HStack {
@@ -745,13 +790,37 @@ struct SourceEditor: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        if draft.mode == "on" {
-                            ForEach(source.fields.filter(showField)) { field in fieldView(field) }
-                        } else {
-                            Text(tr(draft.mode == "auto" ? "Follow the collector’s existing configuration and detection rules." : "Skip collection for this source."))
-                                .font(.caption)
+                        if source.supportsMethods {
+                            Divider().opacity(0.45)
+                            DisclosureGroup(isExpanded: $showAdvanced) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 12) {
+                                        Text(tr("Quota reading method"))
+                                            .font(.system(size: 12))
+                                        Spacer(minLength: 8)
+                                        SettingsPullDownMenu(
+                                            options: QuotaMethod.allCases,
+                                            selection: Binding(
+                                                get: { QuotaMethod(rawValue: draft.method) ?? .default },
+                                                set: { draft.method = $0.rawValue }
+                                            ),
+                                            title: \.title,
+                                            accessibilityLabel: tr("Quota reading method")
+                                        )
+                                    }
+                                    Text(methodHelp(source))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.top, 2)
+                            } label: {
+                                Text(tr("Advanced"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .disclosureGroupStyle(WholeLineDisclosure())
                         }
-                        if draft.mode == "on" && draft.method != "passive" {
+                        if draft.method != "passive" {
                             Text(tr("API keys are stored only in the owner-readable local settings file. Leave an override empty to use the collector’s existing configuration."))
                                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
@@ -759,12 +828,9 @@ struct SourceEditor: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 6)
                 }
-                .onChange(of: draft.method) {
-                    if draft.method != "default" && draft.mode == "auto" { draft.mode = "on" }
-                    result = nil
-                }
-                .onChange(of: draft.mode) { result = nil }
+                .onChange(of: draft.method) { result = nil }
                 .onChange(of: draft.values) { result = nil }
+                .onChange(of: draft.separateAccounts) { result = nil }
                 .disabled(working)
                 Spacer(minLength: 0)
                 HStack {
@@ -814,7 +880,13 @@ struct SourceEditor: View {
     }
 
     private func save(_ source: SourceSetup) {
-        guard preferences.save({ $0.sources[source.id] = draft }) else { return }
+        var toSave = draft
+        let hasOverrides = toSave.method != "default"
+            || toSave.separateAccounts
+            || toSave.values.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        toSave.mode = hasOverrides ? "on" : "auto"
+        draft = toSave
+        guard preferences.save({ $0.sources[source.id] = toSave }) else { return }
         working = true
         result = tr("Checking…")
         Task {
@@ -822,9 +894,7 @@ struct SourceEditor: View {
             saved()
             working = false
             let provider = store.providers.first { $0.id == source.id || $0.id == source.id + "--local" }
-            if draft.mode == "off" {
-                result = tr("Saved. %@ is off.", source.title)
-            } else if let provider, provider.state == "ready" {
+            if let provider, provider.state == "ready" {
                 result = "✓ " + tr("Connected · %@", provider.updatedDate.map(freshnessText) ?? tr("Working"))
             } else if let provider {
                 result = provider.message.map(trCollectorMessage) ?? tr("Connection error")

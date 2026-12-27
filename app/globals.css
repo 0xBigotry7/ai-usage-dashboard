@@ -693,18 +693,64 @@ summary:focus-visible {
   cursor: pointer;
   display: flex;
   font-size: 11px;
-  gap: 9px;
+  gap: 10px;
   min-height: 30px;
   width: fit-content;
 }
 
 .control-dock__switch input {
-  accent-color: var(--green);
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
   cursor: pointer;
   flex: none;
-  height: 16px;
+  height: 20px;
   margin: 0;
-  width: 16px;
+  position: relative;
+  transition:
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  width: 34px;
+}
+
+.control-dock__switch input::after {
+  background: #f4f6f8;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  content: "";
+  height: 14px;
+  left: 2px;
+  position: absolute;
+  top: 2px;
+  transform: translateX(0);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  width: 14px;
+}
+
+.control-dock__switch input:checked {
+  background: color-mix(in srgb, var(--green) 68%, #10321e);
+  border-color: color-mix(in srgb, var(--green) 74%, transparent);
+}
+
+.control-dock__switch input:checked::after {
+  transform: translateX(14px);
+}
+
+.control-dock__switch input:active::after {
+  transform: translateX(0) scale(0.92);
+}
+
+.control-dock__switch input:checked:active::after {
+  transform: translateX(14px) scale(0.92);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .control-dock__switch:hover input:not(:checked) {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
 }
 
 .control-dock__footer small {
@@ -3303,8 +3349,21 @@ kbd {
   }
 
   .control-dock__switch input {
-    height: 20px;
-    width: 20px;
+    height: 22px;
+    width: 38px;
+  }
+
+  .control-dock__switch input::after {
+    height: 16px;
+    width: 16px;
+  }
+
+  .control-dock__switch input:checked::after {
+    transform: translateX(16px);
+  }
+
+  .control-dock__switch input:checked:active::after {
+    transform: translateX(16px) scale(0.92);
   }
 
   .provider-action__cmd,
@@ -3533,6 +3592,26 @@ kbd {
 
   .display-pager__dot.is-active::before {
     background: Highlight;
+  }
+
+  .control-dock__switch input {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .control-dock__switch input::after {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .control-dock__switch input:checked {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .control-dock__switch input:checked::after {
+    background: HighlightText;
   }
 }
 

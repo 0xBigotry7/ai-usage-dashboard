@@ -14,8 +14,13 @@ import {
 import {
   fetchProviderJson,
   isSafeHeaderValue,
+  sanitizeErrorText,
   withRetryAfter,
 } from "../provider-refresh.mjs";
+import {
+  estimateKimiSessionLogTokenEstimates,
+  preferredLocalTokenUsage,
+} from "../local-token-logs.mjs";
 import { estimateWeeklyQuotaTokens } from "../quota-estimate.mjs";
 import { providerMonth } from "../billing-cycle.mjs";
 
@@ -214,15 +219,30 @@ async function readDeviceId(env) {
   }
 }
 
+async function readKimiLocalLogEstimates(env, windows = []) {
+  try {
+    return await estimateKimiSessionLogTokenEstimates(env, { windows });
+  } catch (error) {
+    console.warn(
+      `Kimi session-log token estimate failed: ${sanitizeErrorText(error?.message) || "unknown error"}`,
+    );
+    return [];
+  }
+}
+
 // Every Kimi reading carries the conversion, whichever way its weekly
-// percentage was read.
-export function withQuotaEstimate(provider, env) {
+// percentage was read, alongside local Kimi Code session-log layers when
+// available on this machine.
+export function withQuotaEstimate(provider, env, logEstimates = []) {
+  const logs = Array.isArray(logEstimates) ? logEstimates.filter(Boolean) : [];
   const quotaEstimate = estimateWeeklyQuotaTokens(provider.windows, {
     id: "kimi-code-subscription",
     label: "Kimi Code subscription (combined)",
     capacityTokens: env.USAGE_HUB_KIMI_WEEKLY_TOKEN_CAPACITY,
   });
-  return { ...provider, tokenUsage: quotaEstimate, tokenEstimates: quotaEstimate ? [quotaEstimate] : [] };
+  const tokenUsage = preferredLocalTokenUsage(logs) || quotaEstimate || null;
+  const tokenEstimates = [...logs, quotaEstimate].filter(Boolean);
+  return { ...provider, tokenUsage, tokenEstimates };
 }
 
 // Where usage is asked, from the address of the API, of its /coding or
@@ -310,12 +330,14 @@ export async function collectKimiUsage(env = process.env) {
       source,
       sourceKind,
     });
-    return withQuotaEstimate(provider, env);
+    const logEstimates = await readKimiLocalLogEstimates(env, provider.windows);
+    return withQuotaEstimate(provider, env, logEstimates);
   } catch (error) {
+    const logEstimates = await readKimiLocalLogEstimates(env);
     return withRetryAfter({
       ...providerError(KIMI, error, source, updatedAt),
-      tokenUsage: null,
-      tokenEstimates: [],
+      tokenUsage: preferredLocalTokenUsage(logEstimates),
+      tokenEstimates: logEstimates,
     }, error);
   }
 }

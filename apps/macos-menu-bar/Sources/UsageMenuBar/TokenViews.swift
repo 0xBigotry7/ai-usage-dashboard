@@ -18,14 +18,17 @@ func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
         .map(\.element)
 }
 
-// Claude Code and Codex are the sources whose tokens come from this Mac's logs.
-// An account signed in here only to read its limits has no logs here, so its
-// missing tokens say nothing about what the account can report.
+// Claude Code, Codex, Kimi Code, and Antigravity are the sources whose tokens
+// come from this Mac's local logs. An account signed in here only to read its
+// limits has no logs here, so its missing tokens say nothing about what the
+// account can report.
 // Left out are readings that may never have looked at those logs: a status line
 // or a local quota file holds only limits, and a remote snapshot's logs would be
 // on the other machine.
+private let localLogTokenSources: Set<String> = ["claude", "codex", "kimi", "antigravity"]
+
 func countsTokensFromLocalLogs(_ provider: UsageProvider) -> Bool {
-    ["claude", "codex"].contains(accountBaseID(provider.id))
+    localLogTokenSources.contains(accountBaseID(provider.id))
         && !["status_line", "local_cache", "remote_snapshot"].contains(provider.sourceKind)
 }
 
