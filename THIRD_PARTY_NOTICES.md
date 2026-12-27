@@ -162,3 +162,95 @@ appears above; each keeps its own copyright.
 Orca's ability to surface both session readings and account queries inspired
 the choice of methods. This implementation is original. No Orca code, assets
 or dependencies are distributed, and no Orca license is required to use it.
+
+## Token Monitor
+
+BurnRings Wave 2 includes original JavaScript implementations informed by
+[Token Monitor (`Javis603/token-monitor`)](https://github.com/Javis603/token-monitor)
+across domestic and relay quota adapters (`zai`, `zaiteam`, `minimax`,
+`volcengine`, `alibaba/cli`, `thirdparty`), currency and exchange-rate fetching
+(`exchangeRates.js`, `currency.js`), subscription payback calculation
+(`subscriptionDisplay.js`), live burn-rate and adaptive polling
+(`tokenRatePresentation.js`, `limits/burnRate.js`), CSV/JSON export
+(`exporter.js`), and the headless multi-machine agent and hub merge protocol
+(`src/agent/*`, `collectorLock.js`, `limits/core.js`, `usage.js`).
+
+Token Monitor is licensed under the following terms:
+
+```text
+MIT License
+
+Copyright (c) 2026 Javis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Source: [Token Monitor license](https://github.com/Javis603/token-monitor/blob/main/LICENSE).
+
+## Tokscale
+
+BurnRings Wave 2 local CLI log normalization and multi-tier model pricing
+resolution were informed by [Tokscale (`junhoyeo/tokscale`)](https://github.com/junhoyeo/tokscale)
+and its fork [`Javis603/tokscale`](https://github.com/Javis603/tokscale)
+(reviewed at commit `cd0294aa`), specifically local CLI session log schemas and
+normalization (`opencode.rs`, `opencode_schema.rs`, `gemini.rs`, `qwen.rs`,
+`commandcode.rs`, `clients.rs`, `scanner.rs`) and model pricing resolution and
+tiered cost computation (`pricing/mod.rs`, `pricing/lookup.rs`,
+`pricing/aliases.rs`).
+
+Tokscale is licensed under the following terms:
+
+```text
+MIT License
+
+Copyright (c) 2025 Junho Yeo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Source: [Tokscale license](https://github.com/junhoyeo/tokscale/blob/main/LICENSE).
+
+## External public data sources (Wave 2)
+
+When online refresh is explicitly requested by the user, BurnRings Wave 2 can
+fetch public pricing and exchange-rate feeds (and always ships offline defaults
+when offline):
+
+- **Exchange rates**: [`@fawazahmed0/currency-api`](https://github.com/fawazahmed0/exchange-api),
+  dedicated to the public domain under CC0-1.0.
+- **Model pricing catalogs**:
+  - [LiteLLM](https://github.com/BerriAI/litellm) (`model_prices_and_context_window.json`), MIT License.
+  - [OpenRouter](https://openrouter.ai/api/v1/models) public model pricing API.
+  - [models.dev](https://github.com/anomalyco/models.dev) (`/api.json`), MIT License.

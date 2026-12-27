@@ -1,0 +1,165 @@
+import { hostname } from "node:os";
+import {
+  estimateCommandCodeTokenEstimates,
+  estimateGeminiCliTokenEstimates,
+  estimateOpenCodeTokenEstimates,
+  estimateQwenCodeTokenEstimates,
+  hasLocalCliSourceLogs,
+  preferredCliTokenUsage,
+} from "../cli-log-parsers.mjs";
+import { sanitizeErrorText } from "../provider-refresh.mjs";
+
+const LOCAL_CLI_TOOLS = {
+  "gemini-cli": {
+    id: "gemini-cli",
+    name: "Gemini CLI",
+    shortName: "GM",
+    accent: "#3186FF",
+    source: "Local Gemini CLI session logs",
+    envHint: "GEMINI_CLI_HOME",
+    estimate: estimateGeminiCliTokenEstimates,
+  },
+  "qwen-code": {
+    id: "qwen-code",
+    name: "Qwen Code",
+    shortName: "QW",
+    accent: "#615CED",
+    source: "Local Qwen Code session logs",
+    envHint: "QWEN_HOME",
+    estimate: estimateQwenCodeTokenEstimates,
+  },
+  "command-code": {
+    id: "command-code",
+    name: "Command Code",
+    shortName: "CC",
+    accent: "#10B981",
+    source: "Local Command Code session logs",
+    envHint: "COMMANDCODE_HOME",
+    estimate: estimateCommandCodeTokenEstimates,
+  },
+  opencode: {
+    id: "opencode",
+    name: "OpenCode",
+    shortName: "OC",
+    accent: "#EEEEEE",
+    source: "Local OpenCode session logs",
+    envHint: "XDG_DATA_HOME",
+    estimate: estimateOpenCodeTokenEstimates,
+  },
+};
+
+function baseLocalProvider(spec, updatedAt) {
+  return {
+    id: spec.id,
+    name: spec.name,
+    shortName: spec.shortName,
+    accent: spec.accent,
+    plan: null,
+    source: spec.source,
+    sourceKind: "session_logs",
+    host: hostname(),
+    updatedAt,
+    windows: [],
+    balance: null,
+    tokenUsage: null,
+    tokenEstimates: [],
+  };
+}
+
+/**
+ * Synchronous, strictly read-only check for whether local CLI logs exist on disk.
+ * Safe for use in `providerAdapters[].configured(env)` without network calls or API keys.
+ */
+export function hasLocalCliLogs(id, env = process.env) {
+  const key = id === "opencode-local" ? "opencode" : id;
+  if (!Object.hasOwn(LOCAL_CLI_TOOLS, key)) return false;
+  return hasLocalCliSourceLogs(key, env);
+}
+
+async function collectLocalCliTool(id, env = process.env, options = {}) {
+  const spec = LOCAL_CLI_TOOLS[id];
+  const cardSpec =
+    typeof options?.cardId === "string" && options.cardId.trim()
+      ? { ...spec, id: options.cardId.trim() }
+      : spec;
+  const now = Number.isFinite(options?.now) ? options.now : Date.now();
+  const updatedAt = new Date(now).toISOString();
+  const base = baseLocalProvider(cardSpec, updatedAt);
+  const hasLogs = hasLocalCliSourceLogs(id, env);
+
+  if (!hasLogs) {
+    return {
+      ...base,
+      state: "needs_configuration",
+      message: `${spec.name} session logs not found on this machine. Run ${spec.name} once to create them, or set ${spec.envHint} if its data directory is elsewhere.`,
+    };
+  }
+
+  try {
+    const estimates = await spec.estimate(env, { now });
+    const tokenUsage = preferredCliTokenUsage(estimates);
+    return {
+      ...base,
+      state: "ready",
+      message:
+        estimates.length === 0
+          ? `No ${spec.name} token usage recorded on this machine in the last 7 days.`
+          : null,
+      tokenUsage,
+      tokenEstimates: estimates,
+    };
+  } catch (error) {
+    console.warn(
+      `${spec.name} session-log token estimate failed: ${sanitizeErrorText(error?.message) || "unknown error"}`,
+    );
+    return {
+      ...base,
+      state: "error",
+      retryable: true,
+      message: `Could not read the ${spec.name} session logs on this machine.`,
+    };
+  }
+}
+
+export function collectGeminiCliUsage(env = process.env, options = {}) {
+  return collectLocalCliTool("gemini-cli", env, options);
+}
+
+export function collectQwenCodeUsage(env = process.env, options = {}) {
+  return collectLocalCliTool("qwen-code", env, options);
+}
+
+export function collectCommandCodeUsage(env = process.env, options = {}) {
+  return collectLocalCliTool("command-code", env, options);
+}
+
+export function collectOpenCodeLocalUsage(env = process.env, options = {}) {
+  return collectLocalCliTool("opencode", env, options);
+}
+
+export const localCliProviderAdapters = Object.freeze([
+  {
+    id: "gemini-cli",
+    name: "Gemini CLI",
+    configured: (env) => hasLocalCliLogs("gemini-cli", env),
+    collect: collectGeminiCliUsage,
+  },
+  {
+    id: "qwen-code",
+    name: "Qwen Code",
+    configured: (env) => hasLocalCliLogs("qwen-code", env),
+    collect: collectQwenCodeUsage,
+  },
+  {
+    id: "command-code",
+    name: "Command Code",
+    configured: (env) => hasLocalCliLogs("command-code", env),
+    collect: collectCommandCodeUsage,
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    configured: (env) => hasLocalCliLogs("opencode", env),
+    collect: collectOpenCodeLocalUsage,
+  },
+]);

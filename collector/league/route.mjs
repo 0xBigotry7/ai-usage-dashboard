@@ -11,6 +11,7 @@ import {
 } from '../desktop-preferences.mjs';
 import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.mjs';
 import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mjs';
+import { EXTRA_CLI_SOURCE_IDS, scanExtraCliLogs } from '../cli-log-parsers.mjs';
 import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
 import { antigravity, kimi } from './local-logs.mjs';
 import { sources, modelBucket, day, periods, merge } from './stats.mjs';
@@ -59,6 +60,8 @@ export async function scan(source, env, now = Date.now(), history = false) {
     await estimateClaudeSessionLogTokenEstimates(env, now, league);
   else if (source === 'kimi') await kimi(env, now, league);
   else if (source === 'antigravity') await antigravity(env, now, league);
+  else if (EXTRA_CLI_SOURCE_IDS.includes(source))
+    await scanExtraCliLogs(source, env, now, league);
   else throw Error('Unsupported source');
   for (const row of rows.values()) {
     // Reasoning is a part of the output. Once one turn leaves its output out,
@@ -432,13 +435,14 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   await before;
   try {
     const source = path.split('/')[1];
+    const configSource = source === 'opencode' ? 'opencode-local' : source;
     const desktop = await readDesktopPreferences();
-    const settings = sourceConfiguration(source, desktop, process.env);
+    const settings = sourceConfiguration(configSource, desktop, process.env);
     // Every account of the source on this machine has its own logs, and its
     // own saved history beside them.
-    const accounts = [settings.env, ...extraAccounts(source, desktop).map((account) =>
-      sourceConfiguration(source, accountSettings(source, account, desktop),
-        accountEnvironment(source, process.env, account)).env)];
+    const accounts = [settings.env, ...extraAccounts(configSource, desktop).map((account) =>
+      sourceConfiguration(configSource, accountSettings(configSource, account, desktop),
+        accountEnvironment(configSource, process.env, account)).env)];
     const retention = req.headers['x-league-retain'];
     if (retention === 'erase') {
       for (const env of accounts) await clearHistory(source, env);

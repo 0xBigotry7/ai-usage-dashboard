@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { claudeProjectsDir } from "../claude-session-log.mjs";
+import { collectAlibabaUsage, isAlibabaConfigured } from "./alibaba.mjs";
 import { collectAntigravityUsage } from "./antigravity.mjs";
 import {
   claudeAccountUsageEnabled,
@@ -11,10 +12,21 @@ import { collectDeepSeekBalance } from "./deepseek.mjs";
 import { collectGitHubCopilotUsage } from "./github-copilot.mjs";
 import { collectGrokUsage } from "./grok.mjs";
 import { collectKimiUsage } from "./kimi.mjs";
+import {
+  collectCommandCodeUsage,
+  collectGeminiCliUsage,
+  collectOpenCodeLocalUsage,
+  collectQwenCodeUsage,
+  hasLocalCliLogs,
+} from "./local-cli-tools.mjs";
+import { collectMiniMaxUsage, isMiniMaxConfigured } from "./minimax.mjs";
 import { collectMuseUsage } from "./muse.mjs";
 import { collectOpenAIAdminUsage } from "./openai-api.mjs";
 import { collectOpenRouterUsage } from "./openrouter.mjs";
 import { collectOpenCodeGoUsage } from "./opencode-go.mjs";
+import { collectRelayUsage, isRelayConfigured } from "./relay.mjs";
+import { collectVolcengineUsage, isVolcengineConfigured } from "./volcengine.mjs";
+import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
@@ -141,6 +153,64 @@ export const providerAdapters = [
     configured: (env) => Boolean(env.USAGE_HUB_AGY_BIN?.trim()),
     collect: collectAntigravityUsage,
   },
+  {
+    id: "zai",
+    name: "Z.AI / GLM",
+    configured: isZaiConfigured,
+    collect: collectZaiUsage,
+  },
+  {
+    id: "minimax",
+    name: "MiniMax",
+    configured: isMiniMaxConfigured,
+    collect: collectMiniMaxUsage,
+  },
+  {
+    id: "volcengine",
+    name: "Volcengine Ark",
+    configured: isVolcengineConfigured,
+    collect: collectVolcengineUsage,
+  },
+  {
+    id: "alibaba",
+    name: "Alibaba Bailian",
+    configured: isAlibabaConfigured,
+    collect: collectAlibabaUsage,
+  },
+  {
+    id: "relay",
+    name: "API Relay",
+    configured: isRelayConfigured,
+    collect: collectRelayUsage,
+  },
+  {
+    id: "opencode-local",
+    name: "OpenCode",
+    defaultEnabled: false,
+    configured: (env) => hasLocalCliLogs("opencode-local", env),
+    collect: (env, options) => collectOpenCodeLocalUsage(env, { ...options, cardId: "opencode-local" }),
+  },
+  {
+    id: "gemini-cli",
+    name: "Gemini CLI",
+    defaultEnabled: false,
+    configured: (env) => hasLocalCliLogs("gemini-cli", env),
+    collect: collectGeminiCliUsage,
+  },
+  {
+    id: "qwen-code",
+    name: "Qwen Code",
+    defaultEnabled: false,
+    configured: (env) => hasLocalCliLogs("qwen-code", env),
+    collect: collectQwenCodeUsage,
+  },
+  {
+    id: "command-code",
+    name: "Command Code",
+    defaultEnabled: false,
+    configured: (env) => hasLocalCliLogs("command-code", env),
+    collect: collectCommandCodeUsage,
+  },
 ];
 
 // The lists are read on every cycle; a misspelt one is reported once.
@@ -200,7 +270,7 @@ function settingsProblem(adapter, problem) {
     id: adapter.id, name: adapter.name, shortName: adapter.id.slice(0, 2).toUpperCase(),
     accent: "#888888", updatedAt: null, state: "needs_configuration", windows: [],
     source: "Connection settings", balance: null, plan: null, message: problem,
-    ...(adapter.id === "deepseek" || adapter.id === "openrouter" ? { billing: "prepaid" } : {}),
+    ...(adapter.id === "deepseek" || adapter.id === "openrouter" || adapter.id === "relay" ? { billing: "prepaid" } : {}),
     tokenUsage: null, tokenEstimates: [],
   };
 }
@@ -277,6 +347,6 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     options.onProgress?.();
   }));
   const providers = shownLocalProviders();
-  logTransitions(providers);
+  if (!options.quiet) logTransitions(providers);
   return providers;
 }

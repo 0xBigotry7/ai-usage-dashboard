@@ -18,14 +18,23 @@ func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
         .map(\.element)
 }
 
-// Claude Code, Codex, Kimi Code, and Antigravity are the sources whose tokens
-// come from this Mac's local logs. An account signed in here only to read its
-// limits has no logs here, so its missing tokens say nothing about what the
-// account can report.
+// Claude Code, Codex, Kimi Code, Antigravity, OpenCode, Gemini CLI, Qwen Code,
+// and Command Code are the sources whose tokens come from this Mac's local logs.
+// An account signed in here only to read its limits has no logs here, so its
+// missing tokens say nothing about what the account can report.
 // Left out are readings that may never have looked at those logs: a status line
 // or a local quota file holds only limits, and a remote snapshot's logs would be
 // on the other machine.
-private let localLogTokenSources: Set<String> = ["claude", "codex", "kimi", "antigravity"]
+private let localLogTokenSources: Set<String> = [
+    "claude",
+    "codex",
+    "kimi",
+    "antigravity",
+    "opencode-local",
+    "gemini-cli",
+    "qwen-code",
+    "command-code",
+]
 
 func countsTokensFromLocalLogs(_ provider: UsageProvider) -> Bool {
     localLogTokenSources.contains(accountBaseID(provider.id))
@@ -376,6 +385,7 @@ struct TokenUsagePage: View {
     let plans: [UsageProvider]
     let prepaid: [UsageProvider]
     var openLeague: (() -> Void)? = nil
+    @ObservedObject var costModel: CostAndExportModel = .shared
 
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @Environment(\.colorScheme) private var colorScheme
@@ -384,6 +394,8 @@ struct TokenUsagePage: View {
     @State private var chosenFilter: TokenPeriodFilter?
     @State private var hoveredShareId: String?
     @State private var showMethodology = false
+    @State private var showPlanCosts = false
+    @State private var burnPulse = false
 
     private var todayEntries: [TokenEntry] { tokenRecordedEntries(plans: plans, period: "today") }
     private var weekEntries: [TokenEntry] { tokenWeekEntries(plans: plans) }
@@ -410,11 +422,34 @@ struct TokenUsagePage: View {
         VStack(alignment: .leading, spacing: 16) {
             heroRow(today: today, week: week, converted: converted)
 
+            if let snapshot = costModel.cost {
+                valueTelemetryStrip(snapshot)
+            }
+
+            if let fleet = costModel.fleet, fleet.devices.count > 1 {
+                connectedMachinesStrip(fleet)
+            }
+
             if shares.count >= 2 {
                 providerShareStrip(shares)
             }
 
             breakdownHeader
+
+            if let status = costModel.exportStatusMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: costModel.exportStatusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(costModel.exportStatusIsError ? warningText : PageTint.payAsYouGo)
+                    Text(status)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)))
+                .transition(.opacity)
+            }
 
             if rows.isEmpty {
                 emptyBreakdownCard(hasAnyLayers: !plans.flatMap(tokenLayers).isEmpty)
@@ -438,6 +473,12 @@ struct TokenUsagePage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .task { await costModel.refreshAll() }
+        .sheet(isPresented: $showPlanCosts) {
+            PlanCostsSheet(costModel: costModel)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        }
     }
 
     // MARK: - Hero KPI Row
@@ -637,6 +678,341 @@ struct TokenUsagePage: View {
         .monospacedDigit()
     }
 
+    // MARK: - Value, Cache, Payback & Burn Rate Strip
+
+    private func valueTelemetryStrip(_ snapshot: CostSummarySnapshot) -> some View {
+        let useToday = activeFilter == .today
+        let period = useToday ? snapshot.today : snapshot.weekly
+        let secondaryPeriod = useToday ? snapshot.weekly : snapshot.today
+        let columns: [GridItem] = {
+            if width == 0 || width >= 680 {
+                return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 4)
+            }
+            if width >= 360 {
+                return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 2)
+            }
+            return [GridItem(.flexible(), alignment: .top)]
+        }()
+
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+            apiEquivalentTile(snapshot: snapshot, period: period, secondaryPeriod: secondaryPeriod, isToday: useToday)
+            cacheSavedTile(period: period)
+            planPaybackTile(snapshot: snapshot)
+            burnRateTile(burnRate: snapshot.burnRate)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func apiEquivalentTile(
+        snapshot: CostSummarySnapshot,
+        period: CostPeriodMetrics,
+        secondaryPeriod: CostPeriodMetrics,
+        isToday: Bool
+    ) -> some View {
+        let dark = colorScheme == .dark
+        let available = snapshot.supportedCurrencies.isEmpty ? CostFormatting.supportedCurrencies : snapshot.supportedCurrencies
+        let primaryList = CostFormatting.primaryCurrencies.filter { available.contains($0) }
+        let extraList = available.filter { !primaryList.contains($0) }
+        let periodCaption = isToday ? tr("Today") : tr("Last 7 days")
+        let secondaryText = isToday
+            ? tr("7d %@", secondaryPeriod.apiEquivalentDisplay)
+            : tr("Today %@", secondaryPeriod.apiEquivalentDisplay)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Image(systemName: "dollarsign.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(PageTint.tokens)
+                Text(tr("API equivalent"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Menu {
+                    ForEach(primaryList, id: \.self) { code in
+                        Button {
+                            costModel.setCurrency(code)
+                        } label: {
+                            HStack {
+                                Text("\(code) · \(CostFormatting.currencySymbol(for: code).trimmingCharacters(in: .whitespaces))")
+                                if code == costModel.currency {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                    if !extraList.isEmpty {
+                        Divider()
+                        Menu(tr("More currencies")) {
+                            ForEach(extraList, id: \.self) { code in
+                                Button {
+                                    costModel.setCurrency(code)
+                                } label: {
+                                    HStack {
+                                        Text("\(code) · \(CostFormatting.currencySymbol(for: code).trimmingCharacters(in: .whitespaces))")
+                                        if code == costModel.currency {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text("\(costModel.currency) ▾")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.primary.opacity(dark ? 0.1 : 0.065)))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(tr("Display currency"))
+                .accessibilityLabel(tr("Display currency"))
+            }
+
+            Text(period.apiEquivalentDisplay)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .tracking(-0.4)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text("\(periodCaption) · \(secondaryText)")
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+
+    private func cacheSavedTile(period: CostPeriodMetrics) -> some View {
+        let dark = colorScheme == .dark
+        let hasCacheData = period.cacheHitRate != nil || period.netCacheSavingsUsd > 0
+        let hitRate = period.cacheHitRate.map { min(1, max(0, $0)) }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Image(systemName: "bolt.shield.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(cachedInputColor)
+                Text(tr("Cache saved"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let hitRate, hitRate >= 0.01 {
+                    Text(tr("%@ hit", formatPercent(hitRate * 100)))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(dark ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.16, green: 0.42, blue: 0.86))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(cachedInputColor.opacity(dark ? 0.18 : 0.13)))
+                }
+            }
+
+            Text(hasCacheData ? period.netCacheSavingsDisplay : "—")
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .tracking(-0.4)
+                .foregroundStyle(hasCacheData ? .primary : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text(hasCacheData ? tr("Net prompt cache savings") : tr("No cache usage reported"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+
+    private func planPaybackTile(snapshot: CostSummarySnapshot) -> some View {
+        let dark = colorScheme == .dark
+        let payback = snapshot.payback
+        let hasPlan = payback.monthlyPaidUsd > 0
+        let multipleText = CostFormatting.formatPaybackMultiple(payback.valueMultiple)
+        let badgeTint = payback.positiveRoi ? PageTint.payAsYouGo : warningText
+        let usageText = CostFormatting.formatCurrency(payback.monthlyUsageUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let paidText = CostFormatting.formatCurrency(payback.monthlyPaidUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+
+        return Button {
+            showPlanCosts = true
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(tr("Plan payback"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
+
+                if hasPlan, let multipleText {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(multipleText)
+                            .font(.system(size: 22, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .tracking(-0.4)
+                            .foregroundStyle(badgeTint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    Text(tr("%@ value vs %@/mo", usageText, paidText))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else {
+                    Text("—")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(tr("Track plan cost"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.16 : 0.11)))
+                }
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+            .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+            .overlay(GlassSheen(cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(tr("Plan costs"))
+    }
+
+    private func burnRateTile(burnRate: BurnRateSnapshot) -> some View {
+        let active = !burnRate.idle && burnRate.tokensPerMinute > 0
+        let formatted = CostFormatting.formatBurnRate(burnRate)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                ZStack {
+                    if active && !reduceMotion {
+                        Circle()
+                            .fill(PageTint.payAsYouGo.opacity(burnPulse ? 0.08 : 0.34))
+                            .frame(width: burnPulse ? 13 : 8, height: burnPulse ? 13 : 8)
+                    }
+                    Circle()
+                        .fill(active ? PageTint.payAsYouGo : Color.secondary.opacity(0.42))
+                        .frame(width: 6.5, height: 6.5)
+                }
+                .frame(width: 13, height: 13)
+                .onAppear {
+                    guard active, !reduceMotion else { return }
+                    withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                        burnPulse = true
+                    }
+                }
+                .onChange(of: active) { _, isNowActive in
+                    if isNowActive && !reduceMotion {
+                        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                            burnPulse = true
+                        }
+                    } else {
+                        burnPulse = false
+                    }
+                }
+
+                Text(tr("Live burn rate"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+
+            Text(formatted.headline)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .tracking(-0.4)
+                .foregroundStyle(active ? .primary : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+            Text(active ? (formatted.detail ?? tr("Active session")) : tr("No recent token activity"))
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+
+    // MARK: - Connected Machines Strip
+
+    private func connectedMachinesStrip(_ fleet: FleetSummarySnapshot) -> some View {
+        let dark = colorScheme == .dark
+        return HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(PageTint.sync)
+                Text(tr("%d machines", fleet.devices.count))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .fixedSize()
+
+            FlowLayout(spacing: 6, lineSpacing: 4) {
+                ForEach(fleet.devices) { device in
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(device.stale ? Color.orange.opacity(0.85) : PageTint.payAsYouGo)
+                            .frame(width: 6, height: 6)
+                        Text(device.hostname)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        if device.todayTokens > 0 {
+                            Text(formatTokens(device.todayTokens))
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(dark ? 0.08 : 0.055)))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tr("Connected machines"))
+    }
+
     // MARK: - Provider Share Strip
 
     private func providerShareStrip(_ shares: [ProviderTokenShare]) -> some View {
@@ -750,6 +1126,48 @@ struct TokenUsagePage: View {
                 choose: { chosenFilter = $0 }
             )
             .font(.system(size: 11))
+
+            Button {
+                showPlanCosts = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "creditcard")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(tr("Plan costs"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.07)))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(tr("Plan costs"))
+
+            Menu {
+                ForEach(UsageExportFormat.allCases) { format in
+                    Button(format.menuTitle) {
+                        Task { await costModel.exportUsage(format: format) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(PageTint.history)
+                    Text(tr("Export"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.07)))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(costModel.isExporting)
+            .help(tr("Export"))
 
             if let openLeague {
                 Button(action: openLeague) {
@@ -982,5 +1400,345 @@ private struct TokenProviderBreakdownCard: View {
         Rectangle()
             .fill(Color.primary.opacity(0.08))
             .frame(width: 1, height: 22)
+    }
+}
+
+// MARK: - Plan Costs Sheet
+
+struct PlanCostsSheet: View {
+    @ObservedObject var costModel: CostAndExportModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    @State private var draftEntries: [SubscriptionEntry] = []
+    @State private var preservedTopUpEntries: [SubscriptionEntry] = []
+    @State private var editingEntryID: String?
+    @State private var selectedProvider = "codex"
+    @State private var planLabel = ""
+    @State private var amountText = "20"
+    @State private var selectedCurrency = "USD"
+    @State private var selectedInterval = "month"
+    @State private var validationMessage: String?
+
+    private var monthlyTotalDisplay: String {
+        let totalUsd = CostFormatting.monthlyEquivalentUsd(for: draftEntries)
+        let code = costModel.currency
+        let rate = costModel.cost?.rate ?? CostFormatting.floorRates[code] ?? 1.0
+        let symbol = costModel.cost?.currencySymbol ?? CostFormatting.currencySymbol(for: code)
+        return CostFormatting.formatCurrency(totalUsd * rate, currency: code, symbol: symbol)
+    }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tr("Plan costs"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(tr("Track monthly or yearly plan prices to calculate your API value payback."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if !draftEntries.isEmpty {
+                    Text(tr("Total: %@/mo", monthlyTotalDisplay))
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(PageTint.payAsYouGo)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.18 : 0.12)))
+                }
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if draftEntries.isEmpty {
+                        VStack(spacing: 6) {
+                            Text(tr("No plans tracked yet"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(tr("Add a subscription below to compare your monthly spend against API-equivalent token value."))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 18)
+                        .padding(.horizontal, 14)
+                        .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
+                        .overlay(GlassSheen(cornerRadius: 12))
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(draftEntries.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 { Divider().opacity(0.45) }
+                                subscriptionRow(entry)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
+                        .overlay(GlassSheen(cornerRadius: 12))
+                    }
+
+                    planEditorForm
+                }
+                .padding(.trailing, 2)
+            }
+
+            if let message = validationMessage ?? costModel.subscriptionError {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button(tr("Cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(costModel.isSavingSubscriptions ? tr("Saving…") : tr("Save")) {
+                    Task {
+                        let ok = await costModel.saveSubscriptions(draftEntries + preservedTopUpEntries)
+                        if ok { dismiss() }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(costModel.isSavingSubscriptions)
+            }
+        }
+        .padding(18)
+        .frame(width: 530, height: 500)
+        .onAppear {
+            draftEntries = costModel.subscriptions.entries.filter { $0.kind == "subscription" }
+            preservedTopUpEntries = costModel.subscriptions.entries.filter { $0.kind != "subscription" }
+            selectedCurrency = costModel.currency
+            costModel.subscriptionError = nil
+        }
+    }
+
+    private func subscriptionRow(_ entry: SubscriptionEntry) -> some View {
+        let providerTitle = CostFormatting.providerDisplayName(entry.provider)
+        let displayTitle = entry.label.isEmpty ? providerTitle : entry.label
+        let formattedPrice = CostFormatting.formatMinorAmount(entry.amountMinor, currency: entry.currency)
+        let priceLine = entry.interval == "year" ? tr("%@/yr", formattedPrice) : tr("%@/mo", formattedPrice)
+
+        return HStack(spacing: 10) {
+            ProviderLogo(
+                id: entry.provider,
+                name: providerTitle,
+                shortName: String(providerTitle.prefix(2)).uppercased(),
+                accent: CostFormatting.providerAccent(entry.provider),
+                size: 22
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(displayTitle)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                Text("\(providerTitle) · \(priceLine)")
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Toggle(entry.active ? tr("Active") : tr("Paused"), isOn: Binding(
+                get: { entry.active },
+                set: { newValue in
+                    if let idx = draftEntries.firstIndex(where: { $0.id == entry.id }) {
+                        draftEntries[idx].active = newValue
+                    }
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
+            .help(entry.active ? tr("Active") : tr("Paused"))
+
+            Button(tr("Edit")) {
+                beginEditing(entry)
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+
+            Button {
+                draftEntries.removeAll { $0.id == entry.id }
+                if editingEntryID == entry.id { resetForm() }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(tr("Remove"))
+            .accessibilityLabel(tr("Remove"))
+        }
+        .padding(.vertical, 7)
+        .opacity(entry.active ? 1 : 0.58)
+    }
+
+    private var pickerProviderOptions: [PlanProviderOption] {
+        if CostFormatting.planProviderOptions.contains(where: { $0.id == selectedProvider }) {
+            return CostFormatting.planProviderOptions
+        }
+        return CostFormatting.planProviderOptions + [
+            PlanProviderOption(id: selectedProvider, title: selectedProvider, defaultPlanLabel: selectedProvider, accent: "#8E8E93")
+        ]
+    }
+
+    private var planEditorForm: some View {
+        let dark = colorScheme == .dark
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(editingEntryID == nil ? tr("Add plan") : tr("Edit plan"))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if editingEntryID != nil {
+                    Button(tr("Cancel")) { resetForm() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text(tr("Provider"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Picker(tr("Provider"), selection: $selectedProvider) {
+                        ForEach(pickerProviderOptions) { option in
+                            Text(option.title).tag(option.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GridRow {
+                    Text(tr("Plan name"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    TextField(defaultPlaceholderLabel, text: $planLabel)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                GridRow {
+                    Text(tr("Amount"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        TextField("20", text: $amountText)
+                            .textFieldStyle(.roundedBorder)
+                            .monospacedDigit()
+                            .frame(width: 110)
+
+                        Picker(tr("Currency"), selection: $selectedCurrency) {
+                            ForEach(CostFormatting.supportedCurrencies, id: \.self) { code in
+                                Text(code).tag(code)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 84)
+
+                        Picker(tr("Billing cycle"), selection: $selectedInterval) {
+                            Text(tr("Monthly")).tag("month")
+                            Text(tr("Yearly")).tag("year")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button(editingEntryID == nil ? tr("Add plan") : tr("Update plan")) {
+                    commitForm()
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(dark ? 0.055 : 0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(dark ? 0.09 : 0.08), lineWidth: 1)
+        )
+    }
+
+    private var defaultPlaceholderLabel: String {
+        CostFormatting.planProviderOptions.first { $0.id == selectedProvider }?.defaultPlanLabel ?? selectedProvider
+    }
+
+    private func beginEditing(_ entry: SubscriptionEntry) {
+        editingEntryID = entry.id
+        selectedProvider = entry.provider
+        planLabel = entry.label
+        let major = Double(entry.amountMinor) / 100.0
+        amountText = major.truncatingRemainder(dividingBy: 1) == 0
+            ? String(Int(major))
+            : String(format: "%.2f", major)
+        selectedCurrency = entry.currency
+        selectedInterval = entry.interval
+        validationMessage = nil
+    }
+
+    private func resetForm() {
+        editingEntryID = nil
+        planLabel = ""
+        amountText = "20"
+        selectedCurrency = costModel.currency
+        selectedInterval = "month"
+        validationMessage = nil
+    }
+
+    private func commitForm() {
+        let cleaned = amountText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let major = Double(cleaned), major.isFinite, major >= 0 else {
+            validationMessage = tr("Enter a valid non-negative amount.")
+            return
+        }
+        validationMessage = nil
+        let amountMinor = Int((major * 100.0).rounded())
+        let trimmedLabel = planLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLabel = trimmedLabel.isEmpty ? defaultPlaceholderLabel : trimmedLabel
+
+        if let editingEntryID, let idx = draftEntries.firstIndex(where: { $0.id == editingEntryID }) {
+            draftEntries[idx].provider = selectedProvider
+            draftEntries[idx].label = resolvedLabel
+            draftEntries[idx].amountMinor = amountMinor
+            draftEntries[idx].currency = selectedCurrency
+            draftEntries[idx].interval = selectedInterval
+        } else {
+            draftEntries.append(
+                SubscriptionEntry(
+                    provider: selectedProvider,
+                    label: resolvedLabel,
+                    kind: "subscription",
+                    currency: selectedCurrency,
+                    amountMinor: amountMinor,
+                    interval: selectedInterval,
+                    intervalCount: 1,
+                    startDate: CostFormatting.todayISODate(),
+                    active: true
+                )
+            )
+        }
+        resetForm()
     }
 }

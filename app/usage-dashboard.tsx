@@ -11,6 +11,7 @@ import { OverviewStrip } from "./components/OverviewStrip";
 import { ProviderGrid } from "./components/ProviderGrid";
 import { TokenOverview } from "./components/TokenOverview";
 import { Topbar } from "./components/Topbar";
+import { ValueTelemetryBar } from "./components/ValueTelemetryBar";
 import { useDashboardModel } from "./hooks/use-dashboard-model";
 import { useDashboardShortcuts } from "./hooks/use-dashboard-shortcuts";
 import { usePreferences } from "./hooks/use-preferences";
@@ -244,6 +245,11 @@ export function UsageDashboard({
                 loading={!data && !failure}
                 remote={hosted}
                 now={now}
+              />
+
+              <ValueTelemetryBar
+                hosted={hosted}
+                refreshKey={data?.generatedAt ?? null}
               />
 
               <ConnectionAlert failure={failure} hosted={hosted} retrying={refreshing} onRetry={refresh} />

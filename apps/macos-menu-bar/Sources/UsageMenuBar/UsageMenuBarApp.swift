@@ -1077,6 +1077,7 @@ private struct MenuBarPanel: View {
     let style: PanelStyle
     @ObservedObject private var preferences = DesktopPreferences.shared
     @ObservedObject private var cloudSync = CloudSyncClient.shared
+    @ObservedObject private var costModel = CostAndExportModel.shared
     @ObservedObject private var resetFeed = ResetFeed.shared
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
@@ -1272,7 +1273,8 @@ private struct MenuBarPanel: View {
                                 TokenUsagePage(
                                     plans: planProviders,
                                     prepaid: prepaidProviders,
-                                    openLeague: (leagueEnabled && !isDemo) ? { page = .league } : nil
+                                    openLeague: (leagueEnabled && !isDemo) ? { page = .league } : nil,
+                                    costModel: costModel
                                 )
                             }
                         case .league:
@@ -1344,6 +1346,9 @@ private struct MenuBarPanel: View {
         // A history read that failed is tried again with the collector's next
         // round, which is also what Refresh brings.
         .onChange(of: store.lastUpdated) {
+            if style == .window, page == .tokens {
+                Task { await costModel.refreshAll() }
+            }
             guard style == .window, history.failed, let range = history.range else { return }
             Task { await history.load(range, demo: store.providers) }
         }
@@ -3348,10 +3353,20 @@ enum BrandAssets {
         "deepseek": "deepseek",
         "openrouter": "openrouter",
         "opencode-go": "opencode",
+        "opencode-local": "opencode",
         "github-copilot": "githubcopilot",
         // Grok Build keeps the mark of the desktop app it absorbed.
         "grok": "cursor",
         "antigravity": "antigravity-mark",
+        "gemini": "gemini",
+        "gemini-cli": "gemini",
+        "zai": "zai",
+        "minimax": "minimax",
+        "volcengine": "volcengine",
+        "alibaba": "alibaba",
+        "relay": "relay",
+        "qwen-code": "qwen",
+        "command-code": "commandcode",
         // Not a source: the sidebar's link to the project.
         "github": "github",
     ]
@@ -3381,8 +3396,12 @@ enum BrandAssets {
         return image
     }
 
+    static func assetName(for providerID: String) -> String? {
+        names[accountBaseID(providerID)] ?? names[providerID]
+    }
+
     private static func loadImage(for providerID: String) -> NSImage? {
-        guard let name = names[providerID] else { return nil }
+        guard let name = assetName(for: providerID) else { return nil }
         let fileName = "\(name).svg"
         let candidates = [
             Bundle.main.resourceURL?

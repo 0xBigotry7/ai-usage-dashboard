@@ -18,11 +18,20 @@ const BRAND_ASSETS: Record<string, string> = {
   deepseek: "/brands/deepseek.svg",
   openrouter: "/brands/openrouter.svg",
   "opencode-go": "/brands/opencode.svg",
+  "opencode-local": "/brands/opencode.svg",
   "github-copilot": "/brands/githubcopilot.svg",
   // Grok Build keeps the mark of the desktop app it absorbed.
   grok: "/brands/cursor.svg",
   antigravity: "/brands/antigravity-mark.svg",
   gemini: "/brands/gemini.svg",
+  "gemini-cli": "/brands/gemini.svg",
+  zai: "/brands/zai.svg",
+  minimax: "/brands/minimax.svg",
+  volcengine: "/brands/volcengine.svg",
+  alibaba: "/brands/alibaba.svg",
+  relay: "/brands/relay.svg",
+  "qwen-code": "/brands/qwen.svg",
+  "command-code": "/brands/commandcode.svg",
 };
 
 /**

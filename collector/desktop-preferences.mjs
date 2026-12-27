@@ -50,11 +50,44 @@ const SETTINGS = { mode: ["auto", "on", "off"], method: ["default", "active", "p
 // Extra env keys outside desktop-sources.json that affect a provider's output
 // or endpoint, so editing ~/.usage-hub/env immediately resets its refresh clock.
 const EXTRA_REVISION_KEYS = {
+  alibaba: ["BAILIAN_CONFIG_DIR"],
   antigravity: ["USAGE_HUB_ANTIGRAVITY_PLAN", "USAGE_HUB_ANTIGRAVITY_LOG_ESTIMATE"],
   claude: ["USAGE_HUB_CLAUDE_LOG_ESTIMATE"],
   codex: ["USAGE_HUB_CODEX_LOG_ESTIMATE"],
+  "command-code": ["USAGE_HUB_COMMAND_CODE_LOG_ESTIMATE"],
+  "gemini-cli": ["USAGE_HUB_GEMINI_CLI_LOG_ESTIMATE"],
   "github-copilot": ["GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT"],
   kimi: ["KIMI_CODE_BASE_URL", "KIMI_CODE_HOME", "USAGE_HUB_KIMI_LOG_ESTIMATE"],
+  minimax: ["MINIMAX_API_KEY", "MINIMAX_API_HOST"],
+  opencode: ["USAGE_HUB_OPENCODE_LOG_ESTIMATE"],
+  "opencode-local": ["USAGE_HUB_OPENCODE_LOG_ESTIMATE"],
+  "qwen-code": ["USAGE_HUB_QWEN_CODE_LOG_ESTIMATE"],
+  relay: [
+    "RELAY_REFRESH_TOKEN",
+    "RELAY_CUSTOM_PATH",
+    "RELAY_CUSTOM_AUTH",
+    "RELAY_CUSTOM_REMAINING_PATH",
+    "RELAY_CUSTOM_USED_PATH",
+    "RELAY_CUSTOM_TOTAL_PATH",
+    "RELAY_CUSTOM_CURRENCY",
+    "RELAY_CUSTOM_DIVISOR",
+  ],
+  volcengine: [
+    "VOLCENGINE_REGION",
+    "VOLCENGINE_AGENT_ACCESS_KEY_ID",
+    "VOLCENGINE_AGENT_SECRET_ACCESS_KEY",
+    "ARKCLI_CONFIG_DIR",
+  ],
+  zai: [
+    "Z_AI_API_KEY",
+    "GLM_API_KEY",
+    "ZHIPU_API_KEY",
+    "Z_AI_API_REGION",
+    "Z_AI_API_HOST",
+    "BIGMODEL_TEAM_API_KEY",
+    "ZAI_ZCODE_TOKEN",
+    "ZAI_ZCODE_DEVICE_MID",
+  ],
 };
 
 // What is wrong with a source's own entry, in words for its card.

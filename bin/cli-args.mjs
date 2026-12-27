@@ -16,6 +16,7 @@ export const CLI_COMMANDS = [
   "status",
   "doctor",
   "inspect-outbound",
+  "agent",
 ];
 
 /**
@@ -32,6 +33,11 @@ export const CONFIGURE_TARGETS = [
   "opencode",
   "github-copilot",
   "copilot",
+  "zai",
+  "minimax",
+  "volcengine",
+  "alibaba",
+  "relay",
   "capacity",
 ];
 
@@ -63,6 +69,21 @@ export function meetsNodeRequirement(actual, minimum = MINIMUM_NODE_VERSION) {
  * they are returned untouched in `commandArgs`.
  */
 export function parseCliArgs(argv) {
+  // Pass all `burnrings agent ...` flags and subcommands straight through to
+  // `bin/agent-lib.mjs` without top-level parseArgs rejecting agent options.
+  if (Array.isArray(argv) && argv[0] === "agent") {
+    return {
+      command: "agent",
+      commandArgs: argv.slice(1),
+      help: false,
+      version: false,
+      open: true,
+      json: false,
+      port: null,
+      error: null,
+    };
+  }
+
   // Allow negative numeric arguments for `configure capacity <provider> <value>`
   // (e.g. `-100`, `-0.5`, `-10M`) to reach domain validation instead of failing
   // parseArgs as unknown short flags like `-1`.

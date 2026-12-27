@@ -14,6 +14,28 @@ import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
 import { createCloudSyncClient, handleCloudSyncRequest } from "./cloud-sync.mjs";
+import { createFleetHubStore, handleFleetHubRequest } from "./fleet-merge.mjs";
+import {
+  computeRollingWallClockBurnRate,
+  createLiveTokenRateGroupTracker,
+  LIVE_RATE_HISTORY_MS,
+} from "./burn-rate.mjs";
+import { summarizeProvidersCost } from "./pricing.mjs";
+import {
+  CURRENCY_META,
+  FLOOR_RATES,
+  SUPPORTED_CURRENCIES,
+  formatCurrency,
+  getExchangeRates,
+  normalizeCurrencyCode,
+} from "./exchange-rates.mjs";
+import {
+  computePaybackSummary,
+  normalizeLimitProvider,
+  readSubscriptions,
+  saveSubscriptions,
+} from "./subscriptions.mjs";
+import { EXPORT_FILES, UTF8_BOM, buildExportFromCollector } from "./exporter.mjs";
 import {
   handleOutboundInspectorRequest,
   recordOutboundUpload,
@@ -71,6 +93,11 @@ const cloudSync = createCloudSyncClient({
   env: process.env,
   fetchImpl: wrapCloudSyncFetch(),
 });
+const fleetStore = createFleetHubStore({ syncSessionTitles: false });
+const burnRateTracker = createLiveTokenRateGroupTracker();
+const wallClockSamples = [];
+let lastLocalTodayTokens = null;
+const MAX_WALL_CLOCK_SAMPLES = 600;
 let latest = {
   generatedAt: null,
   collector: {
@@ -148,6 +175,270 @@ const cloudRead = cloudChannel("Reading the hosted dashboard", async () => {
   if (error) throw error;
 });
 
+function roundRate1(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.round(value * 10) / 10
+    : null;
+}
+
+function updateBurnRateFromProviders(providers, nowMs) {
+  let timedTokens = 0;
+  let timedOutputTokens = 0;
+  let timedDurationMs = 0;
+  let todayTotalTokens = 0;
+  const modelThroughput = {};
+
+  for (const provider of Array.isArray(providers) ? providers : []) {
+    if (!provider || typeof provider !== "object") continue;
+    const estimates = Array.isArray(provider.tokenEstimates)
+      ? provider.tokenEstimates
+      : provider.tokenUsage
+        ? [provider.tokenUsage]
+        : [];
+    const todayEst =
+      estimates.find((entry) => entry?.periodId === "today") ||
+      (provider.tokenUsage?.periodId === "today" ? provider.tokenUsage : null);
+    if (!todayEst || typeof todayEst !== "object") continue;
+
+    if (typeof todayEst.totalTokens === "number" && Number.isFinite(todayEst.totalTokens) && todayEst.totalTokens > 0) {
+      todayTotalTokens += todayEst.totalTokens;
+    }
+    if (typeof todayEst.durationMs === "number" && Number.isFinite(todayEst.durationMs) && todayEst.durationMs > 0) {
+      timedDurationMs += todayEst.durationMs;
+      timedTokens += Number.isFinite(todayEst.timedTokens) ? todayEst.timedTokens : 0;
+      timedOutputTokens += Number.isFinite(todayEst.timedOutputTokens) ? todayEst.timedOutputTokens : 0;
+    }
+    if (Array.isArray(todayEst.models)) {
+      for (const model of todayEst.models) {
+        if (!model || typeof model !== "object") continue;
+        if (typeof model.durationMs !== "number" || !Number.isFinite(model.durationMs) || model.durationMs <= 0) {
+          continue;
+        }
+        const label = String(model.model || model.label || model.id || "").trim();
+        if (!label) continue;
+        const entry = modelThroughput[label] ?? { timedTokens: 0, timedOutputTokens: 0, timedDurationMs: 0 };
+        entry.timedTokens += Number.isFinite(model.timedTokens) ? model.timedTokens : 0;
+        entry.timedOutputTokens += Number.isFinite(model.timedOutputTokens) ? model.timedOutputTokens : 0;
+        entry.timedDurationMs += model.durationMs;
+        modelThroughput[label] = entry;
+      }
+    }
+  }
+
+  burnRateTracker.updateDevice(
+    "local",
+    {
+      timedTokens,
+      timedOutputTokens,
+      timedDurationMs,
+      ...(Object.keys(modelThroughput).length ? { modelThroughput } : {}),
+    },
+    nowMs,
+  );
+
+  if (lastLocalTodayTokens === null) {
+    lastLocalTodayTokens = todayTotalTokens;
+  } else if (todayTotalTokens < lastLocalTodayTokens) {
+    wallClockSamples.length = 0;
+    lastLocalTodayTokens = todayTotalTokens;
+  } else if (todayTotalTokens > lastLocalTodayTokens) {
+    wallClockSamples.push({ at: nowMs, tokens: todayTotalTokens - lastLocalTodayTokens });
+    lastLocalTodayTokens = todayTotalTokens;
+  }
+
+  const cutoff = nowMs - LIVE_RATE_HISTORY_MS;
+  while (wallClockSamples.length > 0 && wallClockSamples[0].at < cutoff) {
+    wallClockSamples.shift();
+  }
+  while (wallClockSamples.length > MAX_WALL_CLOCK_SAMPLES) {
+    wallClockSamples.shift();
+  }
+}
+
+function readBurnRatePayload(nowMs = Date.now()) {
+  const nativeReading = burnRateTracker.read(nowMs);
+  if (nativeReading.burn !== null || nativeReading.speed !== null) {
+    return {
+      tokensPerMinute: roundRate1(nativeReading.burn),
+      outputTokensPerSecond: roundRate1(nativeReading.speed),
+      idle: !nativeReading.active,
+      basis: "native_timed",
+    };
+  }
+  const wall = computeRollingWallClockBurnRate(wallClockSamples, nowMs);
+  if (wall.active && wall.wallClockTpm > 0) {
+    return {
+      tokensPerMinute: roundRate1(wall.wallClockTpm),
+      outputTokensPerSecond: null,
+      idle: false,
+      basis: "wall_clock",
+    };
+  }
+  return {
+    tokensPerMinute: null,
+    outputTokensPerSecond: null,
+    idle: true,
+    basis: "none",
+  };
+}
+
+function buildUsageAndBalancesForPayback(costSummary, providers) {
+  const usageByProviderUsd = {};
+  for (const entry of costSummary.providers || []) {
+    const providerKey = normalizeLimitProvider(entry.id) || entry.id;
+    const usageUsd = entry.weekly?.costUsd > 0 ? entry.weekly.costUsd : (entry.today?.costUsd ?? 0);
+    if (providerKey && usageUsd > 0) {
+      usageByProviderUsd[providerKey] = (usageByProviderUsd[providerKey] ?? 0) + usageUsd;
+    }
+  }
+  const balancesByProvider = {};
+  for (const provider of Array.isArray(providers) ? providers : []) {
+    if (!provider || typeof provider !== "object") continue;
+    const value = provider.balance?.value;
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      const providerKey = normalizeLimitProvider(provider.id) || provider.id;
+      if (providerKey && !Object.hasOwn(balancesByProvider, providerKey)) {
+        balancesByProvider[providerKey] = {
+          remaining: value,
+          currency: provider.balance?.unit || "USD",
+        };
+      }
+    }
+  }
+  return { usageByProviderUsd, balancesByProvider };
+}
+
+function formatPaybackPayload(paybackRaw) {
+  return {
+    monthlyPaidUsd: paybackRaw.totals.totalPaidUsd,
+    monthlyUsageUsd: paybackRaw.totals.totalUsageCostUsd,
+    valueMultiple: paybackRaw.totals.valueMultiple,
+    positiveRoi: paybackRaw.totals.positiveRoi,
+    byProvider: paybackRaw.providers.map((row) => ({
+      provider: row.provider,
+      monthlyPaidUsd: row.monthlyPaidUsd,
+      monthlyUsageUsd: row.usageCostUsd,
+      usageCostUsd: row.usageCostUsd,
+      valueMultiple: row.valueMultiple,
+      formattedMultiple: row.formattedMultiple,
+      positiveRoi: row.positiveRoi,
+      topUpProjection: row.topUpProjection,
+      entryCount: row.entryCount,
+    })),
+  };
+}
+
+function stripProto(key, value) {
+  return key === "__proto__" || key === "constructor" || key === "prototype" ? undefined : value;
+}
+
+async function readBoundedJsonRequestBody(request, maxBytes) {
+  const declaredLength = request.headers["content-length"];
+  if (declaredLength !== undefined) {
+    const length = Number(declaredLength);
+    if (!Number.isFinite(length) || length < 0 || length > maxBytes) {
+      const err = new Error("Payload too large");
+      err.status = 413;
+      err.code = "payload_too_large";
+      throw err;
+    }
+  }
+  const chunks = [];
+  let totalBytes = 0;
+  for await (const chunk of request) {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    totalBytes += buf.byteLength;
+    if (totalBytes > maxBytes) {
+      const err = new Error("Payload too large");
+      err.status = 413;
+      err.code = "payload_too_large";
+      throw err;
+    }
+    chunks.push(buf);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  try {
+    return JSON.parse(text, stripProto);
+  } catch {
+    const err = new Error("Request body must be valid JSON.");
+    err.status = 400;
+    err.code = "invalid_json";
+    throw err;
+  }
+}
+
+async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
+  const currency = normalizeCurrencyCode(currencyParam || "USD", "USD");
+  const fx = await getExchangeRates({ allowNetwork, now: nowMs });
+  const rate = fx.rates[currency] ?? FLOOR_RATES[currency] ?? 1;
+  const currencySymbol = CURRENCY_META[currency]?.symbol ?? "$";
+  const cost = summarizeProvidersCost(latest.providers, { now: nowMs });
+
+  let subscriptions = { version: 1, entries: [] };
+  try {
+    subscriptions = await readSubscriptions();
+  } catch {
+    // Keep /api/cost resilient if subscriptions.json is temporarily malformed.
+  }
+
+  const { usageByProviderUsd, balancesByProvider } = buildUsageAndBalancesForPayback(
+    cost,
+    latest.providers,
+  );
+  const paybackRaw = computePaybackSummary({
+    subscriptions,
+    usageByProviderUsd,
+    balancesByProvider,
+    rates: fx.rates,
+    now: nowMs,
+    scope: "month",
+  });
+
+  const formatPeriod = (period) => {
+    const apiEquivalentUsd = period?.costUsd ?? 0;
+    const grossCacheSavingsUsd = period?.grossCacheSavingsUsd ?? 0;
+    const netCacheSavingsUsd = period?.netCacheSavingsUsd ?? 0;
+    return {
+      apiEquivalentUsd,
+      apiEquivalentDisplay: formatCurrency(apiEquivalentUsd, currency, fx.rates),
+      grossCacheSavingsUsd,
+      netCacheSavingsUsd,
+      netCacheSavingsDisplay: formatCurrency(netCacheSavingsUsd, currency, fx.rates),
+      cacheHitRate: period?.cacheHitRate ?? null,
+      totalTokens: period?.totalTokens ?? 0,
+    };
+  };
+
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    currency,
+    currencySymbol,
+    rate,
+    ratesSource: fx.source,
+    supportedCurrencies: [...SUPPORTED_CURRENCIES],
+    today: formatPeriod(cost.totals.today),
+    weekly: formatPeriod(cost.totals.weekly),
+    providers: cost.providers.map((entry) => {
+      const today = formatPeriod(entry.today);
+      const weekly = formatPeriod(entry.weekly);
+      return {
+        id: entry.id,
+        name: entry.name,
+        today,
+        weekly,
+        todayUsd: today.apiEquivalentUsd,
+        weeklyUsd: weekly.apiEquivalentUsd,
+        todayCacheSavingsUsd: today.netCacheSavingsUsd,
+        weeklyCacheSavingsUsd: weekly.netCacheSavingsUsd,
+        cacheHitRate: today.cacheHitRate ?? weekly.cacheHitRate,
+        unpricedModels: entry.unpricedModels,
+      };
+    }),
+    payback: formatPaybackPayload(paybackRaw),
+    burnRate: readBurnRatePayload(nowMs),
+  };
+}
+
 function publish() {
   // A source that lands while the settings cannot be read is not shown.
   if (!desktop) return;
@@ -183,6 +474,10 @@ function publish() {
     }
   }
   const providers = withGauges(timed);
+  const nowMs = generatedAt.getTime();
+  updateBurnRateFromProviders(providers, nowMs);
+  const costTotals = summarizeProvidersCost(providers, { now: nowMs }).totals;
+  const burnRate = readBurnRatePayload(nowMs);
   // Only the directions that are set up: without this a hosted copy that has
   // stopped updating looks the same from here as one that is current.
   const cloud = {
@@ -206,6 +501,15 @@ function publish() {
       ...(Object.keys(cloud).length ? { cloud } : {}),
     },
     providers,
+    costSummary: {
+      todayUsd: costTotals.today.costUsd,
+      weeklyUsd: costTotals.weekly.costUsd,
+      todayNetCacheSavingsUsd: costTotals.today.netCacheSavingsUsd ?? 0,
+      weeklyNetCacheSavingsUsd: costTotals.weekly.netCacheSavingsUsd ?? 0,
+      todayCacheHitRate: costTotals.today.cacheHitRate,
+      weeklyCacheHitRate: costTotals.weekly.cacheHitRate,
+    },
+    burnRate,
   };
 }
 
@@ -353,6 +657,9 @@ const ROUTE_METHODS = {
   "/api/sources": "GET, HEAD",
   "/api/widget": "GET, HEAD",
   "/api/refresh": "POST",
+  "/api/cost": "GET, HEAD",
+  "/api/subscriptions": "GET, HEAD, POST",
+  "/api/export": "GET, HEAD",
 };
 
 const DESKTOP_ONLY_ROUTES = new Set(["/api/sources", "/api/resets"]);
@@ -381,6 +688,14 @@ const server = createServer(async (request, response) => {
     env: process.env,
     readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
     getCloudSyncStatus: () => cloudSync.getStatus(),
+    allowedOrigins: ALLOWED_BROWSER_ORIGINS,
+  })) {
+    return;
+  }
+
+  if (await handleFleetHubRequest(request, response, {
+    store: fleetStore,
+    secret: process.env.USAGE_HUB_FLEET_SECRET?.trim() || null,
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;
@@ -531,6 +846,223 @@ const server = createServer(async (request, response) => {
         generatedAt: now.toISOString(),
         ...result,
       }, origin);
+      return;
+    }
+    if (method === "GET" && url.pathname === "/api/cost") {
+      if (!allowedBrowserOrigin(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const payload = await buildCostResponse({
+        currencyParam: url.searchParams.get("currency"),
+        allowNetwork: url.searchParams.get("live") === "1",
+        nowMs: Date.now(),
+      });
+      sendJson(response, 200, payload, origin);
+      return;
+    }
+    if (url.pathname === "/api/subscriptions" && (method === "GET" || method === "POST")) {
+      if (!allowedBrowserOrigin(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const nowMs = Date.now();
+      const fx = await getExchangeRates({ allowNetwork: false, now: nowMs });
+      const cost = summarizeProvidersCost(latest.providers, { now: nowMs });
+      const { usageByProviderUsd, balancesByProvider } = buildUsageAndBalancesForPayback(
+        cost,
+        latest.providers,
+      );
+      if (method === "GET") {
+        const ledger = await readSubscriptions();
+        const paybackRaw = computePaybackSummary({
+          subscriptions: ledger,
+          usageByProviderUsd,
+          balancesByProvider,
+          rates: fx.rates,
+          now: nowMs,
+          scope: "month",
+        });
+        sendJson(
+          response,
+          200,
+          {
+            version: ledger.version,
+            entries: ledger.entries,
+            payback: formatPaybackPayload(paybackRaw),
+          },
+          origin,
+        );
+        return;
+      }
+      let parsedBody;
+      try {
+        parsedBody = await readBoundedJsonRequestBody(request, MAX_REFRESH_BODY_BYTES);
+      } catch (err) {
+        sendJson(
+          response,
+          err.status || 400,
+          { error: err.code || "bad_request", message: err.message },
+          origin,
+          err.status === 413 ? { Connection: "close" } : {},
+        );
+        return;
+      }
+      let saved;
+      try {
+        saved = await saveSubscriptions(parsedBody);
+      } catch (err) {
+        sendJson(
+          response,
+          400,
+          { error: "invalid_subscriptions", message: err?.message || "Invalid subscriptions payload" },
+          origin,
+        );
+        return;
+      }
+      const paybackRaw = computePaybackSummary({
+        subscriptions: saved,
+        usageByProviderUsd,
+        balancesByProvider,
+        rates: fx.rates,
+        now: nowMs,
+        scope: "month",
+      });
+      sendJson(
+        response,
+        200,
+        {
+          ok: true,
+          version: saved.version,
+          entries: saved.entries,
+          payback: formatPaybackPayload(paybackRaw),
+        },
+        origin,
+      );
+      return;
+    }
+    if (method === "GET" && url.pathname === "/api/export") {
+      if (!allowedBrowserOrigin(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const format = (url.searchParams.get("format") || "json").trim().toLowerCase();
+      const nowMs = Date.now();
+      const costSummary = summarizeProvidersCost(latest.providers, { now: nowMs });
+      const historyPoints = [];
+      if (costSummary.totals.today.totalTokens > 0 || costSummary.totals.today.costUsd > 0) {
+        const perClient = {};
+        const perModel = {};
+        for (const prov of costSummary.providers) {
+          if (prov.today.totalTokens > 0 || prov.today.costUsd > 0) {
+            const tool = normalizeLimitProvider(prov.id) || prov.id;
+            const prev = perClient[tool] ?? { tokens: 0, cost: 0 };
+            perClient[tool] = {
+              tokens: prev.tokens + prov.today.totalTokens,
+              cost: prev.cost + prov.today.costUsd,
+            };
+            for (const m of prov.today.models) {
+              const key = m.canonicalId || m.model;
+              if (!key) continue;
+              const prevM = perModel[key] ?? {
+                tokens: 0,
+                cost: 0,
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+              };
+              perModel[key] = {
+                tokens: prevM.tokens + m.totalTokens,
+                cost: prevM.cost + (m.costUsd ?? 0),
+                input: prevM.input + m.inputTokens,
+                output: prevM.output + m.outputTokens,
+                cacheRead: prevM.cacheRead + m.cacheReadTokens,
+                cacheWrite: prevM.cacheWrite + m.cacheWriteTokens,
+              };
+            }
+          }
+        }
+        historyPoints.push({
+          date: new Date(nowMs).toISOString().slice(0, 10),
+          perClient,
+          perModel,
+        });
+      }
+      const bundle = buildExportFromCollector({
+        providers: latest.providers,
+        historyPoints,
+        costSummary,
+        version: HUB_VERSION,
+        now: nowMs,
+      });
+      const baseHeaders = {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        ...corsHeaders(origin),
+      };
+      if (format === "json") {
+        response.writeHead(200, {
+          ...baseHeaders,
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${EXPORT_FILES.JSON}"`,
+        });
+        response.end(request.method === "HEAD" ? undefined : bundle.files[EXPORT_FILES.JSON]);
+        return;
+      }
+      if (format === "snapshot-csv") {
+        response.writeHead(200, {
+          ...baseHeaders,
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${EXPORT_FILES.SNAPSHOT_CSV}"`,
+        });
+        response.end(request.method === "HEAD" ? undefined : bundle.files[EXPORT_FILES.SNAPSHOT_CSV]);
+        return;
+      }
+      if (format === "daily-csv") {
+        const csv = bundle.files[EXPORT_FILES.DAILY_CSV] ?? `${UTF8_BOM}date,tool,tokens,cost_usd\r\n`;
+        response.writeHead(200, {
+          ...baseHeaders,
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${EXPORT_FILES.DAILY_CSV}"`,
+        });
+        response.end(request.method === "HEAD" ? undefined : csv);
+        return;
+      }
+      if (format === "daily-models-csv") {
+        const csv =
+          bundle.files[EXPORT_FILES.DAILY_MODELS_CSV] ??
+          `${UTF8_BOM}date,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,unclassified_tokens,total_tokens,cost_usd\r\n`;
+        response.writeHead(200, {
+          ...baseHeaders,
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${EXPORT_FILES.DAILY_MODELS_CSV}"`,
+        });
+        response.end(request.method === "HEAD" ? undefined : csv);
+        return;
+      }
+      if (format === "bundle") {
+        sendJson(
+          response,
+          200,
+          {
+            generatedAt: bundle.payload.generatedAt,
+            signature: bundle.signature,
+            files: bundle.files,
+          },
+          origin,
+        );
+        return;
+      }
+      sendJson(
+        response,
+        400,
+        {
+          error: "invalid_format",
+          message: "Supported export formats: json, snapshot-csv, daily-csv, daily-models-csv, bundle.",
+        },
+        origin,
+      );
       return;
     }
     if (method === "POST" && url.pathname === "/api/refresh") {
