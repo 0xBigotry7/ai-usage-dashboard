@@ -21,6 +21,7 @@ struct ResetEvent: Decodable, Identifiable, Sendable {
 struct ResetEstimate: Decodable, Sendable {
     enum Source: String, Decodable { case ai, codex, history }
     enum Scope: String, Decodable { case full, full_or_banked }
+    enum Basis: String, Decodable { case historical_cadence, official_announcement }
     let provider: String
     let asOf: Date
     let p24, p48: Int
@@ -28,6 +29,9 @@ struct ResetEstimate: Decodable, Sendable {
     let source: Source
     let lowConfidence: Bool
     let samples: Int?
+    var basis: Basis? = nil
+    var historicalP24: Int? = nil
+    var historicalP48: Int? = nil
 }
 
 struct ResetNotice: Identifiable, Decodable, Sendable {

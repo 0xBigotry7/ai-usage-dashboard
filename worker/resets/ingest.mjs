@@ -105,10 +105,12 @@ export function assemble(records, now) {
     inputs[key] = {publishedAt:iso(entry.time), fetchedAt:iso(entry.fetched), nextCheck:iso(entry.next),
       status: !live ? 'unavailable' : entry.error || now-entry.time > DELAYED_AFTER ? 'delayed' : 'ok', error:entry.error ?? null};
   }
+  const events = buildEvidence(raw, now);
+  const forecasts = buildForecasts(raw, now, events);
   return {
     version:1, generatedAt:iso(now), inputs,
-    events:buildEvidence(raw, now), forecasts:buildForecasts(raw, now),
+    events, forecasts,
     sources:credits, licenseUrl:'https://creativecommons.org/licenses/by/4.0/',
-    notes:'Public events deduplicated by original reference. signalScore is a codex-reset.com dated announcement rating, distinct from historical odds. Probabilities rounded from historical models, not account predictions. Antigravity uses 90 complete UTC days.',
+    notes:'Public events deduplicated by original reference. Active verified vendor announcements take precedence over historical cadence baselines in forecasts (raw historical values preserved in historicalP24/historicalP48). signalScore reflects codex-reset.com official announcement strength. Antigravity uses 90 complete UTC days.',
   };
 }

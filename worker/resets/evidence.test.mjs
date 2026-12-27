@@ -204,3 +204,73 @@ test('conflicting observation times on the same reference flag conflict and minu
   const [scored] = buildEvidence({ si: minuteSi, odds: minuteOdds }, now);
   assert.equal(scored.signalScore, 93);
 });
+
+test('official promise with explicit deadline text parses timezone-accurately and corroborates SI/AI', () => {
+  const realNow = Date.parse('2026-12-27T09:08:00.000Z');
+  const tweetUrl = 'https://x.com/thsottiaux/status/2136995950824673692';
+  const summary = 'Plus reset got a bit stuck, but done now. Tomorrow there is another one to celebrate the holidays. Lands by 4pm PST. https://t.co/kNRVie2zPr';
+  const realSi = {
+    meta: { generated_at: '2026-12-27T09:07:41.456Z' },
+    data: [{
+      id: 'codex',
+      latest_reset: {
+        id: 'landed-codex-20261227T042500Z',
+        kind: 'reset',
+        reset_type: 'full',
+        announced_at: '2026-12-27T04:25:00.000Z',
+        text: summary,
+        verification: 'provisional',
+        announced: true,
+        source: { url: tweetUrl },
+      },
+      scheduled_reset: null,
+    }],
+  };
+  const realAi = {
+    checkedAt: '2026-12-27T08:17:09.484Z',
+    items: [{
+      kind: 'hard-reset',
+      provider: 'codex',
+      evidence: 'verified',
+      sourceUrl: tweetUrl,
+      publishedAt: '2026-12-27T01:21:52.000Z',
+    }],
+  };
+  const realOdds = {
+    updated_at: '2026-12-27T09:06:48.501Z',
+    official_signal: {
+      tweet_id: '2136995950824673692',
+      summary,
+      at: '2026-12-27T01:21:52.000Z',
+      url: tweetUrl,
+      kind: 'signal',
+      score: { band: 'promise', value: 83 },
+      signal_type: 'promise',
+      window: null,
+    },
+    latest_alert: {
+      id: '2136995950824673692',
+      state: 'active',
+      corrected: false,
+      window: null,
+    },
+    reset_outlook: {
+      mode: 'announced',
+      display_signal: { tweet_id: '2136995950824673692', reset_type: 'global' },
+    },
+  };
+  // Announced Dec 26 17:21 PST -> "Tomorrow ... Lands by 4pm PST" = Dec 27 16:00 PST = Dec 28 00:00 UTC
+  const [event] = buildEvidence({ si: realSi, ai: realAi, odds: realOdds }, realNow);
+  assert.equal(event.id, 'codex:x:2136995950824673692');
+  assert.equal(event.scheduledAt, '2026-12-28T00:00:00.000Z');
+  assert.equal(event.signalScore, 83);
+  assert.equal(event.provisional, true);
+  assert.deepEqual(event.sources, ['si', 'ai', 'codex']);
+
+  // Also works standalone (first-mover) before SI/AI ingest the tweet when display_signal is global & score >= 80.
+  const [standalone] = buildEvidence({ odds: realOdds }, realNow);
+  assert.equal(standalone.id, 'codex:x:2136995950824673692');
+  assert.equal(standalone.scheduledAt, '2026-12-28T00:00:00.000Z');
+  assert.equal(standalone.signalScore, 83);
+  assert.deepEqual(standalone.sources, ['codex']);
+});
