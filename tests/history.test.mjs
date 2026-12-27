@@ -97,7 +97,7 @@ test("legacy balances remain readable without attributing an unknown currency to
   assert.equal(history.database.prepare("SELECT COUNT(*) AS n FROM usage_history").get().n, 4);
 });
 
-test("old collectors can still write the original table and pruning removes orphaned currency metadata", t => {
+test("old collectors can still write the original table, default retention preserves history past 31 days, and bounded pruning removes orphaned currency metadata", t => {
   const history = memory(t);
   history.save([balance(12, "CNY", now - day), balance(5, "CNY", now - 3 * minute)], current);
   const db = history.database;
@@ -112,9 +112,19 @@ test("old collectors can still write the original table and pruning removes orph
        remaining_value=excluded.remaining_value, captured_at=excluded.captured_at`)
     .run("deepseek", "balance", null, null, null, 3, null, iso(now - minute), Math.floor((now - minute) / 300_000));
   assert.equal(history.balanceSpend("deepseek", 7, current), null);
+  // Default unlimited mode retains history past 31 days (compacting instead of deleting).
   history.save([], new Date(now + 32 * day));
-  assert.equal(count(), 0);
+  assert.equal(count(), 2);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+
+  // Explicit bounded retention (31 days) prunes older rows and cascades orphaned currency rows.
+  const bounded = new HistoryStore(":memory:", { retentionDays: 31 });
+  t.after(() => bounded.close());
+  bounded.save([balance(12, "CNY", now - day), balance(5, "CNY", now - 3 * minute)], current);
+  assert.equal(bounded.database.prepare("SELECT COUNT(*) AS n FROM balance_units").get().n, 2);
+  bounded.save([], new Date(now + 32 * day));
+  assert.equal(bounded.database.prepare("SELECT COUNT(*) AS n FROM balance_units").get().n, 0);
+  assert.equal(bounded.database.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
 });
 
 test("estimates reject invalid summaries and never report negative time left", () => {

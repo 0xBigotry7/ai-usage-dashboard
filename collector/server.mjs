@@ -1,7 +1,8 @@
 import { localResetEvents } from "./reset-events.mjs";
 import { withBillingCycles } from "./billing-cycle.mjs";
 import { tokScale } from "./league/tokscale.mjs";
-import { serveLeague } from "./league/route.mjs";
+import { scan, serveLeague } from "./league/route.mjs";
+import { scheduleLeagueHistoryCheckpoint } from "./league/history.mjs";
 import { accountCards } from "./account-cards.mjs";
 import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
@@ -59,6 +60,7 @@ await loadPrivateEnvironment();
 // Opened once the collector holds its port, so a second launch on an occupied
 // port never touches or contends on ~/.usage-hub/usage.db.
 let history = null;
+let leagueCheckpoint = null;
 let latest = {
   generatedAt: null,
   collector: {
@@ -462,9 +464,28 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (method === "GET" && url.pathname === "/api/history") {
+      const now = new Date();
+      const result = history
+        ? history.queryHistory({
+            hours: url.searchParams.get("hours"),
+            range: url.searchParams.get("range"),
+            since: url.searchParams.get("since"),
+            provider: url.searchParams.get("provider"),
+            now,
+          })
+        : {
+            hours: 168,
+            range: "168h",
+            bucketSeconds: 300,
+            truncated: false,
+            oldestCapturedAt: null,
+            retentionMode: "unlimited",
+            retentionDays: null,
+            points: [],
+          };
       sendJson(response, 200, {
-        generatedAt: new Date().toISOString(),
-        points: history ? history.recent(url.searchParams.get("hours"), url.searchParams.get("since")) : [],
+        generatedAt: now.toISOString(),
+        ...result,
       }, origin);
       return;
     }
@@ -556,6 +577,10 @@ server.on("error", (error) => {
 server.listen(PORT, HOST, () => {
   history = createHistoryStore();
   tokScale.start();
+  leagueCheckpoint = scheduleLeagueHistoryCheckpoint({
+    scan,
+    env: process.env,
+  });
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();
@@ -634,6 +659,7 @@ function shutdown(reason) {
     // Parent stdout pipe may already be closed (EPIPE); still close SQLite cleanly.
   }
   tokScale.stop();
+  leagueCheckpoint?.stop();
   wakes.stop();
   clearInterval(interval);
   if (ownerInterval) clearInterval(ownerInterval);
