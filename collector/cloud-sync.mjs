@@ -14,6 +14,7 @@ export const CLOUD_SYNC_CSRF_VALUE = 'sync';
 const MAX_LOCAL_BODY_BYTES = 64 * 1024;
 const MAX_REMOTE_BODY_BYTES = 8 * 1024 * 1024;
 const REMOTE_TIMEOUT_MS = 15_000;
+const PROVIDERS_TIMEOUT_MS = 5_000;
 const PUSH_BATCH_SIZE = 400;
 const MAX_TOKENS = 1_000_000_000_000;
 const EARLIEST_DATE = '2020-01-01';
@@ -27,13 +28,21 @@ const WINDOW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
 const UNIT_RE = /^[A-Za-z0-9$€£¥%/_-]{1,16}$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const FORBIDDEN_LABEL_RE = /(?:\/|\\|@|\.local\b|\b(?:sk-|gh[pousr]_|github_pat_|AIza|ya29\.|eyJ|bearer\s+))/i;
+const EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const EMAIL_DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const EMAIL_TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
+const EMAIL_OTP_CODE_RE = /^\d{6}$/;
 
 const ROUTE_METHODS = {
   '/api/cloud-sync/status': 'GET, HEAD',
+  '/api/cloud-sync/providers': 'GET, HEAD',
   '/api/cloud-sync/merged': 'GET, HEAD',
   '/api/cloud-sync/register': 'POST',
   '/api/cloud-sync/link': 'POST',
   '/api/cloud-sync/github/exchange': 'POST',
+  '/api/cloud-sync/google/exchange': 'POST',
+  '/api/cloud-sync/email/start': 'POST',
+  '/api/cloud-sync/email/verify': 'POST',
   '/api/cloud-sync/sync': 'POST',
   '/api/cloud-sync/settings': 'POST',
   '/api/cloud-sync/disconnect': 'POST',
@@ -98,12 +107,47 @@ export function normalizeCloudSyncOrigin(raw, { env = process.env, allowLocalHtt
   return parsed.origin;
 }
 
+export function normalizeEmailAddress(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed.length > 254 || /[\r\n\t\s<>]/.test(trimmed)) return null;
+  const atIndex = trimmed.indexOf('@');
+  if (atIndex <= 0 || atIndex !== trimmed.lastIndexOf('@')) return null;
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex + 1);
+  if (local.length > 64 || domain.length < 3 || domain.length > 253) return null;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return null;
+  if (!EMAIL_LOCAL_RE.test(local)) return null;
+  const labels = domain.split('.');
+  if (labels.length < 2) return null;
+  if (!labels.every((part) => EMAIL_DOMAIN_LABEL_RE.test(part))) return null;
+  if (!EMAIL_TLD_RE.test(labels[labels.length - 1])) return null;
+  return `${local}@${domain}`;
+}
+
+export function maskEmailAddress(raw) {
+  const normalized = normalizeEmailAddress(raw);
+  if (!normalized) return null;
+  const [local, domain] = normalized.split('@');
+  if (local.length === 1) return `*@${domain}`;
+  if (local.length === 2) return `${local[0]}*@${domain}`;
+  const stars = '*'.repeat(Math.min(4, local.length - 2));
+  return `${local[0]}${stars}${local[local.length - 1]}@${domain}`;
+}
+
+function normalizeOtpCode(raw) {
+  if (typeof raw !== 'string' || raw.length > 24) return null;
+  const cleaned = raw.trim().replace(/[\s-]+/g, '');
+  return EMAIL_OTP_CODE_RE.test(cleaned) ? cleaned : null;
+}
+
 export class CloudSyncError extends Error {
-  constructor(message, status = 500, code = 'cloud_sync_error') {
+  constructor(message, status = 500, code = 'cloud_sync_error', details = null) {
     super(message);
     this.name = 'CloudSyncError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -596,7 +640,7 @@ export function createCloudSyncClient({
     return next;
   }
 
-  async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined } = {}) {
+  async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined, timeoutMs = REMOTE_TIMEOUT_MS } = {}) {
     const safeOrigin = normalizeCloudSyncOrigin(origin, { env, allowLocalHttp });
     const headers = {
       Accept: 'application/json',
@@ -619,7 +663,7 @@ export function createCloudSyncClient({
         redirect: 'error',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       throw new CloudSyncError(
@@ -636,7 +680,19 @@ export function createCloudSyncClient({
 
     if (!response.ok) {
       const msg = typeof payload?.error === 'string' ? payload.error : `Cloud sync returned HTTP ${response.status}`;
-      throw new CloudSyncError(withoutLocalDetails(msg), response.status, 'remote_error');
+      const details = {};
+      if (Number.isSafeInteger(payload?.attemptsRemaining) && payload.attemptsRemaining >= 0) {
+        details.attemptsRemaining = payload.attemptsRemaining;
+      }
+      if (typeof payload?.locked === 'boolean') {
+        details.locked = payload.locked;
+      }
+      throw new CloudSyncError(
+        withoutLocalDetails(msg),
+        response.status,
+        'remote_error',
+        Object.keys(details).length > 0 ? details : null,
+      );
     }
     return payload;
   }
@@ -687,6 +743,33 @@ export function createCloudSyncClient({
     async getStatus() {
       const state = await readStateFile(filePath, env);
       return publicSyncStatus(state);
+    },
+
+    async getProviders({ origin } = {}) {
+      const state = await readStateFile(filePath, env);
+      const safeOrigin = normalizeCloudSyncOrigin(origin ?? state.origin, { env, allowLocalHttp });
+      let remote = null;
+      try {
+        remote = await remoteCall(safeOrigin, '/v1/auth/providers', {
+          method: 'GET',
+          timeoutMs: PROVIDERS_TIMEOUT_MS,
+        });
+      } catch {
+        remote = null;
+      }
+      const recoveryCode = remote ? remote.recoveryCode !== false : true;
+      const github = remote?.github === true;
+      const google = remote?.google === true;
+      const emailOtp = remote?.emailOtp === true;
+      return {
+        origin: safeOrigin,
+        recoveryCode,
+        github,
+        google,
+        emailOtp,
+        githubStartUrl: `${safeOrigin}/v1/auth/github/start`,
+        googleStartUrl: `${safeOrigin}/v1/auth/google/start`,
+      };
     },
 
     async readMergedLeagueRows(localRows = null) {
@@ -823,6 +906,130 @@ export function createCloudSyncClient({
           accountId: result.account?.id ?? null,
           handle: result.account?.handle ?? null,
           provider: result.account?.provider ?? 'github',
+          avatarUrl: result.account?.avatarUrl ?? null,
+          deviceId: result.deviceId ?? result.device?.id ?? null,
+          deviceLabel: result.device?.label ?? safeLabel,
+          sessionToken: result.sessionToken ?? null,
+          expiresAt: result.expiresAt ?? null,
+          lastError: null,
+        };
+        await atomicWriteJson(filePath, connectedState);
+
+        const pulled = await pullInternal(connectedState, { includeQuota });
+        return {
+          ok: true,
+          status: publicSyncStatus(pulled.state),
+          pull: pulled.pull,
+        };
+      });
+    },
+
+    exchangeGoogle({ handoffCode, deviceLabel, origin, includeQuota = false } = {}) {
+      return serialize(async () => {
+        const current = await readStateFile(filePath, env);
+        const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
+        const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
+        if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
+        if (typeof handoffCode !== 'string' || !handoffCode.trim()) {
+          throw new CloudSyncError('handoffCode is required', 400, 'invalid_handoff');
+        }
+
+        const result = await remoteCall(safeOrigin, '/v1/auth/google/exchange', {
+          method: 'POST',
+          body: {
+            handoffCode: handoffCode.trim(),
+            deviceLabel: safeLabel,
+            platform: runtimePlatform(),
+          },
+        });
+
+        const connectedState = {
+          ...current,
+          enabled: true,
+          origin: safeOrigin,
+          accountId: result.account?.id ?? null,
+          handle: result.account?.handle ?? null,
+          provider: result.account?.provider ?? 'google',
+          avatarUrl: result.account?.avatarUrl ?? null,
+          deviceId: result.deviceId ?? result.device?.id ?? null,
+          deviceLabel: result.device?.label ?? safeLabel,
+          sessionToken: result.sessionToken ?? null,
+          expiresAt: result.expiresAt ?? null,
+          lastError: null,
+        };
+        await atomicWriteJson(filePath, connectedState);
+
+        const pulled = await pullInternal(connectedState, { includeQuota });
+        return {
+          ok: true,
+          status: publicSyncStatus(pulled.state),
+          pull: pulled.pull,
+        };
+      });
+    },
+
+    startEmailAuth({ email, handle, origin } = {}) {
+      return serialize(async () => {
+        const current = await readStateFile(filePath, env);
+        const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
+        const normalizedEmail = normalizeEmailAddress(email);
+        if (!normalizedEmail) {
+          throw new CloudSyncError('Please enter a valid email address', 400, 'invalid_email');
+        }
+        const payload = { email: normalizedEmail };
+        if (typeof handle === 'string' && handle.trim()) {
+          payload.handle = handle.trim();
+        }
+        const result = await remoteCall(safeOrigin, '/v1/auth/email/start', {
+          method: 'POST',
+          body: payload,
+        });
+        return {
+          ok: true,
+          expiresInSeconds: Number.isSafeInteger(result?.expiresInSeconds) ? result.expiresInSeconds : 600,
+          maskedEmail: maskEmailAddress(normalizedEmail),
+        };
+      });
+    },
+
+    verifyEmailAuth({ email, code, handle, deviceLabel, origin, includeQuota = false } = {}) {
+      return serialize(async () => {
+        const current = await readStateFile(filePath, env);
+        const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
+        const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
+        if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
+        const normalizedEmail = normalizeEmailAddress(email);
+        if (!normalizedEmail) {
+          throw new CloudSyncError('Please enter a valid email address', 400, 'invalid_email');
+        }
+        const cleanCode = normalizeOtpCode(code);
+        if (!cleanCode) {
+          throw new CloudSyncError('Verification code must be 6 digits', 400, 'invalid_code');
+        }
+
+        const body = {
+          email: normalizedEmail,
+          code: cleanCode,
+          deviceLabel: safeLabel,
+          platform: runtimePlatform(),
+        };
+        if (typeof handle === 'string' && handle.trim()) {
+          body.handle = handle.trim();
+        }
+
+        const result = await remoteCall(safeOrigin, '/v1/auth/email/verify', {
+          method: 'POST',
+          body,
+        });
+
+        // Never persist plaintext email or verification code to disk.
+        const connectedState = {
+          ...current,
+          enabled: true,
+          origin: safeOrigin,
+          accountId: result.account?.id ?? null,
+          handle: result.account?.handle ?? null,
+          provider: result.account?.provider ?? 'email',
           avatarUrl: result.account?.avatarUrl ?? null,
           deviceId: result.deviceId ?? result.device?.id ?? null,
           deviceLabel: result.device?.label ?? safeLabel,
@@ -1226,6 +1433,25 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
       return true;
     }
 
+    if (method === 'GET' && pathname === '/api/cloud-sync/providers') {
+      const providers = await client.getProviders({
+        origin: url.searchParams.get('origin') ?? undefined,
+      });
+      if (req.method === 'HEAD') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+          ...loopbackCorsHeaders(origin, allowedOrigins),
+        });
+        res.end();
+        return true;
+      }
+      sendJson(res, 200, providers, origin, allowedOrigins);
+      return true;
+    }
+
     if (method === 'GET' && pathname === '/api/cloud-sync/merged') {
       const localRows =
         typeof ctx.readLocalLeagueRows === 'function' ? await ctx.readLocalLeagueRows() : null;
@@ -1280,6 +1506,40 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
       return true;
     }
 
+    if (pathname === '/api/cloud-sync/google/exchange') {
+      const result = await client.exchangeGoogle({
+        handoffCode: body.handoffCode,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
+        origin: body.origin,
+        includeQuota: body.includeQuota === true,
+      });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/email/start') {
+      const result = await client.startEmailAuth({
+        email: body.email,
+        handle: body.handle,
+        origin: body.origin,
+      });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/email/verify') {
+      const result = await client.verifyEmailAuth({
+        email: body.email,
+        code: body.code,
+        handle: body.handle,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
+        origin: body.origin,
+        includeQuota: body.includeQuota === true,
+      });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
     if (pathname === '/api/cloud-sync/sync') {
       const result = await client.sync({
         readLocalLeagueRows: ctx.readLocalLeagueRows,
@@ -1318,7 +1578,8 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     const status = error instanceof CloudSyncError && error.status >= 400 && error.status < 600 ? error.status : 500;
     const code = error instanceof CloudSyncError ? error.code : 'cloud_sync_error';
     const message = withoutLocalDetails(error?.message || 'Cloud sync operation failed');
-    sendJson(res, status, { error: code, message }, origin, allowedOrigins);
+    const extra = error instanceof CloudSyncError && error.details ? error.details : {};
+    sendJson(res, status, { error: code, message, ...extra }, origin, allowedOrigins);
     return true;
   }
 }

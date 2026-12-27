@@ -3,14 +3,15 @@
 CREATE TABLE IF NOT EXISTS sync_accounts (
   id TEXT PRIMARY KEY,
   handle TEXT NOT NULL COLLATE NOCASE UNIQUE,
-  provider TEXT NOT NULL DEFAULT 'recovery' CHECK(provider IN ('recovery', 'github')),
-  provider_sub TEXT UNIQUE,
+  provider TEXT NOT NULL DEFAULT 'recovery' CHECK(provider IN ('recovery', 'github', 'google', 'email')),
+  provider_sub TEXT,
   avatar_url TEXT,
   recovery_hash TEXT,
   recovery_salt TEXT,
   member_digest TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  UNIQUE(provider, provider_sub)
 );
 CREATE TABLE IF NOT EXISTS sync_devices (
   id TEXT PRIMARY KEY,
@@ -81,3 +82,16 @@ CREATE TABLE IF NOT EXISTS sync_quota_hourly (
   PRIMARY KEY (account_id, device_id, provider_id, window_id, hour_bucket)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS sync_quota_hourly_account_bucket ON sync_quota_hourly(account_id, hour_bucket);
+CREATE TABLE IF NOT EXISTS sync_email_otps (
+  email_hash TEXT PRIMARY KEY,
+  code_hash TEXT,
+  code_salt TEXT,
+  requested_handle TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0 AND attempts <= 5),
+  send_count INTEGER NOT NULL DEFAULT 1 CHECK(send_count >= 1),
+  window_started_at INTEGER NOT NULL,
+  last_sent_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sync_email_otps_expires ON sync_email_otps(expires_at);

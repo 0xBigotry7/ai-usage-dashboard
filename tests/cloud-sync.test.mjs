@@ -611,3 +611,242 @@ test('Local disconnect preserves cloud backup, revoked 401 session disables clea
   assert.equal(afterRevoke.connected, false);
   assert.ok(afterRevoke.lastError);
 });
+
+test('4-channel auth loopback routes: providers discovery + offline fallback, Google OAuth exchange, and Email 6-digit OTP multi-device merge', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cloud-sync-4ch-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const harness = createWorkerFetchHarness();
+  t.after(() => harness.close());
+
+  const sentEmails = [];
+  harness.env.GITHUB_CLIENT_ID = 'gh_id_local';
+  harness.env.GITHUB_CLIENT_SECRET = 'gh_secret_local';
+  harness.env.GOOGLE_CLIENT_ID = 'google_id_local';
+  harness.env.GOOGLE_CLIENT_SECRET = 'google_secret_local';
+  harness.env.SEND_EMAIL = async (msg) => {
+    sentEmails.push(msg);
+    return true;
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+  const file1 = join(dir, 'email-dev1.json');
+  const file2 = join(dir, 'email-dev2.json');
+  const fileGoogle = join(dir, 'google-dev.json');
+
+  const client1 = createCloudSyncClient({ stateFile: file1, fetchImpl: harness.fetchImpl });
+  const client2 = createCloudSyncClient({ stateFile: file2, fetchImpl: harness.fetchImpl });
+  const clientGoogle = createCloudSyncClient({ stateFile: fileGoogle, fetchImpl: harness.fetchImpl });
+  const offlineClient = createCloudSyncClient({
+    stateFile: join(dir, 'offline.json'),
+    fetchImpl: async () => {
+      throw new Error('ECONNREFUSED');
+    },
+  });
+
+  const srv1 = await startLoopbackServer(t, () => ({
+    client: client1,
+    readLocalLeagueRows: async () => [
+      { date: today, source: 'codex', key: '1'.repeat(32), model: 'gpt-5.4', total: 9_000, cache: 3_000, output: 1_500, write: 0 },
+    ],
+  }));
+  const srv2 = await startLoopbackServer(t, () => ({
+    client: client2,
+    readLocalLeagueRows: async () => [
+      { date: today, source: 'claude', key: '2'.repeat(32), model: 'claude-sonnet-4-6', total: 6_000, cache: 2_000, output: 1_000, write: 0 },
+    ],
+  }));
+  const srvGoogle = await startLoopbackServer(t, () => ({
+    client: clientGoogle,
+    readLocalLeagueRows: async () => [],
+  }));
+  const srvOffline = await startLoopbackServer(t, () => ({
+    client: offlineClient,
+  }));
+
+  // 1) GET /api/cloud-sync/providers queries remote worker & returns start URLs.
+  const providersResp = await fetch(`${srv1.baseUrl}/api/cloud-sync/providers`);
+  assert.equal(providersResp.status, 200);
+  assert.deepEqual(await providersResp.json(), {
+    origin: 'https://league-api.sailinglabs.ai',
+    recoveryCode: true,
+    github: true,
+    google: true,
+    emailOtp: true,
+    githubStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/github/start',
+    googleStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/google/start',
+  });
+  assert.equal((await fetch(`${srv1.baseUrl}/api/cloud-sync/providers`, { method: 'HEAD' })).status, 200);
+
+  // 2) Graceful offline fallback when remote worker is unreachable!
+  const offlineProviders = await fetch(`${srvOffline.baseUrl}/api/cloud-sync/providers`);
+  assert.equal(offlineProviders.status, 200);
+  assert.deepEqual(await offlineProviders.json(), {
+    origin: 'https://league-api.sailinglabs.ai',
+    recoveryCode: true,
+    github: false,
+    google: false,
+    emailOtp: false,
+    githubStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/github/start',
+    googleStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/google/start',
+  });
+
+  // 3) CSRF protection applies to all new POST auth routes.
+  for (const route of ['/api/cloud-sync/google/exchange', '/api/cloud-sync/email/start', '/api/cloud-sync/email/verify']) {
+    const blocked = await fetch(`${srv1.baseUrl}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(blocked.status, 403, `Expected CSRF block on ${route}`);
+  }
+
+  // 4) Email 6-digit OTP start + verify on Device #1 (China-friendly QQ Mail).
+  const emailBad = await fetch(`${srv1.baseUrl}/api/cloud-sync/email/start`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'not-valid' }),
+  });
+  assert.equal(emailBad.status, 400);
+
+  const emailStart1 = await fetch(`${srv1.baseUrl}/api/cloud-sync/email/start`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: '123456789@qq.com', handle: 'QQSyncUser' }),
+  });
+  assert.equal(emailStart1.status, 200);
+  assert.deepEqual(await emailStart1.json(), {
+    ok: true,
+    expiresInSeconds: 600,
+    maskedEmail: '1****9@qq.com',
+  });
+  assert.equal(sentEmails.length, 1);
+  const otp1 = sentEmails[0].code;
+
+  // Wrong 6-digit code surfaces 401 with attemptsRemaining.
+  const wrongOtp = await fetch(`${srv1.baseUrl}/api/cloud-sync/email/verify`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: '123456789@qq.com', code: otp1 === '000000' ? '999999' : '000000' }),
+  });
+  assert.equal(wrongOtp.status, 401);
+  const wrongOtpJson = await wrongOtp.json();
+  assert.equal(wrongOtpJson.attemptsRemaining, 4);
+
+  // Valid 6-digit code saves 0600 credentials and returns status + pull.
+  const emailVerify1 = await fetch(`${srv1.baseUrl}/api/cloud-sync/email/verify`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: '123456789@qq.com', code: otp1, deviceLabel: 'MacBook Pro' }),
+  });
+  assert.equal(emailVerify1.status, 200);
+  const ev1Json = await emailVerify1.json();
+  assert.equal(ev1Json.ok, true);
+  assert.equal(ev1Json.status.connected, true);
+  assert.equal(ev1Json.status.provider, 'email');
+  assert.equal(ev1Json.status.handle, 'QQSyncUser');
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(file1)).mode & 0o777, 0o600);
+  }
+
+  // Verify neither GET /api/cloud-sync/status NOR cloud-sync.json leaks email, OTP code, or sessionToken!
+  const status1Text = await (await fetch(`${srv1.baseUrl}/api/cloud-sync/status`)).text();
+  const disk1Text = await readFile(file1, 'utf8');
+  assert.ok(!status1Text.includes('123456789@qq.com'));
+  assert.ok(!status1Text.includes(otp1));
+  assert.ok(!status1Text.includes(JSON.parse(disk1Text).sessionToken));
+  assert.ok(!disk1Text.includes('123456789@qq.com'));
+  assert.ok(!disk1Text.includes(otp1));
+
+  // Device #1 pushes 9,000 tokens; Device #2 links via same QQ email and merges 6,000 -> 15,000 total!
+  const sync1 = await (
+    await fetch(`${srv1.baseUrl}/api/cloud-sync/sync`, {
+      method: 'POST',
+      headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+  ).json();
+  assert.equal(sync1.pull.totals.totalTokens, 9_000);
+
+  await fetch(`${srv2.baseUrl}/api/cloud-sync/email/start`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: '123456789@QQ.COM' }),
+  });
+  const otp2 = sentEmails[1].code;
+  const emailVerify2 = await fetch(`${srv2.baseUrl}/api/cloud-sync/email/verify`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: '123456789@QQ.COM', code: otp2, deviceLabel: 'Mac mini' }),
+  });
+  assert.equal(emailVerify2.status, 200);
+  const ev2Json = await emailVerify2.json();
+  assert.equal(ev2Json.status.handle, 'QQSyncUser');
+  assert.equal(ev2Json.pull.totals.totalTokens, 9_000);
+
+  const sync2 = await (
+    await fetch(`${srv2.baseUrl}/api/cloud-sync/sync`, {
+      method: 'POST',
+      headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+  ).json();
+  assert.equal(sync2.pull.totals.totalTokens, 15_000);
+  assert.equal(sync2.pull.devices.length, 2);
+
+  // 5) POST /api/cloud-sync/google/exchange end-to-end via Worker OAuth start -> callback -> collector exchange!
+  const googleStart = await worker.fetch(
+    new Request('https://league-api.sailinglabs.ai/v1/auth/google/start?deviceLabel=Google%20Mac&platform=darwin'),
+    harness.env,
+  );
+  const googleState = new URL(googleStart.headers.get('Location')).searchParams.get('state');
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (target === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'ya29.collector_test' });
+    }
+    if (target === 'https://openidconnect.googleapis.com/v1/userinfo') {
+      return Response.json({
+        sub: '998877665544332211',
+        name: 'GoogleSyncUser',
+        email: 'google.user@gmail.com',
+        picture: 'https://lh3.googleusercontent.com/a/ACg8ocK_collectorTest=s96-c',
+      });
+    }
+    return originalFetch(url, init);
+  };
+
+  const googleCb = await worker.fetch(
+    new Request(
+      `https://league-api.sailinglabs.ai/v1/auth/google/callback?code=${encodeURIComponent('4/0AQlEd8_collector')}&state=${encodeURIComponent(googleState)}`,
+      { headers: { Accept: 'application/json' } },
+    ),
+    harness.env,
+  );
+  const { handoffCode } = await googleCb.json();
+  assert.match(handoffCode, /^aiud_go_[a-f0-9]{48}$/);
+
+  const googleExResp = await fetch(`${srvGoogle.baseUrl}/api/cloud-sync/google/exchange`, {
+    method: 'POST',
+    headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ handoffCode, deviceLabel: 'Mac Studio' }),
+  });
+  assert.equal(googleExResp.status, 200);
+  const googleEx = await googleExResp.json();
+  assert.equal(googleEx.ok, true);
+  assert.equal(googleEx.status.connected, true);
+  assert.equal(googleEx.status.provider, 'google');
+  assert.equal(googleEx.status.handle, 'GoogleSyncUser');
+  assert.equal(googleEx.status.deviceLabel, 'Mac Studio');
+  assert.equal(googleEx.status.avatarUrl, 'https://lh3.googleusercontent.com/a/ACg8ocK_collectorTest=s96-c');
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(fileGoogle)).mode & 0o777, 0o600);
+  }
+  const googleStatusText = await (await fetch(`${srvGoogle.baseUrl}/api/cloud-sync/status`)).text();
+  assert.ok(!googleStatusText.includes('google.user@gmail.com'));
+  assert.ok(!googleStatusText.includes(handoffCode));
+});

@@ -133,6 +133,15 @@ const leagueWorker = {
     } catch {
       // Optional cloud-sync migration may not be applied on legacy deployments.
     }
+    try {
+      const now = Date.now();
+      await env.LEAGUE
+        .prepare('DELETE FROM sync_email_otps WHERE expires_at <= ? AND window_started_at <= ?')
+        .bind(now, now - 15 * 60_000)
+        .run();
+    } catch {
+      // Optional email OTP table may not be applied on legacy deployments.
+    }
   },
   async fetch(req, env) {
     const reads = ['GET', 'HEAD'].includes(req.method);
@@ -152,7 +161,10 @@ const leagueWorker = {
     if (isAuth || isSync) {
       const isOAuthRedirect =
         req.method === 'GET' &&
-        (url.pathname === '/v1/auth/github/start' || url.pathname === '/v1/auth/github/callback');
+        (url.pathname === '/v1/auth/github/start' ||
+          url.pathname === '/v1/auth/github/callback' ||
+          url.pathname === '/v1/auth/google/start' ||
+          url.pathname === '/v1/auth/google/callback');
       if (!isOAuthRedirect) {
         if (origin) {
           if (!isAllowedLoopbackOrigin(origin)) return reply({ error: 'Origin not allowed' }, 403);
