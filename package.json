@@ -62,6 +62,7 @@
     "collector/league/world.mjs",
     "collector/muse-form.mjs",
     "collector/orca-antigravity.mjs",
+    "collector/outbound-inspector.mjs",
     "collector/outbound-snapshot.mjs",
     "collector/private-env.mjs",
     "collector/provider-refresh.mjs",

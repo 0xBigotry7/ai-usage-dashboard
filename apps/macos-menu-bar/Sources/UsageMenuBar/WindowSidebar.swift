@@ -21,9 +21,28 @@ struct WindowSidebar: View {
     let dropEdge: () -> Void
     let fitEdge: () -> Void
     @ObservedObject private var updates = Updater.shared
+    @ObservedObject private var resetFeed = ResetFeed.shared
+    @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @State private var pointed: String?
     @State private var edgePointed = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
+
+    private var hasUnreadOfficialReset: Bool {
+        guard resetFeed.enabled, !store.collectionStopped else { return false }
+        let now = Date()
+        return !resetAlerts.unreadNotices(
+            from: resetFeed.currentNotices(at: now),
+            providers: store.providers,
+            now: now
+        ).isEmpty
+    }
+
+    private var amberDotColor: Color {
+        colorScheme == .dark
+            ? Color(red: 1.0, green: 0.75, blue: 0.32)
+            : Color(red: 0.85, green: 0.49, blue: 0.05)
+    }
 
     private static func planName(_ provider: UsageProvider) -> String {
         if let number = provider.accountNumber, provider.accountAlias?.isEmpty != false {
@@ -54,7 +73,9 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SidebarSymbol(symbol: "chart.bar.xaxis", tint: PageTint.tokens, lit: $0) }
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
-                    item(.resets, tr("Reset calendar")) { SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0) }
+                    item(.resets, tr("Reset calendar"), amberDot: hasUnreadOfficialReset) {
+                        SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0)
+                    }
                     if leagueEnabled {
                         item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: PageTint.league, lit: $0) }
                     }
@@ -149,24 +170,40 @@ struct WindowSidebar: View {
         }
     }
 
-    private func item<Icon: View>(_ target: PanelPage, _ title: String, full: String? = nil, trailing: (String, Color)? = nil,
+    private func item<Icon: View>(_ target: PanelPage, _ title: String, full: String? = nil,
+                                  trailing: (String, Color)? = nil, amberDot: Bool = false,
                                   @ViewBuilder icon: (Bool) -> Icon) -> some View {
-        row(id: String(describing: target), selected: page == target, title: title, full: full, trailing: trailing, go: { page = target }, icon: icon)
+        row(id: String(describing: target), selected: page == target, title: title, full: full,
+            trailing: trailing, amberDot: amberDot, go: { page = target }, icon: icon)
     }
 
     // `full` is the name to give in the tooltip and to VoiceOver, where the
     // icon says part of it. `icon` is told whether to light up: under the
     // pointer, or the open page.
-    private func row<Icon: View>(id: String, selected: Bool, title: String, full: String? = nil, trailing: (String, Color)?,
+    private func row<Icon: View>(id: String, selected: Bool, title: String, full: String? = nil,
+                                 trailing: (String, Color)?, amberDot: Bool = false,
                                  go: @escaping () -> Void, @ViewBuilder icon: (Bool) -> Icon) -> some View {
         let spoken = full ?? title
         return Button(action: go) {
             HStack(spacing: 9) {
                 icon(selected || pointed == id)
+                    .overlay(alignment: .topTrailing) {
+                        if rail && amberDot {
+                            Circle()
+                                .fill(amberDotColor)
+                                .frame(width: 6.5, height: 6.5)
+                                .offset(x: 2, y: -2)
+                        }
+                    }
                 if !rail {
                     Text(title).font(.system(size: 13)).lineLimit(1)
                     Spacer(minLength: 4)
-                    if let (text, color) = trailing {
+                    if amberDot {
+                        Circle()
+                            .fill(amberDotColor)
+                            .frame(width: 7, height: 7)
+                            .shadow(color: amberDotColor.opacity(0.45), radius: 2.5)
+                    } else if let (text, color) = trailing {
                         Text(text).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(color)
                     }
                 }

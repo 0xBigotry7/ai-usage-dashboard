@@ -27,9 +27,12 @@ function nextChange(data) {
   for (const event of data.events ?? []) {
     include(event.announcedAt, 30 * 1440 * minute + 1);
     include(event.scheduledAt, 1440 * minute + 1);
-    if (event.signalScore == null) continue;
+    const hasOfficialForecast = (data.forecasts ?? []).some(
+      f => f.provider === event.provider && f.basis === 'official_announcement',
+    );
+    if (event.signalScore == null && !hasOfficialForecast) continue;
     include(event.scheduledAt, 0);
-    include(data.inputs?.si?.publishedAt, SIGNAL_MAX_AGE + 1);
+    if (event.sources?.includes('si')) include(data.inputs?.si?.publishedAt, SIGNAL_MAX_AGE + 1);
     include(data.inputs?.odds?.publishedAt, SIGNAL_MAX_AGE + 1);
   }
   return until;

@@ -8,10 +8,18 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import {
+  deriveEmailHash,
+  generateEmailOtpCode,
   generateRecoveryCode,
+  handleAuthRequest,
+  hashEmailOtpCode,
   hashRecoveryCode,
+  maskEmail,
+  normalizeEmail,
+  normalizeEmailOtpCode,
   normalizeRecoveryCode,
   sanitizeDeviceLabel,
+  sanitizeGoogleAvatarUrl,
   timingSafeEqualBytes,
   validateHandle,
   verifyRecoveryCode,
@@ -236,10 +244,10 @@ test('Worker D1 integration: dual auth, multi-device dedup sync, merged leaderbo
   // Add a banned word to league_words and verify account registration blocks it too.
   await db.prepare("INSERT INTO league_words(word, whole) VALUES('forbiddenword', 0)").run();
 
-  // Providers check without GitHub secrets.
+  // Providers check without GitHub/Google/Email secrets.
   const providersOff = await reqJson(env, 'GET', '/v1/auth/providers');
   assert.equal(providersOff.status, 200);
-  assert.deepEqual(providersOff.json, { recoveryCode: true, github: false });
+  assert.deepEqual(providersOff.json, { recoveryCode: true, github: false, google: false, emailOtp: false });
 
   // Banned handle is rejected (422) and leaves no account behind.
   const blocked = await reqJson(env, 'POST', '/v1/auth/register', {
@@ -515,7 +523,7 @@ test('GitHub OAuth start, callback, one-time handoff exchange, open-redirect gua
 
   // Providers endpoint advertises github: true.
   const providers = await reqJson(ghEnv, 'GET', '/v1/auth/providers');
-  assert.deepEqual(providers.json, { recoveryCode: true, github: true });
+  assert.deepEqual(providers.json, { recoveryCode: true, github: true, google: false, emailOtp: false });
 
   // Open-redirect guard rejects non-loopback callbackUrl.
   const badRedirect = await reqJson(
@@ -712,4 +720,577 @@ test('Worker sync enforces batch limits, streaming byte cap, device purgeData, l
   // Collided handle resolved cleanly to gh-777888, and non-GitHub avatar URL stripped to null!
   assert.equal(exchanged.json.account.handle, 'gh-777888');
   assert.equal(exchanged.json.account.avatarUrl, null);
+});
+
+test('Google OAuth start, callback, open-redirect guard, single-use handoff, state replay, and multi-device linking', async (t) => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+
+  // Without Google credentials -> 501 and providers advertises google: false.
+  const noGoogleEnv = { LEAGUE: db, LIMIT: allow };
+  assert.equal((await reqJson(noGoogleEnv, 'GET', '/v1/auth/google/start')).status, 501);
+  assert.equal((await reqJson(noGoogleEnv, 'GET', '/v1/auth/google/callback')).status, 501);
+
+  const env = {
+    LEAGUE: db,
+    LIMIT: allow,
+    SYNC_PEPPER: 'test-pepper-google',
+    GITHUB_CLIENT_ID: 'gh_client_123',
+    GITHUB_CLIENT_SECRET: 'gh_secret_123',
+    GOOGLE_CLIENT_ID: 'google_client_123.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'google_secret_super_random_789',
+  };
+
+  // Providers endpoint advertises google: true alongside github: true.
+  const providers = await reqJson(env, 'GET', '/v1/auth/providers');
+  assert.deepEqual(providers.json, {
+    recoveryCode: true,
+    github: true,
+    google: true,
+    emailOtp: false,
+  });
+
+  // Google avatar sanitizer accepts Google lh*.googleusercontent.com URLs and rejects foreign hosts.
+  assert.equal(
+    sanitizeGoogleAvatarUrl('https://lh3.googleusercontent.com/a/ACg8ocK_demo12345=s96-c'),
+    'https://lh3.googleusercontent.com/a/ACg8ocK_demo12345=s96-c',
+  );
+  assert.equal(sanitizeGoogleAvatarUrl('https://evil.example/avatar.png'), null);
+  assert.equal(sanitizeGoogleAvatarUrl('https://lh3.googleusercontent.com/a/abc?x=1'), null);
+
+  // Open-redirect guard rejects non-loopback callback URLs.
+  for (const badCb of ['https://evil.example/steal', 'http://192.168.1.50:4317/cb', 'javascript:alert(1)']) {
+    const bad = await reqJson(env, 'GET', `/v1/auth/google/start?callbackUrl=${encodeURIComponent(badCb)}`);
+    assert.equal(bad.status, 400);
+  }
+
+  // Start Google OAuth with valid loopback callbackUrl (allowed even with Sec-Fetch-Site: cross-site redirect).
+  const start1 = await worker.fetch(
+    new Request(
+      'https://league-api.sailinglabs.ai/v1/auth/google/start?deviceLabel=Work%20MacBook&platform=darwin&callbackUrl=http%3A%2F%2F127.0.0.1%3A4317%2Fcallback',
+      { headers: { 'Sec-Fetch-Site': 'cross-site' } },
+    ),
+    env,
+  );
+  assert.equal(start1.status, 302);
+  const authUrl = new URL(start1.headers.get('Location'));
+  assert.equal(authUrl.origin, 'https://accounts.google.com');
+  assert.equal(authUrl.pathname, '/o/oauth2/v2/auth');
+  assert.equal(authUrl.searchParams.get('client_id'), env.GOOGLE_CLIENT_ID);
+  assert.equal(authUrl.searchParams.get('response_type'), 'code');
+  assert.equal(authUrl.searchParams.get('scope'), 'openid email profile');
+  assert.equal(authUrl.searchParams.get('redirect_uri'), 'https://league-api.sailinglabs.ai/v1/auth/google/callback');
+  const state1 = authUrl.searchParams.get('state');
+  assert.ok(state1 && state1.includes('.'));
+
+  // Cross-provider state isolation: a GitHub-signed state MUST be rejected on Google callback!
+  const ghStart = await worker.fetch(new Request('https://league-api.sailinglabs.ai/v1/auth/github/start'), env);
+  const ghState = new URL(ghStart.headers.get('Location')).searchParams.get('state');
+  const crossState = await worker.fetch(
+    new Request(`https://league-api.sailinglabs.ai/v1/auth/google/callback?code=4%2F0AQlEd8_valid_code&state=${encodeURIComponent(ghState)}`),
+    env,
+  );
+  assert.equal(crossState.status, 400);
+
+  // Tampered state is rejected.
+  const badState = await worker.fetch(
+    new Request(`https://league-api.sailinglabs.ai/v1/auth/google/callback?code=4%2F0AQlEd8_valid_code&state=${encodeURIComponent(state1 + 'x')}`),
+    env,
+  );
+  assert.equal(badState.status, 400);
+
+  // Stub global fetch for Google token + userinfo endpoints.
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let googlePicture = 'https://lh3.googleusercontent.com/a/ACg8ocK_validAvatar99=s96-c';
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (target === 'https://oauth2.googleapis.com/token') {
+      assert.equal(init.method, 'POST');
+      assert.match(String(init.body), /grant_type=authorization_code/);
+      return Response.json({ access_token: 'ya29.mock_google_token', token_type: 'Bearer' });
+    }
+    if (target === 'https://openidconnect.googleapis.com/v1/userinfo') {
+      assert.equal(init.headers.Authorization, 'Bearer ya29.mock_google_token');
+      return Response.json({
+        sub: '108473829102938475612',
+        name: 'Gary Builder',
+        email: 'gary.private@gmail.com',
+        picture: googlePicture,
+      });
+    }
+    throw new Error(`Unexpected outbound fetch: ${target}`);
+  };
+
+  // Valid callback with Google-style slash authorization code redirects to validated loopback URL.
+  const cb1 = await worker.fetch(
+    new Request(
+      `https://league-api.sailinglabs.ai/v1/auth/google/callback?code=${encodeURIComponent('4/0AQlEd8_mock_google_code')}&state=${encodeURIComponent(state1)}`,
+      { headers: { 'Sec-Fetch-Site': 'cross-site' } },
+    ),
+    env,
+  );
+  assert.equal(cb1.status, 302);
+  const redirect1 = new URL(cb1.headers.get('Location'));
+  assert.equal(redirect1.origin, 'http://127.0.0.1:4317');
+  assert.equal(redirect1.searchParams.get('handle'), 'Gary Builder');
+  assert.equal(redirect1.searchParams.get('provider'), 'google');
+  const handoff1 = redirect1.searchParams.get('code');
+  assert.match(handoff1, /^aiud_go_[a-f0-9]{48}$/);
+
+  // Replaying the same OAuth state fails (single-use!).
+  const replayState = await worker.fetch(
+    new Request(
+      `https://league-api.sailinglabs.ai/v1/auth/google/callback?code=${encodeURIComponent('4/0AQlEd8_mock_google_code')}&state=${encodeURIComponent(state1)}`,
+    ),
+    env,
+  );
+  assert.equal(replayState.status, 400);
+
+  // Verify raw Google email NEVER appears in D1!
+  const allAccountsDump = JSON.stringify((await db.prepare('SELECT * FROM sync_accounts').all()).results);
+  assert.ok(!allAccountsDump.includes('gary.private@gmail.com'));
+
+  // Cross-provider handoff isolation: Google handoff rejected by GitHub exchange!
+  const wrongExchange = await reqJson(env, 'POST', '/v1/auth/github/exchange', {
+    body: { handoffCode: handoff1 },
+  });
+  assert.equal(wrongExchange.status, 401);
+
+  // Exchange Device #1 handoff code for session token.
+  const ex1 = await reqJson(env, 'POST', '/v1/auth/google/exchange', {
+    body: { handoffCode: handoff1 },
+  });
+  assert.equal(ex1.status, 200);
+  assert.equal(ex1.json.account.provider, 'google');
+  assert.equal(ex1.json.account.handle, 'Gary Builder');
+  assert.equal(ex1.json.account.avatarUrl, googlePicture);
+  assert.equal(ex1.json.device.label, 'Work MacBook');
+  assert.match(ex1.json.sessionToken, /^aiud_s_[a-f0-9]{64}$/);
+
+  // Replaying handoff code fails (401).
+  const replayHandoff = await reqJson(env, 'POST', '/v1/auth/google/exchange', {
+    body: { handoffCode: handoff1 },
+  });
+  assert.equal(replayHandoff.status, 401);
+
+  // Device #2 signs in with the SAME Google account (JSON handoff mode, invalid avatar stripped) -> links to existing account!
+  googlePicture = 'https://evil.example/fake.png';
+  const start2 = await worker.fetch(
+    new Request('https://league-api.sailinglabs.ai/v1/auth/google/start?deviceLabel=Studio%20Mini&platform=darwin'),
+    env,
+  );
+  const state2 = new URL(start2.headers.get('Location')).searchParams.get('state');
+  const cb2 = await worker.fetch(
+    new Request(
+      `https://league-api.sailinglabs.ai/v1/auth/google/callback?code=${encodeURIComponent('4/0AQlEd8_second_device')}&state=${encodeURIComponent(state2)}`,
+      { headers: { Accept: 'application/json' } },
+    ),
+    env,
+  );
+  assert.equal(cb2.status, 200);
+  const cb2Json = await cb2.json();
+  assert.equal(cb2Json.ok, true);
+  assert.equal(cb2Json.account.id, ex1.json.account.id);
+  assert.match(cb2Json.handoffCode, /^aiud_go_[a-f0-9]{48}$/);
+
+  const ex2 = await reqJson(env, 'POST', '/v1/auth/google/exchange', {
+    body: { handoffCode: cb2Json.handoffCode },
+  });
+  assert.equal(ex2.status, 200);
+  assert.equal(ex2.json.account.id, ex1.json.account.id);
+  assert.equal(ex2.json.account.avatarUrl, null);
+  assert.notEqual(ex2.json.deviceId, ex1.json.deviceId);
+
+  const me = await reqJson(env, 'GET', '/v1/auth/me', { token: ex2.json.sessionToken });
+  assert.equal(me.status, 200);
+  assert.equal(me.json.devices.length, 2);
+
+  // Another Google user with the SAME display name ("Gary Builder") collides cleanly -> HTML handoff + unique fallback handle!
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (target === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'ya29.mock_google_collision' });
+    }
+    if (target === 'https://openidconnect.googleapis.com/v1/userinfo') {
+      return Response.json({
+        sub: '209876543210987654321',
+        name: 'Gary Builder',
+        email: 'other.gary@gmail.com',
+      });
+    }
+    throw new Error(`Unexpected outbound fetch: ${target}`);
+  };
+  const start3 = await worker.fetch(new Request('https://league-api.sailinglabs.ai/v1/auth/google/start'), env);
+  const state3 = new URL(start3.headers.get('Location')).searchParams.get('state');
+  const cbHtml = await worker.fetch(
+    new Request(`https://league-api.sailinglabs.ai/v1/auth/google/callback?code=${encodeURIComponent('4/0AQlEd8_html_cb')}&state=${encodeURIComponent(state3)}`),
+    env,
+  );
+  assert.equal(cbHtml.status, 200);
+  assert.match(cbHtml.headers.get('Content-Type'), /^text\/html/);
+  assert.match(cbHtml.headers.get('Content-Security-Policy'), /default-src 'none'/);
+  const html = await cbHtml.text();
+  const codeMatch = /aiud_go_[a-f0-9]{48}/.exec(html);
+  assert.ok(codeMatch, 'Expected one-time Google handoff code in HTML page');
+  const ex3 = await reqJson(env, 'POST', '/v1/auth/google/exchange', {
+    body: { handoffCode: codeMatch[0], deviceLabel: 'Linux Laptop', platform: 'linux' },
+  });
+  assert.equal(ex3.status, 200);
+  assert.equal(ex3.json.account.handle, 'other.gary');
+  assert.notEqual(ex3.json.account.id, ex1.json.account.id);
+});
+
+test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-only storage, 5-attempt lockout, TTL expiry, rate limit, and multi-device linking', async (t) => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+
+  // Unit-check email validators, masking, and OTP helpers.
+  assert.equal(normalizeEmail('  123456789@QQ.COM  '), '123456789@qq.com');
+  assert.equal(normalizeEmail('Alice.Dev+work@163.com'), 'alice.dev+work@163.com');
+  assert.equal(normalizeEmail('not-an-email'), null);
+  assert.equal(normalizeEmail('a@localhost'), null);
+  assert.equal(normalizeEmail('a@b.c'), null);
+  assert.equal(normalizeEmail('bad\r\n@example.com'), null);
+  assert.equal(maskEmail('123456789@qq.com'), '1****9@qq.com');
+  assert.equal(maskEmail('ab@163.com'), 'a*@163.com');
+  assert.equal(maskEmail('x@qq.com'), '*@qq.com');
+  assert.equal(normalizeEmailOtpCode(' 123 456 '), '123456');
+  assert.equal(normalizeEmailOtpCode('123-456'), '123456');
+  assert.equal(normalizeEmailOtpCode('12345'), null);
+  assert.equal(normalizeEmailOtpCode('abcdef'), null);
+  assert.match(generateEmailOtpCode(), /^\d{6}$/);
+  const h1 = await deriveEmailHash('user@qq.com', { SYNC_PEPPER: 'p1' });
+  const h2 = await deriveEmailHash('user@qq.com', { SYNC_PEPPER: 'p2' });
+  assert.notEqual(h1, h2);
+  assert.match(await hashEmailOtpCode('123456', 'a'.repeat(32), h1), /^[a-f0-9]{64}$/);
+
+  // 1) Unconfigured server returns 503 with exact error and emailOtp: false.
+  const offEnv = { LEAGUE: db, LIMIT: allow, SYNC_PEPPER: 'pepper-email-test' };
+  const providersOff = await reqJson(offEnv, 'GET', '/v1/auth/providers');
+  assert.deepEqual(providersOff.json, { recoveryCode: true, github: false, google: false, emailOtp: false });
+  const startOff = await reqJson(offEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: '123456789@qq.com' },
+  });
+  assert.equal(startOff.status, 503);
+  assert.equal(startOff.json.error, 'Email verification is not configured on this server');
+  const verifyOff = await reqJson(offEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: '123456789@qq.com', code: '123456' },
+  });
+  assert.equal(verifyOff.status, 503);
+  assert.equal(verifyOff.json.error, 'Email verification is not configured on this server');
+
+  // 2) Add a banned word to test handle moderation on email auth.
+  await db.prepare("INSERT INTO league_words(word, whole) VALUES('forbiddenword', 0)").run();
+
+  // 3) Configured with injected SEND_EMAIL hook (simulating QQ Mail user).
+  const sentEmails = [];
+  const hookEnv = {
+    LEAGUE: db,
+    LIMIT: allow,
+    SYNC_PEPPER: 'pepper-email-test',
+    SEND_EMAIL: async (msg) => {
+      sentEmails.push(msg);
+      return true;
+    },
+  };
+  const providersOn = await reqJson(hookEnv, 'GET', '/v1/auth/providers');
+  assert.deepEqual(providersOn.json, { recoveryCode: true, github: false, google: false, emailOtp: true });
+
+  // Invalid emails rejected with 400.
+  for (const badEmail of ['', 'invalid', 'foo@bar', 'foo@bar..com', 'a b@qq.com']) {
+    const resp = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', { body: { email: badEmail } });
+    assert.equal(resp.status, 400);
+  }
+  // Banned requested handle rejected with 422.
+  const bannedStart = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: '123456789@qq.com', handle: 'f0rbiddenword' },
+  });
+  assert.equal(bannedStart.status, 422);
+
+  // Start OTP for QQ Mail user with requested handle.
+  const start1 = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: '123456789@QQ.COM', handle: 'ChinaDev' },
+  });
+  assert.equal(start1.status, 200);
+  assert.deepEqual(start1.json, { ok: true, expiresInSeconds: 600 });
+  assert.equal(sentEmails.length, 1);
+  assert.equal(sentEmails[0].to, '123456789@qq.com');
+  assert.equal(sentEmails[0].expiresInSeconds, 600);
+  assert.equal(sentEmails[0].app, 'AI Usage Dashboard');
+  const code1 = sentEmails[0].code;
+  assert.match(code1, /^\d{6}$/);
+
+  // Privacy check: raw email and raw 6-digit code MUST NEVER appear anywhere in D1!
+  const otpRowsDump = JSON.stringify((await db.prepare('SELECT * FROM sync_email_otps').all()).results);
+  assert.ok(!otpRowsDump.includes('123456789@qq.com'));
+  assert.ok(!otpRowsDump.includes('123456789@QQ.COM'));
+  assert.ok(!otpRowsDump.includes(code1));
+
+  // Wrong-code attempt increment + 5-attempt lockout!
+  const wrongCode = code1 === '000000' ? '999999' : '000000';
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const wrong = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+      body: { email: '123456789@qq.com', code: wrongCode, deviceLabel: 'MacBook Pro' },
+    });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.json.attemptsRemaining, 5 - attempt);
+  }
+  // 5th wrong attempt triggers lockout (429) and wipes code_hash/code_salt!
+  const fifthWrong = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: '123456789@qq.com', code: wrongCode, deviceLabel: 'MacBook Pro' },
+  });
+  assert.equal(fifthWrong.status, 429);
+  assert.equal(fifthWrong.json.locked, true);
+  assert.equal(fifthWrong.json.attemptsRemaining, 0);
+
+  // Even the previously valid code MUST fail after 5-attempt lockout!
+  const afterLockout = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: '123456789@qq.com', code: code1, deviceLabel: 'MacBook Pro' },
+  });
+  assert.equal(afterLockout.status, 429);
+  assert.equal(afterLockout.json.locked, true);
+
+  // Request a fresh OTP (send #2), then verify with formatted 6-digit code ("123 456")!
+  const start2 = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: '123456789@qq.com', handle: 'ChinaDev' },
+  });
+  assert.equal(start2.status, 200);
+  const code2 = sentEmails[1].code;
+  const formattedCode2 = `${code2.slice(0, 3)} ${code2.slice(3)}`;
+
+  const verify1 = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: '123456789@qq.com', code: formattedCode2, deviceLabel: 'MacBook Pro', platform: 'darwin' },
+  });
+  assert.equal(verify1.status, 200);
+  assert.equal(verify1.json.account.provider, 'email');
+  assert.equal(verify1.json.account.handle, 'ChinaDev');
+  assert.equal(verify1.json.device.label, 'MacBook Pro');
+  assert.match(verify1.json.sessionToken, /^aiud_s_[a-f0-9]{64}$/);
+
+  // Replaying the consumed 6-digit code fails (401, single-use!).
+  const replayCode = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: '123456789@qq.com', code: code2, deviceLabel: 'MacBook Pro' },
+  });
+  assert.equal(replayCode.status, 401);
+
+  // Confirm raw email STILL never appears in sync_accounts or sync_email_otps!
+  const fullDbDump = JSON.stringify({
+    accounts: (await db.prepare('SELECT * FROM sync_accounts').all()).results,
+    otps: (await db.prepare('SELECT * FROM sync_email_otps').all()).results,
+  });
+  assert.ok(!fullDbDump.includes('123456789@qq.com'));
+  assert.ok(!fullDbDump.includes(code2));
+
+  // Device #2 signs in with the SAME email (uppercase) -> resolves to EXISTING account & merges history!
+  const today = new Date().toISOString().slice(0, 10);
+  const pushDev1 = await reqJson(hookEnv, 'POST', '/v1/sync/push', {
+    token: verify1.json.sessionToken,
+    body: {
+      dailyUsage: [
+        { utcDate: today, source: 'codex', model: 'gpt-5.4', sessionHash: 'a'.repeat(32), totalTokens: 11_000 },
+      ],
+    },
+  });
+  assert.equal(pushDev1.status, 200);
+
+  const start3 = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: '123456789@QQ.COM' },
+  });
+  assert.equal(start3.status, 200);
+  const code3 = sentEmails[2].code;
+  const verify2 = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: '123456789@QQ.COM', code: code3, deviceLabel: 'Linux Server', platform: 'linux' },
+  });
+  assert.equal(verify2.status, 200);
+  assert.equal(verify2.json.account.id, verify1.json.account.id);
+  assert.equal(verify2.json.account.handle, 'ChinaDev');
+  assert.notEqual(verify2.json.deviceId, verify1.json.deviceId);
+
+  // Device #2 immediately sees Device #1's history!
+  const pullDev2 = await reqJson(hookEnv, 'GET', '/v1/sync/pull', { token: verify2.json.sessionToken });
+  assert.equal(pullDev2.status, 200);
+  assert.equal(pullDev2.json.totals.totalTokens, 11_000);
+  assert.equal(pullDev2.json.devices.length, 2);
+
+  // Per-email send rate limiting: sends #4 and #5 succeed, send #6 within 15-minute window returns 429!
+  assert.equal((await reqJson(hookEnv, 'POST', '/v1/auth/email/start', { body: { email: '123456789@qq.com' } })).status, 200);
+  assert.equal((await reqJson(hookEnv, 'POST', '/v1/auth/email/start', { body: { email: '123456789@qq.com' } })).status, 200);
+  const sixthSend = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', { body: { email: '123456789@qq.com' } });
+  assert.equal(sixthSend.status, 429);
+  assert.ok(Number(sixthSend.headers.get('Retry-After')) >= 1);
+
+  // 4) TTL expiration check using direct handleAuthRequest with deterministic clock `now`.
+  const t0 = 1_760_000_000_000;
+  let capturedTtlCode = null;
+  const directReply = (payload, status = 200, more = {}) =>
+    new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json', ...more } });
+  const ttlStart = await handleAuthRequest({
+    req: new Request('https://league-api.sailinglabs.ai/v1/auth/email/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'expiry.user@163.com' }),
+    }),
+    url: new URL('https://league-api.sailinglabs.ai/v1/auth/email/start'),
+    env: offEnv,
+    db,
+    now: t0,
+    reply: directReply,
+    sendEmail: async ({ code }) => {
+      capturedTtlCode = code;
+      return true;
+    },
+  });
+  assert.equal(ttlStart.status, 200);
+  assert.match(capturedTtlCode, /^\d{6}$/);
+
+  // 601 seconds later -> expired (401)!
+  const ttlVerifyExpired = await handleAuthRequest({
+    req: new Request('https://league-api.sailinglabs.ai/v1/auth/email/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'expiry.user@163.com', code: capturedTtlCode, deviceLabel: 'Laptop' }),
+    }),
+    url: new URL('https://league-api.sailinglabs.ai/v1/auth/email/verify'),
+    env: offEnv,
+    db,
+    now: t0 + 601_000,
+    reply: directReply,
+    sendEmail: async () => true,
+  });
+  assert.equal(ttlVerifyExpired.status, 401);
+
+  // 5) Handle auto-derivation when handle omitted (banned local-part falls back safely; taken local-part deduplicates).
+  const autoStart1 = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: 'forbiddenword@163.com' },
+  });
+  assert.equal(autoStart1.status, 200);
+  const autoCode1 = sentEmails[sentEmails.length - 1].code;
+  const autoVerify1 = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: 'forbiddenword@163.com', code: autoCode1 },
+  });
+  assert.equal(autoVerify1.status, 200);
+  assert.match(autoVerify1.json.account.handle, /^sync-[a-f0-9]{6}$/);
+
+  // ChinaDev is already taken -> explicit handle collision returns 409 WITHOUT burning OTP,
+  // and omitting handle auto-deduplicates cleanly using the same 6-digit code!
+  const autoStart2 = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: 'ChinaDev@163.com' },
+  });
+  assert.equal(autoStart2.status, 200);
+  const autoCode2 = sentEmails[sentEmails.length - 1].code;
+  const takenExplicit = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: 'ChinaDev@163.com', code: autoCode2, handle: 'ChinaDev' },
+  });
+  assert.equal(takenExplicit.status, 409);
+  const autoVerify2 = await reqJson(hookEnv, 'POST', '/v1/auth/email/verify', {
+    body: { email: 'ChinaDev@163.com', code: autoCode2 },
+  });
+  assert.equal(autoVerify2.status, 200);
+  assert.match(autoVerify2.json.account.handle, /^chinadev-[a-f0-9]{6}$/i);
+
+  // Per-IP rate limiting via env.LIMIT rejects email/start cleanly with 429 + Retry-After.
+  const limitedEnv = {
+    ...hookEnv,
+    LIMIT: { limit: async ({ key }) => ({ success: key !== '203.0.113.9' }) },
+  };
+  const ipLimited = await reqJson(limitedEnv, 'POST', '/v1/auth/email/start', {
+    headers: { 'CF-Connecting-IP': '203.0.113.9' },
+    body: { email: 'rate.ip@qq.com' },
+  });
+  assert.equal(ipLimited.status, 429);
+  assert.equal(ipLimited.headers.get('Retry-After'), '60');
+
+  // 6) Verify Resend REST API and custom EMAIL_WEBHOOK_URL delivery modes via mocked fetch.
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const capturedFetches = [];
+  globalThis.fetch = async (url, init) => {
+    capturedFetches.push({ url: String(url), method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+    return Response.json({ id: 'msg_123' }, { status: 200 });
+  };
+
+  const resendEnv = {
+    LEAGUE: db,
+    LIMIT: allow,
+    SYNC_PEPPER: 'pepper-email-test',
+    RESEND_API_KEY: 're_test_123456',
+    EMAIL_FROM: 'AI Usage Dashboard <sync@sailinglabs.ai>',
+  };
+  assert.equal((await reqJson(resendEnv, 'GET', '/v1/auth/providers')).json.emailOtp, true);
+  const resendStart = await reqJson(resendEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: 'resend.user@gmail.com' },
+  });
+  assert.equal(resendStart.status, 200);
+  assert.equal(capturedFetches[0].url, 'https://api.resend.com/emails');
+  assert.equal(capturedFetches[0].headers.Authorization, 'Bearer re_test_123456');
+  assert.equal(capturedFetches[0].body.from, 'AI Usage Dashboard <sync@sailinglabs.ai>');
+  assert.deepEqual(capturedFetches[0].body.to, ['resend.user@gmail.com']);
+  assert.match(capturedFetches[0].body.subject, /^\d{6} /);
+
+  const webhookEnv = {
+    LEAGUE: db,
+    LIMIT: allow,
+    SYNC_PEPPER: 'pepper-email-test',
+    EMAIL_WEBHOOK_URL: 'https://mailer.example.com/v1/send-otp',
+    EMAIL_WEBHOOK_TOKEN: 'wh_secret_token_99',
+  };
+  assert.equal((await reqJson(webhookEnv, 'GET', '/v1/auth/providers')).json.emailOtp, true);
+  const webhookStart = await reqJson(webhookEnv, 'POST', '/v1/auth/email/start', {
+    body: { email: 'webhook.user@163.com' },
+  });
+  assert.equal(webhookStart.status, 200);
+  assert.equal(capturedFetches[1].url, 'https://mailer.example.com/v1/send-otp');
+  assert.equal(capturedFetches[1].headers.Authorization, 'Bearer wh_secret_token_99');
+  assert.equal(capturedFetches[1].body.to, 'webhook.user@163.com');
+  assert.match(capturedFetches[1].body.code, /^\d{6}$/);
+  assert.equal(capturedFetches[1].body.expiresInSeconds, 600);
+  assert.equal(capturedFetches[1].body.app, 'AI Usage Dashboard');
+
+  // 7) Scheduled cron prunes expired sync_email_otps rows cleanly.
+  const beforeCron = await db.prepare('SELECT COUNT(*) AS n FROM sync_email_otps').first('n');
+  assert.ok(beforeCron >= 1);
+  await db.prepare('UPDATE sync_email_otps SET expires_at = 1, window_started_at = 1').run();
+  await worker.scheduled(null, hookEnv);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_email_otps').first('n'), 0);
+});
+
+test('Worker D1 integration: Google OAuth + Email 6-digit OTP on real Wrangler D1', needsWrangler, async (t) => {
+  const db = await localSyncD1(t);
+  const sent = [];
+  const env = {
+    LEAGUE: db,
+    LIMIT: allow,
+    SYNC_PEPPER: 'wrangler-d1-pepper',
+    GOOGLE_CLIENT_ID: 'd1_google_id',
+    GOOGLE_CLIENT_SECRET: 'd1_google_secret',
+    SEND_EMAIL: async (msg) => {
+      sent.push(msg);
+      return true;
+    },
+  };
+
+  const providers = await reqJson(env, 'GET', '/v1/auth/providers');
+  assert.deepEqual(providers.json, { recoveryCode: true, github: false, google: true, emailOtp: true });
+
+  // Email OTP create + second-device link + account wipe removes sync_email_otps row too.
+  assert.equal((await reqJson(env, 'POST', '/v1/auth/email/start', { body: { email: 'd1.user@qq.com', handle: 'D1EmailUser' } })).status, 200);
+  const verify = await reqJson(env, 'POST', '/v1/auth/email/verify', {
+    body: { email: 'd1.user@qq.com', code: sent[0].code, deviceLabel: 'D1 Mac', platform: 'darwin' },
+  });
+  assert.equal(verify.status, 200);
+  assert.equal(verify.json.account.provider, 'email');
+  assert.equal(verify.json.account.handle, 'D1EmailUser');
+
+  // Delete account cleans up both sync_accounts and sync_email_otps!
+  assert.equal((await reqJson(env, 'DELETE', '/v1/auth/account', { token: verify.json.sessionToken })).status, 200);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_accounts').first('n'), 0);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_email_otps').first('n'), 0);
+
+  // Scheduled cleanup succeeds on real Wrangler D1.
+  await worker.scheduled(null, env);
 });

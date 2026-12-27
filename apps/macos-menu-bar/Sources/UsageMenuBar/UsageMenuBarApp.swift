@@ -367,6 +367,7 @@ final class UsageStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private var sentQuotaAlerts = QuotaAlertLog()
     private var pendingNotificationKeys: Set<String> = []
+    private var resetNoticeCancellable: AnyCancellable?
 
     var hasDegradedData: Bool {
         activeCollectorFailure != nil
@@ -465,6 +466,9 @@ final class UsageStore: ObservableObject {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.readAfterWake() }
+        }
+        resetNoticeCancellable = ResetFeed.shared.$notices.sink { [weak self] _ in
+            Task { @MainActor in self?.evaluateResetAnnouncementNotifications() }
         }
     }
 
@@ -646,6 +650,7 @@ final class UsageStore: ObservableObject {
                 ? tr("Skipped %d provider(s) with incompatible data", payload.skippedProviderCount)
                 : nil)
             evaluateQuotaNotifications()
+            evaluateResetAnnouncementNotifications()
         } catch {
             if collectionStopped || Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return
@@ -926,6 +931,18 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    private func evaluateResetAnnouncementNotifications() {
+        guard !collectionStopped, ResetFeed.shared.enabled else { return }
+        let now = Date()
+        ResetAnnouncementAlertState.shared.deliverPendingNotifications(
+            from: ResetFeed.shared.currentNotices(at: now),
+            providers: providers,
+            feedEnabled: ResetFeed.shared.enabled,
+            notificationsEnabled: notificationsEnabled,
+            now: now
+        )
+    }
+
     private func persistSentQuotaAlerts() {
         defaults.set(sentQuotaAlerts.sent, forKey: PreferenceKey.sentQuotaAlerts)
     }
@@ -948,6 +965,8 @@ enum PanelPage: Equatable {
     case resets
     case league
     case settings
+    case onboarding
+    case inspector
 }
 
 // Every page of the app. The same view serves the menu bar popover, which is
@@ -957,9 +976,16 @@ private struct MenuBarPanel: View {
     @ObservedObject var store: UsageStore
     let style: PanelStyle
     @ObservedObject private var preferences = DesktopPreferences.shared
+    @ObservedObject private var cloudSync = CloudSyncClient.shared
+    @ObservedObject private var resetFeed = ResetFeed.shared
+    @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
+    @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
+    @AppStorage(PrivacyNetworkMode.cloudSyncBannerDismissedKey) private var cloudSyncBannerDismissed = false
     @State private var leagueReport = LeagueReport()
     @State private var page: PanelPage
+    @State private var showPrivacyModeSheet = false
+    @State private var showOutboundInspectorSheet = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
@@ -1000,6 +1026,31 @@ private struct MenuBarPanel: View {
     private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+    private var currentPrivacyMode: PrivacyNetworkMode {
+        PrivacyNetworkMode(rawValue: onboardingModeRaw) ?? .localAndFeeds
+    }
+    private var showingOnboarding: Bool {
+        style == .window && (page == .onboarding || PrivacyNetworkMode.needsOnboarding(storedRaw: onboardingModeRaw, isDemo: isDemo))
+    }
+    private var showingInspectorPage: Bool {
+        style == .window && page == .inspector
+    }
+
+    private func applyPrivacyMode(_ mode: PrivacyNetworkMode) {
+        guard !isDemo else { return }
+        mode.apply(to: .standard) { enabled in
+            ResetFeed.shared.setEnabled(enabled)
+        }
+        onboardingModeRaw = mode.rawValue
+        leagueEnabled = mode.enablesLeague
+        if !mode.enablesLeague {
+            leagueReport = LeagueReport()
+            if page == .league { page = .overview }
+        }
+        if mode == .cloudSync {
+            cloudSyncBannerDismissed = false
+        }
+    }
     private var isPlayedByScript: Bool {
         #if DEBUG
         DemoDriver.isRequested
@@ -1048,63 +1099,102 @@ private struct MenuBarPanel: View {
     }
 
     var body: some View {
-        let content = HStack(alignment: .top, spacing: 0) {
-            if showsSidebar {
-                WindowSidebar(store: store, page: $page, section: $settingsSection,
-                              plans: planProviders, prepaid: prepaidProviders, width: sidebarWidth,
-                              dragEdge: dragSidebar, dropEdge: dropSidebar, fitEdge: fitSidebar)
-                    // Its edge is taken hold of from the page's side as well.
-                    .zIndex(1)
-            }
-            VStack(spacing: 0) {
-                header
-                switch page {
-                case .overview:
-                    overview
-                case .detail:
-                    if let provider = detailProvider {
-                        paged {
-                            PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id),
-                                       alertAtUsed: Double(store.notificationThreshold), extended: style == .window,
-                                       openSources: { settingsSection = .sources; page = .settings })
+        let content = Group {
+            if showingOnboarding {
+                OnboardingView(
+                    initialSelection: currentPrivacyMode,
+                    isDemo: isDemo,
+                    isReopening: false,
+                    onComplete: { chosen in
+                        applyPrivacyMode(chosen)
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                            if page == .onboarding { page = .overview }
                         }
-                    } else {
-                        overview
                     }
-                case .prepaid:
-                    if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
-                case .tokens:
-                    paged {
-                        TokenUsagePage(
-                            plans: planProviders,
-                            prepaid: prepaidProviders,
-                            openLeague: (leagueEnabled && !isDemo) ? { page = .league } : nil
-                        )
+                )
+            } else if showingInspectorPage {
+                OutboundInspectorView(isDemo: isDemo, onClose: { page = .overview })
+                    .padding(.top, 26)
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    if showsSidebar {
+                        WindowSidebar(store: store, page: $page, section: $settingsSection,
+                                      plans: planProviders, prepaid: prepaidProviders, width: sidebarWidth,
+                                      dragEdge: dragSidebar, dropEdge: dropSidebar, fitEdge: fitSidebar)
+                            // Its edge is taken hold of from the page's side as well.
+                            .zIndex(1)
                     }
-                case .league:
-                    if leagueEnabled && !isDemo { LeaguePage(report: $leagueReport, initialTab: "tracker") } else { overview }
-                case .resets:
-                    // Measure the viewport, not the minimum width of the two-column
-                    // content. Otherwise a narrow resize can lock in the wide layout.
-                    GeometryReader { viewport in
-                        ScrollView {
-                            ResetCalendarPage(store: store, wide: viewport.size.width >= 865)
-                                .padding(14).frame(width: viewport.size.width)
+                    VStack(spacing: 0) {
+                        header
+                        switch page {
+                        case .overview, .onboarding, .inspector:
+                            overview
+                        case .detail:
+                            if let provider = detailProvider {
+                                paged {
+                                    PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id),
+                                               alertAtUsed: Double(store.notificationThreshold), extended: style == .window,
+                                               openSources: { settingsSection = .sources; page = .settings })
+                                }
+                            } else {
+                                overview
+                            }
+                        case .prepaid:
+                            if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
+                        case .tokens:
+                            paged {
+                                TokenUsagePage(
+                                    plans: planProviders,
+                                    prepaid: prepaidProviders,
+                                    openLeague: (leagueEnabled && !isDemo) ? { page = .league } : nil
+                                )
+                            }
+                        case .league:
+                            if leagueEnabled && !isDemo { LeaguePage(report: $leagueReport, initialTab: "tracker") } else { overview }
+                        case .resets:
+                            // Measure the viewport, not the minimum width of the two-column
+                            // content. Otherwise a narrow resize can lock in the wide layout.
+                            GeometryReader { viewport in
+                                ScrollView {
+                                    ResetCalendarPage(store: store, wide: viewport.size.width >= 865)
+                                        .padding(14).frame(width: viewport.size.width)
+                                }
+                            }.frame(height: style == .popover ? 460 : nil)
+                        case .history:
+                            paged { historyPage }
+                        case .settings:
+                            // A demo keeps its hands off the Mac's settings. A script may
+                            // still work Appearance, which holds nothing but this app's own
+                            // preferences; the script puts those back when it ends.
+                            paged { settings.disabled(isDemo && !(isPlayedByScript && settingsSection == .appearance)) }
                         }
-                    }.frame(height: style == .popover ? 460 : nil)
-                case .history:
-                    paged { historyPage }
-                case .settings:
-                    // A demo keeps its hands off the Mac's settings. A script may
-                    // still work Appearance, which holds nothing but this app's own
-                    // preferences; the script puts those back when it ends.
-                    paged { settings.disabled(isDemo && !(isPlayedByScript && settingsSection == .appearance)) }
+                    }
                 }
             }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
             windowWidth = width
             if width >= SidebarWidth.narrowWindow { sidebarHeldOpen = false }
+        }
+        .sheet(isPresented: $showPrivacyModeSheet) {
+            OnboardingView(
+                initialSelection: currentPrivacyMode,
+                isDemo: isDemo,
+                isReopening: true,
+                onComplete: { chosen in
+                    applyPrivacyMode(chosen)
+                    showPrivacyModeSheet = false
+                },
+                onCancel: { showPrivacyModeSheet = false }
+            )
+            .frame(minWidth: 820, idealWidth: 920, minHeight: 540, idealHeight: 600)
+            .environment(\.locale, AppLanguage.current.locale)
+            .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        }
+        .sheet(isPresented: $showOutboundInspectorSheet) {
+            OutboundInspectorView(isDemo: isDemo)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         }
         // Every word is read again in a newly chosen language, and the page
         // is laid out again in its direction; the open page stays.
@@ -1161,6 +1251,8 @@ private struct MenuBarPanel: View {
         case .league: return "AI Usage League"
         case .resets: return tr("Reset calendar")
         case .history: return tr("History")
+        case .onboarding: return tr("Privacy & network mode")
+        case .inspector: return tr("Outbound Data Inspector")
         // In the window the sidebar names the section; the popover says where it is.
         case .settings: return showsSidebar ? settingsSection.title : tr("Settings")
         }
@@ -1291,7 +1383,7 @@ private struct MenuBarPanel: View {
     // sidebar is the way between the other pages.
     private var showsBackButton: Bool {
         switch page {
-        case .overview: return false
+        case .overview, .onboarding, .inspector: return false
         case .detail: return detailProvider != nil
         case .prepaid: return !showsSidebar || style == .window
         case .settings: return !showsSidebar
@@ -1342,6 +1434,39 @@ private struct MenuBarPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
+                        if resetFeed.enabled, !store.collectionStopped,
+                           let officialReset = resetAlerts.bannerNotice(
+                               from: resetFeed.currentNotices(at: Date()),
+                               providers: store.providers,
+                               now: Date()
+                           ) {
+                            OverviewResetAnnouncementBanner(
+                                notice: officialReset,
+                                providers: store.providers,
+                                now: Date(),
+                                openResetCalendar: {
+                                    resetAlerts.markSeen([officialReset])
+                                    page = .resets
+                                },
+                                dismiss: {
+                                    resetAlerts.dismissBanner(id: officialReset.id)
+                                }
+                            )
+                        }
+                        if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSyncBannerDismissed {
+                            CloudSyncWelcomeBanner(
+                                openSettings: {
+                                    settingsSection = .general
+                                    page = .settings
+                                },
+                                openInspector: {
+                                    showOutboundInspectorSheet = true
+                                },
+                                dismissBanner: {
+                                    cloudSyncBannerDismissed = true
+                                }
+                            )
+                        }
                         if count > 0 {
                             CardRail(count: count, scale: scale, headroom: StackFront.reveal * scale, sidewaysOnly: true,
                                      offset: $railOffset, maxOffset: $railMax) { cards(scale: scale) }
@@ -1353,6 +1478,11 @@ private struct MenuBarPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
+                }
+                .task(id: currentPrivacyMode) {
+                    if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
+                        await cloudSync.refreshStatus()
+                    }
                 }
             }
         }
@@ -1579,6 +1709,12 @@ private struct MenuBarPanel: View {
                 Text(tr("Your token use over time, next to public standings. The page asks before it downloads any. After a yes, they are downloaded once a day from the sites you agreed to (tokscale.ai, viberank.app, clawdboard.ai), even while the page is hidden. You can pause that under Cards & settings on the page."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            SettingsGroup(tr("Privacy & network mode")) {
+                PrivacyNetworkModeSettingsView(
+                    mode: currentPrivacyMode,
+                    openModePicker: { showPrivacyModeSheet = true }
+                )
             }
             SettingsGroup(tr("Cloud Sync & Multi-Device")) {
                 CloudSyncSettingsView()
@@ -4172,6 +4308,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         Task { @MainActor in
             if id.hasPrefix(Updater.reminderID) {
                 store.openWindow(at: .settings, section: .general)
+            } else if id.hasPrefix(ResetAnnouncementAlertState.notificationIDPrefix) {
+                store.openWindow(at: .resets)
             } else {
                 store.openWindow()
             }
@@ -4507,7 +4645,7 @@ struct DemoPlace {
     let section: SettingsSection
 
     static func names(plans: [String], prepaid: [String]) -> [String] {
-        ["overview", "tokens", "history", "resets", "prepaid", "settings"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
+        ["overview", "tokens", "history", "resets", "prepaid", "settings", "onboarding", "inspector"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
     }
 
     init?(_ named: String?, plans: [String], prepaid: [String]) {
@@ -4518,6 +4656,8 @@ struct DemoPlace {
         case "tokens": page = .tokens
         case "history": page = .history
         case "resets": page = .resets
+        case "onboarding": page = .onboarding
+        case "inspector": page = .inspector
         case let name? where name == "settings" || SettingsSection(rawValue: name) != nil: page = .settings
         case let name? where plans.contains(name): page = .detail(name)
         case let name? where prepaid.contains(name): page = .prepaid

@@ -213,7 +213,7 @@ final class LocalizationTests: XCTestCase {
             .appendingPathComponent("collector")
         // Their texts go to the log, the terminal, the cloud or a web form.
         let elsewhere: Set = ["server.mjs", "muse-form.mjs", "claude-statusline.mjs", "history.mjs",
-                              "outbound-snapshot.mjs", "cloud-channel.mjs", "cloud-sync.mjs", "codex-app-server.mjs"]
+                              "outbound-snapshot.mjs", "outbound-inspector.mjs", "cloud-channel.mjs", "cloud-sync.mjs", "codex-app-server.mjs"]
         // How a count was made (`assumption`), which the app does not show.
         let assumptions = ["Counts ", "Estimated as ", "Past-7-day "]
         let notShown: Set = [

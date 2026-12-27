@@ -261,7 +261,12 @@ struct ResetPlatformPanel: View {
         let name = f.source == .codex ? "codex-reset.com" : "AI Resets"
         let scope = tr(f.scope == .full ? "Full resets only" : "Includes banked resets")
         let sample = f.samples.map { "n = \($0)" }
-        return [name, f.source == .history ? tr("90-day frequency") : nil, scope, sample,
+        let baseline: String? = if f.basis == .official_announcement, let h24 = f.historicalP24, let h48 = f.historicalP48 {
+            "\(tr("Historical baseline")) 24h \(formatPercent(Double(h24))) · 48h \(formatPercent(Double(h48)))"
+        } else {
+            nil
+        }
+        return [name, baseline, f.source == .history ? tr("90-day frequency") : nil, scope, sample,
                 f.lowConfidence ? tr("Limited sample") : nil, resetDateTime(f.asOf)]
             .compactMap { $0 }.joined(separator: " · ")
     }
@@ -279,10 +284,12 @@ struct ResetPlatformPanel: View {
             }
             if let f = row.estimate {
                 if !row.rounds.isEmpty { Divider().opacity(0.6) }
+                let isOfficial = f.basis == .official_announcement
+                let label = tr(isOfficial ? "Official announcement" : "Historical baseline")
                 let axis = wide ? AnyLayout(HStackLayout(spacing: 13)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
                 axis {
-                    Text("\(tr("Historical baseline"))   24h  \(formatPercent(Double(f.p24)))   ·   48h  \(formatPercent(Double(f.p48)))")
-                        .fontWeight(.semibold).foregroundStyle(blue).fixedSize()
+                    Text("\(label)   24h  \(formatPercent(Double(f.p24)))   ·   48h  \(formatPercent(Double(f.p48)))")
+                        .fontWeight(.semibold).foregroundStyle(isOfficial ? amber : blue).fixedSize()
                     note(model(f))
                 }
             }
@@ -319,7 +326,7 @@ struct ResetPlatformPanel: View {
             if let t = item.expires { note(tr("Use by %@", resetDateTime(t)) + (t <= now ? " · " + tr("Expired") : "")) }
             if !item.conflict && (item.kind == .full || item.kind == .partial) {
                 let observed = item.observedAt.map { resetDateTime($0) } ?? "—"
-                let waiting = item.provisional && item.observedAt == nil
+                let waiting = (item.provisional || (item.scheduled.map { $0 > now } ?? false)) && item.observedAt == nil
                 let local = match.isEmpty ? (events == nil || waiting ? "—" : tr("No matching recovery")) : tr("Same window as a local recovery")
                 note(tr("Observed elsewhere") + " · " + observed + "    " + tr("On this Mac") + " · " + local)
                 ForEach(match) { event in

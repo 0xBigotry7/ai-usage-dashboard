@@ -5,6 +5,12 @@ import { blockedWords, refuses } from './names.mjs';
 const SESSION_TTL_MS = 90 * 86_400_000;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const OAUTH_HANDOFF_TTL_MS = 5 * 60_000;
+const EMAIL_OTP_TTL_MS = 10 * 60_000;
+const EMAIL_OTP_TTL_SECONDS = 600;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const EMAIL_OTP_RATE_WINDOW_MS = 15 * 60_000;
+const EMAIL_OTP_MAX_SENDS_PER_WINDOW = 5;
+const OUTBOUND_AUTH_TIMEOUT_MS = 10_000;
 const PBKDF2_ITERATIONS = 100_000;
 const MAX_DEVICES_PER_ACCOUNT = 20;
 const MAX_AUTH_BODY_BYTES = 2048;
@@ -17,9 +23,17 @@ const RECOVERY_GROUP_LEN = 6;
 const RECOVERY_CODE_RE = /^AIUD-[23456789A-HJ-NP-Z]{6}(?:-[23456789A-HJ-NP-Z]{6}){4}$/;
 const SESSION_TOKEN_RE = /^aiud_s_[a-f0-9]{64}$/;
 const HANDOFF_CODE_RE = /^aiud_gh_[a-f0-9]{48}$/;
+const GOOGLE_HANDOFF_CODE_RE = /^aiud_go_[a-f0-9]{48}$/;
+const GOOGLE_OAUTH_CODE_RE = /^[A-Za-z0-9._~/-]{8,512}$/;
+const GOOGLE_SUB_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const HEX32_RE = /^[a-f0-9]{32}$/;
 const ALLOWED_PLATFORMS = new Set(['darwin', 'linux', 'win32', 'web', 'unknown']);
 const GITHUB_AVATAR_RE = /^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?.*)?$/;
+const GOOGLE_AVATAR_RE = /^https:\/\/lh\d\.googleusercontent\.com\/(?:a\/|a-\/)?[A-Za-z0-9_=-]{8,256}$/;
+const EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const EMAIL_DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const EMAIL_TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
+const EMAIL_OTP_CODE_RE = /^\d{6}$/;
 const FORBIDDEN_LABEL_RE = /(?:\/|\\|@|\.local\b|\b(?:sk-|gh[pousr]_|github_pat_|AIza|ya29\.|eyJ|bearer\s+))/i;
 
 const DUMMY_SALT_HEX = '0123456789abcdef0123456789abcdef';
@@ -169,6 +183,87 @@ export function sanitizeAvatarUrl(raw) {
   return match ? `https://avatars.githubusercontent.com/u/${match[1]}` : null;
 }
 
+export function sanitizeGoogleAvatarUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length > 320 || trimmed.includes('?') || trimmed.includes('#') || trimmed.includes('..')) {
+    return null;
+  }
+  return GOOGLE_AVATAR_RE.test(trimmed) ? trimmed : null;
+}
+
+export function normalizeEmail(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed.length > 254 || /[\r\n\t\s<>]/.test(trimmed)) return null;
+  const atIndex = trimmed.indexOf('@');
+  if (atIndex <= 0 || atIndex !== trimmed.lastIndexOf('@')) return null;
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex + 1);
+  if (local.length > 64 || domain.length < 3 || domain.length > 253) return null;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return null;
+  if (!EMAIL_LOCAL_RE.test(local)) return null;
+  const labels = domain.split('.');
+  if (labels.length < 2) return null;
+  if (!labels.every((part) => EMAIL_DOMAIN_LABEL_RE.test(part))) return null;
+  if (!EMAIL_TLD_RE.test(labels[labels.length - 1])) return null;
+  return `${local}@${domain}`;
+}
+
+export function maskEmail(normalizedEmail) {
+  const normalized = normalizeEmail(normalizedEmail);
+  if (!normalized) return null;
+  const [local, domain] = normalized.split('@');
+  if (local.length === 1) return `*@${domain}`;
+  if (local.length === 2) return `${local[0]}*@${domain}`;
+  const stars = '*'.repeat(Math.min(4, local.length - 2));
+  return `${local[0]}${stars}${local[local.length - 1]}@${domain}`;
+}
+
+export async function deriveEmailHash(normalizedEmail, env = {}) {
+  const salt =
+    typeof env?.EMAIL_OTP_SALT === 'string' && env.EMAIL_OTP_SALT
+      ? env.EMAIL_OTP_SALT
+      : typeof env?.SYNC_PEPPER === 'string'
+        ? env.SYNC_PEPPER
+        : '';
+  return sha256Hex(`aiud-email-id:v1:${salt}:${normalizedEmail}`);
+}
+
+export function generateEmailOtpCode() {
+  // Rejection sampling over uint32 guarantees unbiased uniform codes in [000000, 999999].
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) {
+      return String(buf[0] % 1_000_000).padStart(6, '0');
+    }
+  }
+}
+
+export function normalizeEmailOtpCode(raw) {
+  if (typeof raw !== 'string' || raw.length > 24) return null;
+  const cleaned = raw.trim().replace(/[\s-]+/g, '');
+  return EMAIL_OTP_CODE_RE.test(cleaned) ? cleaned : null;
+}
+
+export async function hashEmailOtpCode(sixDigitCode, codeSalt, emailHash) {
+  return sha256Hex(`aiud-email-otp:v1:${codeSalt}:${emailHash}:${sixDigitCode}`);
+}
+
+function isValidEmailWebhookUrl(raw) {
+  if (typeof raw !== 'string' || !raw || raw.length > 512) return false;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.username || parsed.password) return false;
+  return parsed.protocol === 'https:';
+}
+
 export function isValidLoopbackCallbackUrl(raw) {
   if (typeof raw !== 'string' || raw.length > 512) return false;
   let parsed;
@@ -191,10 +286,10 @@ function allowedKeysOnly(obj, allowed) {
   return true;
 }
 
-async function hmacSign(secret, payload) {
+async function hmacSign(secret, payload, provider = 'github') {
   const key = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(`aiud-oauth-state:v1:${secret}`),
+    encoder.encode(`aiud-oauth-state:v1:${provider}:${secret}`),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -203,18 +298,18 @@ async function hmacSign(secret, payload) {
   return toBase64Url(new Uint8Array(sig));
 }
 
-async function createSignedState(secret, now) {
-  const payload = toBase64Url(encoder.encode(JSON.stringify({ n: randomHex(24), t: now })));
-  const sig = await hmacSign(secret, payload);
+async function createSignedState(secret, now, provider = 'github') {
+  const payload = toBase64Url(encoder.encode(JSON.stringify({ p: provider, n: randomHex(24), t: now })));
+  const sig = await hmacSign(secret, payload, provider);
   return `${payload}.${sig}`;
 }
 
-async function verifySignedState(secret, state, now) {
+async function verifySignedState(secret, state, now, provider = 'github') {
   if (typeof state !== 'string' || state.length > 512) return false;
   const parts = state.split('.');
   if (parts.length !== 2) return false;
   const [payload, sig] = parts;
-  const expected = await hmacSign(secret, payload);
+  const expected = await hmacSign(secret, payload, provider);
   const sigBytes = fromBase64Url(sig);
   const expectedBytes = fromBase64Url(expected);
   if (!sigBytes || !expectedBytes || !timingSafeEqualBytes(sigBytes, expectedBytes)) return false;
@@ -222,7 +317,12 @@ async function verifySignedState(secret, state, now) {
   if (!decoded) return false;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(decoded));
-    return Number.isSafeInteger(parsed?.t) && now >= parsed.t - 60_000 && now <= parsed.t + OAUTH_STATE_TTL_MS;
+    return (
+      parsed?.p === provider &&
+      Number.isSafeInteger(parsed?.t) &&
+      now >= parsed.t - 60_000 &&
+      now <= parsed.t + OAUTH_STATE_TTL_MS
+    );
   } catch {
     return false;
   }
@@ -305,7 +405,7 @@ export async function authenticateSession(req, db, now) {
     .prepare(
       `SELECT
          s.token_hash, s.account_id, s.device_id, s.expires_at,
-         a.handle, a.provider, a.avatar_url, a.member_digest, a.created_at AS account_created_at,
+         a.handle, a.provider, a.provider_sub, a.avatar_url, a.member_digest, a.created_at AS account_created_at,
          d.label AS device_label, d.platform AS device_platform, d.created_at AS device_created_at, d.last_seen_at AS device_last_seen_at
        FROM sync_sessions s
        JOIN sync_accounts a ON a.id = s.account_id
@@ -325,6 +425,7 @@ export async function authenticateSession(req, db, now) {
       id: row.account_id,
       handle: row.handle,
       provider: row.provider,
+      providerSub: row.provider_sub ?? null,
       avatarUrl: row.avatar_url ?? null,
       memberDigest: row.member_digest,
       createdAt: row.account_created_at,
@@ -358,6 +459,179 @@ async function resolveGitHubHandle(db, ghLogin, ghId, now) {
   return `gh-${randomHex(8)}`;
 }
 
+function deriveHandleSeed(raw) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N} _.'-]+/gu, ' ')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  const sliced = [...cleaned].slice(0, 24).join('').trim();
+  return validateHandle(sliced);
+}
+
+async function resolveGoogleHandle(db, gUser, googleSub, now) {
+  const words = await blockedWords(db, now);
+  const candidates = [];
+  const nameSeed = deriveHandleSeed(gUser?.name) || deriveHandleSeed(gUser?.given_name);
+  if (nameSeed && !refuses(nameSeed, words)) candidates.push(nameSeed);
+  const normalizedEmail = normalizeEmail(gUser?.email);
+  const emailSeed = normalizedEmail ? deriveHandleSeed(normalizedEmail.split('@')[0]) : null;
+  if (emailSeed && !refuses(emailSeed, words) && !candidates.includes(emailSeed)) {
+    candidates.push(emailSeed);
+  }
+  const fallback = validateHandle(`g-${String(googleSub).slice(0, 18)}`);
+  if (fallback && !refuses(fallback, words)) candidates.push(fallback);
+  const prefix = (candidates[0] || 'user').slice(0, 17).trim() || 'user';
+  for (let i = 0; i < 6; i += 1) {
+    const suffixed = validateHandle(`${prefix}-${randomHex(3)}`);
+    if (suffixed && !refuses(suffixed, words)) candidates.push(suffixed);
+  }
+  for (const candidate of candidates) {
+    const existing = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(candidate).first();
+    if (!existing) return candidate;
+  }
+  return `g-${randomHex(8)}`;
+}
+
+async function resolveEmailHandle(db, normalizedEmail, now) {
+  const words = await blockedWords(db, now);
+  const localPart = normalizedEmail.split('@')[0] || '';
+  const base = deriveHandleSeed(localPart);
+  const candidates = [];
+  if (base && !refuses(base, words)) candidates.push(base);
+  const prefix = (base && !refuses(base, words) ? base : 'sync').slice(0, 17).trim() || 'sync';
+  for (let i = 0; i < 8; i += 1) {
+    const suffixed = validateHandle(`${prefix}-${randomHex(3)}`);
+    if (suffixed && !refuses(suffixed, words)) candidates.push(suffixed);
+  }
+  for (const candidate of candidates) {
+    const existing = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(candidate).first();
+    if (!existing) return candidate;
+  }
+  return `sync-${randomHex(8)}`;
+}
+
+async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sendEmail }) {
+  const customSender = typeof sendEmail === 'function' ? sendEmail : typeof env?.SEND_EMAIL === 'function' ? env.SEND_EMAIL : null;
+  if (customSender) {
+    const res = await customSender({
+      to,
+      code,
+      expiresInSeconds,
+      app: 'AI Usage Dashboard',
+    });
+    if (res === false) return { ok: false };
+    return { ok: true };
+  }
+
+  const resendKey = typeof env?.RESEND_API_KEY === 'string' ? env.RESEND_API_KEY.trim() : '';
+  const emailFrom = typeof env?.EMAIL_FROM === 'string' ? env.EMAIL_FROM.trim() : '';
+  if (resendKey && emailFrom) {
+    const resp = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
+      },
+      body: JSON.stringify({
+        from: emailFrom,
+        to: [to],
+        subject: `${code} is your AI Usage Dashboard verification code / 验证码`,
+        text:
+          `Your AI Usage Dashboard Cloud Sync verification code is: ${code}\n\n` +
+          `This 6-digit code expires in ${Math.round(expiresInSeconds / 60)} minutes and can only be used once.\n` +
+          `您的 AI Usage Dashboard 云同步 6 位验证码为：${code}（${Math.round(expiresInSeconds / 60)} 分钟内有效，单次使用）。\n\n` +
+          `If you did not request this code, you can safely ignore this email.\n`,
+        html:
+          `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">` +
+          `<h2 style="margin:0 0 12px;font-size:20px">AI Usage Dashboard · Cloud Sync</h2>` +
+          `<p style="margin:0 0 16px;color:#475569">Enter this 6-digit verification code to link your device (valid for ${Math.round(expiresInSeconds / 60)} minutes):</p>` +
+          `<div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px 20px;background:#f1f5f9;border-radius:12px;text-align:center;font-family:ui-monospace,monospace">${escapeHtml(code)}</div>` +
+          `<p style="margin:16px 0 0;color:#475569;font-size:13px">您的云同步 6 位验证码为 <strong>${escapeHtml(code)}</strong>，${Math.round(expiresInSeconds / 60)} 分钟内有效。如非本人操作请忽略此邮件。</p>` +
+          `</div>`,
+      }),
+    });
+    return { ok: Boolean(resp?.ok) };
+  }
+
+  const webhookUrl = typeof env?.EMAIL_WEBHOOK_URL === 'string' ? env.EMAIL_WEBHOOK_URL.trim() : '';
+  if (isValidEmailWebhookUrl(webhookUrl)) {
+    const webhookToken = typeof env?.EMAIL_WEBHOOK_TOKEN === 'string' ? env.EMAIL_WEBHOOK_TOKEN.trim() : '';
+    const resp = await fetchImpl(webhookUrl, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
+        ...(webhookToken ? { Authorization: `Bearer ${webhookToken}` } : {}),
+      },
+      body: JSON.stringify({
+        to,
+        code,
+        expiresInSeconds,
+        app: 'AI Usage Dashboard',
+      }),
+    });
+    return { ok: Boolean(resp?.ok) };
+  }
+
+  return { ok: false, unconfigured: true };
+}
+
+async function handleOAuthExchange({ req, db, now, reply, provider, handoffRegex }) {
+  if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+  const parsed = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+  if (!parsed.ok || !allowedKeysOnly(parsed.value, new Set(['handoffCode', 'deviceLabel', 'platform']))) {
+    return reply({ error: 'Invalid exchange payload' }, 400);
+  }
+  const { handoffCode } = parsed.value;
+  if (typeof handoffCode !== 'string' || !handoffRegex.test(handoffCode)) {
+    return reply({ error: 'Invalid handoff code' }, 401);
+  }
+  const codeHash = await sha256Hex(handoffCode);
+  const handoff = await db
+    .prepare('DELETE FROM sync_oauth_handoffs WHERE code_hash = ? AND expires_at > ? RETURNING account_id, device_label, platform')
+    .bind(codeHash, now)
+    .first();
+  if (!handoff) return reply({ error: 'Invalid or expired handoff code' }, 401);
+
+  const deviceLabel =
+    parsed.value.deviceLabel !== undefined
+      ? sanitizeDeviceLabel(parsed.value.deviceLabel)
+      : handoff.device_label;
+  const platform =
+    parsed.value.platform !== undefined
+      ? sanitizePlatform(parsed.value.platform)
+      : handoff.platform;
+  if (!deviceLabel || !platform) return reply({ error: 'Invalid device metadata' }, 400);
+
+  const accountRow = await db
+    .prepare('SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE id = ? AND provider = ?')
+    .bind(handoff.account_id, provider)
+    .first();
+  if (!accountRow) return reply({ error: 'Account not found' }, 404);
+
+  const issued = await issueDeviceSession(db, accountRow.id, deviceLabel, platform, now);
+  if (issued.error) return reply({ error: issued.error }, issued.status);
+
+  return reply({
+    account: publicAccount(accountRow),
+    device: issued.device,
+    deviceId: issued.deviceId,
+    sessionToken: issued.sessionToken,
+    expiresAt: issued.expiresAt,
+  });
+}
+
 async function issueDeviceSession(db, accountId, deviceLabel, platform, now) {
   const countRow = await db
     .prepare('SELECT COUNT(*) AS n FROM sync_devices WHERE account_id = ?')
@@ -386,13 +660,28 @@ async function issueDeviceSession(db, accountId, deviceLabel, platform, now) {
   };
 }
 
-export async function handleAuthRequest({ req, url, env, db, now, reply, fetchImpl = fetch }) {
+export async function handleAuthRequest({ req, url, env, db, now, reply, fetchImpl = fetch, sendEmail = null }) {
   const path = url.pathname.slice('/v1/auth/'.length);
   const githubEnabled = Boolean(env?.GITHUB_CLIENT_ID && env?.GITHUB_CLIENT_SECRET);
+  const googleEnabled = Boolean(env?.GOOGLE_CLIENT_ID && env?.GOOGLE_CLIENT_SECRET);
+  const emailOtpEnabled = Boolean(
+    typeof sendEmail === 'function' ||
+      typeof env?.SEND_EMAIL === 'function' ||
+      (typeof env?.RESEND_API_KEY === 'string' &&
+        env.RESEND_API_KEY.trim() &&
+        typeof env?.EMAIL_FROM === 'string' &&
+        env.EMAIL_FROM.trim()) ||
+      (typeof env?.EMAIL_WEBHOOK_URL === 'string' && isValidEmailWebhookUrl(env.EMAIL_WEBHOOK_URL.trim())),
+  );
 
   if (path === 'providers') {
     if (req.method !== 'GET') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
-    return reply({ recoveryCode: true, github: githubEnabled });
+    return reply({
+      recoveryCode: true,
+      github: githubEnabled,
+      google: googleEnabled,
+      emailOtp: emailOtpEnabled,
+    });
   }
 
   if (path === 'register') {
@@ -504,7 +793,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       return reply({ error: 'Invalid loopback callback URL' }, 400);
     }
 
-    const state = await createSignedState(env.GITHUB_CLIENT_SECRET, now);
+    const state = await createSignedState(env.GITHUB_CLIENT_SECRET, now, 'github');
     const stateHash = await sha256Hex(state);
     await db
       .prepare('INSERT INTO sync_oauth_states(state_hash, device_label, platform, callback_url, created_at, expires_at) VALUES(?,?,?,?,?,?)')
@@ -534,7 +823,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const code = url.searchParams.get('code') || '';
     const state = url.searchParams.get('state') || '';
-    if (!/^[A-Za-z0-9_-]{8,256}$/.test(code) || !(await verifySignedState(env.GITHUB_CLIENT_SECRET, state, now))) {
+    if (!/^[A-Za-z0-9_-]{8,256}$/.test(code) || !(await verifySignedState(env.GITHUB_CLIENT_SECRET, state, now, 'github'))) {
       return reply({ error: 'Invalid or expired OAuth state' }, 400);
     }
 
@@ -546,35 +835,47 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     if (!stateRow) return reply({ error: 'Invalid or expired OAuth state' }, 400);
 
     const redirectUri = `${url.origin}/v1/auth/github/callback`;
-    const tokenResp = await fetchImpl('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
-      },
-      body: JSON.stringify({
-        client_id: env.GITHUB_CLIENT_ID,
-        client_secret: env.GITHUB_CLIENT_SECRET,
-        code,
-        redirect_uri: redirectUri,
-      }),
-    });
+    let tokenResp;
+    try {
+      tokenResp = await fetchImpl('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
+        },
+        body: JSON.stringify({
+          client_id: env.GITHUB_CLIENT_ID,
+          client_secret: env.GITHUB_CLIENT_SECRET,
+          code,
+          redirect_uri: redirectUri,
+        }),
+      });
+    } catch {
+      return reply({ error: 'GitHub token exchange failed' }, 502);
+    }
     if (!tokenResp.ok) return reply({ error: 'GitHub token exchange failed' }, 502);
     const tokenJson = await tokenResp.json().catch(() => null);
     const accessToken = typeof tokenJson?.access_token === 'string' ? tokenJson.access_token : '';
     if (!accessToken) return reply({ error: 'GitHub access token missing' }, 502);
 
-    const userResp = await fetchImpl('https://api.github.com/user', {
-      method: 'GET',
-      redirect: 'error',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${accessToken}`,
-        'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
-      },
-    });
+    let userResp;
+    try {
+      userResp = await fetchImpl('https://api.github.com/user', {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${accessToken}`,
+          'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
+        },
+      });
+    } catch {
+      return reply({ error: 'GitHub profile fetch failed' }, 502);
+    }
     if (!userResp.ok) return reply({ error: 'GitHub profile fetch failed' }, 502);
     const ghUser = await userResp.json().catch(() => null);
     const ghId = Number.isSafeInteger(ghUser?.id) && ghUser.id > 0 ? String(ghUser.id) : null;
@@ -620,6 +921,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       const target = new URL(stateRow.callback_url);
       target.searchParams.set('code', handoffCode);
       target.searchParams.set('handle', accountRow.handle);
+      target.searchParams.set('provider', 'github');
       return new Response(null, {
         status: 302,
         headers: {
@@ -642,35 +944,425 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
   }
 
   if (path === 'github/exchange') {
-    if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
-    const parsed = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
-    if (!parsed.ok || !allowedKeysOnly(parsed.value, new Set(['handoffCode', 'deviceLabel', 'platform']))) {
-      return reply({ error: 'Invalid exchange payload' }, 400);
-    }
-    const { handoffCode } = parsed.value;
-    if (typeof handoffCode !== 'string' || !HANDOFF_CODE_RE.test(handoffCode)) {
-      return reply({ error: 'Invalid handoff code' }, 401);
-    }
-    const codeHash = await sha256Hex(handoffCode);
-    const handoff = await db
-      .prepare('DELETE FROM sync_oauth_handoffs WHERE code_hash = ? AND expires_at > ? RETURNING account_id, device_label, platform')
-      .bind(codeHash, now)
-      .first();
-    if (!handoff) return reply({ error: 'Invalid or expired handoff code' }, 401);
+    return handleOAuthExchange({
+      req,
+      db,
+      now,
+      reply,
+      provider: 'github',
+      handoffRegex: HANDOFF_CODE_RE,
+    });
+  }
 
-    const deviceLabel = parsed.value.deviceLabel !== undefined
-      ? sanitizeDeviceLabel(parsed.value.deviceLabel)
-      : handoff.device_label;
-    const platform = parsed.value.platform !== undefined
-      ? sanitizePlatform(parsed.value.platform)
-      : handoff.platform;
+  if (path === 'google/start') {
+    if (req.method !== 'GET') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
+    if (!googleEnabled) return reply({ error: 'Google OAuth not configured' }, 501);
+
+    const deviceLabel = sanitizeDeviceLabel(url.searchParams.get('deviceLabel') ?? undefined);
+    const platform = sanitizePlatform(url.searchParams.get('platform') ?? undefined);
+    const callbackUrl = url.searchParams.get('callbackUrl');
     if (!deviceLabel || !platform) return reply({ error: 'Invalid device metadata' }, 400);
+    if (callbackUrl && !isValidLoopbackCallbackUrl(callbackUrl)) {
+      return reply({ error: 'Invalid loopback callback URL' }, 400);
+    }
 
-    const accountRow = await db
-      .prepare('SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE id = ?')
-      .bind(handoff.account_id)
+    const state = await createSignedState(env.GOOGLE_CLIENT_SECRET, now, 'google');
+    const stateHash = await sha256Hex(state);
+    await db
+      .prepare('INSERT INTO sync_oauth_states(state_hash, device_label, platform, callback_url, created_at, expires_at) VALUES(?,?,?,?,?,?)')
+      .bind(stateHash, deviceLabel, platform, callbackUrl || null, now, now + OAUTH_STATE_TTL_MS)
+      .run();
+
+    const redirectUri = `${url.origin}/v1/auth/google/callback`;
+    const authorizeUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authorizeUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+    authorizeUrl.searchParams.set('redirect_uri', redirectUri);
+    authorizeUrl.searchParams.set('response_type', 'code');
+    authorizeUrl.searchParams.set('scope', 'openid email profile');
+    authorizeUrl.searchParams.set('state', state);
+    authorizeUrl.searchParams.set('prompt', 'select_account');
+
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: authorizeUrl.toString(),
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      },
+    });
+  }
+
+  if (path === 'google/callback') {
+    if (req.method !== 'GET') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
+    if (!googleEnabled) return reply({ error: 'Google OAuth not configured' }, 501);
+
+    const code = url.searchParams.get('code') || '';
+    const state = url.searchParams.get('state') || '';
+    if (!GOOGLE_OAUTH_CODE_RE.test(code) || !(await verifySignedState(env.GOOGLE_CLIENT_SECRET, state, now, 'google'))) {
+      return reply({ error: 'Invalid or expired OAuth state' }, 400);
+    }
+
+    const stateHash = await sha256Hex(state);
+    const stateRow = await db
+      .prepare('DELETE FROM sync_oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING device_label, platform, callback_url')
+      .bind(stateHash, now)
       .first();
-    if (!accountRow) return reply({ error: 'Account not found' }, 404);
+    if (!stateRow) return reply({ error: 'Invalid or expired OAuth state' }, 400);
+
+    const redirectUri = `${url.origin}/v1/auth/google/callback`;
+    let tokenResp;
+    try {
+      tokenResp = await fetchImpl('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
+        },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_CLIENT_ID,
+          client_secret: env.GOOGLE_CLIENT_SECRET,
+          code,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }).toString(),
+      });
+    } catch {
+      return reply({ error: 'Google token exchange failed' }, 502);
+    }
+    if (!tokenResp.ok) return reply({ error: 'Google token exchange failed' }, 502);
+    const tokenJson = await tokenResp.json().catch(() => null);
+    const accessToken = typeof tokenJson?.access_token === 'string' ? tokenJson.access_token : '';
+    if (!accessToken) return reply({ error: 'Google access token missing' }, 502);
+
+    let userResp;
+    try {
+      userResp = await fetchImpl('https://openidconnect.googleapis.com/v1/userinfo', {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+          'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
+        },
+      });
+    } catch {
+      return reply({ error: 'Google profile fetch failed' }, 502);
+    }
+    if (!userResp.ok) return reply({ error: 'Google profile fetch failed' }, 502);
+    const gUser = await userResp.json().catch(() => null);
+    const googleSub = typeof gUser?.sub === 'string' && GOOGLE_SUB_RE.test(gUser.sub.trim()) ? gUser.sub.trim() : null;
+    if (!googleSub) return reply({ error: 'Invalid Google user profile' }, 502);
+    const avatarUrl = sanitizeGoogleAvatarUrl(gUser.picture);
+
+    let accountRow = await db
+      .prepare("SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE provider = 'google' AND provider_sub = ?")
+      .bind(googleSub)
+      .first();
+
+    if (accountRow) {
+      await db
+        .prepare('UPDATE sync_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?')
+        .bind(avatarUrl, now, accountRow.id)
+        .run();
+      accountRow = { ...accountRow, avatar_url: avatarUrl };
+    } else {
+      const accountId = randomHex(16);
+      const handle = await resolveGoogleHandle(db, gUser, googleSub, now);
+      const memberDigest = await deriveMemberDigest(accountId, env);
+      await db
+        .prepare(
+          `INSERT INTO sync_accounts(
+             id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
+           ) VALUES(?, ?, 'google', ?, ?, NULL, NULL, ?, ?, ?)`,
+        )
+        .bind(accountId, handle, googleSub, avatarUrl, memberDigest, now, now)
+        .run();
+      accountRow = { id: accountId, handle, provider: 'google', avatar_url: avatarUrl, created_at: now };
+    }
+
+    const handoffCode = `aiud_go_${randomHex(24)}`;
+    const codeHash = await sha256Hex(handoffCode);
+    const expiresAt = now + OAUTH_HANDOFF_TTL_MS;
+    await db
+      .prepare('INSERT INTO sync_oauth_handoffs(code_hash, account_id, device_label, platform, created_at, expires_at) VALUES(?,?,?,?,?,?)')
+      .bind(codeHash, accountRow.id, stateRow.device_label, stateRow.platform, now, expiresAt)
+      .run();
+
+    if (stateRow.callback_url && isValidLoopbackCallbackUrl(stateRow.callback_url)) {
+      const target = new URL(stateRow.callback_url);
+      target.searchParams.set('code', handoffCode);
+      target.searchParams.set('handle', accountRow.handle);
+      target.searchParams.set('provider', 'google');
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: target.toString(),
+          'Cache-Control': 'no-store',
+          'Referrer-Policy': 'no-referrer',
+        },
+      });
+    }
+
+    if ((req.headers.get('Accept') || '').includes('application/json')) {
+      return reply({
+        ok: true,
+        handoffCode,
+        expiresAt,
+        account: publicAccount(accountRow),
+      });
+    }
+    return oauthHandoffPage(accountRow.handle, handoffCode);
+  }
+
+  if (path === 'google/exchange') {
+    return handleOAuthExchange({
+      req,
+      db,
+      now,
+      reply,
+      provider: 'google',
+      handoffRegex: GOOGLE_HANDOFF_CODE_RE,
+    });
+  }
+
+  if (path === 'email/start') {
+    if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+    if (!emailOtpEnabled) {
+      return reply({ error: 'Email verification is not configured on this server' }, 503);
+    }
+    const parsed = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+    if (!parsed.ok || !allowedKeysOnly(parsed.value, new Set(['email', 'handle']))) {
+      return reply({ error: 'Invalid email verification payload' }, 400);
+    }
+    const normalizedEmail = normalizeEmail(parsed.value.email);
+    if (!normalizedEmail) {
+      return reply({ error: 'Please enter a valid email address' }, 400);
+    }
+
+    let requestedHandle = null;
+    if (parsed.value.handle !== undefined && parsed.value.handle !== null && parsed.value.handle !== '') {
+      requestedHandle = validateHandle(parsed.value.handle);
+      if (!requestedHandle) return reply({ error: 'Handle must be 2 to 24 valid characters' }, 400);
+      const words = await blockedWords(db, now);
+      if (refuses(requestedHandle, words)) return reply({ error: 'Handle not allowed' }, 422);
+    }
+
+    const emailHash = await deriveEmailHash(normalizedEmail, env);
+    if (typeof env?.LIMIT?.limit === 'function') {
+      const emailLimit = await env.LIMIT.limit({ key: `email-otp:${emailHash}` });
+      if (!emailLimit?.success) {
+        return reply({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
+      }
+    }
+
+    const existingOtp = await db
+      .prepare('SELECT send_count, window_started_at FROM sync_email_otps WHERE email_hash = ?')
+      .bind(emailHash)
+      .first();
+
+    const inRateWindow = Boolean(existingOtp && now - existingOtp.window_started_at < EMAIL_OTP_RATE_WINDOW_MS);
+    if (inRateWindow && existingOtp.send_count >= EMAIL_OTP_MAX_SENDS_PER_WINDOW) {
+      const retryAfter = Math.max(1, Math.ceil((existingOtp.window_started_at + EMAIL_OTP_RATE_WINDOW_MS - now) / 1000));
+      return reply(
+        { error: 'Too many verification codes requested. Please wait before trying again.' },
+        429,
+        { 'Retry-After': String(retryAfter) },
+      );
+    }
+
+    const code = generateEmailOtpCode();
+    const codeSalt = randomHex(16);
+    const codeHash = await hashEmailOtpCode(code, codeSalt, emailHash);
+
+    let delivery;
+    try {
+      delivery = await deliverEmailOtp({
+        to: normalizedEmail,
+        code,
+        expiresInSeconds: EMAIL_OTP_TTL_SECONDS,
+        env,
+        fetchImpl,
+        sendEmail,
+      });
+    } catch {
+      return reply({ error: 'Failed to deliver verification email' }, 502);
+    }
+    if (delivery?.unconfigured) {
+      return reply({ error: 'Email verification is not configured on this server' }, 503);
+    }
+    if (!delivery?.ok) {
+      return reply({ error: 'Failed to deliver verification email' }, 502);
+    }
+
+    const nextWindowStart = inRateWindow ? existingOtp.window_started_at : now;
+    const nextSendCount = inRateWindow ? existingOtp.send_count + 1 : 1;
+    const expiresAt = now + EMAIL_OTP_TTL_MS;
+
+    await db
+      .prepare(
+        `INSERT INTO sync_email_otps(
+           email_hash, code_hash, code_salt, requested_handle, attempts, send_count, window_started_at, last_sent_at, created_at, expires_at
+         ) VALUES(?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+         ON CONFLICT(email_hash) DO UPDATE SET
+           code_hash = excluded.code_hash,
+           code_salt = excluded.code_salt,
+           requested_handle = excluded.requested_handle,
+           attempts = 0,
+           send_count = excluded.send_count,
+           window_started_at = excluded.window_started_at,
+           last_sent_at = excluded.last_sent_at,
+           created_at = excluded.created_at,
+           expires_at = excluded.expires_at`,
+      )
+      .bind(emailHash, codeHash, codeSalt, requestedHandle, nextSendCount, nextWindowStart, now, now, expiresAt)
+      .run();
+
+    return reply({
+      ok: true,
+      expiresInSeconds: EMAIL_OTP_TTL_SECONDS,
+    });
+  }
+
+  if (path === 'email/verify') {
+    if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+    if (!emailOtpEnabled) {
+      return reply({ error: 'Email verification is not configured on this server' }, 503);
+    }
+    const parsed = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+    if (!parsed.ok || !allowedKeysOnly(parsed.value, new Set(['email', 'code', 'handle', 'deviceLabel', 'platform']))) {
+      return reply({ error: 'Invalid verification payload' }, 400);
+    }
+    const normalizedEmail = normalizeEmail(parsed.value.email);
+    if (!normalizedEmail) {
+      return reply({ error: 'Please enter a valid email address' }, 400);
+    }
+    const cleanCode = normalizeEmailOtpCode(parsed.value.code);
+    if (!cleanCode) {
+      return reply({ error: 'Verification code must be 6 digits' }, 400);
+    }
+    const deviceLabel = sanitizeDeviceLabel(parsed.value.deviceLabel);
+    if (!deviceLabel) return reply({ error: 'Invalid device label' }, 400);
+    const platform = sanitizePlatform(parsed.value.platform);
+    if (!platform) return reply({ error: 'Invalid platform' }, 400);
+
+    const emailHash = await deriveEmailHash(normalizedEmail, env);
+    if (typeof env?.LIMIT?.limit === 'function') {
+      const verifyLimit = await env.LIMIT.limit({ key: `email-verify:${emailHash}` });
+      if (!verifyLimit?.success) {
+        return reply({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
+      }
+    }
+
+    const otpRow = await db
+      .prepare('SELECT code_hash, code_salt, requested_handle, attempts, expires_at FROM sync_email_otps WHERE email_hash = ?')
+      .bind(emailHash)
+      .first();
+
+    const effectiveSalt = typeof otpRow?.code_salt === 'string' && otpRow.code_salt.length >= 32 ? otpRow.code_salt : DUMMY_SALT_HEX;
+    const expectedHashHex = typeof otpRow?.code_hash === 'string' && otpRow.code_hash.length === 64 ? otpRow.code_hash : DUMMY_HASH_HEX;
+    const candidateHashHex = await hashEmailOtpCode(cleanCode, effectiveSalt, emailHash);
+    const candidateBytes = fromHex(candidateHashHex);
+    const expectedBytes = fromHex(expectedHashHex);
+    const hashMatched = Boolean(candidateBytes && expectedBytes && timingSafeEqualBytes(candidateBytes, expectedBytes));
+
+    if (!otpRow) {
+      return reply({ error: 'Invalid or expired verification code' }, 401);
+    }
+    if (otpRow.attempts >= EMAIL_OTP_MAX_ATTEMPTS && !otpRow.code_hash) {
+      return reply(
+        { error: 'Too many failed verification attempts. Please request a new code.', locked: true, attemptsRemaining: 0 },
+        429,
+      );
+    }
+    if (!otpRow.code_hash || !otpRow.code_salt || otpRow.expires_at <= now) {
+      if (otpRow.code_hash) {
+        await db
+          .prepare('UPDATE sync_email_otps SET code_hash = NULL, code_salt = NULL WHERE email_hash = ? AND expires_at <= ?')
+          .bind(emailHash, now)
+          .run();
+      }
+      return reply({ error: 'Invalid or expired verification code' }, 401);
+    }
+
+    if (!hashMatched) {
+      const updated = await db
+        .prepare(
+          `UPDATE sync_email_otps
+           SET attempts = attempts + 1,
+               code_hash = CASE WHEN attempts + 1 >= ? THEN NULL ELSE code_hash END,
+               code_salt = CASE WHEN attempts + 1 >= ? THEN NULL ELSE code_salt END
+           WHERE email_hash = ? AND code_hash IS NOT NULL AND expires_at > ? AND attempts < ?
+           RETURNING attempts`,
+        )
+        .bind(EMAIL_OTP_MAX_ATTEMPTS, EMAIL_OTP_MAX_ATTEMPTS, emailHash, now, EMAIL_OTP_MAX_ATTEMPTS)
+        .first();
+      const newAttempts = updated?.attempts ?? EMAIL_OTP_MAX_ATTEMPTS;
+      const attemptsRemaining = Math.max(0, EMAIL_OTP_MAX_ATTEMPTS - newAttempts);
+      if (newAttempts >= EMAIL_OTP_MAX_ATTEMPTS) {
+        return reply(
+          { error: 'Too many failed verification attempts. Please request a new code.', locked: true, attemptsRemaining: 0 },
+          429,
+        );
+      }
+      return reply({ error: 'Invalid verification code', attemptsRemaining }, 401);
+    }
+
+    let accountRow = await db
+      .prepare("SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE provider = 'email' AND provider_sub = ?")
+      .bind(emailHash)
+      .first();
+
+    let resolvedNewHandle = null;
+    if (!accountRow) {
+      const explicitHandle =
+        typeof parsed.value.handle === 'string' && parsed.value.handle.trim()
+          ? parsed.value.handle
+          : otpRow.requested_handle;
+      if (explicitHandle) {
+        const cleanHandle = validateHandle(explicitHandle);
+        if (!cleanHandle) return reply({ error: 'Handle must be 2 to 24 valid characters' }, 400);
+        const words = await blockedWords(db, now);
+        if (refuses(cleanHandle, words)) return reply({ error: 'Handle not allowed' }, 422);
+        const taken = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(cleanHandle).first();
+        if (taken) return reply({ error: 'Handle already taken' }, 409);
+        resolvedNewHandle = cleanHandle;
+      } else {
+        resolvedNewHandle = await resolveEmailHandle(db, normalizedEmail, now);
+      }
+    }
+
+    const consumed = await db
+      .prepare(
+        `UPDATE sync_email_otps
+         SET code_hash = NULL, code_salt = NULL, requested_handle = NULL
+         WHERE email_hash = ? AND code_hash = ? AND expires_at > ? AND attempts < ?
+         RETURNING email_hash`,
+      )
+      .bind(emailHash, otpRow.code_hash, now, EMAIL_OTP_MAX_ATTEMPTS)
+      .first();
+    if (!consumed) {
+      return reply({ error: 'Invalid or expired verification code' }, 401);
+    }
+
+    if (!accountRow) {
+      const accountId = randomHex(16);
+      const memberDigest = await deriveMemberDigest(accountId, env);
+      await db
+        .prepare(
+          `INSERT INTO sync_accounts(
+             id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
+           ) VALUES(?, ?, 'email', ?, NULL, NULL, NULL, ?, ?, ?)`,
+        )
+        .bind(accountId, resolvedNewHandle, emailHash, memberDigest, now, now)
+        .run();
+      accountRow = { id: accountId, handle: resolvedNewHandle, provider: 'email', avatar_url: null, created_at: now };
+    } else {
+      await db.prepare('UPDATE sync_accounts SET updated_at = ? WHERE id = ?').bind(now, accountRow.id).run();
+    }
 
     const issued = await issueDeviceSession(db, accountRow.id, deviceLabel, platform, now);
     if (issued.error) return reply({ error: issued.error }, issued.status);
@@ -749,7 +1441,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     if (req.method !== 'DELETE') return reply({ error: 'Method not allowed' }, 405, { Allow: 'DELETE' });
     const session = await authenticateSession(req, db, now);
     if (!session) return reply({ error: 'Unauthorized' }, 401);
-    const { id: accountId, memberDigest } = session.account;
+    const { id: accountId, memberDigest, provider, providerSub } = session.account;
     await db.batch([
       db.prepare('DELETE FROM league_results WHERE member = ?').bind(memberDigest),
       db.prepare('DELETE FROM league_members WHERE member = ?').bind(memberDigest),
@@ -762,6 +1454,13 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       db.prepare('DELETE FROM sync_devices WHERE account_id = ?').bind(accountId),
       db.prepare('DELETE FROM sync_accounts WHERE id = ?').bind(accountId),
     ]);
+    if (provider === 'email' && providerSub) {
+      try {
+        await db.prepare('DELETE FROM sync_email_otps WHERE email_hash = ?').bind(providerSub).run();
+      } catch {
+        // Legacy DB without sync_email_otps table.
+      }
+    }
     return reply({ ok: true, deleted: true });
   }
 

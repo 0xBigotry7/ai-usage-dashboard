@@ -1,8 +1,10 @@
-import { publisherTime } from './evidence.mjs';
+import { freshSignalInput, publisherTime } from './evidence.mjs';
 
 const DAY = 86_400_000;
 export const MODEL_MAX_AGE = DAY / 2;
 const WINDOW_DAYS = 90;
+const OFFICIAL_SIGNAL_FLOOR = 70;
+const OFFICIAL_SI_SCHEDULE_CONFIDENCE = 85;
 
 // These horizons start at the publisher's model run, never at the time the
 // Worker rechecks the feed. Retire estimates halfway through the first horizon.
@@ -81,7 +83,101 @@ function antigravityHistory(ai, nowMs) {
   );
 }
 
-export function buildForecasts(raw, nowMs) {
+function applyOfficialAnnouncements(best, raw, nowMs, events) {
+  const announcements = new Map();
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event || event.conflict || event.observedAt != null || event.kind !== "full" || !event.scheduledAt) continue;
+    const scheduledMs = publisherTime(event.scheduledAt);
+    if (!Number.isFinite(scheduledMs) || scheduledMs <= nowMs || scheduledMs > nowMs + 2 * DAY) continue;
+    const score = Number.isInteger(event.signalScore) && event.signalScore >= OFFICIAL_SIGNAL_FLOOR
+      ? event.signalScore
+      : (event.provider !== "codex" && Array.isArray(event.sources) && event.sources.includes("si")
+        ? OFFICIAL_SI_SCHEDULE_CONFIDENCE : null);
+    if (score == null || score > 100) continue;
+    const hoursUntil = (scheduledMs - nowMs) / 3_600_000;
+    const prev = announcements.get(event.provider);
+    if (!prev || score > prev.score || (score === prev.score && scheduledMs < prev.scheduledMs)) {
+      announcements.set(event.provider, {
+        provider: event.provider,
+        score,
+        scheduledMs,
+        within24h: hoursUntil <= 24,
+        asOf: event.announcedAt,
+      });
+    }
+  }
+
+  // Fallback for a live, un-observed official Codex promise in "announced" mode
+  // when upstream omitted a parseable deadline time.
+  if (!announcements.has("codex")) {
+    const outlook = raw?.odds?.reset_outlook;
+    const signal = raw?.odds?.official_signal;
+    const alert = raw?.odds?.latest_alert;
+    const signalType = signal?.signal_type;
+    const announcedMs = publisherTime(signal?.at);
+    const alreadyObserved = (Array.isArray(events) ? events : []).some(
+      (e) => e?.provider === "codex" && e.id === `codex:x:${signal?.tweet_id}` && e.observedAt != null,
+    );
+    if (outlook?.mode === "announced" && signal?.kind === "signal" &&
+        (signalType === "dated_commitment" || signalType === "promise") &&
+        !signal.corrected && !signal.retracted && !alert?.corrected && !alert?.retracted &&
+        (alert?.state == null || alert.state === "active") &&
+        freshSignalInput(raw?.odds?.updated_at, nowMs) &&
+        Number.isFinite(announcedMs) && nowMs - announcedMs >= -5 * 60_000 && nowMs - announcedMs <= DAY &&
+        !alreadyObserved) {
+      const scoreVal = Number.isInteger(signal.score?.value) ? signal.score.value : 0;
+      const floorVal = Number.isInteger(outlook.probabilities?.commitment_floor_percent)
+        ? outlook.probabilities.commitment_floor_percent : 0;
+      const score = Math.min(100, Math.max(scoreVal, floorVal));
+      if (score >= OFFICIAL_SIGNAL_FLOOR) {
+        const text = typeof signal.summary === "string" ? signal.summary : "";
+        const within24h = /\b(?:today|tonight|tomorrow)\b/i.test(text);
+        announcements.set("codex", {
+          provider: "codex",
+          score,
+          scheduledMs: announcedMs + DAY,
+          within24h,
+          asOf: new Date(announcedMs).toISOString(),
+        });
+      }
+    }
+  }
+
+  for (const [provider, ann] of announcements) {
+    const base = best.get(provider);
+    if (base) {
+      const histP24 = base.p24;
+      const histP48 = base.p48;
+      const p24 = ann.within24h ? Math.max(histP24, ann.score) : histP24;
+      const p48 = Math.max(histP48, ann.score, p24);
+      best.set(provider, {
+        ...base,
+        p24,
+        p48,
+        lowConfidence: false,
+        basis: "official_announcement",
+        historicalP24: histP24,
+        historicalP48: histP48,
+      });
+    } else if (Number.isFinite(publisherTime(ann.asOf))) {
+      const p24 = ann.within24h ? ann.score : 0;
+      const p48 = ann.score;
+      best.set(provider, {
+        provider,
+        asOf: ann.asOf,
+        p24,
+        p48,
+        scope: "full",
+        source: provider === "codex" ? "codex" : "ai",
+        lowConfidence: false,
+        samples: null,
+        basis: "official_announcement",
+      });
+    }
+  }
+}
+
+export function buildForecasts(raw, nowMs, events = []) {
   if (!Number.isFinite(nowMs)) return [];
   const best = new Map();
   function consider(item) {
@@ -94,5 +190,6 @@ export function buildForecasts(raw, nowMs) {
     for (const row of raw.forecast.forecasts.slice(0, 512)) consider(aiForecast(row, nowMs));
   }
   consider(antigravityHistory(raw?.ai, nowMs));
+  applyOfficialAnnouncements(best, raw, nowMs, events);
   return Array.from(best.values());
 }
