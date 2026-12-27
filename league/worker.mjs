@@ -1,5 +1,7 @@
+import { handleAuthRequest } from './accounts.mjs';
 import { circles, readJsonBody } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
+import { handleSyncRequest } from './sync.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
 const minimum = 20;
@@ -121,6 +123,16 @@ const leagueWorker = {
       .bind(cutoff(Date.now()))
       .run();
     await env.LEAGUE.prepare('DELETE FROM league_results WHERE updated < ?').bind(Date.now()-90*86400000).run();
+    try {
+      const now = Date.now();
+      await env.LEAGUE.batch([
+        env.LEAGUE.prepare('DELETE FROM sync_sessions WHERE expires_at <= ?').bind(now),
+        env.LEAGUE.prepare('DELETE FROM sync_oauth_states WHERE expires_at <= ?').bind(now),
+        env.LEAGUE.prepare('DELETE FROM sync_oauth_handoffs WHERE expires_at <= ?').bind(now),
+      ]);
+    } catch {
+      // Optional cloud-sync migration may not be applied on legacy deployments.
+    }
   },
   async fetch(req, env) {
     const reads = ['GET', 'HEAD'].includes(req.method);
@@ -134,6 +146,44 @@ const leagueWorker = {
     };
     const reply = (payload, status = 200, more) =>
       new Response(JSON.stringify(payload), { status, headers: { ...headers, ...more } });
+    const url = new URL(req.url);
+    const isAuth = url.pathname.startsWith('/v1/auth/');
+    const isSync = url.pathname.startsWith('/v1/sync/');
+    if (isAuth || isSync) {
+      const isOAuthRedirect =
+        req.method === 'GET' &&
+        (url.pathname === '/v1/auth/github/start' || url.pathname === '/v1/auth/github/callback');
+      if (!isOAuthRedirect) {
+        if (origin) {
+          if (!isAllowedLoopbackOrigin(origin)) return reply({ error: 'Origin not allowed' }, 403);
+          headers['Access-Control-Allow-Origin'] = origin;
+          headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+          headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS';
+        } else {
+          const site = String(req.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+          if (site === 'cross-site') return reply({ error: 'Origin not allowed' }, 403);
+        }
+        if (req.method === 'OPTIONS') {
+          if (!isAllowedLoopbackOrigin(origin)) return reply({ error: 'Origin not allowed' }, 403);
+          return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Max-Age': '86400' } });
+        }
+      }
+      if (!env.LEAGUE || !env.LIMIT) return reply({ error: 'Service not configured' }, 503);
+      const { success } = await env.LIMIT.limit({
+        key: limitKey(req.headers.get('CF-Connecting-IP') || 'unknown'),
+      });
+      if (!success) return reply({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
+      const now = Date.now();
+      try {
+        return isAuth
+          ? await handleAuthRequest({ req, url, env, db: env.LEAGUE, now, reply })
+          : await handleSyncRequest({ req, url, db: env.LEAGUE, now, reply });
+      } catch (error) {
+        if (String(error).includes('UNIQUE constraint')) return reply({ error: 'Handle or resource already in use' }, 409);
+        if (error instanceof SyntaxError) return reply({ error: 'Invalid payload' }, 400);
+        return reply({ error: 'Cloud sync unavailable' }, 503);
+      }
+    }
     if (!isAllowedLoopbackOrigin(origin))
       return reply({ error: 'Origin not allowed' }, 403);
     headers['Access-Control-Allow-Origin'] = origin;
@@ -142,7 +192,6 @@ const leagueWorker = {
     // A day, so that a read with a key is not preceded by a preflight every time.
     if (req.method === 'OPTIONS')
       return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Max-Age': '86400' } });
-    const url = new URL(req.url);
     const circle = url.pathname.startsWith('/v1/circles/');
     if (!circle && url.pathname !== '/v1/league') return reply({ error: 'Not found' }, 404);
     if (!env.LEAGUE || !env.LIMIT) return reply({ error: 'Service not configured' }, 503);
