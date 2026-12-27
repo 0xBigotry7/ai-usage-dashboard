@@ -11,6 +11,8 @@
  *   status           Print live AI quotas, pace, reset times, balances, and
  *                    today's tokens from the running local collector.
  *   doctor           Run read-only local health and security checks.
+ *   inspect-outbound Show the exact dry-run JSON payload and privacy audit
+ *                    for Cloud Sync without sending any network request.
  *
  * Dependency-free by design: node builtins only.
  */
@@ -70,12 +72,17 @@ Commands:
                today's tokens from the running local collector (read-only).
   doctor       Check Node.js, collector port 4317, ~/.usage-hub/env permissions,
                and detected local tools (read-only, prints no secrets).
+  inspect-outbound
+               Inspect and privacy-audit the exact JSON payload Cloud Sync
+               would upload (live dry-run preview + recent uploads; works
+               offline even when the collector is not running).
 
 Options:
   -h, --help       Show this help.
   -v, --version    Print the package version.
       --no-open    start: do not open the browser.
-      --json       status/doctor: output machine-readable JSON.
+      --json       status/doctor/inspect-outbound: output machine-readable JSON.
+      --port <n>   inspect-outbound: collector loopback port (default 4317).
 
 Environment:
   PORT                    Dashboard HTTP port (default 3000).
@@ -548,6 +555,25 @@ async function runDoctorCommand({ json }) {
   process.exit(report.ok ? 0 : 1);
 }
 
+async function runInspectOutboundCommand({ json, port }) {
+  const collectorPort = port ?? portFromEnvironment("USAGE_HUB_PORT", 4317);
+  const { formatOutboundInspection, runInspectOutbound } = await import(
+    "../collector/outbound-inspector.mjs"
+  );
+  const { report, source, collectorUrl } = await runInspectOutbound({
+    collectorPort,
+    env: process.env,
+  });
+  if (json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(
+      formatOutboundInspection(report, { source, collectorUrl }),
+    );
+  }
+  process.exit(report?.audit?.passed ? 0 : 1);
+}
+
 const args = parseCliArgs(process.argv.slice(2));
 if (args.error) {
   console.error(`ai-usage-hub: ${args.error}`);
@@ -575,4 +601,6 @@ if (args.command === "start") {
   await runStatusCommand(args);
 } else if (args.command === "doctor") {
   await runDoctorCommand(args);
+} else if (args.command === "inspect-outbound") {
+  await runInspectOutboundCommand(args);
 }

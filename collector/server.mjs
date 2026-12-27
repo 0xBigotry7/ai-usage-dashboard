@@ -14,6 +14,11 @@ import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
 import { createCloudSyncClient, handleCloudSyncRequest } from "./cloud-sync.mjs";
+import {
+  handleOutboundInspectorRequest,
+  recordOutboundUpload,
+  wrapCloudSyncFetch,
+} from "./outbound-inspector.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
@@ -62,7 +67,10 @@ await loadPrivateEnvironment();
 // port never touches or contends on ~/.usage-hub/usage.db.
 let history = null;
 let leagueCheckpoint = null;
-const cloudSync = createCloudSyncClient({ env: process.env });
+const cloudSync = createCloudSyncClient({
+  env: process.env,
+  fetchImpl: wrapCloudSyncFetch(),
+});
 let latest = {
   generatedAt: null,
   collector: {
@@ -98,20 +106,37 @@ async function pushRemoteSnapshot(snapshot, { url, token }) {
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) {
     throw new Error("Cloud sync URL must use credential-free HTTPS");
   }
-  const response = await fetch(endpoint, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
-    },
-    body: JSON.stringify(outboundSnapshot(snapshot)),
-    signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
-  });
-  await response.body?.cancel?.().catch(() => {});
-  if (!response.ok) {
-    throw new Error(`Cloud sync returned HTTP ${response.status}`);
+  const outgoing = outboundSnapshot(snapshot);
+  const body = JSON.stringify(outgoing);
+  const bytes = Buffer.byteLength(body, "utf8");
+  let status = 0;
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
+      },
+      body,
+      signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
+    });
+    status = response.status;
+    await response.body?.cancel?.().catch(() => {});
+    if (!response.ok) {
+      throw new Error(`Cloud sync returned HTTP ${response.status}`);
+    }
+  } finally {
+    recordOutboundUpload({
+      at: new Date().toISOString(),
+      destination: `${endpoint.origin}${endpoint.pathname}`,
+      kind: "cloud_snapshot_push",
+      bytes,
+      status,
+      summary: `${outgoing.providers.length} provider snapshots`,
+      payload: outgoing,
+    });
   }
 }
 
@@ -347,6 +372,15 @@ const server = createServer(async (request, response) => {
   if (await handleCloudSyncRequest(request, response, {
     client: cloudSync,
     readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
+    allowedOrigins: ALLOWED_BROWSER_ORIGINS,
+  })) {
+    return;
+  }
+
+  if (await handleOutboundInspectorRequest(request, response, {
+    env: process.env,
+    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
+    getCloudSyncStatus: () => cloudSync.getStatus(),
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;

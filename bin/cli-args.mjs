@@ -15,6 +15,7 @@ export const CLI_COMMANDS = [
   "configure",
   "status",
   "doctor",
+  "inspect-outbound",
 ];
 
 /**
@@ -56,7 +57,7 @@ export function meetsNodeRequirement(actual, minimum = MINIMUM_NODE_VERSION) {
 /**
  * Parse CLI argv (already stripped of the node binary and script path).
  *
- * Returns `{ command, commandArgs, help, version, open, json, error }` where
+ * Returns `{ command, commandArgs, help, version, open, json, port, error }` where
  * `error` is a message string when the input is invalid, and `command`
  * defaults to "start". Only the `configure` command accepts extra positional arguments;
  * they are returned untouched in `commandArgs`.
@@ -93,6 +94,7 @@ export function parseCliArgs(argv) {
         version: { type: "boolean", short: "v", default: false },
         "no-open": { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        port: { type: "string" },
       },
       allowPositionals: true,
       strict: true,
@@ -105,6 +107,7 @@ export function parseCliArgs(argv) {
       version: false,
       open: true,
       json: false,
+      port: null,
       // Node's own sentence for this goes on to explain "--", which no
       // command here takes.
       error:
@@ -125,6 +128,7 @@ export function parseCliArgs(argv) {
     version: Boolean(values.version),
     open: !values["no-open"],
     json: Boolean(values.json),
+    port: null,
     error: null,
   };
   if (positionals.length > 0) {
@@ -154,10 +158,30 @@ export function parseCliArgs(argv) {
       result.error = "--no-open is only supported with the start command";
       return result;
     }
-    if (values.json && result.command !== "doctor" && result.command !== "status") {
+    if (
+      values.json &&
+      result.command !== "doctor" &&
+      result.command !== "status" &&
+      result.command !== "inspect-outbound"
+    ) {
       result.command = null;
-      result.error = "--json is only supported with the status and doctor commands";
+      result.error = "--json is only supported with the status, doctor, and inspect-outbound commands";
       return result;
+    }
+    if (values.port !== undefined) {
+      if (result.command !== "inspect-outbound") {
+        result.command = null;
+        result.error = "--port is only supported with the inspect-outbound command";
+        return result;
+      }
+      const trimmedPort = values.port.trim();
+      const parsedPort = /^\d+$/.test(trimmedPort) ? Number(trimmedPort) : NaN;
+      if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        result.command = null;
+        result.error = `--port must be a whole number from 1 to 65535, not "${values.port}"`;
+        return result;
+      }
+      result.port = parsedPort;
     }
   }
 
