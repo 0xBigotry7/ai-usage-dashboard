@@ -439,8 +439,71 @@ struct CardOrderList: View {
     }
 }
 
+// Privacy & network mode summary row inside Settings › General.
+struct PrivacyNetworkModeSettingsView: View {
+    let mode: PrivacyNetworkMode
+    let openModePicker: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(mode.tint.opacity(dark ? 0.2 : 0.13))
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(mode.tint)
+            }
+            .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(mode.title)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(mode.badge)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(mode == .localAndFeeds ? Color.accentColor : Color.secondary)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule().fill(
+                                mode == .localAndFeeds
+                                    ? Color.accentColor.opacity(dark ? 0.2 : 0.12)
+                                    : Color.primary.opacity(dark ? 0.08 : 0.055)
+                            )
+                        )
+                }
+                Text(mode.footnote)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(tr("Change mode…")) {
+                openModePicker()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+}
+
 // Opt-in Cloud Sync & Multi-Device section inside Settings › General.
 struct CloudSyncSettingsView: View {
+    private enum AuthChannel: String, CaseIterable, Identifiable {
+        case recoveryCode, emailOtp
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .recoveryCode: return tr("Recovery Code")
+            case .emailOtp: return tr("Email 6-Digit Code")
+            }
+        }
+    }
+
     private enum SetupMode: String, CaseIterable, Identifiable {
         case create, link
         var id: String { rawValue }
@@ -452,14 +515,35 @@ struct CloudSyncSettingsView: View {
         }
     }
 
+    private enum OAuthProvider: String, Identifiable {
+        case github, google
+        var id: String { rawValue }
+        var name: String {
+            switch self {
+            case .github: return "GitHub"
+            case .google: return "Google"
+            }
+        }
+    }
+
     @ObservedObject var client: CloudSyncClient
     @Environment(\.colorScheme) private var colorScheme
+    @State private var channel: AuthChannel = .recoveryCode
     @State private var mode: SetupMode = .create
     @State private var handleInput = ""
-    @State private var deviceNameInput = CloudSyncClient.defaultDeviceName
+    @State private var deviceNameInput = ProcessInfo.processInfo.arguments.contains("--demo") ? "MacBook Pro" : CloudSyncClient.defaultDeviceName
     @State private var recoveryCodeInput = ""
+    @State private var emailInput = ""
+    @State private var emailHandleInput = ""
+    @State private var emailCodeInput = ""
+    @State private var activeOAuth: OAuthProvider?
+    @State private var oauthHandoffCode = ""
     @State private var copiedCode = false
     @State private var confirmDelete = false
+    @State private var showInspector = false
+
+    private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+    private var defaultDevicePlaceholder: String { isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName }
 
     init(client: CloudSyncClient = .shared) {
         self.client = client
@@ -484,28 +568,44 @@ struct CloudSyncSettingsView: View {
             }
 
             if !client.serviceAvailable {
-                HStack(spacing: 8) {
-                    Image(systemName: "cloud.slash")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Text(tr("Cloud Sync is not available on this collector version yet."))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 6)
-                    Button(tr("Retry")) {
-                        Task { await client.refreshStatus() }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "cloud.slash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Text(tr("Cloud Sync is not available on this collector version yet."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button(tr("Retry")) {
+                            Task { await client.refreshStatus() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(client.isLoading)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(client.isLoading)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+
+                    inspectOutboundButton
                 }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
             } else if client.status.connected {
                 connectedView(dark: dark)
             } else {
                 disconnectedForm(dark: dark)
+            }
+
+            if let info = client.infoMessage, !info.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(info)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             if let error = client.errorMessage, !error.isEmpty {
@@ -515,6 +615,11 @@ struct CloudSyncSettingsView: View {
         .task {
             await client.refreshStatus()
         }
+        .sheet(isPresented: $showInspector) {
+            OutboundInspectorView(isDemo: isDemo)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        }
         .alert(tr("Delete your cloud account?"), isPresented: $confirmDelete) {
             Button(tr("Cancel"), role: .cancel) {}
             Button(tr("Delete"), role: .destructive) {
@@ -523,6 +628,17 @@ struct CloudSyncSettingsView: View {
         } message: {
             Text(tr("This permanently removes your synced history and linked devices from the cloud. Local logs on this Mac are untouched."))
         }
+    }
+
+    private var inspectOutboundButton: some View {
+        Button {
+            showInspector = true
+        } label: {
+            Label(tr("Inspect outbound data"), systemImage: "doc.text.magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     private func recoveryCodeCallout(_ code: String, dark: Bool) -> some View {
@@ -577,18 +693,62 @@ struct CloudSyncSettingsView: View {
     }
 
     private func disconnectedForm(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                ChoiceStrip(
+                    options: AuthChannel.allCases,
+                    selected: channel,
+                    title: \.title,
+                    help: \.title,
+                    choose: {
+                        channel = $0
+                        client.errorMessage = nil
+                        client.infoMessage = nil
+                    }
+                )
+                .font(.system(size: 11.5))
+
+                Spacer(minLength: 6)
+
+                inspectOutboundButton
+            }
+
+            if channel == .recoveryCode {
+                recoveryCodeChannelView(dark: dark)
+            } else {
+                emailOtpChannelView(dark: dark)
+            }
+
+            if client.providers.hasOAuthProviders {
+                oauthProvidersSection(dark: dark)
+            }
+        }
+    }
+
+    private func recoveryCodeChannelView(dark: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ChoiceStrip(
-                options: SetupMode.allCases,
-                selected: mode,
-                title: \.title,
-                help: \.title,
-                choose: {
-                    mode = $0
-                    client.errorMessage = nil
-                }
-            )
-            .font(.system(size: 11.5))
+            HStack(spacing: 8) {
+                Text(tr("Fastest · No email needed · Direct connect"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(PageTint.payAsYouGo)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.17 : 0.11)))
+
+                Spacer(minLength: 6)
+
+                ChoiceStrip(
+                    options: SetupMode.allCases,
+                    selected: mode,
+                    title: \.title,
+                    help: \.title,
+                    choose: {
+                        mode = $0
+                        client.errorMessage = nil
+                    }
+                )
+                .font(.system(size: 11))
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 fieldRow(tr("Handle")) {
@@ -605,7 +765,7 @@ struct CloudSyncSettingsView: View {
                     }
                 }
                 fieldRow(tr("Device name")) {
-                    TextField(CloudSyncClient.defaultDeviceName, text: $deviceNameInput)
+                    TextField(defaultDevicePlaceholder, text: $deviceNameInput)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 260)
                 }
@@ -636,6 +796,233 @@ struct CloudSyncSettingsView: View {
                 .disabled(client.isMutating || CloudSyncClient.normalizedHandle(handleInput).isEmpty
                           || (mode == .link && recoveryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 Spacer()
+            }
+        }
+    }
+
+    private func emailOtpChannelView(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !client.providers.emailOtp {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "envelope.badge.shield.half.filled")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 1)
+                    Text(tr("Email sign-in is not configured on this sync server yet. Use Recovery Code for instant setup without an email."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+            } else if let sentEmail = client.emailOtpSentTo {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text(tr("Enter the 6-digit code sent to %@", sentEmail))
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                        Button(tr("Use another email")) {
+                            emailCodeInput = ""
+                            client.resetEmailOtp()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    }
+                    fieldRow(tr("6-digit code")) {
+                        TextField("000000", text: $emailCodeInput)
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 180)
+                    }
+                    fieldRow(tr("Device name")) {
+                        TextField(defaultDevicePlaceholder, text: $deviceNameInput)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            await client.verifyEmailOtp(
+                                email: sentEmail,
+                                code: emailCodeInput,
+                                handle: emailHandleInput,
+                                deviceName: deviceNameInput
+                            )
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if client.isMutating { ProgressView().controlSize(.mini) }
+                            Text(tr("Verify & connect"))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(client.isMutating || emailCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Button(tr("Resend code")) {
+                        Task { await client.startEmailOtp(email: sentEmail, handle: emailHandleInput) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(client.isMutating)
+
+                    Spacer()
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    fieldRow(tr("Email")) {
+                        TextField("you@example.com", text: $emailInput)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                    fieldRow(tr("Handle (optional)")) {
+                        TextField("@handle", text: $emailHandleInput)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            await client.startEmailOtp(email: emailInput, handle: emailHandleInput)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if client.isMutating { ProgressView().controlSize(.mini) }
+                            Text(tr("Send 6-digit code"))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(client.isMutating || !emailInput.contains("@"))
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private func oauthProvidersSection(dark: Bool) -> some View {
+        let hairline = Color.primary.opacity(dark ? 0.14 : 0.10)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Rectangle().fill(hairline).frame(height: 1)
+                Text(tr("or continue with"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                Rectangle().fill(hairline).frame(height: 1)
+            }
+
+            HStack(spacing: 8) {
+                if client.providers.github, let githubURL = client.providers.githubStartUrl {
+                    Button {
+                        activeOAuth = .github
+                        client.errorMessage = nil
+                        if !isDemo { NSWorkspace.shared.open(githubURL) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if let image = BrandAssets.image(for: "github") {
+                                Image(nsImage: image)
+                                    .renderingMode(.template)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 13, height: 13)
+                            } else {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(tr("Continue with GitHub"))
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if client.providers.google, let googleURL = client.providers.googleStartUrl {
+                    Button {
+                        activeOAuth = .google
+                        client.errorMessage = nil
+                        if !isDemo { NSWorkspace.shared.open(googleURL) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "g.circle.fill")
+                                .font(.system(size: 12.5))
+                            Text(tr("Continue with Google"))
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            if let provider = activeOAuth {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text(tr("Paste the handoff code from %@", provider.name))
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                        Button(tr("Cancel")) {
+                            activeOAuth = nil
+                            oauthHandoffCode = ""
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    }
+                    fieldRow(tr("Handoff code")) {
+                        TextField("handoff-…", text: $oauthHandoffCode)
+                            .font(.system(size: 12, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                    fieldRow(tr("Device name")) {
+                        TextField(defaultDevicePlaceholder, text: $deviceNameInput)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                    HStack(spacing: 10) {
+                        Button {
+                            Task {
+                                switch provider {
+                                case .github:
+                                    await client.exchangeGitHub(handoffCode: oauthHandoffCode, deviceName: deviceNameInput)
+                                case .google:
+                                    await client.exchangeGoogle(handoffCode: oauthHandoffCode, deviceName: deviceNameInput)
+                                }
+                                if client.status.connected {
+                                    activeOAuth = nil
+                                    oauthHandoffCode = ""
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if client.isMutating { ProgressView().controlSize(.mini) }
+                                Text(tr("Finish %@ sign-in", provider.name))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(client.isMutating || oauthHandoffCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Spacer()
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
             }
         }
     }
@@ -738,6 +1125,8 @@ struct CloudSyncSettingsView: View {
             Divider().opacity(0.45)
 
             HStack(spacing: 10) {
+                inspectOutboundButton
+
                 Button(tr("Disconnect")) {
                     Task { await client.disconnect() }
                 }

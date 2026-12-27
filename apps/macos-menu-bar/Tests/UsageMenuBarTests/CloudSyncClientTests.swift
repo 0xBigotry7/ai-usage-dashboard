@@ -197,6 +197,137 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertFalse(client.status.connected)
         XCTAssertTrue(calls.values.contains { $0.hasPrefix("POST /api/cloud-sync/disconnect") && $0.contains("deleteCloudAccount") })
     }
+
+    func testProvidersDecodingAndTrustedURLFiltering() throws {
+        let json = """
+        {
+          "origin": "https://league-api.sailinglabs.ai",
+          "recoveryCode": true,
+          "github": true,
+          "google": true,
+          "emailOtp": true,
+          "githubStartUrl": "https://league-api.sailinglabs.ai/v1/auth/github/start",
+          "googleStartUrl": "javascript:alert(1)"
+        }
+        """
+        let decoded = try JSONDecoder().decode(CloudSyncProviders.self, from: Data(json.utf8))
+        XCTAssertTrue(decoded.recoveryCode)
+        XCTAssertTrue(decoded.github)
+        XCTAssertTrue(decoded.google)
+        XCTAssertTrue(decoded.emailOtp)
+        XCTAssertEqual(decoded.githubStartUrl?.absoluteString, "https://league-api.sailinglabs.ai/v1/auth/github/start")
+        // Unsafe scheme is rejected.
+        XCTAssertNil(decoded.googleStartUrl)
+        XCTAssertTrue(decoded.hasOAuthProviders)
+    }
+
+    func testRefreshStatusFetchesProvidersAndFallsBackToRecoveryOnlyOn404() async {
+        let client = CloudSyncClient(isDemo: false) { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Usage-Hub-Local"), "sync")
+            let url = request.url!
+            switch request.url?.path {
+            case "/api/cloud-sync/status":
+                return (Data(#"{"connected":false}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "/api/cloud-sync/providers":
+                return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            default:
+                return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        await client.refreshStatus()
+        XCTAssertTrue(client.serviceAvailable)
+        XCTAssertTrue(client.hasLoadedStatus)
+        XCTAssertEqual(client.providers, .recoveryOnly)
+        XCTAssertNil(client.errorMessage)
+    }
+
+    func testFourChannelAuthFlowsSendCsrfHeaderAndUpdateStatus() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Usage-Hub-Local"), "sync")
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            let bodyText = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            calls.record("\(method) \(path) \(bodyText)")
+            let url = request.url!
+            switch "\(method) \(path)" {
+            case "GET /api/cloud-sync/status":
+                return (Data(#"{"connected":false}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "GET /api/cloud-sync/providers":
+                let body = """
+                {
+                  "origin": "https://league-api.sailinglabs.ai",
+                  "recoveryCode": true,
+                  "github": true,
+                  "google": true,
+                  "emailOtp": true,
+                  "githubStartUrl": "https://league-api.sailinglabs.ai/v1/auth/github/start",
+                  "googleStartUrl": "https://league-api.sailinglabs.ai/v1/auth/google/start"
+                }
+                """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "POST /api/cloud-sync/github/exchange":
+                let body = """
+                {"ok":true,"status":{"connected":true,"handle":"ghuser","deviceId":"d-gh","deviceLabel":"MacBook","devices":[]}}
+                """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "POST /api/cloud-sync/google/exchange":
+                let body = """
+                {"ok":true,"status":{"connected":true,"handle":"guser","deviceId":"d-g","deviceLabel":"MacBook","devices":[]}}
+                """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "POST /api/cloud-sync/email/start":
+                return (Data(#"{"ok":true}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "POST /api/cloud-sync/email/verify":
+                let body = """
+                {
+                  "ok": true,
+                  "recoveryCode": "SYNC-EMAIL-9999",
+                  "status": {"connected": true, "handle": "mailuser", "deviceId": "d-mail", "deviceLabel": "Studio", "devices": []}
+                }
+                """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            default:
+                return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+
+        await client.refreshStatus()
+        XCTAssertTrue(client.providers.github)
+        XCTAssertTrue(client.providers.google)
+        XCTAssertTrue(client.providers.emailOtp)
+
+        // Validation guards.
+        await client.exchangeGitHub(handoffCode: "   ", deviceName: "MacBook")
+        XCTAssertNotNil(client.errorMessage)
+        await client.startEmailOtp(email: "not-an-email", handle: "")
+        XCTAssertNotNil(client.errorMessage)
+
+        // GitHub OAuth handoff exchange.
+        await client.exchangeGitHub(handoffCode: "gh-handoff-123", deviceName: "MacBook")
+        XCTAssertTrue(client.status.connected)
+        XCTAssertEqual(client.status.displayHandle, "@ghuser")
+        XCTAssertTrue(calls.values.contains { $0.contains("POST /api/cloud-sync/github/exchange") && $0.contains("gh-handoff-123") })
+
+        // Google OAuth handoff exchange.
+        await client.exchangeGoogle(handoffCode: "google-handoff-456", deviceName: "MacBook")
+        XCTAssertTrue(client.status.connected)
+        XCTAssertEqual(client.status.displayHandle, "@guser")
+        XCTAssertTrue(calls.values.contains { $0.contains("POST /api/cloud-sync/google/exchange") && $0.contains("google-handoff-456") })
+
+        // Email 6-digit OTP start + verify.
+        await client.startEmailOtp(email: "dev@example.com", handle: "@mailuser")
+        XCTAssertEqual(client.emailOtpSentTo, "dev@example.com")
+        XCTAssertNotNil(client.infoMessage)
+        XCTAssertNil(client.errorMessage)
+
+        await client.verifyEmailOtp(email: "dev@example.com", code: "123456", handle: "@mailuser", deviceName: "Studio")
+        XCTAssertNil(client.emailOtpSentTo)
+        XCTAssertTrue(client.status.connected)
+        XCTAssertEqual(client.status.displayHandle, "@mailuser")
+        XCTAssertEqual(client.pendingRecoveryCode, "SYNC-EMAIL-9999")
+        XCTAssertTrue(calls.values.contains { $0.contains("POST /api/cloud-sync/email/verify") && $0.contains("123456") })
+    }
 }
 
 private final class CallRecorder: @unchecked Sendable {

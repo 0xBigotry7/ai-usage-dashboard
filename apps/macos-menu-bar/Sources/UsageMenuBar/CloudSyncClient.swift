@@ -123,6 +123,75 @@ extension CloudSyncStatus: Decodable {
     }
 }
 
+struct CloudSyncProviders: Equatable, Sendable {
+    let origin: String?
+    let recoveryCode: Bool
+    let github: Bool
+    let google: Bool
+    let emailOtp: Bool
+    let githubStartUrl: URL?
+    let googleStartUrl: URL?
+
+    var hasOAuthProviders: Bool {
+        (github && githubStartUrl != nil) || (google && googleStartUrl != nil)
+    }
+
+    static let recoveryOnly = CloudSyncProviders(
+        origin: nil,
+        recoveryCode: true,
+        github: false,
+        google: false,
+        emailOtp: false,
+        githubStartUrl: nil,
+        googleStartUrl: nil
+    )
+
+    static let demo = CloudSyncProviders(
+        origin: "https://league-api.sailinglabs.ai",
+        recoveryCode: true,
+        github: true,
+        google: true,
+        emailOtp: true,
+        githubStartUrl: URL(string: "https://league-api.sailinglabs.ai/v1/auth/github/start"),
+        googleStartUrl: URL(string: "https://league-api.sailinglabs.ai/v1/auth/google/start")
+    )
+
+    static func trustedStartURL(_ raw: String?) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw),
+              let host = url.host?.lowercased()
+        else { return nil }
+        if url.scheme == "https" { return url }
+        if url.scheme == "http", ["127.0.0.1", "localhost", "::1"].contains(host) { return url }
+        return nil
+    }
+}
+
+extension CloudSyncProviders: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case origin
+        case recoveryCode, recovery_code
+        case github
+        case google
+        case emailOtp, email_otp
+        case githubStartUrl, github_start_url
+        case googleStartUrl, google_start_url
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.origin = try container.decodeFirst(String.self, forKeys: [.origin])
+        self.recoveryCode = try container.decodeFirst(Bool.self, forKeys: [.recoveryCode, .recovery_code]) ?? true
+        self.github = try container.decodeFirst(Bool.self, forKeys: [.github]) ?? false
+        self.google = try container.decodeFirst(Bool.self, forKeys: [.google]) ?? false
+        self.emailOtp = try container.decodeFirst(Bool.self, forKeys: [.emailOtp, .email_otp]) ?? false
+        let rawGitHub = try container.decodeFirst(String.self, forKeys: [.githubStartUrl, .github_start_url])
+        let rawGoogle = try container.decodeFirst(String.self, forKeys: [.googleStartUrl, .google_start_url])
+        self.githubStartUrl = Self.trustedStartURL(rawGitHub)
+        self.googleStartUrl = Self.trustedStartURL(rawGoogle)
+    }
+}
+
 struct CloudSyncRegisterResponse: Equatable, Sendable {
     let recoveryCode: String?
     let status: CloudSyncStatus?
@@ -160,10 +229,14 @@ final class CloudSyncClient: ObservableObject {
     private let isDemo: Bool
 
     @Published private(set) var status: CloudSyncStatus = .disconnected
+    @Published private(set) var providers: CloudSyncProviders = .recoveryOnly
     @Published private(set) var serviceAvailable = true
+    @Published private(set) var hasLoadedStatus = false
     @Published private(set) var isLoading = false
     @Published private(set) var isSyncing = false
     @Published private(set) var isMutating = false
+    @Published private(set) var emailOtpSentTo: String?
+    @Published var infoMessage: String?
     @Published var pendingRecoveryCode: String?
     @Published var errorMessage: String?
 
@@ -191,17 +264,23 @@ final class CloudSyncClient: ObservableObject {
     func refreshStatus() async {
         guard !isDemo else {
             serviceAvailable = true
+            hasLoadedStatus = true
             status = .disconnected
+            providers = .demo
             errorMessage = nil
             return
         }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            hasLoadedStatus = true
+        }
         do {
             let (data, http) = try await perform(method: "GET", path: "/api/cloud-sync/status")
             if http.statusCode == 404 || http.statusCode == 501 {
                 serviceAvailable = false
                 status = .disconnected
+                providers = .recoveryOnly
                 errorMessage = nil
                 return
             }
@@ -213,10 +292,29 @@ final class CloudSyncClient: ObservableObject {
             serviceAvailable = true
             status = try JSONDecoder().decode(CloudSyncStatus.self, from: data)
             errorMessage = status.lastError
+            await refreshProviders()
         } catch {
             NSLog("Cloud sync status check failed: %@", String(describing: error))
             serviceAvailable = false
+            providers = .recoveryOnly
             errorMessage = nil
+        }
+    }
+
+    func refreshProviders() async {
+        guard !isDemo else {
+            providers = .demo
+            return
+        }
+        do {
+            let (data, http) = try await perform(method: "GET", path: "/api/cloud-sync/providers")
+            guard (200..<300).contains(http.statusCode) else {
+                providers = .recoveryOnly
+                return
+            }
+            providers = try JSONDecoder().decode(CloudSyncProviders.self, from: data)
+        } catch {
+            providers = .recoveryOnly
         }
     }
 
@@ -301,6 +399,149 @@ final class CloudSyncClient: ObservableObject {
         } catch {
             errorMessage = tr("Could not reach the local collector.")
         }
+    }
+
+    func exchangeGitHub(handoffCode rawCode: String, deviceName rawDeviceName: String) async {
+        await exchangeOAuth(path: "/api/cloud-sync/github/exchange", handoffCode: rawCode, deviceName: rawDeviceName)
+    }
+
+    func exchangeGoogle(handoffCode rawCode: String, deviceName rawDeviceName: String) async {
+        await exchangeOAuth(path: "/api/cloud-sync/google/exchange", handoffCode: rawCode, deviceName: rawDeviceName)
+    }
+
+    private func exchangeOAuth(path: String, handoffCode rawCode: String, deviceName rawDeviceName: String) async {
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else {
+            errorMessage = tr("Enter the handoff code from your browser to continue.")
+            return
+        }
+        let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
+        guard !isDemo else { return }
+
+        isMutating = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isMutating = false }
+        do {
+            let payload: [String: String] = [
+                "handoffCode": code,
+                "deviceLabel": resolvedDevice,
+            ]
+            let (data, http) = try await perform(method: "POST", path: path, body: payload)
+            if http.statusCode == 404 || http.statusCode == 501 {
+                serviceAvailable = false
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            serviceAvailable = true
+            emailOtpSentTo = nil
+            await applyAuthSuccessResponse(data)
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func startEmailOtp(email rawEmail: String, handle rawHandle: String = "") async {
+        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty, email.contains("@"), email.contains(".") else {
+            errorMessage = tr("Enter a valid email address to continue.")
+            return
+        }
+        let handle = Self.normalizedHandle(rawHandle)
+        guard !isDemo else { return }
+
+        isMutating = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isMutating = false }
+        do {
+            var payload: [String: String] = ["email": email]
+            if !handle.isEmpty { payload["handle"] = handle }
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/email/start", body: payload)
+            if http.statusCode == 404 || http.statusCode == 501 {
+                errorMessage = tr("Email sign-in is not available on this collector yet.")
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            emailOtpSentTo = email
+            infoMessage = tr("We sent a 6-digit sign-in code to %@.", email)
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func verifyEmailOtp(email rawEmail: String, code rawCode: String, handle rawHandle: String = "", deviceName rawDeviceName: String) async {
+        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty, email.contains("@") else {
+            errorMessage = tr("Enter a valid email address to continue.")
+            return
+        }
+        guard !code.isEmpty else {
+            errorMessage = tr("Enter the 6-digit code from your email to continue.")
+            return
+        }
+        let handle = Self.normalizedHandle(rawHandle)
+        let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
+        guard !isDemo else { return }
+
+        isMutating = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isMutating = false }
+        do {
+            var payload: [String: String] = [
+                "email": email,
+                "code": code,
+                "deviceLabel": resolvedDevice,
+            ]
+            if !handle.isEmpty { payload["handle"] = handle }
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/email/verify", body: payload)
+            if http.statusCode == 404 || http.statusCode == 501 {
+                errorMessage = tr("Email sign-in is not available on this collector yet.")
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            serviceAvailable = true
+            emailOtpSentTo = nil
+            await applyAuthSuccessResponse(data)
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func resetEmailOtp() {
+        emailOtpSentTo = nil
+        infoMessage = nil
+        errorMessage = nil
+    }
+
+    private func applyAuthSuccessResponse(_ data: Data) async {
+        if let decoded = try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data) {
+            if let code = decoded.recoveryCode, !code.isEmpty {
+                pendingRecoveryCode = code
+            }
+            if let returnedStatus = decoded.status {
+                status = returnedStatus
+                return
+            }
+        }
+        if let direct = try? JSONDecoder().decode(CloudSyncStatus.self, from: data), direct.connected {
+            status = direct
+            return
+        }
+        await refreshStatus()
     }
 
     func syncNow() async {
