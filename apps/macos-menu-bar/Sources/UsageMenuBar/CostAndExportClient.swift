@@ -117,19 +117,25 @@ struct PaybackSummary: Codable, Equatable, Sendable {
     let valueMultiple: Double?
     let positiveRoi: Bool
     let byProvider: [ProviderPaybackEntry]
+    let autoDetectedCount: Int?
+    let inferredEntries: [SubscriptionEntry]?
 
     init(
         monthlyPaidUsd: Double,
         monthlyUsageUsd: Double,
         valueMultiple: Double?,
         positiveRoi: Bool,
-        byProvider: [ProviderPaybackEntry]
+        byProvider: [ProviderPaybackEntry],
+        autoDetectedCount: Int? = nil,
+        inferredEntries: [SubscriptionEntry]? = nil
     ) {
         self.monthlyPaidUsd = monthlyPaidUsd
         self.monthlyUsageUsd = monthlyUsageUsd
         self.valueMultiple = valueMultiple
         self.positiveRoi = positiveRoi
         self.byProvider = byProvider
+        self.autoDetectedCount = autoDetectedCount
+        self.inferredEntries = inferredEntries
     }
 
     init(from decoder: Decoder) throws {
@@ -139,6 +145,12 @@ struct PaybackSummary: Codable, Equatable, Sendable {
         valueMultiple = try? container.decodeIfPresent(Double.self, forKey: .valueMultiple)
         positiveRoi = (try? container.decodeIfPresent(Bool.self, forKey: .positiveRoi)) ?? false
         byProvider = (try? container.decodeIfPresent([ProviderPaybackEntry].self, forKey: .byProvider)) ?? []
+        autoDetectedCount = try? container.decodeIfPresent(Int.self, forKey: .autoDetectedCount)
+        if let decodedInferred = try? container.decodeIfPresent([LossyDecodable<SubscriptionEntry>].self, forKey: .inferredEntries) {
+            inferredEntries = decodedInferred.compactMap(\.value)
+        } else {
+            inferredEntries = nil
+        }
     }
 }
 
@@ -256,6 +268,9 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
     var startDate: String
     var active: Bool
     var topUps: [SubscriptionTopUp]?
+    var source: String?
+
+    var isAutoDetected: Bool { source == "auto" }
 
     init(
         id: String = "sub-\(UUID().uuidString.prefix(8).lowercased())",
@@ -268,7 +283,8 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
         intervalCount: Int = 1,
         startDate: String = CostFormatting.todayISODate(),
         active: Bool = true,
-        topUps: [SubscriptionTopUp]? = nil
+        topUps: [SubscriptionTopUp]? = nil,
+        source: String? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -281,10 +297,11 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
         self.startDate = startDate
         self.active = active
         self.topUps = topUps
+        self.source = source
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, provider, label, kind, currency, amountMinor, interval, intervalCount, startDate, active, periods, topUps
+        case id, provider, label, kind, currency, amountMinor, interval, intervalCount, startDate, active, periods, topUps, source
     }
 
     init(from decoder: Decoder) throws {
@@ -296,6 +313,7 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
         let rawCurrency = (try? container.decodeIfPresent(String.self, forKey: .currency)) ?? "USD"
         let periods = (try? container.decodeIfPresent([SubscriptionPeriod].self, forKey: .periods)) ?? []
         topUps = try? container.decodeIfPresent([SubscriptionTopUp].self, forKey: .topUps)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
         let latestPeriod = periods.last
 
         if let flatAmount = try? container.decodeIfPresent(Int.self, forKey: .amountMinor) {
@@ -337,6 +355,7 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
         try container.encode(intervalCount, forKey: .intervalCount)
         try container.encode(startDate, forKey: .startDate)
         try container.encode(active, forKey: .active)
+        try container.encodeIfPresent(source, forKey: .source)
 
         if kind == "subscription" {
             let today = CostFormatting.todayISODate()
@@ -359,10 +378,12 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
 struct SubscriptionLedger: Codable, Equatable, Sendable {
     var version: Int
     var entries: [SubscriptionEntry]
+    var inferredEntries: [SubscriptionEntry]?
 
-    init(version: Int = 1, entries: [SubscriptionEntry] = []) {
+    init(version: Int = 1, entries: [SubscriptionEntry] = [], inferredEntries: [SubscriptionEntry]? = nil) {
         self.version = version
         self.entries = entries
+        self.inferredEntries = inferredEntries
     }
 
     init(from decoder: Decoder) throws {
@@ -370,6 +391,11 @@ struct SubscriptionLedger: Codable, Equatable, Sendable {
         version = (try? container.decodeIfPresent(Int.self, forKey: .version)) ?? 1
         let decoded = (try? container.decodeIfPresent([LossyDecodable<SubscriptionEntry>].self, forKey: .entries)) ?? []
         entries = decoded.compactMap(\.value)
+        if let decodedInferred = try? container.decodeIfPresent([LossyDecodable<SubscriptionEntry>].self, forKey: .inferredEntries) {
+            inferredEntries = decodedInferred.compactMap(\.value)
+        } else {
+            inferredEntries = nil
+        }
     }
 }
 
@@ -490,12 +516,14 @@ struct PlanProviderOption: Identifiable, Hashable, Sendable {
 }
 
 enum CostFormatting {
-    static let primaryCurrencies: [String] = ["USD", "CNY", "JPY", "HKD", "EUR", "GBP"]
+    static let primaryCurrencies: [String] = ["USD", "CNY", "JPY", "SGD"]
 
-    static let supportedCurrencies: [String] = [
-        "USD", "CNY", "JPY", "HKD", "EUR", "GBP",
-        "AUD", "BRL", "CAD", "CHF", "INR", "KRW", "SGD", "TRY", "TWD",
+    static let allCurrencies: [String] = [
+        "USD", "CNY", "JPY", "SGD",
+        "HKD", "EUR", "GBP", "AUD", "BRL", "CAD", "CHF", "INR", "KRW", "TRY", "TWD",
     ]
+
+    static var supportedCurrencies: [String] { allCurrencies }
 
     static let floorRates: [String: Double] = [
         "USD": 1.0,
@@ -631,27 +659,50 @@ enum CostFormatting {
         }
     }
 
+    static func demoInferredSubscriptions() -> [SubscriptionEntry] {
+        [
+            SubscriptionEntry(
+                id: "auto-codex",
+                provider: "codex",
+                label: "Plus",
+                kind: "subscription",
+                currency: "USD",
+                amountMinor: 2000,
+                interval: "month",
+                intervalCount: 1,
+                startDate: "2026-01-01",
+                active: true,
+                source: "auto"
+            ),
+            SubscriptionEntry(
+                id: "auto-claude",
+                provider: "claude",
+                label: "Max",
+                kind: "subscription",
+                currency: "USD",
+                amountMinor: 10000,
+                interval: "month",
+                intervalCount: 1,
+                startDate: "2026-01-01",
+                active: true,
+                source: "auto"
+            ),
+        ]
+    }
+
     static func demoSubscriptions() -> SubscriptionLedger {
         SubscriptionLedger(
             version: 1,
-            entries: [
-                SubscriptionEntry(
-                    id: "demo-codex",
-                    provider: "codex",
-                    label: "ChatGPT Plus",
-                    kind: "subscription",
-                    currency: "USD",
-                    amountMinor: 2000,
-                    interval: "month",
-                    intervalCount: 1,
-                    startDate: "2026-01-01",
-                    active: true
-                ),
-            ]
+            entries: [],
+            inferredEntries: demoInferredSubscriptions()
         )
     }
 
-    static func demoCostSnapshot(currency: String, subscriptions: [SubscriptionEntry]) -> CostSummarySnapshot {
+    static func demoCostSnapshot(
+        currency: String,
+        subscriptions: [SubscriptionEntry],
+        inferred: [SubscriptionEntry] = []
+    ) -> CostSummarySnapshot {
         let code = normalizeCurrency(currency)
         let rate = floorRates[code] ?? 1.0
         let symbol = currencySymbol(for: code)
@@ -663,15 +714,25 @@ enum CostFormatting {
         let weeklyNetCacheUsd = 48.40
         let weeklyGrossCacheUsd = 56.10
 
-        let paidUsd = monthlyEquivalentUsd(for: subscriptions)
-        let monthlyUsageUsd = weeklyUsd
+        let manualProviders = Set(subscriptions.filter { $0.kind == "subscription" }.map { accountBaseID($0.provider) })
+        let activeInferred = inferred.filter { $0.active && $0.kind == "subscription" && !manualProviders.contains(accountBaseID($0.provider)) }
+        let effectiveSubscriptions = subscriptions + activeInferred
+
+        let paidUsd = monthlyEquivalentUsd(for: effectiveSubscriptions)
+        // 30-day extrapolated API-equivalent value (~$18.40/day * 30 = $552.00 -> 4.6× on $120/mo auto-detected plans).
+        let monthlyUsageUsd = effectiveSubscriptions.count >= 2 ? 552.0 : weeklyUsd
         let multiple: Double? = paidUsd > 0 ? monthlyUsageUsd / paidUsd : nil
 
-        let byProvider: [ProviderPaybackEntry] = subscriptions
+        let byProvider: [ProviderPaybackEntry] = effectiveSubscriptions
             .filter { $0.active && $0.kind == "subscription" && $0.amountMinor > 0 }
             .map { entry in
                 let pPaid = monthlyEquivalentUsd(for: [entry])
-                let pUsage = entry.provider == "codex" ? 92.0 : 34.0
+                let pUsage: Double
+                switch accountBaseID(entry.provider) {
+                case "claude": pUsage = 368.0
+                case "codex": pUsage = effectiveSubscriptions.count >= 2 ? 184.0 : 92.0
+                default: pUsage = 34.0
+                }
                 let mult = pPaid > 0 ? pUsage / pPaid : nil
                 return ProviderPaybackEntry(
                     provider: entry.provider,
@@ -688,7 +749,7 @@ enum CostFormatting {
             currencySymbol: symbol,
             rate: rate,
             ratesSource: "floor",
-            supportedCurrencies: supportedCurrencies,
+            supportedCurrencies: allCurrencies,
             today: CostPeriodMetrics(
                 apiEquivalentUsd: todayUsd,
                 apiEquivalentDisplay: formatCurrency(todayUsd * rate, currency: code, symbol: symbol),
@@ -717,7 +778,9 @@ enum CostFormatting {
                 monthlyUsageUsd: monthlyUsageUsd,
                 valueMultiple: multiple,
                 positiveRoi: (multiple ?? 0) >= 1.0,
-                byProvider: byProvider
+                byProvider: byProvider,
+                autoDetectedCount: activeInferred.count,
+                inferredEntries: activeInferred.isEmpty ? nil : activeInferred
             ),
             burnRate: BurnRateSnapshot(
                 tokensPerMinute: 38_200,
@@ -822,6 +885,21 @@ final class CostAndExportModel: ObservableObject {
         return URL(string: "http://127.0.0.1:4317")!
     }
 
+    var inferredSubscriptions: [SubscriptionEntry] {
+        if let ledgerInferred = subscriptions.inferredEntries, !ledgerInferred.isEmpty {
+            return ledgerInferred
+        }
+        let inlineAuto = subscriptions.entries.filter { $0.source == "auto" }
+        if !inlineAuto.isEmpty {
+            return inlineAuto
+        }
+        return cost?.payback.inferredEntries ?? []
+    }
+
+    var manualSubscriptions: [SubscriptionEntry] {
+        subscriptions.entries.filter { $0.kind == "subscription" && $0.source != "auto" }
+    }
+
     init(
         baseURL: URL = CostAndExportModel.defaultCollectorBaseURL(),
         defaults: UserDefaults = .standard,
@@ -845,7 +923,11 @@ final class CostAndExportModel: ObservableObject {
         if isDemo {
             let demoLedger = CostFormatting.demoSubscriptions()
             self.subscriptions = demoLedger
-            self.cost = CostFormatting.demoCostSnapshot(currency: self.currency, subscriptions: demoLedger.entries)
+            self.cost = CostFormatting.demoCostSnapshot(
+                currency: self.currency,
+                subscriptions: demoLedger.entries,
+                inferred: demoLedger.inferredEntries ?? []
+            )
             self.fleet = CostFormatting.demoFleetSummary(multiMachine: self.demoMultiMachine)
             self.serviceAvailable = true
         }
@@ -857,7 +939,11 @@ final class CostAndExportModel: ObservableObject {
         currency = normalized
         defaults.set(normalized, forKey: Self.currencyPreferenceKey)
         if isDemo {
-            cost = CostFormatting.demoCostSnapshot(currency: normalized, subscriptions: subscriptions.entries)
+            cost = CostFormatting.demoCostSnapshot(
+                currency: normalized,
+                subscriptions: subscriptions.entries,
+                inferred: subscriptions.inferredEntries ?? []
+            )
             return
         }
         Task { await refreshCost() }
@@ -865,10 +951,14 @@ final class CostAndExportModel: ObservableObject {
 
     func refreshAll() async {
         if isDemo {
-            if subscriptions.entries.isEmpty && cost == nil {
+            if subscriptions.entries.isEmpty && (subscriptions.inferredEntries ?? []).isEmpty && cost == nil {
                 subscriptions = CostFormatting.demoSubscriptions()
             }
-            cost = CostFormatting.demoCostSnapshot(currency: currency, subscriptions: subscriptions.entries)
+            cost = CostFormatting.demoCostSnapshot(
+                currency: currency,
+                subscriptions: subscriptions.entries,
+                inferred: subscriptions.inferredEntries ?? []
+            )
             fleet = CostFormatting.demoFleetSummary(multiMachine: demoMultiMachine)
             serviceAvailable = true
             return
@@ -883,7 +973,11 @@ final class CostAndExportModel: ObservableObject {
 
     func refreshCost() async {
         if isDemo {
-            cost = CostFormatting.demoCostSnapshot(currency: currency, subscriptions: subscriptions.entries)
+            cost = CostFormatting.demoCostSnapshot(
+                currency: currency,
+                subscriptions: subscriptions.entries,
+                inferred: subscriptions.inferredEntries ?? []
+            )
             serviceAvailable = true
             return
         }
@@ -953,11 +1047,25 @@ final class CostAndExportModel: ObservableObject {
 
     @discardableResult
     func saveSubscriptions(_ entries: [SubscriptionEntry]) async -> Bool {
-        let ledger = SubscriptionLedger(version: 1, entries: entries)
+        // Never send auto-detected entries back as manual overrides unless explicitly customized.
+        let manualEntries = entries.filter { $0.source != "auto" }
+        let ledger = SubscriptionLedger(version: 1, entries: manualEntries)
         subscriptionError = nil
         if isDemo {
-            subscriptions = ledger
-            cost = CostFormatting.demoCostSnapshot(currency: currency, subscriptions: entries)
+            let manualProviders = Set(manualEntries.filter { $0.kind == "subscription" }.map { accountBaseID($0.provider) })
+            let remainingInferred = CostFormatting.demoInferredSubscriptions().filter {
+                !manualProviders.contains(accountBaseID($0.provider))
+            }
+            subscriptions = SubscriptionLedger(
+                version: 1,
+                entries: manualEntries,
+                inferredEntries: remainingInferred.isEmpty ? nil : remainingInferred
+            )
+            cost = CostFormatting.demoCostSnapshot(
+                currency: currency,
+                subscriptions: manualEntries,
+                inferred: remainingInferred
+            )
             return true
         }
         isSavingSubscriptions = true
@@ -989,7 +1097,11 @@ final class CostAndExportModel: ObservableObject {
 
     func fetchExportData(format: UsageExportFormat) async throws -> Data {
         if isDemo {
-            let snapshot = cost ?? CostFormatting.demoCostSnapshot(currency: currency, subscriptions: subscriptions.entries)
+            let snapshot = cost ?? CostFormatting.demoCostSnapshot(
+                currency: currency,
+                subscriptions: subscriptions.entries,
+                inferred: subscriptions.inferredEntries ?? []
+            )
             return CostFormatting.demoExportPayload(format: format, cost: snapshot)
         }
         var components = URLComponents(url: baseURL.appendingPathComponent("api/export"), resolvingAgainstBaseURL: false)

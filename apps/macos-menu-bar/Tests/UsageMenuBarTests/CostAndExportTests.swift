@@ -12,6 +12,137 @@ final class CostAndExportTests: XCTestCase {
         return try body()
     }
 
+    func testCurrencyPriorityOrderMatchesLaunchSpec() {
+        XCTAssertEqual(CostFormatting.primaryCurrencies, ["USD", "CNY", "JPY", "SGD"])
+        XCTAssertEqual(
+            CostFormatting.allCurrencies,
+            ["USD", "CNY", "JPY", "SGD", "HKD", "EUR", "GBP", "AUD", "BRL", "CAD", "CHF", "INR", "KRW", "TRY", "TWD"]
+        )
+        XCTAssertEqual(CostFormatting.supportedCurrencies, CostFormatting.allCurrencies)
+    }
+
+    func testDecodesAutoDetectedInferredEntriesAndPreservesBackwardCompatibility() throws {
+        let costJSON = """
+        {
+          "generatedAt": "2026-12-27T19:00:00.000Z",
+          "currency": "USD",
+          "currencySymbol": "$",
+          "rate": 1,
+          "ratesSource": "floor",
+          "supportedCurrencies": ["USD","CNY","JPY","SGD","HKD"],
+          "today": {
+            "apiEquivalentUsd": 18.4,
+            "apiEquivalentDisplay": "$18.40",
+            "grossCacheSavingsUsd": 11.2,
+            "netCacheSavingsUsd": 9.6,
+            "netCacheSavingsDisplay": "$9.60",
+            "cacheHitRate": 0.79,
+            "totalTokens": 13200000
+          },
+          "weekly": {
+            "apiEquivalentUsd": 92.0,
+            "apiEquivalentDisplay": "$92.00",
+            "grossCacheSavingsUsd": 56.1,
+            "netCacheSavingsUsd": 48.4,
+            "netCacheSavingsDisplay": "$48.40",
+            "cacheHitRate": 0.81,
+            "totalTokens": 98760000
+          },
+          "providers": [],
+          "payback": {
+            "monthlyPaidUsd": 120.0,
+            "monthlyUsageUsd": 552.0,
+            "valueMultiple": 4.6,
+            "positiveRoi": true,
+            "autoDetectedCount": 2,
+            "inferredEntries": [
+              {
+                "id": "auto-codex",
+                "provider": "codex",
+                "label": "Plus",
+                "kind": "subscription",
+                "currency": "USD",
+                "amountMinor": 2000,
+                "interval": "month",
+                "intervalCount": 1,
+                "startDate": "2026-01-01",
+                "active": true,
+                "source": "auto"
+              },
+              {
+                "id": "auto-claude",
+                "provider": "claude",
+                "label": "Max",
+                "kind": "subscription",
+                "currency": "USD",
+                "amountMinor": 10000,
+                "interval": "month",
+                "intervalCount": 1,
+                "startDate": "2026-01-01",
+                "active": true,
+                "source": "auto"
+              }
+            ],
+            "byProvider": []
+          },
+          "burnRate": {
+            "tokensPerMinute": 38200,
+            "outputTokensPerSecond": 64.2,
+            "idle": false,
+            "basis": "timed"
+          }
+        }
+        """
+        let snapshot = try JSONDecoder().decode(CostSummarySnapshot.self, from: Data(costJSON.utf8))
+        XCTAssertEqual(snapshot.payback.autoDetectedCount, 2)
+        XCTAssertEqual(snapshot.payback.inferredEntries?.count, 2)
+        XCTAssertEqual(snapshot.payback.inferredEntries?.first?.source, "auto")
+        XCTAssertEqual(snapshot.payback.inferredEntries?.first?.isAutoDetected, true)
+
+        let ledgerJSON = """
+        {
+          "version": 1,
+          "entries": [
+            {
+              "id": "sub-manual",
+              "provider": "codex",
+              "label": "ChatGPT Pro",
+              "kind": "subscription",
+              "currency": "USD",
+              "amountMinor": 20000,
+              "interval": "month",
+              "intervalCount": 1,
+              "startDate": "2026-01-01",
+              "active": true,
+              "source": "manual"
+            }
+          ],
+          "inferredEntries": [
+            {
+              "id": "auto-claude",
+              "provider": "claude",
+              "label": "Max",
+              "kind": "subscription",
+              "currency": "USD",
+              "amountMinor": 10000,
+              "interval": "month",
+              "intervalCount": 1,
+              "startDate": "2026-01-01",
+              "active": true,
+              "source": "auto"
+            }
+          ]
+        }
+        """
+        let ledger = try JSONDecoder().decode(SubscriptionLedger.self, from: Data(ledgerJSON.utf8))
+        XCTAssertEqual(ledger.entries.count, 1)
+        XCTAssertEqual(ledger.entries.first?.source, "manual")
+        XCTAssertEqual(ledger.entries.first?.isAutoDetected, false)
+        XCTAssertEqual(ledger.inferredEntries?.count, 1)
+        XCTAssertEqual(ledger.inferredEntries?.first?.provider, "claude")
+        XCTAssertEqual(ledger.inferredEntries?.first?.source, "auto")
+    }
+
     func testDecodesCostSummaryContract() throws {
         let json = """
         {
@@ -249,7 +380,8 @@ final class CostAndExportTests: XCTestCase {
         XCTAssertTrue(model.serviceAvailable)
         XCTAssertEqual(model.cost?.currency, "USD")
         XCTAssertEqual(model.fleet?.devices.count, 2)
-        XCTAssertEqual(model.subscriptions.entries.count, 1)
+        XCTAssertEqual(model.subscriptions.entries.count, 0)
+        XCTAssertEqual(model.inferredSubscriptions.count, 2)
 
         // Switching currency persists preference and re-fetches with ?currency=CNY.
         model.setCurrency("CNY")
@@ -267,11 +399,13 @@ final class CostAndExportTests: XCTestCase {
         )
         XCTAssertEqual(restored.currency, "CNY")
 
-        // Saving subscriptions POSTs and refreshes cost.
+        // Saving subscriptions filters out auto-detected entries and only POSTs manual ones.
         let saved = await model.saveSubscriptions([
-            SubscriptionEntry(provider: "claude", label: "Claude Pro", currency: "USD", amountMinor: 2000),
+            SubscriptionEntry(provider: "claude", label: "Claude Pro", currency: "USD", amountMinor: 2000, source: "manual"),
+            SubscriptionEntry(provider: "codex", label: "Plus", currency: "USD", amountMinor: 2000, source: "auto"),
         ])
         XCTAssertTrue(saved)
+        XCTAssertEqual(model.subscriptions.entries.count, 1)
         XCTAssertEqual(model.subscriptions.entries.first?.provider, "claude")
 
         let recorded = await log.paths
@@ -313,6 +447,8 @@ final class CostAndExportTests: XCTestCase {
         XCTAssertEqual(model.cost?.today.apiEquivalentDisplay, "$18.40")
         XCTAssertEqual(model.cost?.today.netCacheSavingsDisplay, "$9.60")
         XCTAssertEqual(CostFormatting.formatPaybackMultiple(model.cost?.payback.valueMultiple), "4.6×")
+        XCTAssertEqual(model.cost?.payback.autoDetectedCount, 2)
+        XCTAssertEqual(model.inferredSubscriptions.count, 2)
         XCTAssertEqual(model.fleet?.devices.count, 2)
 
         model.setCurrency("CNY")
@@ -324,12 +460,14 @@ final class CostAndExportTests: XCTestCase {
         XCTAssertTrue(csvText.hasPrefix("\u{FEFF}"))
         XCTAssertTrue(csvText.contains("provider,today_usd"))
 
-        // Updating subscriptions in demo mode recalculates payback immediately.
+        // Overriding Codex manually in demo mode keeps Claude auto-detected and recalculates payback live ($552 / ($40 + $100) = 3.9×).
         let ok = await model.saveSubscriptions([
-            SubscriptionEntry(provider: "codex", label: "ChatGPT Pro", currency: "USD", amountMinor: 4000),
+            SubscriptionEntry(provider: "codex", label: "ChatGPT Pro", currency: "USD", amountMinor: 4000, source: "manual"),
         ])
         XCTAssertTrue(ok)
-        XCTAssertEqual(CostFormatting.formatPaybackMultiple(model.cost?.payback.valueMultiple), "2.3×")
+        XCTAssertEqual(model.cost?.payback.autoDetectedCount, 1)
+        XCTAssertEqual(model.inferredSubscriptions.map(\.provider), ["claude"])
+        XCTAssertEqual(CostFormatting.formatPaybackMultiple(model.cost?.payback.valueMultiple), "3.9×")
     }
 
     func testNewLocalCLISourcesCountTokensFromLocalLogsAndMapBrandAssets() throws {

@@ -39,8 +39,10 @@ import {
   addMonthsAnchored,
   computePaybackSummary,
   daysBetweenCalendarDates,
+  inferSubscriptionsFromProviders,
   isValidCalendarDate,
   normalizeLimitProvider,
+  parseExplicitPlanPrice,
   readSubscriptions,
   saveSubscriptions,
 } from "../collector/subscriptions.mjs";
@@ -654,14 +656,21 @@ describe("collector/pricing.mjs", () => {
 // ============================================================================
 
 describe("collector/exchange-rates.mjs", () => {
-  it("supports all 15 currencies with exact decimals and offline floor rates", () => {
+  it("supports all 15 currencies with USD · CNY · JPY · SGD priority, exact decimals, and offline floor rates", () => {
     assert.equal(SUPPORTED_CURRENCIES.length, 15);
+    assert.deepEqual(SUPPORTED_CURRENCIES.slice(0, 4), ["USD", "CNY", "JPY", "SGD"]);
+    for (const code of SUPPORTED_CURRENCIES) {
+      assert.ok(Object.hasOwn(CURRENCY_META, code), `CURRENCY_META missing ${code}`);
+      assert.ok(Object.hasOwn(FLOOR_RATES, code), `FLOOR_RATES missing ${code}`);
+    }
     assert.equal(CURRENCY_META.JPY.decimals, 0);
     assert.equal(CURRENCY_META.KRW.decimals, 0);
     assert.equal(CURRENCY_META.USD.decimals, 2);
     assert.equal(CURRENCY_META.CNY.decimals, 2);
+    assert.equal(CURRENCY_META.SGD.symbol, "S$");
     assert.equal(FLOOR_RATES.CNY, 6.8);
     assert.equal(FLOOR_RATES.JPY, 158);
+    assert.equal(FLOOR_RATES.SGD, 1.28);
     assert.equal(FLOOR_RATES.KRW, 1380);
 
     assert.equal(convertUsd(10, "CNY", FLOOR_RATES), 68);
@@ -671,6 +680,7 @@ describe("collector/exchange-rates.mjs", () => {
     assert.equal(formatCurrency(10, "USD", FLOOR_RATES), "$10.00");
     assert.equal(formatCurrency(10, "CNY", FLOOR_RATES), "¥68.00");
     assert.equal(formatCurrency(10, "JPY", FLOOR_RATES), "JP¥1,580");
+    assert.equal(formatCurrency(10, "SGD", FLOOR_RATES), "S$12.80");
     assert.equal(formatCurrency(-12.5, "EUR", FLOOR_RATES), "-€11.13");
     assert.equal(formatCurrency(null, "USD", FLOOR_RATES), "—");
   });
@@ -1031,6 +1041,135 @@ describe("collector/subscriptions.mjs", () => {
     assert.equal(apr29.byProvider.zai.monthlyPaidUsd, 0);
     assertNear(apr29.byProvider.deepseek.paidUsd, 30, 1e-6); // Jan 31, Feb 28, Mar 31
     assertNear(apr30.byProvider.deepseek.paidUsd, 40, 1e-6); // + Apr 30!
+  });
+
+  it("parses explicit recurring prices across currencies and intervals via parseExplicitPlanPrice", () => {
+    const cases = [
+      ["$20/月", { currency: "USD", amountMinor: 2_000, interval: "month", intervalCount: 1 }],
+      ["$100/月", { currency: "USD", amountMinor: 10_000, interval: "month", intervalCount: 1 }],
+      ["$20/mo", { currency: "USD", amountMinor: 2_000, interval: "month", intervalCount: 1 }],
+      ["$200/month", { currency: "USD", amountMinor: 20_000, interval: "month", intervalCount: 1 }],
+      ["US$20/mo", { currency: "USD", amountMinor: 2_000, interval: "month", intervalCount: 1 }],
+      ["¥99/月", { currency: "CNY", amountMinor: 9_900, interval: "month", intervalCount: 1 }],
+      ["¥199/mo", { currency: "CNY", amountMinor: 19_900, interval: "month", intervalCount: 1 }],
+      ["CNY 99/月", { currency: "CNY", amountMinor: 9_900, interval: "month", intervalCount: 1 }],
+      ["JP¥3000/mo", { currency: "JPY", amountMinor: 300_000, interval: "month", intervalCount: 1 }],
+      ["S$30/mo", { currency: "SGD", amountMinor: 3_000, interval: "month", intervalCount: 1 }],
+      ["HK$150/mo", { currency: "HKD", amountMinor: 15_000, interval: "month", intervalCount: 1 }],
+      ["€20/mo", { currency: "EUR", amountMinor: 2_000, interval: "month", intervalCount: 1 }],
+      ["£18/mo", { currency: "GBP", amountMinor: 1_800, interval: "month", intervalCount: 1 }],
+      ["$200/yr", { currency: "USD", amountMinor: 20_000, interval: "year", intervalCount: 1 }],
+      ["$200/year", { currency: "USD", amountMinor: 20_000, interval: "year", intervalCount: 1 }],
+      ["$200/年", { currency: "USD", amountMinor: 20_000, interval: "year", intervalCount: 1 }],
+      ["AGY Ultra ($100/月)", { currency: "USD", amountMinor: 10_000, interval: "month", intervalCount: 1 }],
+    ];
+    for (const [planText, expected] of cases) {
+      assert.deepEqual(parseExplicitPlanPrice(planText), expected, `planText="${planText}"`);
+    }
+
+    for (const nonPrice of [null, "", "Free", "API Account", "$0/mo", "$20/M tokens", "Pro"]) {
+      assert.equal(parseExplicitPlanPrice(nonPrice), null, `should return null for ${String(nonPrice)}`);
+    }
+  });
+
+  it("auto-infers multi-account & catalog subscription prices and respects manual overrides", () => {
+    const now = "2026-12-27";
+    const providers = [
+      // Dual-account Antigravity with explicit Rule A prices ($20 + $100 = $120/mo; Ultra + $100/月 must use Rule A!)
+      { id: "antigravity--local", name: "Antigravity", state: "ready", plan: "$20/月" },
+      { id: "antigravity--remote", name: "Antigravity", state: "ready", plan: "Ultra · $100/月" },
+      // Duplicate provider.id must be deduped
+      { id: "antigravity--local", name: "Antigravity", state: "ready", plan: "$20/月" },
+      // Well-known vendor catalog (Rule B)
+      { id: "codex", name: "OpenAI Codex", state: "ready", plan: "Plus" },
+      { id: "claude", name: "Claude Code", state: "ready", plan: "Max" },
+      // Companion sub-card inside Claude must NOT double-charge Claude
+      { id: "claude-fable", name: "Claude Fable", state: "ready", plan: "Max" },
+      { id: "kimi", name: "Kimi Code", state: "ready", plan: "Moderato" },
+      { id: "github-copilot", name: "GitHub Copilot", state: "ready", plan: "Pro+" },
+      { id: "opencode-go", name: "OpenCode Go", state: "ready", plan: "Go" },
+      { id: "grok", name: "Grok Build", state: "ready", plan: "SuperGrok" },
+      { id: "zai--cn", name: "Z.AI / GLM", state: "ready", plan: "Pro", source: "BigModel Coding Plan API" },
+      { id: "zai--global", name: "Z.AI / GLM", state: "ready", plan: "Max", source: "api.z.ai" },
+      { id: "minimax", name: "MiniMax", state: "ready", plan: "Plus" },
+      // Generic MiniMax plan name containing "MiniMax" must NOT falsely match "max"
+      { id: "minimax--generic", name: "MiniMax", state: "ready", plan: "MiniMax Token Plan (CN)" },
+      // Prepaid and error providers must be excluded
+      { id: "openrouter", name: "OpenRouter", state: "ready", billing: "prepaid", plan: "$50/mo" },
+      { id: "grok--broken", name: "Grok", state: "error", plan: "Heavy" },
+    ];
+
+    const inferred = inferSubscriptionsFromProviders(providers, { manualEntries: [], now });
+    const byId = Object.fromEntries(inferred.map((entry) => [entry.id, entry]));
+
+    assert.equal(byId["auto:antigravity--local"].amountMinor, 2_000);
+    assert.equal(byId["auto:antigravity--local"].provider, "antigravity");
+    assert.equal(byId["auto:antigravity--local"].label, "Antigravity · $20/月");
+    assert.equal(byId["auto:antigravity--local"].startDate, "2026-12-01");
+    assert.equal(byId["auto:antigravity--local"].active, true);
+    assert.equal(byId["auto:antigravity--local"].source, "auto");
+
+    assert.equal(byId["auto:antigravity--remote"].amountMinor, 10_000);
+    assert.equal(byId["auto:codex"].amountMinor, 2_000);
+    assert.equal(byId["auto:claude"].amountMinor, 10_000);
+    assert.equal(byId["auto:claude-fable"], undefined);
+    assert.equal(byId["auto:kimi"].currency, "CNY");
+    assert.equal(byId["auto:kimi"].amountMinor, 9_900);
+    assert.equal(byId["auto:github-copilot"].amountMinor, 3_900);
+    assert.equal(byId["auto:opencode-go"].amountMinor, 1_000);
+    assert.equal(byId["auto:grok"].amountMinor, 3_000);
+    assert.equal(byId["auto:zai--cn"].currency, "CNY");
+    assert.equal(byId["auto:zai--cn"].amountMinor, 10_000);
+    assert.equal(byId["auto:zai--global"].currency, "USD");
+    assert.equal(byId["auto:zai--global"].amountMinor, 3_000);
+    assert.equal(byId["auto:minimax"].currency, "CNY");
+    assert.equal(byId["auto:minimax"].amountMinor, 6_900);
+    assert.equal(byId["auto:minimax--generic"], undefined);
+    assert.equal(byId["auto:openrouter"], undefined);
+    assert.equal(byId["auto:grok--broken"], undefined);
+
+    // Dual-account Antigravity sums cleanly to $120/mo in computePaybackSummary without double-counting tokens!
+    const payback = computePaybackSummary({
+      subscriptions: { version: 1, entries: inferred },
+      usageByProviderUsd: {
+        "antigravity--local": 180,
+        "antigravity--remote": 180,
+        codex: 60,
+        claude: 250,
+      },
+      now,
+      scope: "month",
+    });
+    assertNear(payback.byProvider.antigravity.monthlyPaidUsd, 120, 1e-6);
+    assertNear(payback.byProvider.antigravity.usageCostUsd, 360, 1e-6);
+    assertNear(payback.byProvider.antigravity.valueMultiple, 3.0, 1e-6);
+    assert.equal(payback.byProvider.antigravity.entryCount, 2);
+    assertNear(payback.byProvider.codex.monthlyPaidUsd, 20, 1e-6);
+    assertNear(payback.byProvider.claude.monthlyPaidUsd, 100, 1e-6);
+
+    // Manual entry (even ended/paused) ALWAYS suppresses auto-inference for that normalized provider.
+    const withManualOverride = inferSubscriptionsFromProviders(providers, {
+      manualEntries: [
+        {
+          id: "manual-agy",
+          provider: "antigravity--local",
+          kind: "subscription",
+          currency: "USD",
+          periods: [{ startDate: "2026-01-01", endDate: "2026-06-30", amountMinor: 5_000, interval: "month", intervalCount: 1 }],
+        },
+        {
+          id: "manual-claude",
+          provider: "claude",
+          kind: "subscription",
+          currency: "USD",
+          periods: [{ startDate: "2026-12-01", endDate: null, amountMinor: 20_000, interval: "month", intervalCount: 1 }],
+        },
+      ],
+      now,
+    });
+    assert.equal(withManualOverride.some((e) => e.provider === "antigravity"), false);
+    assert.equal(withManualOverride.some((e) => e.provider === "claude"), false);
+    assert.equal(withManualOverride.some((e) => e.provider === "codex"), true);
   });
 });
 

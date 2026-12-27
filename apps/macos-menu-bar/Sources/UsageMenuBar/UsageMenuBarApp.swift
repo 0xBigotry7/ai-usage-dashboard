@@ -1067,6 +1067,7 @@ enum PanelPage: Equatable {
     case settings
     case onboarding
     case inspector
+    case connect
 }
 
 // Every page of the app. The same view serves the menu bar popover, which is
@@ -1139,6 +1140,9 @@ private struct MenuBarPanel: View {
     }
     private var showingInspectorPage: Bool {
         style == .window && page == .inspector
+    }
+    private var showingConnectPreview: Bool {
+        style == .window && page == .connect
     }
 
     private var notchPanelEnabled: Bool {
@@ -1242,6 +1246,54 @@ private struct MenuBarPanel: View {
             } else if showingInspectorPage {
                 OutboundInspectorView(isDemo: isDemo, onClose: { page = .overview })
                     .padding(.top, 26)
+            } else if showingConnectPreview {
+                let dark = colorScheme == .dark
+                let modalShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+                ZStack {
+                    // Subtle ambient Liquid Glass backdrop framing the floating sign-in modal.
+                    LinearGradient(
+                        colors: dark
+                            ? [Color(red: 0.045, green: 0.055, blue: 0.080), Color(red: 0.025, green: 0.032, blue: 0.050)]
+                            : [Color(red: 0.915, green: 0.928, blue: 0.955), Color(red: 0.955, green: 0.960, blue: 0.975)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .opacity(0.72)
+
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.96, green: 0.60, blue: 0.10).opacity(dark ? 0.10 : 0.08),
+                            Color.clear,
+                        ],
+                        center: UnitPoint(x: 0.35, y: 0.22),
+                        startRadius: 20,
+                        endRadius: 340
+                    )
+
+                    CloudSyncConnectSheet(client: cloudSync, isDemo: true, onClose: { page = .overview })
+                        .clipShape(modalShape)
+                        .overlay(
+                            modalShape.strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(dark ? 0.22 : 0.85),
+                                        Color.white.opacity(dark ? 0.07 : 0.35),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                        )
+                        .shadow(color: Color.black.opacity(dark ? 0.56 : 0.14), radius: 28, y: 14)
+                        .shadow(color: Color.black.opacity(dark ? 0.30 : 0.06), radius: 5, y: 2)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 36)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task {
+                    await cloudSync.refreshStatus()
+                }
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     if showsSidebar {
@@ -1254,7 +1306,7 @@ private struct MenuBarPanel: View {
                     VStack(spacing: 0) {
                         header
                         switch page {
-                        case .overview, .onboarding, .inspector:
+                        case .overview, .onboarding, .inspector, .connect:
                             overview
                         case .detail:
                             if let provider = detailProvider {
@@ -1391,6 +1443,7 @@ private struct MenuBarPanel: View {
         case .history: return tr("History")
         case .onboarding: return tr("Privacy & network mode")
         case .inspector: return tr("Outbound Data Inspector")
+        case .connect: return tr("Sign in to BurnRings")
         // In the window the sidebar names the section; the popover says where it is.
         case .settings: return showsSidebar ? settingsSection.title : tr("Settings")
         }
@@ -1521,7 +1574,7 @@ private struct MenuBarPanel: View {
     // sidebar is the way between the other pages.
     private var showsBackButton: Bool {
         switch page {
-        case .overview, .onboarding, .inspector: return false
+        case .overview, .onboarding, .inspector, .connect: return false
         case .detail: return detailProvider != nil
         case .prepaid: return !showsSidebar || style == .window
         case .settings: return !showsSidebar
@@ -4398,8 +4451,10 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
             }
             let size = window.contentLayoutRect.size
-            window.setContentSize(NSSize(width: points("--demo-width").map { max(520, $0) } ?? size.width,
-                                         height: points("--demo-height").map { max(420, $0) } ?? size.height))
+            let defaultWidth: CGFloat = opening.page == .connect ? 560 : size.width
+            let defaultHeight: CGFloat = opening.page == .connect ? 660 : size.height
+            window.setContentSize(NSSize(width: points("--demo-width").map { max(520, $0) } ?? defaultWidth,
+                                         height: points("--demo-height").map { max(420, $0) } ?? defaultHeight))
             window.makeKeyAndOrderFront(nil)
             // Out of the pointer's reach: wherever it happens to rest, a picture
             // shows no hover.
@@ -4851,7 +4906,7 @@ struct DemoPlace {
     let section: SettingsSection
 
     static func names(plans: [String], prepaid: [String]) -> [String] {
-        ["overview", "tokens", "history", "resets", "prepaid", "settings", "onboarding", "inspector"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
+        ["overview", "tokens", "history", "resets", "prepaid", "settings", "onboarding", "inspector", "connect"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
     }
 
     init?(_ named: String?, plans: [String], prepaid: [String]) {
@@ -4864,6 +4919,7 @@ struct DemoPlace {
         case "resets": page = .resets
         case "onboarding": page = .onboarding
         case "inspector": page = .inspector
+        case "connect": page = .connect
         case let name? where name == "settings" || SettingsSection(legacyOrRawValue: name) != nil: page = .settings
         case let name? where plans.contains(name): page = .detail(name)
         case let name? where prepaid.contains(name): page = .prepaid

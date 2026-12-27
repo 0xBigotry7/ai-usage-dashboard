@@ -744,3 +744,263 @@ export function computePaybackSummary({
     },
   };
 }
+
+// ============================================================================
+// Zero-Typing Auto-Inferred Subscription Prices
+// ============================================================================
+
+const EXPLICIT_PLAN_PRICE_PREFIX_RE =
+  /(?:(?<![A-Za-z])(US\$|HK\$|S\$|JP[¥￥]|CN[¥￥]|USD|CNY|RMB|JPY|SGD|HKD|EUR|GBP)|([$¥￥€£]))\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*\/\s*(years?|yrs?\.?|年|months?|mos?\.?|月)(?![A-Za-z])/i;
+
+const EXPLICIT_PLAN_PRICE_SUFFIX_RE =
+  /(?<![A-Za-z0-9.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(USD|CNY|RMB|JPY|SGD|HKD|EUR|GBP|元)\s*\/\s*(years?|yrs?\.?|年|months?|mos?\.?|月)(?![A-Za-z])/i;
+
+function resolveExplicitCurrency(rawToken) {
+  const token = String(rawToken || "")
+    .trim()
+    .toUpperCase()
+    .replace("￥", "¥");
+  if (token === "US$" || token === "$" || token === "USD") return "USD";
+  if (token === "JP¥" || token === "JPY") return "JPY";
+  if (token === "S$" || token === "SGD") return "SGD";
+  if (token === "HK$" || token === "HKD") return "HKD";
+  if (token === "¥" || token === "CN¥" || token === "RMB" || token === "CNY" || token === "元") {
+    return "CNY";
+  }
+  if (token === "€" || token === "EUR") return "EUR";
+  if (token === "£" || token === "GBP") return "GBP";
+  return null;
+}
+
+function resolveExplicitInterval(rawInterval) {
+  const unit = String(rawInterval || "").trim().toLowerCase();
+  if (unit.startsWith("yr") || unit.startsWith("year") || unit === "年") {
+    return "year";
+  }
+  return "month";
+}
+
+/**
+ * Rule A — Extracts an explicit recurring subscription price embedded in a
+ * provider's `plan` string (e.g. "$20/月", "$100/月", "¥99/mo", "S$30/mo",
+ * "JP¥3000/mo", "$200/yr"). Returns null when no positive recurring price is found.
+ */
+export function parseExplicitPlanPrice(planText) {
+  if (typeof planText !== "string") return null;
+  const trimmed = planText.trim();
+  if (!trimmed) return null;
+
+  let rawCurrency = null;
+  let rawAmount = null;
+  let rawInterval = null;
+
+  const prefixMatch = EXPLICIT_PLAN_PRICE_PREFIX_RE.exec(trimmed);
+  if (prefixMatch) {
+    rawCurrency = prefixMatch[1] || prefixMatch[2];
+    rawAmount = prefixMatch[3];
+    rawInterval = prefixMatch[4];
+  } else {
+    const suffixMatch = EXPLICIT_PLAN_PRICE_SUFFIX_RE.exec(trimmed);
+    if (suffixMatch) {
+      rawAmount = suffixMatch[1];
+      rawCurrency = suffixMatch[2];
+      rawInterval = suffixMatch[3];
+    }
+  }
+
+  if (!rawCurrency || !rawAmount || !rawInterval) return null;
+  const currency = resolveExplicitCurrency(rawCurrency);
+  if (!currency) return null;
+  const amount = Number(rawAmount.replace(/,/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const amountMinor = Math.round(amount * 100);
+  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) return null;
+
+  return {
+    currency,
+    amountMinor,
+    interval: resolveExplicitInterval(rawInterval),
+    intervalCount: 1,
+  };
+}
+
+function planHasToken(planLower, pattern) {
+  return new RegExp(`(?:^|[^a-z0-9])${pattern}(?:$|[^a-z0-9])`, "i").test(planLower);
+}
+
+function monthlyPrice(currency, amount) {
+  return {
+    currency,
+    amountMinor: Math.round(amount * 100),
+    interval: "month",
+    intervalCount: 1,
+  };
+}
+
+/**
+ * Rule B — Maps well-known vendor subscription tier names to standard list prices
+ * when the provider card is ready, non-prepaid, and lacks an explicit price in `plan`.
+ */
+function inferCatalogPlanPrice(baseProvider, provider) {
+  if (typeof provider.plan !== "string") return null;
+  const planLower = provider.plan.trim().toLowerCase();
+  if (!planLower) return null;
+
+  switch (baseProvider) {
+    case "codex":
+      if (planHasToken(planLower, "plus")) return monthlyPrice("USD", 20);
+      if (planHasToken(planLower, "team|business")) return monthlyPrice("USD", 30);
+      if (planHasToken(planLower, "pro")) return monthlyPrice("USD", 200);
+      if (planHasToken(planLower, "go")) return monthlyPrice("USD", 8);
+      return null;
+
+    case "claude":
+      if (/(?:^|[^a-z0-9])max[\s_-]*20x(?:$|[^a-z0-9])/i.test(planLower)) {
+        return monthlyPrice("USD", 200);
+      }
+      if (/(?:^|[^a-z0-9])max(?:[\s_-]*5x)?(?:$|[^a-z0-9])/i.test(planLower)) {
+        return monthlyPrice("USD", 100);
+      }
+      if (planHasToken(planLower, "team")) return monthlyPrice("USD", 30);
+      if (planHasToken(planLower, "pro")) return monthlyPrice("USD", 20);
+      return null;
+
+    case "antigravity":
+      if (planHasToken(planLower, "ultra")) return monthlyPrice("USD", 250);
+      if (planHasToken(planLower, "pro")) return monthlyPrice("USD", 20);
+      return null;
+
+    case "kimi":
+      if (planHasToken(planLower, "andante")) return monthlyPrice("CNY", 49);
+      if (planHasToken(planLower, "moderato")) return monthlyPrice("CNY", 99);
+      if (planHasToken(planLower, "allegretto")) return monthlyPrice("CNY", 199);
+      if (planHasToken(planLower, "adagio")) return monthlyPrice("CNY", 399);
+      if (planHasToken(planLower, "pro")) return monthlyPrice("CNY", 99);
+      return null;
+
+    case "github-copilot":
+      if (
+        /(?:^|[^a-z0-9])pro\s*\+(?:$|[^a-z0-9+])/i.test(planLower) ||
+        /(?:^|[^a-z0-9])pro[\s_-]+plus(?:$|[^a-z0-9])/i.test(planLower)
+      ) {
+        return monthlyPrice("USD", 39);
+      }
+      if (planHasToken(planLower, "enterprise")) return monthlyPrice("USD", 39);
+      if (planHasToken(planLower, "business")) return monthlyPrice("USD", 19);
+      if (planHasToken(planLower, "pro|individual")) return monthlyPrice("USD", 10);
+      return null;
+
+    case "opencode-go":
+      if (planHasToken(planLower, "go|pro")) return monthlyPrice("USD", 10);
+      return null;
+
+    case "grok":
+      if (planHasToken(planLower, "heavy")) return monthlyPrice("USD", 300);
+      if (planHasToken(planLower, "supergrok|pro")) return monthlyPrice("USD", 30);
+      return null;
+
+    case "zai": {
+      const meta = `${provider.source ?? ""} ${provider.host ?? ""} ${provider.region ?? ""}`.toLowerCase();
+      const isGlobal =
+        !meta.includes("bigmodel") &&
+        !/\bcn\b|china/.test(meta) &&
+        (meta.includes("api.z.ai") || /\bglobal\b/.test(meta) || meta.includes("z.ai coding plan"));
+      if (planHasToken(planLower, "max")) return isGlobal ? monthlyPrice("USD", 30) : monthlyPrice("CNY", 200);
+      if (planHasToken(planLower, "pro")) return isGlobal ? monthlyPrice("USD", 15) : monthlyPrice("CNY", 100);
+      if (planHasToken(planLower, "lite")) return isGlobal ? monthlyPrice("USD", 3) : monthlyPrice("CNY", 20);
+      return null;
+    }
+
+    case "minimax":
+      if (planHasToken(planLower, "max")) return monthlyPrice("CNY", 169);
+      if (planHasToken(planLower, "plus")) return monthlyPrice("CNY", 69);
+      if (planHasToken(planLower, "starter")) return monthlyPrice("CNY", 29);
+      return null;
+
+    default:
+      return null;
+  }
+}
+
+/**
+ * Automatically infers subscription entries from live provider cards so plan
+ * payback works with zero manual typing. User manual entries always suppress
+ * auto-inference for the same normalized provider.
+ */
+export function inferSubscriptionsFromProviders(
+  providers,
+  { manualEntries = [], now = Date.now() } = {},
+) {
+  if (!Array.isArray(providers) || providers.length === 0) return [];
+
+  const manualProviders = new Set();
+  if (Array.isArray(manualEntries)) {
+    for (const entry of manualEntries) {
+      if (!entry || typeof entry !== "object") continue;
+      const normalized = normalizeLimitProvider(entry.provider);
+      if (normalized) manualProviders.add(normalized);
+    }
+  }
+
+  const firstOfCurrentMonth = `${toLocalCalendarDate(now).slice(0, 7)}-01`;
+  const seenProviderIds = new Set();
+  const inferred = [];
+
+  for (const provider of providers) {
+    if (!provider || typeof provider !== "object") continue;
+    const rawId = typeof provider.id === "string" ? provider.id.trim() : "";
+    if (!rawId || seenProviderIds.has(rawId)) continue;
+    seenProviderIds.add(rawId);
+
+    // Claude Fable is a separate quota view inside an existing Claude plan, never a second bill.
+    const rawBase = rawId.toLowerCase().split("--")[0].trim();
+    if (rawBase === "claude-fable") continue;
+
+    if (provider.billing === "prepaid") continue;
+    if (provider.state !== undefined && provider.state !== "ready") continue;
+
+    const baseProvider = normalizeLimitProvider(rawId);
+    if (!baseProvider || manualProviders.has(baseProvider)) continue;
+
+    // Rule A runs first (explicit numeric price in provider.plan).
+    let price = parseExplicitPlanPrice(provider.plan);
+    // Rule B runs only for ready, non-prepaid providers without an explicit price.
+    if (!price && provider.state === "ready") {
+      price = inferCatalogPlanPrice(baseProvider, provider);
+    }
+    if (!price) continue;
+
+    const providerName =
+      typeof provider.name === "string" && provider.name.trim()
+        ? provider.name.trim()
+        : baseProvider;
+    const planLabel = typeof provider.plan === "string" ? provider.plan.trim() : "";
+    const label = (planLabel ? `${providerName} · ${planLabel}` : providerName).slice(0, 120);
+
+    inferred.push({
+      id: `auto:${rawId}`,
+      provider: baseProvider,
+      label,
+      kind: "subscription",
+      currency: price.currency,
+      amountMinor: price.amountMinor,
+      interval: price.interval,
+      intervalCount: price.intervalCount,
+      startDate: firstOfCurrentMonth,
+      active: true,
+      source: "auto",
+      periods: [
+        {
+          startDate: firstOfCurrentMonth,
+          endDate: null,
+          amountMinor: price.amountMinor,
+          currency: price.currency,
+          interval: price.interval,
+          intervalCount: price.intervalCount,
+        },
+      ],
+    });
+  }
+
+  return inferred;
+}

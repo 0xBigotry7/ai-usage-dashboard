@@ -31,6 +31,7 @@ import {
 } from "./exchange-rates.mjs";
 import {
   computePaybackSummary,
+  inferSubscriptionsFromProviders,
   normalizeLimitProvider,
   readSubscriptions,
   saveSubscriptions,
@@ -320,12 +321,42 @@ function buildUsageAndBalancesForPayback(costSummary, providers) {
   return { usageByProviderUsd, balancesByProvider };
 }
 
-function formatPaybackPayload(paybackRaw) {
+function summarizeInferredEntries(inferredEntries = []) {
+  return inferredEntries.map((entry) => ({
+    id: entry.id,
+    provider: entry.provider,
+    label: entry.label,
+    currency: entry.currency,
+    amountMinor: entry.amountMinor,
+    interval: entry.interval,
+    intervalCount: entry.intervalCount,
+    source: "auto",
+  }));
+}
+
+function stripAutoInferredEntries(raw) {
+  if (Array.isArray(raw)) {
+    return raw.filter((entry) => !(entry && typeof entry === "object" && entry.source === "auto"));
+  }
+  if (raw && typeof raw === "object" && Array.isArray(raw.entries)) {
+    return {
+      ...raw,
+      entries: raw.entries.filter(
+        (entry) => !(entry && typeof entry === "object" && entry.source === "auto"),
+      ),
+    };
+  }
+  return raw;
+}
+
+function formatPaybackPayload(paybackRaw, inferredEntries = []) {
   return {
     monthlyPaidUsd: paybackRaw.totals.totalPaidUsd,
     monthlyUsageUsd: paybackRaw.totals.totalUsageCostUsd,
     valueMultiple: paybackRaw.totals.valueMultiple,
     positiveRoi: paybackRaw.totals.positiveRoi,
+    autoDetectedCount: inferredEntries.length,
+    inferredEntries: summarizeInferredEntries(inferredEntries),
     byProvider: paybackRaw.providers.map((row) => ({
       provider: row.provider,
       monthlyPaidUsd: row.monthlyPaidUsd,
@@ -386,19 +417,28 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
   const currencySymbol = CURRENCY_META[currency]?.symbol ?? "$";
   const cost = summarizeProvidersCost(latest.providers, { now: nowMs });
 
-  let subscriptions = { version: 1, entries: [] };
+  let manualLedger = { version: 1, entries: [] };
   try {
-    subscriptions = await readSubscriptions();
+    manualLedger = await readSubscriptions();
   } catch {
     // Keep /api/cost resilient if subscriptions.json is temporarily malformed.
   }
+
+  const inferredEntries = inferSubscriptionsFromProviders(latest.providers, {
+    manualEntries: manualLedger.entries,
+    now: nowMs,
+  });
+  const effectiveSubscriptions = {
+    version: manualLedger.version ?? 1,
+    entries: [...manualLedger.entries, ...inferredEntries],
+  };
 
   const { usageByProviderUsd, balancesByProvider } = buildUsageAndBalancesForPayback(
     cost,
     latest.providers,
   );
   const paybackRaw = computePaybackSummary({
-    subscriptions,
+    subscriptions: effectiveSubscriptions,
     usageByProviderUsd,
     balancesByProvider,
     rates: fx.rates,
@@ -446,7 +486,7 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
         unpricedModels: entry.unpricedModels,
       };
     }),
-    payback: formatPaybackPayload(paybackRaw),
+    payback: formatPaybackPayload(paybackRaw, inferredEntries),
     burnRate: readBurnRatePayload(nowMs),
   };
 }
@@ -886,9 +926,14 @@ const server = createServer(async (request, response) => {
         latest.providers,
       );
       if (method === "GET") {
-        const ledger = await readSubscriptions();
+        const manualLedger = await readSubscriptions();
+        const inferredEntries = inferSubscriptionsFromProviders(latest.providers, {
+          manualEntries: manualLedger.entries,
+          now: nowMs,
+        });
+        const effectiveEntries = [...manualLedger.entries, ...inferredEntries];
         const paybackRaw = computePaybackSummary({
-          subscriptions: ledger,
+          subscriptions: { version: manualLedger.version ?? 1, entries: effectiveEntries },
           usageByProviderUsd,
           balancesByProvider,
           rates: fx.rates,
@@ -899,9 +944,10 @@ const server = createServer(async (request, response) => {
           response,
           200,
           {
-            version: ledger.version,
-            entries: ledger.entries,
-            payback: formatPaybackPayload(paybackRaw),
+            ...manualLedger,
+            inferredEntries,
+            effectiveEntries,
+            payback: formatPaybackPayload(paybackRaw, inferredEntries),
           },
           origin,
         );
@@ -922,7 +968,7 @@ const server = createServer(async (request, response) => {
       }
       let saved;
       try {
-        saved = await saveSubscriptions(parsedBody);
+        saved = await saveSubscriptions(stripAutoInferredEntries(parsedBody));
       } catch (err) {
         sendJson(
           response,
@@ -932,8 +978,13 @@ const server = createServer(async (request, response) => {
         );
         return;
       }
+      const inferredEntries = inferSubscriptionsFromProviders(latest.providers, {
+        manualEntries: saved.entries,
+        now: nowMs,
+      });
+      const effectiveEntries = [...saved.entries, ...inferredEntries];
       const paybackRaw = computePaybackSummary({
-        subscriptions: saved,
+        subscriptions: { version: saved.version ?? 1, entries: effectiveEntries },
         usageByProviderUsd,
         balancesByProvider,
         rates: fx.rates,
@@ -945,9 +996,10 @@ const server = createServer(async (request, response) => {
         200,
         {
           ok: true,
-          version: saved.version,
-          entries: saved.entries,
-          payback: formatPaybackPayload(paybackRaw),
+          ...saved,
+          inferredEntries,
+          effectiveEntries,
+          payback: formatPaybackPayload(paybackRaw, inferredEntries),
         },
         origin,
       );

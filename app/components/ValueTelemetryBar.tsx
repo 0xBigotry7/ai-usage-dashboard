@@ -5,7 +5,7 @@ import { formatTokens } from "../../lib/format";
 import { getLocalCollectorUrl } from "../../lib/usage-load";
 
 const CURRENCY_STORAGE_KEY = "dashboard.costCurrency";
-const CURRENCY_OPTIONS = ["USD", "CNY", "JPY", "HKD", "EUR", "GBP"] as const;
+const CURRENCY_OPTIONS = ["USD", "CNY", "JPY", "SGD", "HKD", "EUR", "GBP"] as const;
 type DisplayCurrency = (typeof CURRENCY_OPTIONS)[number];
 
 const EXPORT_OPTIONS = [

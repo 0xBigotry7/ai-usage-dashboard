@@ -710,9 +710,10 @@ struct TokenUsagePage: View {
         isToday: Bool
     ) -> some View {
         let dark = colorScheme == .dark
-        let available = snapshot.supportedCurrencies.isEmpty ? CostFormatting.supportedCurrencies : snapshot.supportedCurrencies
+        let available = snapshot.supportedCurrencies.isEmpty ? CostFormatting.allCurrencies : snapshot.supportedCurrencies
         let primaryList = CostFormatting.primaryCurrencies.filter { available.contains($0) }
-        let extraList = available.filter { !primaryList.contains($0) }
+        let extraList = CostFormatting.allCurrencies.filter { available.contains($0) && !primaryList.contains($0) }
+            + available.filter { !CostFormatting.allCurrencies.contains($0) && !primaryList.contains($0) }
         let periodCaption = isToday ? tr("Today") : tr("Last 7 days")
         let secondaryText = isToday
             ? tr("7d %@", secondaryPeriod.apiEquivalentDisplay)
@@ -842,6 +843,8 @@ struct TokenUsagePage: View {
         let dark = colorScheme == .dark
         let payback = snapshot.payback
         let hasPlan = payback.monthlyPaidUsd > 0
+        let hasManualOverrides = !costModel.manualSubscriptions.isEmpty
+        let showsAutoBadge = hasPlan && (payback.autoDetectedCount ?? 0) > 0 && !hasManualOverrides
         let multipleText = CostFormatting.formatPaybackMultiple(payback.valueMultiple)
         let badgeTint = payback.positiveRoi ? PageTint.payAsYouGo : warningText
         let usageText = CostFormatting.formatCurrency(payback.monthlyUsageUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
@@ -859,6 +862,16 @@ struct TokenUsagePage: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if showsAutoBadge {
+                        Text(tr("Auto"))
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(PageTint.payAsYouGo)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.16 : 0.11)))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                     Spacer(minLength: 4)
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 9.5, weight: .medium))
@@ -1421,8 +1434,13 @@ struct PlanCostsSheet: View {
     @State private var selectedInterval = "month"
     @State private var validationMessage: String?
 
+    private var visibleInferredEntries: [SubscriptionEntry] {
+        let overriddenProviders = Set(draftEntries.map { accountBaseID($0.provider) })
+        return costModel.inferredSubscriptions.filter { !overriddenProviders.contains(accountBaseID($0.provider)) }
+    }
+
     private var monthlyTotalDisplay: String {
-        let totalUsd = CostFormatting.monthlyEquivalentUsd(for: draftEntries)
+        let totalUsd = CostFormatting.monthlyEquivalentUsd(for: draftEntries + visibleInferredEntries)
         let code = costModel.currency
         let rate = costModel.cost?.rate ?? CostFormatting.floorRates[code] ?? 1.0
         let symbol = costModel.cost?.currencySymbol ?? CostFormatting.currencySymbol(for: code)
@@ -1431,6 +1449,9 @@ struct PlanCostsSheet: View {
 
     var body: some View {
         let dark = colorScheme == .dark
+        let inferred = visibleInferredEntries
+        let hasAnyPlans = !draftEntries.isEmpty || !inferred.isEmpty
+
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -1442,7 +1463,7 @@ struct PlanCostsSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                if !draftEntries.isEmpty {
+                if hasAnyPlans {
                     Text(tr("Total: %@/mo", monthlyTotalDisplay))
                         .font(.system(size: 11, weight: .semibold))
                         .monospacedDigit()
@@ -1455,7 +1476,32 @@ struct PlanCostsSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if draftEntries.isEmpty {
+                    if !inferred.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(PageTint.payAsYouGo)
+                                Text(tr("Auto-detected from active plans"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 2)
+
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(inferred.enumerated()), id: \.element.id) { index, entry in
+                                    if index > 0 { Divider().opacity(0.45) }
+                                    inferredSubscriptionRow(entry, dark: dark)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
+                            .overlay(GlassSheen(cornerRadius: 12))
+                        }
+                    }
+
+                    if draftEntries.isEmpty && inferred.isEmpty {
                         VStack(spacing: 6) {
                             Text(tr("No plans tracked yet"))
                                 .font(.system(size: 12.5, weight: .medium))
@@ -1470,17 +1516,25 @@ struct PlanCostsSheet: View {
                         .padding(.horizontal, 14)
                         .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
                         .overlay(GlassSheen(cornerRadius: 12))
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(draftEntries.enumerated()), id: \.element.id) { index, entry in
-                                if index > 0 { Divider().opacity(0.45) }
-                                subscriptionRow(entry)
+                    } else if !draftEntries.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            if !inferred.isEmpty {
+                                Text(tr("Custom plan costs"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 2)
                             }
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(draftEntries.enumerated()), id: \.element.id) { index, entry in
+                                    if index > 0 { Divider().opacity(0.45) }
+                                    subscriptionRow(entry)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
+                            .overlay(GlassSheen(cornerRadius: 12))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
-                        .overlay(GlassSheen(cornerRadius: 12))
                     }
 
                     planEditorForm
@@ -1501,7 +1555,8 @@ struct PlanCostsSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(costModel.isSavingSubscriptions ? tr("Saving…") : tr("Save")) {
                     Task {
-                        let ok = await costModel.saveSubscriptions(draftEntries + preservedTopUpEntries)
+                        let manualOnly = (draftEntries + preservedTopUpEntries).filter { $0.source != "auto" }
+                        let ok = await costModel.saveSubscriptions(manualOnly)
                         if ok { dismiss() }
                     }
                 }
@@ -1511,13 +1566,59 @@ struct PlanCostsSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 530, height: 500)
+        .frame(width: 530, height: 520)
         .onAppear {
-            draftEntries = costModel.subscriptions.entries.filter { $0.kind == "subscription" }
-            preservedTopUpEntries = costModel.subscriptions.entries.filter { $0.kind != "subscription" }
+            draftEntries = costModel.subscriptions.entries.filter { $0.kind == "subscription" && $0.source != "auto" }
+            preservedTopUpEntries = costModel.subscriptions.entries.filter { $0.kind != "subscription" && $0.source != "auto" }
             selectedCurrency = costModel.currency
             costModel.subscriptionError = nil
         }
+    }
+
+    private func inferredSubscriptionRow(_ entry: SubscriptionEntry, dark: Bool) -> some View {
+        let providerTitle = CostFormatting.providerDisplayName(entry.provider)
+        let formattedPrice = CostFormatting.formatMinorAmount(entry.amountMinor, currency: entry.currency)
+        let priceLine = entry.interval == "year" ? tr("%@/yr", formattedPrice) : tr("%@/mo", formattedPrice)
+        let subtitleParts = [entry.label.isEmpty ? nil : entry.label, priceLine].compactMap { $0 }
+
+        return HStack(spacing: 10) {
+            ProviderLogo(
+                id: entry.provider,
+                name: providerTitle,
+                shortName: String(providerTitle.prefix(2)).uppercased(),
+                accent: CostFormatting.providerAccent(entry.provider),
+                size: 22
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(providerTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                    Text(tr("Auto"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.16 : 0.11)))
+                        .fixedSize()
+                }
+                Text(subtitleParts.joined(separator: " · "))
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(tr("Customize")) {
+                beginCustomizing(entry)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 7)
     }
 
     private func subscriptionRow(_ entry: SubscriptionEntry) -> some View {
@@ -1643,7 +1744,7 @@ struct PlanCostsSheet: View {
                             .frame(width: 110)
 
                         Picker(tr("Currency"), selection: $selectedCurrency) {
-                            ForEach(CostFormatting.supportedCurrencies, id: \.self) { code in
+                            ForEach(CostFormatting.allCurrencies, id: \.self) { code in
                                 Text(code).tag(code)
                             }
                         }
@@ -1681,6 +1782,19 @@ struct PlanCostsSheet: View {
 
     private var defaultPlaceholderLabel: String {
         CostFormatting.planProviderOptions.first { $0.id == selectedProvider }?.defaultPlanLabel ?? selectedProvider
+    }
+
+    private func beginCustomizing(_ entry: SubscriptionEntry) {
+        editingEntryID = nil
+        selectedProvider = entry.provider
+        planLabel = entry.label
+        let major = Double(entry.amountMinor) / 100.0
+        amountText = major.truncatingRemainder(dividingBy: 1) == 0
+            ? String(Int(major))
+            : String(format: "%.2f", major)
+        selectedCurrency = entry.currency
+        selectedInterval = entry.interval
+        validationMessage = nil
     }
 
     private func beginEditing(_ entry: SubscriptionEntry) {
@@ -1724,6 +1838,7 @@ struct PlanCostsSheet: View {
             draftEntries[idx].amountMinor = amountMinor
             draftEntries[idx].currency = selectedCurrency
             draftEntries[idx].interval = selectedInterval
+            draftEntries[idx].source = "manual"
         } else {
             draftEntries.append(
                 SubscriptionEntry(
@@ -1735,7 +1850,8 @@ struct PlanCostsSheet: View {
                     interval: selectedInterval,
                     intervalCount: 1,
                     startDate: CostFormatting.todayISODate(),
-                    active: true
+                    active: true,
+                    source: "manual"
                 )
             )
         }

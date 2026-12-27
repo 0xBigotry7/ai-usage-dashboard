@@ -248,6 +248,10 @@ final class CloudSyncClient: ObservableObject {
         self.baseURL = baseURL
         self.isDemo = isDemo
         self.fetch = fetch
+        if isDemo {
+            self.providers = .demo
+            self.hasLoadedStatus = true
+        }
     }
 
     static var defaultDeviceName: String {
