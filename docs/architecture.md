@@ -1,6 +1,6 @@
 # Architecture
 
-AI Usage Dashboard separates collection, normalization, storage, and display.
+BurnRings separates collection, normalization, storage, and display.
 Provider credentials stay with the process that owns them.
 
 ```mermaid
@@ -100,12 +100,12 @@ its plan's card and its own source is marked `mergedInto`.
 | `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand; any request from a web page is refused. Returns 503 if history is unavailable |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
-| `GET /league/…` | AI Usage League | its web page, scripts and the offline model catalog |
-| `POST /league/scan/<source>` | AI Usage League | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
-| `POST /league/tokscale/<status\|on\|off\|refresh>` | AI Usage League | the downloaded public standings, and the switch that pauses the download |
-| `POST /league/tokscale/<world-on\|world-off\|me>` | AI Usage League | the same answer, after adding or removing Viberank and clawdboard for the [Global board](league.md#global-board), or marking the user's own public handle |
-| `POST /league/page/…`, `/league/profile/<name>`, `/league/avatar/<id>` | AI Usage League | one page of public standings, a public profile, and a picture, fetched from Tokscale and GitHub while downloads are on |
-| `GET /healthz` | the macOS app and `ai-usage-hub` | version, the computer's name and the time of the last snapshot |
+| `GET /league/…` | BurnBoard | its web page, scripts and the offline model catalog |
+| `POST /league/scan/<source>` | BurnBoard | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
+| `POST /league/tokscale/<status\|on\|off\|refresh>` | BurnBoard | the downloaded public standings, and the switch that pauses the download |
+| `POST /league/tokscale/<world-on\|world-off\|me>` | BurnBoard | the same answer, after adding or removing Viberank and clawdboard for the [Global board](league.md#global-board), or marking the user's own public handle |
+| `POST /league/page/…`, `/league/profile/<name>`, `/league/avatar/<id>` | BurnBoard | one page of public standings, a public profile, and a picture, fetched from Tokscale and GitHub while downloads are on |
+| `GET /healthz` | the macOS app and `burnrings` | version, the computer's name and the time of the last snapshot |
 
 Every `POST /league/…` request is refused unless it comes from this computer,
 names the collector's own address as its `Origin`, and carries
@@ -200,9 +200,9 @@ in `apps/macos-menu-bar/Sources/UsageMenuBar`:
 | `NotchPanel.swift`, `NotchPlace.swift`, `AudioActivity.swift` | The notch panel, when it shows, and when it makes way |
 | `WindowSidebar.swift`, `SidebarWidth.swift` | The window's sidebar |
 | `UsageHistory.swift`, `UsageTimestamp.swift`, `TokenViews.swift`, `MenuPresentation.swift` | Trends, ISO timestamp validation, token totals, prepaid balances |
-| `ResetCalendarPage.swift` and the other `Reset*.swift` | Reset calendar, local recovery matching, and the opt-in public reset feed |
+| `ResetCalendarPage.swift` and the other `Reset*.swift` | NextReset, local recovery matching, and the opt-in public reset feed |
 | `SettingsPage.swift`, `SourcesPage.swift`, `AboutLine.swift` | Settings |
-| `LeaguePage.swift` and the other `League*.swift` | [AI Usage League](league.md) |
+| `LeaguePage.swift` and the other `League*.swift` | [BurnBoard](league.md) |
 | `DesktopPreferences.swift`, `Accounts.swift` | The settings file shared with the collector; telling accounts apart |
 | `Localization.swift`, `Translations.swift` | Languages; also compiled into the widget |
 | `MarkMotion.swift`, `AppIcon.swift` | The moving marks and the app icon, drawn in code |

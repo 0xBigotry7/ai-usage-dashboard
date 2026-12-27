@@ -50,9 +50,9 @@ struct RingMark: View {
                                           y: bounds.size.height * (1 - cos(a)) / 2)
                         }
                     }
-                    let side = lineWidth * 0.91
+                    let side = lineWidth * 1.12
                     Circle().fill(dark ? .white : .black)
-                        .overlay(Circle().strokeBorder(contrast.opacity(0.92), lineWidth: lineWidth * 0.15))
+                        .overlay(Circle().strokeBorder(contrast.opacity(0.95), lineWidth: lineWidth * 0.17))
                         .frame(width: side, height: side)
                         .position(x: bounds.size.width * (1 + sin(angle)) / 2,
                                   y: bounds.size.height * (1 - cos(angle)) / 2)

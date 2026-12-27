@@ -66,7 +66,7 @@ jobs:
           mkdir "$RUNNER_TEMP/release"
           echo "asset=$(scripts/package-app.sh "$RUNNER_TEMP/release")" >> "$GITHUB_OUTPUT"
 
-      # The npm package (`npx ai-usage-hub`) ships the prebuilt web dashboard
+      # The npm package (`npx burnrings`) ships the prebuilt web dashboard
       # and the app zip packaged above; Apple silicon is the only prebuilt app.
       # The file made here is the one that is tested and then published.
       - name: Pack and test the npm package
@@ -138,7 +138,7 @@ jobs:
       # npm trusts this workflow and its environment (trusted publishing), so
       # there is no token. A fork has no such agreement and skips the step.
       - name: Publish to npm
-        if: github.repository == '0xBigotry7/ai-usage-dashboard'
+        if: github.repository == '0xBigotry7/burnrings'
         shell: bash
         run: |
           set -euo pipefail

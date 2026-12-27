@@ -71,8 +71,8 @@ struct ResetShortcut: View {
                             .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel(tr("Reset calendar"))
-                        .help(notice?.scheduled.map { tr("Expected by %@", resetDateTime($0)) } ?? tr("Reset calendar"))
+                        .accessibilityLabel("NextReset")
+                        .help(notice?.scheduled.map { tr("Expected by %@", resetDateTime($0)) } ?? "NextReset")
                         if notice != nil && !showIcon {
                             Link("codex-reset.com", destination: URL(string: "https://codex-reset.com/")!)
                                 .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)

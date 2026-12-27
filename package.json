@@ -1,9 +1,10 @@
 {
-  "name": "ai-usage-hub",
+  "name": "burnrings",
   "version": "1.0.0",
-  "description": "A local-first AI quota, API usage, token, and macOS menu bar dashboard.",
+  "description": "BurnRings — local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.",
   "license": "MIT",
   "bin": {
+    "burnrings": "bin/cli.mjs",
     "ai-usage-hub": "bin/cli.mjs"
   },
   "files": [
@@ -99,21 +100,27 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/0xBigotry7/ai-usage-dashboard.git"
+    "url": "https://github.com/0xBigotry7/burnrings.git"
   },
   "bugs": {
-    "url": "https://github.com/0xBigotry7/ai-usage-dashboard/issues"
+    "url": "https://github.com/0xBigotry7/burnrings/issues"
   },
-  "homepage": "https://github.com/0xBigotry7/ai-usage-dashboard#readme",
+  "homepage": "https://github.com/0xBigotry7/burnrings#readme",
   "keywords": [
+    "burnrings",
+    "burnboard",
+    "nextreset",
     "ai-usage",
+    "ai-quota",
     "codex",
     "claude-code",
     "kimi-code",
+    "grok",
     "macos",
     "menu-bar",
     "provider-adapters",
     "token-dashboard",
+    "developer-tools",
     "cloudflare-workers"
   ],
   "engines": {

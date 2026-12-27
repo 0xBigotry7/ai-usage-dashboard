@@ -399,7 +399,7 @@ final class UsageStore: ObservableObject {
     // When the minute timer reads the collector next.
     var nextTimedRead: Date? { refreshTimer?.fireDate }
 
-    var displayName: String { branding?.name ?? "AI Usage Dashboard" }
+    var displayName: String { branding?.name ?? "BurnRings" }
     var displayMark: String { branding?.mark ?? displayName }
 
     // The sources that get a card: every plan, less a source whose limit is
@@ -1249,8 +1249,8 @@ private struct MenuBarPanel: View {
         case .detail: return detailProvider?.name ?? store.displayMark
         case .prepaid: return tr("Pay-as-you-go")
         case .tokens: return tr("Token usage")
-        case .league: return "AI Usage League"
-        case .resets: return tr("Reset calendar")
+        case .league: return "BurnBoard"
+        case .resets: return "NextReset"
         case .history: return tr("History")
         case .onboarding: return tr("Privacy & network mode")
         case .inspector: return tr("Outbound Data Inspector")
@@ -1697,7 +1697,7 @@ private struct MenuBarPanel: View {
                     }
                 }
             }
-            SettingsGroup(tr("Reset calendar")) {
+            SettingsGroup("NextReset") {
                 ResetFeedToggle(stopped: store.collectionStopped)
             }
             SettingsGroup(tr("Startup")) {
@@ -1711,7 +1711,7 @@ private struct MenuBarPanel: View {
             }
             // Off by default, and nothing else in the app mentions it while it
             // is, so it has a group with its name on it and says what it does.
-            SettingsGroup("AI Usage League") {
+            SettingsGroup("BurnBoard") {
                 SettingsRow(tr("Show in the sidebar")) {
                     Toggle(tr("Show in the sidebar"), isOn: $leagueEnabled)
                         .onChange(of: leagueEnabled) {
@@ -1752,7 +1752,7 @@ private struct MenuBarPanel: View {
                 SettingsRow(tr("Desktop widget readings")) {
                     Toggle(tr("Widget updates"), isOn: Binding(get: { preferences.choices.widgetEnabled },
                         set: { flag in preferences.save { $0.widgetEnabled = flag } }))
-                        .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for AI Usage Dashboard. Turned off, a widget already there hides its readings."))
+                        .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for BurnRings. Turned off, a widget already there hides its readings."))
                 }
             }
         case .sources:
@@ -1774,7 +1774,7 @@ private struct MenuBarPanel: View {
                             Image(systemName: "trophy")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(PageTint.league)
-                            Text(tr("Open AI Usage League"))
+                            Text(tr("Open BurnBoard"))
                                 .font(.system(size: 11, weight: .medium))
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 9.5, weight: .semibold))

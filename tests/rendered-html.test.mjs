@@ -54,10 +54,10 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
 
   assert.match(page, /<UsageDashboard \/>/);
   assert.match(displayPage, /<UsageDashboard displayMode \/>/);
-  assert.match(layout, /AI Usage Dashboard/);
+  assert.match(layout, /BurnRings/);
   assert.match(layout, /openGraph/);
   assert.ok(publicAssets.includes("og.png"));
-  assert.match(dashboard, /AI Usage Dashboard/);
+  assert.match(dashboard, /BurnRings/);
   // The page names no source of its own: which ones exist is the collector's to say.
   assert.doesNotMatch(dashboard, /OpenAI Codex|Kimi Code/);
   assert.match(dashboard, /Token usage · layered views/);
@@ -66,7 +66,7 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.match(dashboard, /Tokens recorded past 7 days/);
   assert.match(dashboard, /Quota conversion/);
   assert.match(dashboard, /At this pace:/);
-  assert.match(dashboard, /npx ai-usage-hub configure/);
+  assert.match(dashboard, /npx burnrings configure/);
   assert.match(dashboard, /usage-hub-collector-port/);
   assert.match(dashboard, /Input \+ output = total/);
   assert.match(dashboard, /cached input and reasoning output are subsets, not added twice/);

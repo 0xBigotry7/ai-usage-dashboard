@@ -1,442 +1,299 @@
-# AI Usage Dashboard
+<div align="center">
+  <img src="public/favicon.svg" width="84" height="84" alt="BurnRings" />
 
-[![CI](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard)](https://github.com/0xBigotry7/ai-usage-dashboard/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg)](package.json)
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111.svg)](apps/macos-menu-bar/README.md)
+  <h1>BurnRings</h1>
 
-**One glance at every AI subscription you burn: quota windows, reset timers,
-balances, and real token counts — collected locally, shown your way.**
+  <p><strong>Local-first AI quota rings, BurnBoard rankings, and NextReset calendar.</strong><br />
+  <sub>Formerly <strong>AI Usage Dashboard</strong> — one honest glance at every AI subscription, token log, and reset timer on your machine.</sub></p>
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
-  <img src="docs/images/menu-bar-overview.png" alt="The macOS window: a sidebar of sources and a row of cards, each drawing its limits as rings, with a pay-as-you-go balance below" width="880">
-</picture>
+  <p>
+    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
+    <a href="apps/macos-menu-bar/README.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
+  </p>
 
-*The macOS app in its offline demo. Every number in these pictures is made up.*
+  <p>
+    <a href="README.zh-CN.md">简体中文</a> ·
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#the-macos-app">macOS App</a> ·
+    <a href="#privacy--verifiable-trust">Privacy &amp; Trust</a> ·
+    <a href="#burnboard">BurnBoard</a> ·
+    <a href="#nextreset">NextReset</a> ·
+    <a href="#supported-sources">Sources</a> ·
+    <a href="#documentation">Docs</a>
+  </p>
+</div>
 
-[中文说明](README.zh-CN.md) · [Quick start](#quick-start) ·
-[The macOS app](#the-macos-app) · [AI Usage League](#ai-usage-league) ·
-[Supported sources](#supported-sources) · [Documentation](#documentation)
+<br />
 
-Your AI coding tools each hide usage in a different place. This tool reads
-them all on your own machine and shows one honest picture on three surfaces:
-
-- **macOS app** (macOS 14 or later) — a window with a reset calendar, a panel
-  that opens from the notch, a menu bar popover, and a desktop widget, in eight
-  languages;
-- **Browser dashboard** — quota rings, pace markers, reset countdowns,
-  balances, layered token views, history trends;
-- **Always-on display** — a `/display` view built for 480×320 / 800×480
-  screens next to your monitor.
-
-Out of the box it understands **OpenAI Codex, Claude Code, Grok Build,
-Antigravity, Kimi Code, OpenCode Go, GitHub Copilot, the OpenAI API,
-OpenRouter, and DeepSeek**, keeps a Meta Muse card you fill in by hand, and
-has a documented snapshot schema for anything else.
-
-Your usage stays on your machine unless you turn on cloud sync or submit a
-League score yourself: the collector runs on `127.0.0.1`, asks each vendor's
-own tool or billing endpoint for the numbers, and never exports message content
-or puts a provider credential in the repo or the browser.
-
-## What stays local
-
-Provider tools and billing endpoints authenticate requests to their own
-services. The browser and optional sync service receive no provider keys.
-The local API has no password, so other programs and users on this computer
-can read usage. Review [the local API boundaries](docs/security.md#network-boundaries)
-before running it on a shared computer.
-
-- **Local-only by default.** The collector binds `127.0.0.1` and rejects
-  requests with a non-loopback `Host` header (`collector/server.mjs`). There
-  is no telemetry and no analytics. To read your quotas, the collector contacts
-  only the providers you use. The macOS app also asks GitHub for the latest
-  release once a day; set **General › When a new version is out** to **Only
-  on request** to stop that. **Reset news and forecasts** in the macOS app is
-  off until you turn it on. AI Usage League is off until you turn it on, and
-  asks before it downloads
-  [public standings](docs/league.md#global-board) from tokscale.ai,
-  viberank.app and clawdboard.ai.
-- **The vendor's own tool does the asking.** Claude Code, Codex, Grok Build
-  and Antigravity can report their own usage. Point the collector at the tool
-  and it reads the answer; the tool keeps its sign-in and renews it. Without
-  the Codex tool, the collector reads the sign-in Codex stored, never writes
-  to it, and sends it only to OpenAI. There is no sign-in screen here, and
-  reading your usage sends no prompt, so it costs no quota.
-- **Keys stay in files you own**, outside the repository and with mode
-  `0600`: `~/.usage-hub/env`, or `~/.usage-hub/desktop-connections.json` for
-  a key typed into the macOS app. Credentials are never written to the
-  browser, logs, or history database.
-- **Session logs are read for numbers only.** The Codex/Claude Code parsers
-  keep token counters, model names, and session-relationship metadata — the
-  text of prompts and responses is never stored, exported, or displayed
-  (`collector/session-log-estimate.mjs`, `collector/claude-session-log.mjs`).
-- **Cloud sync is off unless you turn it on**, and the hosted ingest accepts
-  a strict field allowlist: numeric usage, reset times, and display metadata
-  only. It has no field for OAuth tokens, API keys, hostnames, file paths,
-  prompts, or raw logs (`lib/remote-usage.ts`, enforced by tests), and local
-  paths and email addresses are taken out of error messages before they are
-  sent (`collector/outbound-snapshot.mjs`).
-
-## Quick start
-
-For the published package, use macOS or Linux with Node.js 22.13 or newer.
-Run these commands in a terminal.
-
-```bash
-node --version
-npx ai-usage-hub@latest
-```
-
-The terminal prints the dashboard URL and opens <http://localhost:3000>.
-Leave it running while you use the page. Press **Ctrl-C** to stop. Use
-`npx ai-usage-hub@latest --no-open` to open the page yourself. If port 3000
-is busy, try `PORT=3100 npx ai-usage-hub@latest`. The collector uses
-`127.0.0.1:4317` by default (override with `USAGE_HUB_PORT` if another tool
-uses 4317; the local web server passes that port through automatically).
-Check live quotas or inspect local health from any terminal with
-`npx ai-usage-hub status [--json]` and `npx ai-usage-hub doctor [--json]`.
-
-<img src="docs/images/web-dashboard.png" alt="The web dashboard: a line of sources, today's token totals, and a card per subscription with a ring for the week and a bar for each limit" width="880">
-
-*The web dashboard, on made-up data.*
-
-### Run from source
-
-Use Node.js 22.19+ for the locked build tools. Version 24.x is a good
-choice. Quit an existing collector first, including the one in the Mac app.
-
-```bash
-git clone https://github.com/0xBigotry7/ai-usage-dashboard.git
-cd ai-usage-dashboard
-npm ci
-npm run local
-```
-
-Open <http://localhost:3000>. A signed-in Codex CLI or existing Claude Code
-logs can supply the first readings. Claude Code starts with token counts.
-For its plan limits, [choose the executable](docs/configuration.md#subscription-quota-opt-in).
-See [first run, updates and removal](docs/configuration.md#first-run-updates-and-removal)
-if the page stays empty or you already have a Mac app installed.
-
-Optional providers take one command each — no clone needed:
-
-```bash
-npx ai-usage-hub configure kimi                 # Kimi Code API key
-npx ai-usage-hub configure openai-api           # or openrouter / deepseek / opencode-go / github-copilot
-```
-
-From a source checkout, `npm run configure:kimi` and
-`npm run configure:provider -- openai-api` run the same flows.
-
-## The macOS app
-
-```bash
-npx ai-usage-hub@latest menubar   # Apple silicon, macOS 14+
-```
-
-The command opens an existing copy in `/Applications` if present. Otherwise it
-installs or upgrades the copy in `~/Applications`. The downloadable app is
-ad-hoc signed. Review the [signing notes](docs/macos-release.md) before first
-launch. The web dashboard works on Intel Macs too.
-
-To build for your own Mac, use the source checkout above with a Swift
-toolchain and the macOS SDK.
-
-```bash
-npm run build:menubar
-open "dist/AI Usage Dashboard Menu Bar.app"
-```
-
-The app brings its own collector and starts it for you. It needs macOS 14 or
-later and Node.js 22.13+ (Homebrew, nvm, mise, asdf, and fnm installs are all
-found; `USAGE_HUB_NODE` overrides). Move it to `/Applications` and turn on
-**General › Launch at login** to keep it around. You don't need an Apple
-Developer membership to build and use it; builds are ad-hoc signed, so read
-[macOS packaging and signing](docs/macos-release.md) before handing one to
-someone else.
-
-From a checkout, `npm run menubar -- --demo` opens an offline walkthrough
-using synthetic readings. It needs no account or running collector.
-
-### Reset calendar and time markers
-
-The dot on each ring shows the allowance that would remain at an even pace.
-Hover to compare. Halfway through a week, 40% remaining means you have used
-10 percentage points more than an even pace. Hide the dots under **Settings ›
-Appearance › Show time markers on quota rings**. In the browser use
-**Manage › Time markers on rings**. A day-only reading cannot place a dot
-on the clock. A nominal monthly span has an approximation sign until both
-billing boundaries are known.
-
-[**Reset calendar**](apps/macos-menu-bar/README.md#reset-calendar) shows upcoming account deadlines and recoveries observed
-on this Mac over the past 30 days. It works with local history alone.
-**Settings › General › Reset news and forecasts** is off by default. When
-enabled, the app requests a [shared public feed](worker/resets/README.md)
-about every five minutes while collecting. The service sees your IP address.
-It receives no account, usage or credentials. Platform forecasts cover the
-next 24 or 48 hours. Your own countdown still follows the provider reading.
-
-A gold diamond marks a corroborated Codex announcement with a score of 90%
-or higher and a deadline within 48 hours, before your normal weekly reset.
-That score describes the announcement. A confirmed early recovery clears
-the marker for that account alone. The marker also disappears when the
-deadline passes, the feed becomes unavailable or a public observation arrives.
-Check the account reading before assuming the allowance has returned.
-
-Try `npm run menubar -- --demo --demo-reset-feed` for a simulated feed.
-The [changelog](CHANGELOG.md) lists what is available in published versions.
-
-### Cards that show what will stop you
-
-A ring is one limit that can stop your work, and it shows what is *left*. A
-plan with a weekly and a five-hour limit gets two rings. When a limit passes
-the alert line, its ring turns red. Below the dial, a bar counts down to the
-next reset.
-
-- Click a ring or a line to choose which reset the bar counts down to.
-- Drag the lines into the order you care about: the first one gets the big
-  number and the main dial.
-- Press and hold a card to move it.
-- Dots at the foot of a card switch between dial arrangements.
-- Balances you top up, such as DeepSeek or OpenRouter, sit in a strip of
-  their own with an estimate of the days left. They never pretend to be a
-  percentage.
-
-### A panel under the notch
-
-<img src="docs/images/notch-panel.png" alt="The notch panel, open: five cards in a row on black, with a pay-as-you-go balance below" width="880">
-
-Rest the pointer on the notch and every card drops down, over full-screen
-apps too. Closed, the panel can show your plans in turn on either side of the
-notch. A screen without a notch has its own setting. The panel is off until
-you choose **Other places › Notch panel**.
-
-### A page for every source
-
-<img src="docs/images/source-detail.png" alt="The Claude Code page: its rings, each limit with its reset time, a seven-day trend, and today's tokens" width="880">
-
-The window lists its pages down the side: the overview, each source,
-pay-as-you-go balances, token usage, history, reset calendar, and the settings. A source's page
-has every limit, the pace you are on, the trend over a day, a week or a month,
-and the tokens recorded on this Mac.
-
-<details>
-<summary>The history page</summary>
-
-<img src="docs/images/history.png" alt="The history page: one chart per source with a line for each limit and the alert line" width="880">
-
-</details>
-
-### And the rest
-
-- **Several accounts of one service** share a stack of cards, each read
-  through its own sign-in folder or key. See
-  [several accounts of one source](docs/configuration.md#several-accounts-of-one-source).
-- **A desktop widget** in three sizes, and **menu bar icons** with a popover
-  for those who want them.
-- **Eight languages**: English, Simplified and Traditional Chinese, Japanese,
-  Korean, Arabic (laid out right to left), Spanish, and French. The app
-  follows the system or your own choice, in light and dark.
-- **Quota methods per source**: read local data only, ask the account, or
-  prefer local data and ask when it is old. See
-  [choose a quota method](apps/macos-menu-bar/README.md#choose-a-quota-method).
-- **Updates on your terms**: a reminder, automatic installation, or only when
-  you ask. A copy you built yourself never installs one on its own.
-- **A switch that stops it.** One click at the foot of the sidebar stops the
-  collector the app runs, and the app reads nothing until you turn it on again.
-
-The [macOS guide](apps/macos-menu-bar/README.md) covers each of these.
-
-## AI Usage League
-
-An optional page that turns your token counts into a report you can compare.
-It is off until you turn it on: under **Settings › General** in the Mac app, or
-under **Manage** on the web.
-
-- **Your own totals.** It reads the Codex, Claude Code, Kimi Code and
-  Antigravity CLI logs on this machine, compressed Codex logs included, and
-  shows token totals, cache included, by source or model over any UTC range.
-  Daily counters [stay on this machine](docs/league.md#local-history) after
-  the logs rotate. Reports from your other devices can be imported, and cards
-  saved as PNG, with one of 24 [titles](docs/league.md#titles) for how the
-  period was worked.
-- **Global board, read-only.** If you agree, the League downloads the public
-  standings of Tokscale, Viberank and clawdboard once a day and shows where
-  your month would stand among them. It is an estimate made on your computer.
-  The sites see your IP address and receive no usage.
-  Pause it under **Download settings**. The model catalog works offline.
-- **Taking part is a separate choice.**
-  [Community standings](https://league-api.sailinglabs.ai/) are read-only by
-  default. A public alias, an invitation-only circle and a score submission
-  are each chosen on their own, and every submission is shown to you before it
-  is sent.
-- **Seasons and cards.** Daily and monthly seasons keep your local rank
-  history and Top 1%, 5% and 10% badges. A challenge card carries a QR code to
-  the installation guide, so a friend can compare locally without sending a
-  score.
-
-[AI Usage League](docs/league.md) has the details, the
-[data credits and what others can see](docs/league.md#explore-league).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
+    <img src="docs/images/menu-bar-overview.png" alt="BurnRings macOS window: sidebar of AI sources and Liquid Glass cards showing quota rings, Pace Beads, reset countdowns, and pay-as-you-go balances" width="880">
+  </picture>
+  <br />
+  <sub><em>BurnRings macOS app running in offline demo mode (synthetic data).</em></sub>
+</p>
 
 ---
 
-# Details
+## Why BurnRings
 
-## How the numbers are kept honest
+Every AI coding tool hides its quota in a different CLI, dashboard, or billing tab. **BurnRings** reads them all on your own computer and renders one honest, real-time view across three surfaces:
 
-Four concepts stay separate and labeled — they are never silently mixed:
+- **Native macOS App (macOS 14+, Apple Silicon)** — SwiftUI window with **NextReset** calendar, **BurnBoard** view, a hover-reveal **Notch Panel**, a menu bar popover, and 3 desktop widgets, in **8 languages** with **System / Light / Dark** appearance switching.
+- **Browser Dashboard (`localhost:3000`)** — quota rings, pace markers, reset countdowns, balances, layered token views, and multi-day history trends on macOS & Linux.
+- **Always-On Display (`/display`)** — zero-scroll kiosk view built for 480×320 and 800×480 desk displays next to your monitor.
 
-- **quota** — the percentage and reset time a provider reports;
-- **official API usage** — exact tokens/credits from a documented billing
-  endpoint;
-- **observed tokens** — counters read from local CLI session logs;
-- **token equivalent** — your own configured capacity × quota percentage.
+Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity, Kimi Code, OpenCode Go, GitHub Copilot, OpenAI API, OpenRouter, and DeepSeek**, plus a manual **Meta Muse** card and a documented snapshot schema for custom providers.
 
-The overview shows three independent layers (recorded today, recorded this
-subscription cycle, quota conversion). A provider with no observed source
-shows as unavailable rather than a fabricated zero, and estimated reset
-times are labeled as estimates.
+### Highlights
 
-## Supported sources
+- **Quota Rings & Pace Bead** — each ring shows what is *left* before you hit a wall; the white bead marks where an even burn pace would sit right now.
+- **Unlimited Local History (`~/.usage-hub/usage.db`)** — permanent SQLite daily archives for tokens and quota snapshots that survive CLI log rotation and app upgrades.
+- **3-Tier Privacy Onboarding + Outbound Inspector** — start in **Local Only**, **Local + Live Feeds**, or **Cloud Sync & BurnBoard**, and audit every byte that can ever leave your machine in-app or via `npx burnrings inspect-outbound`.
+- **Opt-In Cloud Sync & Cross-Device History** — sync daily totals across Macs with passwordless **Recovery Code**, **6-digit Email OTP**, **GitHub**, or **Google** sign-in.
+- **BurnBoard** — cache-inclusive token reports, 24 period titles, read-only global benchmarks (Tokscale, Viberank, clawdboard), optional community rankings & private circles, styled in both **Daylight Liquid Glass** and **Dark** themes.
+- **NextReset** — upcoming reset deadlines, 30-day local early-recovery tracking, and opt-in official reset announcements with restrained amber-dot alerts.
 
-| Source | Limits come from | Usage shown | Who holds the sign-in |
-| --- | --- | --- | --- |
-| OpenAI Codex | `codex app-server`; otherwise the stored CLI sign-in | Local session logs; optional quota conversion | The Codex CLI. Its files are read, never written |
-| Claude Code | Claude Code's own `get_usage` request, once you [choose the executable](docs/configuration.md#subscription-quota-opt-in). The Fable weekly limit is read with it and drawn on the same card | Local session logs, today and the last 7 days | Claude Code |
-| Grok Build | The `grok` command-line tool | — | The Grok CLI |
-| Antigravity | `agy usage` | — | The Antigravity CLI |
-| Kimi Code | API key, or an unexpired CLI session | Optional quota conversion | Your key, in a `0600` file |
-| OpenCode Go | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | — | Your key, in a `0600` file |
-| GitHub Copilot | Documented AI Credits billing endpoint | Monthly credits, against a limit you set | A fine-grained token with `Plan: read` |
-| OpenRouter | Documented current-key endpoint | Spend, limit and reset period of the key | Your key, in a `0600` file |
-| DeepSeek API | Documented balance endpoint | Balance only; no invented window | Your key, in a `0600` file |
-| OpenAI API | — | Exact seven-day tokens and requests per model | An organization admin key, in a `0600` file |
-| Meta Muse | Figures you type into a form at `/muse` | — | None |
-| Custom snapshot | Any collector that emits the normalized schema | Any normalized method | Hosted ingest accepts only a strict field allowlist |
+---
 
-Codex and Kimi quota endpoints are used by official clients but are not
-documented as stable third-party APIs, and the usage requests of the
-command-line tools can change with the tools. A source that stops answering
-says so on its card; an old reading is never shown as a current one. See
-[Security and limitations](docs/security.md).
+## Quick Start
 
-Codex, Claude Code, Grok Build, Antigravity and Kimi Code can also be read
-from what is already on this machine, without asking the account. See
-[choose a quota method](apps/macos-menu-bar/README.md#choose-a-quota-method).
+### 1. Native macOS App (Recommended on Apple Silicon)
 
-## Token and usage methods
-
-**Official API usage.** OpenAI Organization Usage returns exact token and
-request totals grouped by model. GitHub reports AI Credits, OpenRouter
-reports key spend, and DeepSeek reports account balance. These values are
-never converted into subscription quota.
-
-**Quota conversion.** `estimated tokens = weekly used percentage ×
-configured weekly capacity`. There is no built-in capacity — without your
-calibration the dashboard shows the percentage alone:
+Requires **macOS 14+** and **Node.js 22.13+**:
 
 ```bash
-npx ai-usage-hub configure capacity kimi 10000000   # or codex; pass "clear" to remove
-npm run configure:capacity -- kimi 10000000         # same, from a source checkout
+npx burnrings@latest menubar
 ```
 
-**Local CLI logs.** The Codex and Claude Code adapters take only token
-counters, model names, and session-relationship metadata from local JSONL
-files — never the text of prompts or responses. Codex logs running totals, so
-its counters are accumulated as deltas; when a fork or resumed session replays
-an ancestor's history, the matching prefix is removed so child-agent work never
-multiplies parent usage. Claude Code logs usage per message, and a message
-logged twice counts once.
-`totalTokens = inputTokens + outputTokens`; cached input and reasoning
-output are labeled subsets, not added twice. This method covers this
-machine only. Disable with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` or
-`USAGE_HUB_CLAUDE_LOG_ESTIMATE=off`.
+This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
 
-## How the macOS app keeps up
+### 2. Web Dashboard & CLI (macOS / Linux)
 
-The app reads its own collector every 60 seconds. The collector asks each
-source once every five minutes at most. A request that fails gets one more try
-after three seconds, unless the vendor answered HTTP 429, then waits that grow
-from 2 to 30 minutes. A request that
-gets no answer while the Mac is asleep or has just woken doesn't count, and a
-wake ends the wait an unanswered request left behind. An HTTP 429 or 5xx from
-the vendor is an answer: the wait after it runs its full length. A command-line
-tool passes no such status on, so the wait of a source read through one ends at
-a wake as well. If the collector dies, the app starts it again.
+Requires **Node.js 22.13+**:
 
-A pace projection appears only when a limit has a real length and reset time.
-Notifications are opt-in, use the alert line you set, and fire once per limit
-and cycle. The pace projection and the alerts were adapted from ideas in
-CodexBar; see [attribution](docs/attribution.md#codexbar-implementation-review).
+```bash
+node --version
+npx burnrings@latest
+```
 
-## External always-on display
+The CLI starts the local collector on `127.0.0.1:4317`, opens <http://localhost:3000>, and keeps running until you press **Ctrl-C**. Install globally (`npm install -g burnrings`) to expose the `burnrings` command (and legacy `ai-usage-hub` alias):
 
-`/display` fits 480×320 and 800×480 without scrolling, pages automatically
-every eight seconds, and offers fullscreen plus Screen Wake Lock controls.
-See [External display and kiosk setup](docs/external-display.md).
+| Command | What it does |
+| --- | --- |
+| `npx burnrings@latest` | Launch the local collector + web dashboard (`--no-open`, `PORT=3100`, `USAGE_HUB_PORT=4317`) |
+| `npx burnrings@latest menubar` | Install, upgrade, or launch the native macOS app |
+| `npx burnrings status [--json]` | Print live quotas and reset timers in your terminal |
+| `npx burnrings doctor [--json]` | Read-only local health and provider diagnostics |
+| `npx burnrings inspect-outbound [--json]` | Audit the exact outbound endpoints and sanitized payloads enabled on this machine |
+| `npx burnrings configure <provider>` | Configure an API key (`kimi`, `openai-api`, `openrouter`, `deepseek`, `opencode-go`, `github-copilot`) |
+| `npx burnrings configure capacity <provider> <tokens>` | Calibrate weekly token capacity for quota conversion (`kimi` / `codex`, or `clear`) |
 
-## Optional hosted dashboard
+<p align="center">
+  <img src="docs/images/web-dashboard.png" alt="BurnRings web dashboard showing provider quota rings, token layers, and reset countdowns" width="880">
+  <br />
+  <sub><em>Browser dashboard rendered on synthetic data.</em></sub>
+</p>
 
-Deploy to Cloudflare Workers + D1: collectors push sanitized snapshots
-through a bearer-protected ingest endpoint; viewers use a separate access
-code. The hosted schema accepts numeric usage and display metadata only; it has
-no field for OAuth tokens, API keys, hostnames, file paths, prompts, or raw logs.
-See [Configuration and deployment](docs/configuration.md).
+### 3. Run or Build from Source
 
-## Adding providers
+Use **Node.js 22.19+** (24.x recommended). Quit any running BurnRings collector first.
 
-Local adapters register in `collector/providers/index.mjs` and return one
-normalized provider object; every surface stays provider-agnostic. Read
-[Provider development](docs/provider-development.md) first — new adapters
-should add a trustworthy capability, not just a logo.
+```bash
+git clone https://github.com/0xBigotry7/burnrings.git
+cd burnrings
+npm ci
+npm run local          # local collector + browser dashboard on http://localhost:3000
+```
 
-## Project map
+To build or test the macOS app from source (requires Swift toolchain + macOS SDK):
+
+```bash
+npm run menubar -- --demo                 # offline walkthrough with synthetic data (zero accounts needed)
+npm run build:menubar                     # compile and bundle the macOS app
+open "dist/AI Usage Dashboard Menu Bar.app"
+```
+
+> **Why is the `.app` filename still `AI Usage Dashboard Menu Bar.app`?**
+> macOS displays **BurnRings** everywhere in Dock, Finder, Spotlight, and menu bar (`CFBundleDisplayName = BurnRings`), while keeping the physical bundle filename and bundle ID unchanged so existing `v1.0.0` installations auto-update seamlessly without losing permissions or Login Items.
+
+---
+
+## Privacy & Verifiable Trust
+
+BurnRings is **local-first by default**. On first launch you pick your network posture (and can switch anytime under **Settings › General**):
+
+| Mode | What it enables | What leaves your Mac |
+| --- | --- | --- |
+| **Local Only** *(default)* | All provider quotas, unlimited local SQLite history, local NextReset | **Only** the AI providers you configure (`0` BurnRings server calls) |
+| **Local + Live Feeds** | + NextReset public feed + read-only BurnBoard global standings | Read-only GET requests to public feeds (`0` personal usage uploaded) |
+| **Cloud Sync & BurnBoard** | + Multi-device history backup + optional community rankings & circles | Strictly numeric daily totals & display metadata (allowlisted & auditable) |
+
+Every outbound boundary is verifiable in code and at runtime:
+
+- **One-command transparency audit.** Run `npx burnrings inspect-outbound` (or open **Settings › General › Inspect Outbound Data** in the macOS app) to inspect the exact endpoints, active network toggles, and sanitized JSON payload before anything is sent.
+- **Loopback-only collector.** Binds `127.0.0.1:4317`, rejects non-loopback `Host` headers, and enforces `Origin` / `Sec-Fetch-Site` checks (`collector/server.mjs`). No telemetry, no analytics. *(Note: the local HTTP API has no password; review [network boundaries](docs/security.md#network-boundaries) before running on a shared multi-user machine.)*
+- **Vendors' own CLIs hold sign-in.** Claude Code, Codex, Grok Build, and Antigravity report their own usage through their official tools without sending prompts or spending quota.
+- **Keys never leave your disk.** Optional API keys stay in `0600` files outside the repo (`~/.usage-hub/env` and `~/.usage-hub/desktop-connections.json`). Credentials never enter the browser, SQLite history, logs, or cloud sync.
+- **Logs are read for numbers only.** Codex and Claude Code JSONL parsers extract token counters, model names, and session lineage only — prompt and response text is never stored, displayed, or uploaded (`collector/session-log-estimate.mjs`, `collector/claude-session-log.mjs`).
+- **Strict cloud sync allowlist.** Hosted ingest accepts only numeric usage, reset times, and display metadata (`lib/remote-usage.ts`, enforced by unit tests), and strips local paths and email addresses from error strings (`collector/outbound-snapshot.mjs`).
+
+---
+
+## The macOS App
+
+The macOS app bundles its own collector, restarts it automatically if it exits, and supports **System**, **Light**, and **Dark** appearances across every window and web surface.
+
+### Cards Built Around What Can Stop You
+
+Each ring represents one active limit and shows **remaining allowance**. Plans with both weekly and 5-hour windows draw concentric rings. When a window crosses your alert threshold, its ring turns red.
+
+- Click a ring or row to choose which reset timer the bottom bar tracks.
+- Drag rows to reorder priority — the top limit drives the big readout and primary ring.
+- Press and hold a card to rearrange your overview; use the card footer dots to switch dial layouts.
+- Pay-as-you-go balances (DeepSeek, OpenRouter) sit in their own strip with estimated days remaining instead of a fabricated percentage.
+
+### Hover-Reveal Notch Panel
+
+<p align="center">
+  <img src="docs/images/notch-panel.png" alt="BurnRings notch panel hovering open with five quota cards and pay-as-you-go balance" width="880">
+</p>
+
+Rest your pointer on the MacBook notch to drop every card down smoothly — even over full-screen apps. When closed, the panel can rotate active plans on either side of the notch. Non-notch displays have their own placement setting. Enable under **Settings › Other places › Notch panel**.
+
+### Per-Source Detail, Token Usage & History
+
+<p align="center">
+  <img src="docs/images/source-detail.png" alt="Claude Code detail page showing quota rings, reset countdowns, 7-day trend, and today's tokens" width="880">
+</p>
+
+The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-you-go**, **Token Usage**, **History**, **NextReset**, **BurnBoard**, and **Settings**.
+
+<details>
+<summary>View the History page screenshot</summary>
+
+<img src="docs/images/history.png" alt="BurnRings History page showing multi-day quota curves and alert lines per provider" width="880">
+
+</details>
+
+### More Native Details
+
+- **Multiple accounts per provider** — stack personal and work accounts cleanly via separate CLI homes or API keys ([guide](docs/configuration.md#several-accounts-of-one-source)).
+- **Desktop Widgets & Menu Bar Popover** — small, medium, and large macOS widgets plus optional menu bar icons.
+- **Eight Languages** — English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Arabic (full RTL), Spanish, and French.
+- **Per-Source Collection Methods** — Local-only passive reads, active account queries, or local-first with refresh on staleness ([guide](apps/macos-menu-bar/README.md#choose-a-quota-method)).
+- **One-Click Updates** — get notified when a new GitHub Release drops, install with one click, auto-update, or stay manual-only. Self-built copies never self-replace.
+- **Master Pause Switch** — one toggle in the sidebar footer halts all local collection immediately.
+
+See the complete [macOS App Guide](apps/macos-menu-bar/README.md) for every feature.
+
+---
+
+## NextReset
+
+**NextReset** tracks upcoming account reset deadlines and early quota recoveries observed locally over the past 30 days — working 100% offline by default.
+
+- **Pace Bead on every ring.** The bead shows where an even pace across the window should be; hover to read the exact ahead/behind delta. Toggle under **Settings › Appearance › Show time markers on quota rings** (or **Manage › Time markers on rings** on web).
+- **Opt-in Reset News & Weighted Forecasts.** Enable **Settings › General › Reset news and forecasts** to subscribe to the [shared public feed](worker/resets/README.md) (~5-minute poll; receives no account, usage, or credentials).
+- **Official Signal Priority & Restrained Alerts.** Corroborated official announcements (such as verified Codex reset notices) carry high confidence and surface a gold diamond marker + quiet amber dot / one-time banner — never noisy popups. Early recovery on your own account automatically clears the marker.
+
+Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed`.
+
+---
+
+## BurnBoard
+
+**BurnBoard** is an optional token-reporting and ranking workspace (off by default; enable in **Settings › General** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
+
+- **Your Unlimited Local Totals.** Parses Codex (including compressed archives), Claude Code, Kimi Code, and Antigravity CLI logs into cache-inclusive UTC totals by provider or model, permanently archived in `~/.usage-hub/usage.db`. Import reports from other devices and export shareable PNG cards with one of **24 titles** ([list](docs/league.md#titles)).
+- **Read-Only Global Benchmarks.** Opt in to download daily public standings from **Tokscale**, **Viberank**, and **clawdboard** to estimate your monthly percentile locally — zero usage data leaves your computer.
+- **Opt-In Cloud Sync & Community Boards.** Connect via passwordless **Recovery Code**, **6-digit Email OTP**, **GitHub**, or **Google** to sync your daily history across devices or join [BurnBoard Community Standings](https://league.sailinglabs.ai/) and private invite-only circles. Every score submission is previewed before sending.
+- **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
+
+Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.
+
+---
+
+## Supported Sources
+
+Four concepts are **always kept separate and labeled** — never silently mixed: **quota** (vendor percentage & reset), **official API usage** (billing endpoint exact numbers), **observed tokens** (local CLI logs), and **token equivalent** (your configured capacity × quota %).
+
+| Source | Limits come from | Usage shown | Who holds sign-in |
+| --- | --- | --- | --- |
+| **OpenAI Codex** | `codex app-server`, or stored CLI auth | Local session logs; optional quota conversion | Codex CLI (read-only) |
+| **Claude Code** | Claude Code `get_usage` ([opt-in executable](docs/configuration.md#subscription-quota-opt-in)); includes Fable weekly limit | Local session logs (today & unlimited archive) | Claude Code CLI |
+| **Grok Build** | `grok` CLI | — | Grok CLI |
+| **Antigravity** | `agy usage` | Local session logs | Antigravity CLI |
+| **Kimi Code** | API key or active CLI session | Local logs; optional quota conversion | Your key (`0600` file) |
+| **OpenCode Go** | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | — | Your key (`0600` file) |
+| **GitHub Copilot** | Documented AI Credits billing endpoint | Monthly credits vs configured cap | Fine-grained token (`Plan: read`) |
+| **OpenRouter** | Documented current-key endpoint | Spend, limit, and reset period | Your key (`0600` file) |
+| **DeepSeek API** | Documented balance endpoint | Balance only (no invented window) | Your key (`0600` file) |
+| **OpenAI API** | — | Exact 7-day tokens & requests per model | Org admin key (`0600` file) |
+| **Meta Muse** | Manual entry form at `/muse` | — | None |
+| **Custom Snapshot** | Any collector emitting the normalized schema | Any normalized method | Strict allowlist on hosted ingest |
+
+> Codex and Kimi subscription quota endpoints are used by official clients rather than guaranteed stable public APIs. When any source stops answering, its card says so honestly instead of showing stale numbers as live. See [Security & Limitations](docs/security.md).
+
+---
+
+## Architecture & Project Map
 
 ```text
-app/                  Dashboard and hosted API routes
-app/display/          Always-on external display route
-collector/providers/  Local provider adapters and registry
-collector/league/     AI Usage League: local reports, public standings
-collector/            History and token estimators
-lib/                  Snapshot sanitization and viewer authentication
-db/ + drizzle/        D1 schema and migration
-worker/               Cloudflare Worker entry point
-worker/resets/        Optional public reset feed, deployed separately
-league/               Optional service behind the League's community standings
-bin/                  The `ai-usage-hub` command
-scripts/              Local configuration and build scripts
-apps/macos-menu-bar/  Native macOS app: window, notch panel, popover
-apps/macos-widget/    Desktop widget
-tests/                Normalization, estimation, security, and render tests
+app/                  Web dashboard, BurnRings UI components, and hosted API routes
+app/display/          Always-on external display (/display) for 480×320 / 800×480 screens
+apps/macos-menu-bar/  Native SwiftUI macOS app (window, notch panel, popover, onboarding)
+apps/macos-widget/    macOS WidgetKit desktop widgets (small / medium / large)
+bin/                  CLI entrypoints (`burnrings`)
+collector/            Local HTTP collector (127.0.0.1:4317), SQLite history, outbound inspector
+collector/providers/  Provider adapters & shared registry
+collector/league/     BurnBoard local engine, global read-only boards & web UI
+league/               Optional Cloudflare Worker + D1 backend for Cloud Sync & BurnBoard
+worker/               Optional self-hosted Cloudflare Dashboard Worker
+worker/resets/        Optional NextReset public reset-feed Worker
+lib/                  Snapshot sanitizer, allowlists, and viewer auth
+scripts/              Build, signing, preview capture, and provider setup scripts
+tests/                Unit, security, package verification, and built-output tests
 ```
+
+### Polling, Sleep & Reliability
+
+The macOS app reads its local collector every 60 seconds; the collector queries each upstream provider at most once every 5 minutes, with exponential backoff on HTTP 429/5xx and automatic sleep/wake recovery so suspended network calls never trigger false cooldowns. Pace projections and threshold alerts are adapted from ideas in CodexBar — see [docs/attribution.md](docs/attribution.md).
+
+### Optional Self-Hosted Dashboard & External Display
+
+- **Always-on desk screen:** Open `/display` for auto-paging 480×320 / 800×480 views with fullscreen and Wake Lock ([setup guide](docs/external-display.md)).
+- **Self-hosted Cloudflare Worker:** Push sanitized snapshots via bearer token to your own Cloudflare Worker + D1 dashboard with a viewer access code ([deployment guide](docs/configuration.md)).
+- **Adding a provider:** Implement one adapter in `collector/providers/`, register it in `collector/providers/index.mjs`, and every surface adapts automatically ([provider guide](docs/provider-development.md)).
+
+---
 
 ## Documentation
 
-- [The macOS app, page by page](apps/macos-menu-bar/README.md)
-- [AI Usage League](docs/league.md)
-- [Architecture and data flow](docs/architecture.md)
-- [Reset detection, forecasts and data credits](docs/architecture.md#account-resets-and-public-forecasts)
-- [External display and kiosk setup](docs/external-display.md)
-- [macOS packaging, signing, and Homebrew](docs/macos-release.md)
-- [Configuration and Cloudflare deployment](docs/configuration.md)
-- [Provider development](docs/provider-development.md)
-- [Security model and limitations](docs/security.md)
-- [Attribution and provenance](docs/attribution.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [macOS App Guide (page by page)](apps/macos-menu-bar/README.md) · [中文指南](apps/macos-menu-bar/README.zh-CN.md)
+- [BurnBoard Rankings & Privacy](docs/league.md)
+- [Cloud Sync & Passwordless Auth](docs/cloud-sync.md)
+- [Architecture & Data Flow](docs/architecture.md)
+- [Configuration & Cloudflare Deployment](docs/configuration.md)
+- [External Display & Kiosk Setup](docs/external-display.md)
+- [macOS Packaging, Signing & Homebrew](docs/macos-release.md)
+- [Provider Development Contract](docs/provider-development.md)
+- [Security Model & Threat Boundaries](docs/security.md) · [Security Policy](SECURITY.md)
+- [Attribution & Provenance](docs/attribution.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 - [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-## Status and trademarks
+---
 
-An early open-source project with deliberately honest gaps: missing quota
-windows stay visibly missing. Bundled provider artwork comes from
-[`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)
-(MIT), stored locally. Product names and logos belong to their owners.
-AI Usage Dashboard is not affiliated with OpenAI, Anthropic, xAI, Google,
-Meta, Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare,
-CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets,
-AI Resets, or codex-reset.com.
+## Contributing & Status
+
+Contributions are warmly welcome — especially new provider adapters with trustworthy data sources, synthetic test fixtures, accessibility & small-screen QA, and translations. Run `npm run check` (`eslint`, `tsc`, unit + built tests) and `git diff --check` before opening a PR. See [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Bundled provider icons come from [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons) (MIT), stored locally. All product names and trademarks belong to their respective owners. BurnRings is not affiliated with OpenAI, Anthropic, xAI, Google, Meta, Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare, CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets, AI Resets, or codex-reset.com.
 
 ## License
 

@@ -93,7 +93,7 @@ test("at most three rings per pool, and an unknown window keeps its own label", 
 });
 
 test("the installation's name and mark come from the environment, trimmed and bounded", () => {
-  assert.deepEqual(branding({}), { name: "AI Usage Dashboard", mark: null });
+  assert.deepEqual(branding({}), { name: "BurnRings", mark: null });
   assert.deepEqual(branding({ USAGE_HUB_BRAND_NAME: "  Quota Board ", USAGE_HUB_BRAND_MARK: "[QB]" }),
     { name: "Quota Board", mark: "[QB]" });
   assert.equal(branding({ USAGE_HUB_BRAND_MARK: "x".repeat(40) }).mark.length, 16);
@@ -178,7 +178,7 @@ test("duplicate scoped cards, blank labels, null entries, and BiDi/surrogate bra
   assert.equal(Object.is(ring.usedPercent, 0), true);
   assert.equal(ring.resetDate, null);
 
-  assert.deepEqual(branding(null), { name: "AI Usage Dashboard", mark: null });
+  assert.deepEqual(branding(null), { name: "BurnRings", mark: null });
   const emojiMark = branding({ USAGE_HUB_BRAND_MARK: "a" + "🔥".repeat(10), USAGE_HUB_BRAND_NAME: "Quota\u202e\nBoard" });
   assert.equal(emojiMark.name, "QuotaBoard");
   assert.equal(emojiMark.mark.length, 15);

@@ -31,8 +31,8 @@ struct LeagueSeason: Equatable {
     }
     var day: Bool { period.count == 10 }
     var key: String { "League.season.v1." + (global ? "global." : local ? "local." : "community.") + (day ? "day" : "month") }
-    var source: String { global ? "GLOBAL BOARD  /  LOCAL ESTIMATE" : local ? "TOKSCALE  /  LOCAL ESTIMATE" : "AI USAGE LEAGUE  /  COMMUNITY" }
-    static let install = "https://github.com/0xBigotry7/ai-usage-dashboard#quick-start"
+    var source: String { global ? "GLOBAL BOARD  /  LOCAL ESTIMATE" : local ? "TOKSCALE  /  LOCAL ESTIMATE" : "BURNBOARD  /  COMMUNITY" }
+    static let install = "https://github.com/0xBigotry7/burnrings#quick-start"
 
     struct Visit: Codable {
         let rank, size: Int
@@ -124,7 +124,7 @@ struct LeagueChallengeCard: View {
         let seal = LeagueInsignia(medal:season.medal)
         VStack(spacing:0) {
             HStack {
-                Text("AI Usage League").font(.system(size:18,weight:.semibold))
+                Text("BurnBoard").font(.system(size:18,weight:.semibold))
                 Spacer()
                 Text(season.day ? "DAILY SEASON" : "MONTHLY SEASON").font(.system(size:11,design:.monospaced)).foregroundStyle(seal.accent)
             }
@@ -141,8 +141,8 @@ struct LeagueChallengeCard: View {
             HStack {
                 VStack(alignment:.leading,spacing:8) {
                     Text(tr("Where do you rank?")).font(.system(size:23,weight:.semibold))
-                    Text(tr("Install AI Usage Dashboard")).font(.system(size:14))
-                    Text("npx ai-usage-hub").font(.system(size:13,design:.monospaced)).foregroundStyle(seal.accent)
+                    Text(tr("Install BurnRings")).font(.system(size:14))
+                    Text("npx burnrings").font(.system(size:13,design:.monospaced)).foregroundStyle(seal.accent)
                 }
                 Spacer()
                 if let installQR {
@@ -216,7 +216,7 @@ struct LeagueChallenge: View {
     private var invitation: String {
         let summary = "\(season.source) · \(season.period) UTC · #\(season.rank)/\(season.size)"
         let text = summary + (season.partial ? " · Partial logs" : "")
-        return [text,tr("Try AI Usage Dashboard"),LeagueSeason.install].joined(separator:"\n")
+        return [text,tr("Try BurnRings"),LeagueSeason.install].joined(separator:"\n")
     }
     private func save() {
         let panel = NSSavePanel()

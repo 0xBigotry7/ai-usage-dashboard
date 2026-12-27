@@ -1,5 +1,5 @@
 /**
- * Unpacks the prebuilt macOS app for `ai-usage-hub menubar`. Apart from the
+ * Unpacks the prebuilt macOS app for `burnrings menubar`. Apart from the
  * CLI so that a test can run it on a folder of its own.
  */
 import { execFileSync } from "node:child_process";
@@ -342,7 +342,7 @@ export function installApp({ zipPath, appPath }) {
 
   const folder = path.dirname(appPath);
   mkdirSync(folder, { recursive: true });
-  const unpacked = mkdtempSync(path.join(folder, ".ai-usage-hub-"));
+  const unpacked = mkdtempSync(path.join(folder, ".burnrings-"));
   try {
     // ditto preserves the ad-hoc code signature; the zip contains the .app as
     // its single top-level entry.

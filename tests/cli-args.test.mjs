@@ -254,7 +254,7 @@ test("collector port validation, dynamic CSP, and HTML meta injection work end-t
   assert.equal(svgHeaders.get("Strict-Transport-Security"), HSTS_HEADER_VALUE);
 });
 
-test("ai-usage-hub status formats quotas, pace, countdowns, balances, today tokens, and redacts secrets/paths", async () => {
+test("burnrings status formats quotas, pace, countdowns, balances, today tokens, and redacts secrets/paths", async () => {
   const now = Date.parse("2030-05-01T12:00:00.000Z");
 
   // Offline / unreachable collector returns exact actionable hint.
@@ -268,7 +268,7 @@ test("ai-usage-hub status formats quotas, pace, countdowns, balances, today toke
   assert.equal(offline.message, collectorNotRunningMessage(4417));
   assert.equal(
     formatStatusReport(offline, { now }),
-    'Collector is not running on 127.0.0.1:4417. Run "ai-usage-hub" or open the macOS app.\n',
+    'Collector is not running on 127.0.0.1:4417. Run "burnrings" or open the macOS app.\n',
   );
 
   // Non-collector HTTP 200 payload is treated as not running.
@@ -535,7 +535,7 @@ test("runDoctor checks permissions, collector, tools, and never leaks secrets or
   assert.match(healthy.checks.find((c) => c.id === "sources").summary, /codex \(CLI\)/);
   assert.match(healthy.checks.find((c) => c.id === "sources").summary, /API keys set: openrouter/);
   assert.equal(healthy.checks.find((c) => c.id === "menubar").status, "warn");
-  assert.equal(healthy.checks.find((c) => c.id === "menubar").fix, "ai-usage-hub menubar");
+  assert.equal(healthy.checks.find((c) => c.id === "menubar").fix, "burnrings menubar");
 
   const rendered = formatDoctorReport(healthy);
   const serialized = JSON.stringify(healthy);
@@ -583,7 +583,7 @@ test("runDoctor checks permissions, collector, tools, and never leaks secrets or
   assert.equal(broken.checks.find((c) => c.id === "private-env").status, "fail");
 });
 
-test("ai-usage-hub inspect-outbound exposes help, human-readable audit output, and clean --json output", async (t) => {
+test("burnrings inspect-outbound exposes help, human-readable audit output, and clean --json output", async (t) => {
   const execFileAsync = promisify(execFile);
   const cliPath = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
   const home = await mkdtemp(path.join(tmpdir(), "usage-cli-inspect-"));
@@ -607,7 +607,7 @@ test("ai-usage-hub inspect-outbound exposes help, human-readable audit output, a
     [cliPath, "inspect-outbound", "--port", String(unusedPort)],
     { env: { HOME: home, PATH: process.env.PATH } },
   );
-  assert.match(textOut, /AI Usage Dashboard — Outbound Data Inspector \(Dry-Run & Audit\)/);
+  assert.match(textOut, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(textOut, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
   assert.match(textOut, /https:\/\/league-api\.sailinglabs\.ai\/v1\/sync\/push/);
   assert.match(textOut, /OFF \(local only — nothing is sent\)/);
@@ -620,7 +620,7 @@ test("ai-usage-hub inspect-outbound exposes help, human-readable audit output, a
     { env: { HOME: home, PATH: process.env.PATH } },
   );
   const parsed = JSON.parse(jsonOut);
-  assert.equal(parsed.cliCommand, "npx ai-usage-hub inspect-outbound");
+  assert.equal(parsed.cliCommand, "npx burnrings inspect-outbound");
   assert.equal(parsed.cloudSync.connected, false);
   assert.equal(parsed.audit.passed, true);
   assert.equal(parsed.audit.prompts, 0);

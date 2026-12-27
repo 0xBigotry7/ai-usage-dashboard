@@ -85,7 +85,7 @@ export default defineConfig(async () => {
       }),
     },
     plugins: [
-      // `ai-usage-hub` serves the two pages as files, without this app's
+      // `burnrings` serves the two pages as files, without this app's
       // server: render them once here. The Worker still renders per request.
       vinext({ prerender: true }),
       sites(),

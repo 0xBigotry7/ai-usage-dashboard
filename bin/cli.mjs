@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ai-usage-hub CLI.
+ * burnrings CLI.
  *
  * Commands:
  *   start (default)  Run the local collector and the prebuilt web dashboard.
@@ -42,18 +42,19 @@ const pkg = JSON.parse(
 
 if (!meetsNodeRequirement(process.versions.node, MINIMUM_NODE_VERSION)) {
   console.error(
-    `ai-usage-hub requires Node.js >= ${MINIMUM_NODE_VERSION}, ` +
+    `burnrings requires Node.js >= ${MINIMUM_NODE_VERSION}, ` +
       `but this is Node.js ${process.versions.node}.\n` +
       "Install a newer Node.js from https://nodejs.org and try again.",
   );
   process.exit(1);
 }
 
-const HELP = `ai-usage-hub ${pkg.version}
-A local-first AI quota, API usage, and token dashboard.
+const HELP = `BurnRings ${pkg.version}
+Local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.
 
 Usage:
-  ai-usage-hub [command] [options]
+  burnrings [command] [options]
+  burnrings [command] [options]
 
 Commands:
   start        Run the local collector and the web dashboard, then open the
@@ -63,10 +64,10 @@ Commands:
                ~/Applications (first run or version upgrade) and open it.
   configure    Save optional provider credentials to ~/.usage-hub/env
                (mode 0600, secrets prompted without echo):
-                 ai-usage-hub configure kimi
-                 ai-usage-hub configure openai-api   (or openrouter, deepseek,
+                 burnrings configure kimi
+                 burnrings configure openai-api   (or openrouter, deepseek,
                                                      opencode-go, github-copilot)
-                 ai-usage-hub configure capacity <codex|kimi> <tokens|clear>
+                 burnrings configure capacity <codex|kimi> <tokens|clear>
                Without a terminal, each answer is read as a line of input.
   status       Show live AI quotas, pace, reset countdowns, balances, and
                today's tokens from the running local collector (read-only).
@@ -230,14 +231,14 @@ async function runStart({ open }) {
           : error.code === "ENOENT"
             ? `The web dashboard's pages are missing (${error.path}). In a ` +
               'source checkout, run "npm run build"; otherwise install ' +
-              "ai-usage-hub again."
+              "burnrings again."
             : `Cannot serve the dashboard on ${host || "localhost"}:${dashboardPort}: ${error.message}`,
     );
     process.exit(1);
   }
 
   const ready = () => {
-    console.log(`\n  AI Usage Dashboard: ${url}`);
+    console.log(`\n  BurnRings: ${url}`);
     console.log(`  Collector API:      http://127.0.0.1:${collectorPort}\n`);
     if (host && host !== "127.0.0.1" && host !== "localhost") {
       console.log(
@@ -332,7 +333,7 @@ async function runStart({ open }) {
         collectorEverReady = true;
         ready();
       } else if (isRestart) {
-        console.log("[ai-usage-hub] collector restarted and ready.");
+        console.log("[burnrings] collector restarted and ready.");
       }
     });
 
@@ -348,10 +349,10 @@ async function runStart({ open }) {
       if (!collectorEverReady) {
         closeServers(servers);
         if (spawnError) {
-          console.error(`[ai-usage-hub] could not start collector: ${spawnError.message}`);
+          console.error(`[burnrings] could not start collector: ${spawnError.message}`);
         } else if (!loggedError) {
           console.error(
-            `[ai-usage-hub] collector failed to start (${signal || code}); shutting down.`,
+            `[burnrings] collector failed to start (${signal || code}); shutting down.`,
           );
         }
         process.exit(code || 1);
@@ -369,7 +370,7 @@ async function runStart({ open }) {
       if (restartTimestamps.length >= MAX_RESTARTS_IN_WINDOW) {
         closeServers(servers);
         console.error(
-          `[ai-usage-hub] collector exited unexpectedly (${signal || code}) after ${MAX_RESTARTS_IN_WINDOW} restarts in 60s; shutting down.`,
+          `[burnrings] collector exited unexpectedly (${signal || code}) after ${MAX_RESTARTS_IN_WINDOW} restarts in 60s; shutting down.`,
         );
         process.exit(code || 1);
       }
@@ -379,7 +380,7 @@ async function runStart({ open }) {
       const delayMs =
         RESTART_BACKOFF_MS[Math.min(attempt, RESTART_BACKOFF_MS.length - 1)];
       console.error(
-        `[ai-usage-hub] collector exited unexpectedly (${signal || code}); restarting in ${delayMs}ms (attempt ${attempt + 1}/${MAX_RESTARTS_IN_WINDOW})...`,
+        `[burnrings] collector exited unexpectedly (${signal || code}); restarting in ${delayMs}ms (attempt ${attempt + 1}/${MAX_RESTARTS_IN_WINDOW})...`,
       );
       restartTimer = setTimeout(() => {
         restartTimer = null;
@@ -430,7 +431,7 @@ function runMenubar() {
   if (process.platform !== "darwin") {
     console.error(
       "The menu bar app is macOS-only (prebuilt for Apple Silicon).\n" +
-        'On this platform, run "ai-usage-hub" to use the web dashboard.',
+        'On this platform, run "burnrings" to use the web dashboard.',
     );
     process.exit(1);
   }
@@ -502,10 +503,10 @@ async function runConfigure(commandArgs) {
     rest.length > (capacity ? 2 : 0)
   ) {
     console.error(
-      "Usage: ai-usage-hub configure <kimi|openai-api|openrouter|deepseek|opencode-go|github-copilot>",
+      "Usage: burnrings configure <kimi|openai-api|openrouter|deepseek|opencode-go|github-copilot>",
     );
     console.error(
-      "       ai-usage-hub configure capacity <codex|kimi> <weekly token capacity|clear>",
+      "       burnrings configure capacity <codex|kimi> <weekly token capacity|clear>",
     );
     process.exit(2);
   }
@@ -518,10 +519,10 @@ async function runConfigure(commandArgs) {
     capacity
       ? await runConfigureCapacity(rest[0], rest[1], {
           usageCommand:
-            "ai-usage-hub configure capacity <codex|kimi> <weekly token capacity|clear>",
+            "burnrings configure capacity <codex|kimi> <weekly token capacity|clear>",
         })
       : await runConfigureProvider(normalized, {
-          exampleCommand: "ai-usage-hub configure openrouter",
+          exampleCommand: "burnrings configure openrouter",
         }),
   );
 }
@@ -576,8 +577,8 @@ async function runInspectOutboundCommand({ json, port }) {
 
 const args = parseCliArgs(process.argv.slice(2));
 if (args.error) {
-  console.error(`ai-usage-hub: ${args.error}`);
-  console.error('Run "ai-usage-hub --help" for usage.');
+  console.error(`burnrings: ${args.error}`);
+  console.error('Run "burnrings --help" for usage.');
   process.exit(2);
 }
 if (args.version) {

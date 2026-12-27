@@ -92,7 +92,7 @@ export class ResetArchive extends DurableObject {
 }
 
 const path = '/v1/resets.json';
-const home = 'AI Usage Dashboard · Public resets\nGET ' + path +
+const home = 'BurnRings · NextReset public feed\nGET ' + path +
   '\nPublic announcements, independent observations and platform estimates only. No account data.\n' +
   'Data from SI Resets https://si-resets.com/ and AI Resets https://airesets.dev/forecast/ (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/).\n' +
   'Codex timeline and cadence by codex-reset.com https://codex-reset.com/\n' +

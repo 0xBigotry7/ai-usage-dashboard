@@ -832,7 +832,7 @@ function shareCard(s,r,ctx,t){
   const language=document.documentElement.lang,start=r.id==='all'?s.days[0][0]:r.start,awards=achievements(s);
   const panel=modal(t('Share card','分享卡')),card=el(panel,'canvas',undefined,'card');
   const data={
-    title:ctx.self?'AI Usage League':'Tokscale / '+ctx.name,period:periodLabel(r,start,language),
+    title:ctx.self?'BurnBoard':'Tokscale / '+ctx.name,period:periodLabel(r,start,language),
     start,span:(Date.parse(r.end)-Date.parse(start))/unit+1,total:s.total,days:s.days,
     models:s.models.map(x=>({name:x.name,tokens:x.value})),badges:awards.items.map(([value,goal])=>value>=goal),
     activeDays:s.days.length,run:awards.best,partial:ctx.self&&ctx.local.partial,
@@ -1524,7 +1524,7 @@ function duelPoster(pair,days,r,ctx,t){
   const bg=c.createLinearGradient(0,0,1150,1500);
   ['#17172e','#090b14','#0a171d'].forEach((s,i)=>bg.addColorStop(i/2,s));
   c.fillStyle=bg;c.fillRect(0,0,1200,1500);
-  text('✳   AI USAGE LEAGUE',76,96,31,white,650);
+  text('✳   BURNBOARD',76,96,31,white,650);
   text('HEAD   /   HEAD',1124,96,24,grey,500,420,'right');
   stroke(76,134,1124,134);
   const start=r.id==='all'?days[0].date:r.start;
@@ -1590,7 +1590,7 @@ function duelPoster(pair,days,r,ctx,t){
   });
   text(t('Daily tokens  /  relative to each peak','每日 Token  /  分别按各自峰值缩放'),76,1280,24,grey);
   text(t('Your move.','轮到你了。'),76,1370,46,white,600);
-  text('AI Usage Dashboard',1124,1368,28,white,550,400,'right');
+  text('BurnRings',1124,1368,28,white,550,400,'right');
   text((ctx.local.partial?t('Partial logs   ·   ','部分记录   ·   '):'')+t('Includes cache   /   Local comparison   ·   Public profile via tokscale.ai','含缓存   /   本地对比   ·   公开资料来自 tokscale.ai'),76,1440,23,grey);
   el(panel,'small',t('Contains both totals and the public handle. This is a local comparison, not an invitation sent to the other user.','包含双方总量及对方公开昵称。只保存图片，不通知对方。'));
   pictureActions(panel,image,()=>'AI-Usage-League-Compare-'+r.key.replace('..','_')+'.png',ctx,t);
@@ -2020,8 +2020,8 @@ export function mount(data,db,service) {
   languageMenu(by('lang'),language,!data.language,code=>{language=code;render();});
   by('credits').onclick=()=>{
     const panel=modal(t('Open source & data','开源与数据来源'));
-    el(panel,'h2','AI Usage Dashboard  ·  MIT');
-    linkText(panel,'https://github.com/0xBigotry7/ai-usage-dashboard');
+    el(panel,'h2','BurnRings  ·  MIT');
+    linkText(panel,'https://github.com/0xBigotry7/burnrings');
     el(panel,'h3','Tokscale  /  Junho Yeo & contributors');
     el(panel,'p',t('Public standings and profiles via tokscale.ai. Independent local comparison. Optional graph import tested with CLI 4.26.1. No bundled Tokscale runtime.','公开榜单和个人资料来自 tokscale.ai。试排在本机完成。离线报告已用 CLI 4.26.1 验证，本应用独立开发，未打包 Tokscale 运行时。'));
     linkText(panel,'https://github.com/junhoyeo/tokscale');

@@ -30,8 +30,8 @@ body:
     attributes:
       label: Install method
       options:
-        - "`npx ai-usage-hub`"
-        - "`npx ai-usage-hub menubar`"
+        - "`npx burnrings`"
+        - "`npx burnrings menubar`"
         - macOS app from a GitHub release
         - Cloned repo, `npm run local`
         - Cloned repo, collector + web dev server separately

@@ -28,7 +28,7 @@ Token 用量、历史趋势、重置日历，以及设置。设置分为**通用
 
 ## 下载应用
 
-[发布页](https://github.com/0xBigotry7/ai-usage-dashboard/releases/latest)上的应用是
+[发布页](https://github.com/0xBigotry7/burnrings/releases/latest)上的应用是
 `AI-Usage-Dashboard-Menu-Bar-<版本>-adhoc.zip`，需要 Apple 芯片的 Mac 和 macOS 14
 或更新的系统。
 
@@ -37,7 +37,7 @@ Token 用量、历史趋势、重置日历，以及设置。设置分为**通用
 3. 打开「系统设置 › 隐私与安全性」，往下找到提到这个应用的那一行，点**仍要打开**。
    只需要做一次。
 
-用 `npx ai-usage-hub menubar` 安装和打开的是同一个应用，不需要这一步。
+用 `npx burnrings menubar` 安装和打开的是同一个应用，不需要这一步。
 
 ## 卡片
 
@@ -125,7 +125,7 @@ OpenCode 照它们自家产品里的样子动，DeepSeek 的鲸鱼则是我们�
 
 | 页面 | 设置什么 |
 | --- | --- |
-| 通用 | 通知与**告警线**（已用 50% 到 95%）、**联网查看重置动态与预测**、**登录时启动**、边栏里是否显示 [AI Usage League](../../docs/league.md)、更新；底部有版本号、使用说明和**报告问题…** |
+| 通用 | 通知与**告警线**（已用 50% 到 95%）、**联网查看重置动态与预测**、**登录时启动**、边栏里是否显示 [BurnBoard](../../docs/league.md)、更新；底部有版本号、使用说明和**报告问题…** |
 | 外观 | 玻璃的不透明度、**显示额度时间珠**、进度条多久换到下一道、指针下的卡片抬起多少、语言、卡片顺序 |
 | 其他入口 | 刘海面板、菜单栏图标、桌面小组件 |
 | 来源 | 每个来源读什么、怎么读、现在是否正常 |
@@ -166,7 +166,7 @@ issue，版本和各来源的状态已经填好；你自己提交之前，什么
 
 1. 把构建好的应用装进「应用程序」，并打开一次。
 2. 在桌面上按住 Control 键点按，选择**编辑小组件**，搜索
-   **AI Usage Dashboard**。
+   **BurnRings**。
 3. 把小、中或大尺寸拖到桌面上。之后可以用系统的右键菜单调整大小或移除。
 
 小尺寸显示剩余最少的那份额度（优先选新鲜的读数），有重置时间时一并显示。中、大
@@ -383,4 +383,4 @@ swiftc apps/macos-menu-bar/Sources/UsageMenuBar/MenuPresentation.swift \
 ```
 
 菜单栏里看不到图标时，打开「系统设置 › 菜单栏 › 允许在菜单栏中显示」，启用
-**AI Usage Dashboard Menu Bar**。
+**BurnRings**。

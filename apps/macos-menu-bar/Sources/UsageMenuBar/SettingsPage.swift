@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// In-app appearance preference for the dashboard window and AI Usage League.
+/// In-app appearance preference for the dashboard window and BurnBoard.
 /// The menu bar popover and notch panel keep their own dark surface.
 enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
     case system
@@ -619,7 +619,7 @@ struct CloudSyncSettingsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(PageTint.history)
                     .padding(.top, 1)
-                Text(tr("Optional. Syncs only sanitized daily token totals and hourly quota history across your devices and links your AI Usage League rank. Prompts, file paths, and API keys never leave this Mac."))
+                Text(tr("Optional. Syncs only sanitized daily token totals and hourly quota history across your devices and links your BurnBoard rank. Prompts, file paths, and API keys never leave this Mac."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1164,8 +1164,8 @@ struct CloudSyncSettingsView: View {
                     set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
                 ))
             }
-            SettingsRow(tr("Publish merged rank to Open League")) {
-                Toggle(tr("Publish merged rank to Open League"), isOn: Binding(
+            SettingsRow(tr("Publish merged rank to BurnBoard")) {
+                Toggle(tr("Publish merged rank to BurnBoard"), isOn: Binding(
                     get: { status.autoPublishLeague },
                     set: { value in Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: value) } }
                 ))

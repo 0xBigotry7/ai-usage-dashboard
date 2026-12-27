@@ -98,7 +98,7 @@ test("the CLI configure capacity subcommand runs the same flow", async () => {
       }),
       (error) => {
         assert.equal(error.code, 2);
-        assert.match(error.stderr, /Usage: ai-usage-hub configure/);
+        assert.match(error.stderr, /Usage: burnrings configure/);
         return true;
       },
     );

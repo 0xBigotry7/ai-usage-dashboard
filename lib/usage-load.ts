@@ -535,13 +535,13 @@ export function describeLoadFailure(
     case "unreachable":
       return {
         title: "Collector not connected",
-        detail: `Nothing is answering on 127.0.0.1:${port}. Start the collector with npx ai-usage-hub, or open the macOS app.`,
+        detail: `Nothing is answering on 127.0.0.1:${port}. Start the collector with npx burnrings, or open the macOS app.`,
       };
     case "origin":
       return {
         title: "Collector refuses this address",
         detail:
-          "A collector is running, but it only answers the dashboard on port 3000 or on its own PORT. Open the address that ai-usage-hub printed.",
+          "A collector is running, but it only answers the dashboard on port 3000 or on its own PORT. Open the address that burnrings printed.",
       };
     case "timeout":
       return {
@@ -557,7 +557,7 @@ export function describeLoadFailure(
     case "format":
       return {
         title: "Not the usage collector",
-        detail: `Something else is answering on port ${port}. Stop it, then start the collector with npx ai-usage-hub.`,
+        detail: `Something else is answering on port ${port}. Stop it, then start the collector with npx burnrings.`,
       };
     case "stopped":
       return { title: "Collector reads no source", detail: failure.message };

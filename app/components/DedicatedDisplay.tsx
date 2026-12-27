@@ -9,6 +9,7 @@ import {
 import { describeLoadFailure, type LoadFailure } from "../../lib/usage-load";
 import type { Provider, UsagePayload } from "../../lib/usage-types";
 import { useWakeLock } from "../hooks/use-wake-lock";
+import { BurnRingsMark } from "./BurnRingsMark";
 import { DisplayProviderTile } from "./DisplayProviderTile";
 import { RefreshCountdown } from "./RefreshCountdown";
 
@@ -222,12 +223,10 @@ export function DedicatedDisplay({
       <header className="display-header">
         <div className="display-brand">
           <span className="brand__signal" aria-hidden="true">
-            <i />
-            <i />
-            <i />
+            <BurnRingsMark />
           </span>
           <div>
-            <h1>AI USAGE</h1>
+            <h1>BURNRINGS</h1>
             {/* Read out when the collector goes away or comes back, as the
                 alert on the main page is. */}
             <small

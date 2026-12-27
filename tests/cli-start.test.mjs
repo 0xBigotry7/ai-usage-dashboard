@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
 
-// `ai-usage-hub start` as a user gets it: the tarball `npm pack` makes from
+// `burnrings start` as a user gets it: the tarball `npm pack` makes from
 // this tree, unpacked into an empty folder with nothing installed beside it.
 // A file the page needs that `files` in package.json leaves out, or an import
 // of something only a checkout has, fails here and nowhere else.
@@ -140,7 +140,7 @@ test("the packed package serves both pages and every file they use, then stops o
     const { status, headers, body } = await ask(port, page);
     assert.equal(status, 200, page);
     assert.equal(headers["content-type"], "text/html; charset=utf-8", page);
-    assert.match(body.toString(), /AI Usage Dashboard/, page);
+    assert.match(body.toString(), /BurnRings/, page);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(headers[name.toLowerCase()], value, `${page} ${name}`);
     }
@@ -246,7 +246,7 @@ test("the packed package serves both pages and every file they use, then stops o
   assert.equal(posted.status, 405);
   assert.equal(posted.headers.allow, "GET, HEAD");
 
-  // `ai-usage-hub doctor --json` runs directly from the packed tarball and sees this collector.
+  // `burnrings doctor --json` runs directly from the packed tarball and sees this collector.
   const { stdout: doctorOut } = await run(
     process.execPath,
     [path.join(installed, "bin", "cli.mjs"), "doctor", "--json"],
@@ -263,7 +263,7 @@ test("the packed package serves both pages and every file they use, then stops o
   assert.equal(doctorReport.checks.find((c) => c.id === "collector").status, "ok");
   assert.equal(doctorReport.checks.find((c) => c.id === "dashboard").status, "ok");
 
-  // `ai-usage-hub status` and `status --json` query the running collector on USAGE_HUB_PORT.
+  // `burnrings status` and `status --json` query the running collector on USAGE_HUB_PORT.
   const { stdout: statusJsonOut } = await run(
     process.execPath,
     [path.join(installed, "bin", "cli.mjs"), "status", "--json"],
@@ -307,7 +307,7 @@ test("the packed package serves both pages and every file they use, then stops o
       assert.equal(error.code, 1);
       assert.equal(
         error.stderr,
-        `Collector is not running on 127.0.0.1:${unusedPort}. Run "ai-usage-hub" or open the macOS app.\n`,
+        `Collector is not running on 127.0.0.1:${unusedPort}. Run "burnrings" or open the macOS app.\n`,
       );
       return true;
     },
@@ -418,7 +418,7 @@ test("a collector that cannot start is a failure, with no double-error and no ad
   assert.equal(await exited, 1);
   assert.match(output.stderr, new RegExp(`Port ${collectorPort} is already in use`));
   assert.doesNotMatch(output.stderr, /collector exited unexpectedly/);
-  assert.doesNotMatch(output.stdout, /AI Usage Dashboard:/);
+  assert.doesNotMatch(output.stdout, /BurnRings:/);
   await assert.rejects(readFile(opened), { code: "ENOENT" });
 });
 
@@ -561,7 +561,7 @@ test("--no-open shows the address and opens nothing; every line of the collector
   const port = await freePort();
   const started = await start(t, { port, collectorPort: await freePort(), args: ["--no-open"] });
   await shown(started, "Press Ctrl-C");
-  assert.match(started.output.stdout, new RegExp(`AI Usage Dashboard: http://localhost:${port}\\n`));
+  assert.match(started.output.stdout, new RegExp(`BurnRings: http://localhost:${port}\\n`));
   for (const line of started.output.stdout.split("\n")) {
     if (/collector|\[source\]/.test(line) && !line.startsWith("  ")) assert.match(line, /^\[collector\] /);
   }

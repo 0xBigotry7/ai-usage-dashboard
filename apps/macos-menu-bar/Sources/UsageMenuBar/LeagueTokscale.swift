@@ -274,7 +274,7 @@ struct TokscalePanel: View {
         let maximum = max(1,rows.first?.tokens ?? 0)
         VStack(alignment:.leading,spacing:0) {
             HStack {
-                Text("✳ AI Usage League").fontWeight(.semibold)
+                Text("✳ BurnBoard").fontWeight(.semibold)
                 Spacer()
                 Text("TOKSCALE").font(.caption.monospaced()).foregroundStyle(mint)
             }

@@ -176,7 +176,7 @@ private struct WidgetView: View {
 struct UsageWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "AIUsageQuotaPools", provider: Provider()) { WidgetView(entry: $0) }
-            .configurationDisplayName("AI Usage Dashboard")
+            .configurationDisplayName("BurnRings")
             .description(tr("Remaining allowance and reset times for your connected quota pools."))
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }

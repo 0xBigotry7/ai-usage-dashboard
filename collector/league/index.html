@@ -4,25 +4,25 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>AI Usage League · AI Usage Dashboard</title>
+    <title>BurnBoard · BurnRings</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <header>
       <div>
-        <a class="brand" href="./"><i>✳</i> AI Usage League</a
+        <a class="brand" href="./"><i>✳</i> BurnBoard</a
         ><div class="header-actions"><button id="themeToggle" type="button" aria-label="Toggle light or dark theme" title="Toggle light / dark theme">☀</button><button id="privacy">◈ &nbsp; <span data-zh="默认不公开">Private by default</span></button></div>
       </div>
     </header>
     <main>
       <section class="intro">
         <div class="lead">
-          <small>AI USAGE DASHBOARD &nbsp; / &nbsp; LEAGUE</small>
+          <small>BURNRINGS &nbsp; / &nbsp; BURNBOARD</small>
           <select id="language"></select>
         </div>
         <h1 data-zh="你的 Token 报告">Your token report</h1>
-        <button class="primary" id="explore">✳ <span data-zh="League · 用量、历史与排行榜">League · Usage, History &amp; Boards</span></button>
+        <button class="primary" id="explore">✳ <span data-zh="BurnBoard · 用量、历史与排行榜">BurnBoard · Usage, History &amp; Boards</span></button>
         <nav id="periods" aria-label="Reporting period">
           <button data-zh="今日">Today</button><button data-zh="本月">This month</button
           ><button data-zh="上月">Last month</button>
@@ -265,7 +265,7 @@
         <button id="backToReport" data-zh="报告、卡片与设置">Reports, cards &amp; settings</button>
         <span id="viewNotice" role="status"></span>
       </div>
-      <iframe title="AI Usage League" id="leagueView"></iframe>
+      <iframe title="BurnBoard" id="leagueView"></iframe>
     </section>
     <dialog id="sheet">
       <button id="close" aria-label="Close">×</button>

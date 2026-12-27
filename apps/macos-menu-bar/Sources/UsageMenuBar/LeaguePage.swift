@@ -281,7 +281,7 @@ struct LeaguePage: View {
             Toggle(tr("Keep daily counters and hashed session keys on this Mac"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
             Button(tr("Delete saved history for selected tools…")) { confirmErase = true }
                 .disabled(selected.isEmpty || busy)
-                .confirmationDialog(tr("Delete selected League history and backup? Original logs are untouched."),isPresented:$confirmErase,titleVisibility:.visible) {
+                .confirmationDialog(tr("Delete selected BurnBoard history and backup? Original logs are untouched."),isPresented:$confirmErase,titleVisibility:.visible) {
                     Button(tr("Delete history"),role:.destructive) { startLoad(erase:true) }
                 }
             Toggle(tr("Include all retained logs"),isOn:$fullHistory).toggleStyle(.checkbox).disabled(busy)
@@ -342,7 +342,7 @@ struct LeaguePage: View {
             report.imports=index
             revision=UUID()
             message=tr("Merged locally. A new scan replaces the report.")
-        } catch {message=tr("Invalid League export")}
+        } catch {message=tr("Invalid BurnBoard export")}
     }
 
     private func startLoad(erase: Bool = false) {

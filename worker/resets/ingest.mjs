@@ -53,7 +53,7 @@ export async function poll(key, old, now, request = fetch) {
   const timeout = setTimeout(() => controller.abort(), 12000);
   try {
     const res = await request(url, {
-      headers: {Accept: 'application/json', 'User-Agent':'AI-Usage-Dashboard/1.0.0 (+https://github.com/0xBigotry7/ai-usage-dashboard)'},
+      headers: {Accept: 'application/json', 'User-Agent':'AI-Usage-Dashboard/1.0.0 (+https://github.com/0xBigotry7/burnrings)'},
       signal: controller.signal, redirect: 'manual',
     });
     if (!res.ok) {

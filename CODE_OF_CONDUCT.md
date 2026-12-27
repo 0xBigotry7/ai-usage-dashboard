@@ -61,7 +61,7 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement, in private. Do
 not describe an incident in a public issue. To reach the repository owner, open
-an [issue](https://github.com/0xBigotry7/ai-usage-dashboard/issues/new/choose)
+an [issue](https://github.com/0xBigotry7/burnrings/issues/new/choose)
 that asks only for a private channel, and the owner will reply with one.
 Behavior on GitHub itself can also be
 [reported to GitHub](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam).

@@ -203,7 +203,7 @@ function drawPoster() {
   const { period, total, awards: earned, partial } = report, month = period.length === 7, words = cardWords(t);
   const title = report.titles.find(({ id }) => id === $('title').value);
   drawCard($('poster'), {
-    title: 'AI Usage League',
+    title: 'BurnBoard',
     // Latin digits, like the totals beside the date.
     period: (month ? new Date(period).toLocaleDateString(language, { month: 'long', year: 'numeric', timeZone: 'UTC', numberingSystem: 'latn' }) : period) + ' · UTC',
     start: month ? period + '-01' : period,
@@ -540,7 +540,7 @@ function download(blob, name) {
 $('export').onclick = () =>
   download(
     new Blob([JSON.stringify(local,(k,v)=>k==='check'?undefined:v)], { type: 'application/json' }),
-    'AI-Usage-League-device-' + current[0] + '.json',
+    'BurnBoard-device-' + current[0] + '.json',
   );
 $('import').onchange = async (e) => {
   const files = Array.from(e.target.files);
@@ -579,7 +579,7 @@ $('import').onchange = async (e) => {
   e.target.value = '';
 };
 const pictureName = () =>
-  'AI-Usage-League-' + report.period + (sample ? '-sample' : '') + '-' + $('format').value + '.png';
+  'BurnBoard-' + report.period + (sample ? '-sample' : '') + '-' + $('format').value + '.png';
 $('copy').hidden = !canCopy();
 $('share').hidden = !canShare();
 $('format').onchange = drawPoster;

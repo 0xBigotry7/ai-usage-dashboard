@@ -1,6 +1,6 @@
 # Opt-In Cloud Sync & Persistent Accounts
 
-AI Usage Dashboard remains **local-first and zero-account by default**. When Cloud Sync is off (`enabled: false`), the collector makes **zero** outbound requests to any sync service.
+BurnRings remains **local-first and zero-account by default**. When Cloud Sync is off (`enabled: false`), the collector makes **zero** outbound requests to any sync service.
 
 Users who explicitly opt in can connect their local collector to the Cloud Sync endpoints hosted on the League Worker (`https://league-api.sailinglabs.ai` by default, or self-hosted) to:
 
@@ -44,7 +44,7 @@ Cloud Sync enforces strict allowlist sanitization on **both** the local collecto
 
 ## 4-Channel Passwordless Authentication Modes
 
-AI Usage Dashboard Cloud Sync uses **zero passwords** across four globally + China-friendly channels. Clients discover enabled methods dynamically via `GET /v1/auth/providers`:
+BurnRings Cloud Sync uses **zero passwords** across four globally + China-friendly channels. Clients discover enabled methods dynamically via `GET /v1/auth/providers`:
 
 ```json
 {
@@ -98,7 +98,7 @@ Works with QQ Mail, 163 Mail, Gmail, and corporate mail without clickable magic 
 - **Option A — Resend REST API**:
   ```bash
   wrangler secret put RESEND_API_KEY
-  wrangler secret put EMAIL_FROM        # e.g. "AI Usage Dashboard <sync@yourdomain.com>"
+  wrangler secret put EMAIL_FROM        # e.g. "BurnRings <sync@yourdomain.com>"
   wrangler secret put SYNC_PEPPER       # Recommended secret salt for email_hash
   ```
 - **Option B — Custom HTTPS Mailer Webhook**:
@@ -106,7 +106,7 @@ Works with QQ Mail, 163 Mail, Gmail, and corporate mail without clickable magic 
   wrangler secret put EMAIL_WEBHOOK_URL   # Must be https://...
   wrangler secret put EMAIL_WEBHOOK_TOKEN # Optional Bearer token header
   ```
-  The Worker POSTs `{ "to": "...", "code": "123456", "expiresInSeconds": 600, "app": "AI Usage Dashboard" }` with a 10-second timeout.
+  The Worker POSTs `{ "to": "...", "code": "123456", "expiresInSeconds": 600, "app": "BurnRings" }` with a 10-second timeout.
 - **Unconfigured**: `GET /v1/auth/providers` advertises `"emailOtp": false`, and `/v1/auth/email/start` / `/v1/auth/email/verify` return `503 { "error": "Email verification is not configured on this server" }`.
 
 **Privacy & Security Guarantees:**

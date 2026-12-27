@@ -1,7 +1,7 @@
 /**
  * Source-checkout entry point for `npm run configure:capacity -- <provider> <n|clear>`.
  * The shared flow lives in bin/configure-lib.mjs so the published CLI
- * (`ai-usage-hub configure capacity <provider> <n|clear>`) runs exactly the
+ * (`burnrings configure capacity <provider> <n|clear>`) runs exactly the
  * same logic.
  */
 import { runConfigureCapacity } from "../bin/configure-lib.mjs";

@@ -378,7 +378,7 @@ export function getConfigureCommand(providerId: Provider["id"]): string | null {
     : CONFIGURABLE_CLI_SOURCES.has(base)
       ? base
       : null;
-  return target ? `npx ai-usage-hub configure ${target}` : null;
+  return target ? `npx burnrings configure ${target}` : null;
 }
 
 function parseProviderListParam(

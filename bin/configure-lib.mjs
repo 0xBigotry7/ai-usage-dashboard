@@ -2,7 +2,7 @@
  * Shared implementation of the interactive provider-configuration flows.
  *
  * Lives in bin/ (not scripts/) so the published npm package ships it: the
- * `ai-usage-hub configure` subcommand (bin/cli.mjs) and the source-checkout
+ * `burnrings configure` subcommand (bin/cli.mjs) and the source-checkout
  * scripts (scripts/configure-*.mjs) both import these helpers, so npx users
  * and repo users run exactly the same logic.
  *

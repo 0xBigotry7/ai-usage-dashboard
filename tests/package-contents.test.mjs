@@ -110,7 +110,7 @@ test("replacing a provider in place or enabling League by default blocks packagi
   put("collector/providers/grok.mjs", "USAGE_HUB_GROK_BIN");
   put("apps/macos-menu-bar/Sources/UsageMenuBar/WindowSidebar.swift",
     '@AppStorage("League.feature.enabled") private var leagueEnabled = true');
-  assert.throws(() => verifyPackage(directory, { webOnly: true }), /League must be opt-in/);
+  assert.throws(() => verifyPackage(directory, { webOnly: true }), /BurnBoard must be opt-in/);
 });
 
 test("a missing page or a source map in a generated directory prevents a web check", t => {

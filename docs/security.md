@@ -113,7 +113,7 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
   redirects and matches notices locally. Turning the switch off or pausing
   collection cancels the request and clears the in-memory public feed.
   Following an external source link opens that site separately.
-- AI Usage League is off until it is turned on. Its **Leaderboards** ask
+- BurnBoard is off until it is turned on. Its **Leaderboards** ask
   whether to download public standings from `tokscale.ai` once a day, the
   Global board asks the same for `viberank.app` and `clawdboard.ai`, and
   nothing is fetched before a yes. After that the collector goes on until the
@@ -121,7 +121,7 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
   Mac app doesn't stop them. The requests carry no usage and no handle, but
   each site sees the IP address. A handle marked with **This is me** stays in
   `~/.usage-hub/league-tokscale.json` on this computer. The community service at `league-api.sailinglabs.ai` receives
-  a score only when one is submitted. See [AI Usage League](league.md).
+  a score only when one is submitted. See [BurnBoard](league.md).
 - An update is downloaded from that GitHub release. Its checksum comes from
   the same place, so it shows that the download is whole, not who made it. A
   copy signed with a Developer ID also refuses an update that its own team did

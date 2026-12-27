@@ -4,8 +4,8 @@
 <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleIdentifier</key><string>dev.aiusage.dashboard.menubar.QuotaWidget</string>
-<key>CFBundleName</key><string>AI Usage Dashboard</string>
-<key>CFBundleDisplayName</key><string>AI Usage Dashboard</string>
+<key>CFBundleName</key><string>BurnRings</string>
+<key>CFBundleDisplayName</key><string>BurnRings</string>
 <key>CFBundleExecutable</key><string>QuotaWidget</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
 <key>CFBundleVersion</key><string>APP_VERSION</string>

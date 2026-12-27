@@ -440,7 +440,11 @@ struct TokenUsagePage: View {
     // MARK: - Hero KPI Row
 
     private func heroRow(today: [TokenEntry], week: [TokenEntry], converted: [TokenEntry]) -> some View {
-        let sideBySide = width == 0 || width >= (converted.isEmpty ? 540 : 760)
+        // Only show quota-based estimates in the hero row for providers that lack
+        // real observed logs for the week, preventing contradictory numbers next to real totals.
+        let weekLoggedIds = Set(week.map(\.provider.id))
+        let unloggedConverted = converted.filter { !weekLoggedIds.contains($0.provider.id) }
+        let sideBySide = width == 0 || width >= (unloggedConverted.isEmpty ? 540 : 760)
         let layout = sideBySide
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             : AnyLayout(VStackLayout(spacing: 10))
@@ -451,7 +455,8 @@ struct TokenUsagePage: View {
                 symbolTint: PageTint.tokens,
                 entries: today,
                 empty: tr("No token records for today yet"),
-                showsPeriodNames: false
+                showsPeriodNames: false,
+                selectsFilter: .today
             )
             heroCard(
                 title: tr("This week"),
@@ -459,16 +464,18 @@ struct TokenUsagePage: View {
                 symbolTint: PageTint.history,
                 entries: week,
                 empty: tr("No token records for this week yet"),
-                showsPeriodNames: true
+                showsPeriodNames: true,
+                selectsFilter: .week
             )
-            if !converted.isEmpty {
+            if !unloggedConverted.isEmpty {
                 heroCard(
                     title: tr("Worked out from limits"),
                     symbol: "gauge.with.dots.needle.bottom.50percent",
                     symbolTint: PageTint.sources,
-                    entries: converted,
+                    entries: unloggedConverted,
                     empty: "",
-                    showsPeriodNames: false
+                    showsPeriodNames: false,
+                    selectsFilter: .all
                 )
             }
         }
@@ -482,18 +489,24 @@ struct TokenUsagePage: View {
         symbolTint: Color,
         entries: [TokenEntry],
         empty: String,
-        showsPeriodNames: Bool
+        showsPeriodNames: Bool,
+        selectsFilter: TokenPeriodFilter
     ) -> some View {
         let dark = colorScheme == .dark
         let composition = tokenComposition(for: entries.map(\.layer))
         let estimated = entries.contains { $0.layer.estimated == true }
         let sourceCountText = entries.count == 1 ? tr("1 source") : tr("%d sources", entries.count)
         let namesLine = entries.map(\.provider.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
-        let uniqueNotes = entries.compactMap(\.layer.coverageNote).reduce(into: [String]()) { acc, note in
-            if !acc.contains(note) { acc.append(note) }
-        }
+        let isSelected = activeFilter == selectsFilter && !entries.isEmpty
+        // Avoid repeating the full composition bar when this exact single source is
+        // already expanded directly below in the breakdown section.
+        let showBar = composition.hasBreakdown && !(isSelected && entries.count == 1)
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return Button {
+            guard !entries.isEmpty else { return }
+            chosenFilter = selectsFilter
+        } label: {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .semibold))
@@ -542,7 +555,7 @@ struct TokenUsagePage: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                if composition.hasBreakdown {
+                if showBar {
                     VStack(alignment: .leading, spacing: 6) {
                         TokenCompositionBar(composition: composition, height: 6.5)
                         FlowLayout(spacing: 10, lineSpacing: 2) {
@@ -555,7 +568,7 @@ struct TokenUsagePage: View {
                             miniSwatch(outputColor, tr("Output"), formatTokens(composition.output))
                         }
                     }
-                } else {
+                } else if !composition.hasBreakdown {
                     let capacity = entries.reduce(0.0) { $0 + max(0, $1.layer.capacityTokens ?? 0) }
                     if capacity > 0 {
                         let ratio = min(1, max(0, composition.total / capacity))
@@ -596,20 +609,19 @@ struct TokenUsagePage: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
-                    if let firstNote = uniqueNotes.first {
-                        Text(trCollectorMessage(firstNote))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 132, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .topLeading)
         .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
         .overlay(GlassSheen(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(isSelected ? symbolTint.opacity(dark ? 0.55 : 0.45) : Color.clear, lineWidth: 1.25)
+        )
+        }
+        .buttonStyle(.plain)
     }
 
     private func miniSwatch(_ color: Color, _ label: String, _ value: String) -> some View {
@@ -754,7 +766,7 @@ struct TokenUsagePage: View {
                     .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(tr("Open AI Usage League"))
+                .help(tr("Open BurnBoard"))
             }
         }
         .padding(.horizontal, 2)

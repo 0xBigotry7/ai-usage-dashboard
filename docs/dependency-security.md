@@ -76,7 +76,7 @@ exclusions, or a lower threshold.
 
 The audit covers this repository: the tools it is built with and what the
 hosted dashboard bundles. `overrides` in `package.json` apply only here. The
-npm package itself has no dependencies, so `npx ai-usage-hub` installs nothing
+npm package itself has no dependencies, so `npx burnrings` installs nothing
 that could carry an advisory. Published versions up to 0.10.2 still depend on
 vinext 0.2.1 and report advisories listed above; upgrading is the fix.
 
@@ -85,7 +85,7 @@ an ephemeral loopback port, verifies `/` and `/display` render, and confirms
 unauthenticated usage/history/ingest and invalid login codes are rejected. It
 does not start the collector or access real accounts. The Cloudflare-target
 bundle is tested with Vite preview. The npm package is tested as packed:
-`tests/cli-start.test.mjs` unpacks it and starts `ai-usage-hub` from it.
+`tests/cli-start.test.mjs` unpacks it and starts `burnrings` from it.
 
 Client asset assertions use the manifest and actual JS contents because current
 vinext emits hash-only filenames. No authorization assertion was removed.

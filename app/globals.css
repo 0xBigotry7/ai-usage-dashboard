@@ -230,39 +230,15 @@ summary:focus-visible {
 }
 
 .access-gate__mark {
-  align-items: flex-end;
-  background: rgba(123, 241, 168, 0.06);
+  align-items: center;
   border-radius: 16px;
-  box-shadow: 0 0 0 1px rgba(123, 241, 168, 0.18);
   display: inline-flex;
-  gap: 3px;
   height: 52px;
   justify-content: center;
   margin-bottom: 20px;
-  padding: 13px;
+  overflow: hidden;
+  padding: 0;
   width: 52px;
-}
-
-.access-gate__mark i {
-  background: var(--green);
-  border-radius: 2px;
-  display: block;
-  width: 4px;
-}
-
-.access-gate__mark i:nth-child(1) {
-  height: 9px;
-  opacity: 0.5;
-}
-
-.access-gate__mark i:nth-child(2) {
-  height: 17px;
-  opacity: 0.72;
-}
-
-.access-gate__mark i:nth-child(3) {
-  box-shadow: 0 0 16px rgba(123, 241, 168, 0.55);
-  height: 26px;
 }
 
 .access-gate h1 {
@@ -415,37 +391,14 @@ summary:focus-visible {
 }
 
 .brand__signal {
-  align-items: flex-end;
-  border: 1px solid var(--line);
-  border-radius: 15px;
+  align-items: center;
+  border-radius: 13px;
   display: flex;
-  gap: 3px;
   height: 48px;
   justify-content: center;
-  padding: 12px;
+  overflow: hidden;
+  padding: 0;
   width: 48px;
-}
-
-.brand__signal i {
-  background: var(--green);
-  border-radius: 2px;
-  display: block;
-  width: 4px;
-}
-
-.brand__signal i:nth-child(1) {
-  height: 8px;
-  opacity: 0.5;
-}
-
-.brand__signal i:nth-child(2) {
-  height: 16px;
-  opacity: 0.72;
-}
-
-.brand__signal i:nth-child(3) {
-  height: 24px;
-  box-shadow: 0 0 16px rgba(123, 241, 168, 0.52);
 }
 
 .eyebrow {
@@ -1394,13 +1347,13 @@ kbd {
 .pace-marker::before {
   content: "";
   position: absolute;
-  top: 7%;
+  top: 6.8%;
   left: 50%;
-  width: 7px;
-  height: 7px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: white;
-  border: 1.5px solid #111621;
+  border: 1.8px solid #111621;
   box-shadow: 0 1px 3px #05091080;
   transform: translate(-50%, -50%);
 }
@@ -2533,20 +2486,8 @@ kbd {
 .display-brand .brand__signal {
   border-radius: 9px;
   height: 34px;
-  padding: 7px;
+  padding: 0;
   width: 34px;
-}
-
-.display-brand .brand__signal i:nth-child(1) {
-  height: 6px;
-}
-
-.display-brand .brand__signal i:nth-child(2) {
-  height: 11px;
-}
-
-.display-brand .brand__signal i:nth-child(3) {
-  height: 18px;
 }
 
 .display-brand h1,

@@ -170,7 +170,7 @@ export function branding(env = process.env) {
     return bounded || null;
   };
   return {
-    name: text(env?.USAGE_HUB_BRAND_NAME, 40) ?? "AI Usage Dashboard",
+    name: text(env?.USAGE_HUB_BRAND_NAME, 40) ?? "BurnRings",
     mark: text(env?.USAGE_HUB_BRAND_MARK, 16),
   };
 }

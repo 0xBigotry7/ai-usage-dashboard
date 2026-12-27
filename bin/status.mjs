@@ -1,5 +1,5 @@
 /**
- * Read-only terminal status readout for `ai-usage-hub status [--json]`.
+ * Read-only terminal status readout for `burnrings status [--json]`.
  *
  * Queries the running local collector at http://127.0.0.1:<port>/api/usage with
  * a short timeout, computes pace and reset countdowns, and prints either a
@@ -25,7 +25,7 @@ const LOCALE = "en-US";
 
 export function collectorNotRunningMessage(port = DEFAULT_COLLECTOR_PORT) {
   const validPort = validatePort(port);
-  return `Collector is not running on 127.0.0.1:${validPort}. Run "ai-usage-hub" or open the macOS app.`;
+  return `Collector is not running on 127.0.0.1:${validPort}. Run "burnrings" or open the macOS app.`;
 }
 
 function sanitizeText(value) {

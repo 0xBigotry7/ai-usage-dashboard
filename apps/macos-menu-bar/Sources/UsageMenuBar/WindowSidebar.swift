@@ -73,11 +73,11 @@ struct WindowSidebar: View {
                     heading(tr("Details"))
                     item(.tokens, tr("Token usage")) { SidebarSymbol(symbol: "chart.bar.xaxis", tint: PageTint.tokens, lit: $0) }
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
-                    item(.resets, tr("Reset calendar"), amberDot: hasUnreadOfficialReset) {
+                    item(.resets, "NextReset", amberDot: hasUnreadOfficialReset) {
                         SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0)
                     }
                     if leagueEnabled {
-                        item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: PageTint.league, lit: $0) }
+                        item(.league, "BurnBoard") { SidebarSymbol(symbol: "trophy", tint: PageTint.league, lit: $0) }
                     }
                     heading(tr("Settings"))
                     ForEach(SettingsSection.allCases) { choice in
@@ -148,8 +148,8 @@ struct WindowSidebar: View {
         func line(_ title: String, _ trailing: String? = nil) -> CGFloat {
             36 + 20 + 9 + measure(title, 13, .regular) + 13 + (trailing.map { 9 + measure($0, 11, .medium) } ?? 0) + 6
         }
-        let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["AI Usage League"] : []
-        let pages = [tr("Overview"), tr("Token usage"), tr("History"), tr("Reset calendar")] + league + SettingsSection.allCases.map(\.title)
+        let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["BurnBoard"] : []
+        let pages = [tr("Overview"), tr("Token usage"), tr("History"), "NextReset"] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
                          plans.map { line(Self.planName($0), formatPercent(100)) }.max() ?? 0,
                          prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.0))
