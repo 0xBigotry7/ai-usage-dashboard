@@ -438,3 +438,352 @@ struct CardOrderList: View {
         cardOrder = keptOrder(ofStacks: order, in: stacks, stored: cardOrder)
     }
 }
+
+// Opt-in Cloud Sync & Multi-Device section inside Settings › General.
+struct CloudSyncSettingsView: View {
+    private enum SetupMode: String, CaseIterable, Identifiable {
+        case create, link
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .create: return tr("Create account")
+            case .link: return tr("Link existing")
+            }
+        }
+    }
+
+    @ObservedObject var client: CloudSyncClient
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var mode: SetupMode = .create
+    @State private var handleInput = ""
+    @State private var deviceNameInput = CloudSyncClient.defaultDeviceName
+    @State private var recoveryCodeInput = ""
+    @State private var copiedCode = false
+    @State private var confirmDelete = false
+
+    init(client: CloudSyncClient = .shared) {
+        self.client = client
+    }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(PageTint.history)
+                    .padding(.top, 1)
+                Text(tr("Optional. Syncs only sanitized daily token totals and hourly quota history across your devices and links your AI Usage League rank. Prompts, file paths, and API keys never leave this Mac."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let code = client.pendingRecoveryCode {
+                recoveryCodeCallout(code, dark: dark)
+            }
+
+            if !client.serviceAvailable {
+                HStack(spacing: 8) {
+                    Image(systemName: "cloud.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text(tr("Cloud Sync is not available on this collector version yet."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button(tr("Retry")) {
+                        Task { await client.refreshStatus() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(client.isLoading)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+            } else if client.status.connected {
+                connectedView(dark: dark)
+            } else {
+                disconnectedForm(dark: dark)
+            }
+
+            if let error = client.errorMessage, !error.isEmpty {
+                SettingsIssue(error)
+            }
+        }
+        .task {
+            await client.refreshStatus()
+        }
+        .alert(tr("Delete your cloud account?"), isPresented: $confirmDelete) {
+            Button(tr("Cancel"), role: .cancel) {}
+            Button(tr("Delete"), role: .destructive) {
+                Task { await client.deleteAccount() }
+            }
+        } message: {
+            Text(tr("This permanently removes your synced history and linked devices from the cloud. Local logs on this Mac are untouched."))
+        }
+    }
+
+    private func recoveryCodeCallout(_ code: String, dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(tr("Save your recovery sync code"))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button(tr("I have saved it")) {
+                    client.dismissRecoveryCode()
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+            Text(tr("Shown once. Keep it somewhere safe to link another device to this account."))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Text(code)
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(dark ? 0.1 : 0.06)))
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    copiedCode = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copiedCode = false
+                    }
+                } label: {
+                    Label(copiedCode ? tr("Copied") : tr("Copy recovery code"),
+                          systemImage: copiedCode ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.opacity(dark ? 0.14 : 0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
+    }
+
+    private func disconnectedForm(dark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ChoiceStrip(
+                options: SetupMode.allCases,
+                selected: mode,
+                title: \.title,
+                help: \.title,
+                choose: {
+                    mode = $0
+                    client.errorMessage = nil
+                }
+            )
+            .font(.system(size: 11.5))
+
+            VStack(alignment: .leading, spacing: 8) {
+                fieldRow(tr("Handle")) {
+                    TextField("@handle", text: $handleInput)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 260)
+                }
+                if mode == .link {
+                    fieldRow(tr("Recovery sync code")) {
+                        TextField("sync-…", text: $recoveryCodeInput)
+                            .font(.system(size: 12, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                    }
+                }
+                fieldRow(tr("Device name")) {
+                    TextField(CloudSyncClient.defaultDeviceName, text: $deviceNameInput)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 260)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
+
+            HStack(spacing: 10) {
+                Button {
+                    Task {
+                        switch mode {
+                        case .create:
+                            await client.register(handle: handleInput, deviceName: deviceNameInput)
+                        case .link:
+                            await client.link(handle: handleInput, recoveryCode: recoveryCodeInput, deviceName: deviceNameInput)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if client.isMutating {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(mode == .create ? tr("Create Cloud Sync account") : tr("Link this Mac"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(client.isMutating || CloudSyncClient.normalizedHandle(handleInput).isEmpty
+                          || (mode == .link && recoveryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                Spacer()
+            }
+        }
+    }
+
+    private func connectedView(dark: Bool) -> some View {
+        let status = client.status
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle().fill(Color.green).frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(status.displayHandle ?? "@—")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        if let name = status.deviceName, !name.isEmpty {
+                            Text("\(tr("This Mac")) · \(name)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
+                        }
+                    }
+                    Text(syncSubtitle(for: status.lastSyncedDate))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    Task { await client.syncNow() }
+                } label: {
+                    HStack(spacing: 5) {
+                        if client.isSyncing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        Text(client.isSyncing ? tr("Syncing…") : tr("Sync now"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(client.isSyncing || client.isMutating)
+            }
+
+            if !status.devices.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("Linked devices"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        ForEach(Array(status.devices.enumerated()), id: \.element.id) { index, device in
+                            if index > 0 { Divider().opacity(0.45) }
+                            HStack(spacing: 8) {
+                                Image(systemName: deviceSymbol(for: device.platform))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(device.isCurrent ? Color.accentColor : Color.secondary)
+                                    .frame(width: 16)
+                                Text(device.name)
+                                    .font(.system(size: 12, weight: device.isCurrent ? .semibold : .regular))
+                                    .lineLimit(1)
+                                if device.isCurrent {
+                                    Text(tr("This Mac"))
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.18 : 0.12)))
+                                }
+                                Spacer(minLength: 8)
+                                if let seen = device.lastSeenDate {
+                                    Text(tr("Last seen %@", relativeDeviceTime(seen)))
+                                        .font(.system(size: 10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+                }
+            }
+
+            SettingsRow(tr("Auto-sync in background")) {
+                Toggle(tr("Auto-sync in background"), isOn: Binding(
+                    get: { status.autoSync },
+                    set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
+                ))
+            }
+            SettingsRow(tr("Publish merged rank to Open League")) {
+                Toggle(tr("Publish merged rank to Open League"), isOn: Binding(
+                    get: { status.autoPublishLeague },
+                    set: { value in Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: value) } }
+                ))
+            }
+
+            Divider().opacity(0.45)
+
+            HStack(spacing: 10) {
+                Button(tr("Disconnect")) {
+                    Task { await client.disconnect() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(client.isMutating)
+
+                Spacer()
+
+                Button(tr("Delete cloud account"), role: .destructive) {
+                    confirmDelete = true
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11.5))
+                .foregroundStyle(alertText)
+                .disabled(client.isMutating)
+            }
+        }
+    }
+
+    private func fieldRow<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 118, alignment: .leading)
+            field()
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func deviceSymbol(for platform: String?) -> String {
+        let lower = (platform ?? "").lowercased()
+        if lower.contains("linux") || lower.contains("server") { return "server.rack" }
+        if lower.contains("win") { return "desktopcomputer" }
+        return "laptopcomputer"
+    }
+
+    private func syncSubtitle(for date: Date?) -> String {
+        guard let date else { return tr("Not synced yet") }
+        return tr("Last synced %@", relativeDeviceTime(date))
+    }
+
+    private func relativeDeviceTime(_ date: Date) -> String {
+        let seconds = max(0, Date().timeIntervalSince(date))
+        if seconds < 60 { return tr("Just now") }
+        return localDateTime(date)
+    }
+}

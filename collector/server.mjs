@@ -1,7 +1,8 @@
 import { localResetEvents } from "./reset-events.mjs";
 import { withBillingCycles } from "./billing-cycle.mjs";
 import { tokScale } from "./league/tokscale.mjs";
-import { serveLeague } from "./league/route.mjs";
+import { scan, serveLeague } from "./league/route.mjs";
+import { scheduleLeagueHistoryCheckpoint } from "./league/history.mjs";
 import { accountCards } from "./account-cards.mjs";
 import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
@@ -12,6 +13,7 @@ import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs"
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
+import { createCloudSyncClient, handleCloudSyncRequest } from "./cloud-sync.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
@@ -59,6 +61,8 @@ await loadPrivateEnvironment();
 // Opened once the collector holds its port, so a second launch on an occupied
 // port never touches or contends on ~/.usage-hub/usage.db.
 let history = null;
+let leagueCheckpoint = null;
+const cloudSync = createCloudSyncClient({ env: process.env });
 let latest = {
   generatedAt: null,
   collector: {
@@ -340,6 +344,14 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (await handleCloudSyncRequest(request, response, {
+    client: cloudSync,
+    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
+    allowedOrigins: ALLOWED_BROWSER_ORIGINS,
+  })) {
+    return;
+  }
+
   // Not every request target is a URL: one can make the parser throw, and a
   // web page can send it. Outside a try, that would end the process. The
   // target is appended to the Host checked above and not resolved against it:
@@ -462,9 +474,28 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (method === "GET" && url.pathname === "/api/history") {
+      const now = new Date();
+      const result = history
+        ? history.queryHistory({
+            hours: url.searchParams.get("hours"),
+            range: url.searchParams.get("range"),
+            since: url.searchParams.get("since"),
+            provider: url.searchParams.get("provider"),
+            now,
+          })
+        : {
+            hours: 168,
+            range: "168h",
+            bucketSeconds: 300,
+            truncated: false,
+            oldestCapturedAt: null,
+            retentionMode: "unlimited",
+            retentionDays: null,
+            points: [],
+          };
       sendJson(response, 200, {
-        generatedAt: new Date().toISOString(),
-        points: history ? history.recent(url.searchParams.get("hours"), url.searchParams.get("since")) : [],
+        generatedAt: now.toISOString(),
+        ...result,
       }, origin);
       return;
     }
@@ -556,6 +587,13 @@ server.on("error", (error) => {
 server.listen(PORT, HOST, () => {
   history = createHistoryStore();
   tokScale.start();
+  leagueCheckpoint = scheduleLeagueHistoryCheckpoint({
+    scan,
+    env: process.env,
+  });
+  cloudSync.startAutoSync({
+    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
+  });
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();
@@ -634,6 +672,8 @@ function shutdown(reason) {
     // Parent stdout pipe may already be closed (EPIPE); still close SQLite cleanly.
   }
   tokScale.stop();
+  leagueCheckpoint?.stop();
+  cloudSync.stopAutoSync();
   wakes.stop();
   clearInterval(interval);
   if (ownerInterval) clearInterval(ownerInterval);

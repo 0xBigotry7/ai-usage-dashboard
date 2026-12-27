@@ -56,7 +56,7 @@ struct WindowSidebar: View {
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
                     item(.resets, tr("Reset calendar")) { SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0) }
                     if leagueEnabled {
-                        item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: Color(red: 0.76, green: 0.48, blue: 0.17), lit: $0) }
+                        item(.league, "AI Usage League") { SidebarSymbol(symbol: "trophy", tint: PageTint.league, lit: $0) }
                     }
                     heading(tr("Settings"))
                     ForEach(SettingsSection.allCases) { choice in
@@ -312,6 +312,7 @@ enum PageTint {
     static let payAsYouGo = shade(dark: 0x55C98A, light: 0x2E9E63)
     static let tokens = shade(dark: 0xE5A04B, light: 0xC27C1A)
     static let history = shade(dark: 0x45C2E0, light: 0x1F8FB0)
+    static let league = shade(dark: 0xF0B24A, light: 0xB87314)
     static let general = shade(dark: 0xFF7A70, light: 0xD9483E)
     static let appearance = shade(dark: 0x6F9BFF, light: 0x3B6FE0)
     static let otherPlaces = shade(dark: 0xF27EC2, light: 0xC8479A)

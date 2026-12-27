@@ -91,4 +91,111 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(narrow, [midnights[1], midnights[3], midnights[5]])
         XCTAssertEqual(axisTicks(midnights, from: start, to: end, plotWidth: 0, labelWidth: 60), [])
     }
+
+    func testExtendedHistoryRangesCoverAllSixSpansAndAllTimeQuery() {
+        XCTAssertEqual(HistoryRange.allCases, [.day, .week, .month, .quarter, .year, .all])
+        XCTAssertEqual(HistoryRange.day.queryValue, "24")
+        XCTAssertEqual(HistoryRange.week.queryValue, "168")
+        XCTAssertEqual(HistoryRange.month.queryValue, "720")
+        XCTAssertEqual(HistoryRange.quarter.queryValue, "2160")
+        XCTAssertEqual(HistoryRange.year.queryValue, "8760")
+        XCTAssertEqual(HistoryRange.all.queryValue, "all")
+        XCTAssertEqual(HistoryRange.stored("quarter"), .quarter)
+        XCTAssertEqual(HistoryRange.stored("year"), .year)
+        XCTAssertEqual(HistoryRange.stored("all"), .all)
+        XCTAssertEqual(HistoryRange.stored("bogus"), .week)
+        // Every range's gap stays strictly under the 48h sleep-bridge ceiling.
+        for range in HistoryRange.allCases {
+            XCTAssertLessThan(range.gap, historySleepBridgeLimit, range.rawValue)
+            XCTAssertGreaterThan(range.bucket, 0, range.rawValue)
+        }
+    }
+
+    func testAllTimeRangeFallsBackToNumericHoursOnOlderCollector() async {
+        let requests = LockedBox<[String]>([])
+        let history = UsageHistory(fetch: { request in
+            let query = request.url?.query ?? ""
+            requests.mutate { $0.append(query) }
+            let status = query == "hours=all" ? 400 : 200
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            let body = #"{"points":[{"providerId":"claude","windowId":"weekly","usedPercent":25,"capturedAt":"2026-12-20T12:00:00Z"}]}"#
+            return (Data(body.utf8), response)
+        })
+        await history.load(.all, demo: [])
+        XCTAssertFalse(history.failed)
+        XCTAssertEqual(history.range, .all)
+        XCTAssertEqual(requests.value, ["hours=all", "hours=8760"])
+        XCTAssertEqual(history.points("claude", "weekly").map(\.left), [75])
+    }
+
+    func testAllTimeDomainStartFramesAvailableHistory() {
+        let end = Date(timeIntervalSince1970: 1_800_000_000)
+        let tenDaysAgo = end.addingTimeInterval(-10 * 86_400)
+        let series = [
+            HistorySeries(id: "claude/weekly", label: "Weekly", color: .orange, level: 0, points: [
+                HistoryPoint(date: tenDaysAgo, left: 95),
+                HistoryPoint(date: end.addingTimeInterval(-3_600), left: 60),
+            ]),
+        ]
+        XCTAssertEqual(historyDomainStart(range: .all, series: series, end: end), tenDaysAgo)
+        // Empty series falls back to 30 days rather than an empty domain.
+        XCTAssertEqual(historyDomainStart(range: .all, series: [], end: end), end.addingTimeInterval(-30 * 86_400))
+    }
+
+    func testSleepGapCreatesSoftBridgeWithoutResetAndSkipsLongAbsences() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let line = HistorySeries(id: "codex/weekly", label: "Weekly", color: .purple, level: 0, points: [
+            HistoryPoint(date: base, left: 82),
+            HistoryPoint(date: base.addingTimeInterval(1_800), left: 78),
+            // 8-hour overnight Mac sleep (> 3h week gap, <= 48h bridge limit), slight drop -> soft bridge.
+            HistoryPoint(date: base.addingTimeInterval(1_800 + 8 * 3_600), left: 76),
+            HistoryPoint(date: base.addingTimeInterval(3_600 + 8 * 3_600), left: 70),
+            // 60-hour absence (> 48h) -> split, NO bridge.
+            HistoryPoint(date: base.addingTimeInterval(3_600 + 68 * 3_600), left: 65),
+        ])
+        let plot = historyPlotGeometry(series: [line], range: .week, start: base)
+        XCTAssertEqual(plot.segments.count, 3)
+        // Area stays unified across the 8h sleep bridge, splitting only at the >48h absence.
+        XCTAssertEqual(plot.areaRuns.count, 2)
+        XCTAssertEqual(plot.bridges.count, 1)
+        XCTAssertEqual(plot.bridges.first?.from.left, 78)
+        XCTAssertEqual(plot.bridges.first?.to.left, 76)
+        XCTAssertTrue(plot.resets.isEmpty)
+    }
+
+    func testQuotaResetSplitsSegmentRecordsMarkerAndNeverDrawsSleepBridge() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let line = HistorySeries(id: "claude/5h", label: "5-hour", color: .orange, level: 0, points: [
+            HistoryPoint(date: base, left: 40),
+            HistoryPoint(date: base.addingTimeInterval(600), left: 18),
+            // Adjacent quota reset (+82% jump) -> splits segment + adjacent reset marker.
+            HistoryPoint(date: base.addingTimeInterval(1_200), left: 100),
+            HistoryPoint(date: base.addingTimeInterval(1_800), left: 92),
+            // Reset across an overnight 6-hour gap (+20% jump) -> reset marker, NOT a sleep bridge.
+            HistoryPoint(date: base.addingTimeInterval(1_800 + 6 * 3_600), left: 99),
+            HistoryPoint(date: base.addingTimeInterval(2_400 + 6 * 3_600), left: 80),
+            HistoryPoint(date: base.addingTimeInterval(2_400 + 12 * 3_600), left: 100),
+        ])
+        let plot = historyPlotGeometry(series: [line], range: .week, start: base)
+        XCTAssertEqual(plot.resets.count, 2)
+        XCTAssertEqual(plot.resets[0].point.left, 100)
+        XCTAssertTrue(plot.resets[0].isAdjacent)
+        XCTAssertEqual(plot.resets[1].point.left, 100)
+        XCTAssertFalse(plot.resets[1].isAdjacent)
+        // The 6h gap from 92 -> 99 is only +7% (< 15%), so it stays a sleep bridge; the +20% jump is a reset.
+        XCTAssertEqual(plot.bridges.count, 1)
+        XCTAssertEqual(plot.bridges.first?.from.left, 92)
+        XCTAssertEqual(plot.bridges.first?.to.left, 99)
+
+        let summary = historyRangeSummary(series: [line], range: .week, start: base)
+        XCTAssertEqual(summary, HistoryRangeSummary(minLeft: 18, maxLeft: 100, resetCount: 2))
+    }
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: Value
+    init(_ value: Value) { storage = value }
+    var value: Value { lock.withLock { storage } }
+    func mutate(_ body: (inout Value) -> Void) { lock.withLock { body(&storage) } }
 }

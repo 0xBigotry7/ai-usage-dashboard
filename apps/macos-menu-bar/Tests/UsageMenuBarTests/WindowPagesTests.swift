@@ -392,4 +392,53 @@ final class WindowPagesTests: XCTestCase {
                            "جارٍ التنزيل \u{2066}42%\u{2069}")
         }
     }
+
+    func testTokenUsageHelpersComputeCompositionSharesFilterAndConditionalCalibration() throws {
+        let fullJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: menuBarDemoData(state: "full")) as? [String: Any])
+        let fullProviders = try JSONDecoder().decode([UsageProvider].self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(fullJSON["providers"])))
+        let fullPlans = fullProviders.filter { !$0.isPrepaid }
+
+        // Default demo has no calibrated capacity -> converted entries stay empty so the 3rd card is hidden.
+        let basePlans = try demoProviders().filter { !$0.isPrepaid }
+        XCTAssertTrue(tokenConvertedEntries(plans: basePlans).isEmpty)
+        XCTAssertEqual(defaultTokenPeriodFilter(plans: basePlans), .today)
+
+        // Full demo includes calibrated Codex capacity -> converted card appears.
+        let converted = tokenConvertedEntries(plans: fullPlans)
+        XCTAssertEqual(converted.map(\.provider.id), ["codex"])
+
+        // Provider shares sort descending and sum to 1.0.
+        let today = tokenRecordedEntries(plans: fullPlans, period: "today")
+        let shares = providerTokenShares(entries: today)
+        XCTAssertGreaterThanOrEqual(shares.count, 3)
+        XCTAssertEqual(shares.first?.provider.id, "openai-api")
+        XCTAssertEqual(shares.reduce(0) { $0 + $1.fraction }, 1.0, accuracy: 0.0001)
+
+        // Composition separates cached input, fresh input, output, reasoning and cache hit share.
+        let claudeToday = try XCTUnwrap(today.first { $0.provider.id == "claude" }?.layer)
+        let comp = tokenComposition(for: [claudeToday])
+        XCTAssertEqual(comp.cached, 6_900_000)
+        XCTAssertEqual(comp.output, 8_200_000 * 0.04, accuracy: 1)
+        XCTAssertNotNil(comp.cacheShare)
+        XCTAssertGreaterThan(try XCTUnwrap(comp.cacheShare), 0.85)
+
+        // OpenAI API reports no cachedInputTokens -> cached and cacheShare remain nil.
+        let openAIToday = try XCTUnwrap(today.first { $0.provider.id == "openai-api" }?.layer)
+        let openAIComp = tokenComposition(for: [openAIToday])
+        XCTAssertNil(openAIComp.cached)
+        XCTAssertNil(openAIComp.cacheShare)
+
+        // Filter modes return expected sets.
+        XCTAssertEqual(filteredTokenRows(plans: fullPlans, filter: .today).count, today.count)
+        XCTAssertEqual(filteredTokenRows(plans: fullPlans, filter: .week).count, tokenWeekEntries(plans: fullPlans).count)
+        XCTAssertGreaterThan(filteredTokenRows(plans: fullPlans, filter: .all).count, today.count)
+
+        // When only weekly data exists, default filter picks .week automatically.
+        let weekOnlyJSON = """
+        {"id": "codex", "name": "Codex", "shortName": "CX", "accent": "#7864ff", "state": "ready", "windows": [],
+         "tokenEstimates": [{"basis": "session_logs", "periodId": "rolling_7d", "totalTokens": 500000}]}
+        """
+        let weekOnly = try JSONDecoder().decode(UsageProvider.self, from: Data(weekOnlyJSON.utf8))
+        XCTAssertEqual(defaultTokenPeriodFilter(plans: [weekOnly]), .week)
+    }
 }

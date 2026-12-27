@@ -1,0 +1,448 @@
+import Foundation
+
+// Opt-in multi-device sync client talking strictly to the local collector's
+// loopback `/api/cloud-sync/*` endpoints. Prompts, file paths, and API keys
+// never leave this Mac; only sanitized daily token totals and hourly quota
+// history are synced when the user opts in.
+
+struct CloudSyncDevice: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let platform: String?
+    let lastSeenAt: String?
+    let isCurrent: Bool
+
+    var lastSeenDate: Date? { UsageTimestamp.parse(lastSeenAt) }
+}
+
+private extension KeyedDecodingContainer {
+    func decodeFirst<T: Decodable>(_ type: T.Type, forKeys keys: [Key]) throws -> T? {
+        for key in keys {
+            if let value = try decodeIfPresent(type, forKey: key) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    func decodeFirstTimestamp(forKeys keys: [Key]) -> String? {
+        for key in keys {
+            if let text = try? decodeIfPresent(String.self, forKey: key), !text.isEmpty {
+                return text
+            }
+            if let numeric = try? decodeIfPresent(Double.self, forKey: key), numeric.isFinite, numeric > 0 {
+                let seconds = numeric > 10_000_000_000 ? numeric / 1000.0 : numeric
+                return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: seconds))
+            }
+        }
+        return nil
+    }
+}
+
+extension CloudSyncDevice: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case id, deviceId, device_id
+        case name, label, deviceLabel, device_label, deviceName, device_name
+        case platform, os
+        case lastSeenAt, last_seen_at, lastSyncedAt, last_synced_at
+        case isCurrent, is_current, current
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeFirst(String.self, forKeys: [.id, .deviceId, .device_id]) ?? UUID().uuidString
+        self.name = try container.decodeFirst(String.self, forKeys: [.label, .deviceLabel, .device_label, .name, .deviceName, .device_name]) ?? "Mac"
+        self.platform = try container.decodeFirst(String.self, forKeys: [.platform, .os])
+        self.lastSeenAt = container.decodeFirstTimestamp(forKeys: [.lastSeenAt, .last_seen_at, .lastSyncedAt, .last_synced_at])
+        self.isCurrent = try container.decodeFirst(Bool.self, forKeys: [.isCurrent, .is_current, .current]) ?? false
+    }
+}
+
+struct CloudSyncStatus: Equatable, Sendable {
+    let connected: Bool
+    let handle: String?
+    let deviceId: String?
+    let deviceName: String?
+    let devices: [CloudSyncDevice]
+    let autoSync: Bool
+    let autoPublishLeague: Bool
+    let lastSyncedAt: String?
+    let lastError: String?
+
+    var lastSyncedDate: Date? { UsageTimestamp.parse(lastSyncedAt) }
+
+    var displayHandle: String? {
+        guard let handle = handle?.trimmingCharacters(in: .whitespacesAndNewlines), !handle.isEmpty else { return nil }
+        return handle.hasPrefix("@") ? handle : "@\(handle)"
+    }
+
+    static let disconnected = CloudSyncStatus(
+        connected: false, handle: nil, deviceId: nil, deviceName: nil,
+        devices: [], autoSync: true, autoPublishLeague: false, lastSyncedAt: nil, lastError: nil
+    )
+}
+
+extension CloudSyncStatus: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case connected, linked, enabled
+        case handle, username, accountHandle
+        case deviceId, device_id, currentDeviceId
+        case deviceLabel, device_label, deviceName, device_name, currentDeviceName
+        case devices, linkedDevices, linked_devices
+        case autoSync, auto_sync
+        case autoPublishLeaderboard, auto_publish_leaderboard
+        case autoPublishLeague, auto_publish_league, publishToLeague, autoPublishToLeague
+        case lastSyncAt, last_sync_at, lastSyncedAt, last_synced_at
+        case lastError, last_error, error
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedHandle = try container.decodeFirst(String.self, forKeys: [.handle, .username, .accountHandle])
+        let cleanHandle = decodedHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitConnected = try container.decodeFirst(Bool.self, forKeys: [.connected, .linked, .enabled])
+        self.connected = explicitConnected ?? (cleanHandle?.isEmpty == false)
+        self.handle = cleanHandle?.isEmpty == false ? cleanHandle : nil
+        let decodedDeviceId = try container.decodeFirst(String.self, forKeys: [.deviceId, .device_id, .currentDeviceId])
+        self.deviceId = decodedDeviceId
+        self.deviceName = try container.decodeFirst(String.self, forKeys: [.deviceLabel, .device_label, .deviceName, .device_name, .currentDeviceName])
+        let rawDevices = try container.decodeFirst([CloudSyncDevice].self, forKeys: [.devices, .linkedDevices, .linked_devices]) ?? []
+        // Mark the matching device as current even if the server only sent top-level deviceId.
+        self.devices = rawDevices.map { device in
+            let current = device.isCurrent || (decodedDeviceId != nil && device.id == decodedDeviceId)
+            return CloudSyncDevice(id: device.id, name: device.name, platform: device.platform,
+                                   lastSeenAt: device.lastSeenAt, isCurrent: current)
+        }
+        self.autoSync = try container.decodeFirst(Bool.self, forKeys: [.autoSync, .auto_sync]) ?? true
+        self.autoPublishLeague = try container.decodeFirst(Bool.self, forKeys: [
+            .autoPublishLeaderboard, .auto_publish_leaderboard,
+            .autoPublishLeague, .auto_publish_league, .publishToLeague, .autoPublishToLeague,
+        ]) ?? false
+        self.lastSyncedAt = container.decodeFirstTimestamp(forKeys: [.lastSyncAt, .last_sync_at, .lastSyncedAt, .last_synced_at])
+        self.lastError = try container.decodeFirst(String.self, forKeys: [.lastError, .last_error, .error])
+    }
+}
+
+struct CloudSyncRegisterResponse: Equatable, Sendable {
+    let recoveryCode: String?
+    let status: CloudSyncStatus?
+}
+
+extension CloudSyncRegisterResponse: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case recoveryCode, recovery_code, syncCode, sync_code, recoveryKey, recovery_key
+        case status
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.recoveryCode = try container.decodeFirst(String.self, forKeys: [
+            .recoveryCode, .recovery_code, .syncCode, .sync_code, .recoveryKey, .recovery_key,
+        ])
+        if let nested = try container.decodeIfPresent(CloudSyncStatus.self, forKey: .status) {
+            self.status = nested
+        } else if let flat = try? CloudSyncStatus(from: decoder), flat.connected || flat.handle != nil {
+            self.status = flat
+        } else {
+            self.status = nil
+        }
+    }
+}
+
+@MainActor
+final class CloudSyncClient: ObservableObject {
+    static let shared = CloudSyncClient()
+
+    typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    private let baseURL: URL
+    private let fetch: Fetch
+    private let isDemo: Bool
+
+    @Published private(set) var status: CloudSyncStatus = .disconnected
+    @Published private(set) var serviceAvailable = true
+    @Published private(set) var isLoading = false
+    @Published private(set) var isSyncing = false
+    @Published private(set) var isMutating = false
+    @Published var pendingRecoveryCode: String?
+    @Published var errorMessage: String?
+
+    init(
+        baseURL: URL = URL(string: "http://127.0.0.1:4317")!,
+        isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
+        fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }
+    ) {
+        self.baseURL = baseURL
+        self.isDemo = isDemo
+        self.fetch = fetch
+    }
+
+    static var defaultDeviceName: String {
+        let host = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let host, !host.isEmpty { return host }
+        return ProcessInfo.processInfo.hostName
+    }
+
+    static func normalizedHandle(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("@") ? String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
+    }
+
+    func refreshStatus() async {
+        guard !isDemo else {
+            serviceAvailable = true
+            status = .disconnected
+            errorMessage = nil
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let (data, http) = try await perform(method: "GET", path: "/api/cloud-sync/status")
+            if http.statusCode == 404 || http.statusCode == 501 {
+                serviceAvailable = false
+                status = .disconnected
+                errorMessage = nil
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                serviceAvailable = true
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            serviceAvailable = true
+            status = try JSONDecoder().decode(CloudSyncStatus.self, from: data)
+            errorMessage = status.lastError
+        } catch {
+            NSLog("Cloud sync status check failed: %@", String(describing: error))
+            serviceAvailable = false
+            errorMessage = nil
+        }
+    }
+
+    func register(handle rawHandle: String, deviceName rawDeviceName: String) async {
+        let handle = Self.normalizedHandle(rawHandle)
+        guard !handle.isEmpty else {
+            errorMessage = tr("Enter a handle to continue.")
+            return
+        }
+        let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
+        guard !isDemo else { return }
+
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let payload: [String: String] = ["handle": handle, "deviceLabel": resolvedDevice]
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/register", body: payload)
+            if http.statusCode == 404 || http.statusCode == 501 {
+                serviceAvailable = false
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            let decoded = try JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data)
+            serviceAvailable = true
+            if let code = decoded.recoveryCode, !code.isEmpty {
+                pendingRecoveryCode = code
+            }
+            if let returnedStatus = decoded.status {
+                status = returnedStatus
+            } else {
+                await refreshStatus()
+            }
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func link(handle rawHandle: String, recoveryCode rawCode: String, deviceName rawDeviceName: String) async {
+        let handle = Self.normalizedHandle(rawHandle)
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !handle.isEmpty, !code.isEmpty else {
+            errorMessage = tr("Enter your handle and recovery sync code to continue.")
+            return
+        }
+        let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
+        guard !isDemo else { return }
+
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let payload: [String: String] = [
+                "handle": handle,
+                "recoveryCode": code,
+                "deviceLabel": resolvedDevice,
+            ]
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/link", body: payload)
+            if http.statusCode == 404 || http.statusCode == 501 {
+                serviceAvailable = false
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            serviceAvailable = true
+            pendingRecoveryCode = nil
+            if let decoded = try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data),
+               let returnedStatus = decoded.status {
+                status = returnedStatus
+            } else if let direct = try? JSONDecoder().decode(CloudSyncStatus.self, from: data), direct.connected {
+                status = direct
+            } else {
+                await refreshStatus()
+            }
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func syncNow() async {
+        guard !isDemo, status.connected else { return }
+        isSyncing = true
+        errorMessage = nil
+        defer { isSyncing = false }
+        do {
+            var (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/sync", body: [String: String]())
+            if http.statusCode == 404 {
+                (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/sync-now", body: [String: String]())
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            if let wrapped = try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data),
+               let updated = wrapped.status {
+                status = updated
+            } else if let updated = try? JSONDecoder().decode(CloudSyncStatus.self, from: data), updated.connected {
+                status = updated
+            } else {
+                await refreshStatus()
+            }
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func updatePreferences(autoSync: Bool, autoPublishLeague: Bool) async {
+        guard !isDemo, status.connected else { return }
+        let previous = status
+        status = CloudSyncStatus(
+            connected: previous.connected,
+            handle: previous.handle,
+            deviceId: previous.deviceId,
+            deviceName: previous.deviceName,
+            devices: previous.devices,
+            autoSync: autoSync,
+            autoPublishLeague: autoPublishLeague,
+            lastSyncedAt: previous.lastSyncedAt,
+            lastError: previous.lastError
+        )
+        errorMessage = nil
+        do {
+            let body: [String: Bool] = [
+                "autoSync": autoSync,
+                "autoPublishLeaderboard": autoPublishLeague,
+            ]
+            var (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/settings", body: body)
+            if http.statusCode == 404 {
+                (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/preferences", body: body)
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                status = previous
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            if let wrapped = try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data),
+               let updated = wrapped.status {
+                status = updated
+            } else if let updated = try? JSONDecoder().decode(CloudSyncStatus.self, from: data), updated.connected {
+                status = updated
+            }
+        } catch {
+            status = previous
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func disconnect() async {
+        guard !isDemo else { return }
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/disconnect", body: [String: String]())
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            status = .disconnected
+            pendingRecoveryCode = nil
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func deleteAccount() async {
+        guard !isDemo else { return }
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let body: [String: Bool] = ["deleteCloudAccount": true]
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/disconnect", body: body)
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+                return
+            }
+            status = .disconnected
+            pendingRecoveryCode = nil
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    func dismissRecoveryCode() {
+        pendingRecoveryCode = nil
+    }
+
+    private func perform(method: String, path: String) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
+        request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 15
+        request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")
+        let (data, response) = try await fetch(request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http)
+    }
+
+    private func perform<Body: Encodable>(method: String, path: String, body: Body) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
+        request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await fetch(request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http)
+    }
+
+    nonisolated static func decodeErrorMessage(from data: Data) -> String? {
+        struct ErrorPayload: Decodable {
+            let error: String?
+            let message: String?
+        }
+        guard let payload = try? JSONDecoder().decode(ErrorPayload.self, from: data) else { return nil }
+        let raw = (payload.error ?? payload.message)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw?.isEmpty == false ? raw : nil
+    }
+}

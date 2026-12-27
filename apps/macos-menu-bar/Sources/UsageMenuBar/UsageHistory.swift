@@ -2,9 +2,10 @@ import Charts
 import Foundation
 import SwiftUI
 
-// How far back a trend chart looks. The collector keeps 31 days of readings.
+// How far back a trend chart looks. Long-term collectors retain multi-month
+// and multi-year rollups; shorter collectors simply return what they have.
 enum HistoryRange: String, CaseIterable, Identifiable {
-    case day, week, month
+    case day, week, month, quarter, year, all
 
     static let preferenceKey = "historyRange"
 
@@ -15,6 +16,17 @@ enum HistoryRange: String, CaseIterable, Identifiable {
         case .day: return 24
         case .week: return 168
         case .month: return 720
+        case .quarter: return 2_160
+        case .year: return 8_760
+        case .all: return 8_760
+        }
+    }
+
+    // Value passed to `/api/history?hours=...`.
+    var queryValue: String {
+        switch self {
+        case .all: return "all"
+        default: return "\(hours)"
         }
     }
 
@@ -23,22 +35,37 @@ enum HistoryRange: String, CaseIterable, Identifiable {
         case .day: return tr("24 hours")
         case .week: return tr("7 days")
         case .month: return tr("30 days")
+        case .quarter: return tr("90 days")
+        case .year: return tr("1 year")
+        case .all: return tr("All time")
         }
     }
 
-    // Readings come five minutes apart; a longer range is drawn from one
-    // reading per bucket so a month stays light to draw.
+    // Readings come five minutes apart; longer ranges keep one reading per
+    // bucket so multi-month and full-year charts stay responsive and legible.
     var bucket: TimeInterval {
         switch self {
         case .day: return 300
         case .week: return 1_800
         case .month: return 7_200
+        case .quarter: return 21_600
+        case .year: return 43_200
+        case .all: return 21_600
         }
     }
 
-    // A silence longer than this (the Mac asleep, the source signed out)
-    // breaks the line instead of bridging it.
-    var gap: TimeInterval { max(bucket * 3, 9_000) }
+    // A silence longer than this ends the solid measured curve; gaps up to
+    // 48 hours without a quota reset are bridged with a soft dashed line.
+    var gap: TimeInterval {
+        switch self {
+        case .day: return 9_000        // 2.5 hours
+        case .week: return 10_800      // 3 hours
+        case .month: return 21_600     // 6 hours
+        case .quarter: return 43_200   // 12 hours
+        case .year: return 86_400      // 24 hours
+        case .all: return 86_400       // 24 hours
+        }
+    }
 
     // How close to the pointer a reading must be to be listed for it.
     var reach: TimeInterval { max(bucket * 2, 1_800) }
@@ -46,7 +73,12 @@ enum HistoryRange: String, CaseIterable, Identifiable {
     static func stored(_ raw: String) -> HistoryRange { HistoryRange(rawValue: raw) ?? .week }
 }
 
-struct HistoryPoint: Identifiable, Sendable {
+// Upward jump in remaining percentage that marks a quota cycle reset.
+let historyResetJumpThreshold: Double = 15.0
+// Longest Mac-sleep gap bridged softly when no reset happened.
+let historySleepBridgeLimit: TimeInterval = 48 * 3_600
+
+struct HistoryPoint: Identifiable, Sendable, Equatable {
     let date: Date
     // What was left of the limit, in percent: the chart draws what the cards show.
     let left: Double
@@ -95,7 +127,7 @@ final class UsageHistory: ObservableObject {
             return
         }
         if range == wanted, !failed, let loadedAt, (0..<300).contains(Date().timeIntervalSince(loadedAt)) { return }
-        guard let url = URL(string: "http://127.0.0.1:4317/api/history?hours=\(wanted.hours)") else { return }
+        guard let url = URL(string: "http://127.0.0.1:4317/api/history?hours=\(wanted.queryValue)") else { return }
         // The next collector update retries a failed range. While switching
         // ranges that retry must not supersede the user's newer request.
         let replacingFailure = failed && range != wanted
@@ -103,12 +135,21 @@ final class UsageHistory: ObservableObject {
         defer {
             if replacingFailure, this == latest, Task.isCancelled { failed = true }
         }
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 15
         do {
-            let (data, response) = try await fetch(request)
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = 15
+            var (data, response) = try await fetch(request)
             guard this == latest, !Task.isCancelled else { return }
+            // Older collectors that only accept numeric `hours` answer 400 for `hours=all`.
+            if wanted == .all, let http = response as? HTTPURLResponse, http.statusCode == 400 || http.statusCode == 422,
+               let fallbackURL = URL(string: "http://127.0.0.1:4317/api/history?hours=\(wanted.hours)") {
+                var fallback = URLRequest(url: fallbackURL)
+                fallback.cachePolicy = .reloadIgnoringLocalCacheData
+                fallback.timeoutInterval = 15
+                (data, response) = try await fetch(fallback)
+                guard this == latest, !Task.isCancelled else { return }
+            }
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
             }
@@ -147,30 +188,53 @@ final class UsageHistory: ObservableObject {
         struct Payload: Decodable { let points: [LossyDecodable<Row>] }
         guard bucket.isFinite, bucket > 0 else { throw URLError(.cannotParseResponse) }
         let rows = try JSONDecoder().decode(Payload.self, from: data).points
-        var grouped: [String: [Double: HistoryPoint]] = [:]
+        var rawByKey: [String: [HistoryPoint]] = [:]
         var valid = rows.isEmpty
         for item in rows {
             guard let row = item.value, !row.providerId.isEmpty, !row.windowId.isEmpty,
                   let date = UsageTimestamp.parse(row.capturedAt) else { continue }
             valid = true
             guard let used = row.usedPercent, used.isFinite else { continue }
-            // A bucket chooses which sample to keep. Drawing at its start
-            // could move a reset nearly two hours earlier in the month view.
-            let slot = (date.timeIntervalSince1970 / bucket).rounded(.down)
-            guard slot.isFinite else { continue }
             let key = key(row.providerId, row.windowId)
-            if let saved = grouped[key]?[slot], saved.date > date { continue }
-            grouped[key, default: [:]][slot] = HistoryPoint(date: date, left: max(0, min(100, 100 - used)))
+            rawByKey[key, default: []].append(HistoryPoint(date: date, left: max(0, min(100, 100 - used))))
         }
         guard valid else { throw URLError(.cannotParseResponse) }
-        return grouped.mapValues { $0.values.sorted { $0.date < $1.date } }
+        return rawByKey.compactMapValues { points in
+            let ordered = points.sorted { $0.date < $1.date }
+            var grouped: [Double: [HistoryPoint]] = [:]
+            for incoming in ordered {
+                // A bucket chooses which sample to keep (the latest in the bucket).
+                // Preserve both endpoints only when remaining jumps UP by >= 15%
+                // (a quota reset) so server-downsampled long ranges keep sharp resets
+                // while normal intra-bucket usage still keeps the latest reading.
+                let slot = (incoming.date.timeIntervalSince1970 / bucket).rounded(.down)
+                guard slot.isFinite else { continue }
+                var existing = grouped[slot] ?? []
+                if let last = existing.last {
+                    if incoming.left - last.left >= 15 {
+                        existing.append(incoming)
+                        if existing.count > 2 { existing = [existing.first!, existing.last!] }
+                    } else {
+                        existing[existing.count - 1] = incoming
+                    }
+                } else {
+                    existing = [incoming]
+                }
+                grouped[slot] = existing
+            }
+            let flat = grouped.values.flatMap { $0 }.sorted { $0.date < $1.date }
+            return flat.isEmpty ? nil : flat
+        }
     }
 }
 
-// Made-up readings for the demo: each limit fills up steadily over its
-// cycle and starts again at its reset.
+// Made-up readings for the demo: each limit curves organically over its
+// cycle, resets crisply at cycle boundaries, and simulates a natural
+// overnight Mac sleep pause so bridges and resets look authentic.
 private func demoHistory(_ providers: [UsageProvider], range: HistoryRange) -> [String: [HistoryPoint]] {
     let now = Date()
+    let calendar = Calendar.current
+    let spanHours = range == .all ? 2_160 : range.hours
     var result: [String: [HistoryPoint]] = [:]
     for provider in providers {
         for pool in provider.gauge?.value?.pools ?? [] {
@@ -178,15 +242,28 @@ private func demoHistory(_ providers: [UsageProvider], range: HistoryRange) -> [
                 guard let duration = ring.durationSeconds, duration.isFinite, duration > 0,
                       let reset = parseISO8601(ring.resetsAt) else { continue }
                 let start = reset.addingTimeInterval(-duration)
-                let rate = ring.usedPercent / max(1, now.timeIntervalSince(start))
+                let currentElapsed = max(1, now.timeIntervalSince(start))
+                let rate = ring.usedPercent / currentElapsed
                 var points: [HistoryPoint] = []
-                var time = now.addingTimeInterval(-Double(range.hours) * 3_600)
+                var time = now.addingTimeInterval(-Double(spanHours) * 3_600)
                 while time <= now {
-                    // Where `time` falls in its own cycle, counting cycles back from the reset.
-                    let into = (time.timeIntervalSince(start)).truncatingRemainder(dividingBy: duration)
-                    let elapsed = into < 0 ? into + duration : into
-                    points.append(HistoryPoint(date: time, left: max(0, 100 - min(100, rate * elapsed))))
+                    // Simulate realistic Mac sleep between 01:30 and 07:00 in short views.
+                    let hour = calendar.component(.hour, from: time)
+                    let isOvernightSleep = (range == .day || range == .week) && (2...6).contains(hour) && now.timeIntervalSince(time) > 3_600
+                    if !isOvernightSleep {
+                        let into = (time.timeIntervalSince(start)).truncatingRemainder(dividingBy: duration)
+                        let elapsed = into < 0 ? into + duration : into
+                        let progress = elapsed / duration
+                        // Gentle organic work-wave modulation anchored at 0 at start and exact rate at now.
+                        let wave = sin(progress * .pi * 2) * 3.5 * min(1, rate * duration / 40)
+                        let used = min(100, max(0, rate * elapsed + wave * (1 - progress)))
+                        points.append(HistoryPoint(date: time, left: max(0, min(100, 100 - used))))
+                    }
                     time.addTimeInterval(range.bucket)
+                }
+                // Anchor the latest point at the current live reading so badge and curve agree.
+                if points.last.map({ now.timeIntervalSince($0.date) > 60 }) ?? true {
+                    points.append(HistoryPoint(date: now, left: max(0, min(100, 100 - ring.usedPercent))))
                 }
                 result[UsageHistory.key(ring.source, ring.windowId)] = points
             }
@@ -219,7 +296,140 @@ struct HistorySeries: Identifiable {
     let points: [HistoryPoint]
 
     var dash: [CGFloat] { level == 0 ? [] : level == 1 ? [5, 2.5] : [1.5, 2.5] }
-    var opacity: Double { level == 0 ? 1 : level == 1 ? 0.8 : 0.6 }
+    var opacity: Double { level == 0 ? 1 : level == 1 ? 0.82 : 0.64 }
+}
+
+// Pure geometry structures produced from raw readings for smooth rendering & tests.
+struct HistoryChartSegment: Identifiable {
+    let id: String
+    let series: HistorySeries
+    let points: [HistoryPoint]
+}
+
+struct HistorySleepBridge: Identifiable {
+    let id: String
+    let series: HistorySeries
+    let from: HistoryPoint
+    let to: HistoryPoint
+}
+
+struct HistoryResetMarker: Identifiable {
+    let id: String
+    let series: HistorySeries
+    let previous: HistoryPoint
+    let point: HistoryPoint
+    let jump: Double
+    let isAdjacent: Bool
+}
+
+struct HistoryPlotGeometry {
+    let segments: [HistoryChartSegment]
+    // Continuous area runs that stay joined across <= 48h sleep bridges and
+    // split cleanly only at quota resets or > 48h outages.
+    let areaRuns: [HistoryChartSegment]
+    let bridges: [HistorySleepBridge]
+    let resets: [HistoryResetMarker]
+}
+
+struct HistoryRangeSummary: Equatable {
+    let minLeft: Double
+    let maxLeft: Double
+    let resetCount: Int
+}
+
+// Compute the X-axis start date. For `.all`, frame around the earliest real
+// point so a collector with < 30 days of data fills the full chart width.
+func historyDomainStart(range: HistoryRange, series: [HistorySeries], end: Date) -> Date {
+    guard range == .all else {
+        return end.addingTimeInterval(-Double(range.hours) * 3_600)
+    }
+    if let earliest = series.flatMap(\.points).map(\.date).min() {
+        return min(earliest, end.addingTimeInterval(-86_400))
+    }
+    return end.addingTimeInterval(-30 * 86_400)
+}
+
+// Split measured segments at quota resets (>= 15% upward jump) and silence
+// gaps (> range.gap). Silence gaps <= 48h without a reset become soft dashed
+// bridges so overnight Mac sleep no longer shatters charts into fragments.
+func historyPlotGeometry(
+    series: [HistorySeries],
+    range: HistoryRange,
+    start: Date
+) -> HistoryPlotGeometry {
+    var segments: [HistoryChartSegment] = []
+    var areaRuns: [HistoryChartSegment] = []
+    var bridges: [HistorySleepBridge] = []
+    var resets: [HistoryResetMarker] = []
+
+    for line in series {
+        let visible = line.points.filter { $0.date >= start }
+        guard !visible.isEmpty else { continue }
+        var runs: [[HistoryPoint]] = []
+        var current: [HistoryPoint] = []
+        var continuousRuns: [[HistoryPoint]] = []
+        var currentArea: [HistoryPoint] = []
+        for point in visible {
+            if let previous = current.last {
+                let dt = point.date.timeIntervalSince(previous.date)
+                let jump = point.left - previous.left
+                if jump >= historyResetJumpThreshold {
+                    runs.append(current)
+                    current = [point]
+                    continuousRuns.append(currentArea)
+                    currentArea = [point]
+                    resets.append(HistoryResetMarker(
+                        id: "\(line.id)#reset#\(resets.count)",
+                        series: line,
+                        previous: previous,
+                        point: point,
+                        jump: jump,
+                        isAdjacent: dt <= range.gap
+                    ))
+                    continue
+                }
+                if dt > range.gap {
+                    runs.append(current)
+                    current = [point]
+                    if dt <= historySleepBridgeLimit {
+                        bridges.append(HistorySleepBridge(
+                            id: "\(line.id)#bridge#\(bridges.count)",
+                            series: line,
+                            from: previous,
+                            to: point
+                        ))
+                        // Keep the translucent area sheet seamless across sleep bridges.
+                        currentArea.append(point)
+                    } else {
+                        continuousRuns.append(currentArea)
+                        currentArea = [point]
+                    }
+                    continue
+                }
+            }
+            current.append(point)
+            currentArea.append(point)
+        }
+        if !current.isEmpty { runs.append(current) }
+        if !currentArea.isEmpty { continuousRuns.append(currentArea) }
+        for (offset, run) in runs.enumerated() {
+            segments.append(HistoryChartSegment(id: "\(line.id)#\(offset)", series: line, points: run))
+        }
+        for (offset, run) in continuousRuns.enumerated() {
+            areaRuns.append(HistoryChartSegment(id: "\(line.id)#area#\(offset)", series: line, points: run))
+        }
+    }
+    return HistoryPlotGeometry(segments: segments, areaRuns: areaRuns, bridges: bridges, resets: resets)
+}
+
+// Min, max and reset count for the card header pill.
+func historyRangeSummary(series: [HistorySeries], range: HistoryRange, start: Date) -> HistoryRangeSummary? {
+    let primary = series.filter { $0.level == 0 }
+    let target = primary.isEmpty ? series : primary
+    let points = target.flatMap { $0.points.filter { $0.date >= start } }
+    guard let minLeft = points.map(\.left).min(), let maxLeft = points.map(\.left).max() else { return nil }
+    let resets = historyPlotGeometry(series: target, range: range, start: start).resets.count
+    return HistoryRangeSummary(minLeft: minLeft, maxLeft: maxLeft, resetCount: resets)
 }
 
 // A plan's limits as lines, in the order kept for its card: the plan's
@@ -251,106 +461,237 @@ func historySeries(for provider: UsageProvider, history: UsageHistory, dark: Boo
     }
 }
 
-// What was left of each limit over the chosen range, with the alert line
-// across it. Pointing at the chart lists the readings at that moment.
+// What was left of each limit over the chosen range, with smooth monotone
+// curves, translucent area gradients, soft sleep-gap bridges, reset markers,
+// interactive legend isolation, and a glowing hover crosshair.
 struct HistoryChart: View {
     let series: [HistorySeries]
     let range: HistoryRange
     // The alert threshold as a share left, to match the lines.
     let alertLeft: Double
-    var height: CGFloat = 150
+    var height: CGFloat = 165
     var reading = false
     @State private var pointed: Date?
     @State private var width: CGFloat = 0
+    @State private var focusedSeriesID: String?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Room for one date or time on the axis in any of the app's languages, and
     // for the percentages down the side.
-    private let tickLabelWidth: CGFloat = 60
+    private let tickLabelWidth: CGFloat = 62
     private let sideAxisWidth: CGFloat = 44
 
-    private struct Segment: Identifiable {
-        let id: String
-        let series: HistorySeries
-        let points: [HistoryPoint]
+    private var activeFocusedID: String? {
+        guard let focusedSeriesID, series.contains(where: { $0.id == focusedSeriesID && !$0.points.isEmpty }) else {
+            return nil
+        }
+        return focusedSeriesID
     }
 
     var body: some View {
         // Read once per drawing, so the axis and the lines agree on "now".
         let end = Date()
-        let start = end.addingTimeInterval(-Double(range.hours) * 3_600)
-        let segments = segments(from: start)
-        VStack(alignment: .leading, spacing: 7) {
+        let start = historyDomainStart(range: range, series: series, end: end)
+        let geometry = historyPlotGeometry(series: series, range: range, start: start)
+        VStack(alignment: .leading, spacing: 9) {
             if reading {
                 ProgressView().controlSize(.small)
                     .frame(maxWidth: .infinity, minHeight: height)
-            } else if segments.isEmpty {
+            } else if geometry.segments.isEmpty {
                 Text(tr("No readings in this period yet"))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: height)
             } else {
-                chart(segments, start: start, end: end).frame(height: height)
+                chart(geometry, start: start, end: end).frame(height: height)
             }
-            legend
+            legend(hasResets: !geometry.resets.isEmpty, hasBridges: !geometry.bridges.isEmpty)
         }
     }
 
-    private func chart(_ segments: [Segment], start: Date, end: Date) -> some View {
-        Chart {
+    private func focusMultiplier(for line: HistorySeries) -> Double {
+        guard let focused = activeFocusedID else { return 1.0 }
+        return line.id == focused ? 1.0 : 0.16
+    }
+
+    private func shouldDrawArea(for line: HistorySeries) -> Bool {
+        if let focused = activeFocusedID { return line.id == focused }
+        return line.level == 0
+    }
+
+    private func chart(_ geometry: HistoryPlotGeometry, start: Date, end: Date) -> some View {
+        let dark = colorScheme == .dark
+        let span = end.timeIntervalSince(start)
+        let hoveredReadings: [(HistorySeries, HistoryPoint)] = pointed.map { date in
+            let candidates = activeFocusedID.flatMap { id in series.filter { $0.id == id } } ?? series
+            return candidates.compactMap { line in nearest(line, to: date).map { (line, $0) } }
+        } ?? []
+
+        return Chart {
+            // Subtle alert threshold guide.
             RuleMark(y: .value("Alert", alertLeft))
-                .foregroundStyle(gaugeAlertColor.opacity(0.6))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            ForEach(segments) { segment in
+                .foregroundStyle(gaugeAlertColor.opacity(dark ? 0.55 : 0.62))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+
+            // Translucent area gradient fills under primary (or focused) curves.
+            // Uses `areaRuns` so overnight sleep bridges stay visually seamless.
+            ForEach(geometry.areaRuns.filter { shouldDrawArea(for: $0.series) && $0.points.count >= 2 }) { run in
+                let line = run.series
+                ForEach(run.points) { point in
+                    AreaMark(
+                        x: .value("Time", point.date),
+                        y: .value("Left", point.left),
+                        series: .value("Area", run.id),
+                        stacking: .unstacked
+                    )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                line.color.opacity(dark ? 0.22 : 0.16),
+                                line.color.opacity(0.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
+            }
+
+            // Soft dashed sleep-gap bridges (measured pauses <= 48h with no reset).
+            ForEach(geometry.bridges) { bridge in
+                let dim = focusMultiplier(for: bridge.series)
+                LineMark(
+                    x: .value("Time", bridge.from.date),
+                    y: .value("Left", bridge.from.left),
+                    series: .value("Line", bridge.id)
+                )
+                .foregroundStyle(bridge.series.color.opacity((dark ? 0.42 : 0.36) * dim))
+                .lineStyle(StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [3, 4]))
+
+                LineMark(
+                    x: .value("Time", bridge.to.date),
+                    y: .value("Left", bridge.to.left),
+                    series: .value("Line", bridge.id)
+                )
+                .foregroundStyle(bridge.series.color.opacity((dark ? 0.42 : 0.36) * dim))
+                .lineStyle(StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [3, 4]))
+            }
+
+            // Crisp faint vertical step edges at adjacent quota resets.
+            ForEach(geometry.resets.filter(\.isAdjacent)) { reset in
+                let dim = focusMultiplier(for: reset.series)
+                LineMark(
+                    x: .value("Time", reset.point.date),
+                    y: .value("Left", reset.previous.left),
+                    series: .value("Line", reset.id)
+                )
+                .foregroundStyle(reset.series.color.opacity(0.32 * dim))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+
+                LineMark(
+                    x: .value("Time", reset.point.date),
+                    y: .value("Left", reset.point.left),
+                    series: .value("Line", reset.id)
+                )
+                .foregroundStyle(reset.series.color.opacity(0.32 * dim))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+            }
+
+            // Smooth monotone measured curves.
+            ForEach(geometry.segments) { segment in
                 let line = segment.series
+                let dim = focusMultiplier(for: line)
+                let width: CGFloat = (activeFocusedID == line.id || line.level == 0) ? 2.2 : 1.6
                 ForEach(segment.points) { point in
                     LineMark(
                         x: .value("Time", point.date),
                         y: .value("Left", point.left),
                         series: .value("Line", segment.id)
                     )
-                    .foregroundStyle(line.color.opacity(line.opacity))
-                    .lineStyle(StrokeStyle(lineWidth: line.level == 0 ? 1.8 : 1.4, lineCap: .round, dash: line.dash))
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(line.color.opacity(line.opacity * dim))
+                    .lineStyle(StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: line.dash))
                 }
                 if segment.points.count == 1, let only = segment.points.first {
                     PointMark(x: .value("Time", only.date), y: .value("Left", only.left))
-                        .foregroundStyle(line.color.opacity(line.opacity))
-                        .symbolSize(12)
+                        .foregroundStyle(line.color.opacity(line.opacity * dim))
+                        .symbolSize(18)
                 }
             }
+
+            // Subtle reset diamonds marking quota renewals.
+            ForEach(geometry.resets) { reset in
+                let dim = focusMultiplier(for: reset.series)
+                PointMark(x: .value("Time", reset.point.date), y: .value("Left", reset.point.left))
+                    .symbol(.diamond)
+                    .symbolSize(24)
+                    .foregroundStyle(reset.series.color.opacity(0.9 * dim))
+            }
+
+            // Hover crosshair + glowing point halos + glass tooltip card.
             if let pointed {
                 RuleMark(x: .value("Time", pointed))
-                    .foregroundStyle(Color.primary.opacity(0.35))
+                    .foregroundStyle(Color.primary.opacity(dark ? 0.30 : 0.24))
                     .lineStyle(StrokeStyle(lineWidth: 1))
-                    .annotation(position: .top, alignment: .center, spacing: 2,
-                                overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        readings(at: pointed)
+                    .annotation(
+                        position: .top,
+                        alignment: .center,
+                        spacing: 4,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                    ) {
+                        readings(at: pointed, found: hoveredReadings)
                     }
+
+                ForEach(hoveredReadings, id: \.0.id) { line, point in
+                    PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
+                        .foregroundStyle(line.color.opacity(dark ? 0.32 : 0.24))
+                        .symbolSize(130)
+                    PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
+                        .foregroundStyle(line.color)
+                        .symbolSize(34)
+                }
             }
         }
         .chartXScale(domain: start...end)
         .chartYScale(domain: 0...100)
         .chartLegend(.hidden)
         .chartYAxis {
-            AxisMarks(position: .leading, values: [0, 50, 100]) { value in
-                AxisGridLine().foregroundStyle(Color.primary.opacity(0.12))
-                AxisValueLabel { if let left = value.as(Double.self) { Text(formatPercent(left)) } }
+            AxisMarks(position: .leading, values: [0, 25, 50, 75, 100]) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75))
+                    .foregroundStyle(Color.primary.opacity(0.07))
+                AxisValueLabel {
+                    if let left = value.as(Double.self) {
+                        Text(formatPercent(left))
+                            .font(.system(size: 9.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .chartXAxis {
-            AxisMarks(values: ticks(from: start, to: end)) { _ in
-                AxisGridLine().foregroundStyle(Color.primary.opacity(0.08))
-                AxisValueLabel(format: range == .day
-                    ? .dateTime.hour().minute().locale(AppLanguage.current.locale)
-                    : .dateTime.month(.defaultDigits).day().locale(AppLanguage.current.locale))
+            AxisMarks(values: ticks(from: start, to: end)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75))
+                    .foregroundStyle(Color.primary.opacity(0.05))
+                AxisValueLabel {
+                    if let date = value.as(Date.self) {
+                        Text(formatAxisDate(date, span: span))
+                            .font(.system(size: 9.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .chartOverlay { proxy in
-            GeometryReader { geometry in
+            GeometryReader { geo in
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let location):
                             guard let plot = proxy.plotFrame else { return }
-                            let x = location.x - geometry[plot].origin.x
+                            let x = location.x - geo[plot].origin.x
                             pointed = proxy.value(atX: x, as: Date.self).map { min(max($0, start), end) }
                         case .ended:
                             pointed = nil
@@ -362,36 +703,55 @@ struct HistoryChart: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
     }
 
-    // Every six hours over a day, every midnight over a week, every seventh
-    // midnight over a month.
+    private func formatAxisDate(_ date: Date, span: TimeInterval) -> String {
+        let locale = AppLanguage.current.locale
+        if span <= 36 * 3_600 {
+            return date.formatted(.dateTime.hour().minute().locale(locale))
+        }
+        if span <= 140 * 86_400 {
+            return date.formatted(.dateTime.month(.abbreviated).day().locale(locale))
+        }
+        if span <= 420 * 86_400 {
+            return date.formatted(.dateTime.month(.abbreviated).locale(locale))
+        }
+        return date.formatted(.dateTime.month(.abbreviated).year(.twoDigits).locale(locale))
+    }
+
+    // Adaptive tick intervals covering 24h, 7d, 30d, 90d, 1y, and multi-year spans.
     private func ticks(from start: Date, to end: Date) -> [Date] {
         let calendar = Calendar.current
-        let step: (Calendar.Component, Int) = range == .day ? (.hour, 6) : (.day, range == .week ? 1 : 7)
-        var tick = calendar.startOfDay(for: start)
-        var ticks: [Date] = []
+        let span = end.timeIntervalSince(start)
+        let step: (Calendar.Component, Int)
+        var tick: Date
+        if span <= 36 * 3_600 {
+            step = (.hour, 6)
+            tick = calendar.startOfDay(for: start)
+        } else if span <= 10 * 86_400 {
+            step = (.day, 1)
+            tick = calendar.startOfDay(for: start)
+        } else if span <= 45 * 86_400 {
+            step = (.day, 7)
+            tick = calendar.startOfDay(for: start)
+        } else if span <= 140 * 86_400 {
+            step = (.day, 14)
+            tick = calendar.startOfDay(for: start)
+        } else if span <= 420 * 86_400 {
+            step = (.month, 1)
+            let parts = calendar.dateComponents([.year, .month], from: start)
+            tick = calendar.date(from: parts) ?? calendar.startOfDay(for: start)
+        } else {
+            step = (.month, 3)
+            let parts = calendar.dateComponents([.year, .month], from: start)
+            tick = calendar.date(from: parts) ?? calendar.startOfDay(for: start)
+        }
+
+        var candidates: [Date] = []
         while tick <= end {
-            if tick >= start { ticks.append(tick) }
+            if tick >= start { candidates.append(tick) }
             guard let next = calendar.date(byAdding: step.0, value: step.1, to: tick), next > tick else { break }
             tick = next
         }
-        return axisTicks(ticks, from: start, to: end, plotWidth: width - sideAxisWidth, labelWidth: tickLabelWidth)
-    }
-
-    // Each line cut where its readings stop for a while.
-    private func segments(from start: Date) -> [Segment] {
-        series.flatMap { line -> [Segment] in
-            var runs: [[HistoryPoint]] = []
-            var current: [HistoryPoint] = []
-            for point in line.points where point.date >= start {
-                if let last = current.last, point.date.timeIntervalSince(last.date) > range.gap {
-                    runs.append(current)
-                    current = []
-                }
-                current.append(point)
-            }
-            if !current.isEmpty { runs.append(current) }
-            return runs.enumerated().map { Segment(id: "\(line.id)#\($0.offset)", series: line, points: $0.element) }
-        }
+        return axisTicks(candidates, from: start, to: end, plotWidth: width - sideAxisWidth, labelWidth: tickLabelWidth)
     }
 
     // A line's reading by the pointer, unless the closest one is too far off to
@@ -402,41 +762,114 @@ struct HistoryChart: View {
         return closest
     }
 
-    // The little table that follows the pointer.
-    private func readings(at date: Date) -> some View {
-        let found = series.compactMap { line in nearest(line, to: date).map { (line, $0) } }
-        return VStack(alignment: .leading, spacing: 2) {
+    // Glass tooltip card that tracks the pointer cleanly.
+    private func readings(at date: Date, found: [(HistorySeries, HistoryPoint)]) -> some View {
+        let dark = colorScheme == .dark
+        return VStack(alignment: .leading, spacing: 3) {
             Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
             if found.isEmpty {
                 Text(tr("No reading at this time"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
             }
             ForEach(found, id: \.0.id) { line, point in
-                HStack(spacing: 5) {
-                    Capsule().fill(line.color.opacity(line.opacity)).frame(width: 9, height: 3)
+                HStack(spacing: 6) {
+                    Circle().fill(line.color).frame(width: 6, height: 6)
                     Text(line.label)
-                    Text(formatPercent(point.left)).fontWeight(.semibold).monospacedDigit()
+                        .foregroundStyle(.primary.opacity(0.9))
+                    Spacer(minLength: 8)
+                    Text(formatPercent(point.left))
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(point.left <= alertLeft ? alertText : .primary)
                 }
+                .font(.system(size: 10.5))
             }
         }
-        .font(.system(size: 10))
-        .padding(.horizontal, 7).padding(.vertical, 5)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(dark ? 0.14 : 0.65), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(dark ? 0.35 : 0.12), radius: 8, y: 3)
         .fixedSize()
     }
 
-    private var legend: some View {
-        FlowLayout(spacing: 12, lineSpacing: 4) {
-            // A limit with no reading in the range has no line to name.
-            ForEach(series.filter { !$0.points.isEmpty }) { line in
-                HStack(spacing: 5) {
-                    LegendStroke(color: line.color.opacity(line.opacity), dash: line.dash)
-                    Text(line.label)
+    private func legend(hasResets: Bool, hasBridges: Bool) -> some View {
+        let dark = colorScheme == .dark
+        let visibleSeries = series.filter { !$0.points.isEmpty }
+        let interactive = visibleSeries.count > 1
+
+        return FlowLayout(spacing: 8, lineSpacing: 5) {
+            ForEach(visibleSeries) { line in
+                let isFocused = activeFocusedID == line.id
+                let isDimmed = activeFocusedID != nil && !isFocused
+                if interactive {
+                    Button {
+                        let next = isFocused ? nil : line.id
+                        if reduceMotion { focusedSeriesID = next } else {
+                            withAnimation(.easeOut(duration: 0.16)) { focusedSeriesID = next }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            LegendStroke(color: line.color.opacity(line.opacity), dash: line.dash)
+                            Text(line.label)
+                                .foregroundStyle(isFocused ? Color.primary : Color.secondary)
+                                .fontWeight(isFocused ? .semibold : .regular)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(
+                                isFocused
+                                    ? line.color.opacity(dark ? 0.2 : 0.14)
+                                    : Color.primary.opacity(dark ? 0.06 : 0.045)
+                            )
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isFocused ? line.color.opacity(0.45) : Color.clear,
+                                lineWidth: 1
+                            )
+                        )
+                        .opacity(isDimmed ? 0.5 : 1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isFocused ? tr("Show all limits") : tr("Click a limit to isolate its trend"))
+                    .accessibilityAddTraits(isFocused ? .isSelected : [])
+                } else {
+                    HStack(spacing: 5) {
+                        LegendStroke(color: line.color.opacity(line.opacity), dash: line.dash)
+                        Text(line.label)
+                    }
+                    .padding(.vertical, 3)
                 }
             }
+
             HStack(spacing: 5) {
-                LegendStroke(color: gaugeAlertColor.opacity(0.7), dash: [3, 3])
+                LegendStroke(color: gaugeAlertColor.opacity(0.75), dash: [4, 3])
                 Text(tr("Alert line (%@ left)", formatPercent(alertLeft)))
+            }
+            .padding(.vertical, 3)
+
+            if hasResets {
+                HStack(spacing: 4) {
+                    Image(systemName: "diamond.fill")
+                        .font(.system(size: 6))
+                        .foregroundStyle(.secondary)
+                    Text(tr("Quota reset"))
+                }
+                .padding(.vertical, 3)
+            } else if hasBridges {
+                HStack(spacing: 5) {
+                    LegendStroke(color: Color.secondary.opacity(0.45), dash: [3, 4])
+                    Text(tr("Sleep gap"))
+                }
+                .padding(.vertical, 3)
             }
         }
         .font(.system(size: 10))
@@ -459,7 +892,7 @@ private struct LegendStroke: View {
     }
 }
 
-// The 24 hours / 7 days / 30 days choice above a chart.
+// The 24 hours / 7 days / 30 days / 90 days / 1 year / All time choice above a chart.
 struct HistoryRangeChooser: View {
     @Binding var raw: String
 
