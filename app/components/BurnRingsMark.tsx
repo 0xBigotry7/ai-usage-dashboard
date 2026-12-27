@@ -72,7 +72,7 @@ export function BurnRingsMark() {
         <circle cx="64" cy="64" r="22.4" stroke="#38bdf8" strokeOpacity="0.19" strokeWidth="9" />
         <circle cx="64" cy="64" r="22.4" stroke={`url(#${inner})`} strokeWidth="9" strokeDasharray="84.5 141" />
       </g>
-      <circle cx="36.3" cy="93.5" r="6.3" fill="#ffffff" stroke="#090c12" strokeWidth="1.6" />
+      <circle cx="36.3" cy="93.5" r="6.8" fill="#ffffff" stroke="#090c12" strokeWidth="2.2" />
     </svg>
   );
 }

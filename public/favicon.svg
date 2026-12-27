@@ -41,5 +41,5 @@
     <circle cx="64" cy="64" r="22.4" stroke="#38bdf8" stroke-opacity="0.19" stroke-width="9"/>
     <circle cx="64" cy="64" r="22.4" stroke="url(#inner)" stroke-width="9" stroke-dasharray="84.5 141"/>
   </g>
-  <circle cx="36.3" cy="93.5" r="6.3" fill="#ffffff" stroke="#090c12" stroke-width="1.6"/>
+  <circle cx="36.3" cy="93.5" r="6.8" fill="#ffffff" stroke="#090c12" stroke-width="2.2"/>
 </svg>

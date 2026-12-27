@@ -7,10 +7,13 @@ import SwiftUI
 // signature lower-left white Pace Bead — drawn on a 36-point canonical grid so
 // it renders razor-sharp from 16pt menu bar icons up to 1024px AppIcon.icns.
 struct MeterTile: View {
-    var cornerRadius: CGFloat = 10
+    var size: CGFloat = 36
+    var cornerRadius: CGFloat? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let s = size / 36.0
+        let radius = cornerRadius ?? (10.0 * s)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
             // Deep obsidian glass base
             shape.fill(
@@ -34,42 +37,45 @@ struct MeterTile: View {
                         Color.clear,
                     ],
                     center: UnitPoint(x: 0.46, y: 0.38),
-                    startRadius: 1,
-                    endRadius: 21
+                    startRadius: 1.0 * s,
+                    endRadius: 21.0 * s
                 )
             )
 
-            // Soft macOS 26 Liquid Glass top refraction glow (feathered cleanly, no harsh horizon step)
+            // Soft macOS 26 Liquid Glass top refraction dome (feathered smoothly, zero harsh horizon cut)
             shape.fill(
                 LinearGradient(
                     stops: [
-                        .init(color: Color.white.opacity(0.20), location: 0.0),
-                        .init(color: Color.white.opacity(0.06), location: 0.24),
-                        .init(color: Color.clear, location: 0.50),
+                        .init(color: Color.white.opacity(0.22), location: 0.0),
+                        .init(color: Color.white.opacity(0.07), location: 0.24),
+                        .init(color: Color.white.opacity(0.015), location: 0.42),
+                        .init(color: Color.clear, location: 0.58),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
             .overlay {
-                LiquidGlassDomeSheen()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.09),
-                                Color.clear,
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color.white.opacity(0.11),
+                            Color.white.opacity(0.02),
+                            Color.clear,
+                        ],
+                        center: UnitPoint(x: 0.5, y: -0.1),
+                        startRadius: 2.0 * s,
+                        endRadius: 20.0 * s
                     )
-                    .clipShape(shape)
+                )
             }
 
             // Outer 7-day burn ring: luminous solar gold -> ember orange (76%)
+            let outerDiameter = 22.8 * s
+            let outerWidth = 3.94 * s
             ring(
-                diameter: 22.8,
-                lineWidth: 3.9,
+                diameter: outerDiameter,
+                lineWidth: outerWidth,
                 progress: 0.76,
                 track: Color(red: 0.96, green: 0.62, blue: 0.05),
                 colors: [
@@ -78,12 +84,12 @@ struct MeterTile: View {
                     Color(red: 0.918, green: 0.345, blue: 0.047), // #EA580C
                 ]
             )
-            .shadow(color: Color(red: 0.96, green: 0.55, blue: 0.08).opacity(0.38), radius: 1.8)
+            .shadow(color: Color(red: 0.96, green: 0.55, blue: 0.08).opacity(0.32), radius: 1.6 * s)
 
             // Inner 5-hour velocity ring: ice white -> sky cyan (60%)
             ring(
-                diameter: 12.6,
-                lineWidth: 2.55,
+                diameter: 12.6 * s,
+                lineWidth: 2.53 * s,
                 progress: 0.60,
                 track: Color(red: 0.22, green: 0.74, blue: 0.97),
                 colors: [
@@ -93,18 +99,20 @@ struct MeterTile: View {
                 ]
             )
 
-            // Signature Pace Bead at 7:30 (0.62 * 2π clockwise from 12 o'clock)
+            // Signature Pace Bead at 7:30 (0.62 * 2π clockwise from 12 o'clock),
+            // dead-centered on outerRadius and spanning full outer ring width (~1.14x with obsidian collar)
             let beadAngle = 0.62 * 2.0 * Double.pi
-            let outerRadius = 11.4
+            let outerRadius = Double(outerDiameter / 2.0)
             let beadX = CGFloat(outerRadius * sin(beadAngle))
             let beadY = CGFloat(-outerRadius * cos(beadAngle))
+            let beadDiameter = 4.52 * s
             Circle()
                 .fill(Color.white)
                 .overlay(
                     Circle()
-                        .strokeBorder(Color(red: 0.035, green: 0.047, blue: 0.071), lineWidth: 0.45)
+                        .strokeBorder(Color(red: 0.035, green: 0.047, blue: 0.071), lineWidth: 0.62 * s)
                 )
-                .frame(width: 4.15, height: 4.15)
+                .frame(width: beadDiameter, height: beadDiameter)
                 .offset(x: beadX, y: beadY)
 
             // Crisp specular glass rim
@@ -118,10 +126,10 @@ struct MeterTile: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                lineWidth: 0.65
+                lineWidth: 0.65 * s
             )
         }
-        .frame(width: 36, height: 36)
+        .frame(width: size, height: size)
     }
 
     private func ring(
@@ -150,23 +158,6 @@ struct MeterTile: View {
     }
 }
 
-private struct LiquidGlassDomeSheen: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let sideY = rect.height * 0.34
-        let dipY = rect.height * 0.49
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: sideY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: sideY),
-            control: CGPoint(x: rect.midX, y: dipY)
-        )
-        path.closeSubpath()
-        return path
-    }
-}
-
 // The app icon. The bundle used to ship none, and the Dock got the mark from
 // code at run time, which Finder, Stage Manager, Mission Control, Spotlight
 // and notifications never see: they showed a blank placeholder. Now
@@ -181,9 +172,9 @@ enum AppIcon {
 
     @MainActor
     private static var art: some View {
-        MeterTile(cornerRadius: corner * 36 / tile)
-            .scaleEffect(tile / 36)
-            .frame(width: tile, height: tile)
+        // Render directly at native 824pt so SwiftUI never snaps ring diameters
+        // or Pace Bead coordinates to integer points on a 36pt layout grid.
+        MeterTile(size: tile, cornerRadius: corner)
             .shadow(color: .black.opacity(0.34), radius: 14, y: 9)
             .frame(width: canvas, height: canvas)
             // The tile is dark whatever the system appearance; draw its glass
