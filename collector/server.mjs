@@ -96,7 +96,7 @@ const cloudSync = createCloudSyncClient({
 const fleetStore = createFleetHubStore({ syncSessionTitles: false });
 const burnRateTracker = createLiveTokenRateGroupTracker();
 const wallClockSamples = [];
-let lastLocalTodayTokens = null;
+const lastLocalTodayTokensByProvider = new Map();
 const MAX_WALL_CLOCK_SAMPLES = 600;
 let latest = {
   generatedAt: null,
@@ -185,11 +185,13 @@ function updateBurnRateFromProviders(providers, nowMs) {
   let timedTokens = 0;
   let timedOutputTokens = 0;
   let timedDurationMs = 0;
-  let todayTotalTokens = 0;
+  let wallClockDeltaTokens = 0;
+  const seenProviders = new Set();
   const modelThroughput = {};
 
   for (const provider of Array.isArray(providers) ? providers : []) {
     if (!provider || typeof provider !== "object") continue;
+    const providerId = typeof provider.id === "string" && provider.id ? provider.id : null;
     const estimates = Array.isArray(provider.tokenEstimates)
       ? provider.tokenEstimates
       : provider.tokenUsage
@@ -200,8 +202,19 @@ function updateBurnRateFromProviders(providers, nowMs) {
       (provider.tokenUsage?.periodId === "today" ? provider.tokenUsage : null);
     if (!todayEst || typeof todayEst !== "object") continue;
 
-    if (typeof todayEst.totalTokens === "number" && Number.isFinite(todayEst.totalTokens) && todayEst.totalTokens > 0) {
-      todayTotalTokens += todayEst.totalTokens;
+    if (providerId && typeof todayEst.totalTokens === "number" && Number.isFinite(todayEst.totalTokens) && todayEst.totalTokens >= 0) {
+      seenProviders.add(providerId);
+      const prev = lastLocalTodayTokensByProvider.get(providerId);
+      if (prev === undefined) {
+        // First time this provider reports today's count: baseline without emitting a cold-start spike.
+        lastLocalTodayTokensByProvider.set(providerId, todayEst.totalTokens);
+      } else if (todayEst.totalTokens < prev) {
+        // Midnight reset or log re-baseline for this provider.
+        lastLocalTodayTokensByProvider.set(providerId, todayEst.totalTokens);
+      } else if (todayEst.totalTokens > prev) {
+        wallClockDeltaTokens += todayEst.totalTokens - prev;
+        lastLocalTodayTokensByProvider.set(providerId, todayEst.totalTokens);
+      }
     }
     if (typeof todayEst.durationMs === "number" && Number.isFinite(todayEst.durationMs) && todayEst.durationMs > 0) {
       timedDurationMs += todayEst.durationMs;
@@ -236,14 +249,13 @@ function updateBurnRateFromProviders(providers, nowMs) {
     nowMs,
   );
 
-  if (lastLocalTodayTokens === null) {
-    lastLocalTodayTokens = todayTotalTokens;
-  } else if (todayTotalTokens < lastLocalTodayTokens) {
-    wallClockSamples.length = 0;
-    lastLocalTodayTokens = todayTotalTokens;
-  } else if (todayTotalTokens > lastLocalTodayTokens) {
-    wallClockSamples.push({ at: nowMs, tokens: todayTotalTokens - lastLocalTodayTokens });
-    lastLocalTodayTokens = todayTotalTokens;
+  if (wallClockDeltaTokens > 0) {
+    wallClockSamples.push({ at: nowMs, tokens: wallClockDeltaTokens });
+  }
+  for (const id of [...lastLocalTodayTokensByProvider.keys()]) {
+    if (!seenProviders.has(id) && lastLocalTodayTokensByProvider.size > 64) {
+      lastLocalTodayTokensByProvider.delete(id);
+    }
   }
 
   const cutoff = nowMs - LIVE_RATE_HISTORY_MS;
