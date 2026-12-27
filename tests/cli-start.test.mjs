@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
 
-// `ai-usage-hub start` as a user gets it: the tarball `npm pack` makes from
+// `burnrings start` as a user gets it: the tarball `npm pack` makes from
 // this tree, unpacked into an empty folder with nothing installed beside it.
 // A file the page needs that `files` in package.json leaves out, or an import
 // of something only a checkout has, fails here and nowhere else.
@@ -246,7 +246,7 @@ test("the packed package serves both pages and every file they use, then stops o
   assert.equal(posted.status, 405);
   assert.equal(posted.headers.allow, "GET, HEAD");
 
-  // `ai-usage-hub doctor --json` runs directly from the packed tarball and sees this collector.
+  // `burnrings doctor --json` runs directly from the packed tarball and sees this collector.
   const { stdout: doctorOut } = await run(
     process.execPath,
     [path.join(installed, "bin", "cli.mjs"), "doctor", "--json"],
@@ -263,7 +263,7 @@ test("the packed package serves both pages and every file they use, then stops o
   assert.equal(doctorReport.checks.find((c) => c.id === "collector").status, "ok");
   assert.equal(doctorReport.checks.find((c) => c.id === "dashboard").status, "ok");
 
-  // `ai-usage-hub status` and `status --json` query the running collector on USAGE_HUB_PORT.
+  // `burnrings status` and `status --json` query the running collector on USAGE_HUB_PORT.
   const { stdout: statusJsonOut } = await run(
     process.execPath,
     [path.join(installed, "bin", "cli.mjs"), "status", "--json"],
@@ -307,7 +307,7 @@ test("the packed package serves both pages and every file they use, then stops o
       assert.equal(error.code, 1);
       assert.equal(
         error.stderr,
-        `Collector is not running on 127.0.0.1:${unusedPort}. Run "ai-usage-hub" or open the macOS app.\n`,
+        `Collector is not running on 127.0.0.1:${unusedPort}. Run "burnrings" or open the macOS app.\n`,
       );
       return true;
     },

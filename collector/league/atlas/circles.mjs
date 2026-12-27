@@ -88,9 +88,9 @@ function drawInvite(canvas,code,title,period,rank,t){
   ctx.fillStyle='#334565';ctx.fillRect(75,1140,1050,2);
   text(code?t('Join my circle','加入我的圈子'):t('Can you beat me?','来挑战我吧'),75,1260,'600 58px system-ui','#fff','left',725);
   text('BurnRings',75,1338,'42px system-ui','#cee1ff','left');
-  text('npx ai-usage-hub',75,1410,'34px monospace','#92efda','left');
+  text('npx burnrings',75,1410,'34px monospace','#92efda','left');
   const q=qr(0,'M');
-  q.addData(code||'https://github.com/0xBigotry7/ai-usage-dashboard#quick-start');q.make();
+  q.addData(code||'https://github.com/0xBigotry7/burnrings#quick-start');q.make();
   const n=q.getModuleCount(),step=Math.floor(261/(n+8)),length=step*(n+8);
   ctx.fillStyle='white';ctx.fillRect(1125-length,1425-length,length,length);
   ctx.fillStyle='#050914';

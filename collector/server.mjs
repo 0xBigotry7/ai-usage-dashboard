@@ -48,7 +48,7 @@ const POLL_INTERVAL_MS = resolvePollIntervalMs(
 );
 const STARTED_AT = new Date().toISOString();
 // The dashboard's own page, on its usual port and on the one PORT moves it to:
-// `ai-usage-hub` hands both processes the same environment.
+// `burnrings` hands both processes the same environment.
 const rawDashboardPort = process.env.PORT?.trim() || "";
 const configuredDashboardPort = /^\d+$/.test(rawDashboardPort) ? Number(rawDashboardPort) : NaN;
 const dashboardPorts = Number.isInteger(configuredDashboardPort) &&
@@ -632,7 +632,7 @@ server.listen(PORT, HOST, () => {
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();
   console.log(`BurnRings collector: http://${family === "IPv6" ? `[${address}]` : address}:${PORT}`);
-  // `ai-usage-hub` shows its address only once this collector holds its port.
+  // `burnrings` shows its address only once this collector holds its port.
   // Asking the port would not tell it from another collector already there.
   process.send?.("listening");
   if (!["127.0.0.1", "localhost", "::1"].includes(HOST)) {
@@ -667,7 +667,7 @@ const wakes = watchForWakes(async () => {
 // The menu bar app passes its own pid. If the app is killed without the
 // chance to stop this process, the collector is re-parented; stop then, so a
 // later launch starts current code instead of adopting a stale collector.
-// When launched with an IPC channel (e.g. by `ai-usage-hub`), disconnect fires
+// When launched with an IPC channel (e.g. by `burnrings`), disconnect fires
 // immediately (0ms) if the parent dies, keeping ownerInterval as a fallback.
 if (process.connected) {
   process.on("disconnect", () => shutdown("parent IPC disconnected"));

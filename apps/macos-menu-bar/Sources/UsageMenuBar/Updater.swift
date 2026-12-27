@@ -521,7 +521,7 @@ final class Updater: ObservableObject {
         let info = Bundle.main.infoDictionary ?? [:]
         current = info["CFBundleShortVersionString"] as? String ?? "0"
         fromSource = info["CFBundleShortVersionString"] == nil
-        repository = info["UsageHubUpdateRepository"] as? String ?? "0xBigotry7/ai-usage-dashboard"
+        repository = info["UsageHubUpdateRepository"] as? String ?? "0xBigotry7/burnrings"
         released = info["UsageHubBuildOrigin"] as? String == "release"
         lastChecked = defaults.object(forKey: Self.checkedKey) as? Date
         if let failed = defaults.string(forKey: Self.failedKey), UpdateCheck.isNewer(failed, than: current) {

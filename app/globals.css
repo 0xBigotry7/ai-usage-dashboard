@@ -1347,13 +1347,13 @@ kbd {
 .pace-marker::before {
   content: "";
   position: absolute;
-  top: 7%;
+  top: 6.8%;
   left: 50%;
-  width: 7px;
-  height: 7px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: white;
-  border: 1.5px solid #111621;
+  border: 1.8px solid #111621;
   box-shadow: 0 1px 3px #05091080;
   transform: translate(-50%, -50%);
 }

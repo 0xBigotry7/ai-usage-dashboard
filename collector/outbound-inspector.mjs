@@ -11,7 +11,7 @@ import {
 } from './cloud-sync.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 
-export const CLI_INSPECT_COMMAND = 'npx ai-usage-hub inspect-outbound';
+export const CLI_INSPECT_COMMAND = 'npx burnrings inspect-outbound';
 export const MAX_RECENT_UPLOADS = 20;
 export const MAX_PREVIEW_ROWS = 100;
 export const MAX_PREVIEW_BYTES = 200 * 1024;

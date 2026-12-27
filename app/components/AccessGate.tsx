@@ -8,7 +8,7 @@ const SESSION_TIMEOUT_MS = 15_000;
 // reader. Only the first is about the code itself.
 function refusalMessage(status: number, code: unknown) {
   if (code === "view_code_not_configured") {
-    return "This copy of the dashboard has no view code, so nobody can sign in to it. On the computer that runs the collector, open the address ai-usage-hub printed (http://localhost:3000 unless changed). A hosted copy needs its VIEW_TOKEN secret.";
+    return "This copy of the dashboard has no view code, so nobody can sign in to it. On the computer that runs the collector, open the address burnrings printed (http://localhost:3000 unless changed). A hosted copy needs its VIEW_TOKEN secret.";
   }
   if (code === "https_required") {
     return "This address is plain HTTP, and the browser keeps the sign-in only over HTTPS. Open the dashboard at its https:// address.";

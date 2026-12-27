@@ -105,7 +105,7 @@ its plan's card and its own source is marked `mergedInto`.
 | `POST /league/tokscale/<status\|on\|off\|refresh>` | BurnBoard | the downloaded public standings, and the switch that pauses the download |
 | `POST /league/tokscale/<world-on\|world-off\|me>` | BurnBoard | the same answer, after adding or removing Viberank and clawdboard for the [Global board](league.md#global-board), or marking the user's own public handle |
 | `POST /league/page/…`, `/league/profile/<name>`, `/league/avatar/<id>` | BurnBoard | one page of public standings, a public profile, and a picture, fetched from Tokscale and GitHub while downloads are on |
-| `GET /healthz` | the macOS app and `ai-usage-hub` | version, the computer's name and the time of the last snapshot |
+| `GET /healthz` | the macOS app and `burnrings` | version, the computer's name and the time of the last snapshot |
 
 Every `POST /league/…` request is refused unless it comes from this computer,
 names the collector's own address as its `Origin`, and carries

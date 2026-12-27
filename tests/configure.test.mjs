@@ -20,7 +20,7 @@ const cli = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
 const scratch = await mkdtemp(join(tmpdir(), "usage-configure-test-"));
 test.after(() => rm(scratch, { recursive: true, force: true }));
 
-// `ai-usage-hub configure …` without a terminal: the answers are lines of input.
+// `burnrings configure …` without a terminal: the answers are lines of input.
 async function configure(args, { input = "", envPath }) {
   const child = spawn(process.execPath, [cli, "configure", ...args], {
     env: { HOME: scratch, PATH: process.env.PATH, USAGE_HUB_ENV_FILE: envPath },
@@ -204,7 +204,7 @@ test("a mistake in how configure is called is a usage error with status 2", asyn
   for (const args of [[], ["bogus"], ["kimi", "extra"], ["capacity"], ["capacity", "bogus", "5"], ["capacity", "codex", "0x10"], ["capacity", "codex", "-100"], ["capacity", "codex", "5", "6"]]) {
     const { code, stderr } = await configure(args, { envPath });
     assert.equal(code, 2, args.join(" "));
-    assert.match(stderr, /^(Usage: ai-usage-hub configure|Weekly token capacity must be)/, args.join(" "));
+    assert.match(stderr, /^(Usage: burnrings configure|Weekly token capacity must be)/, args.join(" "));
   }
   await assert.rejects(readFile(envPath), { code: "ENOENT" });
 });

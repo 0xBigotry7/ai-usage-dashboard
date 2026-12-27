@@ -66,7 +66,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
         let json = """
         {
           "generatedAt": "2026-12-27T08:40:00Z",
-          "cliCommand": "npx ai-usage-hub inspect-outbound",
+          "cliCommand": "npx burnrings inspect-outbound",
           "cloudSync": {
             "connected": true,
             "origin": "https://league-api.sailinglabs.ai",
@@ -105,7 +105,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
         }
         """
         let snapshot = try OutboundInspectorSnapshot.decode(from: Data(json.utf8))
-        XCTAssertEqual(snapshot.cliCommand, "npx ai-usage-hub inspect-outbound")
+        XCTAssertEqual(snapshot.cliCommand, "npx burnrings inspect-outbound")
         XCTAssertTrue(snapshot.cloudSync.connected)
         XCTAssertEqual(snapshot.cloudSync.displayHandle, "@gary")
         XCTAssertTrue(snapshot.audit.passed)
@@ -127,7 +127,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
             let body = """
             {
               "generatedAt": "2026-12-27T08:45:00Z",
-              "cliCommand": "npx ai-usage-hub inspect-outbound",
+              "cliCommand": "npx burnrings inspect-outbound",
               "cloudSync": {"connected": false, "origin": "https://league-api.sailinglabs.ai", "handle": null},
               "audit": {"passed": true, "prompts": 0, "apiKeys": 0, "filePaths": 0, "hostnames": 0, "rawSessionIds": 0, "checkedBytes": 512},
               "dryRunPayload": {"destination": "https://league-api.sailinglabs.ai/v1/sync/push", "bytes": 512, "dailyUsageCount": 3, "quotaHourlyCount": 2, "body": {"dailyUsage": []}},

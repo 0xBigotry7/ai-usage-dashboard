@@ -38,7 +38,7 @@ struct SourceEvent: Identifiable, Sendable {
 
 // The collector's version as the Sources page gives it. The app starts the
 // collector it ships with, so one of another version was started some other
-// way (`npx ai-usage-hub`, `npm run collector`) and is used as it is.
+// way (`npx burnrings`, `npm run collector`) and is used as it is.
 func collectorVersionLine(_ collector: String, app: String?) -> String {
     guard let app, app != collector else { return tr("Version %@", collector) }
     return tr("Version %@, started outside the app (the app’s own is %@)", collector, app)

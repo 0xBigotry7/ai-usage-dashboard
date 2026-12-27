@@ -25,21 +25,21 @@ app's values; one left on **Automatic** uses the environment.
 
 ## First run, updates and removal
 
-For the browser dashboard, run `npx ai-usage-hub@latest`. The browser talks
+For the browser dashboard, run `npx burnrings@latest`. The browser talks
 to this computer's collector. Use the URL the terminal prints. The default is
 <http://localhost:3000>. Keep the terminal open, then use Ctrl-C to stop.
 A collector that the Mac app was already running stays up.
 
 | Symptom | What to check |
 | --- | --- |
-| No browser opened | Visit the printed address manually. For a terminal without a desktop, use `npx ai-usage-hub@latest --no-open` and open the page on the same computer. |
-| Port 3000 is busy | Stop the other dashboard, or run `PORT=3100 npx ai-usage-hub@latest` and use the new URL. A collector started for another dashboard origin may need to be stopped first. |
+| No browser opened | Visit the printed address manually. For a terminal without a desktop, use `npx burnrings@latest --no-open` and open the page on the same computer. |
+| Port 3000 is busy | Stop the other dashboard, or run `PORT=3100 npx burnrings@latest` and use the new URL. A collector started for another dashboard origin may need to be stopped first. |
 | Collector unavailable | Check <http://127.0.0.1:4317/healthz> locally for `ok` and `version`. The reply can include this computer's name. Keep port 4317 for the built-in clients. Check which copy of the app is running before starting another one. |
 | A card is empty | Check that the vendor's tool is signed in under the same user, then check **Sources** in the Mac app. A source may need an executable or key. A missing reading gives no evidence of a zero balance. |
 | Mac app cannot find Node | Check `node --version` and `command -v node`. The app supports an explicit executable path through `USAGE_HUB_NODE`. |
 
-**Updating.** Stop a CLI instance, then run `npx ai-usage-hub@latest` again.
-On an Apple silicon Mac with macOS 14+, `npx ai-usage-hub@latest menubar`
+**Updating.** Stop a CLI instance, then run `npx burnrings@latest` again.
+On an Apple silicon Mac with macOS 14+, `npx burnrings@latest menubar`
 opens the copy in `/Applications` if one exists. That copy follows its own
 update settings. Otherwise the command installs or upgrades the copy in
 `~/Applications`. Quit and reopen an app that was running during the upgrade.
@@ -192,7 +192,7 @@ to show it.
 ### Kimi Code
 
 ```bash
-npx ai-usage-hub configure kimi
+npx burnrings configure kimi
 npm run configure:kimi            # the same, from a source checkout
 ```
 
@@ -211,11 +211,11 @@ Each optional adapter is enabled automatically only after its required
 configuration exists:
 
 ```bash
-npx ai-usage-hub configure openai-api
-npx ai-usage-hub configure openrouter
-npx ai-usage-hub configure deepseek
-npx ai-usage-hub configure opencode-go
-npx ai-usage-hub configure github-copilot
+npx burnrings configure openai-api
+npx burnrings configure openrouter
+npx burnrings configure deepseek
+npx burnrings configure opencode-go
+npx burnrings configure github-copilot
 ```
 
 From a source checkout, `npm run configure:provider -- openai-api` and the
@@ -473,7 +473,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_HOST` | local collector | Optional bind address (default `127.0.0.1`). It does not open the collector to other computers: a request must still name `127.0.0.1`, `localhost` or `[::1]` as its host |
 | `USAGE_HUB_PORT` | local collector | Optional bind port (default `4317`). For a collector run on its own: the web dashboard and the macOS app always look on `4317` |
 | `PORT` | web dashboard | Port of the local web page (default `3000`) |
-| `HOST` | web dashboard | Bind address of the local web page under `ai-usage-hub` (default: both loopback addresses, so `localhost` cannot lead to another program). The page shows usage only when a browser on the same computer opens it as `localhost` or `127.0.0.1`; under any other name it is the hosted copy and asks for a view code. For another device, use the [hosted dashboard](#optional-cloudflare-deployment) |
+| `HOST` | web dashboard | Bind address of the local web page under `burnrings` (default: both loopback addresses, so `localhost` cannot lead to another program). The page shows usage only when a browser on the same computer opens it as `localhost` or `127.0.0.1`; under any other name it is the hosted copy and asks for a view code. For another device, use the [hosted dashboard](#optional-cloudflare-deployment) |
 | `USAGE_HUB_POLL_INTERVAL_MS` | local collector | Optional local scheduler tick in ms (default `60000`, minimum `30000`). It does not change how often a provider is asked: once every five minutes at most, with one quick retry after a failure |
 | `USAGE_HUB_DB` | local collector | Optional local history database path |
 | `USAGE_HUB_ENV_FILE` | local collector, `configure` commands | Optional private env file path |

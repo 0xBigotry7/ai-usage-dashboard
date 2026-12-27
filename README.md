@@ -7,9 +7,9 @@
   <sub>Formerly <strong>AI Usage Dashboard</strong> — one honest glance at every AI subscription, token log, and reset timer on your machine.</sub></p>
 
   <p>
-    <a href="https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/0xBigotry7/ai-usage-dashboard/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard" alt="Release" /></a>
-    <a href="https://www.npmjs.com/package/ai-usage-hub"><img src="https://img.shields.io/npm/v/ai-usage-hub?label=npm" alt="npm" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
     <a href="apps/macos-menu-bar/README.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
@@ -54,7 +54,7 @@ Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity,
 
 - **Quota Rings & Pace Bead** — each ring shows what is *left* before you hit a wall; the white bead marks where an even burn pace would sit right now.
 - **Unlimited Local History (`~/.usage-hub/usage.db`)** — permanent SQLite daily archives for tokens and quota snapshots that survive CLI log rotation and app upgrades.
-- **3-Tier Privacy Onboarding + Outbound Inspector** — start in **Local Only**, **Local + Live Feeds**, or **Cloud Sync & BurnBoard**, and audit every byte that can ever leave your machine in-app or via `npx ai-usage-hub inspect-outbound`.
+- **3-Tier Privacy Onboarding + Outbound Inspector** — start in **Local Only**, **Local + Live Feeds**, or **Cloud Sync & BurnBoard**, and audit every byte that can ever leave your machine in-app or via `npx burnrings inspect-outbound`.
 - **Opt-In Cloud Sync & Cross-Device History** — sync daily totals across Macs with passwordless **Recovery Code**, **6-digit Email OTP**, **GitHub**, or **Google** sign-in.
 - **BurnBoard** — cache-inclusive token reports, 24 period titles, read-only global benchmarks (Tokscale, Viberank, clawdboard), optional community rankings & private circles, styled in both **Daylight Liquid Glass** and **Dark** themes.
 - **NextReset** — upcoming reset deadlines, 30-day local early-recovery tracking, and opt-in official reset announcements with restrained amber-dot alerts.
@@ -68,10 +68,10 @@ Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity,
 Requires **macOS 14+** and **Node.js 22.13+**:
 
 ```bash
-npx ai-usage-hub@latest menubar
+npx burnrings@latest menubar
 ```
 
-This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/ai-usage-dashboard/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
+This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
 
 ### 2. Web Dashboard & CLI (macOS / Linux)
 
@@ -79,20 +79,20 @@ Requires **Node.js 22.13+**:
 
 ```bash
 node --version
-npx ai-usage-hub@latest
+npx burnrings@latest
 ```
 
-The CLI starts the local collector on `127.0.0.1:4317`, opens <http://localhost:3000>, and keeps running until you press **Ctrl-C**. Install globally (`npm install -g ai-usage-hub`) to expose both `burnrings` and `ai-usage-hub` commands:
+The CLI starts the local collector on `127.0.0.1:4317`, opens <http://localhost:3000>, and keeps running until you press **Ctrl-C**. Install globally (`npm install -g burnrings`) to expose the `burnrings` command (and legacy `ai-usage-hub` alias):
 
 | Command | What it does |
 | --- | --- |
-| `npx ai-usage-hub@latest` | Launch the local collector + web dashboard (`--no-open`, `PORT=3100`, `USAGE_HUB_PORT=4317`) |
-| `npx ai-usage-hub@latest menubar` | Install, upgrade, or launch the native macOS app |
-| `npx ai-usage-hub status [--json]` | Print live quotas and reset timers in your terminal |
-| `npx ai-usage-hub doctor [--json]` | Read-only local health and provider diagnostics |
-| `npx ai-usage-hub inspect-outbound [--json]` | Audit the exact outbound endpoints and sanitized payloads enabled on this machine |
-| `npx ai-usage-hub configure <provider>` | Configure an API key (`kimi`, `openai-api`, `openrouter`, `deepseek`, `opencode-go`, `github-copilot`) |
-| `npx ai-usage-hub configure capacity <provider> <tokens>` | Calibrate weekly token capacity for quota conversion (`kimi` / `codex`, or `clear`) |
+| `npx burnrings@latest` | Launch the local collector + web dashboard (`--no-open`, `PORT=3100`, `USAGE_HUB_PORT=4317`) |
+| `npx burnrings@latest menubar` | Install, upgrade, or launch the native macOS app |
+| `npx burnrings status [--json]` | Print live quotas and reset timers in your terminal |
+| `npx burnrings doctor [--json]` | Read-only local health and provider diagnostics |
+| `npx burnrings inspect-outbound [--json]` | Audit the exact outbound endpoints and sanitized payloads enabled on this machine |
+| `npx burnrings configure <provider>` | Configure an API key (`kimi`, `openai-api`, `openrouter`, `deepseek`, `opencode-go`, `github-copilot`) |
+| `npx burnrings configure capacity <provider> <tokens>` | Calibrate weekly token capacity for quota conversion (`kimi` / `codex`, or `clear`) |
 
 <p align="center">
   <img src="docs/images/web-dashboard.png" alt="BurnRings web dashboard showing provider quota rings, token layers, and reset countdowns" width="880">
@@ -105,8 +105,8 @@ The CLI starts the local collector on `127.0.0.1:4317`, opens <http://localhost:
 Use **Node.js 22.19+** (24.x recommended). Quit any running BurnRings collector first.
 
 ```bash
-git clone https://github.com/0xBigotry7/ai-usage-dashboard.git
-cd ai-usage-dashboard
+git clone https://github.com/0xBigotry7/burnrings.git
+cd burnrings
 npm ci
 npm run local          # local collector + browser dashboard on http://localhost:3000
 ```
@@ -136,7 +136,7 @@ BurnRings is **local-first by default**. On first launch you pick your network p
 
 Every outbound boundary is verifiable in code and at runtime:
 
-- **One-command transparency audit.** Run `npx ai-usage-hub inspect-outbound` (or open **Settings › General › Inspect Outbound Data** in the macOS app) to inspect the exact endpoints, active network toggles, and sanitized JSON payload before anything is sent.
+- **One-command transparency audit.** Run `npx burnrings inspect-outbound` (or open **Settings › General › Inspect Outbound Data** in the macOS app) to inspect the exact endpoints, active network toggles, and sanitized JSON payload before anything is sent.
 - **Loopback-only collector.** Binds `127.0.0.1:4317`, rejects non-loopback `Host` headers, and enforces `Origin` / `Sec-Fetch-Site` checks (`collector/server.mjs`). No telemetry, no analytics. *(Note: the local HTTP API has no password; review [network boundaries](docs/security.md#network-boundaries) before running on a shared multi-user machine.)*
 - **Vendors' own CLIs hold sign-in.** Claude Code, Codex, Grok Build, and Antigravity report their own usage through their official tools without sending prompts or spending quota.
 - **Keys never leave your disk.** Optional API keys stay in `0600` files outside the repo (`~/.usage-hub/env` and `~/.usage-hub/desktop-connections.json`). Credentials never enter the browser, SQLite history, logs, or cloud sync.
@@ -249,7 +249,7 @@ app/                  Web dashboard, BurnRings UI components, and hosted API rou
 app/display/          Always-on external display (/display) for 480×320 / 800×480 screens
 apps/macos-menu-bar/  Native SwiftUI macOS app (window, notch panel, popover, onboarding)
 apps/macos-widget/    macOS WidgetKit desktop widgets (small / medium / large)
-bin/                  CLI entrypoints (`burnrings` / `ai-usage-hub`)
+bin/                  CLI entrypoints (`burnrings`)
 collector/            Local HTTP collector (127.0.0.1:4317), SQLite history, outbound inspector
 collector/providers/  Provider adapters & shared registry
 collector/league/     BurnBoard local engine, global read-only boards & web UI

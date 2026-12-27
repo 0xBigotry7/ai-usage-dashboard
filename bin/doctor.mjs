@@ -1,5 +1,5 @@
 /**
- * Read-only local environment diagnostics for `ai-usage-hub doctor`.
+ * Read-only local environment diagnostics for `burnrings doctor`.
  *
  * Strictly read-only: never modifies files, never executes external binaries,
  * and never prints or returns credential values.
@@ -133,7 +133,7 @@ async function inspectPrivateEnv(envPath, { home, platform, currentUid }) {
           label: "Private env file",
           status: "info",
           summary: `${display} does not exist yet (optional; needed only for API-key providers)`,
-          fix: "ai-usage-hub configure <provider>",
+          fix: "burnrings configure <provider>",
         },
         keyNames,
         pathOverrides,
@@ -179,7 +179,7 @@ async function inspectPrivateEnv(envPath, { home, platform, currentUid }) {
           label: "Private env file",
           status: "fail",
           summary: `${display} is a broken symlink`,
-          fix: `rm ${shellQuote(display)} && ai-usage-hub configure <provider>`,
+          fix: `rm ${shellQuote(display)} && burnrings configure <provider>`,
         },
         keyNames,
         pathOverrides,
@@ -283,7 +283,7 @@ async function inspectPrivateEnv(envPath, { home, platform, currentUid }) {
         label: "Private env file",
         status: "warn",
         summary: `${display} has ${badControlLines} line(s) with control characters that the collector will ignore`,
-        fix: "ai-usage-hub configure <provider>",
+        fix: "burnrings configure <provider>",
       },
       keyNames,
       pathOverrides,
@@ -509,7 +509,7 @@ export async function runDoctor({
         id: "collector",
         label: "Collector",
         status: "fail",
-        summary: `Port ${collectorPort} is held by another program (not ai-usage-hub)`,
+        summary: `Port ${collectorPort} is held by another program (not burnrings)`,
         fix:
           platform === "darwin"
             ? `lsof -nP -iTCP:${collectorPort} -sTCP:LISTEN`
@@ -521,7 +521,7 @@ export async function runDoctor({
         label: "Collector",
         status: "warn",
         summary: `Not running on port ${collectorPort}`,
-        fix: "ai-usage-hub",
+        fix: "burnrings",
       });
     }
   }
@@ -642,7 +642,7 @@ export async function runDoctor({
       label: "AI sources",
       status: "warn",
       summary: "No local AI tools (codex/claude/agy/grok) or API keys detected",
-      fix: "ai-usage-hub configure openrouter",
+      fix: "burnrings configure openrouter",
     });
   } else {
     const parts = [];
@@ -678,7 +678,7 @@ export async function runDoctor({
           label: "macOS menu bar",
           status: "warn",
           summary: `v${installedVersion} installed at ${homeRelative(installedPath, homeDir)} (v${packageVersion} bundled)`,
-          fix: "ai-usage-hub menubar",
+          fix: "burnrings menubar",
         });
       } else {
         checks.push({
@@ -695,7 +695,7 @@ export async function runDoctor({
         label: "macOS menu bar",
         status: "info",
         summary: "Not installed yet (optional native menu bar app)",
-        fix: "ai-usage-hub menubar",
+        fix: "burnrings menubar",
       });
     }
   }
@@ -715,7 +715,7 @@ const BADGE = {
 };
 
 export function formatDoctorReport(report) {
-  const lines = [`ai-usage-hub doctor (v${report.version})`, ""];
+  const lines = [`burnrings doctor (v${report.version})`, ""];
   for (const check of report.checks) {
     const badge = BADGE[check.status] || "[INFO]";
     lines.push(`${badge} ${check.label}: ${check.summary}`);

@@ -28,7 +28,7 @@ Token 用量、历史趋势、重置日历，以及设置。设置分为**通用
 
 ## 下载应用
 
-[发布页](https://github.com/0xBigotry7/ai-usage-dashboard/releases/latest)上的应用是
+[发布页](https://github.com/0xBigotry7/burnrings/releases/latest)上的应用是
 `AI-Usage-Dashboard-Menu-Bar-<版本>-adhoc.zip`，需要 Apple 芯片的 Mac 和 macOS 14
 或更新的系统。
 
@@ -37,7 +37,7 @@ Token 用量、历史趋势、重置日历，以及设置。设置分为**通用
 3. 打开「系统设置 › 隐私与安全性」，往下找到提到这个应用的那一行，点**仍要打开**。
    只需要做一次。
 
-用 `npx ai-usage-hub menubar` 安装和打开的是同一个应用，不需要这一步。
+用 `npx burnrings menubar` 安装和打开的是同一个应用，不需要这一步。
 
 ## 卡片
 

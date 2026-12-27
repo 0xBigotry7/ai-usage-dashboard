@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please read [docs/provider-development.md](https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/provider-development.md)
-        for the adapter contract and the [Design rules for expansion](https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/roadmap.md#design-rules-for-expansion)
+        Please read [docs/provider-development.md](https://github.com/0xBigotry7/burnrings/blob/main/docs/provider-development.md)
+        for the adapter contract and the [Design rules for expansion](https://github.com/0xBigotry7/burnrings/blob/main/docs/roadmap.md#design-rules-for-expansion)
         in `docs/roadmap.md` first. A long list of logos backed by fragile
         scraping is not a project goal — candidates need a trustworthy data
         source.

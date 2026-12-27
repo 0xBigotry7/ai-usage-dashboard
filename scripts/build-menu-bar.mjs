@@ -57,7 +57,7 @@ if (!/^https?:\/\/[^<>"\s]+$/.test(dashboardURL)) {
 const updateRepository =
   process.env.USAGE_HUB_UPDATE_REPO?.trim() ||
   process.env.GITHUB_REPOSITORY ||
-  "0xBigotry7/ai-usage-dashboard";
+  "0xBigotry7/burnrings";
 if (!/^[\w.-]+\/[\w.-]+$/.test(updateRepository)) {
   throw new Error("USAGE_HUB_UPDATE_REPO must look like owner/name");
 }

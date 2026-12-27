@@ -489,53 +489,112 @@ struct HistoryChart: View {
         return focusedSeriesID
     }
 
+    // On multi-day spans (7d+), secondary short-cycle windows (e.g. 5-hour sessions)
+    // reset dozens of times per week and tangle with the weekly curve in the same
+    // color. Default to showing primary (level 0) curves cleanly; clicking any
+    // secondary pill in the legend isolates and displays it on demand.
+    private var displayedSeries: [HistorySeries] {
+        let nonEmpty = series.filter { !$0.points.isEmpty }
+        if let focused = activeFocusedID {
+            return nonEmpty.filter { $0.id == focused }
+        }
+        if range != .day {
+            let primary = nonEmpty.filter { $0.level == 0 }
+            if !primary.isEmpty { return primary }
+        }
+        return nonEmpty
+    }
+
     var body: some View {
         // Read once per drawing, so the axis and the lines agree on "now".
         let end = Date()
-        let start = historyDomainStart(range: range, series: series, end: end)
-        let geometry = historyPlotGeometry(series: series, range: range, start: start)
+        let active = displayedSeries
+        let start = historyDomainStart(range: range, series: active.isEmpty ? series : active, end: end)
+        let geometry = historyPlotGeometry(series: active, range: range, start: start)
         VStack(alignment: .leading, spacing: 9) {
             if reading {
                 ProgressView().controlSize(.small)
                     .frame(maxWidth: .infinity, minHeight: height)
-            } else if geometry.segments.isEmpty {
+            } else if geometry.areaRuns.isEmpty {
                 Text(tr("No readings in this period yet"))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: height)
             } else {
-                chart(geometry, start: start, end: end).frame(height: height)
+                chart(geometry, active: active, start: start, end: end).frame(height: height)
             }
-            legend(hasResets: !geometry.resets.isEmpty, hasBridges: !geometry.bridges.isEmpty)
+            legend(active: active, hasResets: !geometry.resets.isEmpty)
         }
     }
 
-    private func focusMultiplier(for line: HistorySeries) -> Double {
-        guard let focused = activeFocusedID else { return 1.0 }
-        return line.id == focused ? 1.0 : 0.16
-    }
-
-    private func shouldDrawArea(for line: HistorySeries) -> Bool {
-        if let focused = activeFocusedID { return line.id == focused }
+    private func shouldDrawArea(for line: HistorySeries, active: [HistorySeries]) -> Bool {
+        if active.count == 1 { return true }
         return line.level == 0
     }
 
-    private func chart(_ geometry: HistoryPlotGeometry, start: Date, end: Date) -> some View {
+    // Endpoint-preserving visual smoothing: downsamples dense series to ~1 point
+    // per ~6px while pinning start, end, and the cycle trough, then applies one
+    // gentle [0.22, 0.56, 0.22] pass so noisy 5-minute jitter renders silky.
+    private func smoothedPoints(_ points: [HistoryPoint]) -> [HistoryPoint] {
+        guard points.count >= 4 else { return points }
+        var sampled = points
+        let budget = 64
+        if sampled.count > budget {
+            let minIdx = sampled.indices.min(by: { sampled[$0].left < sampled[$1].left }) ?? 0
+            let step = Double(sampled.count - 1) / Double(budget - 1)
+            var keep = Set<Int>([0, sampled.count - 1, minIdx])
+            for i in 1..<(budget - 1) {
+                keep.insert(Int((Double(i) * step).rounded()))
+            }
+            sampled = keep.sorted().map { sampled[$0] }
+        }
+        guard sampled.count >= 5 else { return sampled }
+        let minIdx = sampled.indices.min(by: { sampled[$0].left < sampled[$1].left }) ?? 0
+        var out = sampled
+        for i in 1..<(sampled.count - 1) {
+            if i == minIdx { continue }
+            let blended = 0.22 * sampled[i - 1].left + 0.56 * sampled[i].left + 0.22 * sampled[i + 1].left
+            out[i] = HistoryPoint(date: sampled[i].date, left: min(100, max(0, blended)))
+        }
+        return out
+    }
+
+    // Extend the tail of a pre-reset run right up to the reset timestamp when
+    // the reset gap is within a normal collection/sleep interval so the area
+    // sheet transitions cleanly instead of tearing open a blank vertical trench.
+    private func displayRuns(from geometry: HistoryPlotGeometry) -> [HistoryChartSegment] {
+        let resetByPrev: [String: HistoryResetMarker] = Dictionary(
+            geometry.resets.map { ("\($0.series.id)|\($0.previous.date.timeIntervalSince1970)", $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return geometry.areaRuns.map { run in
+            var pts = smoothedPoints(run.points)
+            if let last = pts.last,
+               let reset = resetByPrev["\(run.series.id)|\(last.date.timeIntervalSince1970)"] {
+                let dt = reset.point.date.timeIntervalSince(last.date)
+                if dt > 1, dt <= historySleepBridgeLimit {
+                    pts.append(HistoryPoint(date: reset.point.date.addingTimeInterval(-1), left: last.left))
+                }
+            }
+            return HistoryChartSegment(id: run.id, series: run.series, points: pts)
+        }
+    }
+
+    private func chart(_ geometry: HistoryPlotGeometry, active: [HistorySeries], start: Date, end: Date) -> some View {
         let dark = colorScheme == .dark
         let span = end.timeIntervalSince(start)
+        let runs = displayRuns(from: geometry)
         let hoveredReadings: [(HistorySeries, HistoryPoint)] = pointed.map { date in
-            let candidates = activeFocusedID.flatMap { id in series.filter { $0.id == id } } ?? series
-            return candidates.compactMap { line in nearest(line, to: date).map { (line, $0) } }
+            active.compactMap { line in nearest(line, to: date).map { (line, $0) } }
         } ?? []
 
         return Chart {
             // Subtle alert threshold guide.
             RuleMark(y: .value("Alert", alertLeft))
-                .foregroundStyle(gaugeAlertColor.opacity(dark ? 0.55 : 0.62))
+                .foregroundStyle(gaugeAlertColor.opacity(dark ? 0.52 : 0.60))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
 
-            // Translucent area gradient fills under primary (or focused) curves.
-            // Uses `areaRuns` so overnight sleep bridges stay visually seamless.
-            ForEach(geometry.areaRuns.filter { shouldDrawArea(for: $0.series) && $0.points.count >= 2 }) { run in
+            // Silky translucent area gradient fills under primary (or isolated) curves.
+            ForEach(runs.filter { shouldDrawArea(for: $0.series, active: active) && $0.points.count >= 2 }) { run in
                 let line = run.series
                 ForEach(run.points) { point in
                     AreaMark(
@@ -548,7 +607,8 @@ struct HistoryChart: View {
                     .foregroundStyle(
                         LinearGradient(
                             colors: [
-                                line.color.opacity(dark ? 0.22 : 0.16),
+                                line.color.opacity(dark ? 0.24 : 0.17),
+                                line.color.opacity(dark ? 0.04 : 0.02),
                                 line.color.opacity(0.0),
                             ],
                             startPoint: .top,
@@ -558,75 +618,54 @@ struct HistoryChart: View {
                 }
             }
 
-            // Soft dashed sleep-gap bridges (measured pauses <= 48h with no reset).
-            ForEach(geometry.bridges) { bridge in
-                let dim = focusMultiplier(for: bridge.series)
-                LineMark(
-                    x: .value("Time", bridge.from.date),
-                    y: .value("Left", bridge.from.left),
-                    series: .value("Line", bridge.id)
-                )
-                .foregroundStyle(bridge.series.color.opacity((dark ? 0.42 : 0.36) * dim))
-                .lineStyle(StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [3, 4]))
-
-                LineMark(
-                    x: .value("Time", bridge.to.date),
-                    y: .value("Left", bridge.to.left),
-                    series: .value("Line", bridge.id)
-                )
-                .foregroundStyle(bridge.series.color.opacity((dark ? 0.42 : 0.36) * dim))
-                .lineStyle(StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [3, 4]))
-            }
-
-            // Crisp faint vertical step edges at adjacent quota resets.
-            ForEach(geometry.resets.filter(\.isAdjacent)) { reset in
-                let dim = focusMultiplier(for: reset.series)
+            // Crisp faint vertical renewal step at quota resets.
+            ForEach(geometry.resets) { reset in
                 LineMark(
                     x: .value("Time", reset.point.date),
                     y: .value("Left", reset.previous.left),
-                    series: .value("Line", reset.id)
+                    series: .value("Reset", reset.id)
                 )
-                .foregroundStyle(reset.series.color.opacity(0.32 * dim))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                .foregroundStyle(reset.series.color.opacity(dark ? 0.34 : 0.28))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2.5]))
 
                 LineMark(
                     x: .value("Time", reset.point.date),
                     y: .value("Left", reset.point.left),
-                    series: .value("Line", reset.id)
+                    series: .value("Reset", reset.id)
                 )
-                .foregroundStyle(reset.series.color.opacity(0.32 * dim))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                .foregroundStyle(reset.series.color.opacity(dark ? 0.34 : 0.28))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2.5]))
             }
 
-            // Smooth monotone measured curves.
-            ForEach(geometry.segments) { segment in
-                let line = segment.series
-                let dim = focusMultiplier(for: line)
-                let width: CGFloat = (activeFocusedID == line.id || line.level == 0) ? 2.2 : 1.6
-                ForEach(segment.points) { point in
+            // Continuous silky monotone curves (seamless across Mac sleep intervals).
+            ForEach(runs) { run in
+                let line = run.series
+                let isPrimary = active.count == 1 || line.level == 0
+                let strokeWidth: CGFloat = isPrimary ? 2.2 : 1.65
+                let dash: [CGFloat] = isPrimary ? [] : line.dash
+                ForEach(run.points) { point in
                     LineMark(
                         x: .value("Time", point.date),
                         y: .value("Left", point.left),
-                        series: .value("Line", segment.id)
+                        series: .value("Line", run.id)
                     )
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(line.color.opacity(line.opacity * dim))
-                    .lineStyle(StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: line.dash))
+                    .foregroundStyle(line.color.opacity(isPrimary ? 1.0 : line.opacity))
+                    .lineStyle(StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: dash))
                 }
-                if segment.points.count == 1, let only = segment.points.first {
+                if run.points.count == 1, let only = run.points.first {
                     PointMark(x: .value("Time", only.date), y: .value("Left", only.left))
-                        .foregroundStyle(line.color.opacity(line.opacity * dim))
-                        .symbolSize(18)
+                        .foregroundStyle(line.color)
+                        .symbolSize(22)
                 }
             }
 
-            // Subtle reset diamonds marking quota renewals.
+            // Crisp reset diamonds marking quota renewals.
             ForEach(geometry.resets) { reset in
-                let dim = focusMultiplier(for: reset.series)
                 PointMark(x: .value("Time", reset.point.date), y: .value("Left", reset.point.left))
                     .symbol(.diamond)
-                    .symbolSize(24)
-                    .foregroundStyle(reset.series.color.opacity(0.9 * dim))
+                    .symbolSize(26)
+                    .foregroundStyle(reset.series.color.opacity(0.95))
             }
 
             // Hover crosshair + glowing point halos + glass tooltip card.
@@ -799,48 +838,50 @@ struct HistoryChart: View {
         .fixedSize()
     }
 
-    private func legend(hasResets: Bool, hasBridges: Bool) -> some View {
+    private func legend(active: [HistorySeries], hasResets: Bool) -> some View {
         let dark = colorScheme == .dark
         let visibleSeries = series.filter { !$0.points.isEmpty }
+        let activeIDs = Set(active.map(\.id))
         let interactive = visibleSeries.count > 1
 
         return FlowLayout(spacing: 8, lineSpacing: 5) {
             ForEach(visibleSeries) { line in
-                let isFocused = activeFocusedID == line.id
-                let isDimmed = activeFocusedID != nil && !isFocused
+                let isDisplayed = activeIDs.contains(line.id)
+                let isExplicitFocus = activeFocusedID == line.id
+                let isHighlighted = isExplicitFocus || (activeFocusedID == nil && isDisplayed && visibleSeries.count > active.count)
                 if interactive {
                     Button {
-                        let next = isFocused ? nil : line.id
+                        let next: String? = isExplicitFocus ? nil : line.id
                         if reduceMotion { focusedSeriesID = next } else {
                             withAnimation(.easeOut(duration: 0.16)) { focusedSeriesID = next }
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            LegendStroke(color: line.color.opacity(line.opacity), dash: line.dash)
+                            LegendStroke(color: line.color.opacity(isDisplayed ? 1 : 0.55), dash: isDisplayed && active.count == 1 ? [] : line.dash)
                             Text(line.label)
-                                .foregroundStyle(isFocused ? Color.primary : Color.secondary)
-                                .fontWeight(isFocused ? .semibold : .regular)
+                                .foregroundStyle(isHighlighted ? Color.primary : Color.secondary)
+                                .fontWeight(isHighlighted ? .semibold : .regular)
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
                             Capsule().fill(
-                                isFocused
+                                isHighlighted
                                     ? line.color.opacity(dark ? 0.2 : 0.14)
                                     : Color.primary.opacity(dark ? 0.06 : 0.045)
                             )
                         )
                         .overlay(
                             Capsule().strokeBorder(
-                                isFocused ? line.color.opacity(0.45) : Color.clear,
+                                isHighlighted ? line.color.opacity(0.45) : Color.clear,
                                 lineWidth: 1
                             )
                         )
-                        .opacity(isDimmed ? 0.5 : 1)
+                        .opacity(isDisplayed ? 1 : 0.55)
                     }
                     .buttonStyle(.plain)
-                    .help(isFocused ? tr("Show all limits") : tr("Click a limit to isolate its trend"))
-                    .accessibilityAddTraits(isFocused ? .isSelected : [])
+                    .help(isExplicitFocus ? tr("Show all limits") : tr("Click a limit to isolate its trend"))
+                    .accessibilityAddTraits(isHighlighted ? .isSelected : [])
                 } else {
                     HStack(spacing: 5) {
                         LegendStroke(color: line.color.opacity(line.opacity), dash: line.dash)
@@ -862,12 +903,6 @@ struct HistoryChart: View {
                         .font(.system(size: 6))
                         .foregroundStyle(.secondary)
                     Text(tr("Quota reset"))
-                }
-                .padding(.vertical, 3)
-            } else if hasBridges {
-                HStack(spacing: 5) {
-                    LegendStroke(color: Color.secondary.opacity(0.45), dash: [3, 4])
-                    Text(tr("Sleep gap"))
                 }
                 .padding(.vertical, 3)
             }

@@ -1,5 +1,5 @@
 // Sent with the dashboard page wherever it is served: by the Worker when it is
-// hosted and by `ai-usage-hub` on this computer. The page is never meant to be
+// hosted and by `burnrings` on this computer. The page is never meant to be
 // framed, and nothing on it needs a device permission.
 export const SECURITY_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
@@ -36,7 +36,7 @@ export function validatePort(value, fallback = DEFAULT_COLLECTOR_PORT) {
 }
 
 /**
- * Content-Security-Policy for the local dashboard (`ai-usage-hub` and local
+ * Content-Security-Policy for the local dashboard (`burnrings` and local
  * dev/preview): permits only same-origin assets plus the local collector on
  * `collectorPort` (and the League iframe served by that collector).
  *

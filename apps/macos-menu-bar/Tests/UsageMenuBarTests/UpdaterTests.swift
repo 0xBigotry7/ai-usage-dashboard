@@ -5,27 +5,27 @@ import XCTest
 final class UpdaterTests: XCTestCase {
     func testWebFallbackParsesTagExpandedAssetsAndAtomDate() throws {
         XCTAssertEqual(
-            UpdateCheck.tag(fromReleaseURL: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.2")),
+            UpdateCheck.tag(fromReleaseURL: URL(string: "https://github.com/0xBigotry7/burnrings/releases/tag/v0.10.2")),
             "v0.10.2"
         )
-        XCTAssertNil(UpdateCheck.tag(fromReleaseURL: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases")))
+        XCTAssertNil(UpdateCheck.tag(fromReleaseURL: URL(string: "https://github.com/0xBigotry7/burnrings/releases")))
         let html = """
-        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip">zip</a></li>
-        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256">sha</a></li>
+        <li><a href="/0xBigotry7/burnrings/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip">zip</a></li>
+        <li><a href="/0xBigotry7/burnrings/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256">sha</a></li>
         """
         let atom = """
-        <feed><entry><link href="https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.3"/><updated>2026-12-23T12:00:00Z</updated></entry></feed>
+        <feed><entry><link href="https://github.com/0xBigotry7/burnrings/releases/tag/v0.10.3"/><updated>2026-12-23T12:00:00Z</updated></entry></feed>
         """
         let offer = try XCTUnwrap(UpdateCheck.offer(
             fromWebTag: "v0.10.3",
-            repository: "0xBigotry7/ai-usage-dashboard",
+            repository: "0xBigotry7/burnrings",
             expandedAssetsHTML: html,
             atomXML: atom
         ))
         XCTAssertEqual(offer.version, "0.10.3")
-        XCTAssertEqual(offer.page.absoluteString, "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.10.3")
-        XCTAssertEqual(offer.archive.absoluteString, "https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip")
-        XCTAssertEqual(offer.checksum?.absoluteString, "https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256")
+        XCTAssertEqual(offer.page.absoluteString, "https://github.com/0xBigotry7/burnrings/releases/tag/v0.10.3")
+        XCTAssertEqual(offer.archive.absoluteString, "https://github.com/0xBigotry7/burnrings/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip")
+        XCTAssertEqual(offer.checksum?.absoluteString, "https://github.com/0xBigotry7/burnrings/releases/download/v0.10.3/AI-Usage-Dashboard-Menu-Bar-0.10.3-adhoc.zip.sha256")
         XCTAssertNotNil(offer.publishedAt)
     }
 
@@ -141,15 +141,15 @@ final class UpdaterTests: XCTestCase {
 
     func testWebFallbackOfferCachesCleanlyAcrossRelaunches() throws {
         let html = """
-        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip">zip</a></li>
-        <li><a href="/0xBigotry7/ai-usage-dashboard/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip.sha256">sha</a></li>
+        <li><a href="/0xBigotry7/burnrings/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip">zip</a></li>
+        <li><a href="/0xBigotry7/burnrings/releases/download/v1.0.0/AI-Usage-Dashboard-Menu-Bar-1.0.0-adhoc.zip.sha256">sha</a></li>
         """
         let atom = """
-        <feed><entry><link href="https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v1.0.0"/><updated>2026-12-27T12:00:00Z</updated></entry></feed>
+        <feed><entry><link href="https://github.com/0xBigotry7/burnrings/releases/tag/v1.0.0"/><updated>2026-12-27T12:00:00Z</updated></entry></feed>
         """
         let webOffer = try XCTUnwrap(UpdateCheck.offer(
             fromWebTag: "v1.0.0",
-            repository: "0xBigotry7/ai-usage-dashboard",
+            repository: "0xBigotry7/burnrings",
             expandedAssetsHTML: html,
             atomXML: atom
         ))
@@ -159,9 +159,9 @@ final class UpdaterTests: XCTestCase {
 
         // Web-fallback cached offer takes precedence over an older API JSON cache.
         let legacyJSON = Data("""
-        {"tag_name":"v0.12.0","html_url":"https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v0.12.0",
+        {"tag_name":"v0.12.0","html_url":"https://github.com/0xBigotry7/burnrings/releases/tag/v0.12.0",
          "assets":[{"name":"AI-Usage-Dashboard-Menu-Bar-0.12.0-adhoc.zip",
-                    "browser_download_url":"https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v0.12.0/AI-Usage-Dashboard-Menu-Bar-0.12.0-adhoc.zip"}]}
+                    "browser_download_url":"https://github.com/0xBigotry7/burnrings/releases/download/v0.12.0/AI-Usage-Dashboard-Menu-Bar-0.12.0-adhoc.zip"}]}
         """.utf8)
         XCTAssertEqual(UpdateCheck.restoreCachedOffer(offerData: encoded, legacyReleaseData: legacyJSON)?.version, "1.0.0")
         XCTAssertEqual(UpdateCheck.restoreCachedOffer(offerData: nil, legacyReleaseData: legacyJSON)?.version, "0.12.0")
@@ -217,15 +217,15 @@ final class UpdaterTests: XCTestCase {
         let sum = folder.appendingPathComponent(zip.lastPathComponent + ".sha256")
         try "\(UpdateCheck.sha256(of: zip))  \(zip.lastPathComponent)\n".write(to: sum, atomically: true, encoding: .utf8)
         let offer = UpdateOffer(version: "9.9.9", publishedAt: nil, notes: [],
-                                page: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v9.9.9")!,
+                                page: URL(string: "https://github.com/0xBigotry7/burnrings/releases/tag/v9.9.9")!,
                                 archive: zip, checksum: sum)
 
         // Default staging rejects file:// and untrusted hosts before downloading.
         await assertStaging(offer, bundleID: "dev.test.updater", allowLocalFiles: false, fails: .untrustedSource)
         let untrustedOffer = UpdateOffer(
             version: "9.9.9", publishedAt: nil, notes: [],
-            page: URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v9.9.9")!,
-            archive: URL(string: "http://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v9.9.9/a.zip")!,
+            page: URL(string: "https://github.com/0xBigotry7/burnrings/releases/tag/v9.9.9")!,
+            archive: URL(string: "http://github.com/0xBigotry7/burnrings/releases/download/v9.9.9/a.zip")!,
             checksum: URL(string: "https://example.com/a.zip.sha256")
         )
         await assertStaging(untrustedOffer, bundleID: "dev.test.updater", allowLocalFiles: false, fails: .untrustedSource)
@@ -353,7 +353,7 @@ final class UpdaterTests: XCTestCase {
     }
 
     private func release(_ version: String) -> UpdateOffer {
-        let page = URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases")!
+        let page = URL(string: "https://github.com/0xBigotry7/burnrings/releases")!
         return UpdateOffer(version: version, publishedAt: nil, notes: [], page: page, archive: page, checksum: nil)
     }
 

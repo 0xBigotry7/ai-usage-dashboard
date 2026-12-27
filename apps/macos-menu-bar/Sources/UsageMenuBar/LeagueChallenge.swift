@@ -32,7 +32,7 @@ struct LeagueSeason: Equatable {
     var day: Bool { period.count == 10 }
     var key: String { "League.season.v1." + (global ? "global." : local ? "local." : "community.") + (day ? "day" : "month") }
     var source: String { global ? "GLOBAL BOARD  /  LOCAL ESTIMATE" : local ? "TOKSCALE  /  LOCAL ESTIMATE" : "BURNBOARD  /  COMMUNITY" }
-    static let install = "https://github.com/0xBigotry7/ai-usage-dashboard#quick-start"
+    static let install = "https://github.com/0xBigotry7/burnrings#quick-start"
 
     struct Visit: Codable {
         let rank, size: Int
@@ -142,7 +142,7 @@ struct LeagueChallengeCard: View {
                 VStack(alignment:.leading,spacing:8) {
                     Text(tr("Where do you rank?")).font(.system(size:23,weight:.semibold))
                     Text(tr("Install BurnRings")).font(.system(size:14))
-                    Text("npx ai-usage-hub").font(.system(size:13,design:.monospaced)).foregroundStyle(seal.accent)
+                    Text("npx burnrings").font(.system(size:13,design:.monospaced)).foregroundStyle(seal.accent)
                 }
                 Spacer()
                 if let installQR {

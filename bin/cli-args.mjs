@@ -1,5 +1,5 @@
 /**
- * Pure argument-parsing helpers for the ai-usage-hub CLI.
+ * Pure argument-parsing helpers for the burnrings CLI.
  *
  * Kept free of side effects and of any imports beyond node:util so the
  * logic can be unit-tested without spawning processes.
@@ -19,7 +19,7 @@ export const CLI_COMMANDS = [
 ];
 
 /**
- * Configure targets accepted by `ai-usage-hub configure <target>`.
+ * Configure targets accepted by `burnrings configure <target>`.
  * Aliases (openai, copilot) are resolved by the shared configure flows.
  */
 export const CONFIGURE_TARGETS = [

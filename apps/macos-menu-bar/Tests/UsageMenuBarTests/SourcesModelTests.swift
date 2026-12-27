@@ -13,7 +13,7 @@ final class SourcesModelTests: XCTestCase {
         )
     }
 
-    // An older collector left running by `npx ai-usage-hub` is used as it is.
+    // An older collector left running by `npx burnrings` is used as it is.
     func testACollectorOfAnotherVersionIsSaidToComeFromOutsideTheApp() {
         XCTAssertEqual(collectorVersionLine("0.10.2", app: "0.10.2"), tr("Version %@", "0.10.2"))
         // A `swift run` build has no version to compare with.

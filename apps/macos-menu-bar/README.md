@@ -35,7 +35,7 @@ example, is not the app's to stop: the app only stops reading it.
 
 ## Download the app
 
-The app on the [release page](https://github.com/0xBigotry7/ai-usage-dashboard/releases/latest)
+The app on the [release page](https://github.com/0xBigotry7/burnrings/releases/latest)
 is `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip`. It runs on a Mac with
 Apple silicon and macOS 14 or later.
 
@@ -45,7 +45,7 @@ Apple silicon and macOS 14 or later.
 3. Open **System Settings › Privacy & Security**, scroll down to the line that
    names the app, and click **Open Anyway**. This is needed once.
 
-`npx ai-usage-hub menubar` installs and opens the same app without that step.
+`npx burnrings menubar` installs and opens the same app without that step.
 
 ## Cards
 

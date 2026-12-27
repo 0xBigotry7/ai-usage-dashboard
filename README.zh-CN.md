@@ -7,9 +7,9 @@
   <sub>原 <strong>AI Usage Dashboard</strong> —— 在你自己的机器上，一眼看清所有 AI 订阅额度、真实 Token 历史与重置倒计时。</sub></p>
 
   <p>
-    <a href="https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/0xBigotry7/ai-usage-dashboard/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard" alt="Release" /></a>
-    <a href="https://www.npmjs.com/package/ai-usage-hub"><img src="https://img.shields.io/npm/v/ai-usage-hub?label=npm" alt="npm" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
     <a href="apps/macos-menu-bar/README.zh-CN.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
@@ -54,7 +54,7 @@
 
 - **双环配额 + 额度时间珠（Pace Bead）** —— 每个圆环直觉呈现**还剩多少**，环上的白色时间珠标出当前时刻匀速消耗应处的位置，快了慢了一目了然。
 - **永久本地历史（`~/.usage-hub/usage.db`）** —— 本地 SQLite 长期归档每日 Token 与配额快照，永不自动清理，CLI 日志轮换或应用升级也不会丢数据。
-- **三档隐私模式 + 出站数据审计器** —— 首次启动自选**纯净本地 / 本地 + 实时动态 / 云端同步与 BurnBoard**，随时点一下或跑一条 `npx ai-usage-hub inspect-outbound`，就能把将要发出的每个字段看清。
+- **三档隐私模式 + 出站数据审计器** —— 首次启动自选**纯净本地 / 本地 + 实时动态 / 云端同步与 BurnBoard**，随时点一下或跑一条 `npx burnrings inspect-outbound`，就能把将要发出的每个字段看清。
 - **可选云端同步与跨设备历史** —— 支持无密码 **恢复码（Recovery Code）**、**6 位邮箱验证码（国内直连友好）**、**GitHub** 与 **Google** 登录，多台 Mac 自动汇总历史用量。
 - **BurnBoard 排行榜与用量报告** —— 本地 Token 报表、24 种工作称号、只读全球对比榜（Tokscale / Viberank / clawdboard）、可选社区榜与私密圈子，完整适配**明亮液态玻璃**与**深色模式**。
 - **NextReset 重置日历** —— 聚合账号到期倒计时与本机近 30 天提前恢复记录；可选订阅高权重的官方重置动态，采用克制的琥珀红点 / 单次横幅提醒，不打扰工作流。
@@ -68,10 +68,10 @@
 需要 **macOS 14+** 与 **Node.js 22.13+**：
 
 ```bash
-npx ai-usage-hub@latest menubar
+npx burnrings@latest menubar
 ```
 
-若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/ai-usage-dashboard/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，首次启动前请参阅[签名说明](docs/macos-release.md)。
+若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，首次启动前请参阅[签名说明](docs/macos-release.md)。
 
 ### 2. 浏览器仪表盘与命令行（macOS / Linux）
 
@@ -79,20 +79,20 @@ npx ai-usage-hub@latest menubar
 
 ```bash
 node --version
-npx ai-usage-hub@latest
+npx burnrings@latest
 ```
 
-终端会启动监听在 `127.0.0.1:4317` 的本地采集器并打开 <http://localhost:3000>，按 **Ctrl-C** 退出。全局安装（`npm install -g ai-usage-hub`）后可直接使用 `burnrings` 或 `ai-usage-hub` 命令：
+终端会启动监听在 `127.0.0.1:4317` 的本地采集器并打开 <http://localhost:3000>，按 **Ctrl-C** 退出。全局安装（`npm install -g burnrings`）后可直接使用 `burnrings`（兼容旧命令 `ai-usage-hub`）：
 
 | 命令 | 说明 |
 | --- | --- |
-| `npx ai-usage-hub@latest` | 启动本地采集器 + 网页仪表盘（支持 `--no-open`、`PORT=3100`、`USAGE_HUB_PORT=4317`） |
-| `npx ai-usage-hub@latest menubar` | 安装、更新或启动原生 macOS 应用 |
-| `npx ai-usage-hub status [--json]` | 在终端直接查看实时配额与重置倒计时 |
-| `npx ai-usage-hub doctor [--json]` | 本地只读环境与来源健康诊断 |
-| `npx ai-usage-hub inspect-outbound [--json]` | 逐项审计当前开启的出站接口与脱敏后将发送的数据内容 |
-| `npx ai-usage-hub configure <provider>` | 交互配置 API Key（`kimi` / `openai-api` / `openrouter` / `deepseek` / `opencode-go` / `github-copilot`） |
-| `npx ai-usage-hub configure capacity <provider> <tokens>` | 校准周配额换算容量（`kimi` / `codex`，传 `clear` 清除） |
+| `npx burnrings@latest` | 启动本地采集器 + 网页仪表盘（支持 `--no-open`、`PORT=3100`、`USAGE_HUB_PORT=4317`） |
+| `npx burnrings@latest menubar` | 安装、更新或启动原生 macOS 应用 |
+| `npx burnrings status [--json]` | 在终端直接查看实时配额与重置倒计时 |
+| `npx burnrings doctor [--json]` | 本地只读环境与来源健康诊断 |
+| `npx burnrings inspect-outbound [--json]` | 逐项审计当前开启的出站接口与脱敏后将发送的数据内容 |
+| `npx burnrings configure <provider>` | 交互配置 API Key（`kimi` / `openai-api` / `openrouter` / `deepseek` / `opencode-go` / `github-copilot`） |
+| `npx burnrings configure capacity <provider> <tokens>` | 校准周配额换算容量（`kimi` / `codex`，传 `clear` 清除） |
 
 <p align="center">
   <img src="docs/images/web-dashboard.png" alt="BurnRings 网页仪表盘：各服务商额度圆环、分层 Token 统计与重置倒计时" width="880">
@@ -105,8 +105,8 @@ npx ai-usage-hub@latest
 构建工具需要 **Node.js 22.19+**（推荐 24.x），运行前请先退出已有采集器（含 Mac 应用自带的采集器）：
 
 ```bash
-git clone https://github.com/0xBigotry7/ai-usage-dashboard.git
-cd ai-usage-dashboard
+git clone https://github.com/0xBigotry7/burnrings.git
+cd burnrings
 npm ci
 npm run local          # 启动本地采集器与网页仪表盘 http://localhost:3000
 ```
@@ -136,7 +136,7 @@ BurnRings 默认坚持**本地优先**。首次打开时可按需选择三种网
 
 每一条隐私边界都写死在代码、单测与审计工具里：
 
-- **一键审计出站数据。** 在终端跑 `npx ai-usage-hub inspect-outbound`，或在 Mac 应用点「设置 › 通用 › 查看出站数据」，直接预览全部开启的网络地址与精确的脱敏 JSON 载荷。
+- **一键审计出站数据。** 在终端跑 `npx burnrings inspect-outbound`，或在 Mac 应用点「设置 › 通用 › 查看出站数据」，直接预览全部开启的网络地址与精确的脱敏 JSON 载荷。
 - **纯本机回环采集器。** 仅绑定 `127.0.0.1:4317`，拦截非本机 `Host` 头并对敏感路由校验 `Origin` / `Sec-Fetch-Site`（`collector/server.mjs`），无任何遥测埋点。*（本机回环接口不设密码；共用多用户电脑请先阅读[本机 API 访问边界](docs/security.md#network-boundaries)。）*
 - **登录由各家官方 CLI 保管。** Claude Code、Codex、Grok Build、Antigravity 均直接通过各自官方工具读取用量，不发提示词、不消耗额度。
 - **密钥只存你自己的 `0600` 文件。** 可选 API Key 保存在仓库外的 `~/.usage-hub/env` 与 `~/.usage-hub/desktop-connections.json`，绝不进入浏览器、SQLite 数据库、日志或云同步。
@@ -249,7 +249,7 @@ app/                  网页仪表盘、BurnRings 前端组件与云端 API 路�
 app/display/          外接常亮小屏视图（/display，适配 480×320 / 800×480）
 apps/macos-menu-bar/  原生 SwiftUI macOS 应用（主窗口、刘海面板、菜单栏、首次引导）
 apps/macos-widget/    macOS WidgetKit 桌面小组件（小/中/大）
-bin/                  命令行入口（`burnrings` / `ai-usage-hub`）
+bin/                  命令行入口（`burnrings`）
 collector/            本地采集器（127.0.0.1:4317）、SQLite 永久历史、出站审计器
 collector/providers/  各服务商适配器与注册表
 collector/league/     BurnBoard 本地统计引擎、国际只读榜与前端页面

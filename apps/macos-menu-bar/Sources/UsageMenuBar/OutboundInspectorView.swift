@@ -61,7 +61,7 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
     let dryRunPayload: OutboundDryRunPayload
     let recentUploads: [OutboundUploadRecord]
 
-    static let defaultCliCommand = "npx ai-usage-hub inspect-outbound"
+    static let defaultCliCommand = "npx burnrings inspect-outbound"
 
     var generatedDate: Date? { UsageTimestamp.parse(generatedAt) }
 

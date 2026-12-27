@@ -318,8 +318,8 @@ final class WindowPagesTests: XCTestCase {
     }
 
     func testUpdatePillOffersDirectInstallOnlyForCleanOfficialReleases() {
-        let page = URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/tag/v1.0.0")!
-        let checksum = URL(string: "https://github.com/0xBigotry7/ai-usage-dashboard/releases/download/v1.0.0/app.zip.sha256")!
+        let page = URL(string: "https://github.com/0xBigotry7/burnrings/releases/tag/v1.0.0")!
+        let checksum = URL(string: "https://github.com/0xBigotry7/burnrings/releases/download/v1.0.0/app.zip.sha256")!
         let fullOffer = UpdateOffer(version: "1.0.0", publishedAt: nil, notes: [], page: page, archive: page, checksum: checksum)
         let demoOffer = UpdateOffer(version: "9.9.9", publishedAt: nil, notes: [], page: page, archive: page, checksum: nil)
 

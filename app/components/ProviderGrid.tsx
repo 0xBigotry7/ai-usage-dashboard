@@ -77,7 +77,7 @@ export const ProviderGrid = memo(function ProviderGrid({
           <p>
             {remote
               ? "The collector that pushes to this dashboard has no source switched on."
-              : "The collector is running, but no source is switched on. Add one with npx ai-usage-hub configure, or on the Sources page of the macOS app."}
+              : "The collector is running, but no source is switched on. Add one with npx burnrings configure, or on the Sources page of the macOS app."}
           </p>
         </div>
       )}

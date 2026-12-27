@@ -16,7 +16,7 @@ b,a{color:#afffe1}small{letter-spacing:.1em;color:#afffe1}
 <h2>Open League and circles</h2><p>These separate boards never import anonymous submissions. Joining sends your chosen alias and a random board key. The service stores its digest. Circle owners can see member aliases and remove members. Invitations expire in up to 30 days and can be revoked. Servers see IP addresses. Membership persists until you leave, are removed, or the owner dissolves the circle.</p>
 <p>Confirm each score to send the selected UTC period and thousands of tokens, optionally including model and agent totals. Public aliases and rounded totals are visible at 20 entries. Circle members see them at three. Separately opting in to daily sharing shows the same audience up to 31 recorded UTC dates and rounded daily totals under your alias. This may reveal work patterns. Resubmit without daily sharing to remove those details. Listed circles also show their name and combined total publicly at three entries. A model or tool total appears once three members of a circle, or five on Open League, have reported it. Small groups may still reveal individual usage. Withdraw a period, or leave to delete all your circle results. Results expire after 90 days. Keep the client key until withdrawal.</p>
 <h2>Leaving the board</h2><p>Use <b>Withdraw</b> in the same client before clearing local data. Switching off stops future requests but retains existing entries. Daily cleanup removes live records after roughly 62–93 days. Provider backups may persist longer.</p>
-<p><a href="https://github.com/0xBigotry7/ai-usage-dashboard/issues">Report a problem</a> · Never post credentials, logs or personal data.</p></main></html>`,
+<p><a href="https://github.com/0xBigotry7/burnrings/issues">Report a problem</a> · Never post credentials, logs or personal data.</p></main></html>`,
     {headers:{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}});
 }
@@ -38,7 +38,7 @@ svg{display:block;margin-bottom:20px}
 ${Array.from({length:44},(_,i)=>'<ellipse rx="82" ry="40" transform="rotate('+i*180/44+')" opacity=".62"/>').join('')}</svg>
 <small>BURNBOARD / CIRCLES</small>
 <h1>Join a private circle</h1><p>Install BurnRings, turn on BurnBoard in the web dashboard’s Manage panel or under Settings › General in the Mac app, then open BurnBoard → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
-<p><code>npx ai-usage-hub</code> · <a href="https://github.com/0xBigotry7/ai-usage-dashboard#quick-start" rel="noreferrer">Installation guide</a></p>
+<p><code>npx burnrings</code> · <a href="https://github.com/0xBigotry7/burnrings#quick-start" rel="noreferrer">Installation guide</a></p>
 <noscript><p>This page shows the code with JavaScript. Without it, the code is the part of the link after #.</p></noscript>
 <p role="alert" hidden>Missing or invalid invitation. Request a fresh link.</p>
 <textarea rows="3" readonly aria-label="Invitation code"></textarea><button disabled>Copy invitation code</button>

@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/0xBigotry7/ai-usage-dashboard/security/advisories/new
+    url: https://github.com/0xBigotry7/burnrings/security/advisories/new
     about: Privately, to the maintainers only. Never put a vulnerability, a token or a key in a public issue.
   - name: Provider development guide
-    url: https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/provider-development.md
+    url: https://github.com/0xBigotry7/burnrings/blob/main/docs/provider-development.md
     about: Adapter contract, window schema, token-estimate methods, and testing checklist.
   - name: Roadmap and design rules
-    url: https://github.com/0xBigotry7/ai-usage-dashboard/blob/main/docs/roadmap.md
+    url: https://github.com/0xBigotry7/burnrings/blob/main/docs/roadmap.md
     about: Provider expansion candidates and the design rules every new adapter must pass.

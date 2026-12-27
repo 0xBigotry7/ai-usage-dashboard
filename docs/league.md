@@ -23,7 +23,7 @@ The League keeps what identifies you, namely the community credential, the key o
 | Entrance | Where it keeps them |
 | --- | --- |
 | `http://127.0.0.1:4317/league/` in a browser, and the web dashboard opened as `http://127.0.0.1:3000` | That browser's storage for `127.0.0.1:4317` |
-| `http://localhost:4317/league/`, and the web dashboard opened as `http://localhost:3000` (what `ai-usage-hub start` opens) | That browser's storage for `localhost:4317` |
+| `http://localhost:4317/league/`, and the web dashboard opened as `http://localhost:3000` (what `burnrings start` opens) | That browser's storage for `localhost:4317` |
 | **League** in the Mac app's sidebar | The app's own web storage |
 | **Cards & settings** in the Mac app | The app's preferences |
 
@@ -163,7 +163,7 @@ Use the Global board or the Tokscale comparison with a positive local report, or
 - Shared places use the last position in the tie for eligibility. A tie across positions five and six in a field of 100 earns Top 10%, not Top 5%. The card shows the current tier. History keeps the best observed badge, even if the field changes.
 - Global board, Tokscale and confirmed community standings each have separate history. Records stay in browser storage or Mac preferences for up to 90 daily and 24 monthly seasons per board. Expand History and clear the selected series to remove it. Removing a public entry and clearing a local history are independent.
 - On Mac choose **Preview challenge card**. On the web the preview appears under the corresponding rank. Export a 1200 × 1500 PNG or share the invitation text. Both show the period, rank and field size. No token count, device, account, username or referral code is embedded. Rank and period may still be recognizable.
-- The QR and invitation link point to the [installation guide](https://github.com/0xBigotry7/ai-usage-dashboard#quick-start). Friends install BurnRings, choose log sources and read local counters. Installation never enrolls them. They can compare locally or separately confirm a community entry for the same period. The QR is not a private room, a score receipt or an automatic submission.
+- The QR and invitation link point to the [installation guide](https://github.com/0xBigotry7/burnrings#quick-start). Friends install BurnRings, choose log sources and read local counters. Installation never enrolls them. They can compare locally or separately confirm a community entry for the same period. The QR is not a private room, a score receipt or an automatic submission.
 
 ## Web controls
 

@@ -2021,7 +2021,7 @@ export function mount(data,db,service) {
   by('credits').onclick=()=>{
     const panel=modal(t('Open source & data','开源与数据来源'));
     el(panel,'h2','BurnRings  ·  MIT');
-    linkText(panel,'https://github.com/0xBigotry7/ai-usage-dashboard');
+    linkText(panel,'https://github.com/0xBigotry7/burnrings');
     el(panel,'h3','Tokscale  /  Junho Yeo & contributors');
     el(panel,'p',t('Public standings and profiles via tokscale.ai. Independent local comparison. Optional graph import tested with CLI 4.26.1. No bundled Tokscale runtime.','公开榜单和个人资料来自 tokscale.ai。试排在本机完成。离线报告已用 CLI 4.26.1 验证，本应用独立开发，未打包 Tokscale 运行时。'));
     linkText(panel,'https://github.com/junhoyeo/tokscale');

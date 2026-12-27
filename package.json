@@ -1,5 +1,5 @@
 {
-  "name": "ai-usage-hub",
+  "name": "burnrings",
   "version": "1.0.0",
   "description": "BurnRings — local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.",
   "license": "MIT",
@@ -100,12 +100,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/0xBigotry7/ai-usage-dashboard.git"
+    "url": "https://github.com/0xBigotry7/burnrings.git"
   },
   "bugs": {
-    "url": "https://github.com/0xBigotry7/ai-usage-dashboard/issues"
+    "url": "https://github.com/0xBigotry7/burnrings/issues"
   },
-  "homepage": "https://github.com/0xBigotry7/ai-usage-dashboard#readme",
+  "homepage": "https://github.com/0xBigotry7/burnrings#readme",
   "keywords": [
     "burnrings",
     "burnboard",

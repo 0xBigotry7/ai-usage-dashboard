@@ -1253,9 +1253,9 @@ test("selectors, formatters, reset-estimate, copy-summary, and payload guards su
   assert.equal(formatPaceRate(-1), "—");
 
   for (const id of ["kimi", "openai-api", "openrouter", "deepseek", "opencode-go", "github-copilot"]) {
-    assert.equal(getConfigureCommand(id), `npx ai-usage-hub configure ${id}`);
+    assert.equal(getConfigureCommand(id), `npx burnrings configure ${id}`);
   }
-  assert.equal(getConfigureCommand("kimi--work"), "npx ai-usage-hub configure kimi");
+  assert.equal(getConfigureCommand("kimi--work"), "npx burnrings configure kimi");
   for (const nonCli of ["codex", "claude", "muse", "antigravity", "grok", ""]) {
     assert.equal(getConfigureCommand(nonCli), null);
   }

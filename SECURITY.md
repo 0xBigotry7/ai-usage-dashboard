@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are applied to `main` and shipped in the next published npm and
-GitHub release (`npx ai-usage-hub@latest`). Earlier release lines are not
+GitHub release (`npx burnrings@latest`). Earlier release lines are not
 maintained separately; upgrade to the latest release for fixes.
 
 ## Local-first threat model
@@ -37,11 +37,11 @@ audit gate.
 ## Reporting
 
 Report a vulnerability privately through
-[GitHub's private vulnerability reporting](https://github.com/0xBigotry7/ai-usage-dashboard/security/advisories/new)
+[GitHub's private vulnerability reporting](https://github.com/0xBigotry7/burnrings/security/advisories/new)
 for this repository. Only the maintainers see the report.
 
 If that form is not available to you, open a
-[bug report](https://github.com/0xBigotry7/ai-usage-dashboard/issues/new/choose)
+[bug report](https://github.com/0xBigotry7/burnrings/issues/new/choose)
 that says only that you have a security report to make, with no details, and a
 maintainer will arrange a private channel.
 

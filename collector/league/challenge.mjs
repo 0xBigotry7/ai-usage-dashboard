@@ -1,5 +1,5 @@
 // Public, fixed installation link encoded in install-qr.png, with no referral ID.
-const install = 'https://github.com/0xBigotry7/ai-usage-dashboard#quick-start';
+const install = 'https://github.com/0xBigotry7/burnrings#quick-start';
 
 export function seasonResult({period,rank,size,tied,local,partial=false,global=false}) {
   if (!/^\d{4}-\d{2}(-\d{2})?$/.test(period) ||
@@ -107,7 +107,7 @@ function draw(canvas,s,qr) {
   ctx.fillRect(75,1151,1050,2);
   text('Where do you rank?',75,1260,58,'#fff','left');
   text('Install BurnRings',75,1339,38,'#fff','left','system-ui',400);
-  text('npx ai-usage-hub',75,1412,35,accent,'left','monospace');
+  text('npx burnrings',75,1412,35,accent,'left','monospace');
   ctx.imageSmoothingEnabled=false;
   ctx.drawImage(qr,900,1200,225,225);
 }
