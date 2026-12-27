@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ResetFeedToggle: View {
     @ObservedObject private var feed = ResetFeed.shared
-    @ObservedObject private var alerts = ResetAnnouncementAlertState.shared
     let stopped: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -14,15 +13,6 @@ struct ResetFeedToggle: View {
             }
             Text(stopped ? tr("Collection stopped") : tr("Every 5 minutes, ai-resets.sailinglabs.ai receives a request from your IP. No accounts, usage or credentials are sent."))
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if feed.enabled {
-                Divider().opacity(0.45).padding(.vertical, 2)
-                SettingsRow(tr("Notify on official reset announcements")) {
-                    Toggle(tr("Notify on official reset announcements"), isOn: $alerts.notifyEnabled)
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }
-                Text(tr("Only for your connected plans when a verified vendor post gives a reset deadline (≥ 80% confidence). Sent once per round."))
-                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 }
@@ -105,6 +95,7 @@ struct ResetCalendarPage: View {
     @State private var unavailable = false
     @State private var loaded = false
     let wide: Bool
+    var openSyncSettings: (() -> Void)? = nil
     @State private var expanded = false
     @State private var allHistory = false
     @State private var period: ResetPeriod = .week
@@ -138,7 +129,8 @@ struct ResetCalendarPage: View {
                 if period.weekly {
                     ResetPlatformPanel(feed: feed, providers: store.providers, notices: notices,
                                        events: loaded && !unavailable ? cycleEvents : nil, now: now,
-                                       stopped: store.collectionStopped, wide: wide)
+                                       stopped: store.collectionStopped, wide: wide,
+                                       openSyncSettings: openSyncSettings)
                 }
                 layout {
                     upcoming(items, now: now)

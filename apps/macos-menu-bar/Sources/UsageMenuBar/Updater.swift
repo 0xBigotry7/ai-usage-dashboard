@@ -469,6 +469,7 @@ final class Updater: ObservableObject {
     @Published private(set) var phase = Phase.idle
     // A newer release that hasn't been skipped.
     @Published private(set) var offer: UpdateOffer?
+    var available: UpdateOffer? { offer }
     // The latest release as of the last check that read one, newer or not.
     @Published private(set) var latest: UpdateOffer?
     @Published private(set) var lastChecked: Date?
@@ -1084,7 +1085,16 @@ struct UpdateSettings: View {
         }
         Text(checkedText).font(.system(size: 11)).foregroundStyle(.secondary)
         SettingsRow(tr("When a new version is out")) {
-            ChoiceStrip(options: updater.modes, selected: mode, title: \.title, help: \.help) { storedMode = $0.rawValue }
+            SettingsPullDownMenu(
+                options: updater.modes,
+                selection: Binding(
+                    get: { updater.mode },
+                    set: { storedMode = $0.rawValue }
+                ),
+                title: \.title,
+                accessibilityLabel: tr("When a new version is out")
+            )
+            .help(mode.help)
         }
         Text(updater.released ? mode.help
              : updater.fromSource ? tr("This copy runs from source and has no version, so it doesn't look for new ones.")

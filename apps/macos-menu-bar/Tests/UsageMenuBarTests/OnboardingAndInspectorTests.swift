@@ -60,6 +60,91 @@ final class OnboardingAndInspectorTests: XCTestCase {
         let names = DemoPlace.names(plans: ["claude"], prepaid: ["deepseek"])
         XCTAssertTrue(names.contains("onboarding"))
         XCTAssertTrue(names.contains("inspector"))
+        XCTAssertTrue(names.contains("display"))
+        XCTAssertTrue(names.contains("sync"))
+
+        // Legacy section aliases stay compatible and route cleanly to `.display`.
+        XCTAssertEqual(DemoPlace("appearance", plans: ["claude"], prepaid: [])?.section, .display)
+        XCTAssertEqual(DemoPlace("otherPlaces", plans: ["claude"], prepaid: [])?.section, .display)
+        XCTAssertEqual(DemoPlace("display", plans: ["claude"], prepaid: [])?.section, .display)
+        XCTAssertEqual(DemoPlace("sync", plans: ["claude"], prepaid: [])?.section, .sync)
+
+        XCTAssertEqual(AppLink(URL(string: "aiusage-dashboard://settings")!), .settings)
+        XCTAssertEqual(AppLink(URL(string: "aiusage-dashboard://settings/appearance")!), .settingsSection(.display))
+        XCTAssertEqual(AppLink(URL(string: "aiusage-dashboard://settings/otherPlaces")!), .settingsSection(.display))
+        XCTAssertEqual(AppLink(URL(string: "aiusage-dashboard://settings/sync")!), .settingsSection(.sync))
+    }
+
+    func testLocalOnlyModeDisablesOnlineFeedsAndPausesCloudSync() {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var feedStates: [Bool] = []
+        var pauseCalls = 0
+
+        applyPrivacyNetworkMode(
+            .cloudSync,
+            defaults: defaults,
+            setResetFeed: { feedStates.append($0) },
+            pauseCloudSyncIfConnected: { pauseCalls += 1 }
+        )
+        XCTAssertEqual(pauseCalls, 0)
+        XCTAssertEqual(feedStates, [true])
+        XCTAssertTrue(defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+
+        applyPrivacyNetworkMode(
+            .localAndFeeds,
+            defaults: defaults,
+            setResetFeed: { feedStates.append($0) },
+            pauseCloudSyncIfConnected: { pauseCalls += 1 }
+        )
+        XCTAssertEqual(pauseCalls, 0)
+        XCTAssertEqual(feedStates, [true, true])
+
+        applyPrivacyNetworkMode(
+            .localOnly,
+            defaults: defaults,
+            setResetFeed: { feedStates.append($0) },
+            pauseCloudSyncIfConnected: { pauseCalls += 1 }
+        )
+        XCTAssertEqual(pauseCalls, 1)
+        XCTAssertEqual(feedStates, [true, true, false])
+        XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.publicResetFeedKey))
+        XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+    }
+
+    func testRemainingAlertThresholdMappingPreservesExistingUsedPreference() {
+        XCTAssertEqual(AlertThreshold.remainingOptions, [5, 10, 15, 20, 25, 30, 35, 40, 45, 50])
+        XCTAssertEqual(AlertThreshold.defaultRemaining, 20)
+        XCTAssertEqual(AlertThreshold.defaultUsed, 80)
+
+        // Existing saved `80` used automatically renders as `20%` remaining.
+        XCTAssertEqual(AlertThreshold.remaining(fromUsed: 80), 20)
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 20), 80)
+
+        // Stepping down remaining increases used; stepping up remaining decreases used.
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 15), 85)
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 25), 75)
+
+        // Boundaries clamp strictly to remaining 5...50 (used 50...95).
+        XCTAssertEqual(AlertThreshold.remaining(fromUsed: 95), 5)
+        XCTAssertEqual(AlertThreshold.remaining(fromUsed: 99), 5)
+        XCTAssertEqual(AlertThreshold.remaining(fromUsed: 50), 50)
+        XCTAssertEqual(AlertThreshold.remaining(fromUsed: 10), 50)
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 5), 95)
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 1), 95)
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 50), 50)
+        XCTAssertEqual(AlertThreshold.used(fromRemaining: 75), 50)
+    }
+
+    func testGlassTintPresetMatchesClosestLegacyValue() {
+        XCTAssertEqual(GlassTintPreset.closest(to: 0.0), .subtle)
+        XCTAssertEqual(GlassTintPreset.closest(to: 0.02), .subtle)
+        XCTAssertEqual(GlassTintPreset.closest(to: 0.075), .standard)
+        XCTAssertEqual(GlassTintPreset.closest(to: 0.11), .standard)
+        XCTAssertEqual(GlassTintPreset.closest(to: 0.16), .frosted)
+        XCTAssertEqual(GlassTintPreset.closest(to: 0.2), .frosted)
+        XCTAssertEqual(GlassTintPreset.closest(to: .nan), .standard)
     }
 
     func testOutboundInspectorDecodesFullContractAndRecentUploads() throws {

@@ -367,6 +367,8 @@ final class UsageStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private var sentQuotaAlerts = QuotaAlertLog()
     private var pendingNotificationKeys: Set<String> = []
+    private var pendingNotificationEnableForQuota = false
+    private var pendingNotificationEnableForResets = false
     private var resetNoticeCancellable: AnyCancellable?
 
     var hasDegradedData: Bool {
@@ -758,8 +760,11 @@ final class UsageStore: ObservableObject {
     func setNotificationsEnabled(_ enabled: Bool) async {
         if !enabled {
             notificationsEnabled = false
-            notificationMessage = nil
-            notificationNeedsSystemSettings = false
+            pendingNotificationEnableForQuota = false
+            if !pendingNotificationEnableForResets {
+                notificationMessage = nil
+                notificationNeedsSystemSettings = false
+            }
             pendingNotificationKeys.removeAll()
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
             return
@@ -770,6 +775,7 @@ final class UsageStore: ObservableObject {
         switch currentSettings.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
             notificationsEnabled = true
+            pendingNotificationEnableForQuota = false
             notificationMessage = nil
             notificationNeedsSystemSettings = false
             defaults.set(true, forKey: PreferenceKey.notificationsEnabled)
@@ -777,6 +783,7 @@ final class UsageStore: ObservableObject {
             return
         case .denied:
             notificationsEnabled = false
+            pendingNotificationEnableForQuota = true
             notificationNeedsSystemSettings = true
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
             notificationMessage = tr("Allow notifications in System Settings")
@@ -791,6 +798,7 @@ final class UsageStore: ObservableObject {
             let granted = try await center.requestAuthorization(options: [.alert, .sound])
             notificationsEnabled = granted
             defaults.set(granted, forKey: PreferenceKey.notificationsEnabled)
+            pendingNotificationEnableForQuota = !granted
             notificationNeedsSystemSettings = !granted
             notificationMessage = granted ? nil : tr("Allow notifications in System Settings")
             if granted {
@@ -800,9 +808,11 @@ final class UsageStore: ObservableObject {
             notificationsEnabled = false
             defaults.set(false, forKey: PreferenceKey.notificationsEnabled)
             if Self.isNotificationsNotAllowedError(error) {
+                pendingNotificationEnableForQuota = true
                 notificationNeedsSystemSettings = true
                 notificationMessage = tr("Allow notifications in System Settings")
             } else {
+                pendingNotificationEnableForQuota = false
                 notificationNeedsSystemSettings = false
                 notificationMessage = tr("Could not enable quota alerts")
             }
@@ -810,16 +820,90 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    // Enables or disables verified official reset announcement notifications
+    // independently of quota alerts, requesting UNUserNotificationCenter permission on its own.
+    func setResetAnnouncementNotificationsEnabled(_ enabled: Bool) async {
+        let alerts = ResetAnnouncementAlertState.shared
+        if !enabled {
+            alerts.notifyEnabled = false
+            pendingNotificationEnableForResets = false
+            if !pendingNotificationEnableForQuota {
+                notificationMessage = nil
+                notificationNeedsSystemSettings = false
+            }
+            return
+        }
+
+        let center = UNUserNotificationCenter.current()
+        let currentSettings = await center.notificationSettings()
+        switch currentSettings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            alerts.notifyEnabled = true
+            pendingNotificationEnableForResets = false
+            notificationMessage = nil
+            notificationNeedsSystemSettings = false
+            evaluateResetAnnouncementNotifications()
+            return
+        case .denied:
+            alerts.notifyEnabled = false
+            pendingNotificationEnableForResets = true
+            notificationNeedsSystemSettings = true
+            notificationMessage = tr("Allow notifications in System Settings")
+            return
+        case .notDetermined:
+            break
+        @unknown default:
+            break
+        }
+
+        do {
+            let granted = try await center.requestAuthorization(options: [.alert, .sound])
+            alerts.notifyEnabled = granted
+            pendingNotificationEnableForResets = !granted
+            notificationNeedsSystemSettings = !granted
+            notificationMessage = granted ? nil : tr("Allow notifications in System Settings")
+            if granted {
+                evaluateResetAnnouncementNotifications()
+            }
+        } catch {
+            alerts.notifyEnabled = false
+            if Self.isNotificationsNotAllowedError(error) {
+                pendingNotificationEnableForResets = true
+                notificationNeedsSystemSettings = true
+                notificationMessage = tr("Allow notifications in System Settings")
+            } else {
+                pendingNotificationEnableForResets = false
+                notificationNeedsSystemSettings = false
+                notificationMessage = tr("Could not enable quota alerts")
+            }
+            NSLog("Reset announcement notification authorization failed: %@", String(describing: error))
+        }
+    }
+
     func refreshNotificationAuthorizationOnActivation() async {
-        guard notificationNeedsSystemSettings || defaults.bool(forKey: PreferenceKey.notificationsEnabled) else { return }
+        guard notificationNeedsSystemSettings
+            || pendingNotificationEnableForQuota
+            || pendingNotificationEnableForResets
+            || defaults.bool(forKey: PreferenceKey.notificationsEnabled)
+        else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
-            notificationsEnabled = true
+            let enableQuota = pendingNotificationEnableForQuota || defaults.bool(forKey: PreferenceKey.notificationsEnabled)
+            let enableResets = pendingNotificationEnableForResets || ResetAnnouncementAlertState.shared.notifyEnabled
+            pendingNotificationEnableForQuota = false
+            pendingNotificationEnableForResets = false
             notificationMessage = nil
             notificationNeedsSystemSettings = false
-            defaults.set(true, forKey: PreferenceKey.notificationsEnabled)
-            evaluateQuotaNotifications()
+            if enableQuota {
+                notificationsEnabled = true
+                defaults.set(true, forKey: PreferenceKey.notificationsEnabled)
+                evaluateQuotaNotifications()
+            }
+            if enableResets {
+                ResetAnnouncementAlertState.shared.notifyEnabled = true
+                evaluateResetAnnouncementNotifications()
+            }
         case .denied:
             notificationsEnabled = false
             notificationNeedsSystemSettings = true
@@ -899,8 +983,10 @@ final class UsageStore: ObservableObject {
         reset: Date?
     ) {
         let content = UNMutableNotificationContent()
-        content.title = tr("%@ at %d%% used", provider.name, Int(percent.rounded()))
-        var details = tr("%@ quota hit the %d%% alert threshold", trLimitName(window.label), notificationThreshold)
+        let remainingNow = max(0, 100 - percent)
+        let remainingThreshold = AlertThreshold.remaining(fromUsed: notificationThreshold)
+        content.title = "\(provider.name) · \(tr("%@ left", formatPercent(remainingNow)))"
+        var details = tr("%@ quota dropped to %@ remaining", trLimitName(window.label), formatPercent(Double(remainingThreshold)))
         if let pace = paceForWindow(window), pace.level > 0 {
             details += "; \(pace.summary)"
         }
@@ -938,13 +1024,27 @@ final class UsageStore: ObservableObject {
             from: ResetFeed.shared.currentNotices(at: now),
             providers: providers,
             feedEnabled: ResetFeed.shared.enabled,
-            notificationsEnabled: notificationsEnabled,
             now: now
         )
     }
 
     private func persistSentQuotaAlerts() {
         defaults.set(sentQuotaAlerts.sent, forKey: PreferenceKey.sentQuotaAlerts)
+    }
+}
+
+// Applies a privacy & network mode consistently: Local Only turns off
+// NextReset, hides BurnBoard, and pauses Cloud Sync auto-sync if connected.
+@MainActor
+func applyPrivacyNetworkMode(
+    _ mode: PrivacyNetworkMode,
+    defaults: UserDefaults = .standard,
+    setResetFeed: ((Bool) -> Void)? = nil,
+    pauseCloudSyncIfConnected: (() -> Void)? = nil
+) {
+    mode.apply(to: defaults, setResetFeed: setResetFeed)
+    if mode == .localOnly {
+        pauseCloudSyncIfConnected?()
     }
 }
 
@@ -987,14 +1087,17 @@ private struct MenuBarPanel: View {
     @State private var showPrivacyModeSheet = false
     @State private var showOutboundInspectorSheet = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
+    @AppStorage(NotchMode.notchedKey) private var notchModeNotchedRaw = ""
+    @AppStorage(NotchMode.plainKey) private var notchModePlainRaw = ""
+    @AppStorage(NotchMode.legacyKey) private var notchModeLegacy = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
     @AppStorage(AppAppearance.preferenceKey) private var appAppearanceRaw = AppAppearance.standard.rawValue
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @AppStorage(ResetCycle.preferenceKey) private var resetCycle = ResetCycle.standard
     @AppStorage(QuotaPace.preferenceKey) private var showQuotaPace = QuotaPace.standard
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
-    @AppStorage(HoverLift.preferenceKey) private var hoverLift = HoverLift.standard.rawValue
     @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system.rawValue
+    @State private var showDisplayAdvanced = false
     @State private var railOffset: CGFloat = 0
     @State private var railMax: CGFloat = 0
     @State private var overviewScale: CGFloat = 1
@@ -1037,11 +1140,33 @@ private struct MenuBarPanel: View {
         style == .window && page == .inspector
     }
 
+    private var notchPanelEnabled: Bool {
+        NotchMode.stored(notchModeNotchedRaw, notched: true, legacy: notchModeLegacy) != .off
+            || NotchMode.stored(notchModePlainRaw, notched: false, legacy: notchModeLegacy) != .off
+    }
+
     private func applyPrivacyMode(_ mode: PrivacyNetworkMode) {
         guard !isDemo else { return }
-        mode.apply(to: .standard) { enabled in
-            ResetFeed.shared.setEnabled(enabled)
-        }
+        applyPrivacyNetworkMode(
+            mode,
+            defaults: .standard,
+            setResetFeed: { enabled in
+                ResetFeed.shared.setEnabled(enabled)
+            },
+            pauseCloudSyncIfConnected: {
+                Task {
+                    if !cloudSync.hasLoadedStatus {
+                        await cloudSync.refreshStatus()
+                    }
+                    if cloudSync.status.connected && cloudSync.status.autoSync {
+                        await cloudSync.updatePreferences(
+                            autoSync: false,
+                            autoPublishLeague: cloudSync.status.autoPublishLeague
+                        )
+                    }
+                }
+            }
+        )
         onboardingModeRaw = mode.rawValue
         leagueEnabled = mode.enablesLeague
         if !mode.enablesLeague {
@@ -1157,17 +1282,24 @@ private struct MenuBarPanel: View {
                             // content. Otherwise a narrow resize can lock in the wide layout.
                             GeometryReader { viewport in
                                 ScrollView {
-                                    ResetCalendarPage(store: store, wide: viewport.size.width >= 865)
-                                        .padding(14).frame(width: viewport.size.width)
+                                    ResetCalendarPage(
+                                        store: store,
+                                        wide: viewport.size.width >= 865,
+                                        openSyncSettings: {
+                                            settingsSection = .sync
+                                            page = .settings
+                                        }
+                                    )
+                                    .padding(14).frame(width: viewport.size.width)
                                 }
                             }.frame(height: style == .popover ? 460 : nil)
                         case .history:
                             paged { historyPage }
                         case .settings:
                             // A demo keeps its hands off the Mac's settings. A script may
-                            // still work Appearance, which holds nothing but this app's own
+                            // still work Display, which holds nothing but this app's own
                             // preferences; the script puts those back when it ends.
-                            paged { settings.disabled(isDemo && !(isPlayedByScript && settingsSection == .appearance)) }
+                            paged { settings.disabled(isDemo && !(isPlayedByScript && settingsSection == .display)) }
                         }
                     }
                 }
@@ -1457,7 +1589,7 @@ private struct MenuBarPanel: View {
                         if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSyncBannerDismissed {
                             CloudSyncWelcomeBanner(
                                 openSettings: {
-                                    settingsSection = .general
+                                    settingsSection = .sync
                                     page = .settings
                                 },
                                 openInspector: {
@@ -1613,8 +1745,63 @@ private struct MenuBarPanel: View {
     // because the rows bind straight to this view's @AppStorage and store.
     @ViewBuilder private func settingsGroups(_ section: SettingsSection) -> some View {
         switch section {
-        case .appearance:
-            SettingsGroup {
+        case .general:
+            SettingsGroup(tr("Basics")) {
+                SettingsRow(tr("Launch at login")) {
+                    Toggle(tr("Launch at login"), isOn: Binding(
+                        get: { store.launchAtLoginEnabled },
+                        set: { store.setLaunchAtLogin($0) }
+                    ))
+                }
+                if let message = store.launchAtLoginMessage { SettingsIssue(message) }
+                SettingsRow(tr("Language")) { LanguageMenu(selection: $language) }
+            }
+            SettingsGroup(tr("Alerts & Notifications")) {
+                SettingsRow(tr("Alert when remaining drops to")) {
+                    AlertThresholdStepper(
+                        value: AlertThreshold.remaining(fromUsed: store.notificationThreshold),
+                        options: AlertThreshold.remainingOptions,
+                        set: { remaining in
+                            store.setNotificationThreshold(AlertThreshold.used(fromRemaining: remaining))
+                        }
+                    )
+                }
+                SettingsRow(tr("Notify when a limit is nearly used")) {
+                    Toggle(tr("Quota alerts"), isOn: Binding(
+                        get: { store.notificationsEnabled },
+                        set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
+                    ))
+                }
+                Divider().opacity(0.45).padding(.vertical, 2)
+                SettingsRow(tr("Notify on official reset announcements")) {
+                    Toggle(tr("Notify on official reset announcements"), isOn: Binding(
+                        get: { resetAlerts.notifyEnabled },
+                        set: { enabled in Task { await store.setResetAnnouncementNotificationsEnabled(enabled) } }
+                    ))
+                }
+                Text(resetFeed.enabled
+                    ? tr("Only for your connected plans when a verified vendor post gives a reset deadline (≥ 80% confidence). Sent once per round.")
+                    : tr("Requires Reset news and forecasts to be on in Sync & Privacy."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let message = store.notificationMessage {
+                    HStack(alignment: .center, spacing: 8) {
+                        SettingsIssue(message)
+                        if store.notificationNeedsSystemSettings {
+                            Button(tr("Open Notification Settings")) {
+                                store.openNotificationSettings()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+            SettingsGroup(tr("Updates")) { UpdateSettings() }
+            AboutLine(store: store)
+
+        case .display:
+            SettingsGroup(tr("Appearance")) {
                 SettingsRow(tr("Theme")) {
                     ChoiceStrip(
                         options: AppAppearance.allCases,
@@ -1629,37 +1816,27 @@ private struct MenuBarPanel: View {
                         }
                     )
                 }
-                SettingsRow(tr("Card opacity")) {
-                    Slider(value: $glassTint, in: GlassTint.range)
-                        .controlSize(.small)
-                        .frame(width: 140)
-                        .help(tr("How opaque the glass of the cards is, here and in the notch panel."))
-                        .accessibilityLabel(tr("Card opacity"))
-                        .accessibilityValue(tr(glassTint < 0.03 ? "Clear" : glassTint > 0.14 ? "Frosted" : "Lightly frosted"))
-                }
                 SettingsRow(tr("Show time markers on quota rings")) {
                     Toggle(tr("Show time markers on quota rings"), isOn: $showQuotaPace)
                 }
                 Text(tr("Each dot shows how much quota would remain at an even pace. Hover over a ring to see the difference."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                SettingsRow(tr("Move the reset bar to the next limit")) {
-                    ChoiceStrip(
-                        options: ResetCycle.options, selected: resetCycle,
-                        title: { $0 == 0 ? tr("Off") : tr("%ds", $0) },
-                        help: { $0 == 0 ? tr("Keep the reset bar on the limit you click") : tr("Show the next limit's reset every %d seconds", $0) },
-                        choose: { resetCycle = $0 }
-                    )
+            }
+            SettingsGroup(tr("Menu Bar & Notch")) {
+                SettingsRow(tr("Menu bar icons")) {
+                    Toggle(tr("Menu bar"), isOn: $showMenuBar)
+                        .help(tr("Each plan's mark and what is left, in the menu bar beside the notch; click it for every card."))
                 }
-                SettingsRow(tr("Raise the card under the pointer")) {
-                    ChoiceStrip(
-                        options: HoverLift.allCases, selected: HoverLift(rawValue: hoverLift) ?? .standard,
-                        title: \.title,
-                        help: \.help,
-                        choose: { hoverLift = $0.rawValue }
-                    )
+                Text(tr("When off, the Dock icon stays visible so you can reopen the dashboard."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider().opacity(0.45).padding(.vertical, 2)
+                NotchModeRow(notched: true)
+                NotchModeRow(notched: false)
+                if notchPanelEnabled {
+                    SettingsRow(tr("Notch card size")) { CardSizeChooser(selection: $cardSizeRaw) }
                 }
-                SettingsRow(tr("Language")) { LanguageMenu(selection: $language) }
             }
             if !store.cardProviders.isEmpty {
                 SettingsGroup(tr("Card order")) {
@@ -1669,92 +1846,83 @@ private struct MenuBarPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        case .general:
-            SettingsGroup(tr("Alerts")) {
-                SettingsRow(tr("Notify when a limit is nearly used")) {
-                    Toggle(tr("Quota alerts"), isOn: Binding(
-                        get: { store.notificationsEnabled },
-                        set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
-                    ))
+            SettingsGroup {
+                DisclosureGroup(isExpanded: $showDisplayAdvanced) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsRow(tr("Card glass tint")) {
+                            ChoiceStrip(
+                                options: GlassTintPreset.allCases,
+                                selected: GlassTintPreset.closest(to: glassTint),
+                                title: \.title,
+                                help: \.help,
+                                choose: { glassTint = $0.value }
+                            )
+                        }
+                        SettingsRow(tr("Cycle reset bar")) {
+                            Toggle(tr("Cycle reset bar"), isOn: Binding(
+                                get: { resetCycle > 0 },
+                                set: { resetCycle = $0 ? ResetCycle.standard : 0 }
+                            ))
+                            .help(tr("Automatically rotate the reset bar across limits every 5 seconds."))
+                        }
+                        SettingsRow(tr("Desktop widget readings")) {
+                            Toggle(tr("Widget updates"), isOn: Binding(
+                                get: { preferences.choices.widgetEnabled },
+                                set: { flag in preferences.save { $0.widgetEnabled = flag } }
+                            ))
+                            .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for BurnRings. Turned off, a widget already there hides its readings."))
+                        }
+                    }
+                    .padding(.top, 2)
+                } label: {
+                    Text(tr("Advanced"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
-                SettingsRow(tr("Alert when used")) {
-                    AlertThresholdStepper(
-                        value: store.notificationThreshold,
-                        options: notificationThresholdOptions,
-                        set: { store.setNotificationThreshold($0) }
+                .disclosureGroupStyle(WholeLineDisclosure())
+            }
+
+        case .sync:
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsGroup(tr("Network mode")) {
+                    PrivacyNetworkModeSettingsView(
+                        mode: currentPrivacyMode,
+                        isDemo: isDemo,
+                        onSelectMode: applyPrivacyMode,
+                        openCompareModes: { showPrivacyModeSheet = true },
+                        openInspector: { showOutboundInspectorSheet = true }
                     )
                 }
-                if let message = store.notificationMessage {
-                    HStack(alignment: .center, spacing: 8) {
-                        SettingsIssue(message)
-                        if store.notificationNeedsSystemSettings {
-                            Button(tr("Open Notification Settings")) {
-                                store.openNotificationSettings()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                if currentPrivacyMode != .localOnly {
+                    SettingsGroup(tr("Online features")) {
+                        ResetFeedToggle(stopped: store.collectionStopped)
+                        Divider().opacity(0.45).padding(.vertical, 2)
+                        SettingsRow(tr("Show BurnBoard in sidebar")) {
+                            Toggle(tr("Show BurnBoard in sidebar"), isOn: $leagueEnabled)
+                                .onChange(of: leagueEnabled) {
+                                    if !leagueEnabled {
+                                        leagueReport = LeagueReport()
+                                        if page == .league { page = .overview }
+                                    }
+                                }
                         }
+                        Text(tr("Compare your token usage with public standings. Nothing is submitted automatically."))
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if currentPrivacyMode == .cloudSync || cloudSync.status.connected {
+                    SettingsGroup(tr("Cloud Sync & Multi-Device")) {
+                        CloudSyncSettingsView(client: cloudSync, localOnlyActive: currentPrivacyMode == .localOnly)
                     }
                 }
             }
-            SettingsGroup("NextReset") {
-                ResetFeedToggle(stopped: store.collectionStopped)
-            }
-            SettingsGroup(tr("Startup")) {
-                SettingsRow(tr("Launch at login")) {
-                    Toggle(tr("Launch at login"), isOn: Binding(
-                        get: { store.launchAtLoginEnabled },
-                        set: { store.setLaunchAtLogin($0) }
-                    ))
-                }
-                if let message = store.launchAtLoginMessage { SettingsIssue(message) }
-            }
-            // Off by default, and nothing else in the app mentions it while it
-            // is, so it has a group with its name on it and says what it does.
-            SettingsGroup("BurnBoard") {
-                SettingsRow(tr("Show in the sidebar")) {
-                    Toggle(tr("Show in the sidebar"), isOn: $leagueEnabled)
-                        .onChange(of: leagueEnabled) {
-                            if !leagueEnabled {
-                                leagueReport = LeagueReport()
-                                if page == .league { page = .overview }
-                            }
-                        }
-                }
-                Text(tr("Your token use over time, next to public standings. The page asks before it downloads any. After a yes, they are downloaded once a day from the sites you agreed to (tokscale.ai, viberank.app, clawdboard.ai), even while the page is hidden. You can pause that under Cards & settings on the page."))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            SettingsGroup(tr("Privacy & network mode")) {
-                PrivacyNetworkModeSettingsView(
-                    mode: currentPrivacyMode,
-                    openModePicker: { showPrivacyModeSheet = true }
-                )
-            }
-            SettingsGroup(tr("Cloud Sync & Multi-Device")) {
-                CloudSyncSettingsView()
-            }
-            SettingsGroup(tr("Updates")) { UpdateSettings() }
-            AboutLine(store: store)
-        case .otherPlaces:
-            SettingsGroup(tr("Notch panel")) {
-                NotchModeRow(notched: true)
-                NotchModeRow(notched: false)
-                SettingsRow(tr("Size")) { CardSizeChooser(selection: $cardSizeRaw) }
-            }
-            SettingsGroup(tr("Menu bar")) {
-                SettingsRow(tr("Menu bar icons")) {
-                    Toggle(tr("Menu bar"), isOn: $showMenuBar)
-                        .help(tr("Each plan's mark and what is left, in the menu bar beside the notch; click it for every card."))
+            .task {
+                if !isDemo, !cloudSync.hasLoadedStatus {
+                    await cloudSync.refreshStatus()
                 }
             }
-            SettingsGroup(tr("Desktop widget")) {
-                SettingsRow(tr("Desktop widget readings")) {
-                    Toggle(tr("Widget updates"), isOn: Binding(get: { preferences.choices.widgetEnabled },
-                        set: { flag in preferences.save { $0.widgetEnabled = flag } }))
-                        .help(tr("The widget is added from the desktop: right-click it, choose Edit Widgets and look for BurnRings. Turned off, a widget already there hides its readings."))
-                }
-            }
+
         case .sources:
             SourcesPage(store: store)
         }
@@ -4462,10 +4630,12 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         case .pool(let id):
             showPool(id)
         // The widget sends `settings` when its readings are switched off,
-        // which is done under Other places, and also when it has nothing to
+        // which is done under Display › Advanced, and also when it has nothing to
         // show, where the dashboard says why.
         case .settings where !DesktopPreferences.shared.choices.widgetEnabled:
-            store.openWindow(at: .settings, section: .otherPlaces)
+            store.openWindow(at: .settings, section: .display)
+        case .settingsSection(let section):
+            store.openWindow(at: .settings, section: section)
         case .notch where notchPanel?.isRunning == true:
             notchPanel?.open(holdingFor: 8)
         default:
@@ -4666,7 +4836,7 @@ struct DemoPlace {
     }
 
     init?(_ named: String?, plans: [String], prepaid: [String]) {
-        section = named.flatMap(SettingsSection.init(rawValue:)) ?? .general
+        section = named.flatMap(SettingsSection.init(legacyOrRawValue:)) ?? .general
         switch named {
         case nil, "overview": page = .overview
         case "prepaid": page = .prepaid
@@ -4675,7 +4845,7 @@ struct DemoPlace {
         case "resets": page = .resets
         case "onboarding": page = .onboarding
         case "inspector": page = .inspector
-        case let name? where name == "settings" || SettingsSection(rawValue: name) != nil: page = .settings
+        case let name? where name == "settings" || SettingsSection(legacyOrRawValue: name) != nil: page = .settings
         case let name? where plans.contains(name): page = .detail(name)
         case let name? where prepaid.contains(name): page = .prepaid
         default: return nil
@@ -4687,12 +4857,18 @@ struct DemoPlace {
 // `pool/<id>` and `settings`; anything else opens the dashboard.
 enum AppLink: Equatable {
     case dashboard, settings, notch
+    case settingsSection(SettingsSection)
     case pool(String)
 
     init?(_ url: URL) {
         guard url.scheme == "aiusage-dashboard" else { return nil }
         switch url.host {
-        case "settings": self = .settings
+        case "settings":
+            if url.pathComponents.count == 2, let section = SettingsSection(legacyOrRawValue: url.lastPathComponent) {
+                self = .settingsSection(section)
+            } else {
+                self = .settings
+            }
         case "notch": self = .notch
         case "pool" where url.pathComponents.count == 2 && url.lastPathComponent.range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil:
             self = .pool(url.lastPathComponent)

@@ -650,7 +650,7 @@ test("usePreferences resists corrupted storage, Safari private throws, same-tick
   // Pure parser torture against malformed/hostile JSON payloads.
   for (const raw of [null, "", "{bad", "null", "42", "[]", "\"str\""]) {
     assert.deepEqual(parseStoredPreferences(raw), {
-      warningThreshold: 70,
+      warningThreshold: 80,
       hiddenProviders: [],
       shortcutsEnabled: true,
       showPace: true,
@@ -664,7 +664,7 @@ test("usePreferences resists corrupted storage, Safari private throws, same-tick
       shortcutsEnabled: false,
     })),
     {
-      warningThreshold: 70,
+      warningThreshold: 80,
       hiddenProviders: ["codex", "claude"],
       showPace: true,
       shortcutsEnabled: false,
@@ -696,7 +696,7 @@ test("usePreferences resists corrupted storage, Safari private throws, same-tick
   const clearEvent = Object.assign(new Event("storage"), { key: null, storageArea: env.localStorage });
   env.win.dispatchEvent(clearEvent);
   const reset = env.render();
-  assert.equal(reset.warningThreshold, 70);
+  assert.equal(reset.warningThreshold, 80);
   assert.deepEqual(reset.hiddenProviders, []);
   assert.equal(reset.showPace, true);
 
@@ -706,7 +706,7 @@ test("usePreferences resists corrupted storage, Safari private throws, same-tick
     key: "ai-usage-dashboard.preferences.v1",
     storageArea: {},
   }));
-  assert.equal(env.render().warningThreshold, 70);
+  assert.equal(env.render().warningThreshold, 80);
 });
 
 test("usePreferences works in memory when Safari private mode blocks localStorage getter", t => {

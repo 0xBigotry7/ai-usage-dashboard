@@ -50,11 +50,11 @@ const SETTINGS = { mode: ["auto", "on", "off"], method: ["default", "active", "p
 // Extra env keys outside desktop-sources.json that affect a provider's output
 // or endpoint, so editing ~/.usage-hub/env immediately resets its refresh clock.
 const EXTRA_REVISION_KEYS = {
-  antigravity: ["USAGE_HUB_ANTIGRAVITY_PLAN"],
+  antigravity: ["USAGE_HUB_ANTIGRAVITY_PLAN", "USAGE_HUB_ANTIGRAVITY_LOG_ESTIMATE"],
   claude: ["USAGE_HUB_CLAUDE_LOG_ESTIMATE"],
   codex: ["USAGE_HUB_CODEX_LOG_ESTIMATE"],
   "github-copilot": ["GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT"],
-  kimi: ["KIMI_CODE_BASE_URL", "KIMI_CODE_HOME"],
+  kimi: ["KIMI_CODE_BASE_URL", "KIMI_CODE_HOME", "USAGE_HUB_KIMI_LOG_ESTIMATE"],
 };
 
 // What is wrong with a source's own entry, in words for its card.

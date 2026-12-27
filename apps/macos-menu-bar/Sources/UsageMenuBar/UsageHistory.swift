@@ -337,6 +337,74 @@ struct HistoryRangeSummary: Equatable {
     let resetCount: Int
 }
 
+struct HistoryCycleBand: Identifiable, Equatable, Sendable {
+    let id: String
+    let start: Date
+    let end: Date
+    let shaded: Bool
+}
+
+// Alternating atmospheric shading across consecutive reset cycles so Cycle 1 ->
+// Cycle 2 -> Current Cycle reads at a glance without heavy borders. Anchoring
+// parity from the latest cycle keeps the active cycle clear and avoids flipping
+// visible bands as older resets age off the left edge.
+func historyCycleBands(
+    resets: [HistoryResetMarker],
+    start: Date,
+    end: Date,
+    primaryOnly: Bool
+) -> [HistoryCycleBand] {
+    guard end > start else { return [] }
+    let candidates = resets
+        .filter { (!primaryOnly || $0.series.level == 0) && $0.point.date > start && $0.point.date < end }
+        .map(\.point.date)
+        .sorted()
+    guard !candidates.isEmpty else { return [] }
+
+    var boundaries: [Date] = [start]
+    for date in candidates {
+        // Collapse near-simultaneous resets (e.g. two pools resetting together)
+        // or micro-slivers right on the left edge into a single clean boundary.
+        if let last = boundaries.last, date.timeIntervalSince(last) <= 60 { continue }
+        boundaries.append(date)
+    }
+    guard boundaries.count >= 2 else { return [] }
+    boundaries.append(end)
+
+    let cycleCount = boundaries.count - 1
+    return (0..<cycleCount).map { index in
+        let fromEnd = cycleCount - 1 - index
+        return HistoryCycleBand(
+            id: "cycle#\(index)#\(Int(boundaries[index].timeIntervalSince1970))",
+            start: boundaries[index],
+            end: boundaries[index + 1],
+            shaded: !fromEnd.isMultiple(of: 2)
+        )
+    }
+}
+
+// Hover tolerance around a Reset Beacon (~1.8% of the visible plot span, never
+// narrower than the range's pointer reach) so beacons are effortless to inspect
+// across 24-hour, 7-day, and multi-month charts.
+func historyResetHoverReach(range: HistoryRange, span: TimeInterval) -> TimeInterval {
+    let safeSpan = span.isFinite ? max(0, span) : 0
+    return max(range.reach, safeSpan * 0.018)
+}
+
+// Nearest reset marker for a specific series within the hover tolerance.
+func historyNearbyReset(
+    for seriesID: String,
+    at date: Date,
+    resets: [HistoryResetMarker],
+    reach: TimeInterval
+) -> HistoryResetMarker? {
+    guard reach.isFinite, reach >= 0 else { return nil }
+    return resets
+        .filter { $0.series.id == seriesID }
+        .min { abs($0.point.date.timeIntervalSince(date)) < abs($1.point.date.timeIntervalSince(date)) }
+        .flatMap { abs($0.point.date.timeIntervalSince(date)) <= reach ? $0 : nil }
+}
+
 // Compute the X-axis start date. For `.all`, frame around the earliest real
 // point so a collector with < 30 days of data fills the full chart width.
 func historyDomainStart(range: HistoryRange, series: [HistorySeries], end: Date) -> Date {
@@ -522,7 +590,7 @@ struct HistoryChart: View {
             } else {
                 chart(geometry, active: active, start: start, end: end).frame(height: height)
             }
-            legend(active: active, hasResets: !geometry.resets.isEmpty)
+            legend(active: active, resetTint: resetLegendTint(geometry.resets))
         }
     }
 
@@ -579,15 +647,137 @@ struct HistoryChart: View {
         }
     }
 
+    private func resetLegendTint(_ resets: [HistoryResetMarker]) -> Color? {
+        resets.first(where: { $0.series.level == 0 })?.series.color ?? resets.first?.series.color
+    }
+
+    @ChartContentBuilder
+    private func cycleBandMarks(_ bands: [HistoryCycleBand], dark: Bool) -> some ChartContent {
+        ForEach(bands.filter(\.shaded)) { band in
+            RectangleMark(
+                xStart: .value("Cycle Start", band.start),
+                xEnd: .value("Cycle End", band.end),
+                yStart: .value("Left", 0.0),
+                yEnd: .value("Left", 100.0)
+            )
+            .foregroundStyle(Color.primary.opacity(dark ? 0.028 : 0.022))
+            .accessibilityHidden(true)
+        }
+    }
+
+    @ChartContentBuilder
+    private func resetBeaconBeams(
+        _ resets: [HistoryResetMarker],
+        activeCount: Int,
+        dark: Bool
+    ) -> some ChartContent {
+        ForEach(resets) { reset in
+            let isPrimary = activeCount == 1 || reset.series.level == 0
+            let opacityScale = isPrimary ? 1.0 : reset.series.opacity
+            let color = reset.series.color
+            let topLeft = reset.point.left
+            if topLeft > 0 {
+                // Soft outer luminous glow beam rising from baseline to the reset crest.
+                RectangleMark(
+                    x: .value("Time", reset.point.date),
+                    yStart: .value("Left", 0.0),
+                    yEnd: .value("Left", topLeft),
+                    width: .fixed(isPrimary ? 7 : 5)
+                )
+                .cornerRadius(isPrimary ? 3.5 : 2.5)
+                .foregroundStyle(
+                    LinearGradient(
+                        stops: [
+                            .init(color: color.opacity(0.0), location: 0.0),
+                            .init(color: color.opacity((dark ? 0.09 : 0.07) * opacityScale), location: 0.52),
+                            .init(color: color.opacity((dark ? 0.24 : 0.18) * opacityScale), location: 1.0),
+                        ],
+                        startPoint: .bottom,
+                        endPoint: .top
+                    )
+                )
+                .accessibilityHidden(true)
+
+                // Crisp inner hairline (0.0 -> 0.14 -> 0.48 rising to the beacon jewel).
+                RectangleMark(
+                    x: .value("Time", reset.point.date),
+                    yStart: .value("Left", 0.0),
+                    yEnd: .value("Left", topLeft),
+                    width: .fixed(isPrimary ? 1.5 : 1.1)
+                )
+                .cornerRadius(0.75)
+                .foregroundStyle(
+                    LinearGradient(
+                        stops: [
+                            .init(color: color.opacity(0.0), location: 0.0),
+                            .init(color: color.opacity(0.14 * opacityScale), location: 0.48),
+                            .init(color: color.opacity(0.48 * opacityScale), location: 1.0),
+                        ],
+                        startPoint: .bottom,
+                        endPoint: .top
+                    )
+                )
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ChartContentBuilder
+    private func resetBeaconDots(
+        _ resets: [HistoryResetMarker],
+        activeCount: Int,
+        dark: Bool
+    ) -> some ChartContent {
+        ForEach(resets) { reset in
+            let isPrimary = activeCount == 1 || reset.series.level == 0
+            PointMark(x: .value("Time", reset.point.date), y: .value("Left", reset.point.left))
+                .symbol {
+                    ResetBeaconDot(
+                        color: reset.series.color.opacity(isPrimary ? 1.0 : reset.series.opacity),
+                        dark: dark,
+                        diameter: isPrimary ? 7.5 : 6.2,
+                        haloScale: isPrimary ? 2.0 : 1.85
+                    )
+                }
+        }
+    }
+
     private func chart(_ geometry: HistoryPlotGeometry, active: [HistorySeries], start: Date, end: Date) -> some View {
         let dark = colorScheme == .dark
         let span = end.timeIntervalSince(start)
         let runs = displayRuns(from: geometry)
+        let cycleBands = historyCycleBands(
+            resets: geometry.resets,
+            start: start,
+            end: end,
+            primaryOnly: active.count > 1
+        )
+        let resetReach = historyResetHoverReach(range: range, span: span)
         let hoveredReadings: [(HistorySeries, HistoryPoint)] = pointed.map { date in
-            active.compactMap { line in nearest(line, to: date).map { (line, $0) } }
+            active.compactMap { line in
+                if let point = nearest(line, to: date) {
+                    return (line, point)
+                }
+                if let reset = historyNearbyReset(for: line.id, at: date, resets: geometry.resets, reach: resetReach) {
+                    return (line, reset.point)
+                }
+                return nil
+            }
         } ?? []
+        let hoveredResets: [String: HistoryResetMarker] = pointed.map { date in
+            var matched: [String: HistoryResetMarker] = [:]
+            for (line, _) in hoveredReadings {
+                if let reset = historyNearbyReset(for: line.id, at: date, resets: geometry.resets, reach: resetReach) {
+                    matched[line.id] = reset
+                }
+            }
+            return matched
+        } ?? [:]
 
         return Chart {
+            // Ultra-subtle alternating cycle-band shading behind consecutive reset cycles.
+            cycleBandMarks(cycleBands, dark: dark)
+
             // Subtle alert threshold guide.
             RuleMark(y: .value("Alert", alertLeft))
                 .foregroundStyle(gaugeAlertColor.opacity(dark ? 0.52 : 0.60))
@@ -618,24 +808,8 @@ struct HistoryChart: View {
                 }
             }
 
-            // Crisp faint vertical renewal step at quota resets.
-            ForEach(geometry.resets) { reset in
-                LineMark(
-                    x: .value("Time", reset.point.date),
-                    y: .value("Left", reset.previous.left),
-                    series: .value("Reset", reset.id)
-                )
-                .foregroundStyle(reset.series.color.opacity(dark ? 0.34 : 0.28))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2.5]))
-
-                LineMark(
-                    x: .value("Time", reset.point.date),
-                    y: .value("Left", reset.point.left),
-                    series: .value("Reset", reset.id)
-                )
-                .foregroundStyle(reset.series.color.opacity(dark ? 0.34 : 0.28))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2.5]))
-            }
+            // Soft luminous vertical gradient beams rising to each quota reset beacon.
+            resetBeaconBeams(geometry.resets, activeCount: active.count, dark: dark)
 
             // Continuous silky monotone curves (seamless across Mac sleep intervals).
             ForEach(runs) { run in
@@ -660,13 +834,8 @@ struct HistoryChart: View {
                 }
             }
 
-            // Crisp reset diamonds marking quota renewals.
-            ForEach(geometry.resets) { reset in
-                PointMark(x: .value("Time", reset.point.date), y: .value("Left", reset.point.left))
-                    .symbol(.diamond)
-                    .symbolSize(26)
-                    .foregroundStyle(reset.series.color.opacity(0.95))
-            }
+            // Glowing white-core jewel dots crowning each Reset Beacon.
+            resetBeaconDots(geometry.resets, activeCount: active.count, dark: dark)
 
             // Hover crosshair + glowing point halos + glass tooltip card.
             if let pointed {
@@ -679,16 +848,23 @@ struct HistoryChart: View {
                         spacing: 4,
                         overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
                     ) {
-                        readings(at: pointed, found: hoveredReadings)
+                        readings(at: pointed, found: hoveredReadings, nearbyResets: hoveredResets)
                     }
 
                 ForEach(hoveredReadings, id: \.0.id) { line, point in
-                    PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
-                        .foregroundStyle(line.color.opacity(dark ? 0.32 : 0.24))
-                        .symbolSize(130)
-                    PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
-                        .foregroundStyle(line.color)
-                        .symbolSize(34)
+                    if let reset = hoveredResets[line.id], reset.point.date == point.date {
+                        PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
+                            .symbol {
+                                ResetBeaconDot(color: line.color, dark: dark, diameter: 8.5, haloScale: 2.3)
+                            }
+                    } else {
+                        PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
+                            .foregroundStyle(line.color.opacity(dark ? 0.32 : 0.24))
+                            .symbolSize(130)
+                        PointMark(x: .value("Time", point.date), y: .value("Left", point.left))
+                            .foregroundStyle(line.color)
+                            .symbolSize(34)
+                    }
                 }
             }
         }
@@ -802,12 +978,26 @@ struct HistoryChart: View {
     }
 
     // Glass tooltip card that tracks the pointer cleanly.
-    private func readings(at date: Date, found: [(HistorySeries, HistoryPoint)]) -> some View {
+    private func readings(
+        at date: Date,
+        found: [(HistorySeries, HistoryPoint)],
+        nearbyResets: [String: HistoryResetMarker] = [:]
+    ) -> some View {
         let dark = colorScheme == .dark
         return VStack(alignment: .leading, spacing: 3) {
-            Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(AppLanguage.current.locale)))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                if !nearbyResets.isEmpty {
+                    Text("·")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                    Text(tr("Quota reset"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
             if found.isEmpty {
                 Text(tr("No reading at this time"))
                     .font(.system(size: 10))
@@ -815,10 +1005,29 @@ struct HistoryChart: View {
             }
             ForEach(found, id: \.0.id) { line, point in
                 HStack(spacing: 6) {
-                    Circle().fill(line.color).frame(width: 6, height: 6)
+                    if nearbyResets[line.id] != nil {
+                        ResetBeaconDot(color: line.color, dark: dark, diameter: 6, haloScale: 1.5)
+                            .frame(width: 6, height: 6)
+                    } else {
+                        Circle().fill(line.color).frame(width: 6, height: 6)
+                    }
                     Text(line.label)
                         .foregroundStyle(.primary.opacity(0.9))
                     Spacer(minLength: 8)
+                    if let reset = nearbyResets[line.id] {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 8, weight: .bold))
+                            Text("+\(formatPercent(reset.jump))")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(line.color)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(line.color.opacity(dark ? 0.18 : 0.13)))
+                        .overlay(Capsule().strokeBorder(line.color.opacity(dark ? 0.30 : 0.22), lineWidth: 0.75))
+                    }
                     Text(formatPercent(point.left))
                         .fontWeight(.semibold)
                         .monospacedDigit()
@@ -838,7 +1047,7 @@ struct HistoryChart: View {
         .fixedSize()
     }
 
-    private func legend(active: [HistorySeries], hasResets: Bool) -> some View {
+    private func legend(active: [HistorySeries], resetTint: Color?) -> some View {
         let dark = colorScheme == .dark
         let visibleSeries = series.filter { !$0.points.isEmpty }
         let activeIDs = Set(active.map(\.id))
@@ -897,11 +1106,10 @@ struct HistoryChart: View {
             }
             .padding(.vertical, 3)
 
-            if hasResets {
+            if let resetTint {
                 HStack(spacing: 4) {
-                    Image(systemName: "diamond.fill")
-                        .font(.system(size: 6))
-                        .foregroundStyle(.secondary)
+                    ResetBeaconDot(color: resetTint, dark: dark, diameter: 6.5, haloScale: 1.75)
+                        .frame(width: 11, height: 11)
                     Text(tr("Quota reset"))
                 }
                 .padding(.vertical, 3)
@@ -909,6 +1117,47 @@ struct HistoryChart: View {
         }
         .font(.system(size: 10))
         .foregroundStyle(.secondary)
+    }
+}
+
+// Luminous white-core jewel dot shared by the chart's Reset Beacon and legend,
+// harmonizing with BurnRings' signature Pace Bead: soft radial glow halo +
+// saturated jewel ring + crisp white core.
+private struct ResetBeaconDot: View {
+    let color: Color
+    let dark: Bool
+    var diameter: CGFloat = 7.5
+    var haloScale: CGFloat = 2.0
+
+    var body: some View {
+        let halo = diameter * haloScale
+        let core = diameter * 0.46
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: color.opacity(dark ? 0.44 : 0.30), location: 0.0),
+                            .init(color: color.opacity(dark ? 0.16 : 0.10), location: 0.52),
+                            .init(color: color.opacity(0.0), location: 1.0),
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: halo / 2
+                    )
+                )
+                .frame(width: halo, height: halo)
+            Circle()
+                .fill(color)
+                .frame(width: diameter, height: diameter)
+                .shadow(color: color.opacity(dark ? 0.45 : 0.25), radius: 2.5)
+            Circle()
+                .fill(Color.white)
+                .frame(width: core, height: core)
+        }
+        .frame(width: halo, height: halo)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

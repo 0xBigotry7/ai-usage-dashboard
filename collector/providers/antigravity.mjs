@@ -2,6 +2,10 @@ import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
 import { clampPercent, clientEnvironment, killTool, notAProgram, providerError, toIsoTime, TOOL_PROCESS } from "../shared.mjs";
 import { sanitizeErrorText, stripTerminalStyling } from "../provider-refresh.mjs";
+import {
+  estimateAntigravitySessionLogTokenEstimates,
+  preferredLocalTokenUsage,
+} from "../local-token-logs.mjs";
 
 const ANTIGRAVITY = {
   id: "antigravity", name: "Antigravity", shortName: "AG", accent: "#94b9ff",
@@ -160,6 +164,53 @@ function needsSetup(message, updatedAt) {
   };
 }
 
+// Only the default local CLI account owns ~/.gemini/antigravity-cli/conversations.
+// Remote snapshots, saved quota files, and extra accounts must never claim these logs.
+function isDefaultLocalCliAccount(provider, env) {
+  if (!provider || provider.sourceKind !== "cli") return false;
+  if (
+    provider.accountKey ||
+    provider.accountSlot === "remote" ||
+    String(provider.id || "").includes("--")
+  ) {
+    return false;
+  }
+  if (env?.USAGE_HUB_ANTIGRAVITY_ACCOUNT?.trim() || env?.USAGE_HUB_ACCOUNT_KEY?.trim()) {
+    return false;
+  }
+  return true;
+}
+
+export async function withAntigravityLocalTokens(
+  provider,
+  env = process.env,
+  { now = Date.now() } = {},
+) {
+  if (!isDefaultLocalCliAccount(provider, env)) {
+    return {
+      ...provider,
+      tokenUsage: provider.tokenUsage ?? null,
+      tokenEstimates: Array.isArray(provider.tokenEstimates) ? provider.tokenEstimates : [],
+    };
+  }
+  let logEstimates = [];
+  try {
+    logEstimates = await estimateAntigravitySessionLogTokenEstimates(env, {
+      now,
+      windows: provider.windows,
+    });
+  } catch (error) {
+    console.warn(
+      `Antigravity session-log token estimate failed: ${sanitizeErrorText(error?.message) || "unknown error"}`,
+    );
+  }
+  return {
+    ...provider,
+    tokenUsage: preferredLocalTokenUsage(logEstimates),
+    tokenEstimates: logEstimates,
+  };
+}
+
 export async function collectAntigravityUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const binary = env.USAGE_HUB_AGY_BIN?.trim();
@@ -167,7 +218,8 @@ export async function collectAntigravityUsage(env = process.env) {
   try {
     // `agy usage` does not say which Google AI plan the account is on.
     const plan = env.USAGE_HUB_ANTIGRAVITY_PLAN?.trim().slice(0, 40) || null;
-    return { ...normalizeAntigravityUsage(await runUsage(binary, env), updatedAt), plan };
+    const provider = { ...normalizeAntigravityUsage(await runUsage(binary, env), updatedAt), plan };
+    return await withAntigravityLocalTokens(provider, env);
   } catch (error) {
     const wrongPath = notAProgram(error, "USAGE_HUB_AGY_BIN");
     return wrongPath ? needsSetup(wrongPath, updatedAt) : providerError(ANTIGRAVITY, error, SOURCE, updatedAt);

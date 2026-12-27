@@ -12,7 +12,7 @@ export type DashboardPreferences = {
 };
 
 const DEFAULT_PREFERENCES: DashboardPreferences = {
-  warningThreshold: 70,
+  warningThreshold: 80,
   hiddenProviders: [],
   shortcutsEnabled: true,
   showPace: true,

@@ -67,23 +67,36 @@ enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
 // the glass plate a section sits on, and the small controls the rows use.
 // The page itself, which owns the state these bind to, is in MenuBarPanel.
 
-// The groups of the settings page, in the order they are listed. General
-// holds the alerts, launch at login, the League and updates; the card order is
-// part of Appearance; the notch panel, the menu bar item and the desktop widget are
-// all under Other places, being other ways of showing the same cards.
+// The groups of the settings page, in the order they are listed:
+// General (basics, alerts & notifications, updates, about),
+// Display (appearance, menu bar & notch, card order, advanced display),
+// Sync & Privacy (network mode, online features, cloud sync),
+// and Sources (collector status & per-provider connections).
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, appearance, otherPlaces, sources
+    case general, display, sync, sources
+
+    // Legacy compatibility aliases so existing deep links, demo flags, and tests
+    // referencing `.appearance` or `.otherPlaces` continue to resolve to `.display`.
+    static let appearance: SettingsSection = .display
+    static let otherPlaces: SettingsSection = .display
 
     // The narrowest page that has room for the list beside a group.
     static let sideBySideWidth: CGFloat = 700
 
     var id: String { rawValue }
 
+    init?(legacyOrRawValue raw: String) {
+        switch raw {
+        case "appearance", "otherPlaces": self = .display
+        default: self.init(rawValue: raw)
+        }
+    }
+
     var title: String {
         switch self {
         case .general: return tr("General")
-        case .appearance: return tr("Appearance")
-        case .otherPlaces: return tr("Other places")
+        case .display: return tr("Display")
+        case .sync: return tr("Sync & Privacy")
         case .sources: return tr("Sources")
         }
     }
@@ -91,8 +104,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: return "gearshape"
-        case .appearance: return "paintpalette"
-        case .otherPlaces: return "macwindow.on.rectangle"
+        case .display: return "macwindow.on.rectangle"
+        case .sync: return "lock.shield"
         case .sources: return "cable.connector.horizontal"
         }
     }
@@ -100,8 +113,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .general: return PageTint.general
-        case .appearance: return PageTint.appearance
-        case .otherPlaces: return PageTint.otherPlaces
+        case .display: return PageTint.display
+        case .sync: return PageTint.sync
         case .sources: return PageTint.sources
         }
     }
@@ -391,7 +404,123 @@ struct LanguageMenu: NSViewRepresentable {
     }
 }
 
-// The share of a limit at which it turns red and, with alerts on, notifies.
+// Generic native macOS pull-down menu (same reliable NSPopUpButton pattern as
+// LanguageMenu) so compact dropdown controls work identically inside both the
+// dashboard window and 640px menu bar popovers without wrapping across locales.
+struct SettingsPullDownMenu<Value: Equatable>: NSViewRepresentable {
+    let options: [Value]
+    @Binding var selection: Value
+    let title: (Value) -> String
+    let accessibilityLabel: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(options: options, selection: $selection) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        button.setAccessibilityLabel(accessibilityLabel)
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.options = options
+        context.coordinator.selection = $selection
+        button.setAccessibilityLabel(accessibilityLabel)
+        let current = options.first(where: { $0 == selection }) ?? options.first
+        let menu = NSMenu()
+        menu.addItem(withTitle: current.map(title) ?? "", action: nil, keyEquivalent: "")
+        for (index, option) in options.enumerated() {
+            let item = NSMenuItem(title: title(option), action: #selector(Coordinator.picked(_:)), keyEquivalent: "")
+            item.target = context.coordinator
+            item.representedObject = index
+            item.state = option == current ? .on : .off
+            menu.addItem(item)
+        }
+        let direction: NSUserInterfaceLayoutDirection = context.environment.layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        menu.userInterfaceLayoutDirection = direction
+        button.userInterfaceLayoutDirection = direction
+        button.menu = menu
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
+        nsView.intrinsicContentSize
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var options: [Value]
+        var selection: Binding<Value>
+
+        init(options: [Value], selection: Binding<Value>) {
+            self.options = options
+            self.selection = selection
+        }
+
+        @objc func picked(_ item: NSMenuItem) {
+            if let index = item.representedObject as? Int, options.indices.contains(index) {
+                selection.wrappedValue = options[index]
+            }
+        }
+    }
+}
+
+// Remaining-quota alert threshold mapping.
+// Stored seamlessly in `usage-menu.notification-threshold` as used = 100 - remaining
+// so existing preferences (e.g. 80 used -> 20% remaining) require zero migration.
+enum AlertThreshold {
+    static let remainingOptions = Array(stride(from: 5, through: 50, by: 5))
+    static let defaultRemaining = 20
+    static let defaultUsed = 80
+
+    static func remaining(fromUsed used: Int) -> Int {
+        min(50, max(5, 100 - used))
+    }
+
+    static func used(fromRemaining remaining: Int) -> Int {
+        100 - min(50, max(5, remaining))
+    }
+}
+
+// 3-preset glass opacity choices mapping cleanly onto the existing `glassTint`
+// Double preference (`0...0.2`) with nearest-preset fallback for legacy values.
+enum GlassTintPreset: String, CaseIterable, Identifiable, Sendable {
+    case subtle
+    case standard
+    case frosted
+
+    var id: String { rawValue }
+
+    var value: Double {
+        switch self {
+        case .subtle: return 0.02
+        case .standard: return 0.075
+        case .frosted: return 0.16
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .subtle: return tr("Subtle")
+        case .standard: return tr("Standard")
+        case .frosted: return tr("Frosted")
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .subtle: return tr("Clearer card glass")
+        case .standard: return tr("Balanced card glass")
+        case .frosted: return tr("More opaque frosted card glass")
+        }
+    }
+
+    static func closest(to tint: Double) -> GlassTintPreset {
+        guard tint.isFinite else { return .standard }
+        return allCases.min { abs($0.value - tint) < abs($1.value - tint) } ?? .standard
+    }
+}
+
+// The remaining quota share at which a limit turns red and, with alerts on, notifies.
 // Step it with the buttons, or scroll over the number.
 struct AlertThresholdStepper: View {
     let value: Int
@@ -420,12 +549,12 @@ struct AlertThresholdStepper: View {
             }
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
             .onHover { scroll.hovering = $0 }
-            .help(tr("A limit turns red once this much of it is used. Scroll here to change it."))
+            .help(tr("A limit turns red when remaining quota drops to this level. Scroll here to change it."))
         }
         // One adjustable element: pressing a merged group would step it down.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tr("Alert when used"))
-        .accessibilityValue(tr("%d percent used", value))
+        .accessibilityLabel(tr("Alert when remaining drops to"))
+        .accessibilityValue(tr("%d percent remaining", value))
         .accessibilityAdjustableAction { direction in step(direction == .increment ? 1 : -1) }
         .onAppear {
             scroll.apply = { delta in
@@ -501,209 +630,86 @@ struct CardOrderList: View {
     }
 }
 
-// Privacy & network mode summary row inside Settings › General.
+// Inline 3-way network mode switcher inside Settings › Sync & Privacy.
 struct PrivacyNetworkModeSettingsView: View {
     let mode: PrivacyNetworkMode
-    let openModePicker: () -> Void
+    let isDemo: Bool
+    let onSelectMode: (PrivacyNetworkMode) -> Void
+    let openCompareModes: () -> Void
+    let openInspector: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+
+    private func compactTitle(for option: PrivacyNetworkMode) -> String {
+        switch option {
+        case .localOnly: return tr("Local Only")
+        case .localAndFeeds: return tr("Live Feeds")
+        case .cloudSync: return tr("Cloud Sync")
+        }
+    }
 
     var body: some View {
         let dark = colorScheme == .dark
-        HStack(alignment: .center, spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(mode.tint.opacity(dark ? 0.2 : 0.13))
-                Image(systemName: mode.symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(mode.tint)
-            }
-            .frame(width: 28, height: 28)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(mode.title)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(mode.tint.opacity(dark ? 0.2 : 0.13))
+                    Image(systemName: mode.symbol)
                         .font(.system(size: 13, weight: .semibold))
-                    Text(mode.badge)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(mode == .localAndFeeds ? Color.accentColor : Color.secondary)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule().fill(
-                                mode == .localAndFeeds
-                                    ? Color.accentColor.opacity(dark ? 0.2 : 0.12)
-                                    : Color.primary.opacity(dark ? 0.08 : 0.055)
-                            )
-                        )
+                        .foregroundStyle(mode.tint)
                 }
-                Text(mode.footnote)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 28, height: 28)
+
+                ChoiceStrip(
+                    options: PrivacyNetworkMode.allCases,
+                    selected: mode,
+                    title: compactTitle,
+                    help: \.summary,
+                    choose: { chosen in
+                        guard chosen != mode else { return }
+                        onSelectMode(chosen)
+                    }
+                )
+                .disabled(isDemo)
+
+                Spacer(minLength: 0)
             }
 
-            Spacer(minLength: 8)
+            Text(mode.footnote)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
-            Button(tr("Change mode…")) {
-                openModePicker()
+            HStack(spacing: 12) {
+                Button {
+                    openInspector()
+                } label: {
+                    Label(tr("Inspect outbound data"), systemImage: "doc.text.magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer(minLength: 8)
+
+                QuietLink(tr("Compare modes…")) {
+                    openCompareModes()
+                }
+                .font(.system(size: 11))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
     }
 }
 
-// Opt-in Cloud Sync & Multi-Device section inside Settings › General.
-struct CloudSyncSettingsView: View {
-    private enum AuthChannel: String, CaseIterable, Identifiable {
-        case recoveryCode, emailOtp
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .recoveryCode: return tr("Recovery Code")
-            case .emailOtp: return tr("Email 6-Digit Code")
-            }
-        }
-    }
-
-    private enum SetupMode: String, CaseIterable, Identifiable {
-        case create, link
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .create: return tr("Create account")
-            case .link: return tr("Link existing")
-            }
-        }
-    }
-
-    private enum OAuthProvider: String, Identifiable {
-        case github, google
-        var id: String { rawValue }
-        var name: String {
-            switch self {
-            case .github: return "GitHub"
-            case .google: return "Google"
-            }
-        }
-    }
-
-    @ObservedObject var client: CloudSyncClient
+// Reusable one-time recovery code callout shared between the connect sheet and settings card.
+struct CloudSyncRecoveryCodeCallout: View {
+    let code: String
+    let dismiss: () -> Void
     @Environment(\.colorScheme) private var colorScheme
-    @State private var channel: AuthChannel = .recoveryCode
-    @State private var mode: SetupMode = .create
-    @State private var handleInput = ""
-    @State private var deviceNameInput = ProcessInfo.processInfo.arguments.contains("--demo") ? "MacBook Pro" : CloudSyncClient.defaultDeviceName
-    @State private var recoveryCodeInput = ""
-    @State private var emailInput = ""
-    @State private var emailHandleInput = ""
-    @State private var emailCodeInput = ""
-    @State private var activeOAuth: OAuthProvider?
-    @State private var oauthHandoffCode = ""
     @State private var copiedCode = false
-    @State private var confirmDelete = false
-    @State private var showInspector = false
-
-    private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
-    private var defaultDevicePlaceholder: String { isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName }
-
-    init(client: CloudSyncClient = .shared) {
-        self.client = client
-    }
 
     var body: some View {
         let dark = colorScheme == .dark
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(PageTint.history)
-                    .padding(.top, 1)
-                Text(tr("Optional. Syncs only sanitized daily token totals and hourly quota history across your devices and links your BurnBoard rank. Prompts, file paths, and API keys never leave this Mac."))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let code = client.pendingRecoveryCode {
-                recoveryCodeCallout(code, dark: dark)
-            }
-
-            if !client.serviceAvailable {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "cloud.slash")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Text(tr("Cloud Sync is not available on this collector version yet."))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 6)
-                        Button(tr("Retry")) {
-                            Task { await client.refreshStatus() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(client.isLoading)
-                    }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
-
-                    inspectOutboundButton
-                }
-            } else if client.status.connected {
-                connectedView(dark: dark)
-            } else {
-                disconnectedForm(dark: dark)
-            }
-
-            if let info = client.infoMessage, !info.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(PageTint.payAsYouGo)
-                    Text(info)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if let error = client.errorMessage, !error.isEmpty {
-                SettingsIssue(error)
-            }
-        }
-        .task {
-            await client.refreshStatus()
-        }
-        .sheet(isPresented: $showInspector) {
-            OutboundInspectorView(isDemo: isDemo)
-                .environment(\.locale, AppLanguage.current.locale)
-                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
-        }
-        .alert(tr("Delete your cloud account?"), isPresented: $confirmDelete) {
-            Button(tr("Cancel"), role: .cancel) {}
-            Button(tr("Delete"), role: .destructive) {
-                Task { await client.deleteAccount() }
-            }
-        } message: {
-            Text(tr("This permanently removes your synced history and linked devices from the cloud. Local logs on this Mac are untouched."))
-        }
-    }
-
-    private var inspectOutboundButton: some View {
-        Button {
-            showInspector = true
-        } label: {
-            Label(tr("Inspect outbound data"), systemImage: "doc.text.magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-    }
-
-    private func recoveryCodeCallout(_ code: String, dark: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "key.fill")
@@ -712,12 +718,10 @@ struct CloudSyncSettingsView: View {
                 Text(tr("Save your recovery sync code"))
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Button(tr("I have saved it")) {
-                    client.dismissRecoveryCode()
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                Button(tr("I have saved it"), action: dismiss)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             Text(tr("Shown once. Keep it somewhere safe to link another device to this account."))
                 .font(.system(size: 11))
@@ -753,37 +757,441 @@ struct CloudSyncSettingsView: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.opacity(dark ? 0.14 : 0.09)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
     }
+}
 
-    private func disconnectedForm(dark: Bool) -> some View {
+// Opt-in Cloud Sync & Multi-Device section inside Settings › Sync & Privacy.
+// Collapses disconnected auth setup into one clean summary row + Connect sheet;
+// shows inline status, devices, toggles, and account actions once connected.
+struct CloudSyncSettingsView: View {
+    @ObservedObject var client: CloudSyncClient
+    var localOnlyActive = false
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showConnectSheet = false
+    @State private var confirmDelete = false
+
+    private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+
+    init(client: CloudSyncClient = .shared, localOnlyActive: Bool = false) {
+        self.client = client
+        self.localOnlyActive = localOnlyActive
+    }
+
+    var body: some View {
+        let dark = colorScheme == .dark
         VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 10) {
-                ChoiceStrip(
-                    options: AuthChannel.allCases,
-                    selected: channel,
-                    title: \.title,
-                    help: \.title,
-                    choose: {
-                        channel = $0
-                        client.errorMessage = nil
-                        client.infoMessage = nil
+            if let code = client.pendingRecoveryCode {
+                CloudSyncRecoveryCodeCallout(code: code) {
+                    client.dismissRecoveryCode()
+                }
+            }
+
+            if !client.serviceAvailable {
+                HStack(spacing: 8) {
+                    Image(systemName: "cloud.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text(tr("Cloud Sync is not available on this collector version yet."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button(tr("Retry")) {
+                        Task { await client.refreshStatus() }
                     }
-                )
-                .font(.system(size: 11.5))
-
-                Spacer(minLength: 6)
-
-                inspectOutboundButton
-            }
-
-            if channel == .recoveryCode {
-                recoveryCodeChannelView(dark: dark)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(client.isLoading)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+            } else if client.status.connected {
+                connectedView(dark: dark)
             } else {
-                emailOtpChannelView(dark: dark)
+                disconnectedSummaryRow(dark: dark)
             }
 
-            if client.providers.hasOAuthProviders {
-                oauthProvidersSection(dark: dark)
+            if let info = client.infoMessage, !info.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(info)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+
+            if let error = client.errorMessage, !error.isEmpty {
+                SettingsIssue(error)
+            }
+        }
+        .task {
+            await client.refreshStatus()
+        }
+        .sheet(isPresented: $showConnectSheet) {
+            CloudSyncConnectSheet(client: client, isDemo: isDemo)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        }
+        .alert(tr("Delete your cloud account?"), isPresented: $confirmDelete) {
+            Button(tr("Cancel"), role: .cancel) {}
+            Button(tr("Delete"), role: .destructive) {
+                Task { await client.deleteAccount() }
+            }
+        } message: {
+            Text(tr("This permanently removes your synced history and linked devices from the cloud. Local logs on this Mac are untouched."))
+        }
+    }
+
+    private func disconnectedSummaryRow(dark: Bool) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(PageTint.sync.opacity(dark ? 0.18 : 0.12))
+                Image(systemName: "icloud.and.arrow.up")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PageTint.sync)
+            }
+            .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Not connected"))
+                    .font(.system(size: 13, weight: .semibold))
+                Text(tr("Syncs sanitized daily totals and hourly quota history across devices."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(tr("Connect account…")) {
+                client.errorMessage = nil
+                client.infoMessage = nil
+                showConnectSheet = true
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+    }
+
+    private func connectedView(dark: Bool) -> some View {
+        let status = client.status
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle().fill(localOnlyActive && !status.autoSync ? Color.orange : Color.green).frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(status.displayHandle ?? "@—")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        if let name = status.deviceName, !name.isEmpty {
+                            Text("\(tr("This Mac")) · \(name)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
+                        }
+                    }
+                    Text(syncSubtitle(for: status.lastSyncedDate))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    Task { await client.syncNow() }
+                } label: {
+                    HStack(spacing: 5) {
+                        if client.isSyncing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        Text(client.isSyncing ? tr("Syncing…") : tr("Sync now"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(client.isSyncing || client.isMutating)
+            }
+
+            if !status.devices.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("Linked devices"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        ForEach(Array(status.devices.enumerated()), id: \.element.id) { index, device in
+                            if index > 0 { Divider().opacity(0.45) }
+                            HStack(spacing: 8) {
+                                Image(systemName: deviceSymbol(for: device.platform))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(device.isCurrent ? Color.accentColor : Color.secondary)
+                                    .frame(width: 16)
+                                Text(device.name)
+                                    .font(.system(size: 12, weight: device.isCurrent ? .semibold : .regular))
+                                    .lineLimit(1)
+                                if device.isCurrent {
+                                    Text(tr("This Mac"))
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.18 : 0.12)))
+                                }
+                                Spacer(minLength: 8)
+                                if let seen = device.lastSeenDate {
+                                    Text(tr("Last seen %@", relativeDeviceTime(seen)))
+                                        .font(.system(size: 10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+                }
+            }
+
+            SettingsRow(tr("Auto-sync in background")) {
+                Toggle(tr("Auto-sync in background"), isOn: Binding(
+                    get: { status.autoSync },
+                    set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
+                ))
+            }
+            if localOnlyActive && !status.autoSync {
+                Text(tr("Auto-sync paused while Local Only is active."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            SettingsRow(tr("Publish combined ranking to BurnBoard")) {
+                Toggle(tr("Publish combined ranking to BurnBoard"), isOn: Binding(
+                    get: { status.autoPublishLeague },
+                    set: { value in Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: value) } }
+                ))
+            }
+
+            Divider().opacity(0.45)
+
+            HStack(spacing: 10) {
+                Button(tr("Disconnect")) {
+                    Task { await client.disconnect() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(client.isMutating)
+
+                Spacer()
+
+                Button(tr("Delete cloud account"), role: .destructive) {
+                    confirmDelete = true
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11.5))
+                .foregroundStyle(alertText)
+                .disabled(client.isMutating)
+            }
+        }
+    }
+
+    private func deviceSymbol(for platform: String?) -> String {
+        let lower = (platform ?? "").lowercased()
+        if lower.contains("linux") || lower.contains("server") { return "server.rack" }
+        if lower.contains("win") { return "desktopcomputer" }
+        return "laptopcomputer"
+    }
+
+    private func syncSubtitle(for date: Date?) -> String {
+        guard let date else { return tr("Not synced yet") }
+        return tr("Last synced %@", relativeDeviceTime(date))
+    }
+
+    private func relativeDeviceTime(_ date: Date) -> String {
+        let seconds = max(0, Date().timeIntervalSince(date))
+        if seconds < 60 { return tr("Just now") }
+        return localDateTime(date)
+    }
+}
+
+// Dedicated Apple-HIG sheet for creating or linking a Cloud Sync account.
+struct CloudSyncConnectSheet: View {
+    private enum AuthChannel: String, CaseIterable, Identifiable {
+        case recoveryCode, emailOtp
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .recoveryCode: return tr("Recovery Code")
+            case .emailOtp: return tr("Email 6-Digit Code")
+            }
+        }
+    }
+
+    private enum SetupMode: String, CaseIterable, Identifiable {
+        case create, link
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .create: return tr("Create account")
+            case .link: return tr("Link existing")
+            }
+        }
+    }
+
+    private enum OAuthProvider: String, Identifiable {
+        case github, google
+        var id: String { rawValue }
+        var name: String {
+            switch self {
+            case .github: return "GitHub"
+            case .google: return "Google"
+            }
+        }
+    }
+
+    @ObservedObject var client: CloudSyncClient
+    let isDemo: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var channel: AuthChannel = .recoveryCode
+    @State private var mode: SetupMode = .create
+    @State private var handleInput = ""
+    @State private var deviceNameInput: String
+    @State private var recoveryCodeInput = ""
+    @State private var emailInput = ""
+    @State private var emailHandleInput = ""
+    @State private var emailCodeInput = ""
+    @State private var activeOAuth: OAuthProvider?
+    @State private var oauthHandoffCode = ""
+    @State private var showInspector = false
+
+    private var defaultDevicePlaceholder: String { isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName }
+
+    init(client: CloudSyncClient, isDemo: Bool) {
+        self.client = client
+        self.isDemo = isDemo
+        _deviceNameInput = State(initialValue: isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName)
+    }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(PageTint.sync.opacity(dark ? 0.2 : 0.13))
+                    Image(systemName: "icloud.and.arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(PageTint.sync)
+                }
+                .frame(width: 30, height: 30)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tr("Connect Cloud Sync"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(tr("Optional. Syncs only sanitized daily token totals and hourly quota history across your devices and links your BurnBoard rank. Prompts, file paths, and API keys never leave this Mac."))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+            }
+
+            Divider().opacity(0.5)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let code = client.pendingRecoveryCode {
+                        CloudSyncRecoveryCodeCallout(code: code) {
+                            client.dismissRecoveryCode()
+                            if client.status.connected { dismiss() }
+                        }
+                    }
+
+                    if !client.status.connected {
+                        HStack(spacing: 10) {
+                            ChoiceStrip(
+                                options: AuthChannel.allCases,
+                                selected: channel,
+                                title: \.title,
+                                help: \.title,
+                                choose: {
+                                    channel = $0
+                                    client.errorMessage = nil
+                                    client.infoMessage = nil
+                                }
+                            )
+                            .font(.system(size: 11.5))
+
+                            Spacer(minLength: 6)
+
+                            Button {
+                                showInspector = true
+                            } label: {
+                                Label(tr("Inspect outbound data"), systemImage: "doc.text.magnifyingglass")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        if channel == .recoveryCode {
+                            recoveryCodeChannelView(dark: dark)
+                        } else {
+                            emailOtpChannelView(dark: dark)
+                        }
+
+                        if client.providers.hasOAuthProviders {
+                            oauthProvidersSection(dark: dark)
+                        }
+                    }
+
+                    if let info = client.infoMessage, !info.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(PageTint.payAsYouGo)
+                            Text(info)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    if let error = client.errorMessage, !error.isEmpty {
+                        SettingsIssue(error)
+                    }
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            HStack {
+                Spacer()
+                Button(client.status.connected ? tr("Done") : tr("Cancel")) {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .controlSize(.regular)
+            }
+        }
+        .padding(18)
+        .frame(width: 500, height: 460)
+        .onChange(of: client.status.connected) {
+            if client.status.connected && client.pendingRecoveryCode == nil {
+                dismiss()
+            }
+        }
+        .sheet(isPresented: $showInspector) {
+            OutboundInspectorView(isDemo: isDemo)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         }
     }
 
@@ -1076,126 +1484,6 @@ struct CloudSyncSettingsView: View {
         }
     }
 
-    private func connectedView(dark: Bool) -> some View {
-        let status = client.status
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle().fill(Color.green).frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(status.displayHandle ?? "@—")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        if let name = status.deviceName, !name.isEmpty {
-                            Text("\(tr("This Mac")) · \(name)")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
-                        }
-                    }
-                    Text(syncSubtitle(for: status.lastSyncedDate))
-                        .font(.system(size: 10.5))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Button {
-                    Task { await client.syncNow() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if client.isSyncing {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 10.5, weight: .semibold))
-                        }
-                        Text(client.isSyncing ? tr("Syncing…") : tr("Sync now"))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(client.isSyncing || client.isMutating)
-            }
-
-            if !status.devices.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(tr("Linked devices"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    VStack(spacing: 0) {
-                        ForEach(Array(status.devices.enumerated()), id: \.element.id) { index, device in
-                            if index > 0 { Divider().opacity(0.45) }
-                            HStack(spacing: 8) {
-                                Image(systemName: deviceSymbol(for: device.platform))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(device.isCurrent ? Color.accentColor : Color.secondary)
-                                    .frame(width: 16)
-                                Text(device.name)
-                                    .font(.system(size: 12, weight: device.isCurrent ? .semibold : .regular))
-                                    .lineLimit(1)
-                                if device.isCurrent {
-                                    Text(tr("This Mac"))
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(Color.accentColor)
-                                        .padding(.horizontal, 5.5)
-                                        .padding(.vertical, 1.5)
-                                        .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.18 : 0.12)))
-                                }
-                                Spacer(minLength: 8)
-                                if let seen = device.lastSeenDate {
-                                    Text(tr("Last seen %@", relativeDeviceTime(seen)))
-                                        .font(.system(size: 10.5))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 8)
-                        }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
-                }
-            }
-
-            SettingsRow(tr("Auto-sync in background")) {
-                Toggle(tr("Auto-sync in background"), isOn: Binding(
-                    get: { status.autoSync },
-                    set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
-                ))
-            }
-            SettingsRow(tr("Publish merged rank to BurnBoard")) {
-                Toggle(tr("Publish merged rank to BurnBoard"), isOn: Binding(
-                    get: { status.autoPublishLeague },
-                    set: { value in Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: value) } }
-                ))
-            }
-
-            Divider().opacity(0.45)
-
-            HStack(spacing: 10) {
-                inspectOutboundButton
-
-                Button(tr("Disconnect")) {
-                    Task { await client.disconnect() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(client.isMutating)
-
-                Spacer()
-
-                Button(tr("Delete cloud account"), role: .destructive) {
-                    confirmDelete = true
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11.5))
-                .foregroundStyle(alertText)
-                .disabled(client.isMutating)
-            }
-        }
-    }
-
     private func cloudSyncPrimaryButton(title: String, loading: Bool, disabled: Bool, dark: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -1238,23 +1526,5 @@ struct CloudSyncSettingsView: View {
             field()
             Spacer(minLength: 0)
         }
-    }
-
-    private func deviceSymbol(for platform: String?) -> String {
-        let lower = (platform ?? "").lowercased()
-        if lower.contains("linux") || lower.contains("server") { return "server.rack" }
-        if lower.contains("win") { return "desktopcomputer" }
-        return "laptopcomputer"
-    }
-
-    private func syncSubtitle(for date: Date?) -> String {
-        guard let date else { return tr("Not synced yet") }
-        return tr("Last synced %@", relativeDeviceTime(date))
-    }
-
-    private func relativeDeviceTime(_ date: Date) -> String {
-        let seconds = max(0, Date().timeIntervalSince(date))
-        if seconds < 60 { return tr("Just now") }
-        return localDateTime(date)
     }
 }
