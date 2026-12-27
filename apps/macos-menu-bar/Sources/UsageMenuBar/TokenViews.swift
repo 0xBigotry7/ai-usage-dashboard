@@ -36,7 +36,7 @@ func noTokensText(_ provider: UsageProvider) -> String {
         : tr("%@ reports only how much of each limit is used, not tokens.", provider.name)
 }
 
-// The note under the token table: which sources have no row in it, and why.
+// The note under the token breakdown: which sources have no entry in it, and why.
 func tokenTableNote(plans: [UsageProvider], prepaid: [UsageProvider]) -> String? {
     let silent = plans.filter { tokenLayers($0).isEmpty }
     let unlogged = silent.filter(countsTokensFromLocalLogs)
@@ -78,26 +78,211 @@ func tokenBasisLabel(_ basis: String) -> String {
 }
 
 // Cached and new input are two strengths of one blue, because both are input.
-private let cachedInputColor = Color(red: 0.47, green: 0.63, blue: 1.0)
-private let outputColor = Color(red: 0.88, green: 0.64, blue: 0.23)
+private let cachedInputColor = Color(red: 0.42, green: 0.61, blue: 1.0)
+private let freshInputColor = Color(red: 0.42, green: 0.61, blue: 1.0).opacity(0.42)
+private let outputColor = Color(red: 0.90, green: 0.63, blue: 0.22)
+
+// Period filter for the token usage breakdown cards.
+enum TokenPeriodFilter: String, CaseIterable, Identifiable {
+    case today, week, all
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return tr("Today")
+        case .week: return tr("This week")
+        case .all: return tr("All layers")
+        }
+    }
+}
+
+struct TokenEntry: Identifiable {
+    let id: String
+    let provider: UsageProvider
+    let layer: TokenEstimate
+
+    init(provider: UsageProvider, layer: TokenEstimate, index: Int = 0) {
+        self.id = "\(provider.id)|\(layer.basis)|\(layer.periodId ?? "")|\(index)"
+        self.provider = provider
+        self.layer = layer
+    }
+}
+
+struct TokenComposition: Equatable {
+    let total: Double
+    let input: Double
+    let cached: Double?
+    let fresh: Double
+    let output: Double
+    let reasoning: Double
+    let cacheShare: Double?
+
+    var segmentTotal: Double { max(0, cached ?? 0) + max(0, fresh) + max(0, output) }
+    var hasBreakdown: Bool { segmentTotal > 0 }
+}
+
+struct ProviderTokenShare: Identifiable {
+    let id: String
+    let provider: UsageProvider
+    let tokens: Double
+    let fraction: Double
+}
+
+// An API record beats this Mac's logs for the same period, as on the web.
+func tokenRecordedEntries(plans: [UsageProvider], period: String) -> [TokenEntry] {
+    plans.compactMap { provider in
+        let matches = tokenLayers(provider).filter {
+            $0.periodId == period && ($0.basis == "api_usage" || $0.basis == "session_logs")
+        }
+        return (matches.first { $0.basis == "api_usage" } ?? matches.first).map { TokenEntry(provider: provider, layer: $0) }
+    }
+}
+
+// A week of records: the subscription cycle where a source's logs know when
+// it began, otherwise the last seven days.
+func tokenWeekEntries(plans: [UsageProvider]) -> [TokenEntry] {
+    let cycle = tokenRecordedEntries(plans: plans, period: "weekly_cycle")
+    let rolling = tokenRecordedEntries(plans: plans, period: "rolling_7d")
+    return plans.compactMap { plan in
+        cycle.first { $0.provider.id == plan.id } ?? rolling.first { $0.provider.id == plan.id }
+    }
+}
+
+// Calibrated quota conversions (only present when a user calibrated a capacity).
+func tokenConvertedEntries(plans: [UsageProvider]) -> [TokenEntry] {
+    plans.compactMap { provider in
+        tokenLayers(provider).first { $0.basis == "quota_percentage" && ($0.capacityTokens ?? 0) > 0 }
+            .map { TokenEntry(provider: provider, layer: $0) }
+    }
+}
+
+func tokenComposition(for layers: [TokenEstimate]) -> TokenComposition {
+    var total = 0.0
+    var input = 0.0
+    var cachedSum = 0.0
+    var anyCached = false
+    var fresh = 0.0
+    var output = 0.0
+    var reasoning = 0.0
+    for layer in layers {
+        total += max(0, layer.totalTokens ?? 0)
+        let layerInput = max(0, layer.inputTokens ?? 0)
+        input += layerInput
+        if let cached = layer.cachedInputTokens {
+            let clamped = max(0, cached)
+            anyCached = true
+            cachedSum += clamped
+            fresh += max(0, layerInput - clamped)
+        } else {
+            fresh += layerInput
+        }
+        output += max(0, layer.outputTokens ?? 0)
+        reasoning += max(0, layer.reasoningOutputTokens ?? 0)
+    }
+    // Keep the cached percentage pill mathematically consistent with the drawn bar.
+    let cacheShare: Double? = anyCached && input > 0
+        ? min(1, max(0, cachedSum / input))
+        : nil
+    return TokenComposition(
+        total: total,
+        input: input,
+        cached: anyCached ? cachedSum : nil,
+        fresh: fresh,
+        output: output,
+        reasoning: reasoning,
+        cacheShare: cacheShare
+    )
+}
+
+func providerTokenShares(entries: [TokenEntry]) -> [ProviderTokenShare] {
+    var totals: [String: (provider: UsageProvider, tokens: Double)] = [:]
+    for entry in entries {
+        let tokens = max(0, entry.layer.totalTokens ?? 0)
+        guard tokens > 0 else { continue }
+        if let existing = totals[entry.provider.id] {
+            totals[entry.provider.id] = (existing.provider, existing.tokens + tokens)
+        } else {
+            totals[entry.provider.id] = (entry.provider, tokens)
+        }
+    }
+    let grand = totals.values.reduce(0) { $0 + $1.tokens }
+    guard grand > 0 else { return [] }
+    return totals.values
+        .sorted { $0.tokens != $1.tokens ? $0.tokens > $1.tokens : $0.provider.name < $1.provider.name }
+        .map { ProviderTokenShare(id: $0.provider.id, provider: $0.provider, tokens: $0.tokens, fraction: $0.tokens / grand) }
+}
+
+func defaultTokenPeriodFilter(plans: [UsageProvider]) -> TokenPeriodFilter {
+    if !tokenRecordedEntries(plans: plans, period: "today").isEmpty { return .today }
+    if !tokenWeekEntries(plans: plans).isEmpty { return .week }
+    return .all
+}
+
+func filteredTokenRows(plans: [UsageProvider], filter: TokenPeriodFilter) -> [TokenEntry] {
+    switch filter {
+    case .today:
+        return tokenRecordedEntries(plans: plans, period: "today")
+            .sorted { ($0.layer.totalTokens ?? 0) > ($1.layer.totalTokens ?? 0) }
+    case .week:
+        return tokenWeekEntries(plans: plans)
+            .sorted { ($0.layer.totalTokens ?? 0) > ($1.layer.totalTokens ?? 0) }
+    case .all:
+        return plans.flatMap { provider in
+            tokenLayers(provider).enumerated().map { TokenEntry(provider: provider, layer: $0.element, index: $0.offset) }
+        }
+    }
+}
+
+// Stacked capsule showing cached input / new input / output proportions.
+private struct TokenCompositionBar: View {
+    let composition: TokenComposition
+    var height: CGFloat = 7
+
+    var body: some View {
+        let cachedPart = max(0, composition.cached ?? 0)
+        let freshPart = max(0, composition.fresh)
+        let outputPart = max(0, composition.output)
+        let total = cachedPart + freshPart + outputPart
+        GeometryReader { geometry in
+            let segments: [(Double, Color)] = [
+                (composition.cached != nil ? cachedPart : 0, cachedInputColor.opacity(0.88)),
+                (freshPart, freshInputColor),
+                (outputPart, outputColor),
+            ].filter { $0.0 > 0 }
+            let gap: CGFloat = 1.5
+            let room = max(0, geometry.size.width - CGFloat(max(0, segments.count - 1)) * gap)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.07))
+                if total > 0 {
+                    HStack(spacing: gap) {
+                        ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
+                            Rectangle()
+                                .fill(seg.1)
+                                .frame(width: max(2, room * CGFloat(seg.0 / total)))
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
 
 // One layer: its period and basis, the total, what it is made of, and the
-// models that used it.
+// models that used it. Used on a plan's detail page via TokenLayersList.
 struct TokenLayerView: View {
     let layer: TokenEstimate
     let accent: Color
 
     var body: some View {
-        // A source that reports no cached figure has said nothing about its
-        // split: its input is drawn as one piece, not as "nothing cached".
-        let cached = layer.cachedInputTokens
-        let input = layer.inputTokens ?? 0
-        let fresh = max(0, input - (cached ?? 0))
-        let output = layer.outputTokens ?? 0
+        let composition = tokenComposition(for: [layer])
         let models = (layer.models ?? []).compactMap { model in model.estimatedTokens.map { (model, $0) } }
             .sorted { $0.1 > $1.1 }.prefix(6)
         let largest = models.first?.1 ?? 1
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(([tokenPeriodLabel(layer), tokenBasisLabel(layer.basis)]
                       + (layer.sessionCount.map { [$0 == 1 ? tr("1 session") : tr("%d sessions", Int($0))] } ?? [])).joined(separator: " · "))
@@ -111,37 +296,18 @@ struct TokenLayerView: View {
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if (cached ?? 0) + fresh + output > 0 {
-                GeometryReader { geometry in
-                    let cachedPart = max(0, cached ?? 0)
-                    let total = cachedPart + fresh + output
-                    let activeSegments = (cached != nil && cachedPart > 0 ? 1 : 0) + (fresh > 0 ? 1 : 0) + (output > 0 ? 1 : 0)
-                    let room = max(0, geometry.size.width - CGFloat(max(0, activeSegments - 1)))
-                    HStack(spacing: 1) {
-                        if cached != nil, cachedPart > 0 {
-                            Rectangle().fill(cachedInputColor.opacity(0.85)).frame(width: room * cachedPart / total)
-                        }
-                        if fresh > 0 {
-                            Rectangle().fill(cachedInputColor.opacity(0.42)).frame(width: room * fresh / total)
-                        }
-                        if output > 0 {
-                            Rectangle().fill(outputColor).frame(width: room * output / total)
-                        }
-                    }
-                }
-                .frame(height: 7)
-                .clipShape(Capsule())
-                .accessibilityHidden(true)
+            if composition.hasBreakdown {
+                TokenCompositionBar(composition: composition, height: 7)
                 FlowLayout(spacing: 12, lineSpacing: 3) {
-                    if let cached {
-                        swatch(cachedInputColor.opacity(0.85), tr("Cached input %@", formatTokens(cached)))
-                        swatch(cachedInputColor.opacity(0.42), tr("New input %@", formatTokens(fresh)))
+                    if let cached = composition.cached {
+                        swatch(cachedInputColor.opacity(0.88), tr("Cached input %@", formatTokens(cached)))
+                        swatch(freshInputColor, tr("New input %@", formatTokens(composition.fresh)))
                     } else {
-                        swatch(cachedInputColor.opacity(0.42), tr("Input %@", formatTokens(input)))
+                        swatch(freshInputColor, tr("Input %@", formatTokens(composition.input)))
                     }
-                    swatch(outputColor, tr("Output %@", formatTokens(output)))
-                    if let reasoning = layer.reasoningOutputTokens, reasoning > 0 {
-                        Text(tr("(reasoning %@, counted in output)", formatTokens(reasoning)))
+                    swatch(outputColor, tr("Output %@", formatTokens(composition.output)))
+                    if composition.reasoning > 0 {
+                        Text(tr("(reasoning %@, counted in output)", formatTokens(composition.reasoning)))
                     }
                 }
                 .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
@@ -200,161 +366,606 @@ struct TokenLayersList: View {
     }
 }
 
-// The window's token page: the three layers summed across sources, then
-// every layer of every source in one table.
+// The window's Token Usage dashboard: adaptive hero KPIs (hiding the 3rd
+// tile when nothing is calibrated), provider share bar, period filter, and
+// per-provider Liquid Glass breakdown cards.
 struct TokenUsagePage: View {
     let plans: [UsageProvider]
     let prepaid: [UsageProvider]
+    var openLeague: (() -> Void)? = nil
+
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
+    @State private var chosenFilter: TokenPeriodFilter?
+    @State private var hoveredShareId: String?
+    @State private var showMethodology = false
 
-    private struct Entry {
-        let provider: UsageProvider
-        let layer: TokenEstimate
-    }
+    private var todayEntries: [TokenEntry] { tokenRecordedEntries(plans: plans, period: "today") }
+    private var weekEntries: [TokenEntry] { tokenWeekEntries(plans: plans) }
+    private var convertedEntries: [TokenEntry] { tokenConvertedEntries(plans: plans) }
+    private var activeFilter: TokenPeriodFilter { chosenFilter ?? defaultTokenPeriodFilter(plans: plans) }
 
-    // An API record beats this Mac's logs for the same period, as on the web.
-    private func recorded(_ period: String) -> [Entry] {
-        plans.compactMap { provider in
-            let matches = tokenLayers(provider).filter {
-                $0.periodId == period && ($0.basis == "api_usage" || $0.basis == "session_logs")
-            }
-            return (matches.first { $0.basis == "api_usage" } ?? matches.first).map { Entry(provider: provider, layer: $0) }
-        }
-    }
-
-    // A week of records: the subscription cycle where a source's logs know when
-    // it began, otherwise the last seven days. Each line of the tile says which.
-    private var recordedThisWeek: [Entry] {
-        let cycle = recorded("weekly_cycle"), rolling = recorded("rolling_7d")
-        return plans.compactMap { plan in
-            cycle.first { $0.provider.id == plan.id } ?? rolling.first { $0.provider.id == plan.id }
-        }
-    }
-
-    private var converted: [Entry] {
-        plans.compactMap { provider in
-            tokenLayers(provider).first { $0.basis == "quota_percentage" && ($0.capacityTokens ?? 0) > 0 }
-                .map { Entry(provider: provider, layer: $0) }
+    // Entries used for the Provider Share strip: follows the active period
+    // (or falls back to the richer of today/week when viewing "All layers").
+    private var shareEntries: [TokenEntry] {
+        switch activeFilter {
+        case .today: return todayEntries
+        case .week: return weekEntries
+        case .all: return !weekEntries.isEmpty ? weekEntries : todayEntries
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Side by side at one height where they fit, else one above another.
-            let tiles = Group {
-                tile(tr("Recorded today"), recorded("today"), empty: tr("No token records for today yet"))
-                tile(tr("Recorded this week"), recordedThisWeek, empty: tr("No token records for this week yet"), namesPeriod: true)
-                tile(tr("Worked out from limits"), converted, empty: tr("No source has a calibrated capacity, so nothing is worked out."))
-            }
-            Group {
-                if width == 0 || width >= 640 {
-                    HStack(alignment: .top, spacing: 10) { tiles }
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    VStack(spacing: 10) { tiles }
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-            Text(tr("The three layers are never added together. The first two are recorded by this Mac's logs or by a provider; the third only multiplies a limit's percentage by its capacity. Input includes cached input and output includes reasoning, so neither is counted twice."))
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            table
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(GlassCardBackground(tint: glassTint))
-                .overlay(GlassSheen())
-        }
-    }
+        let today = todayEntries
+        let week = weekEntries
+        let converted = convertedEntries
+        let rows = filteredTokenRows(plans: plans, filter: activeFilter)
+        let shares = providerTokenShares(entries: shareEntries)
 
-    private func tile(_ title: String, _ entries: [Entry], empty: String, namesPeriod: Bool = false) -> some View {
-        let total = entries.reduce(0) { $0 + ($1.layer.totalTokens ?? 0) }
-        let covered = Set(entries.map(\.provider.id))
-        let missing = plans.filter { !covered.contains($0.id) }.map(\.name)
-        // Why the sum carries "≈", each reason once, as on the web.
-        var notes: [String] = []
-        for note in entries.compactMap(\.layer.coverageNote) where !notes.contains(note) { notes.append(note) }
-        let caption = entries.isEmpty ? empty
-            : (entries.map { entry in
-                ([entry.provider.name, tokenBasisLabel(entry.layer.basis)] + (namesPeriod ? [tokenPeriodLabel(entry.layer)] : []))
-                    .joined(separator: " · ")
-            }
-               + (missing.isEmpty ? [] : [tr("none for %@", missing.formatted(.list(type: .and).locale(AppLanguage.current.locale)))])
-               + notes.map(trCollectorMessage))
-                .joined(separator: "\n")
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
-            Text(entries.isEmpty ? "—" : (entries.contains { $0.layer.estimated == true } ? "≈" : "") + formatTokens(total))
-                .font(.system(size: 24, weight: .semibold)).monospacedDigit()
-            Text(caption).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .topLeading)
-        .background(GlassCardBackground(tint: glassTint))
-        .overlay(GlassSheen())
-    }
+        VStack(alignment: .leading, spacing: 16) {
+            heroRow(today: today, week: week, converted: converted)
 
-    private var table: some View {
-        let rows = plans.flatMap { provider in tokenLayers(provider).map { (provider, $0) } }
-        return VStack(alignment: .leading, spacing: 10) {
-            // Every column but the models keeps its width, so no heading breaks
-            // inside a word; where that is too wide the table slides sideways.
-            ViewThatFits(in: .horizontal) {
-                grid(rows)
-                ScrollView(.horizontal) { grid(rows) }
+            if shares.count >= 2 {
+                providerShareStrip(shares)
             }
+
+            breakdownHeader
+
+            if rows.isEmpty {
+                emptyBreakdownCard(hasAnyLayers: !plans.flatMap(tokenLayers).isEmpty)
+            } else {
+                breakdownGrid(rows)
+            }
+
             if let note = tokenTableNote(plans: plans, prepaid: prepaid) {
-                Text(note)
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 1)
+                    Text(note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+    }
+
+    // MARK: - Hero KPI Row
+
+    private func heroRow(today: [TokenEntry], week: [TokenEntry], converted: [TokenEntry]) -> some View {
+        let sideBySide = width == 0 || width >= (converted.isEmpty ? 540 : 760)
+        let layout = sideBySide
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            : AnyLayout(VStackLayout(spacing: 10))
+        return layout {
+            heroCard(
+                title: tr("Observed today"),
+                symbol: "bolt.fill",
+                symbolTint: PageTint.tokens,
+                entries: today,
+                empty: tr("No token records for today yet"),
+                showsPeriodNames: false
+            )
+            heroCard(
+                title: tr("This week"),
+                symbol: "calendar",
+                symbolTint: PageTint.history,
+                entries: week,
+                empty: tr("No token records for this week yet"),
+                showsPeriodNames: true
+            )
+            if !converted.isEmpty {
+                heroCard(
+                    title: tr("Worked out from limits"),
+                    symbol: "gauge.with.dots.needle.bottom.50percent",
+                    symbolTint: PageTint.sources,
+                    entries: converted,
+                    empty: "",
+                    showsPeriodNames: false
+                )
+            }
+        }
+        .fixedSize(horizontal: false, vertical: sideBySide)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func heroCard(
+        title: String,
+        symbol: String,
+        symbolTint: Color,
+        entries: [TokenEntry],
+        empty: String,
+        showsPeriodNames: Bool
+    ) -> some View {
+        let dark = colorScheme == .dark
+        let composition = tokenComposition(for: entries.map(\.layer))
+        let estimated = entries.contains { $0.layer.estimated == true }
+        let sourceCountText = entries.count == 1 ? tr("1 source") : tr("%d sources", entries.count)
+        let namesLine = entries.map(\.provider.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
+        let uniqueNotes = entries.compactMap(\.layer.coverageNote).reduce(into: [String]()) { acc, note in
+            if !acc.contains(note) { acc.append(note) }
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(symbolTint)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if let share = composition.cacheShare, share >= 0.01 {
+                    Text(tr("%@ cached", formatPercent(share * 100)))
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(dark ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.16, green: 0.42, blue: 0.86))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(cachedInputColor.opacity(dark ? 0.18 : 0.13)))
+                } else if !entries.isEmpty {
+                    Text(sourceCountText)
+                        .font(.system(size: 10, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.primary.opacity(dark ? 0.08 : 0.06)))
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(entries.isEmpty ? "—" : (estimated ? "≈" : "") + formatTokens(composition.total))
+                    .font(.system(size: 29, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .tracking(-0.5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if !entries.isEmpty, composition.cacheShare != nil {
+                    Text(sourceCountText)
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if entries.isEmpty {
+                Text(empty)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                if composition.hasBreakdown {
+                    VStack(alignment: .leading, spacing: 6) {
+                        TokenCompositionBar(composition: composition, height: 6.5)
+                        FlowLayout(spacing: 10, lineSpacing: 2) {
+                            if let cached = composition.cached {
+                                miniSwatch(cachedInputColor.opacity(0.88), tr("Cached"), formatTokens(cached))
+                                miniSwatch(freshInputColor, tr("New input"), formatTokens(composition.fresh))
+                            } else {
+                                miniSwatch(freshInputColor, tr("Input"), formatTokens(composition.input))
+                            }
+                            miniSwatch(outputColor, tr("Output"), formatTokens(composition.output))
+                        }
+                    }
+                } else {
+                    let capacity = entries.reduce(0.0) { $0 + max(0, $1.layer.capacityTokens ?? 0) }
+                    if capacity > 0 {
+                        let ratio = min(1, max(0, composition.total / capacity))
+                        VStack(alignment: .leading, spacing: 6) {
+                            GeometryReader { geometry in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(symbolTint.opacity(0.85))
+                                        .frame(width: max(3, geometry.size.width * CGFloat(ratio)))
+                                }
+                            }
+                            .frame(height: 6.5)
+                            Text("\(formatPercent(ratio * 100)) · \(formatTokens(composition.total)) / \(formatTokens(capacity))")
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if showsPeriodNames {
+                        let summary = entries.map { entry in
+                            "\(entry.provider.nameBesideMark) · \(tokenPeriodLabel(entry.layer))"
+                        }.joined(separator: "  ·  ")
+                        Text(summary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(namesLine)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    if let firstNote = uniqueNotes.first {
+                        Text(trCollectorMessage(firstNote))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 132, maxHeight: .infinity, alignment: .topLeading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+
+    private func miniSwatch(_ color: Color, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).foregroundStyle(.secondary)
+            Text(value).fontWeight(.medium).foregroundStyle(.primary.opacity(0.85))
+        }
+        .font(.system(size: 10.5))
+        .monospacedDigit()
+    }
+
+    // MARK: - Provider Share Strip
+
+    private func providerShareStrip(_ shares: [ProviderTokenShare]) -> some View {
+        let dark = colorScheme == .dark
+        let grandTotal = shares.reduce(0) { $0 + $1.tokens }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(tr("Provider share"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(formatTokens(grandTotal))
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { geometry in
+                let gap: CGFloat = 2
+                let room = max(0, geometry.size.width - CGFloat(max(0, shares.count - 1)) * gap)
+                HStack(spacing: gap) {
+                    ForEach(shares) { share in
+                        let tint = providerQuotaTint(share.provider, dark: dark)
+                        let dimmed = hoveredShareId != nil && hoveredShareId != share.id
+                        Rectangle()
+                            .fill(tint.opacity(dimmed ? 0.3 : 0.92))
+                            .frame(width: max(4, room * CGFloat(share.fraction)))
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                let next = inside ? share.id : (hoveredShareId == share.id ? nil : hoveredShareId)
+                                if reduceMotion { hoveredShareId = next } else {
+                                    withAnimation(.easeOut(duration: 0.14)) { hoveredShareId = next }
+                                }
+                            }
+                            .help("\(share.provider.name) · \(formatPercent(share.fraction * 100)) · \(formatTokens(share.tokens))")
+                    }
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 9)
+
+            FlowLayout(spacing: 14, lineSpacing: 5) {
+                ForEach(shares) { share in
+                    let tint = providerQuotaTint(share.provider, dark: dark)
+                    let dimmed = hoveredShareId != nil && hoveredShareId != share.id
+                    HStack(spacing: 6) {
+                        Circle().fill(tint).frame(width: 7, height: 7)
+                        Text(share.provider.name)
+                            .fontWeight(.medium)
+                            .foregroundStyle(.primary)
+                        Text(formatPercent(share.fraction * 100))
+                            .fontWeight(.semibold)
+                            .foregroundStyle(tint)
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        Text(formatTokens(share.tokens))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .opacity(dimmed ? 0.45 : 1)
+                    .onHover { inside in
+                        let next = inside ? share.id : (hoveredShareId == share.id ? nil : hoveredShareId)
+                        if reduceMotion { hoveredShareId = next } else {
+                            withAnimation(.easeOut(duration: 0.14)) { hoveredShareId = next }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+
+    // MARK: - Breakdown Header & Cards
+
+    private var breakdownHeader: some View {
+        HStack(spacing: 8) {
+            Text(tr("Breakdown by source"))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Button { showMethodology.toggle() } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("About token layers"))
+            .accessibilityLabel(tr("About token layers"))
+            .popover(isPresented: $showMethodology, arrowEdge: .bottom) {
+                Text(tr("The three layers are never added together. The first two are recorded by this Mac's logs or by a provider; the third only multiplies a limit's percentage by its capacity. Input includes cached input and output includes reasoning, so neither is counted twice."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+                    .frame(width: 320, alignment: .leading)
+            }
+
+            Spacer(minLength: 8)
+
+            ChoiceStrip(
+                options: TokenPeriodFilter.allCases,
+                selected: activeFilter,
+                title: \.title,
+                help: \.title,
+                choose: { chosenFilter = $0 }
+            )
+            .font(.system(size: 11))
+
+            if let openLeague {
+                Button(action: openLeague) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trophy")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(PageTint.league)
+                        Text(tr("Leaderboard & Heatmap"))
+                            .font(.system(size: 11, weight: .medium))
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.07)))
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(tr("Open AI Usage League"))
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func breakdownGrid(_ rows: [TokenEntry]) -> some View {
+        let columns = rows.count == 1
+            ? [GridItem(.flexible(), alignment: .top)]
+            : [GridItem(.adaptive(minimum: 360), spacing: 12, alignment: .top)]
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(rows) { entry in
+                TokenProviderBreakdownCard(
+                    provider: entry.provider,
+                    layer: entry.layer,
+                    showPeriodPill: activeFilter == .all || entry.layer.periodId != "today",
+                    glassTint: glassTint
+                )
             }
         }
     }
 
-    private func grid(_ rows: [(UsageProvider, TokenEstimate)]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-            GridRow {
-                Text(tr("Source"))
-                Text(tr("Period"))
-                Text(tr("Total")).gridColumnAlignment(.trailing)
-                Text(tr("Input")).gridColumnAlignment(.trailing)
-                Text(tr("Of which cached")).gridColumnAlignment(.trailing)
-                Text(tr("Output")).gridColumnAlignment(.trailing)
-                Text(tr("Sessions")).gridColumnAlignment(.trailing)
-                Text(tr("Models")).frame(minWidth: 90, alignment: .leading)
-            }
-            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-            .fixedSize()
-            Divider().gridCellUnsizedAxes(.horizontal)
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                let (provider, layer) = row
-                let models = (layer.models ?? []).map(\.label).joined(separator: ", ")
-                GridRow {
-                    Group {
-                        HStack(spacing: 6) {
-                            ProviderLogo(provider: provider, size: 16)
-                            Text(provider.nameBesideMark)
-                        }
-                        Text(tokenPeriodLabel(layer))
-                        Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0)).fontWeight(.semibold)
-                        Text(layer.inputTokens.map(formatTokens) ?? "—")
-                        Text(layer.cachedInputTokens.map(formatTokens) ?? "—")
-                        Text(layer.outputTokens.map(formatTokens) ?? "—")
-                        Text(layer.sessionCount.map { "\(Int($0))" } ?? "—")
-                    }
-                    .fixedSize()
-                    // Narrow at rest, so that the table is measured without
-                    // it, and as wide as the room left once the table fits.
-                    Text(models)
-                        .lineLimit(1).truncationMode(.tail)
-                        .frame(minWidth: 90, idealWidth: 90, maxWidth: .infinity, alignment: .leading)
-                        .foregroundStyle(.secondary)
-                        .help(models)
-                }
-                .font(.system(size: 12)).monospacedDigit()
+    private func emptyBreakdownCard(hasAnyLayers: Bool) -> some View {
+        VStack(spacing: 10) {
+            Text(tr("No token records in this view yet"))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+            if hasAnyLayers && activeFilter != .all {
+                Button(tr("Show all layers")) { chosenFilter = .all }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+}
+
+// One per-provider glass breakdown card inside TokenUsagePage.
+private struct TokenProviderBreakdownCard: View {
+    let provider: UsageProvider
+    let layer: TokenEstimate
+    let showPeriodPill: Bool
+    let glassTint: Double
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let accent = providerQuotaTint(provider, dark: dark)
+        let composition = tokenComposition(for: [layer])
+        let models = (layer.models ?? [])
+            .compactMap { model in model.estimatedTokens.map { (model, $0) } }
+            .sorted { $0.1 > $1.1 }
+            .prefix(5)
+        let largestModel = models.first?.1 ?? 1
+        let modelSum = max(composition.total, models.reduce(0) { $0 + $1.1 }, 1)
+
+        VStack(alignment: .leading, spacing: 12) {
+            // Header: brand emblem + source/basis pills + hero total.
+            HStack(alignment: .center, spacing: 10) {
+                GlassLogo(provider: provider, size: 30)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(provider.nameBesideMark)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                    FlowLayout(spacing: 5, lineSpacing: 3) {
+                        metaPill(tokenBasisLabel(layer.basis))
+                        if showPeriodPill {
+                            metaPill(tokenPeriodLabel(layer))
+                        }
+                        if let sessions = layer.sessionCount {
+                            metaPill(sessions == 1 ? tr("1 session") : tr("%d sessions", Int(sessions)))
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text((layer.estimated == true ? "≈" : "") + formatTokens(layer.totalTokens ?? 0))
+                        .font(.system(size: 21, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(-0.3)
+                        .lineLimit(1)
+                    if let share = composition.cacheShare, share >= 0.01 {
+                        Text(tr("%@ cached", formatPercent(share * 100)))
+                            .font(.system(size: 10, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(dark ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.16, green: 0.42, blue: 0.86))
+                    }
+                }
+            }
+
+            if let note = layer.coverageNote {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 1.5)
+                    Text(trCollectorMessage(note))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            // Composition capsule + concentric recessed metric strip.
+            if composition.hasBreakdown {
+                VStack(alignment: .leading, spacing: 8) {
+                    TokenCompositionBar(composition: composition, height: 8)
+                    HStack(spacing: 0) {
+                        if let cached = composition.cached {
+                            metricCell(color: cachedInputColor.opacity(0.88), label: tr("Cached"), value: formatTokens(cached))
+                            metricDivider
+                            metricCell(color: freshInputColor, label: tr("New input"), value: formatTokens(composition.fresh))
+                        } else {
+                            metricCell(color: freshInputColor, label: tr("Input"), value: formatTokens(composition.input))
+                        }
+                        metricDivider
+                        metricCell(color: outputColor, label: tr("Output"), value: formatTokens(composition.output))
+                        if composition.reasoning > 0 {
+                            metricDivider
+                            metricCell(color: outputColor.opacity(0.55), label: tr("Reasoning"), value: formatTokens(composition.reasoning))
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+                }
+            }
+
+            // Top models mini-bar list.
+            if !models.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Divider().opacity(0.45)
+                    Text(tr("Top models"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(models), id: \.0.id) { model, tokens in
+                        let barFraction = min(1, max(0, tokens / max(largestModel, 1)))
+                        let sharePercent = min(100, max(0, tokens / modelSum * 100))
+                        HStack(spacing: 8) {
+                            Text(model.label)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(minWidth: 110, maxWidth: 175, alignment: .leading)
+                                .help(model.label)
+                            GeometryReader { geometry in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(LinearGradient(colors: [accent.opacity(0.75), accent], startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: max(3, geometry.size.width * CGFloat(barFraction)))
+                                }
+                            }
+                            .frame(height: 5.5)
+                            .accessibilityHidden(true)
+                            Text(formatPercent(sharePercent))
+                                .font(.system(size: 10))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 30, alignment: .trailing)
+                            Text(formatTokens(tokens))
+                                .font(.system(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .frame(minWidth: 46, alignment: .trailing)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
+    }
+
+    private func metaPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.primary.opacity(0.065)))
+    }
+
+    private func metricCell(color: Color, label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Circle().fill(color).frame(width: 5.5, height: 5.5)
+                Text(label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text(value)
+                .font(.system(size: 12.5, weight: .semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 6)
+    }
+
+    private var metricDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(width: 1, height: 22)
     }
 }
