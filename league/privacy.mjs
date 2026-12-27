@@ -9,7 +9,7 @@ h1{font-size:clamp(30px,6vw,48px);letter-spacing:-.04em;line-height:1.1}
 h2{font-size:20px;margin:1.3em 0 .3em}p{color:#c8d2df;margin:.4em 0}
 b,a{color:#afffe1}small{letter-spacing:.1em;color:#afffe1}
 </style>
-<main><small>✳ AI USAGE LEAGUE</small><h1>Community standings</h1>
+<main><small>✳ BURNBOARD</small><h1>Community standings</h1>
 <p>Self-reported, cache-inclusive coding tokens. This community does not represent all AI users. One random client credential can submit one score per UTC day or month. Resubmission replaces that score.</p>
 <h2>Local by default</h2><p>Open BurnBoard in BurnRings. Local mode makes no community requests. Read only downloads a distribution for the chosen period and group. Scores stay on your device. Results require at least 20 entries. Each published interval contains at least five entries.</p>
 <h2>What participation sends</h2><p>After each confirmation the service receives a UTC period, tokens rounded down to thousands, optional budget group and random credential. It stores a digest of that credential with the score. No model names, account details, logs or prompts are required. The network processes IP addresses for delivery and rate limiting. Scores are pseudonymous and may be linkable.</p>
@@ -36,7 +36,7 @@ svg{display:block;margin-bottom:20px}
 </style>
 <main><svg viewBox="-90 -90 180 180" width="145" height="145" fill="none" stroke="#abbbff">
 ${Array.from({length:44},(_,i)=>'<ellipse rx="82" ry="40" transform="rotate('+i*180/44+')" opacity=".62"/>').join('')}</svg>
-<small>AI USAGE LEAGUE / CIRCLES</small>
+<small>BURNBOARD / CIRCLES</small>
 <h1>Join a private circle</h1><p>Install BurnRings, turn on BurnBoard in the web dashboard’s Manage panel or under Settings › General in the Mac app, then open BurnBoard → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
 <p><code>npx ai-usage-hub</code> · <a href="https://github.com/0xBigotry7/ai-usage-dashboard#quick-start" rel="noreferrer">Installation guide</a></p>
 <noscript><p>This page shows the code with JavaScript. Without it, the code is the part of the link after #.</p></noscript>

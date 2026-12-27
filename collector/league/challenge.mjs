@@ -99,7 +99,7 @@ function draw(canvas,s,qr) {
   seal(ctx,s.medal,accent);
   text(s.medal?'T O P':'LEAGUE',600,419,26,accent,'center','monospace');
   text(s.medal?s.medal+'%':'∞',600,493,68,accent);
-  text(s.global?'GLOBAL BOARD  /  LOCAL ESTIMATE':s.local?'TOKSCALE  /  LOCAL ESTIMATE':'AI USAGE LEAGUE  /  COMMUNITY',600,813,34,accent,'center','monospace');
+  text(s.global?'GLOBAL BOARD  /  LOCAL ESTIMATE':s.local?'TOKSCALE  /  LOCAL ESTIMATE':'BURNBOARD  /  COMMUNITY',600,813,34,accent,'center','monospace');
   text('#'+s.rank+' / '+s.size,600,973,140);
   text(s.period+' UTC'+(s.tied>1?'   ·   TIED':'')+(s.partial?'   ·   PARTIAL LOGS':''),600,1058,32,'#ccd7f0','center','monospace');
   if (s.global) text('THREE PUBLIC LEADERBOARDS, NOT EVERY AI USER',600,1110,24,'#9fb0d3','center','monospace');

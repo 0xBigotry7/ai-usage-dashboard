@@ -31,7 +31,7 @@ struct LeagueSeason: Equatable {
     }
     var day: Bool { period.count == 10 }
     var key: String { "League.season.v1." + (global ? "global." : local ? "local." : "community.") + (day ? "day" : "month") }
-    var source: String { global ? "GLOBAL BOARD  /  LOCAL ESTIMATE" : local ? "TOKSCALE  /  LOCAL ESTIMATE" : "AI USAGE LEAGUE  /  COMMUNITY" }
+    var source: String { global ? "GLOBAL BOARD  /  LOCAL ESTIMATE" : local ? "TOKSCALE  /  LOCAL ESTIMATE" : "BURNBOARD  /  COMMUNITY" }
     static let install = "https://github.com/0xBigotry7/ai-usage-dashboard#quick-start"
 
     struct Visit: Codable {

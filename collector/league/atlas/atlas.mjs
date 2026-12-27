@@ -1524,7 +1524,7 @@ function duelPoster(pair,days,r,ctx,t){
   const bg=c.createLinearGradient(0,0,1150,1500);
   ['#17172e','#090b14','#0a171d'].forEach((s,i)=>bg.addColorStop(i/2,s));
   c.fillStyle=bg;c.fillRect(0,0,1200,1500);
-  text('✳   AI USAGE LEAGUE',76,96,31,white,650);
+  text('✳   BURNBOARD',76,96,31,white,650);
   text('HEAD   /   HEAD',1124,96,24,grey,500,420,'right');
   stroke(76,134,1124,134);
   const start=r.id==='all'?days[0].date:r.start;

@@ -107,14 +107,20 @@
   },
   "homepage": "https://github.com/0xBigotry7/ai-usage-dashboard#readme",
   "keywords": [
+    "burnrings",
+    "burnboard",
+    "nextreset",
     "ai-usage",
+    "ai-quota",
     "codex",
     "claude-code",
     "kimi-code",
+    "grok",
     "macos",
     "menu-bar",
     "provider-adapters",
     "token-dashboard",
+    "developer-tools",
     "cloudflare-workers"
   ],
   "engines": {

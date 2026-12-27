@@ -1,375 +1,301 @@
-# BurnRings
+<div align="center">
+  <img src="public/favicon.svg" width="84" height="84" alt="BurnRings" />
 
-> 原 **BurnRings** — 本地优先的 AI 额度圆环、**BurnBoard** 排行榜与 **NextReset** 重置日历。
+  <h1>BurnRings</h1>
 
-[![CI](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard)](https://github.com/0xBigotry7/ai-usage-dashboard/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg)](package.json)
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111.svg)](apps/macos-menu-bar/README.zh-CN.md)
+  <p><strong>本地优先的 AI 额度圆环、BurnBoard 排行榜与 NextReset 重置日历。</strong><br />
+  <sub>原 <strong>AI Usage Dashboard</strong> —— 在你自己的机器上，一眼看清所有 AI 订阅额度、真实 Token 历史与重置倒计时。</sub></p>
 
-**一眼看清每个 AI 订阅还剩多少：配额窗口、重置倒计时、余额、真实 token
-用量 —— 全部在本机采集，按你的方式呈现。**
+  <p>
+    <a href="https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/0xBigotry7/ai-usage-dashboard/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/ai-usage-hub"><img src="https://img.shields.io/npm/v/ai-usage-hub?label=npm" alt="npm" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
+    <a href="apps/macos-menu-bar/README.zh-CN.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
+  </p>
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/zh-Hans/overview-light.png">
-  <img src="docs/images/zh-Hans/menu-bar-overview.png" alt="macOS 窗口：左侧是来源列表，右侧是一排卡片，每道限额画成一个环，下方是按量付费余额" width="880">
-</picture>
+  <p>
+    <a href="README.md">English</a> ·
+    <a href="#快速开始">快速开始</a> ·
+    <a href="#macos-应用">macOS 应用</a> ·
+    <a href="#隐私与可验证透明">隐私与透明</a> ·
+    <a href="#burnboard">BurnBoard</a> ·
+    <a href="#nextreset">NextReset</a> ·
+    <a href="#支持的来源">支持来源</a> ·
+    <a href="#文档">文档</a>
+  </p>
+</div>
 
-*图为 macOS 应用的离线演示，图中数字全部是虚构的。*
+<br />
 
-[English](README.md) · [快速开始](#快速开始) · [macOS 应用](#macos-应用) ·
-[BurnBoard](#burnboard) · [支持的来源](#支持的来源) · [文档](#文档)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/zh-Hans/overview-light.png">
+    <img src="docs/images/zh-Hans/menu-bar-overview.png" alt="BurnRings macOS 窗口：左侧来源列表与右侧液态玻璃额度圆环卡片、额度时间珠、重置倒计时与按量余额" width="880">
+  </picture>
+  <br />
+  <sub><em>BurnRings macOS 应用离线演示模式（图中数据均为虚构）。</em></sub>
+</p>
 
-每个 AI 编程工具都把用量藏在不同的地方。本工具在你自己的机器上读取它们，
-用三种界面呈现同一份诚实的数据：
+---
 
-- **macOS 应用**（需 macOS 14 或更高版本）—— 含重置日历的独立窗口、从刘海展开的
-  面板、菜单栏弹窗和桌面小组件，支持八种语言；
-- **浏览器仪表盘** —— 配额环、额度时间珠、重置倒计时、余额、分层 token 视图、历史趋势；
-- **常亮小屏** —— 专为 480×320 / 800×480 副屏设计的 `/display` 视图。
+## 为什么做 BurnRings
 
-开箱即支持 **OpenAI Codex、Claude Code、Grok Build、Antigravity、Kimi Code、
-OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一张手动
-填写的 Meta Muse 卡片，并提供文档化的快照协议，可以接入其他任何来源。
+每个 AI 编程工具都把额度和用量藏在不同的 CLI、网页或计费后台里。**BurnRings** 在你自己的电脑上统一采集，通过三种界面呈现同一份诚实的数据：
 
-除非你主动开启云同步，或自己提交 League 成绩，用量数据不出你的机器：采集器
-只监听 `127.0.0.1`，向各家自己的工具或计费接口询问数字，不会导出消息内容，凭证
-也不会进入仓库或浏览器。
+- **原生 macOS 应用（macOS 14+，Apple 芯片）** —— SwiftUI 独立窗口，集成 **NextReset** 重置日历、**BurnBoard** 排行榜、悬停展开的**刘海面板**、菜单栏弹窗和 3 种尺寸桌面小组件；支持**八种语言**及**跟随系统 / 浅色 / 深色**一键切换。
+- **浏览器仪表盘（`localhost:3000`）** —— 跨 macOS 与 Linux 提供额度圆环、时间珠、重置倒计时、余额、分层 Token 视图和历史趋势。
+- **外接常亮副屏（`/display`）** —— 专为桌面 480×320 / 800×480 小屏打造的无滚动轮播看板。
 
-## 哪些数据留在本机
+开箱即支持 **OpenAI Codex、Claude Code、Grok Build、Antigravity、Kimi Code、OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另含手动填报的 **Meta Muse** 卡片与规范化自定义快照协议。
 
-各家的命令行工具和计费接口会向相应服务商验证身份。浏览器和可选的云同步服务
-收不到服务商凭据。本机 API 没有密码，同一台电脑上的其他用户和程序也能读取
-用量。共用电脑请先了解[本机 API 的访问范围](docs/security.md#network-boundaries)。
+### 核心特性
 
-- **默认只在本地运行。** 采集器只绑定 `127.0.0.1`，并拒绝非本机 `Host`
-  头的请求（`collector/server.mjs`）。没有遥测，也没有统计上报。读取额度时，
-  采集器只联系你在用的服务商。macOS 应用另外每天向 GitHub 查询一次最新版本；
-  不需要的话，在「通用 › 有新版本时」里选「仅手动」。macOS 应用的「联网查看重置动态与预测」
-  默认关闭。BurnBoard 也默认关闭，从 tokscale.ai、viberank.app 和 clawdboard.ai
-  下载[公开榜单](docs/league.md#global-board)之前会先问你。
-- **由各家自己的工具去问。** Claude Code、Codex、Grok Build 和 Antigravity
-  都能报告自己的用量。告诉采集器工具在哪里，它就运行该工具并读取结果；登录
-  和续期都由工具自己负责。没有指定 Codex 工具时，采集器会读取 Codex 已保存的
-  登录信息，但从不改写，也只发给 OpenAI。这里没有登录界面；读取用量不会发送
-  提示词，因此不消耗额度。
-- **key 只存在你自己的文件里**，在仓库之外，权限 `0600`：
-  `~/.usage-hub/env`；在 macOS 应用里填写的 key 则存于
-  `~/.usage-hub/desktop-connections.json`。凭证绝不会进入浏览器、日志或历史
-  数据库。
-- **会话日志只取数字。** Codex/Claude Code 解析器只留下 token 计数、
-  模型名和会话关系元数据 —— 提示词和回复的正文不会被保存、导出或展示
-  （`collector/session-log-estimate.mjs`、`collector/claude-session-log.mjs`）。
-- **云同步默认关闭**，即使开启，云端接口也只接受严格字段白名单 ——
-  数字用量、重置时间、展示元数据。白名单里没有放 OAuth token、API key、
-  主机名、文件路径、提示词或原始日志的字段（`lib/remote-usage.ts`，有测试
-  守护）；错误信息里的本机路径和邮箱地址，发出之前就会去掉
-  （`collector/outbound-snapshot.mjs`）。
+- **双环配额 + 额度时间珠（Pace Bead）** —— 每个圆环直觉呈现**还剩多少**，环上的白色时间珠标出当前时刻匀速消耗应处的位置，快了慢了一目了然。
+- **永久本地历史（`~/.usage-hub/usage.db`）** —— 本地 SQLite 长期归档每日 Token 与配额快照，永不自动清理，CLI 日志轮换或应用升级也不会丢数据。
+- **三档隐私模式 + 出站数据审计器** —— 首次启动自选**纯净本地 / 本地 + 实时动态 / 云端同步与 BurnBoard**，随时点一下或跑一条 `npx ai-usage-hub inspect-outbound`，就能把将要发出的每个字段看清。
+- **可选云端同步与跨设备历史** —— 支持无密码 **恢复码（Recovery Code）**、**6 位邮箱验证码（国内直连友好）**、**GitHub** 与 **Google** 登录，多台 Mac 自动汇总历史用量。
+- **BurnBoard 排行榜与用量报告** —— 本地 Token 报表、24 种工作称号、只读全球对比榜（Tokscale / Viberank / clawdboard）、可选社区榜与私密圈子，完整适配**明亮液态玻璃**与**深色模式**。
+- **NextReset 重置日历** —— 聚合账号到期倒计时与本机近 30 天提前恢复记录；可选订阅高权重的官方重置动态，采用克制的琥珀红点 / 单次横幅提醒，不打扰工作流。
+
+---
 
 ## 快速开始
 
-已发布的 npm 包支持 macOS 和 Linux，需要 Node.js 22.13 或更高版本。在终端运行下面两条命令。
+### 1. 原生 macOS 应用（Apple 芯片推荐）
+
+需要 **macOS 14+** 与 **Node.js 22.13+**：
+
+```bash
+npx ai-usage-hub@latest menubar
+```
+
+若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/ai-usage-dashboard/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，首次启动前请参阅[签名说明](docs/macos-release.md)。
+
+### 2. 浏览器仪表盘与命令行（macOS / Linux）
+
+需要 **Node.js 22.13+**：
 
 ```bash
 node --version
 npx ai-usage-hub@latest
 ```
 
-终端会显示仪表盘地址，浏览器会打开 <http://localhost:3000>。使用时保持终端运行，
-按 **Ctrl-C** 停止。若想自己打开浏览器，用 `npx ai-usage-hub@latest --no-open`。
-如果 3000 端口已占用，可改用 `PORT=3100 npx ai-usage-hub@latest`。采集器请保留
-默认地址 `127.0.0.1:4317`（若端口冲突可用 `USAGE_HUB_PORT` 改端口，本地网页服务会自动透传给页面）。
-在终端里也可以随时运行 `npx ai-usage-hub status [--json]` 查看实时额度，或运行
-`npx ai-usage-hub doctor [--json]` 做只读健康诊断。
+终端会启动监听在 `127.0.0.1:4317` 的本地采集器并打开 <http://localhost:3000>，按 **Ctrl-C** 退出。全局安装（`npm install -g ai-usage-hub`）后可直接使用 `burnrings` 或 `ai-usage-hub` 命令：
 
-<img src="docs/images/web-dashboard.png" alt="网页仪表盘：一行来源、今日 token 总量，每个订阅一张卡片，周限额画成环，每道限额一条进度条" width="880">
+| 命令 | 说明 |
+| --- | --- |
+| `npx ai-usage-hub@latest` | 启动本地采集器 + 网页仪表盘（支持 `--no-open`、`PORT=3100`、`USAGE_HUB_PORT=4317`） |
+| `npx ai-usage-hub@latest menubar` | 安装、更新或启动原生 macOS 应用 |
+| `npx ai-usage-hub status [--json]` | 在终端直接查看实时配额与重置倒计时 |
+| `npx ai-usage-hub doctor [--json]` | 本地只读环境与来源健康诊断 |
+| `npx ai-usage-hub inspect-outbound [--json]` | 逐项审计当前开启的出站接口与脱敏后将发送的数据内容 |
+| `npx ai-usage-hub configure <provider>` | 交互配置 API Key（`kimi` / `openai-api` / `openrouter` / `deepseek` / `opencode-go` / `github-copilot`） |
+| `npx ai-usage-hub configure capacity <provider> <tokens>` | 校准周配额换算容量（`kimi` / `codex`，传 `clear` 清除） |
 
-*网页仪表盘，图中数据是虚构的。*
+<p align="center">
+  <img src="docs/images/web-dashboard.png" alt="BurnRings 网页仪表盘：各服务商额度圆环、分层 Token 统计与重置倒计时" width="880">
+  <br />
+  <sub><em>浏览器仪表盘（图中数据均为虚构）。</em></sub>
+</p>
 
-### 从源码运行
+### 3. 从源码运行与自行编译
 
-锁定的构建工具需要 Node.js 22.19 或更高版本，建议使用 24.x。先退出已运行的
-采集器，包括 Mac 应用自带的那一个。
+构建工具需要 **Node.js 22.19+**（推荐 24.x），运行前请先退出已有采集器（含 Mac 应用自带的采集器）：
 
 ```bash
 git clone https://github.com/0xBigotry7/ai-usage-dashboard.git
 cd ai-usage-dashboard
 npm ci
-npm run local
+npm run local          # 启动本地采集器与网页仪表盘 http://localhost:3000
 ```
 
-打开 <http://localhost:3000>。已登录的 Codex CLI 或已有的 Claude Code 日志
-可以提供首批读数。Claude Code 默认显示 token 计数，查看套餐限额还需
-[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)。
-如果页面没有数据或已安装 Mac 应用，见[首次运行、更新与移除](docs/configuration.md#first-run-updates-and-removal)。
-
-可选服务商各一条命令，不需要克隆仓库：
+在 Mac 上自行体验或编译原生应用（需 Swift 工具链与 macOS SDK）：
 
 ```bash
-npx ai-usage-hub configure kimi                 # Kimi Code API key
-npx ai-usage-hub configure openai-api           # 或 openrouter / deepseek / opencode-go / github-copilot
-```
-
-在源码目录里，对应的命令是 `npm run configure:kimi` 和
-`npm run configure:provider -- openai-api`。
-
-## macOS 应用
-
-```bash
-npx ai-usage-hub@latest menubar   # Apple 芯片，macOS 14+
-```
-
-如果 `/Applications` 里已有应用，命令会直接打开它。否则会在 `~/Applications`
-安装或升级。下载版采用 ad-hoc 签名，首次打开前请了解[签名与分发限制](docs/macos-release.md)。
-Intel Mac 也可以使用网页版。
-
-要在自己的 Mac 上编译，请在上面的源码目录中使用 Swift 工具链和 macOS SDK。
-
-```bash
-npm run build:menubar
+npm run menubar -- --demo                 # 离线模拟数据体验，无需登录任何账号
+npm run build:menubar                     # 编译并打包 macOS 应用
 open "dist/AI Usage Dashboard Menu Bar.app"
 ```
 
-应用自带采集器，并会替你启动。需要 macOS 14 或更高版本，以及 Node.js 22.13+
-（Homebrew、nvm、mise、asdf、fnm 安装的都能自动找到，也可用
-`USAGE_HUB_NODE` 指定）。把应用拖进 `/Applications`，打开「通用 › 登录时启动」即可常驻。自己
-构建和使用不需要付费的 Apple Developer 会员；构建出来的是 ad-hoc 签名，要分发
-给别人，请先读 [macOS 打包与签名](docs/macos-release.md)。
-
-在源码目录里运行 `npm run menubar -- --demo` 即可离线体验模拟数据，无需账号或采集器。
-
-### 重置日历与额度时间珠
-
-环上的小圆点代表匀速使用时应剩的额度，悬停可查看差值。例如一周过半时还剩 40%，
-说明已比匀速多用 10 个百分点。可以在「设置 › 外观 › 显示额度时间珠」关闭。
-网页版的开关在「Manage › Time markers on rings」。只有日期、缺少具体时刻的额度不画时间珠。
-月度账期缺少起点时，按 30 天估算的数值会标「约」。
-
-「[重置日历](apps/macos-menu-bar/README.zh-CN.md#重置日历)」显示账号的下次刷新时间和本机近 30 天观测到的提前恢复，只需本机历史即可使用。
-「设置 › 通用 › 联网查看重置动态与预测」默认关闭。开启后，采集期间约每 5 分钟读取一次
-[公共数据](worker/resets/README.md)。服务端能看到 IP 地址，收不到账号、用量或凭据。
-平台预测覆盖未来 24 或 48 小时，个人倒计时仍以服务商返回的账号读数为准。
-
-当多个来源核对过的 Codex 公告评分达到 90%，预告截止时间在未来 48 小时内且早于正常周额度刷新时，
-圆环上会出现金色菱形。评分描述的是公告可信度。某个账号确认提前恢复后，会单独收起它的标记。
-预告到期、公告读取失败或平台已有外部观测时，标记也会消失。请查看账号读数确认额度是否到账。
-
-运行 `npm run menubar -- --demo --demo-reset-feed` 可离线查看模拟公告。
-已发布版本的功能见[更新日志](CHANGELOG.md)。
-
-### 卡片只画会让你停下来的限额
-
-一个环就是一道会让你停工的限额，画的是**还剩多少**。一个套餐既有每周限额、又有
-5 小时限额，就画两个环。用量过了告警线，对应的环变红。表盘下方有一根进度条，
-倒数到下一次重置。
-
-- 点环或点行，选择进度条倒数哪一道限额。
-- 拖动各行可以排序：排第一的用大数字显示，也决定主表盘。
-- 长按卡片可以移动位置。
-- 卡片底部的小圆点用来切换表盘的摆法。
-- DeepSeek、OpenRouter 这类充值余额单独列成一条，附上大约还能用几天，
-  不会硬凑成百分比。
-
-### 刘海下面的面板
-
-<img src="docs/images/zh-Hans/notch-panel.png" alt="展开的刘海面板：黑底上一排五张卡片，下方是按量付费余额" width="880">
-
-把指针停在刘海上，所有卡片就会落下来，别的应用全屏时也可以。收起时，面板可以在
-刘海两侧轮流显示各个套餐。没有刘海的屏幕有单独的设置。面板默认关闭，在
-「其他入口 › 刘海面板」里打开。
-
-### 每个来源一页
-
-<img src="docs/images/zh-Hans/source-detail.png" alt="Claude Code 页面：表盘、每道限额及其重置时间、七天趋势和今日 token" width="880">
-
-窗口左侧列出全部页面：总览、各个来源、按量付费、Token 用量、历史趋势、重置日历和设置。
-来源页里有每道限额、照当前速度到周期末会用掉多少、一天／一周／一月的走势，以及
-这台 Mac 上记录到的 token。
-
-<details>
-<summary>历史趋势页</summary>
-
-<img src="docs/images/zh-Hans/history.png" alt="历史趋势页：每个来源一张图，每道限额一条线，另有告警线" width="880">
-
-</details>
-
-### 其他功能
-
-- **同一服务的多个账号**叠成一摞卡片，各自通过自己的登录目录或 key 读取。见
-  [同一来源的多个账号](docs/configuration.md#several-accounts-of-one-source)。
-- **桌面小组件**有大中小三种尺寸；喜欢菜单栏的，可以打开**菜单栏图标**和弹窗。
-- **八种语言**：英文、简体中文、繁体中文、日文、韩文、阿拉伯文（从右到左排版）、
-  西班牙文、法文。跟随系统或自行选择，深色浅色都支持。
-- **每个来源可选采集方式**：只读本地数据、主动查询账户，或优先用本地数据、过期
-  再查询。见[采集方式](apps/macos-menu-bar/README.zh-CN.md#选择采集方式)。
-- **更新由你决定**：提醒、自动安装，或只在你点的时候检查。自己构建的版本不会被
-  自动替换。
-- **一个总开关**：点边栏底部的开关，应用自带的采集器随即停止；在你重新打开之前，
-  应用什么都不读。
-
-每一项的细节见 [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)。
-
-## BurnBoard
-
-一个可选页面，把你的 token 用量整理成可以对比的报告。默认关闭，需要时在 Mac 应用的
-「设置 › 通用」或网页的「Manage」面板里打开。
-
-- **你自己的用量。** 读取这台机器上 Codex、Claude Code、Kimi Code 和
-  Antigravity CLI 的日志（包括压缩过的 Codex 日志），按来源或模型显示任意 UTC
-  日期范围内含缓存的 token 总量。日志轮换之后，每天的计数仍
-  [保留在本机](docs/league.md#local-history)。可以导入你其他设备的报告，卡片可以存成
-  PNG，上面还有一个[称号](docs/league.md#titles)，共 24 种。
-- **国际总榜只读。** 你同意之后，League 才会每天从 Tokscale、Viberank 和
-  clawdboard 各下载一次公开榜单，看看你这个月会排在哪里。名次是在本机算出的
-  估计。这些网站能看到你的 IP 地址，但收不到任何用量。可以在「下载设置」里暂停。模型库离线可用。
-- **参与与否另行选择。** [社区榜](https://league-api.sailinglabs.ai/)默认只读。
-  公开化名、邀请制圈子和提交成绩各自单独选择，每次提交发出之前都会先给你过目。
-- **赛季与卡片。** 日赛季和月赛季保留你的本地名次历史，以及前 1%、5%、10% 徽章。
-  挑战卡带有指向安装指南的二维码，朋友可以先在本地对比，不必提交成绩。
-
-细节见 [BurnBoard](docs/league.md)，以及
-[数据来源和别人能看到什么](docs/league.md#explore-league)。
+> **为什么构建产物文件名仍叫 `AI Usage Dashboard Menu Bar.app`？**
+> 系统里（程序坞、访达、聚焦搜索、菜单栏）均显示为 **BurnRings**（`CFBundleDisplayName = BurnRings`）；保留底层 `.app` 路径与 Bundle ID 是为了让老版本 `v1.0.0` 用户无缝一键覆盖升级，不会丢失系统权限和开机自启设置。
 
 ---
 
-# 细节
+## 隐私与可验证透明
 
-## 数字如何保持诚实
+BurnRings 默认坚持**本地优先**。首次打开时可按需选择三种网络档位，之后随时可在「设置 › 通用」切换：
 
-四个概念始终分开、分别标注，绝不混在一起算：
+| 模式 | 开启的能力 | 离开本机的数据 |
+| --- | --- | --- |
+| **纯净本地** *（默认）* | 全部配额卡片、永久本地 SQLite 历史、本地 NextReset | **仅**连接你启用的服务商（`0` 次连往 BurnRings 服务器） |
+| **本地 + 实时动态** | + NextReset 公共重置动态 + BurnBoard 只读全球榜单 | 仅只读拉取公共榜单与公告（`0` 字节个人用量上传） |
+| **云端同步与 BurnBoard** | + 跨设备用量云端备份 + 可选社区排行与私密圈子 | 仅上传严格白名单内的数值日统计与展示元数据（可一键审计） |
 
-- **配额（quota）** —— 服务商返回的百分比与重置时间；
-- **官方 API 用量** —— 文档化计费接口返回的精确 token/积分；
-- **观测 token** —— 从本地 CLI 会话日志读出的计数器；
-- **token 等价值** —— 你自己配置的容量 × 配额百分比。
+每一条隐私边界都写死在代码、单测与审计工具里：
 
-总览分三个独立层（今日已记录、本订阅周期已记录、配额换算）。没有观测
-来源的服务商显示为「不可用」，而不是伪造的零；估算出的重置时间会明确标注
-「估算」。
+- **一键审计出站数据。** 在终端跑 `npx ai-usage-hub inspect-outbound`，或在 Mac 应用点「设置 › 通用 › 查看出站数据」，直接预览全部开启的网络地址与精确的脱敏 JSON 载荷。
+- **纯本机回环采集器。** 仅绑定 `127.0.0.1:4317`，拦截非本机 `Host` 头并对敏感路由校验 `Origin` / `Sec-Fetch-Site`（`collector/server.mjs`），无任何遥测埋点。*（本机回环接口不设密码；共用多用户电脑请先阅读[本机 API 访问边界](docs/security.md#network-boundaries)。）*
+- **登录由各家官方 CLI 保管。** Claude Code、Codex、Grok Build、Antigravity 均直接通过各自官方工具读取用量，不发提示词、不消耗额度。
+- **密钥只存你自己的 `0600` 文件。** 可选 API Key 保存在仓库外的 `~/.usage-hub/env` 与 `~/.usage-hub/desktop-connections.json`，绝不进入浏览器、SQLite 数据库、日志或云同步。
+- **日志只读数字，绝不读内容。** Codex 与 Claude Code 本地 JSONL 解析器只提取 Token 计数器、模型名和会话父子关系，绝不读取、存储或上传提示词与回复正文（`collector/session-log-estimate.mjs`、`collector/claude-session-log.mjs`）。
+- **云端严格字段白名单。** 云端接收端只放行数值用量、重置时间与展示元数据（`lib/remote-usage.ts`，单元测试强制守护）；报错文本出站前会自动剔除本机路径与邮箱地址（`collector/outbound-snapshot.mjs`）。
+
+---
+
+## macOS 应用
+
+Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口与内嵌网页中统一支持**跟随系统 / 明亮浅色 / 暗夜深色**三种主题。
+
+### 卡片只画会让你停工的限额
+
+每个圆环代表一道限额，呈现**剩余百分比**。同时拥有周额度与 5 小时额度的订阅会绘制双层同心环；跌破你设定的告警线时，圆环自动转红。
+
+- 点击圆环或任意一行，可切换底部重置进度条跟踪的窗口。
+- 拖动行排序：排第一的限额决定主大数字与主环。
+- 长按卡片即可自由拖拽排版；点卡片底部小圆点可切换表盘样式。
+- DeepSeek、OpenRouter 等按量充值余额独立显示金额与预计可用天数，绝不强行凑成百分比。
+
+### 刘海下的悬停面板
+
+<p align="center">
+  <img src="docs/images/zh-Hans/notch-panel.png" alt="BurnRings 刘海面板展开：五张额度卡片与下方按量付费余额条" width="880">
+</p>
+
+把光标停在 MacBook 刘海区域即可丝滑落下所有卡片，即使其他应用处于全屏模式也能随时瞄一眼；收起时支持在刘海两侧轮播关键额度。无刘海屏幕也有独立顶部停靠选项。在「设置 › 其他入口 › 刘海面板」开启。
+
+### 每个来源独立详情、Token 用量与历史趋势
+
+<p align="center">
+  <img src="docs/images/zh-Hans/source-detail.png" alt="Claude Code 详情页：表盘、每道限额与重置时间、七日趋势和今日 Token" width="880">
+</p>
+
+左侧边栏涵盖**总览**、各**服务商详情**、**按量付费**、**Token 用量**、**历史趋势**、**NextReset**、**BurnBoard** 与**设置**。
+
+<details>
+<summary>展开查看历史趋势页截图</summary>
+
+<img src="docs/images/zh-Hans/history.png" alt="BurnRings 历史趋势页：每个来源的额度走势曲线与告警线" width="880">
+
+</details>
+
+### 更多原生细节
+
+- **同一服务多账号并存** —— 通过独立登录目录或 Key，将个人号与工作号叠成卡片组管理（[配置方法](docs/configuration.md#several-accounts-of-one-source)）。
+- **桌面小组件与菜单栏弹窗** —— 小/中/大三种 macOS 桌面小组件 + 可选菜单栏图标与弹窗。
+- **八种语言** —— 英文、简体中文、繁体中文、日文、韩文、阿拉伯文（完整 RTL 排版）、西班牙文、法文。
+- **按来源自选采集方式** —— 支持纯本地被动读、主动查询账号，或本地优先、过期再查（[说明](apps/macos-menu-bar/README.zh-CN.md#选择采集方式)）。
+- **版本更新自己做主** —— 新版提醒一键升级、自动安装或纯手动检查；自行源码构建的版本绝不会被静默替换。
+- **一键总停开关** —— 侧栏左下角拨动即可立刻停掉采集器，不再读写任何数据。
+
+完整功能介绍见 [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)。
+
+---
+
+## NextReset
+
+**NextReset** 聚合你各个账号的下次重置时间，以及本机过去 30 天内观测到的提前恢复记录 —— 默认完全离线运行。
+
+- **圆环时间珠（Pace Bead）。** 标出按时间匀速消耗时应剩的百分比，悬停直接看超前/落后百分点；可在「设置 › 外观 › 显示额度时间珠」或网页「Manage › Time markers on rings」开关。
+- **可选重置动态与预测。** 在「设置 › 通用 › 联网查看重置动态与预测」开启后，每约 5 分钟拉取一次[公共数据](worker/resets/README.md)（不发送账号、用量或凭据）。
+- **官方信源加权与克制提醒。** 对经交叉验证的官方重置公告（如 Codex 官方预告）赋予更高权重，在圆环上点亮金色菱形，并以低打扰的琥珀红点与单次可关闭横幅提示；一旦本机检测到你的账号实际恢复，标记自动收起。
+
+在源码目录运行 `npm run menubar -- --demo --demo-reset-feed` 可离线体验模拟公告效果。
+
+---
+
+## BurnBoard
+
+**BurnBoard** 是可选的 Token 汇总报告与排行榜工作台（默认关闭，可在 Mac 应用「设置 › 通用」或网页「Manage」开启），现已完整适配**明亮液态玻璃**与**暗夜深色**两套视觉风格。
+
+- **永久本地统计。** 扫描 Codex（含压缩历史日志）、Claude Code、Kimi Code 与 Antigravity CLI 日志，按来源或模型统计任意 UTC 区间的含缓存总 Token，并持久化在 `~/.usage-hub/usage.db`。支持导入其他设备报表，导出带 **24 种称号**（[列表](docs/league.md#titles)）的 PNG 分享卡。
+- **只读国际对比榜。** 经你同意后每天从 **Tokscale**、**Viberank**、**clawdboard** 下载公开排名分布，在**本机离线估算**你本月的百分位 —— 个人用量绝不离开电脑。
+- **可选云端同步与社区榜。** 通过无密码**恢复码**、**6 位邮箱验证码**、**GitHub** 或 **Google** 登录，即可多端同步每日历史，或自愿加入 [BurnBoard 社区榜](https://league.sailinglabs.ai/)与邀请制私密圈子；每次提交成绩前都会完整展示待发内容。
+- **赛季与挑战卡。** 日/月赛季保留你的本地排位记录与前 1% / 5% / 10% 徽章；挑战卡附带安装二维码，朋友可在本地直接对比。
+
+详见 [docs/league.md](docs/league.md) 与 [docs/cloud-sync.md](docs/cloud-sync.md)。
+
+---
 
 ## 支持的来源
 
-| 来源 | 限额从哪里来 | 显示的用量 | 登录由谁保管 |
+四个数据口径**严格分离标注**，绝不混算：**配额（quota）**、**官方 API 用量**、**观测 Token（本地日志）**、**Token 等价值（自设容量 × 配额%）**。
+
+| 来源 | 限额来源 | 展示用量 | 登录凭证归属 |
 | --- | --- | --- | --- |
-| OpenAI Codex | `codex app-server`；没有指定时用 CLI 已保存的登录 | 本地会话日志；可选配额换算 | Codex CLI。只读它的文件，从不写入 |
-| Claude Code | Claude Code 自己的 `get_usage` 请求，需先[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)。Fable 每周限额随它一起读取，画在同一张卡片上 | 本地会话日志，今日与近 7 天 | Claude Code |
-| Grok Build | `grok` 命令行工具 | — | Grok CLI |
-| Antigravity | `agy usage` | — | Antigravity CLI |
-| Kimi Code | API key，或未过期的 CLI 会话 | 可选配额换算 | 你的 key，存于 `0600` 文件 |
-| OpenCode Go | [文档化的用量接口](https://opencode.ai/docs/console/go/) | — | 你的 key，存于 `0600` 文件 |
-| GitHub Copilot | 文档化的 AI Credits 计费接口 | 每月积分，对比你设的上限 | 细粒度 token，仅 `Plan: read` |
-| OpenRouter | 文档化的 current-key 接口 | 该 key 的花费、上限与重置周期 | 你的 key，存于 `0600` 文件 |
-| DeepSeek API | 文档化的余额接口 | 仅余额，不虚构配额窗口 | 你的 key，存于 `0600` 文件 |
-| OpenAI API | — | 分模型的精确 7 天 token 与请求数 | 组织 admin key，存于 `0600` 文件 |
-| Meta Muse | 你在 `/muse` 表单里手动填写的数字 | — | 无 |
-| 自定义快照 | 任何输出规范化 schema 的采集器 | 任意规范化方式 | 云端只接受严格的字段白名单 |
+| **OpenAI Codex** | `codex app-server`，或已存 CLI 登录态 | 本地会话日志；可选配额换算 | Codex CLI（只读不写） |
+| **Claude Code** | Claude Code `get_usage`（需[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)），含 Fable 周限额 | 本地会话日志（今日 + 永久归档） | Claude Code CLI |
+| **Grok Build** | `grok` CLI | — | Grok CLI |
+| **Antigravity** | `agy usage` | 本地会话日志 | Antigravity CLI |
+| **Kimi Code** | API Key 或未过期 CLI 会话 | 本地日志；可选配额换算 | 你的 Key（`0600` 文件） |
+| **OpenCode Go** | [文档化用量接口](https://opencode.ai/docs/console/go/) | — | 你的 Key（`0600` 文件） |
+| **GitHub Copilot** | 文档化 AI Credits 计费接口 | 月度积分对比自设上限 | 细粒度 Token（仅 `Plan: read`） |
+| **OpenRouter** | 文档化 current-key 接口 | 花费、上限与重置周期 | 你的 Key（`0600` 文件） |
+| **DeepSeek API** | 文档化余额接口 | 仅显示余额，不虚构配额窗口 | 你的 Key（`0600` 文件） |
+| **OpenAI API** | — | 按模型分列的精确 7 天 Token 与请求数 | 组织 Admin Key（`0600` 文件） |
+| **Meta Muse** | 在 `/muse` 表单手动填写 | — | 无 |
+| **自定义快照** | 任意输出规范化 Schema 的采集器 | 任意规范化口径 | 云端严格字段白名单 |
 
-Codex 与 Kimi 的配额接口是官方客户端在用、但没有对第三方文档化的接口；各家命令行
-工具的用量请求也可能随版本变化。某个来源读不到时，卡片上会直说，不会把旧读数当成
-当前读数。详见[安全与局限](docs/security.md)。
+> Codex 与 Kimi 订阅配额接口由官方客户端使用，并非稳定公开的第三方 API；若某来源接口失效，卡片会如实报错，绝不拿旧数据冒充实时读数。详见[安全与局限](docs/security.md)。
 
-Codex、Claude Code、Grok Build、Antigravity 和 Kimi Code 也可以只读本机已有的
-数据，不去查询账户。见[选择采集方式](apps/macos-menu-bar/README.zh-CN.md#选择采集方式)。
+---
 
-## Token 与用量方式
-
-**官方 API 用量。** OpenAI Organization Usage 返回按模型分组的精确
-token 与请求数；GitHub 返回 AI Credits，OpenRouter 返回 key 花费，
-DeepSeek 返回账户余额。这些数值绝不换算成订阅配额。
-
-**配额换算。** `估算 token = 周配额已用百分比 × 你配置的周容量`。
-没有内置容量 —— 不校准就只显示百分比：
-
-```bash
-npx ai-usage-hub configure capacity kimi 10000000   # 或 codex；传 "clear" 清除
-npm run configure:capacity -- kimi 10000000         # 同上，在源码目录里运行
-```
-
-**本地 CLI 日志。** Codex 与 Claude Code 适配器只取本地 JSONL 里的
-token 计数器、模型名和会话关系元数据 —— 绝不取提示词或回复的正文。Codex
-记录的是累计值，因此按增量累加；fork/续接会话重放祖先历史时会先剔除匹配
-前缀，子代理的工作不会把父会话用量翻倍。Claude Code 按消息记录用量，同一条
-消息记了两次也只算一次。`totalTokens = inputTokens + outputTokens`；缓存
-输入与推理输出作为子集标注，不重复相加。此方式只覆盖本机。可用
-`USAGE_HUB_CODEX_LOG_ESTIMATE=off` 或 `USAGE_HUB_CLAUDE_LOG_ESTIMATE=off`
-关闭。
-
-## macOS 应用如何保持更新
-
-应用每 60 秒读一次自带的采集器。采集器对每个来源最多每 5 分钟问一次；请求失败时，
-3 秒后再试一次（服务商返回 HTTP 429 时不再试），仍不成功就把间隔从 2 分钟逐步拉长到 30 分钟。电脑睡眠期间或刚唤醒时没有
-得到回应的请求不算数；因请求无回应而进入的等待，唤醒后立即结束并重新读取。服务商返回的
-HTTP 429 或 5xx 则是明确的答复，间隔照常等满。命令行工具不会把这类状态码传回来，所以
-通过它读取的来源，等待同样在唤醒时结束。采集器意外退出时，应用会把它重新启动。
-
-只有限额带有真实的周期和重置时间，才会显示用量节奏预测。通知需手动开启，以你设定
-的告警线为准，每道限额每个周期只提醒一次。节奏与通知的设计借鉴自 CodexBar，见
-[出处说明](docs/attribution.md#codexbar-implementation-review)。
-
-## 外接常亮小屏
-
-`/display` 在 480×320 与 800×480 下无需滚动，每 8 秒自动翻页，支持
-全屏与屏幕常亮（Wake Lock）。见[外接屏与 kiosk 部署](docs/external-display.md)。
-
-## 可选云端仪表盘
-
-可部署到 Cloudflare Workers + D1：采集器通过 bearer 保护的接口推送
-脱敏后的快照；查看者使用独立访问码。云端 schema 只接受数值用量与展示
-元数据，没有放 OAuth token、API key、主机名、文件路径、提示词或原始日志的
-字段。见[配置与部署](docs/configuration.md)。
-
-## 新增服务商
-
-本地适配器在 `collector/providers/index.mjs` 注册，只需返回一个规范化
-provider 对象，所有界面自动适配。动手前请读
-[Provider development](docs/provider-development.md) —— 新适配器应带来
-可信的新能力，而不只是一个 logo。
-
-## 目录结构
+## 架构与目录结构
 
 ```text
-app/                  仪表盘与云端 API 路由
-app/display/          外接常亮小屏
-collector/providers/  各来源的适配器与注册表
-collector/league/     BurnBoard：本地报告与公开榜单
-collector/            历史记录与 token 估算
-lib/                  快照脱敏与查看者认证
-db/ + drizzle/        D1 表结构与迁移
-worker/               Cloudflare Worker 入口
-worker/resets/        独立部署的可选公共重置服务
-league/               League 社区榜的可选服务端
-bin/                  `ai-usage-hub` 命令
-scripts/              本地配置与构建脚本
-apps/macos-menu-bar/  原生 macOS 应用：窗口、刘海面板、弹窗
-apps/macos-widget/    桌面小组件
-tests/                规范化、估算、安全与渲染测试
+app/                  网页仪表盘、BurnRings 前端组件与云端 API 路由
+app/display/          外接常亮小屏视图（/display，适配 480×320 / 800×480）
+apps/macos-menu-bar/  原生 SwiftUI macOS 应用（主窗口、刘海面板、菜单栏、首次引导）
+apps/macos-widget/    macOS WidgetKit 桌面小组件（小/中/大）
+bin/                  命令行入口（`burnrings` / `ai-usage-hub`）
+collector/            本地采集器（127.0.0.1:4317）、SQLite 永久历史、出站审计器
+collector/providers/  各服务商适配器与注册表
+collector/league/     BurnBoard 本地统计引擎、国际只读榜与前端页面
+league/               可选 Cloudflare Worker + D1 后端（云同步与 BurnBoard 社区榜）
+worker/               可选自部署 Cloudflare 云端仪表盘 Worker
+worker/resets/        可选 NextReset 公共重置动态 Worker
+lib/                  快照脱敏、白名单校验与访问认证
+scripts/              构建、签名、截图生成与服务商配置脚本
+tests/                单元测试、安全测试、npm 包校验与构建产物测试
 ```
+
+### 轮询、休眠与可靠性
+
+Mac 应用每 60 秒轮询自带采集器；采集器对每个上游服务商最多每 5 分钟请求一次，遇 HTTP 429/5xx 自动指数退避，并在电脑睡眠唤醒时自动重置无响应等待，不产生假冷却。节奏预测与告警线思路借鉴自 CodexBar，详见 [docs/attribution.md](docs/attribution.md)。
+
+### 外接常亮小屏、自托管云端与扩展服务商
+
+- **桌面常亮小屏：** 访问 `/display` 即可在 480×320 / 800×480 副屏上每 8 秒自动翻页，支持全屏与 Wake Lock（[部署指南](docs/external-display.md)）。
+- **自托管 Cloudflare 仪表盘：** 通过 Bearer Token 将脱敏快照推送到你自己的 Cloudflare Worker + D1，并用独立访问码查看（[部署配置](docs/configuration.md)）。
+- **新增服务商：** 在 `collector/providers/` 新增单个适配器并在 `index.mjs` 注册，所有界面自动适配（[开发契约](docs/provider-development.md)）。
+
+---
 
 ## 文档
 
-除 macOS 使用指南外，以下文档目前只有英文版。
+除 macOS 使用指南外，以下进阶文档目前以英文为主：
 
-- [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)
-- [BurnBoard](docs/league.md)
-- [架构与数据流](docs/architecture.md)
-- [重置判断、预测口径与数据来源](docs/architecture.md#account-resets-and-public-forecasts)
-- [外接屏与 kiosk 部署](docs/external-display.md)
+- [macOS 使用指南（逐页详解）](apps/macos-menu-bar/README.zh-CN.md) · [English Guide](apps/macos-menu-bar/README.md)
+- [BurnBoard 排行榜与隐私说明](docs/league.md)
+- [云端同步与无密码认证架构](docs/cloud-sync.md)
+- [整体架构与数据流](docs/architecture.md)
+- [配置与 Cloudflare 部署指南](docs/configuration.md)
+- [外接副屏与 Kiosk 模式](docs/external-display.md)
 - [macOS 打包、签名与 Homebrew](docs/macos-release.md)
-- [配置与 Cloudflare 部署](docs/configuration.md)
-- [Provider 开发](docs/provider-development.md)
-- [安全模型与局限](docs/security.md)
+- [Provider 适配器开发契约](docs/provider-development.md)
+- [安全模型与信任边界](docs/security.md) · [安全策略](SECURITY.md)
 - [出处说明](docs/attribution.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 - [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md)
 
-## 状态与商标
+---
 
-早期开源项目，缺什么就如实空着：读不到的配额窗口就显示为缺失。内置
-服务商图标来自 [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)
-（MIT），本地存储。产品名称与 logo 归各自所有者。本项目与 OpenAI、
-Anthropic、xAI、Google、Meta、Moonshot AI、DeepSeek、OpenRouter、OpenCode、
-GitHub、Cloudflare、CodexBar、Lobe Icons、ccusage、Tokscale、Viberank、
-clawdboard、SI Resets、AI Resets、codex-reset.com 均无关联。
+## 参与贡献与商标说明
+
+欢迎提交 PR —— 尤其是具备可靠数据源的新服务商适配器、脱敏测试夹具、无障碍与小屏体验优化，以及多语言润色。提交前请运行 `npm run check` 与 `git diff --check`，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。
+
+内置服务商图标来自 [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)（MIT），本地存储。各产品名称与商标归对应所有者所有。BurnRings 与 OpenAI、Anthropic、xAI、Google、Meta、Moonshot AI、DeepSeek、OpenRouter、OpenCode、GitHub、Cloudflare、CodexBar、Lobe Icons、ccusage、Tokscale、Viberank、clawdboard、SI Resets、AI Resets、codex-reset.com 均无关联。
 
 ## 许可证
 
