@@ -48,6 +48,7 @@ struct LeagueExplorer: NSViewRepresentable {
             WKUserScript(source: bootstrap, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
         let view = WKWebView(frame: .zero, configuration: config)
+        view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         view.setValue(false, forKey: "drawsBackground")
         view.underPageBackgroundColor = .clear
         view.navigationDelegate = context.coordinator
@@ -57,6 +58,10 @@ struct LeagueExplorer: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.page = self
+        let desiredAppearance: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+        if view.appearance?.name != desiredAppearance {
+            view.appearance = NSAppearance(named: desiredAppearance)
+        }
         let nextTheme = themeName
         if nextTheme != context.coordinator.lastTheme {
             context.coordinator.lastTheme = nextTheme

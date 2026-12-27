@@ -988,6 +988,7 @@ private struct MenuBarPanel: View {
     @State private var showOutboundInspectorSheet = false
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
+    @AppStorage(AppAppearance.preferenceKey) private var appAppearanceRaw = AppAppearance.standard.rawValue
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @AppStorage(ResetCycle.preferenceKey) private var resetCycle = ResetCycle.standard
     @AppStorage(QuotaPace.preferenceKey) private var showQuotaPace = QuotaPace.standard
@@ -1614,6 +1615,20 @@ private struct MenuBarPanel: View {
         switch section {
         case .appearance:
             SettingsGroup {
+                SettingsRow(tr("Theme")) {
+                    ChoiceStrip(
+                        options: AppAppearance.allCases,
+                        selected: AppAppearance(rawValue: appAppearanceRaw) ?? .standard,
+                        title: \.title,
+                        help: \.help,
+                        choose: { choice in
+                            appAppearanceRaw = choice.rawValue
+                            if !ProcessInfo.processInfo.arguments.contains("--demo") {
+                                choice.apply()
+                            }
+                        }
+                    )
+                }
                 SettingsRow(tr("Card opacity")) {
                     Slider(value: $glassTint, in: GlassTint.range)
                         .controlSize(.small)
@@ -4141,6 +4156,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
         }
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
+            AppAppearance.applyStored()
             UNUserNotificationCenter.current().delegate = self
             if !Updater.shared.reopenedByItself { showDashboard() }
             updateMenuVisibility()
@@ -4148,6 +4164,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             Updater.shared.start()
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
+                    AppAppearance.applyStored()
                     self?.updateMenuVisibility()
                     // The order of the cards is one of the settings.
                     self?.updateStatusItem()
