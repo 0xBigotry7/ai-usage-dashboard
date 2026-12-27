@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import {
   CLI_COMMANDS,
@@ -41,6 +45,7 @@ test("no arguments defaults to the start command", () => {
     version: false,
     open: true,
     json: false,
+    port: null,
     error: null,
   });
 });
@@ -118,6 +123,11 @@ test("an unknown flag is an error", () => {
   assert.match(parsed.error, /--port/);
   // Only what was wrong, without Node's advice about "--".
   assert.doesNotMatch(parsed.error, /positional/);
+
+  const unknown = parseCliArgs(["--bogus=1"]);
+  assert.equal(unknown.command, null);
+  assert.match(unknown.error, /--bogus/);
+  assert.doesNotMatch(unknown.error, /positional/);
 });
 
 test("extra positional arguments are an error outside configure", () => {
@@ -164,8 +174,8 @@ test("doctor, status, and command-specific flags validate cleanly", () => {
   assert.equal(statusJson.json, true);
   assert.equal(statusJson.error, null);
 
-  assert.match(parseCliArgs(["start", "--json"]).error, /--json is only supported with the status and doctor commands/);
-  assert.match(parseCliArgs(["--json"]).error, /--json is only supported with the status and doctor commands/);
+  assert.match(parseCliArgs(["start", "--json"]).error, /--json is only supported with the status, doctor, and inspect-outbound commands/);
+  assert.match(parseCliArgs(["--json"]).error, /--json is only supported with the status, doctor, and inspect-outbound commands/);
   assert.match(parseCliArgs(["collector", "--no-open"]).error, /--no-open is only supported with the start command/);
   assert.match(parseCliArgs(["doctor", "extra"]).error, /Unexpected extra argument: extra/);
   assert.match(parseCliArgs(["status", "extra"]).error, /Unexpected extra argument: extra/);
@@ -173,6 +183,32 @@ test("doctor, status, and command-specific flags validate cleanly", () => {
   assert.equal(parseCliArgs(["doctor", "--help"]).error, null);
   assert.equal(parseCliArgs(["status", "--help"]).help, true);
   assert.equal(parseCliArgs(["status", "--help"]).error, null);
+
+  // inspect-outbound flags and validation.
+  const inspectPlain = parseCliArgs(["inspect-outbound"]);
+  assert.equal(inspectPlain.command, "inspect-outbound");
+  assert.equal(inspectPlain.json, false);
+  assert.equal(inspectPlain.port, null);
+  assert.equal(inspectPlain.error, null);
+
+  const inspectJsonPort = parseCliArgs(["inspect-outbound", "--json", "--port", "4417"]);
+  assert.equal(inspectJsonPort.command, "inspect-outbound");
+  assert.equal(inspectJsonPort.json, true);
+  assert.equal(inspectJsonPort.port, 4417);
+  assert.equal(inspectJsonPort.error, null);
+
+  const inspectPortEq = parseCliArgs(["inspect-outbound", "--port=4517"]);
+  assert.equal(inspectPortEq.command, "inspect-outbound");
+  assert.equal(inspectPortEq.port, 4517);
+  assert.equal(inspectPortEq.error, null);
+
+  assert.equal(parseCliArgs(["inspect-outbound", "--help"]).help, true);
+  assert.equal(parseCliArgs(["inspect-outbound", "--help"]).error, null);
+  assert.match(parseCliArgs(["inspect-outbound", "extra"]).error, /Unexpected extra argument: extra/);
+  assert.match(parseCliArgs(["inspect-outbound", "--no-open"]).error, /--no-open is only supported with the start command/);
+  assert.match(parseCliArgs(["inspect-outbound", "--port", "0"]).error, /--port must be a whole number/);
+  assert.match(parseCliArgs(["inspect-outbound", "--port", "abc"]).error, /--port must be a whole number/);
+  assert.match(parseCliArgs(["status", "--port", "4417"]).error, /--port is only supported with the inspect-outbound command/);
 });
 
 test("collector port validation, dynamic CSP, and HTML meta injection work end-to-end", () => {
@@ -545,4 +581,54 @@ test("runDoctor checks permissions, collector, tools, and never leaks secrets or
   });
   assert.equal(broken.ok, false);
   assert.equal(broken.checks.find((c) => c.id === "private-env").status, "fail");
+});
+
+test("ai-usage-hub inspect-outbound exposes help, human-readable audit output, and clean --json output", async (t) => {
+  const execFileAsync = promisify(execFile);
+  const cliPath = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
+  const home = await mkdtemp(path.join(tmpdir(), "usage-cli-inspect-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const probe = createNetServer();
+  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const unusedPort = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+
+  // --help documents inspect-outbound and its flags.
+  const { stdout: helpOut } = await execFileAsync(process.execPath, [cliPath, "--help"], {
+    env: { HOME: home, PATH: process.env.PATH },
+  });
+  assert.match(helpOut, /\binspect-outbound\b/);
+  assert.match(helpOut, /--port/);
+
+  // Human-readable output prints header, checklist, destination, sync state, and JSON preview.
+  const { stdout: textOut } = await execFileAsync(
+    process.execPath,
+    [cliPath, "inspect-outbound", "--port", String(unusedPort)],
+    { env: { HOME: home, PATH: process.env.PATH } },
+  );
+  assert.match(textOut, /AI Usage Dashboard — Outbound Data Inspector \(Dry-Run & Audit\)/);
+  assert.match(textOut, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
+  assert.match(textOut, /https:\/\/league-api\.sailinglabs\.ai\/v1\/sync\/push/);
+  assert.match(textOut, /OFF \(local only — nothing is sent\)/);
+  assert.match(textOut, /"dailyUsage": \[\]/);
+
+  // --json prints pure machine-parseable JSON with passing audit.
+  const { stdout: jsonOut } = await execFileAsync(
+    process.execPath,
+    [cliPath, "inspect-outbound", "--port", String(unusedPort), "--json"],
+    { env: { HOME: home, PATH: process.env.PATH } },
+  );
+  const parsed = JSON.parse(jsonOut);
+  assert.equal(parsed.cliCommand, "npx ai-usage-hub inspect-outbound");
+  assert.equal(parsed.cloudSync.connected, false);
+  assert.equal(parsed.audit.passed, true);
+  assert.equal(parsed.audit.prompts, 0);
+  assert.equal(parsed.audit.apiKeys, 0);
+  assert.equal(parsed.audit.filePaths, 0);
+  assert.equal(parsed.audit.hostnames, 0);
+  assert.equal(parsed.audit.rawSessionIds, 0);
+  assert.equal(parsed.dryRunPayload.destination, "https://league-api.sailinglabs.ai/v1/sync/push");
+  assert.deepEqual(parsed.dryRunPayload.body, { dailyUsage: [], quotaHourly: [] });
+  assert.deepEqual(parsed.recentUploads, []);
 });
