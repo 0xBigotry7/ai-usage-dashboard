@@ -773,8 +773,15 @@ struct CloudSyncSettingsView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
 
+            let recoveryDisabled = client.isMutating || CloudSyncClient.normalizedHandle(handleInput).isEmpty
+                || (mode == .link && recoveryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             HStack(spacing: 10) {
-                Button {
+                cloudSyncPrimaryButton(
+                    title: mode == .create ? tr("Create Cloud Sync account") : tr("Link this Mac"),
+                    loading: client.isMutating,
+                    disabled: recoveryDisabled,
+                    dark: dark
+                ) {
                     Task {
                         switch mode {
                         case .create:
@@ -783,18 +790,7 @@ struct CloudSyncSettingsView: View {
                             await client.link(handle: handleInput, recoveryCode: recoveryCodeInput, deviceName: deviceNameInput)
                         }
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        if client.isMutating {
-                            ProgressView().controlSize(.mini)
-                        }
-                        Text(mode == .create ? tr("Create Cloud Sync account") : tr("Link this Mac"))
-                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(client.isMutating || CloudSyncClient.normalizedHandle(handleInput).isEmpty
-                          || (mode == .link && recoveryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 Spacer()
             }
         }
@@ -846,7 +842,12 @@ struct CloudSyncSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
 
                 HStack(spacing: 10) {
-                    Button {
+                    cloudSyncPrimaryButton(
+                        title: tr("Verify & connect"),
+                        loading: client.isMutating,
+                        disabled: client.isMutating || emailCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                        dark: dark
+                    ) {
                         Task {
                             await client.verifyEmailOtp(
                                 email: sentEmail,
@@ -855,15 +856,7 @@ struct CloudSyncSettingsView: View {
                                 deviceName: deviceNameInput
                             )
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if client.isMutating { ProgressView().controlSize(.mini) }
-                            Text(tr("Verify & connect"))
-                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(client.isMutating || emailCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button(tr("Resend code")) {
                         Task { await client.startEmailOtp(email: sentEmail, handle: emailHandleInput) }
@@ -891,19 +884,16 @@ struct CloudSyncSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.05 : 0.035)))
 
                 HStack(spacing: 10) {
-                    Button {
+                    cloudSyncPrimaryButton(
+                        title: tr("Send 6-digit code"),
+                        loading: client.isMutating,
+                        disabled: client.isMutating || !emailInput.contains("@"),
+                        dark: dark
+                    ) {
                         Task {
                             await client.startEmailOtp(email: emailInput, handle: emailHandleInput)
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if client.isMutating { ProgressView().controlSize(.mini) }
-                            Text(tr("Send 6-digit code"))
-                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(client.isMutating || !emailInput.contains("@"))
                     Spacer()
                 }
             }
@@ -996,7 +986,12 @@ struct CloudSyncSettingsView: View {
                             .frame(maxWidth: 260)
                     }
                     HStack(spacing: 10) {
-                        Button {
+                        cloudSyncPrimaryButton(
+                            title: tr("Finish %@ sign-in", provider.name),
+                            loading: client.isMutating,
+                            disabled: client.isMutating || oauthHandoffCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            dark: dark
+                        ) {
                             Task {
                                 switch provider {
                                 case .github:
@@ -1009,15 +1004,7 @@ struct CloudSyncSettingsView: View {
                                     oauthHandoffCode = ""
                                 }
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if client.isMutating { ProgressView().controlSize(.mini) }
-                                Text(tr("Finish %@ sign-in", provider.name))
-                            }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(client.isMutating || oauthHandoffCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Spacer()
                     }
                 }
@@ -1145,6 +1132,39 @@ struct CloudSyncSettingsView: View {
                 .disabled(client.isMutating)
             }
         }
+    }
+
+    private func cloudSyncPrimaryButton(title: String, loading: Bool, disabled: Bool, dark: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if loading { ProgressView().controlSize(.mini) }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(disabled ? Color.primary.opacity(dark ? 0.45 : 0.48) : Color.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
+            .background {
+                if disabled {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(dark ? 0.08 : 0.065))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(dark ? 0.14 : 0.14), lineWidth: 0.75)
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.accentColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+                        )
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private func fieldRow<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
