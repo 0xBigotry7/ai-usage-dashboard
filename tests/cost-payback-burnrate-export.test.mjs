@@ -1613,10 +1613,12 @@ describe("collector/exporter.mjs", () => {
   });
 });
 
-test("pricing resolves Dec 2026 frontier models (gpt-6.3-astra, gpt-6.2-sol, kimi-code/k3.2-flash, gemini-4-neon)", () => {
-  for (const model of ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.2-sol", "codex-auto-review", "kimi-code/k3.2-flash", "gemini-4-neon"]) {
-    const resolved = resolveModelPricing(model);
-    assert.ok(resolved, `Expected baseline pricing for ${model}`);
-    assert.ok(resolved.rates.input > 0 && resolved.rates.output > 0, `Expected positive rates for ${model}`);
-  }
+describe("frontier 2026 baseline pricing", () => {
+  it("resolves gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-sol, codex-auto-review, kimi-code/k3.2-flash, and gemini-4-neon", () => {
+    for (const model of ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.2-sol", "codex-auto-review", "kimi-code/k3.2-flash", "gemini-4-neon"]) {
+      const resolved = resolveModelPricing(model);
+      assert.equal(resolved.resolved, true, `Expected baseline pricing for ${model}`);
+      assert.ok(resolved.pricing.input > 0 && resolved.pricing.output > 0, `Expected positive rates for ${model}`);
+    }
+  });
 });
