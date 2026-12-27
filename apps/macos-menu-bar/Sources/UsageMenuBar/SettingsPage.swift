@@ -1,6 +1,68 @@
 import AppKit
 import SwiftUI
 
+/// In-app appearance preference for the dashboard window and AI Usage League.
+/// The menu bar popover and notch panel keep their own dark surface.
+enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    static let preferenceKey = "appAppearance"
+    static let standard = AppAppearance.system
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return tr("System")
+        case .light: return tr("Light mode")
+        case .dark: return tr("Dark mode")
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .system: return tr("Follow macOS appearance automatically")
+        case .light: return tr("Always use the light frosted glass theme")
+        case .dark: return tr("Always use the dark glass theme")
+        }
+    }
+
+    var nsAppearanceName: NSAppearance.Name? {
+        switch self {
+        case .system: return nil
+        case .light: return .aqua
+        case .dark: return .darkAqua
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        nsAppearanceName.flatMap { NSAppearance(named: $0) }
+    }
+
+    static func stored(in defaults: UserDefaults = .standard) -> AppAppearance {
+        guard let raw = defaults.string(forKey: preferenceKey),
+              let parsed = AppAppearance(rawValue: raw) else {
+            return .system
+        }
+        return parsed
+    }
+
+    @MainActor
+    func apply() {
+        let desired = nsAppearanceName
+        if NSApp?.appearance?.name != desired {
+            NSApp?.appearance = nsAppearance
+        }
+    }
+
+    @MainActor
+    static func applyStored(in defaults: UserDefaults = .standard) {
+        stored(in: defaults).apply()
+    }
+}
+
 // Building blocks for the settings page: the section list (sidebar or tabs),
 // the glass plate a section sits on, and the small controls the rows use.
 // The page itself, which owns the state these bind to, is in MenuBarPanel.

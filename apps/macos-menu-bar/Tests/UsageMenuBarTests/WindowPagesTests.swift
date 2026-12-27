@@ -441,4 +441,24 @@ final class WindowPagesTests: XCTestCase {
         let weekOnly = try JSONDecoder().decode(UsageProvider.self, from: Data(weekOnlyJSON.utf8))
         XCTAssertEqual(defaultTokenPeriodFilter(plans: [weekOnly]), .week)
     }
+
+    func testAppAppearancePreferenceDefaultsAndMapsToNSAppearance() {
+        let suite = "AppAppearanceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(AppAppearance.stored(in: defaults), .system)
+        XCTAssertNil(AppAppearance.system.nsAppearanceName)
+        XCTAssertEqual(AppAppearance.light.nsAppearanceName, .aqua)
+        XCTAssertEqual(AppAppearance.dark.nsAppearanceName, .darkAqua)
+
+        defaults.set(AppAppearance.light.rawValue, forKey: AppAppearance.preferenceKey)
+        XCTAssertEqual(AppAppearance.stored(in: defaults), .light)
+
+        defaults.set(AppAppearance.dark.rawValue, forKey: AppAppearance.preferenceKey)
+        XCTAssertEqual(AppAppearance.stored(in: defaults), .dark)
+
+        defaults.set("unexpected", forKey: AppAppearance.preferenceKey)
+        XCTAssertEqual(AppAppearance.stored(in: defaults), .system)
+    }
 }
