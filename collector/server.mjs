@@ -13,6 +13,7 @@ import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs"
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
+import { createCloudSyncClient, handleCloudSyncRequest } from "./cloud-sync.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
@@ -61,6 +62,7 @@ await loadPrivateEnvironment();
 // port never touches or contends on ~/.usage-hub/usage.db.
 let history = null;
 let leagueCheckpoint = null;
+const cloudSync = createCloudSyncClient({ env: process.env });
 let latest = {
   generatedAt: null,
   collector: {
@@ -342,6 +344,14 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (await handleCloudSyncRequest(request, response, {
+    client: cloudSync,
+    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
+    allowedOrigins: ALLOWED_BROWSER_ORIGINS,
+  })) {
+    return;
+  }
+
   // Not every request target is a URL: one can make the parser throw, and a
   // web page can send it. Outside a try, that would end the process. The
   // target is appended to the Host checked above and not resolved against it:
@@ -581,6 +591,9 @@ server.listen(PORT, HOST, () => {
     scan,
     env: process.env,
   });
+  cloudSync.startAutoSync({
+    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
+  });
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();
@@ -660,6 +673,7 @@ function shutdown(reason) {
   }
   tokScale.stop();
   leagueCheckpoint?.stop();
+  cloudSync.stopAutoSync();
   wakes.stop();
   clearInterval(interval);
   if (ownerInterval) clearInterval(ownerInterval);

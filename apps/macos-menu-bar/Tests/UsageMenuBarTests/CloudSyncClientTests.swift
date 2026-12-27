@@ -50,7 +50,30 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertFalse(decodedSnake.autoSync)
         XCTAssertTrue(decodedSnake.autoPublishLeague)
         XCTAssertEqual(decodedSnake.devices.first?.name, "Studio")
-        XCTAssertTrue(decodedSnake.devices.first?.isCurrent == true)
+        let collectorPayload = """
+        {
+          "connected": true,
+          "enabled": true,
+          "origin": "https://league-api.sailinglabs.ai",
+          "handle": "gary",
+          "deviceId": "dev-1",
+          "deviceLabel": "Gary's MacBook Pro",
+          "autoSync": true,
+          "autoPublishLeaderboard": true,
+          "lastSyncAt": 1735282800000,
+          "devices": [
+            {"id": "dev-1", "label": "Gary's MacBook Pro", "platform": "darwin", "lastSeenAt": 1735282800000},
+            {"id": "dev-2", "label": "Mac mini", "platform": "darwin", "lastSeenAt": 1735250400000}
+          ]
+        }
+        """
+        let decodedCollector = try JSONDecoder().decode(CloudSyncStatus.self, from: Data(collectorPayload.utf8))
+        XCTAssertTrue(decodedCollector.connected)
+        XCTAssertEqual(decodedCollector.deviceName, "Gary's MacBook Pro")
+        XCTAssertEqual(decodedCollector.devices.first?.name, "Gary's MacBook Pro")
+        XCTAssertTrue(decodedCollector.autoPublishLeague)
+        XCTAssertNotNil(decodedCollector.lastSyncedDate)
+        XCTAssertNotNil(decodedCollector.devices.first?.lastSeenDate)
     }
 
     func testHandles404GracefullyForOlderCollectors() async {
@@ -67,38 +90,44 @@ final class CloudSyncClientTests: XCTestCase {
     func testRegisterLinkSyncPreferencesAndDisconnectLifecycle() async {
         let calls = CallRecorder()
         let client = CloudSyncClient(isDemo: false) { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Usage-Hub-Local"), "sync")
             let path = request.url?.path ?? ""
             let method = request.httpMethod ?? "GET"
-            calls.record("\(method) \(path)")
+            let bodyText = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            calls.record("\(method) \(path) \(bodyText)")
             let url = request.url!
             switch "\(method) \(path)" {
             case "POST /api/cloud-sync/register":
                 let body = """
                 {
+                  "ok": true,
                   "recoveryCode": "SYNC-ABCD-1234-EFGH",
                   "status": {
                     "connected": true,
                     "handle": "gary",
                     "deviceId": "dev-mac",
-                    "deviceName": "Work Mac",
+                    "deviceLabel": "Work Mac",
                     "autoSync": true,
-                    "autoPublishLeague": false,
-                    "devices": [{"id": "dev-mac", "name": "Work Mac", "isCurrent": true}]
+                    "autoPublishLeaderboard": false,
+                    "devices": [{"id": "dev-mac", "label": "Work Mac", "isCurrent": true}]
                   }
                 }
                 """
-                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!)
             case "POST /api/cloud-sync/sync":
                 let body = """
                 {
-                  "connected": true,
-                  "handle": "gary",
-                  "deviceId": "dev-mac",
-                  "deviceName": "Work Mac",
-                  "autoSync": true,
-                  "autoPublishLeague": false,
-                  "lastSyncedAt": "2026-12-27T07:45:00Z",
-                  "devices": [{"id": "dev-mac", "name": "Work Mac", "isCurrent": true}]
+                  "ok": true,
+                  "status": {
+                    "connected": true,
+                    "handle": "gary",
+                    "deviceId": "dev-mac",
+                    "deviceLabel": "Work Mac",
+                    "autoSync": true,
+                    "autoPublishLeaderboard": false,
+                    "lastSyncAt": "2026-12-27T07:45:00Z",
+                    "devices": [{"id": "dev-mac", "label": "Work Mac", "isCurrent": true}]
+                  }
                 }
                 """
                 return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -106,25 +135,26 @@ final class CloudSyncClientTests: XCTestCase {
                 return (Data(#"{"error":"Simulated rejection"}"#.utf8),
                         HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)!)
             case "POST /api/cloud-sync/disconnect":
-                return (Data(#"{"ok":true}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                return (Data(#"{"ok":true,"status":{"connected":false}}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             case "POST /api/cloud-sync/link":
                 let body = """
                 {
-                  "connected": true,
-                  "handle": "gary",
-                  "deviceId": "dev-mini",
-                  "deviceName": "Mac mini",
-                  "autoSync": true,
-                  "autoPublishLeague": true,
-                  "devices": [
-                    {"id": "dev-mac", "name": "Work Mac"},
-                    {"id": "dev-mini", "name": "Mac mini", "isCurrent": true}
-                  ]
+                  "ok": true,
+                  "status": {
+                    "connected": true,
+                    "handle": "gary",
+                    "deviceId": "dev-mini",
+                    "deviceLabel": "Mac mini",
+                    "autoSync": true,
+                    "autoPublishLeaderboard": true,
+                    "devices": [
+                      {"id": "dev-mac", "label": "Work Mac"},
+                      {"id": "dev-mini", "label": "Mac mini", "isCurrent": true}
+                    ]
+                  }
                 }
                 """
                 return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-            case "DELETE /api/cloud-sync/account":
-                return (Data(#"{"ok":true}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             default:
                 return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
             }
@@ -162,10 +192,10 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(client.status.connected)
         XCTAssertEqual(client.status.devices.count, 2)
 
-        // Delete removes cloud account.
+        // Delete removes cloud account via /api/cloud-sync/disconnect with deleteCloudAccount: true.
         await client.deleteAccount()
         XCTAssertFalse(client.status.connected)
-        XCTAssertTrue(calls.values.contains("DELETE /api/cloud-sync/account"))
+        XCTAssertTrue(calls.values.contains { $0.hasPrefix("POST /api/cloud-sync/disconnect") && $0.contains("deleteCloudAccount") })
     }
 }
 

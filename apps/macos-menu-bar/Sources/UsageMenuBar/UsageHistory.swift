@@ -188,23 +188,43 @@ final class UsageHistory: ObservableObject {
         struct Payload: Decodable { let points: [LossyDecodable<Row>] }
         guard bucket.isFinite, bucket > 0 else { throw URLError(.cannotParseResponse) }
         let rows = try JSONDecoder().decode(Payload.self, from: data).points
-        var grouped: [String: [Double: HistoryPoint]] = [:]
+        var rawByKey: [String: [HistoryPoint]] = [:]
         var valid = rows.isEmpty
         for item in rows {
             guard let row = item.value, !row.providerId.isEmpty, !row.windowId.isEmpty,
                   let date = UsageTimestamp.parse(row.capturedAt) else { continue }
             valid = true
             guard let used = row.usedPercent, used.isFinite else { continue }
-            // A bucket chooses which sample to keep. Drawing at its start
-            // could move a reset nearly two hours earlier in the month view.
-            let slot = (date.timeIntervalSince1970 / bucket).rounded(.down)
-            guard slot.isFinite else { continue }
             let key = key(row.providerId, row.windowId)
-            if let saved = grouped[key]?[slot], saved.date > date { continue }
-            grouped[key, default: [:]][slot] = HistoryPoint(date: date, left: max(0, min(100, 100 - used)))
+            rawByKey[key, default: []].append(HistoryPoint(date: date, left: max(0, min(100, 100 - used))))
         }
         guard valid else { throw URLError(.cannotParseResponse) }
-        return grouped.mapValues { $0.values.sorted { $0.date < $1.date } }
+        return rawByKey.compactMapValues { points in
+            let ordered = points.sorted { $0.date < $1.date }
+            var grouped: [Double: [HistoryPoint]] = [:]
+            for incoming in ordered {
+                // A bucket chooses which sample to keep (the latest in the bucket).
+                // Preserve both endpoints only when remaining jumps UP by >= 15%
+                // (a quota reset) so server-downsampled long ranges keep sharp resets
+                // while normal intra-bucket usage still keeps the latest reading.
+                let slot = (incoming.date.timeIntervalSince1970 / bucket).rounded(.down)
+                guard slot.isFinite else { continue }
+                var existing = grouped[slot] ?? []
+                if let last = existing.last {
+                    if incoming.left - last.left >= 15 {
+                        existing.append(incoming)
+                        if existing.count > 2 { existing = [existing.first!, existing.last!] }
+                    } else {
+                        existing[existing.count - 1] = incoming
+                    }
+                } else {
+                    existing = [incoming]
+                }
+                grouped[slot] = existing
+            }
+            let flat = grouped.values.flatMap { $0 }.sorted { $0.date < $1.date }
+            return flat.isEmpty ? nil : flat
+        }
     }
 }
 

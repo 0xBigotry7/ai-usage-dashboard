@@ -1250,7 +1250,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     if (pathname === '/api/cloud-sync/register') {
       const result = await client.register({
         handle: body.handle,
-        deviceLabel: body.deviceLabel,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
       });
       sendJson(res, 201, result, origin, allowedOrigins);
@@ -1261,7 +1261,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
       const result = await client.link({
         handle: body.handle,
         recoveryCode: body.recoveryCode,
-        deviceLabel: body.deviceLabel,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
         includeQuota: body.includeQuota === true,
       });
@@ -1272,7 +1272,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     if (pathname === '/api/cloud-sync/github/exchange') {
       const result = await client.exchangeGitHub({
         handoffCode: body.handoffCode,
-        deviceLabel: body.deviceLabel,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
         includeQuota: body.includeQuota === true,
       });
@@ -1297,8 +1297,8 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     if (pathname === '/api/cloud-sync/settings') {
       const result = await client.updateSettings({
         autoSync: body.autoSync,
-        autoPublishLeaderboard: body.autoPublishLeaderboard,
-        deviceLabel: body.deviceLabel,
+        autoPublishLeaderboard: body.autoPublishLeaderboard ?? body.autoPublishLeague,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
