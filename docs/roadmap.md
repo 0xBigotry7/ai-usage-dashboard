@@ -4,11 +4,16 @@ The project is intentionally capability-led. Adding a provider is valuable only
 when its data source is trustworthy and it adds a useful signal. A long list of
 logos backed by fragile scraping is not a product goal.
 
-## In this checkout
+## Shipped in 1.0.0
 
-- The Mac app can compare remaining quota against an even pace. Its reset
-  calendar shows personal deadlines and observed early recoveries. Public
-  reset news and forecasts are optional. See [reset evidence](architecture.md#account-resets-and-public-forecasts).
+- The Mac app and web dashboard compare remaining quota against an even pace,
+  with burn-rate exhaustion projections on over-pace windows. The Mac reset
+  calendar shows personal deadlines and observed early recoveries, plus optional
+  public reset news and forecasts. See [reset evidence](architecture.md#account-resets-and-public-forecasts).
+- CLI `ai-usage-hub status [--json]` and `ai-usage-hub doctor [--json]`,
+  one-click in-app updates for official macOS releases, 100% 8-language
+  localization coverage, and end-to-end `USAGE_HUB_PORT` / `/display` filter
+  support.
 - Package checks compare the CLI and app collectors, and the test runner
   discovers new source and Worker suites automatically.
 
