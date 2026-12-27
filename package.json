@@ -24,6 +24,7 @@
     "collector/claude-session-log.mjs",
     "collector/claude-statusline.mjs",
     "collector/cloud-channel.mjs",
+    "collector/cloud-sync.mjs",
     "collector/codex-app-server.mjs",
     "collector/collection-method.mjs",
     "collector/desktop-preferences.mjs",
