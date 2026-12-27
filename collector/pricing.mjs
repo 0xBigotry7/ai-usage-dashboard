@@ -101,6 +101,9 @@ export const MODEL_ALIASES = Object.freeze({
   "kimi-for-coding": "kimi-k2.7-code",
   "kimi-code": "kimi-k2.7-code",
   "k3.1-pro": "kimi-k3.1-pro",
+  "kimi-code/k3.1-pro": "kimi-k3.1-pro",
+  "k3.2-flash": "kimi-k3.2-flash",
+  "kimi-code/k3.2-flash": "kimi-k3.2-flash",
   "big-pickle": "glm-4.7",
   "minimax-m3": "minimax/minimax-m3",
   "model_placeholder_m1": "gemini-2.5-flash",
@@ -330,6 +333,25 @@ export const BASELINE_MODEL_PRICING = Object.freeze({
     requestTiers: [{ threshold: 272_000, input: 6, output: 27, cacheRead: 0.6, cacheWrite: 0 }],
   },
   "gpt-6-mini": { provider: "openai", input: 0.6, output: 3.6, cacheRead: 0.06, cacheWrite: 0 },
+  "gpt-6.1-sol": { provider: "openai", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+  "gpt-6.2-sol": { provider: "openai", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  "gpt-6.1-astra": {
+    provider: "openai",
+    input: 2.5,
+    output: 15,
+    cacheRead: 0.25,
+    cacheWrite: 0,
+    requestTiers: [{ threshold: 272_000, input: 5, output: 22.5, cacheRead: 0.5, cacheWrite: 0 }],
+  },
+  "gpt-6.3-astra": {
+    provider: "openai",
+    input: 2.5,
+    output: 15,
+    cacheRead: 0.25,
+    cacheWrite: 0,
+    requestTiers: [{ threshold: 272_000, input: 5, output: 22.5, cacheRead: 0.5, cacheWrite: 0 }],
+  },
+  "codex-auto-review": { provider: "openai", input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0 },
   "gpt-6-codex": {
     provider: "openai",
     input: 3,
@@ -392,6 +414,17 @@ export const BASELINE_MODEL_PRICING = Object.freeze({
   },
   "gemini-4-flash": { provider: "google", input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0 },
   "gemini-4-flash-lite": { provider: "google", input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 },
+  "gemini-4-neon": {
+    provider: "google",
+    input: 2.5,
+    output: 15,
+    cacheRead: 0.25,
+    cacheWrite: 0,
+    requestTiers: [{ threshold: 200_000, input: 5, output: 22.5, cacheRead: 0.5, cacheWrite: 0 }],
+  },
+  "gemini-4-carbon": { provider: "google", input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0 },
+  "gemini-4-helium": { provider: "google", input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0 },
+  "gemini-4-hydrogen": { provider: "google", input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 },
 
   // Moonshot Kimi K2 / K2.5 / K2.7 / K3.x
   "kimi-k2": { provider: "moonshot", input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0 },
@@ -402,6 +435,7 @@ export const BASELINE_MODEL_PRICING = Object.freeze({
   "kimi-k2.7-code": { provider: "moonshot", input: 0.6, output: 3, cacheRead: 0.1, cacheWrite: 0 },
   "kimi-k3": { provider: "moonshot", input: 0.8, output: 4, cacheRead: 0.12, cacheWrite: 0 },
   "kimi-k3.1-pro": { provider: "moonshot", input: 1, output: 5, cacheRead: 0.15, cacheWrite: 0 },
+  "kimi-k3.2-flash": { provider: "moonshot", input: 0.35, output: 1.75, cacheRead: 0.05, cacheWrite: 0 },
 
   // DeepSeek V3 / R1
   "deepseek-chat": { provider: "deepseek", input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0 },
