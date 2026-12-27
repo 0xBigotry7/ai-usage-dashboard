@@ -959,8 +959,6 @@ private struct MenuBarPanel: View {
     @ObservedObject private var preferences = DesktopPreferences.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @State private var leagueReport = LeagueReport()
-    @State private var expandedTokens = false
-    @State private var expandedHistory = false
     @State private var page: PanelPage
     @AppStorage("showMenuBarItem") private var showMenuBar = false
     @AppStorage(CardSize.preferenceKey) private var cardSizeRaw = CardSize.large.rawValue
@@ -1076,19 +1074,15 @@ private struct MenuBarPanel: View {
                 case .prepaid:
                     if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
                 case .tokens:
-                    VStack {
-                        if leagueEnabled && !isDemo {
-                            Picker("",selection:$expandedTokens) {
-                                Text(tr("Overview")).tag(false)
-                                Text(tr("Usage details")).tag(true)
-                            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal,14)
-                        }
-                        if leagueEnabled && expandedTokens && !isDemo {
-                            LeaguePage(report:$leagueReport,initialTab:"tracker")
-                        } else { paged { TokenUsagePage(plans: planProviders, prepaid: prepaidProviders) } }
+                    paged {
+                        TokenUsagePage(
+                            plans: planProviders,
+                            prepaid: prepaidProviders,
+                            openLeague: (leagueEnabled && !isDemo) ? { page = .league } : nil
+                        )
                     }
                 case .league:
-                    if leagueEnabled && !isDemo { LeaguePage(report:$leagueReport,initialTab:"tracker") } else { overview }
+                    if leagueEnabled && !isDemo { LeaguePage(report: $leagueReport, initialTab: "tracker") } else { overview }
                 case .resets:
                     // Measure the viewport, not the minimum width of the two-column
                     // content. Otherwise a narrow resize can lock in the wide layout.
@@ -1099,17 +1093,7 @@ private struct MenuBarPanel: View {
                         }
                     }.frame(height: style == .popover ? 460 : nil)
                 case .history:
-                    VStack {
-                        if leagueEnabled && !isDemo {
-                            Picker("",selection:$expandedHistory) {
-                                Text(tr("Overview")).tag(false)
-                                Text(tr("Usage details")).tag(true)
-                            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal,14)
-                        }
-                        if leagueEnabled && expandedHistory && !isDemo {
-                            LeaguePage(report:$leagueReport,initialTab:"history")
-                        } else { paged { historyPage } }
-                    }
+                    paged { historyPage }
                 case .settings:
                     // A demo keeps its hands off the Mac's settings. A script may
                     // still work Appearance, which holds nothing but this app's own
@@ -1587,15 +1571,17 @@ private struct MenuBarPanel: View {
                     Toggle(tr("Show in the sidebar"), isOn: $leagueEnabled)
                         .onChange(of: leagueEnabled) {
                             if !leagueEnabled {
-                                expandedTokens = false
-                                expandedHistory = false
                                 leagueReport = LeagueReport()
+                                if page == .league { page = .overview }
                             }
                         }
                 }
                 Text(tr("Your token use over time, next to public standings. The page asks before it downloads any. After a yes, they are downloaded once a day from the sites you agreed to (tokscale.ai, viberank.app, clawdboard.ai), even while the page is hidden. You can pause that under Cards & settings on the page."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            SettingsGroup(tr("Cloud Sync & Multi-Device")) {
+                CloudSyncSettingsView()
             }
             SettingsGroup(tr("Updates")) { UpdateSettings() }
             AboutLine(store: store)
@@ -1626,28 +1612,89 @@ private struct MenuBarPanel: View {
     // Every plan's limits over time, side by side.
     private var historyPage: some View {
         let range = HistoryRange.stored(historyRange)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Spacer()
+        let dark = colorScheme == .dark
+        let alertLeft = 100 - Double(store.notificationThreshold)
+        let end = Date()
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                if leagueEnabled && !isDemo {
+                    Button { page = .league } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "trophy")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(PageTint.league)
+                            Text(tr("Open AI Usage League"))
+                                .font(.system(size: 11, weight: .medium))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.07)))
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 8)
                 HistoryRangeChooser(raw: $historyRange)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
                 // A source with no limit, such as an API billed by use, has no trend.
-                ForEach(planProviders.filter { !historySeries(for: $0, history: history, dark: colorScheme == .dark).isEmpty }) { provider in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 7) {
-                            ProviderLogo(provider: provider, size: 18)
-                            Text(provider.nameBesideMark).font(.system(size: 12, weight: .semibold))
-                            Spacer(minLength: 6)
-                            Text(provider.plan ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                ForEach(planProviders.filter { !historySeries(for: $0, history: history, dark: dark).isEmpty }) { provider in
+                    let providerSeries = historySeries(for: provider, history: history, dark: dark)
+                    let start = historyDomainStart(range: range, series: providerSeries, end: end)
+                    let summary = historyRangeSummary(series: providerSeries, range: range, start: start)
+                    let leftNow = headlineRemaining(provider)
+                    let tint = providerQuotaTint(provider, dark: dark)
+                    let isAlert = leftNow.map { $0 <= alertLeft } ?? false
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .center, spacing: 9) {
+                            GlassLogo(provider: provider, size: 26)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(provider.nameBesideMark)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .lineLimit(1)
+                                if let plan = provider.plan, !plan.isEmpty {
+                                    Text(plan)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if let summary {
+                                let statsText = summary.resetCount > 0
+                                    ? "\(tr("Min %@", formatPercent(summary.minLeft))) · \(summary.resetCount == 1 ? tr("1 reset") : tr("%d resets", summary.resetCount))"
+                                    : "\(tr("Min %@", formatPercent(summary.minLeft))) · \(tr("Max %@", formatPercent(summary.maxLeft)))"
+                                Text(statsText)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7.5)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.primary.opacity(dark ? 0.075 : 0.055)))
+                                    .lineLimit(1)
+                            }
+                            if let leftNow {
+                                Text(tr("%@ left", formatPercent(leftNow)))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isAlert ? alertText : tint)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill((isAlert ? gaugeAlertColor : tint).opacity(dark ? 0.16 : 0.12)))
+                                    .lineLimit(1)
+                            }
                         }
-                        HistoryChart(series: historySeries(for: provider, history: history, dark: colorScheme == .dark),
-                                     range: range, alertLeft: 100 - Double(store.notificationThreshold), height: 120,
+                        HistoryChart(series: providerSeries,
+                                     range: range, alertLeft: alertLeft, height: 185,
                                      reading: history.isReading(range))
                     }
-                    .padding(14)
-                    .background(GlassCardBackground(tint: glassTint))
-                    .overlay(GlassSheen())
+                    .padding(16)
+                    .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+                    .overlay(GlassSheen(cornerRadius: 14))
                 }
             }
             // With collecting switched off nothing is there to read it from.
@@ -1730,7 +1777,7 @@ private struct PlanDetail: View {
             section(tr("Trend of what is left")) {
                 HistoryRangeChooser(raw: $historyRange)
             } content: {
-                HistoryChart(series: series, range: range, alertLeft: 100 - alertAtUsed, reading: history.isReading(range))
+                HistoryChart(series: series, range: range, alertLeft: 100 - alertAtUsed, height: 165, reading: history.isReading(range))
             }
             .task(id: historyRange) {
                 while !Task.isCancelled {
