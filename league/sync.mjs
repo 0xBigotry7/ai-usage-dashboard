@@ -741,15 +741,25 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
         const kept = await db
           .prepare(
             `INSERT INTO league_results
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6
-             WHERE (SELECT COUNT(*) FROM league_results WHERE room = ?1 AND member = ?2 AND period <> ?3) < ${ROOM_WINDOWS_LIMIT}
+             SELECT ?, ?, ?, ?, ?, ?
+             WHERE (SELECT COUNT(*) FROM league_results WHERE room = ? AND member = ? AND period <> ?) < ${ROOM_WINDOWS_LIMIT}
              ON CONFLICT(room, member, period) DO UPDATE SET
                thousands = excluded.thousands,
                dimensions = excluded.dimensions,
                updated = excluded.updated
              RETURNING 1 AS ok`,
           )
-          .bind(room, memberDigest, period, computed.thousands, dimensionsJson, now)
+          .bind(
+            room,
+            memberDigest,
+            period,
+            computed.thousands,
+            dimensionsJson,
+            now,
+            room,
+            memberDigest,
+            period,
+          )
           .first();
 
         published.push({

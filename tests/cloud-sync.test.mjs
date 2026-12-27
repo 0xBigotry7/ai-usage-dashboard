@@ -26,20 +26,34 @@ function createWorkerFetchHarness() {
   for (const name of ['schema', 'circles', 'sync']) {
     sqlite.exec(readFileSync(new URL(`../league/${name}.sql`, import.meta.url), 'utf8'));
   }
-  const wrap = (sql, values = []) => ({
-    async first(col) {
-      const row = sqlite.prepare(sql).get(...values);
-      if (!row) return null;
-      return col ? row[col] : row;
-    },
-    async all() {
-      return { results: sqlite.prepare(sql).all(...values) };
-    },
-    async run() {
-      const info = sqlite.prepare(sql).run(...values);
-      return { success: true, meta: { changes: info.changes } };
-    },
-  });
+  const expandSql = (sql, values) => {
+    if (!/\?\d+/.test(sql)) return { sql, values };
+    const expanded = [];
+    const rewritten = sql.replace(/\?(\d+)/g, (_, n) => {
+      expanded.push(values[Number(n) - 1]);
+      return '?';
+    });
+    return { sql: rewritten, values: expanded };
+  };
+  const wrap = (rawSql, rawValues = []) => {
+    const { sql, values } = expandSql(rawSql, rawValues);
+    const returnsRows = /^\s*(?:SELECT|WITH|PRAGMA)\b|\bRETURNING\b/i.test(sql);
+    return {
+      returnsRows,
+      async first(col) {
+        const row = sqlite.prepare(sql).get(...values);
+        if (!row) return null;
+        return col ? row[col] : row;
+      },
+      async all() {
+        return { results: sqlite.prepare(sql).all(...values) };
+      },
+      async run() {
+        const info = sqlite.prepare(sql).run(...values);
+        return { success: true, meta: { changes: info.changes } };
+      },
+    };
+  };
   const db = {
     prepare(sql) {
       return {
@@ -54,9 +68,9 @@ function createWorkerFetchHarness() {
       try {
         const out = [];
         for (const stmt of statements) {
-          try {
+          if (stmt.returnsRows) {
             out.push(await stmt.all());
-          } catch {
+          } else {
             await stmt.run();
             out.push({ results: [] });
           }
