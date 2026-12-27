@@ -1030,6 +1030,393 @@ kbd {
   text-wrap: pretty;
 }
 
+.value-telemetry {
+  background:
+    radial-gradient(circle at 88% 0%, rgba(115, 201, 255, 0.065), transparent 36%),
+    rgba(15, 17, 21, 0.72);
+  border-radius: 24px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.075),
+    0 16px 48px rgba(0, 0, 0, 0.16);
+  margin-bottom: 18px;
+  padding: 14px;
+}
+
+.value-telemetry__header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 2px 4px 12px;
+}
+
+.value-telemetry__heading,
+.value-telemetry__controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.value-telemetry__period {
+  background: rgba(255, 255, 255, 0.045);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+  display: inline-flex;
+  padding: 2px;
+}
+
+.value-telemetry__period button {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  transition-duration: 150ms;
+  transition-property: background-color, color, transform;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.value-telemetry__period button:active {
+  transform: scale(0.97);
+}
+
+.value-telemetry__period button.is-active {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--foreground);
+}
+
+.value-telemetry__fleet {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.045);
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07);
+  color: var(--subtle);
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 550;
+  gap: 6px;
+  padding: 3px 9px;
+}
+
+.value-telemetry__fleet i {
+  border-radius: 50%;
+  display: inline-block;
+  height: 6px;
+  width: 6px;
+}
+
+.value-telemetry__fleet i.is-live {
+  background: var(--green);
+}
+
+.value-telemetry__fleet i.is-stale {
+  background: var(--warning);
+}
+
+.value-telemetry__status {
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.value-telemetry__currency select {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: var(--foreground);
+  cursor: pointer;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 4px 10px;
+  transition-duration: 140ms;
+  transition-property: background-color, border-color;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.value-telemetry__currency select:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.value-telemetry__export {
+  position: relative;
+}
+
+.value-telemetry__export-btn {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: var(--foreground);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 5px;
+  padding: 4px 10px;
+  transition-duration: 140ms;
+  transition-property: background-color, border-color, transform;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.value-telemetry__export-btn:active {
+  transform: scale(0.97);
+}
+
+.value-telemetry__export-menu {
+  animation: dock-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  background: var(--panel-strong);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 196px;
+  padding: 5px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  transform-origin: top right;
+  z-index: 25;
+}
+
+.value-telemetry__export-menu button {
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--foreground);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 7px 10px;
+  text-align: left;
+  transition-duration: 120ms;
+  transition-property: background-color;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .value-telemetry__currency select:hover,
+  .value-telemetry__export-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+
+  .value-telemetry__export-menu button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+}
+
+.value-telemetry__grid {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.value-telemetry__tile {
+  background: rgba(255, 255, 255, 0.026);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.055),
+    0 8px 24px rgba(0, 0, 0, 0.12);
+  min-width: 0;
+  padding: 12px;
+}
+
+.value-telemetry__tile--value {
+  background: linear-gradient(145deg, rgba(244, 202, 113, 0.075), rgba(255, 255, 255, 0.02));
+}
+
+.value-telemetry__tile--cache {
+  background: linear-gradient(145deg, rgba(115, 201, 255, 0.075), rgba(255, 255, 255, 0.02));
+}
+
+.value-telemetry__tile--payback {
+  background: linear-gradient(145deg, rgba(123, 241, 168, 0.075), rgba(255, 255, 255, 0.02));
+}
+
+.value-telemetry__tile-head {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.value-telemetry__tile-head > span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value-telemetry__pill {
+  border-radius: 999px;
+  flex: none;
+  font-size: 10px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  padding: 2px 7px;
+}
+
+.value-telemetry__pill--cache {
+  background: rgba(115, 201, 255, 0.16);
+  color: #8cc9ff;
+}
+
+.value-telemetry__tile > strong {
+  display: block;
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 680;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value-telemetry__tile > strong.is-positive {
+  color: var(--green);
+}
+
+.value-telemetry__tile > strong.is-warning {
+  color: var(--warning);
+}
+
+.value-telemetry__tile > strong.is-muted {
+  color: var(--muted);
+}
+
+.value-telemetry__tile > small {
+  color: var(--subtle);
+  display: block;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  margin-top: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value-telemetry__burn-label {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.value-telemetry__dot {
+  background: var(--muted);
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  height: 7px;
+  opacity: 0.55;
+  width: 7px;
+}
+
+.value-telemetry__dot--live {
+  animation: pulse 2.2s ease-in-out infinite;
+  background: var(--green);
+  opacity: 1;
+}
+
+:root[data-theme="light"] .value-telemetry,
+.theme-light .value-telemetry {
+  background:
+    radial-gradient(circle at 88% 0%, rgba(37, 99, 235, 0.06), transparent 40%),
+    rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 12px 32px rgba(15, 23, 42, 0.06);
+  color: #14171d;
+}
+
+:root[data-theme="light"] .value-telemetry__period,
+:root[data-theme="light"] .value-telemetry__fleet,
+.theme-light .value-telemetry__period,
+.theme-light .value-telemetry__fleet {
+  background: rgba(15, 23, 42, 0.045);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
+  color: #4b5563;
+}
+
+:root[data-theme="light"] .value-telemetry__period button,
+.theme-light .value-telemetry__period button {
+  color: #525b68;
+}
+
+:root[data-theme="light"] .value-telemetry__period button.is-active,
+.theme-light .value-telemetry__period button.is-active {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  color: #111827;
+}
+
+:root[data-theme="light"] .value-telemetry__currency select,
+:root[data-theme="light"] .value-telemetry__export-btn,
+.theme-light .value-telemetry__currency select,
+.theme-light .value-telemetry__export-btn {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #111827;
+}
+
+:root[data-theme="light"] .value-telemetry__export-menu,
+.theme-light .value-telemetry__export-menu {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="light"] .value-telemetry__export-menu button,
+.theme-light .value-telemetry__export-menu button {
+  color: #111827;
+}
+
+:root[data-theme="light"] .value-telemetry__tile,
+.theme-light .value-telemetry__tile {
+  background: rgba(248, 250, 252, 0.85);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.07);
+}
+
+:root[data-theme="light"] .value-telemetry__tile-head > span,
+:root[data-theme="light"] .value-telemetry__tile > small,
+.theme-light .value-telemetry__tile-head > span,
+.theme-light .value-telemetry__tile > small {
+  color: #525b68;
+}
+
+:root[data-theme="light"] .value-telemetry__pill--cache,
+.theme-light .value-telemetry__pill--cache {
+  background: rgba(37, 99, 235, 0.11);
+  color: #1d4ed8;
+}
+
+:root[data-theme="light"] .value-telemetry__tile > strong.is-positive,
+:root[data-theme="light"] .value-telemetry__status,
+.theme-light .value-telemetry__tile > strong.is-positive,
+.theme-light .value-telemetry__status {
+  color: #15803d;
+}
+
+:root[data-theme="light"] .value-telemetry__tile > strong.is-warning,
+.theme-light .value-telemetry__tile > strong.is-warning {
+  color: #b45309;
+}
+
 .connection-alert {
   align-items: center;
   background: rgba(245, 143, 131, 0.08);
@@ -3241,6 +3628,10 @@ kbd {
     height: 70px;
   }
 
+  .value-telemetry__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .overview-strip {
     grid-template-columns: 1.3fr 1fr 1fr;
   }
@@ -3471,6 +3862,22 @@ kbd {
     margin: 8px 4px 2px;
   }
 
+  .value-telemetry {
+    border-radius: 18px;
+    padding: 10px;
+  }
+
+  .value-telemetry__grid {
+    gap: 6px;
+    grid-template-columns: 1fr;
+  }
+
+  .value-telemetry__period button,
+  .value-telemetry__currency select,
+  .value-telemetry__export-btn {
+    min-height: 36px;
+  }
+
   .overview-strip > div + div {
     margin-left: 10px;
     padding-left: 13px;
@@ -3553,6 +3960,8 @@ kbd {
 @media (forced-colors: active) {
   .overview-strip,
   .token-overview__layer,
+  .value-telemetry,
+  .value-telemetry__tile,
   .control-dock,
   .provider-card,
   .balance-item,

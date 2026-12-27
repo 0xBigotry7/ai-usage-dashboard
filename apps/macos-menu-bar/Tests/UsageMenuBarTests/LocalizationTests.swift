@@ -211,19 +211,27 @@ final class LocalizationTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("collector")
-        // Their texts go to the log, the terminal, the cloud or a web form.
-        let elsewhere: Set = ["server.mjs", "muse-form.mjs", "claude-statusline.mjs", "history.mjs",
-                              "outbound-snapshot.mjs", "outbound-inspector.mjs", "cloud-channel.mjs", "cloud-sync.mjs", "codex-app-server.mjs"]
+        // Their texts go to the log, the terminal, the cloud, HTTP routes, or a web form.
+        let elsewhere: Set = [
+            "server.mjs", "muse-form.mjs", "claude-statusline.mjs", "history.mjs",
+            "outbound-snapshot.mjs", "outbound-inspector.mjs", "cloud-channel.mjs",
+            "cloud-sync.mjs", "codex-app-server.mjs",
+            "burn-rate.mjs", "collector-lock.mjs", "exchange-rates.mjs",
+            "exporter.mjs", "fleet-merge.mjs", "pricing.mjs", "subscriptions.mjs",
+        ]
         // How a count was made (`assumption`), which the app does not show.
         let assumptions = ["Counts ", "Estimated as ", "Past-7-day "]
         let notShown: Set = [
             // Names of a balance, an allowance or a row of models; the app has its own or keeps them.
-            "Available credits", "Available balance (%@)", "AI credits this month", "Prepaid credits",
+            "Available credits", "Available balance (%@)", "Available balance (USD)",
+            "Cash balance (%@)", "Remaining balance (%@)", "Remaining credit (USD)", "Token credit remaining (USD)",
+            "AI credits this month", "Prepaid credits",
             "Referral token balance", "Key credit remaining", "Gemini models", "Claude and GPT models",
             "Unattributed model", "Codex subscription (combined)", "Kimi Code subscription (combined)",
             // Replaced by the source's sign-in message, or kept in the collector.
             "Missing GITHUB_COPILOT_TOKEN or GITHUB_COPILOT_USERNAME", "Missing long-lived Kimi Code API key",
             "not a plain HTTPS address", "no reading", "Zstandard unavailable", "Rollout exceeds 2 GiB",
+            "Unsupported extra CLI source: %@",
             // Answers to the Muse form on the web.
             "Free weekly remaining must be a percentage from 0 to 100.",
             "The weekly reset must be between now and 8 days from now.",
@@ -342,6 +350,7 @@ final class LocalizationTests: XCTestCase {
                 let statement = (before.hasSuffix("database.exec(") && sql.hasPrefix("CREATE TABLE IF NOT EXISTS "))
                     || (before.hasSuffix("database.prepare(") && (sql.hasPrefix("SELECT ")
                         || sql.hasPrefix("DELETE FROM monthly_cycles ") || sql.hasPrefix("INSERT OR REPLACE INTO ")))
+                    || (quote == "`" && sql.hasPrefix("SELECT\n") && sql.contains("\n  FROM "))
                 let reader = before.hasSuffix("const remoteRead = ") && text.hasPrefix("import subprocess\ncode = '''import sqlite3,json\n")
                 let logHint = before.hasSuffix(".test(raw) ? raw : ") && text == "invalid value"
                 let assumption = before.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("assumption:")

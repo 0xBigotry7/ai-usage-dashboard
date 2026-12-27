@@ -42,5 +42,45 @@
   "deepseek": [
     "#4D6BFE",
     "#4D6BFE"
+  ],
+  "zai": [
+    "#3B82F6",
+    "#2563EB"
+  ],
+  "minimax": [
+    "#F43F5E",
+    "#E11D48"
+  ],
+  "volcengine": [
+    "#3370FF",
+    "#2563EB"
+  ],
+  "alibaba": [
+    "#FF6A00",
+    "#EA580C"
+  ],
+  "relay": [
+    "#14B8A6",
+    "#0D9488"
+  ],
+  "opencode": [
+    "#EEEEEE",
+    "#1F1F1F"
+  ],
+  "opencode-local": [
+    "#EEEEEE",
+    "#1F1F1F"
+  ],
+  "gemini-cli": [
+    "#3186FF",
+    "#3186FF"
+  ],
+  "qwen-code": [
+    "#615CED",
+    "#5046E5"
+  ],
+  "command-code": [
+    "#10B981",
+    "#059669"
   ]
 }

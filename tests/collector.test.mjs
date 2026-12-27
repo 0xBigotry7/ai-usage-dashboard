@@ -329,16 +329,17 @@ test("normalizes GitHub Copilot AI Credits with an optional monthly limit", () =
 });
 
 test("enables optional providers only after their local configuration exists", () => {
-  // Pin CLAUDE_CONFIG_DIR to an absent path so the catalog does not depend on
-  // whether the machine running the tests has Claude Code installed.
+  // Pin HOME and CLAUDE_CONFIG_DIR to an absent path so the catalog does not
+  // depend on whether the machine running the tests has Claude Code or local CLI tools installed.
   const absentClaudeDir = join(tmpdir(), `usage-hub-absent-claude-${process.pid}`);
-  const defaultCatalog = providerCatalog({ CLAUDE_CONFIG_DIR: absentClaudeDir });
+  const defaultCatalog = providerCatalog({ HOME: absentClaudeDir, CLAUDE_CONFIG_DIR: absentClaudeDir });
   assert.deepEqual(
     defaultCatalog.filter((provider) => provider.enabled).map(({ id }) => id),
     ["codex", "kimi"],
   );
 
   const configuredCatalog = providerCatalog({
+    HOME: absentClaudeDir,
     CLAUDE_CONFIG_DIR: absentClaudeDir,
     OPENROUTER_API_KEY: "synthetic-key",
     DEEPSEEK_API_KEY: "synthetic-key",
@@ -353,7 +354,7 @@ test("enables optional providers only after their local configuration exists", (
   const claudeConfigDir = mkdtempSync(join(tmpdir(), "usage-hub-claude-"));
   try {
     mkdirSync(join(claudeConfigDir, "projects"), { recursive: true });
-    const claudeCatalog = providerCatalog({ CLAUDE_CONFIG_DIR: claudeConfigDir });
+    const claudeCatalog = providerCatalog({ HOME: absentClaudeDir, CLAUDE_CONFIG_DIR: claudeConfigDir });
     assert.deepEqual(
       claudeCatalog.filter((provider) => provider.enabled).map(({ id }) => id),
       ["codex", "claude", "kimi"],
@@ -1471,7 +1472,7 @@ test("drops malformed remote balances instead of emitting a null numeric value",
 
 test("USAGE_HUB_DISABLE_PROVIDERS pins providers off across modes", async () => {
   const { providerCatalog } = await import("../collector/providers/index.mjs");
-  const base = { CLAUDE_CONFIG_DIR: "/nonexistent-usage-hub-test" };
+  const base = { HOME: "/nonexistent-usage-hub-test", CLAUDE_CONFIG_DIR: "/nonexistent-usage-hub-test" };
 
   const auto = providerCatalog({ ...base, USAGE_HUB_DISABLE_PROVIDERS: "codex" });
   assert.equal(auto.find((p) => p.id === "codex").enabled, false);
@@ -1505,7 +1506,7 @@ test("USAGE_HUB_DISABLE_PROVIDERS pins providers off across modes", async () => 
 test("a list of sources that names Claude brings its Fable limit along, and a misspelt name is reported once", async (t) => {
   const { providerCatalog } = await import("../collector/providers/index.mjs");
   const warn = t.mock.method(console, "warn", () => {});
-  const enabled = (env) => providerCatalog({ CLAUDE_CONFIG_DIR: "/nonexistent-usage-hub-test", ...env })
+  const enabled = (env) => providerCatalog({ HOME: "/nonexistent-usage-hub-test", CLAUDE_CONFIG_DIR: "/nonexistent-usage-hub-test", ...env })
     .filter((provider) => provider.enabled).map((provider) => provider.id);
 
   const withTool = { USAGE_HUB_CLAUDE_BIN: "/nonexistent-usage-hub-test/claude" };

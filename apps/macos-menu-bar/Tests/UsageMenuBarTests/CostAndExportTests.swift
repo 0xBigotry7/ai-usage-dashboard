@@ -1,0 +1,358 @@
+import Foundation
+import XCTest
+@testable import UsageMenuBar
+
+@MainActor
+final class CostAndExportTests: XCTestCase {
+    private func speaking<Result>(_ language: String, _ body: () throws -> Result) rethrows -> Result {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set(language, forKey: AppLanguage.preferenceKey)
+        return try body()
+    }
+
+    func testDecodesCostSummaryContract() throws {
+        let json = """
+        {
+          "generatedAt": "2026-12-27T19:00:00.000Z",
+          "currency": "USD",
+          "currencySymbol": "$",
+          "rate": 1,
+          "ratesSource": "floor",
+          "supportedCurrencies": ["USD","CNY","JPY","HKD","EUR","GBP","AUD","BRL","CAD","CHF","INR","KRW","SGD","TRY","TWD"],
+          "today": {
+            "apiEquivalentUsd": 14.28,
+            "apiEquivalentDisplay": "$14.28",
+            "grossCacheSavingsUsd": 9.12,
+            "netCacheSavingsUsd": 7.84,
+            "netCacheSavingsDisplay": "$7.84",
+            "cacheHitRate": 0.78,
+            "totalTokens": 12345678
+          },
+          "weekly": {
+            "apiEquivalentUsd": 86.40,
+            "apiEquivalentDisplay": "$86.40",
+            "grossCacheSavingsUsd": 52.10,
+            "netCacheSavingsUsd": 44.30,
+            "netCacheSavingsDisplay": "$44.30",
+            "cacheHitRate": 0.81,
+            "totalTokens": 98765432
+          },
+          "providers": [
+            { "id": "codex", "todayUsd": 12.10, "weeklyUsd": 72.40, "todayCacheSavingsUsd": 6.40, "weeklyCacheSavingsUsd": 38.20, "cacheHitRate": 0.82 }
+          ],
+          "payback": {
+            "monthlyPaidUsd": 20.0,
+            "monthlyUsageUsd": 92.0,
+            "valueMultiple": 4.6,
+            "positiveRoi": true,
+            "byProvider": [
+              { "provider": "codex", "monthlyPaidUsd": 20.0, "usageCostUsd": 92.0, "valueMultiple": 4.6, "positiveRoi": true }
+            ]
+          },
+          "burnRate": {
+            "tokensPerMinute": 42500,
+            "outputTokensPerSecond": 68.4,
+            "idle": false,
+            "basis": "timed"
+          }
+        }
+        """
+
+        let snapshot = try JSONDecoder().decode(CostSummarySnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snapshot.currency, "USD")
+        XCTAssertEqual(snapshot.currencySymbol, "$")
+        XCTAssertEqual(snapshot.supportedCurrencies.count, 15)
+        XCTAssertEqual(snapshot.today.apiEquivalentUsd, 14.28, accuracy: 0.001)
+        XCTAssertEqual(snapshot.today.apiEquivalentDisplay, "$14.28")
+        XCTAssertEqual(snapshot.today.netCacheSavingsDisplay, "$7.84")
+        XCTAssertEqual(snapshot.today.cacheHitRate ?? 0, 0.78, accuracy: 0.001)
+        XCTAssertEqual(snapshot.weekly.apiEquivalentUsd, 86.40, accuracy: 0.001)
+        XCTAssertEqual(snapshot.providers.first?.id, "codex")
+        XCTAssertEqual(snapshot.payback.valueMultiple ?? 0, 4.6, accuracy: 0.001)
+        XCTAssertTrue(snapshot.payback.positiveRoi)
+        XCTAssertEqual(snapshot.payback.byProvider.first?.provider, "codex")
+        XCTAssertFalse(snapshot.burnRate.idle)
+        XCTAssertEqual(snapshot.burnRate.tokensPerMinute, 42_500, accuracy: 0.1)
+        XCTAssertEqual(snapshot.burnRate.outputTokensPerSecond, 68.4, accuracy: 0.1)
+    }
+
+    func testDecodesFlatAndPeriodSubscriptionLedgersAndRoundTrips() throws {
+        let flatJSON = """
+        {
+          "version": 1,
+          "entries": [
+            {
+              "id": "sub-1",
+              "provider": "codex",
+              "label": "ChatGPT Plus",
+              "kind": "subscription",
+              "currency": "USD",
+              "amountMinor": 2000,
+              "interval": "month",
+              "intervalCount": 1,
+              "startDate": "2026-01-01",
+              "active": true
+            }
+          ]
+        }
+        """
+        let flatLedger = try JSONDecoder().decode(SubscriptionLedger.self, from: Data(flatJSON.utf8))
+        XCTAssertEqual(flatLedger.version, 1)
+        XCTAssertEqual(flatLedger.entries.count, 1)
+        XCTAssertEqual(flatLedger.entries[0].amountMinor, 2000)
+        XCTAssertEqual(flatLedger.entries[0].interval, "month")
+        XCTAssertTrue(flatLedger.entries[0].active)
+
+        // Nested periods format used on disk by collector/subscriptions.mjs.
+        let periodsJSON = """
+        {
+          "version": 1,
+          "entries": [
+            {
+              "id": "sub-2",
+              "provider": "claude",
+              "label": "Claude Max",
+              "kind": "subscription",
+              "currency": "USD",
+              "periods": [
+                {
+                  "startDate": "2026-02-01",
+                  "endDate": null,
+                  "amountMinor": 10000,
+                  "currency": "USD",
+                  "interval": "month",
+                  "intervalCount": 1
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let periodLedger = try JSONDecoder().decode(SubscriptionLedger.self, from: Data(periodsJSON.utf8))
+        XCTAssertEqual(periodLedger.entries.count, 1)
+        XCTAssertEqual(periodLedger.entries[0].amountMinor, 10_000)
+        XCTAssertEqual(periodLedger.entries[0].startDate, "2026-02-01")
+        XCTAssertTrue(periodLedger.entries[0].active)
+
+        // Encoding emits both flat contract fields and periods array for full compatibility.
+        let encoded = try JSONEncoder().encode(flatLedger)
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let entries = try XCTUnwrap(raw["entries"] as? [[String: Any]])
+        XCTAssertEqual(entries[0]["amountMinor"] as? Int, 2000)
+        let encodedPeriods = try XCTUnwrap(entries[0]["periods"] as? [[String: Any]])
+        XCTAssertEqual(encodedPeriods.first?["amountMinor"] as? Int, 2000)
+        XCTAssertEqual(encodedPeriods.first?["interval"] as? String, "month")
+
+        let roundTripped = try JSONDecoder().decode(SubscriptionLedger.self, from: encoded)
+        XCTAssertEqual(roundTripped, flatLedger)
+    }
+
+    func testDecodesFleetSummaryContract() throws {
+        let json = """
+        {
+          "generatedAt": "2026-12-27T19:00:00.000Z",
+          "devices": [
+            { "deviceId": "dev-1", "hostname": "MacBook Pro", "platform": "darwin", "stale": false, "ageMs": 12000, "todayTokens": 1200000, "todayCostUsd": 3.5 },
+            { "deviceId": "dev-2", "hostname": "Mac mini", "platform": "darwin", "stale": true, "ageMs": 420000, "todayTokens": 450000, "todayCostUsd": 1.2 }
+          ],
+          "fleet": {
+            "todayTokens": 1650000,
+            "monthTokens": 5000000,
+            "allTimeTokens": 12000000,
+            "deviceCount": 2,
+            "activeDeviceCount": 1
+          }
+        }
+        """
+        let summary = try JSONDecoder().decode(FleetSummarySnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(summary.devices.count, 2)
+        XCTAssertEqual(summary.devices[0].hostname, "MacBook Pro")
+        XCTAssertFalse(summary.devices[0].stale)
+        XCTAssertTrue(summary.devices[1].stale)
+        XCTAssertEqual(summary.fleet.deviceCount, 2)
+        XCTAssertEqual(summary.fleet.activeDeviceCount, 1)
+    }
+
+    func testFormattingPaybackCurrencyAndBurnRate() {
+        speaking("en") {
+            XCTAssertEqual(CostFormatting.formatPaybackMultiple(4.6), "4.6×")
+            XCTAssertEqual(CostFormatting.formatPaybackMultiple(12.34), "12.3×")
+            XCTAssertEqual(CostFormatting.formatPaybackMultiple(125.4), "125×")
+            XCTAssertNil(CostFormatting.formatPaybackMultiple(nil))
+            XCTAssertNil(CostFormatting.formatPaybackMultiple(0))
+            XCTAssertNil(CostFormatting.formatPaybackMultiple(-1))
+
+            XCTAssertEqual(CostFormatting.formatCurrency(18.4, currency: "USD"), "$18.40")
+            XCTAssertEqual(CostFormatting.formatCurrency(125.12, currency: "CNY"), "¥125.12")
+            XCTAssertEqual(CostFormatting.formatCurrency(2907.4, currency: "JPY"), "JP¥2,907")
+            XCTAssertEqual(CostFormatting.formatMinorAmount(2000, currency: "USD"), "$20.00")
+
+            let active = BurnRateSnapshot(tokensPerMinute: 38_200, outputTokensPerSecond: 64.2, idle: false, basis: "timed")
+            let activeText = CostFormatting.formatBurnRate(active)
+            XCTAssertEqual(activeText.headline, "38.2K tok/min")
+            XCTAssertEqual(activeText.detail, "64.2 tok/s output")
+
+            let idle = BurnRateSnapshot(tokensPerMinute: 0, outputTokensPerSecond: 0, idle: true, basis: "idle")
+            let idleText = CostFormatting.formatBurnRate(idle)
+            XCTAssertEqual(idleText.headline, "Idle")
+            XCTAssertNil(idleText.detail)
+        }
+    }
+
+    func testCurrencyPersistenceAndNetworkFetchFlow() async throws {
+        let suite = "CostAndExportTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        actor RequestLog {
+            var paths: [String] = []
+            func record(_ path: String) { paths.append(path) }
+        }
+        let log = RequestLog()
+
+        let stubFetch: CostAndExportModel.Fetch = { request in
+            let url = try XCTUnwrap(request.url)
+            let pathWithQuery = url.path + (url.query.map { "?\($0)" } ?? "")
+            await log.record("\(request.httpMethod ?? "GET") \(pathWithQuery)")
+            let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+
+            if url.path == "/api/cost" {
+                let currency = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "currency" })?.value ?? "USD"
+                let snapshot = CostFormatting.demoCostSnapshot(currency: currency, subscriptions: CostFormatting.demoSubscriptions().entries)
+                return (try JSONEncoder().encode(snapshot), ok)
+            }
+            if url.path == "/api/subscriptions" {
+                if request.httpMethod == "POST", let body = request.httpBody {
+                    return (body, ok)
+                }
+                return (try JSONEncoder().encode(CostFormatting.demoSubscriptions()), ok)
+            }
+            if url.path == "/api/fleet/summary" {
+                return (try JSONEncoder().encode(CostFormatting.demoFleetSummary(multiMachine: true)), ok)
+            }
+            let notFound = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            return (Data(), notFound)
+        }
+
+        let model = CostAndExportModel(
+            baseURL: URL(string: "http://127.0.0.1:4317")!,
+            defaults: defaults,
+            isDemo: false,
+            fetch: stubFetch
+        )
+        XCTAssertEqual(model.currency, "USD")
+
+        await model.refreshAll()
+        XCTAssertTrue(model.serviceAvailable)
+        XCTAssertEqual(model.cost?.currency, "USD")
+        XCTAssertEqual(model.fleet?.devices.count, 2)
+        XCTAssertEqual(model.subscriptions.entries.count, 1)
+
+        // Switching currency persists preference and re-fetches with ?currency=CNY.
+        model.setCurrency("CNY")
+        XCTAssertEqual(defaults.string(forKey: CostAndExportModel.currencyPreferenceKey), "CNY")
+        await model.refreshCost()
+        XCTAssertEqual(model.cost?.currency, "CNY")
+        XCTAssertEqual(model.cost?.currencySymbol, "¥")
+
+        // A new model reads the persisted currency back from UserDefaults.
+        let restored = CostAndExportModel(
+            baseURL: URL(string: "http://127.0.0.1:4317")!,
+            defaults: defaults,
+            isDemo: false,
+            fetch: stubFetch
+        )
+        XCTAssertEqual(restored.currency, "CNY")
+
+        // Saving subscriptions POSTs and refreshes cost.
+        let saved = await model.saveSubscriptions([
+            SubscriptionEntry(provider: "claude", label: "Claude Pro", currency: "USD", amountMinor: 2000),
+        ])
+        XCTAssertTrue(saved)
+        XCTAssertEqual(model.subscriptions.entries.first?.provider, "claude")
+
+        let recorded = await log.paths
+        XCTAssertTrue(recorded.contains("GET /api/cost?currency=CNY"))
+        XCTAssertTrue(recorded.contains("POST /api/subscriptions"))
+    }
+
+    func testGracefulFallbackWhenCollectorReturns404() async {
+        let suite = "CostAndExportTests.404.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let model = CostAndExportModel(
+            baseURL: URL(string: "http://127.0.0.1:4317")!,
+            defaults: defaults,
+            isDemo: false,
+            fetch: { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            }
+        )
+        await model.refreshAll()
+        XCTAssertFalse(model.serviceAvailable)
+        XCTAssertNil(model.cost)
+        XCTAssertNil(model.fleet)
+    }
+
+    func testDemoModelProvidesRichValueAndLivePaybackUpdates() async throws {
+        let suite = "CostAndExportTests.Demo.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let standard = UserDefaults.standard
+        let beforeLanguage = standard.string(forKey: AppLanguage.preferenceKey)
+        defer { standard.set(beforeLanguage, forKey: AppLanguage.preferenceKey) }
+        standard.set("en", forKey: AppLanguage.preferenceKey)
+
+        let model = CostAndExportModel(defaults: defaults, isDemo: true, demoMultiMachine: true)
+        XCTAssertEqual(model.cost?.today.apiEquivalentDisplay, "$18.40")
+        XCTAssertEqual(model.cost?.today.netCacheSavingsDisplay, "$9.60")
+        XCTAssertEqual(CostFormatting.formatPaybackMultiple(model.cost?.payback.valueMultiple), "4.6×")
+        XCTAssertEqual(model.fleet?.devices.count, 2)
+
+        model.setCurrency("CNY")
+        XCTAssertEqual(model.cost?.today.apiEquivalentDisplay, "¥125.12")
+
+        // Demo CSV export contains UTF-8 BOM and expected columns.
+        let csvData = try await model.fetchExportData(format: .snapshotCSV)
+        let csvText = String(decoding: csvData, as: UTF8.self)
+        XCTAssertTrue(csvText.hasPrefix("\u{FEFF}"))
+        XCTAssertTrue(csvText.contains("provider,today_usd"))
+
+        // Updating subscriptions in demo mode recalculates payback immediately.
+        let ok = await model.saveSubscriptions([
+            SubscriptionEntry(provider: "codex", label: "ChatGPT Pro", currency: "USD", amountMinor: 4000),
+        ])
+        XCTAssertTrue(ok)
+        XCTAssertEqual(CostFormatting.formatPaybackMultiple(model.cost?.payback.valueMultiple), "2.3×")
+    }
+
+    func testNewLocalCLISourcesCountTokensFromLocalLogsAndMapBrandAssets() throws {
+        for id in ["opencode-local", "gemini-cli", "qwen-code", "command-code"] {
+            let json = ##"{"id": "\##(id)", "name": "\##(id)", "shortName": "X", "accent": "#fff", "state": "ready", "sourceKind": "cli", "windows": []}"##
+            let provider = try JSONDecoder().decode(UsageProvider.self, from: Data(json.utf8))
+            XCTAssertTrue(countsTokensFromLocalLogs(provider), id)
+        }
+
+        let expectedBrands: [String: String] = [
+            "zai": "zai",
+            "minimax": "minimax",
+            "volcengine": "volcengine",
+            "alibaba": "alibaba",
+            "relay": "relay",
+            "opencode-local": "opencode",
+            "gemini-cli": "gemini",
+            "qwen-code": "qwen",
+            "command-code": "commandcode",
+            "zai--work": "zai",
+        ]
+        for (providerID, asset) in expectedBrands {
+            XCTAssertEqual(BrandAssets.assetName(for: providerID), asset, providerID)
+        }
+    }
+}

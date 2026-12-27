@@ -13,6 +13,8 @@
  *   doctor           Run read-only local health and security checks.
  *   inspect-outbound Show the exact dry-run JSON payload and privacy audit
  *                    for Cloud Sync without sending any network request.
+ *   agent            Run the headless multi-machine agent (setup, doctor, run,
+ *                    once, preview).
  *
  * Dependency-free by design: node builtins only.
  */
@@ -66,7 +68,9 @@ Commands:
                (mode 0600, secrets prompted without echo):
                  burnrings configure kimi
                  burnrings configure openai-api   (or openrouter, deepseek,
-                                                     opencode-go, github-copilot)
+                                                     opencode-go, github-copilot,
+                                                     zai, minimax, volcengine,
+                                                     alibaba, relay)
                  burnrings configure capacity <codex|kimi> <tokens|clear>
                Without a terminal, each answer is read as a line of input.
   status       Show live AI quotas, pace, reset countdowns, balances, and
@@ -77,6 +81,8 @@ Commands:
                Inspect and privacy-audit the exact JSON payload Cloud Sync
                would upload (live dry-run preview + recent uploads; works
                offline even when the collector is not running).
+  agent        Run the headless multi-machine agent (setup, doctor, run, once,
+               preview). Run "burnrings agent --help" for agent options.
 
 Options:
   -h, --help       Show this help.
@@ -503,7 +509,7 @@ async function runConfigure(commandArgs) {
     rest.length > (capacity ? 2 : 0)
   ) {
     console.error(
-      "Usage: burnrings configure <kimi|openai-api|openrouter|deepseek|opencode-go|github-copilot>",
+      "Usage: burnrings configure <kimi|openai-api|openrouter|deepseek|opencode-go|github-copilot|zai|minimax|volcengine|alibaba|relay>",
     );
     console.error(
       "       burnrings configure capacity <codex|kimi> <weekly token capacity|clear>",
@@ -575,6 +581,11 @@ async function runInspectOutboundCommand({ json, port }) {
   process.exit(report?.audit?.passed ? 0 : 1);
 }
 
+async function runAgent(commandArgs) {
+  const { runAgentCommand } = await import("./agent-lib.mjs");
+  process.exit(await runAgentCommand(commandArgs));
+}
+
 const args = parseCliArgs(process.argv.slice(2));
 if (args.error) {
   console.error(`burnrings: ${args.error}`);
@@ -604,4 +615,6 @@ if (args.command === "start") {
   await runDoctorCommand(args);
 } else if (args.command === "inspect-outbound") {
   await runInspectOutboundCommand(args);
+} else if (args.command === "agent") {
+  await runAgent(args.commandArgs);
 }

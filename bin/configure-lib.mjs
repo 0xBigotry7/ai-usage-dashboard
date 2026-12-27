@@ -119,6 +119,121 @@ export const PROVIDER_CONFIGS = {
       },
     ],
   },
+  zai: {
+    name: "Z.AI / GLM",
+    fields: [
+      {
+        key: "ZAI_API_KEY",
+        label: "Z.AI / BigModel API key",
+        secret: true,
+      },
+      {
+        key: "ZAI_API_REGION",
+        label: "Region (global or bigmodel-cn)",
+        secret: false,
+        optional: true,
+        accepts: /^(?:global|bigmodel-cn|bigmodel|cn)$/i,
+        expects: "global or bigmodel-cn",
+      },
+    ],
+  },
+  minimax: {
+    name: "MiniMax",
+    fields: [
+      {
+        key: "MINIMAX_CODING_API_KEY",
+        label: "MiniMax API key",
+        secret: true,
+      },
+      {
+        key: "MINIMAX_API_REGION",
+        label: "Region (auto, en, or cn)",
+        secret: false,
+        optional: true,
+        accepts: /^(?:auto|en|cn|global|china)$/i,
+        expects: "auto, en, or cn",
+      },
+      {
+        key: "MINIMAX_BILLING_MODE",
+        label: "Billing mode (plan or api)",
+        secret: false,
+        optional: true,
+        accepts: /^(?:plan|api)$/i,
+        expects: "plan or api",
+      },
+    ],
+  },
+  volcengine: {
+    name: "Volcengine Ark",
+    fields: [
+      {
+        key: "VOLCENGINE_ACCESS_KEY_ID",
+        label: "Volcengine Access Key ID (AKLT...)",
+        secret: false,
+        accepts: /^AKLT[A-Za-z0-9_-]{4,}$/i,
+        expects: "a Volcengine Access Key ID starting with AKLT",
+      },
+      {
+        key: "VOLCENGINE_SECRET_ACCESS_KEY",
+        label: "Volcengine Secret Access Key",
+        secret: true,
+      },
+    ],
+  },
+  alibaba: {
+    name: "Alibaba Bailian",
+    fields: [
+      {
+        key: "USAGE_HUB_BL_BIN",
+        label: "Alibaba Bailian CLI (bl) path",
+        secret: false,
+        optional: true,
+      },
+      {
+        key: "ALIBABA_BAILIAN_MODE",
+        label: "Mode (cn-personal, intl-personal, cn, or intl)",
+        secret: false,
+        accepts: /^(?:cn-personal|intl-personal|cn|intl)$/i,
+        expects: "cn-personal, intl-personal, cn, or intl",
+      },
+    ],
+  },
+  relay: {
+    name: "API Relay",
+    fields: [
+      {
+        key: "RELAY_ADAPTER",
+        label: "Adapter (newapi-account, newapi-token, oneapi-billing, sub2api, or custom)",
+        secret: false,
+        accepts: /^(?:newapi-account|newapi-token|oneapi-billing|sub2api|custom)$/i,
+        expects: "newapi-account, newapi-token, oneapi-billing, sub2api, or custom",
+      },
+      {
+        key: "RELAY_BASE_URL",
+        label: "Relay base URL (https://...)",
+        secret: false,
+        accepts: /^https?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/i,
+        expects: "an http(s):// base URL without query string or fragment",
+      },
+      {
+        key: "RELAY_API_KEY",
+        label: "Relay API key / token",
+        secret: true,
+      },
+      {
+        key: "RELAY_USER_ID",
+        label: "Relay user ID (New-Api-User)",
+        secret: false,
+        optional: true,
+      },
+      {
+        key: "RELAY_NAME",
+        label: "Display name",
+        secret: false,
+        optional: true,
+      },
+    ],
+  },
 };
 
 export const CAPACITY_KEYS = {
@@ -350,7 +465,7 @@ export async function runConfigureProvider(
   try {
     if (!config) {
       console.error(
-        "Choose a provider: kimi, openai-api, openrouter, deepseek, opencode-go, or github-copilot.",
+        "Choose a provider: kimi, openai-api, openrouter, deepseek, opencode-go, github-copilot, zai, minimax, volcengine, alibaba, or relay.",
       );
       console.error(`Example: ${exampleCommand}`);
       return 2;

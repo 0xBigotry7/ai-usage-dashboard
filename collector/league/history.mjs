@@ -5,6 +5,12 @@ import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promis
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.mjs';
+import {
+  commandCodeProjectsDir,
+  geminiCliTmpDir,
+  opencodeDataDirs,
+  qwenCodeProjectsDir,
+} from '../cli-log-parsers.mjs';
 import { readDesktopPreferences, sourceConfiguration } from '../desktop-preferences.mjs';
 import { unread } from './titles.mjs';
 import { day, merge, periods, rates, sources } from './stats.mjs';
@@ -47,6 +53,10 @@ function files(source, env, dir) {
     : source === 'claude' ? env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude')
     // Naming the usual folder keeps the history saved before it was named.
     : source === 'kimi' && env.KIMI_CODE_HOME && env.KIMI_CODE_HOME !== join(home, '.kimi-code') ? env.KIMI_CODE_HOME
+    : source === 'opencode' && env.XDG_DATA_HOME?.trim() ? join(env.XDG_DATA_HOME.trim(), 'opencode')
+    : source === 'gemini-cli' && env.GEMINI_CLI_HOME?.trim() ? env.GEMINI_CLI_HOME.trim()
+    : source === 'qwen-code' && env.QWEN_HOME?.trim() ? env.QWEN_HOME.trim()
+    : source === 'command-code' && env.COMMANDCODE_HOME?.trim() ? env.COMMANDCODE_HOME.trim()
     : home;
   const path = join(dir, source + '-' + digest(scope).slice(0, 24) + '.json');
   return [path, path + '.bak'];
@@ -153,6 +163,18 @@ export function sourceLogDirs(source, env = process.env) {
   }
   if (source === 'antigravity') {
     return [join(home, '.gemini', 'antigravity-cli', 'conversations')];
+  }
+  if (source === 'opencode') {
+    return opencodeDataDirs(env);
+  }
+  if (source === 'gemini-cli') {
+    return [geminiCliTmpDir(env)];
+  }
+  if (source === 'qwen-code') {
+    return [qwenCodeProjectsDir(env)];
+  }
+  if (source === 'command-code') {
+    return [commandCodeProjectsDir(env)];
   }
   return [];
 }
@@ -266,16 +288,17 @@ export async function runLeagueHistoryCheckpoint({
   const errors = [];
 
   for (const source of Object.keys(sources)) {
-    if (disabledProviders.has(source)) continue;
-    const settings = sourceConfiguration(source, desktop, env);
+    const configSource = source === 'opencode' ? 'opencode-local' : source;
+    if (disabledProviders.has(source) || disabledProviders.has(configSource)) continue;
+    const settings = sourceConfiguration(configSource, desktop, env);
     if (settings.mode === 'off') continue;
     const accounts = [
       settings.env,
-      ...extraAccounts(source, desktop).map((account) =>
+      ...extraAccounts(configSource, desktop).map((account) =>
         sourceConfiguration(
-          source,
-          accountSettings(source, account, desktop),
-          accountEnvironment(source, env, account),
+          configSource,
+          accountSettings(configSource, account, desktop),
+          accountEnvironment(configSource, env, account),
         ).env,
       ),
     ];

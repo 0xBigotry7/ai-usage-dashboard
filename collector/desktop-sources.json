@@ -204,5 +204,187 @@
         "kind": "snapshot"
       }
     ]
+  },
+  {
+    "id": "zai",
+    "name": "Z.AI / GLM",
+    "method": "API key",
+    "help": "Reads Z.AI or BigModel Coding Plan quotas and optional API cash balance or team coding quota.",
+    "fields": [
+      {
+        "key": "ZAI_API_KEY",
+        "label": "API key",
+        "kind": "secret"
+      },
+      {
+        "key": "ZAI_API_REGION",
+        "label": "Region (global or bigmodel-cn)",
+        "kind": "text"
+      },
+      {
+        "key": "ZAI_TEAM_API_KEY",
+        "label": "Team API key (optional)",
+        "kind": "secret"
+      },
+      {
+        "key": "ZAI_TEAM_ORGANIZATION_ID",
+        "label": "Team organization ID (optional)",
+        "kind": "text"
+      },
+      {
+        "key": "ZAI_TEAM_PROJECT_ID",
+        "label": "Team project ID (optional)",
+        "kind": "text"
+      }
+    ]
+  },
+  {
+    "id": "minimax",
+    "name": "MiniMax",
+    "method": "API key",
+    "help": "Reads MiniMax Token Plan quotas or API wallet balance across global (api.minimax.io) and CN (api.minimaxi.com).",
+    "fields": [
+      {
+        "key": "MINIMAX_CODING_API_KEY",
+        "label": "API key",
+        "kind": "secret"
+      },
+      {
+        "key": "MINIMAX_API_REGION",
+        "label": "Region (auto, en, or cn)",
+        "kind": "text"
+      },
+      {
+        "key": "MINIMAX_BILLING_MODE",
+        "label": "Billing mode (plan or api)",
+        "kind": "text"
+      }
+    ]
+  },
+  {
+    "id": "volcengine",
+    "name": "Volcengine Ark",
+    "method": "OpenAPI keys or arkcli",
+    "help": "Reads Volcengine Ark Coding Plan and Agent Plan quotas via signed OpenAPI keys (AKLT...) or the local arkcli executable.",
+    "fields": [
+      {
+        "key": "VOLCENGINE_ACCESS_KEY_ID",
+        "label": "Access key ID (AKLT...)",
+        "kind": "text"
+      },
+      {
+        "key": "VOLCENGINE_SECRET_ACCESS_KEY",
+        "label": "Secret access key",
+        "kind": "secret"
+      },
+      {
+        "key": "USAGE_HUB_ARKCLI_BIN",
+        "label": "arkcli executable (optional)",
+        "kind": "executable"
+      }
+    ]
+  },
+  {
+    "id": "alibaba",
+    "name": "Alibaba Bailian",
+    "method": "CLI executable",
+    "help": "Select the Alibaba Bailian CLI (bl) after running bl auth login. Modes: cn-personal, intl-personal, cn, or intl.",
+    "fields": [
+      {
+        "key": "USAGE_HUB_BL_BIN",
+        "label": "bl executable",
+        "kind": "executable"
+      },
+      {
+        "key": "ALIBABA_BAILIAN_MODE",
+        "label": "Mode (cn-personal, intl-personal, cn, or intl)",
+        "kind": "text"
+      }
+    ]
+  },
+  {
+    "id": "relay",
+    "name": "API Relay",
+    "method": "Relay API key",
+    "help": "Reads prepaid credit balance and usage from New API, One API, Sub2API, or a custom JSON relay endpoint.",
+    "fields": [
+      {
+        "key": "RELAY_ADAPTER",
+        "label": "Adapter (newapi-account, newapi-token, oneapi-billing, sub2api, custom)",
+        "kind": "text"
+      },
+      {
+        "key": "RELAY_BASE_URL",
+        "label": "Base URL",
+        "kind": "text"
+      },
+      {
+        "key": "RELAY_API_KEY",
+        "label": "API key / token",
+        "kind": "secret"
+      },
+      {
+        "key": "RELAY_USER_ID",
+        "label": "User ID (New-Api-User, optional)",
+        "kind": "text"
+      },
+      {
+        "key": "RELAY_NAME",
+        "label": "Display name (optional)",
+        "kind": "text"
+      }
+    ]
+  },
+  {
+    "id": "opencode-local",
+    "name": "OpenCode",
+    "method": "CLI logs",
+    "help": "Read-only local token totals from OpenCode SQLite and session logs. Leave empty to use ~/.local/share/opencode.",
+    "fields": [
+      {
+        "key": "XDG_DATA_HOME",
+        "label": "XDG data folder (optional)",
+        "kind": "directory"
+      }
+    ]
+  },
+  {
+    "id": "gemini-cli",
+    "name": "Gemini CLI",
+    "method": "CLI logs",
+    "help": "Read-only local token totals from Gemini CLI session logs under tmp/. Leave empty to use ~/.gemini.",
+    "fields": [
+      {
+        "key": "GEMINI_CLI_HOME",
+        "label": "Gemini CLI folder (optional)",
+        "kind": "directory"
+      }
+    ]
+  },
+  {
+    "id": "qwen-code",
+    "name": "Qwen Code",
+    "method": "CLI logs",
+    "help": "Read-only local token totals from Qwen Code session logs. Leave empty to use ~/.qwen.",
+    "fields": [
+      {
+        "key": "QWEN_HOME",
+        "label": "Qwen Code folder (optional)",
+        "kind": "directory"
+      }
+    ]
+  },
+  {
+    "id": "command-code",
+    "name": "Command Code",
+    "method": "CLI logs",
+    "help": "Read-only local token totals from Command Code session logs. Leave empty to use ~/.commandcode.",
+    "fields": [
+      {
+        "key": "COMMANDCODE_HOME",
+        "label": "Command Code folder (optional)",
+        "kind": "directory"
+      }
+    ]
   }
 ]

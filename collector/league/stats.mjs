@@ -9,7 +9,16 @@ export const rates = new Map([
   ['claude-sonnet-4-6', [3, 0.3, 15, 3.75]],
   ['claude-opus-4-6', [5, 0.5, 25, 6.25]],
 ]);
-export const sources = { codex: 'Codex', claude: 'Claude Code', kimi: 'Kimi Code', antigravity: 'Antigravity' };
+export const sources = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  kimi: 'Kimi Code',
+  antigravity: 'Antigravity',
+  opencode: 'OpenCode',
+  'gemini-cli': 'Gemini CLI',
+  'qwen-code': 'Qwen Code',
+  'command-code': 'Command Code',
+};
 // Keep private aliases and custom route names out of exported counters: a name
 // passes only in the form its vendor publishes.
 const published = [
@@ -19,6 +28,12 @@ const published = [
   /^claude-\d+(?:-\d+)?-(?:sonnet|opus|haiku)$/,
   /^gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-lite)?(?:-preview|-n|-r|-tiered-high)?$/,
   /^kimi-k\d+(?:\.\d+)?(?:-pro|-flash)?$/,
+  /^glm-\d+(?:\.\d+)?(?:-(?:air|airx|flash|flashx|plus|pro|turbo|code|coding|thinking|x|z1)){0,2}$/,
+  /^minimax-m\d+(?:\.\d+)?(?:-(?:pro|fast|highspeed|lightning|preview|free))?$/,
+  /^qwen\d*(?:\.\d+)?(?:-(?:coder|max|plus|turbo|flash|long|thinking|instruct|omni|vl|preview|\d+b|a\d+b)){1,3}$/,
+  /^qwq-\d+b(?:-preview)?$/,
+  /^doubao-(?:seed|pro|lite|1\.5)(?:-(?:code|pro|lite|thinking|vision|\d+(?:\.\d+)?|\d+k)){0,3}$/,
+  /^deepseek-(?:chat|reasoner|coder|v\d+(?:\.\d+)?|r\d+)(?:-(?:pro|lite|distill|exp|terminus|speciale))?$/,
 ];
 export function modelBucket(id) {
   if (typeof id !== 'string') return 'other';

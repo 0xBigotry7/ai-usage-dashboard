@@ -7,6 +7,8 @@ This project documents both direct dependencies and product inspiration.
 | Project | Relationship | Code copied? | License |
 | --- | --- | --- | --- |
 | [CodexBar](https://github.com/steipete/CodexBar) | Interface and architecture inspiration; pace projection and quota-alert state behavior adapted to the normalized provider schema | Adapted behavior; no vendored source file | MIT |
+| [Token Monitor](https://github.com/Javis603/token-monitor) | Domestic/relay quota adapters, FX currency conversion, subscription payback, live burn-rate, CSV/JSON export, and headless multi-machine agent/hub merge | Reimplemented in JS for BurnRings; MIT notice preserved | MIT |
+| [Tokscale](https://github.com/junhoyeo/tokscale) (`Javis603/tokscale` @ `cd0294aa`) | Local CLI session log normalization (OpenCode, Gemini CLI, Qwen Code, Command Code) and tiered model pricing resolution | Reimplemented in JS for BurnRings; MIT notice preserved | MIT |
 | [ccusage](https://github.com/ccusage/ccusage) | Demonstrates a broad, provider-neutral approach to local CLI usage analysis; a future optional adapter is on the roadmap | No | MIT |
 | [Kimi Code](https://github.com/MoonshotAI/kimi-code) | Public CLI structure and behavior informed Kimi compatibility | No copied implementation | MIT |
 | [vinext](https://github.com/cloudflare/vinext) | Runtime used to build the Next.js app for Cloudflare | Direct dependency | MIT |
@@ -144,12 +146,30 @@ The lockfile is the authoritative version record.
 ## Trademark and affiliation
 
 BurnRings is not affiliated with, endorsed by, or sponsored by any of
-the companies or projects named here, including Anthropic, Apple, Cloudflare,
-DeepSeek, GitHub, Google, Meta, Moonshot AI, OpenAI, OpenCode, OpenRouter, xAI,
-CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets, AI
-Resets, and codex-reset.com. Product names, model names, logos, and
-trademarks belong to their respective owners. Their inclusion identifies
-compatible services and does not imply endorsement.
+the companies or projects named here, including Alibaba Cloud, Anthropic, Apple,
+ByteDance, Cloudflare, Command Code, DeepSeek, GitHub, Google, LiteLLM, Meta,
+MiniMax, Moonshot AI, OpenAI, OpenCode, OpenRouter, Qwen, Volcengine, xAI,
+Z.AI, Zhipu AI, CodexBar, Lobe Icons, Token Monitor, ccusage, Tokscale,
+Viberank, clawdboard, SI Resets, AI Resets, and codex-reset.com. Product names,
+model names, logos, and trademarks belong to their respective owners. Their
+inclusion identifies compatible services and does not imply endorsement.
+
+## Token Monitor & Tokscale provenance (Wave 2)
+
+BurnRings Wave 2 adopts design and protocol invariants from two MIT-licensed
+upstream repositories, reimplemented cleanly in dependency-free Node.js ES
+modules for BurnRings' architecture. Verbatim MIT license notices for both
+projects are preserved in [Third-party notices](../THIRD_PARTY_NOTICES.md).
+
+| Upstream | Copyright & License | Referenced modules | BurnRings modules |
+| --- | --- | --- | --- |
+| [`Javis603/token-monitor`](https://github.com/Javis603/token-monitor) | Copyright (c) 2026 Javis · MIT | `zai`, `zaiteam`, `minimax`, `volcengine`, `alibaba/cli`, `thirdparty`, `exchangeRates.js`, `currency.js`, `subscriptionDisplay.js`, `tokenRatePresentation.js`, `limits/burnRate.js`, `exporter.js`, `src/agent/*`, `collectorLock.js`, `limits/core.js`, `usage.js` | `collector/providers/{zai,minimax,volcengine,alibaba,relay}.mjs`, `collector/{exchange-rates,subscriptions,burn-rate,exporter,collector-lock,fleet-merge}.mjs`, `bin/agent-lib.mjs` |
+| [`junhoyeo/tokscale`](https://github.com/junhoyeo/tokscale) & [`Javis603/tokscale`](https://github.com/Javis603/tokscale) (`cd0294aa`) | Copyright (c) 2025 Junho Yeo · MIT | `opencode.rs`, `opencode_schema.rs`, `gemini.rs`, `qwen.rs`, `commandcode.rs`, `clients.rs`, `scanner.rs`, `pricing/mod.rs`, `pricing/lookup.rs`, `pricing/aliases.rs` | `collector/cli-log-parsers.mjs`, `collector/providers/local-cli-tools.mjs`, `collector/pricing.mjs` |
+
+### External public data sources (Wave 2)
+
+- **Exchange rates**: [`@fawazahmed0/currency-api`](https://github.com/fawazahmed0/exchange-api) (CC0-1.0), fetched only when live FX refresh is enabled (`?live=1`), with offline floor rates built in.
+- **Model pricing catalogs**: [LiteLLM](https://github.com/BerriAI/litellm) (MIT), [OpenRouter `/api/v1/models`](https://openrouter.ai/api/v1/models), and [`models.dev`](https://github.com/anomalyco/models.dev) (MIT), with a verified offline baseline table always available.
 
 ## Quota collection choices
 
