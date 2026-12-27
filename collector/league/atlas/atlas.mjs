@@ -6,6 +6,144 @@ import { compact as short } from '../stats.mjs';
 
 const day = ms=>new Date(ms).toISOString().slice(0,10);
 const unit=86400000;
+const THEME_KEY='league-theme';
+const VALID_THEMES=new Set(['light','dark']);
+let onThemeChange=null;
+let lastPaintedTheme=null;
+
+export function resolveTheme(explicit) {
+  if(VALID_THEMES.has(explicit))return explicit;
+  if(typeof document!=='undefined'){
+    const attr=document.documentElement?.dataset?.theme;
+    if(VALID_THEMES.has(attr))return attr;
+  }
+  if(typeof window!=='undefined'&&typeof window.matchMedia==='function'){
+    return window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
+  }
+  return 'dark';
+}
+
+export function isLightTheme() {
+  return resolveTheme()==='light';
+}
+
+export function themePalette(theme=resolveTheme()) {
+  if(theme==='light'){
+    return {
+      ribbon:['#0D9488','#2563EB','#4F46E5','#0284C7','#14B8A6'],
+      ribbonAlphaBase:.14,
+      ribbonAlphaAmp:.22,
+      chartTop:'#0D9488',
+      chartBottom:'#2563EB',
+      chartGrid:'rgba(15,23,42,.08)',
+      mix:['#2563EB','#059669','#7C3AED','#D97706','#475569'],
+      clients:['#EA580C','#4F46E5','#0284C7','#0D9488','#DB2777','#7C3AED','#CA8A04'],
+      hues:['#2563EB','#0284C7','#0D9488','#D97706','#7C3AED','#4F46E5','#475569'],
+      sealEarned:['#0D9488','#2563EB','#6366F1','#1D4ED8','#0891B2'],
+      sealLocked:['#94A3B8','#64748B','#CBD5E1','#475569','#94A3B8'],
+      pulseCurrent:'#0D9488',
+      pulsePrevious:'#94A3B8',
+      terrainEmpty:'#DCE4F0',
+      terrainEmptyStroke:'rgba(15,23,42,.09)',
+      terrainPick:'#0F172A',
+      terrainSat:74,
+      terrainLight:true,
+      trendGrid:'rgba(15,23,42,.09)',
+      trendCursor:'rgba(15,23,42,.45)',
+      duelColors:['#4F46E5','#0D9488'],
+      duelGrid:'rgba(15,23,42,.1)',
+      duelFocus:'rgba(15,23,42,.42)',
+    };
+  }
+  return {
+    ribbon:['#88f3de','#95acff','#675eea','#ccb9ff','#90e4ff'],
+    ribbonAlphaBase:.34,
+    ribbonAlphaAmp:.45,
+    chartTop:'#a9f7e0',
+    chartBottom:'#556cd4',
+    chartGrid:null,
+    mix:['#3b82f6','#10b981','#a78bfa','#f59e0b','#e2e8f0'],
+    clients:['#fb923c','#818cf8','#38bdf8','#34d399','#f472b6','#a78bfa','#facc15'],
+    hues:['#96a3ff','#58c5e5','#84dfbe','#e9b880','#c4a2f5','#7594c9','#a0a8bb'],
+    sealEarned:['#b6fffa','#7199ff','#efe6ff','#7964da','#83f5f1'],
+    sealLocked:['#838a9c','#63697b','#babfcb','#464b5a','#838a9c'],
+    pulseCurrent:'#9de8da',
+    pulsePrevious:'#878fb6',
+    terrainEmpty:'#272c3b',
+    terrainEmptyStroke:null,
+    terrainPick:'#fff',
+    terrainSat:68,
+    terrainLight:false,
+    trendGrid:'#888da633',
+    trendCursor:'#ffffff88',
+    duelColors:['#aba2ff','#60e5cb'],
+    duelGrid:'#303440',
+    duelFocus:'#808499',
+  };
+}
+
+function syncThemeToggleButton() {
+  if(typeof document==='undefined')return;
+  const toggle=document.getElementById('theme');
+  if(!toggle)return;
+  const light=resolveTheme()==='light';
+  toggle.textContent=light?'☾':'☀';
+  toggle.setAttribute('aria-pressed',String(light));
+}
+
+export function setAtlasTheme(theme,{persist=false,redraw=true}={}) {
+  if(typeof document==='undefined')return resolveTheme(theme);
+  const docRoot=document.documentElement;
+  if(VALID_THEMES.has(theme)){
+    docRoot.dataset.theme=theme;
+    if(persist){
+      try{localStorage.setItem(THEME_KEY,theme);}catch{/* private browsing */}
+    }
+  }else if(theme==='system'||theme==null||theme===''){
+    delete docRoot.dataset.theme;
+    if(persist){
+      try{localStorage.removeItem(THEME_KEY);}catch{/* private browsing */}
+    }
+  }
+  const resolved=resolveTheme();
+  syncThemeToggleButton();
+  if(redraw&&onThemeChange&&resolved!==lastPaintedTheme)onThemeChange(resolved);
+  return resolved;
+}
+
+if(typeof window!=='undefined'&&typeof document!=='undefined'){
+  const params=new URLSearchParams(window.location?.search??'');
+  const queryTheme=params.get('theme');
+  const nativeWebView=Boolean(window.webkit?.messageHandlers?.atlas);
+  if(nativeWebView){
+    document.documentElement.classList.add('native');
+    document.body?.classList.add('native');
+  }
+  if(VALID_THEMES.has(queryTheme)){
+    document.documentElement.dataset.theme=queryTheme;
+  }else if(!nativeWebView&&!VALID_THEMES.has(document.documentElement.dataset.theme)){
+    try{
+      const stored=localStorage.getItem(THEME_KEY);
+      if(VALID_THEMES.has(stored))document.documentElement.dataset.theme=stored;
+    }catch{/* private browsing */}
+  }
+  window.atlasSetTheme=theme=>setAtlasTheme(theme,{persist:false,redraw:true});
+  if(typeof window.matchMedia==='function'){
+    const mq=window.matchMedia('(prefers-color-scheme: light)');
+    const onSystemChange=()=>{
+      if(!VALID_THEMES.has(document.documentElement.dataset.theme)){
+        syncThemeToggleButton();
+        const resolved=resolveTheme();
+        if(onThemeChange&&resolved!==lastPaintedTheme)onThemeChange(resolved);
+      }
+    };
+    mq.addEventListener?.('change',onSystemChange);
+  }
+  window.addEventListener('storage',e=>{
+    if(e.key!==THEME_KEY||document.documentElement.classList.contains('native'))return;
+    setAtlasTheme(VALID_THEMES.has(e.newValue)?e.newValue:'system',{persist:false,redraw:true});
+  });
+}
 export function rangeFor(id,now,from,to) {
   const today=day(now), midnight=Date.parse(today), month=today.slice(0,7)+'-01';
   const monday=midnight-((new Date(midnight).getUTCDay()+6)%7)*unit;
@@ -71,11 +209,11 @@ function modal(title) {
   return body;
 }
 function ribbon(canvas,seed) {
-  const c=canvas.getContext('2d');
+  const c=canvas.getContext('2d'),palette=themePalette();
   canvas.width=960;canvas.height=540;
   c.translate(475,264);c.rotate(-0.34);c.scale(1.25,.96);
   const gradient=c.createLinearGradient(-268,-190,258,225);
-  ['#88f3de','#95acff','#675eea','#ccb9ff','#90e4ff'].forEach((color,i)=>gradient.addColorStop(i/4,color));
+  palette.ribbon.forEach((color,i)=>gradient.addColorStop(i/4,color));
   c.strokeStyle=gradient;
   for(let i=0;i<88;i++){
     const f=i/87;
@@ -85,7 +223,7 @@ function ribbon(canvas,seed) {
       const r=172+55*Math.sin(a*seed+f*3)+27*Math.cos(a*2-f*6);
       c.lineTo(r*Math.cos(a+.65*f),r*Math.sin(a+.65*f)*.85+52*Math.sin(2*a+4*f));
     }
-    c.globalAlpha=.34+.45*Math.pow(Math.cos(6*f),2);
+    c.globalAlpha=palette.ribbonAlphaBase+palette.ribbonAlphaAmp*Math.pow(Math.cos(6*f),2);
     c.lineWidth=i%11===0?2.1:1.1;c.stroke();
   }
 }
@@ -97,13 +235,17 @@ function chart(p,days,t){
   const label=el(top,'small');
   const canvas=el(g,'canvas',undefined,'chart');
   canvas.width=1440;canvas.height=246;
-  const c=canvas.getContext('2d');
+  const c=canvas.getContext('2d'),palette=themePalette();
+  if(palette.chartGrid){
+    c.fillStyle=palette.chartGrid;
+    for(let y=24;y<=244;y+=55)c.fillRect(0,y,1440,1.5);
+  }
   const peak=days.reduce((a,b)=>a[1]>=b[1]?a:b);
   const first=Date.parse(days[0][0]);
   const span=1+(Date.parse(days.at(-1)[0])-first)/unit;
   const step=1440/span;
   const color=c.createLinearGradient(0,0,0,245);
-  color.addColorStop(0,'#a9f7e0');color.addColorStop(1,'#556cd4');
+  color.addColorStop(0,palette.chartTop);color.addColorStop(1,palette.chartBottom);
   c.fillStyle=color;
   const map=new Map(days);
   for(const [d,n] of days){
@@ -289,11 +431,10 @@ const agents={
   'prime-agent':'Prime Agent',micode:'MiCode',hermes:'Hermes',pi:'Pi',vibe:'Vibe'
 };
 const money=n=>!Number.isFinite(n)?'—':n>=1000?'$'+short(n):'$'+n.toFixed(2);
-const mixColors=['#3b82f6','#10b981','#a78bfa','#f59e0b','#e2e8f0'];
-const clientPalette=['#fb923c','#818cf8','#38bdf8','#34d399','#f472b6','#a78bfa','#facc15'];
 function clientColor(name){
+  const palette=themePalette().clients;
   const hash=Array.from(String(name)).reduce((n,ch)=>(n*31+ch.codePointAt(0))>>>0,0);
-  return clientPalette[hash%clientPalette.length];
+  return palette[hash%palette.length];
 }
 // "3 hr. ago", "il y a 3 h", "3小时前": every language puts the number where it belongs.
 function relativeAgo(iso,t){
@@ -609,7 +750,6 @@ export function breakdown(rows,r,expected){
   if(!count||parts.reduce((a,b)=>a+b)!==expected)return;
   return {parts,complete:known===count,known:known>0};
 }
-const hues=['#96a3ff','#58c5e5','#84dfbe','#e9b880','#c4a2f5','#7594c9','#a0a8bb'];
 const rate=(v,n)=>n?(v/n*100).toFixed(1)+'%':'—';
 const sourceName=s=>Object.hasOwn(agents,s)?agents[s]:s;
 const stamp=d=>d&&Number.isFinite(+new Date(d))?new Date(d).toISOString().slice(0,16).replace('T',' ')+' UTC':'—';
@@ -619,10 +759,10 @@ function seal(parent,index,earned=true){
   const canvas=el(parent,'canvas',undefined,'seal');
   canvas.width=canvas.height=300;
   canvas.setAttribute('aria-hidden','true');
-  const c=canvas.getContext('2d');
+  const c=canvas.getContext('2d'),palette=themePalette();
   c.translate(150,150);
   const gradient=c.createLinearGradient(-105,-123,111,114);
-  const colors=earned?['#b6fffa','#7199ff','#efe6ff','#7964da','#83f5f1']:['#838a9c','#63697b','#babfcb','#464b5a','#838a9c'];
+  const colors=earned?palette.sealEarned:palette.sealLocked;
   colors.forEach((v,i)=>gradient.addColorStop(i/4,v));
   c.strokeStyle=gradient;
   const sides=[5,3,8,4,6,10][index%6];
@@ -761,11 +901,11 @@ function pulse(host,input,r,t){
   // One day against one day is two numbers, which the line above gives.
   if(span===1)return;
   const plot=el(area,'canvas');plot.width=360;plot.height=88;
-  const ctx=plot.getContext('2d');
+  const ctx=plot.getContext('2d'),palette=themePalette();
   const peak=Math.max(...[...previous.days,...current.days].map(x=>x[1]));
   for(const [i,stats] of [previous,current].entries()){
     const origin=Date.parse(r.start)-(1-i)*span*unit;
-    ctx.strokeStyle=i?'#9de8da':'#878fb6';ctx.fillStyle=ctx.strokeStyle;
+    ctx.strokeStyle=i?palette.pulseCurrent:palette.pulsePrevious;ctx.fillStyle=ctx.strokeStyle;
     ctx.lineWidth=3;ctx.lineJoin='round';ctx.beginPath();
     let last=-2;
     for(const [date,value] of stats.days){
@@ -872,7 +1012,7 @@ function mixPanel(p,rows,r,s,t,statsFallback=null){
   el(box,'small',t('Distribution across input, output, cache, and reasoning tokens.','输入、输出、缓存与推理 Token 分布。'));
   if(!mix){el(box,'p',t('No reconciled breakdown for this period.','本期缺少能与总量核对的完整分类。'));return;}
   const band=div(box,'band'),labels=t(['Input','Output','Cache read','Cache write','Reasoning'],['输入','输出','缓存读取','缓存写入','推理']);
-  const grid=div(box,'mix-grid');
+  const grid=div(box,'mix-grid'),mixColors=themePalette().mix;
   mix.parts.forEach((v,i)=>{
     const segment=el(band,'span');segment.style.flexGrow=Math.max(v,0);segment.style.background=mixColors[i];
     const cell=div(grid,'mix-cell');
@@ -899,7 +1039,7 @@ function terrain(viewport,grid,hover,items,t,open){
   const initial=weeks<7?-1.18:-.4;yaw=initial;
   function paint(){
     if(scene.hidden||!canvas.clientWidth)return;
-    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const w=canvas.clientWidth,h=canvas.clientHeight,palette=themePalette();
     canvas.width=w*2;canvas.height=h*2;c.scale(2,2);
     const ca=Math.cos(yaw),sa=Math.sin(yaw),cb=Math.cos(pitch),sb=Math.sin(pitch);
     const height=Math.max(2,Math.min(weeks*.68,7));
@@ -915,20 +1055,24 @@ function terrain(viewport,grid,hover,items,t,open){
       const corners=[[.07,.07],[.93,.07],[.93,.93],[.07,.93]];
       const plane=y=>corners.map(([dx,dz])=>project(x+dx,z+dz,y));
       const top=plane(n ? .08+f*(height-.08) : 0),base=plane(0);
-      const hue=({blue:220,iris:264,ice:222,jade:178}[grid.dataset.palette]??220)-f*35;
+      const hue=palette.terrainLight
+        ?({blue:218,iris:262,ice:196,jade:170}[grid.dataset.palette]??218)-f*(grid.dataset.palette==='blue'?42:16)
+        :({blue:220,iris:264,ice:222,jade:178}[grid.dataset.palette]??220)-f*35;
       function face(points,l){
         const path=new Path2D();
         for(const [u,v] of points)path.lineTo(u,v);
         path.closePath();
-        c.fillStyle=n?'hsl('+hue+' 68% '+l+'%)':'#272c3b';c.fill(path);
-        if(obj===pick){c.lineWidth=1.5;c.strokeStyle='#fff';c.stroke(path);}
+        c.fillStyle=n?'hsl('+hue+' '+palette.terrainSat+'% '+l+'%)':palette.terrainEmpty;c.fill(path);
+        if(!n&&palette.terrainEmptyStroke){c.lineWidth=.6;c.strokeStyle=palette.terrainEmptyStroke;c.stroke(path);}
+        if(obj===pick){c.lineWidth=1.5;c.strokeStyle=palette.terrainPick;c.stroke(path);}
         faces.push({path,obj});
       }
       if(n)for(const i of [ca>0?2:0,sa>0?1:3]){
         const j=(i+1)%4;
-        face([base[i],base[j],top[j],top[i]],(i%2?23:34)+19*f);
+        const sideL=palette.terrainLight?(i%2?44:52)-12*f:(i%2?23:34)+19*f;
+        face([base[i],base[j],top[j],top[i]],sideL);
       }
-      face(top,54+26*f);
+      face(top,palette.terrainLight?64-18*f:54+26*f);
     }
   }
   const inspect=obj=>{
@@ -1027,15 +1171,16 @@ function calendar(root,days,t,open,r){
       for(const b of controls.querySelectorAll('button'))b.setAttribute('aria-pressed',b===button);
     });button.setAttribute('aria-pressed',mode==='2D');
   }
-  select(controls,[['blue',t('Blue','深蓝')],['iris',t('Iris','鸢尾')],['ice',t('Ice','冰蓝')],['jade',t('Jade','翡翠')]],'blue',v=>{grid.dataset.palette=v;display(grid.hidden);}).setAttribute('aria-label',t('Color','配色'));
+  let legend;
+  select(controls,[['blue',t('Blue','深蓝')],['iris',t('Iris','鸢尾')],['ice',t('Ice','冰蓝')],['jade',t('Jade','翡翠')]],'blue',v=>{grid.dataset.palette=v;if(legend)legend.dataset.palette=v;display(grid.hidden);}).setAttribute('aria-label',t('Color','配色'));
   const foot=div(box,'line');
   el(foot,'small',t('Select a day for details','点日期查看明细'));
-  const legend=div(foot,'cal-legend');
+  legend=div(foot,'cal-legend');
+  legend.dataset.palette='blue';
   el(legend,'span',t('Low','低'));
   for(let lv=0;lv<=5;lv++){
     const swatch=el(legend,'span',undefined,'cell');
     swatch.dataset.level=String(lv);
-    swatch.style.background=lv===0?'#263149':['','#16335e','#1f4e96','#2f6fe0','#4f8cff','#82b4ff'][lv];
   }
   el(legend,'span',t('High','高'));
   viewport.scrollLeft=viewport.scrollWidth;
@@ -1298,9 +1443,9 @@ function trend(root,rows,t,open,comparison=false){
     }
     if(reverse)points.reverse();
     const peak=Math.max(1,...points.map(p=>comparison?Math.max(...p.v):p.v.reduce((s,v)=>s+v,0)));
-    const c=canvas.getContext('2d'),step=1600/points.length;
+    const c=canvas.getContext('2d'),step=1600/points.length,palette=themePalette(),seriesHues=palette.hues;
     names.forEach((k,i)=>{
-      const tag=div(legend,'series');el(tag,'i').style.background=hues[i];
+      const tag=div(legend,'series');el(tag,'i').style.background=seriesHues[i];
       el(tag,'span',key==='source'?sourceName(k):k);
     });
     if(keys.length>6)el(legend,'small',t('+# more','另有 # 项').replace('#',keys.length-6));
@@ -1311,10 +1456,10 @@ function trend(root,rows,t,open,comparison=false){
       index=Math.max(0,Math.min(points.length-1,i));
       const p=points[index];
       c.clearRect(0,0,1600,320);
-      for(let y=20;y<=320;y+=75){c.fillStyle='#888da633';c.fillRect(0,y-1,1600,1.6);}
+      for(let y=20;y<=320;y+=75){c.fillStyle=palette.trendGrid;c.fillRect(0,y-1,1600,1.6);}
       const base=points.map(()=>0);
       names.forEach((_,j)=>{
-        const color=hues[j],height=v=>v*292/peak;
+        const color=seriesHues[j],height=v=>v*292/peak;
         const xs=i=>(i+.5)*step;
         if(points.length<=45&&windowSize===1){
           points.forEach(({v},i)=>{
@@ -1333,12 +1478,12 @@ function trend(root,rows,t,open,comparison=false){
           c.globalAlpha=comparison?.12:.76;c.fillStyle=color;c.fill();c.globalAlpha=1;
         }
       });
-      c.fillStyle='#ffffff88';c.fillRect(step*(index+.5),0,2,320);
+      c.fillStyle=palette.trendCursor;c.fillRect(step*(index+.5),0,2,320);
       selected.textContent=points[0].d;
       tip.replaceChildren();el(tip,'b',p.d);
       if(!p.observed&&windowSize===1)el(tip,'small',t('No observation','无记录'));
       else names.forEach((k,j)=>{
-        if(p.v[j]!=null)el(tip,'span',(key==='source'?sourceName(k):k)+' '+amount(p.v[j],metric)).style.color=hues[j];
+        if(p.v[j]!=null)el(tip,'span',(key==='source'?sourceName(k):k)+' '+amount(p.v[j],metric)).style.color=seriesHues[j];
       });
     }
     canvas.onpointermove=e=>inspect(Math.floor(e.offsetX/canvas.clientWidth*points.length));
@@ -1505,17 +1650,17 @@ function compare(root,input,s,r,t,ctx){
     }
     return new Map([...dates].map(([date,rows])=>[date,countRows({rows},r).models[0]]));
   });
-  const colors=['#aba2ff','#60e5cb'];
   function plot(){
+    const palette=themePalette(),colors=palette.duelColors;
     buttons.forEach((b,i)=>b.setAttribute('aria-pressed',relative===(i===0)));
     const w=canvas.clientWidth,height=canvas.clientHeight;
     canvas.width=w*2;canvas.height=height*2;
     const c=canvas.getContext('2d');c.scale(2,2);
     const x=d=>6+pos(d)*(w-12),y=(d,i)=>height-8-(height-16)*d.values[i]/(relative?peaks[i]:Math.max(...peaks));
-    c.strokeStyle='#303440';
+    c.strokeStyle=palette.duelGrid;
     for(let j=0;j<=4;j++){const v=8+(height-16)*j/4;c.beginPath();c.moveTo(0,v);c.lineTo(w,v);c.stroke();}
     const focus=days[index];
-    c.strokeStyle='#808499';c.setLineDash([3,4]);c.beginPath();c.moveTo(x(focus),0);c.lineTo(x(focus),height);c.stroke();c.setLineDash([]);
+    c.strokeStyle=palette.duelFocus;c.setLineDash([3,4]);c.beginPath();c.moveTo(x(focus),0);c.lineTo(x(focus),height);c.stroke();c.setLineDash([]);
     legend.replaceChildren();axis.replaceChildren();detail.replaceChildren();
     labels.forEach((name,i)=>{
       const cap=el(legend,'strong','●  '+name+'   '+(relative?t('Peak ','峰值 '):'')+short(relative?peaks[i]:pair[i].total));
@@ -1884,7 +2029,18 @@ export function mount(data,db,service) {
     if(!person&&data.rows.length)btn(panel,t('Open offline diagnostics','打开离线诊断'),()=>{close();switchMode('audit');});
     el(panel,'pre',db.credits);
   };
+  document.documentElement.classList.toggle('native',!!data.native);
   document.body.classList.toggle('native',!!data.native);
+  if(VALID_THEMES.has(data.theme))setAtlasTheme(data.theme,{persist:false,redraw:false});
+  const themeBtn=by('theme');
+  if(themeBtn){
+    const standalone=!data.native&&window.parent===window;
+    themeBtn.hidden=!standalone;
+    if(standalone){
+      syncThemeToggleButton();
+      themeBtn.onclick=()=>setAtlasTheme(resolveTheme()==='light'?'dark':'light',{persist:true,redraw:true});
+    }
+  }
   const audit={filter:''};
   let saved={},savedRange;
   const portraitsUI=portraits(service),profiles=new Map(),races=new Map();
@@ -1958,6 +2114,7 @@ export function mount(data,db,service) {
   }
   function paint(restore){
     const version=++revision;
+    lastPaintedTheme=resolveTheme();
     document.documentElement.lang=language;
     document.documentElement.dir=language==='ar'?'rtl':'ltr';
     by('lang').setAttribute('aria-label',t('Language','语言'));
@@ -2196,6 +2353,7 @@ export function mount(data,db,service) {
     standingsGrid(root,entries,t,kind);
     btn(root,t('Join or manage participation','参加或管理投稿'),()=>{tab='circles';render();});
   }
+  onThemeChange=()=>render();
   render();
   if(data.card)by('share-card')?.click();
   return downloads=>{

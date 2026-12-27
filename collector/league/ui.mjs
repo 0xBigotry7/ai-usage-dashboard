@@ -12,6 +12,57 @@ const put = (id, value) => {
   // The League view covers the report and its notice, so it repeats it.
   if (id === 'notice') $('viewNotice').textContent = $(id).textContent;
 };
+const THEME_KEY = 'league-theme';
+const VALID_THEMES = new Set(['light', 'dark']);
+function currentTheme() {
+  const attr = document.documentElement.dataset.theme;
+  if (VALID_THEMES.has(attr)) return attr;
+  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+function syncThemeToggle() {
+  const toggle = $('themeToggle');
+  if (!toggle) return;
+  const light = currentTheme() === 'light';
+  toggle.textContent = light ? '☾' : '☀';
+  toggle.setAttribute('aria-pressed', String(light));
+}
+function applyTheme(next, persist = false) {
+  if (VALID_THEMES.has(next)) {
+    document.documentElement.dataset.theme = next;
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, next); } catch { /* private browsing */ }
+    }
+  } else if (next === 'system' || next == null || next === '') {
+    delete document.documentElement.dataset.theme;
+    if (persist) {
+      try { localStorage.removeItem(THEME_KEY); } catch { /* private browsing */ }
+    }
+  }
+  syncThemeToggle();
+  if (!$('explorer').hidden) {
+    try { $('leagueView').contentWindow?.atlasSetTheme?.(currentTheme()); } catch { /* frame navigating */ }
+  }
+}
+try {
+  const savedTheme = localStorage.getItem(THEME_KEY);
+  if (VALID_THEMES.has(savedTheme)) document.documentElement.dataset.theme = savedTheme;
+} catch { /* private browsing */ }
+syncThemeToggle();
+if ($('themeToggle')) {
+  $('themeToggle').onclick = () => applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true);
+}
+window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+  if (!VALID_THEMES.has(document.documentElement.dataset.theme)) {
+    syncThemeToggle();
+    if (!$('explorer').hidden) {
+      try { $('leagueView').contentWindow?.atlasSetTheme?.(currentTheme()); } catch { /* frame navigating */ }
+    }
+  }
+});
+window.addEventListener('storage', (e) => {
+  if (e.key !== THEME_KEY) return;
+  applyTheme(VALID_THEMES.has(e.newValue) ? e.newValue : 'system', false);
+});
 // The language chosen on a League page before, or else the first that the reader lists.
 let language = chosenLanguage() ?? pickLanguage(navigator.languages);
 let t = translator(language);
@@ -795,7 +846,9 @@ async function showView() {
   document.body.classList.toggle('exploring', open);
   if (open) window.scrollTo(0,0);
   // Replaced, not loaded anew: a frame that loads a second page adds a step to Back.
-  $('leagueView').contentWindow.location.replace(open ? new URL('./atlas/index.html', location.href) : 'about:blank');
+  const atlasUrl = new URL('./atlas/index.html', location.href);
+  atlasUrl.searchParams.set('theme', currentTheme());
+  $('leagueView').contentWindow.location.replace(open ? atlasUrl : 'about:blank');
 }
 // Opened from the report, the view goes back to it. Opened by its address,
 // it has nothing behind it.
@@ -826,7 +879,7 @@ window.addEventListener('message', e=>{
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
   e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,
-    completeSince:withImports(local.completeSince,imported),scanned});
+    completeSince:withImports(local.completeSince,imported),scanned,theme:currentTheme()});
 });
 function speak() {
   const translate = translator(language);
