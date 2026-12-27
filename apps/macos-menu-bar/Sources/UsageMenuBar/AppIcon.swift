@@ -102,9 +102,9 @@ struct MeterTile: View {
                 .fill(Color.white)
                 .overlay(
                     Circle()
-                        .strokeBorder(Color(red: 0.035, green: 0.047, blue: 0.071), lineWidth: 0.42)
+                        .strokeBorder(Color(red: 0.035, green: 0.047, blue: 0.071), lineWidth: 0.45)
                 )
-                .frame(width: 3.55, height: 3.55)
+                .frame(width: 4.15, height: 4.15)
                 .offset(x: beadX, y: beadY)
 
             // Crisp specular glass rim
