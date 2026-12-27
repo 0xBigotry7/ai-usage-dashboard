@@ -124,7 +124,7 @@ struct LeagueChallengeCard: View {
         let seal = LeagueInsignia(medal:season.medal)
         VStack(spacing:0) {
             HStack {
-                Text("AI Usage League").font(.system(size:18,weight:.semibold))
+                Text("BurnBoard").font(.system(size:18,weight:.semibold))
                 Spacer()
                 Text(season.day ? "DAILY SEASON" : "MONTHLY SEASON").font(.system(size:11,design:.monospaced)).foregroundStyle(seal.accent)
             }
@@ -141,7 +141,7 @@ struct LeagueChallengeCard: View {
             HStack {
                 VStack(alignment:.leading,spacing:8) {
                     Text(tr("Where do you rank?")).font(.system(size:23,weight:.semibold))
-                    Text(tr("Install AI Usage Dashboard")).font(.system(size:14))
+                    Text(tr("Install BurnRings")).font(.system(size:14))
                     Text("npx ai-usage-hub").font(.system(size:13,design:.monospaced)).foregroundStyle(seal.accent)
                 }
                 Spacer()
@@ -216,7 +216,7 @@ struct LeagueChallenge: View {
     private var invitation: String {
         let summary = "\(season.source) · \(season.period) UTC · #\(season.rank)/\(season.size)"
         let text = summary + (season.partial ? " · Partial logs" : "")
-        return [text,tr("Try AI Usage Dashboard"),LeagueSeason.install].joined(separator:"\n")
+        return [text,tr("Try BurnRings"),LeagueSeason.install].joined(separator:"\n")
     }
     private func save() {
         let panel = NSSavePanel()

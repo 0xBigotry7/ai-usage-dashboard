@@ -14,7 +14,7 @@
 - [ ] `git diff --check` is clean.
 - [ ] If runtime files were added or removed under `bin/` or `collector/`:
       `package.json` `files` is updated (`npm run verify:package`).
-- [ ] If UI strings were added to the macOS app or AI Usage League: all eight
+- [ ] If UI strings were added to the macOS app or BurnBoard: all eight
       languages are updated in `Translations.swift` /
       `collector/league/atlas/words.mjs`.
 - [ ] If logic, design, or code was adapted from another project:

@@ -1,4 +1,6 @@
-# AI Usage Dashboard
+# BurnRings
+
+> Formerly **BurnRings** — local-first AI quota rings, **BurnBoard** rankings, and **NextReset** calendar.
 
 [![CI](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard)](https://github.com/0xBigotry7/ai-usage-dashboard/releases)
@@ -17,7 +19,7 @@ balances, and real token counts — collected locally, shown your way.**
 *The macOS app in its offline demo. Every number in these pictures is made up.*
 
 [中文说明](README.zh-CN.md) · [Quick start](#quick-start) ·
-[The macOS app](#the-macos-app) · [AI Usage League](#ai-usage-league) ·
+[The macOS app](#the-macos-app) · [BurnBoard](#burnboard) ·
 [Supported sources](#supported-sources) · [Documentation](#documentation)
 
 Your AI coding tools each hide usage in a different place. This tool reads
@@ -55,7 +57,7 @@ before running it on a shared computer.
   only the providers you use. The macOS app also asks GitHub for the latest
   release once a day; set **General › When a new version is out** to **Only
   on request** to stop that. **Reset news and forecasts** in the macOS app is
-  off until you turn it on. AI Usage League is off until you turn it on, and
+  off until you turn it on. BurnBoard is off until you turn it on, and
   asks before it downloads
   [public standings](docs/league.md#global-board) from tokscale.ai,
   viberank.app and clawdboard.ai.
@@ -161,7 +163,7 @@ someone else.
 From a checkout, `npm run menubar -- --demo` opens an offline walkthrough
 using synthetic readings. It needs no account or running collector.
 
-### Reset calendar and time markers
+### NextNextReset and time markers
 
 The dot on each ring shows the allowance that would remain at an even pace.
 Hover to compare. Halfway through a week, 40% remaining means you have used
@@ -171,7 +173,7 @@ Appearance › Show time markers on quota rings**. In the browser use
 on the clock. A nominal monthly span has an approximation sign until both
 billing boundaries are known.
 
-[**Reset calendar**](apps/macos-menu-bar/README.md#reset-calendar) shows upcoming account deadlines and recoveries observed
+[**NextReset**](apps/macos-menu-bar/README.md#nextreset) shows upcoming account deadlines and recoveries observed
 on this Mac over the past 30 days. It works with local history alone.
 **Settings › General › Reset news and forecasts** is off by default. When
 enabled, the app requests a [shared public feed](worker/resets/README.md)
@@ -250,7 +252,7 @@ and the tokens recorded on this Mac.
 
 The [macOS guide](apps/macos-menu-bar/README.md) covers each of these.
 
-## AI Usage League
+## BurnBoard
 
 An optional page that turns your token counts into a report you can compare.
 It is off until you turn it on: under **Settings › General** in the Mac app, or
@@ -278,7 +280,7 @@ under **Manage** on the web.
   the installation guide, so a friend can compare locally without sending a
   score.
 
-[AI Usage League](docs/league.md) has the details, the
+[BurnBoard](docs/league.md) has the details, the
 [data credits and what others can see](docs/league.md#explore-league).
 
 ---
@@ -399,7 +401,7 @@ should add a trustworthy capability, not just a logo.
 app/                  Dashboard and hosted API routes
 app/display/          Always-on external display route
 collector/providers/  Local provider adapters and registry
-collector/league/     AI Usage League: local reports, public standings
+collector/league/     BurnBoard: local reports, public standings
 collector/            History and token estimators
 lib/                  Snapshot sanitization and viewer authentication
 db/ + drizzle/        D1 schema and migration
@@ -416,7 +418,7 @@ tests/                Normalization, estimation, security, and render tests
 ## Documentation
 
 - [The macOS app, page by page](apps/macos-menu-bar/README.md)
-- [AI Usage League](docs/league.md)
+- [BurnBoard](docs/league.md)
 - [Architecture and data flow](docs/architecture.md)
 - [Reset detection, forecasts and data credits](docs/architecture.md#account-resets-and-public-forecasts)
 - [External display and kiosk setup](docs/external-display.md)
@@ -433,7 +435,7 @@ An early open-source project with deliberately honest gaps: missing quota
 windows stay visibly missing. Bundled provider artwork comes from
 [`@lobehub/icons-static-svg` 1.94.0](https://github.com/lobehub/lobe-icons)
 (MIT), stored locally. Product names and logos belong to their owners.
-AI Usage Dashboard is not affiliated with OpenAI, Anthropic, xAI, Google,
+BurnRings is not affiliated with OpenAI, Anthropic, xAI, Google,
 Meta, Moonshot AI, DeepSeek, OpenRouter, OpenCode, GitHub, Cloudflare,
 CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets,
 AI Resets, or codex-reset.com.

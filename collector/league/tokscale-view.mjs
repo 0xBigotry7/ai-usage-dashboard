@@ -65,7 +65,7 @@ function draw(canvas,{mark,period,about,place,line,rows,note,foot}) {
     ctx.lineWidth=2;
     ctx.stroke();
   }
-  label('✳  AI Usage League',64,90,42,white,650);
+  label('✳  BurnBoard',64,90,42,white,650);
   label(mark+'   /   '+period+' UTC',64,about?178:201,34,muted,500,690);
   if (about) label(about,64,220,26,muted,500,690);
   label(place,60,338,112,white,700,675);
@@ -193,7 +193,7 @@ export function setupTokscale(words,toMonth) {
   el('insertMe').onchange=render;
   el('publicSave').onclick=()=>{
     const link=document.createElement('a');
-    link.download='AI-Usage-League-'+(shown?'global':'tokscale')+(shown && world.source?'-'+world.source:'')+'-'+report.period+'.png';
+    link.download='BurnBoard-'+(shown?'global':'tokscale')+(shown && world.source?'-'+world.source:'')+'-'+report.period+'.png';
     link.href=canvas.toDataURL();
     link.click();
   };

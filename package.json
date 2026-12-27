@@ -1,9 +1,10 @@
 {
   "name": "ai-usage-hub",
   "version": "1.0.0",
-  "description": "A local-first AI quota, API usage, token, and macOS menu bar dashboard.",
+  "description": "BurnRings — local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.",
   "license": "MIT",
   "bin": {
+    "burnrings": "bin/cli.mjs",
     "ai-usage-hub": "bin/cli.mjs"
   },
   "files": [

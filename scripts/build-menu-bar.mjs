@@ -148,7 +148,7 @@ await writeFile(
 <plist version="1.0">
 <dict>
   <key>CFBundleDisplayName</key>
-  <string>AI Usage Dashboard</string>
+  <string>BurnRings</string>
   <key>CFBundleExecutable</key>
   <string>UsageMenuBar</string>
   <key>CFBundleIconFile</key>
@@ -157,9 +157,9 @@ await writeFile(
   <string>dev.aiusage.dashboard.menubar</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
-  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Quota pool</string><key>CFBundleURLSchemes</key><array><string>aiusage-dashboard</string></array></dict></array>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Quota pool</string><key>CFBundleURLSchemes</key><array><string>burnrings</string><string>aiusage-dashboard</string></array></dict></array>
   <key>CFBundleName</key>
-  <string>AI Usage Dashboard Menu Bar</string>
+  <string>BurnRings</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

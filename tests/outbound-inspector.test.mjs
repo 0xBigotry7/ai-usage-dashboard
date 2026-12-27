@@ -631,7 +631,7 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
     [cliPath, 'inspect-outbound', `--port=${port}`],
     { env: { HOME: home, PATH: process.env.PATH } },
   );
-  assert.match(liveCliText, /AI Usage Dashboard — Outbound Data Inspector \(Dry-Run & Audit\)/);
+  assert.match(liveCliText, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(liveCliText, /Live collector/);
   assert.match(liveCliText, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
   assert.match(liveCliText, /OFF \(local only — nothing is sent\)/);

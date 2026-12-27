@@ -171,7 +171,7 @@ struct GlobalPanel: View {
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             HStack {
-                Text("✳ AI Usage League").fontWeight(.semibold)
+                Text("✳ BurnBoard").fontWeight(.semibold)
                 Spacer()
                 Text(tr("Global board").uppercased() + (site.map { " · " + $0.name } ?? ""))
                     // The fixed-width face pulls joined Arabic letters apart.

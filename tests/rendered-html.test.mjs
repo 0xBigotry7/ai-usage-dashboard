@@ -54,10 +54,10 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
 
   assert.match(page, /<UsageDashboard \/>/);
   assert.match(displayPage, /<UsageDashboard displayMode \/>/);
-  assert.match(layout, /AI Usage Dashboard/);
+  assert.match(layout, /BurnRings/);
   assert.match(layout, /openGraph/);
   assert.ok(publicAssets.includes("og.png"));
-  assert.match(dashboard, /AI Usage Dashboard/);
+  assert.match(dashboard, /BurnRings/);
   // The page names no source of its own: which ones exist is the collector's to say.
   assert.doesNotMatch(dashboard, /OpenAI Codex|Kimi Code/);
   assert.match(dashboard, /Token usage · layered views/);

@@ -86,7 +86,7 @@ export function buildCopySummary({
 }: CopySummaryInput): string {
   const referenceNow = Number.isFinite(now) ? now : Date.now();
   const lines = [
-    `AI Usage Dashboard · ${formatUpdated(generatedAt)}`,
+    `BurnRings · ${formatUpdated(generatedAt)}`,
     ...providers.map((provider) => {
       const health = providerHealth(provider, referenceNow);
       const primary = getPrimaryWindow(provider);

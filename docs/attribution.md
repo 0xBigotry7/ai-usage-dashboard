@@ -36,7 +36,7 @@ scale, and content revision. That distinction matters: adopting the full
 controller would be an architecture change, while adopting content-aware
 measurement can remain a focused improvement.
 
-| Area | CodexBar source | Reuse decision for AI Usage Dashboard |
+| Area | CodexBar source | Reuse decision for BurnRings |
 | --- | --- | --- |
 | Status item and menu sizing | [`StatusItemController.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/StatusItemController.swift), [`MenuBarStatusItemPlacementPreflight.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/MenuBarStatusItemPlacementPreflight.swift), [`StatusItemController+MenuWidthCache.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/StatusItemController%2BMenuWidthCache.swift), and [`StatusItemController+MenuCardHeightCache.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/StatusItemController%2BMenuCardHeightCache.swift) | **Adapted in the macOS companion.** It now uses a native variable-width `NSStatusItem`, a stable autosave name, and a first-launch preferred position so macOS 26 does not park a crowded item under the camera housing. User Command-drag placement remains authoritative. CodexBar's full controller, menu-switcher, measurement caches, and multi-item recovery machinery were not copied. |
 | Provider navigation and rows | [`StatusItemController+SwitcherViews.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/StatusItemController%2BSwitcherViews.swift), [`MenuCardView.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/MenuCardView.swift), and [`UsageMenuCardLayout.swift`](https://github.com/steipete/CodexBar/blob/cc8da27cec92029a6435bfee4a703a719290234e/Sources/CodexBar/UsageMenuCardLayout.swift) | Reuse the information hierarchy: provider identity, independent window rows, reset/freshness detail, and a compact quota cue. Our current vertical provider cards are simpler and should remain data-driven; provider-specific branches and CodexBar's multi-row switcher are not suitable for direct copying. |
@@ -75,7 +75,7 @@ invention of this project. No animation file, sprite, or code of
 theirs is included. The app's own icon is drawn in code as well
 (`AppIcon.swift`).
 
-## AI Usage League
+## BurnBoard
 
 The League page carries a vendored QR code library and reference data from
 other projects. They are shipped in the npm package and the macOS app with
@@ -99,7 +99,7 @@ a yes, and every row links to the public profile it came from.
 | [clawdboard](https://clawdboard.ai) | Handles and token totals of this month, 50 at most | [Terms](https://clawdboard.ai/terms); only its public leaderboard API is used |
 
 `DATA-NOTICES.txt` names the Tokscale revision the data was taken from and
-carries the full notices. [AI Usage League](league.md) says how the data is
+carries the full notices. [BurnBoard](league.md) says how the data is
 refreshed.
 
 ## Public reset feed
@@ -143,7 +143,7 @@ The lockfile is the authoritative version record.
 
 ## Trademark and affiliation
 
-AI Usage Dashboard is not affiliated with, endorsed by, or sponsored by any of
+BurnRings is not affiliated with, endorsed by, or sponsored by any of
 the companies or projects named here, including Anthropic, Apple, Cloudflare,
 DeepSeek, GitHub, Google, Meta, Moonshot AI, OpenAI, OpenCode, OpenRouter, xAI,
 CodexBar, Lobe Icons, ccusage, Tokscale, Viberank, clawdboard, SI Resets, AI

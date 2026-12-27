@@ -754,7 +754,7 @@ struct TokenUsagePage: View {
                     .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(tr("Open AI Usage League"))
+                .help(tr("Open BurnBoard"))
             }
         }
         .padding(.horizontal, 2)

@@ -29,7 +29,7 @@ audit gate.
   the providers you enable (or reads local files only in **Passive** mode). The
   macOS app checks GitHub once a day for new releases unless **General › When a
   new version is out** is set to **Only on request**. **Reset news and
-  forecasts** (`ai-resets.sailinglabs.ai`), **AI Usage League** public boards
+  forecasts** (`ai-resets.sailinglabs.ai`), **BurnBoard** public boards
   (`tokscale.ai`, `viberank.app`, `clawdboard.ai`) and community submissions
   (`league-api.sailinglabs.ai`), and Cloudflare cloud sync (strict numeric/display
   allowlist) are all off by default.

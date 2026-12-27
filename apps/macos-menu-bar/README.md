@@ -8,7 +8,7 @@
 </picture>
 
 - [Download the app](#download-the-app) · [Cards](#cards) ·
-  [Reset calendar](#reset-calendar) · [Notch panel](#notch-panel) ·
+  [NextReset](#nextreset) · [Notch panel](#notch-panel) ·
   [Menu bar](#menu-bar) · [Desktop widget](#add-a-desktop-widget)
 - [Sources](#choose-data-sources) · [Quota methods](#choose-a-quota-method) ·
   [Several accounts](#several-accounts-of-one-source)
@@ -83,9 +83,9 @@ A source's page adds the pace you are on, its trend over 24 hours, 7 days or
 30 days, and the tokens recorded on this Mac. **Token usage** and **History**
 in the sidebar put all sources side by side.
 
-## Reset calendar
+## NextReset
 
-**Reset calendar** in the sidebar (and the calendar button in the menu bar
+**NextReset** in the sidebar (and the calendar button in the menu bar
 popover header) tracks weekly, monthly, and 5-hour deadlines separately. It
 lists upcoming resets for your connected accounts alongside early recoveries
 and refills confirmed in this Mac's local history over the past 30 days. It
@@ -160,7 +160,7 @@ for how to add one.
 
 | Page | What it sets |
 | --- | --- |
-| General | Notifications and the **Alert at** line (50% to 95% used), **Reset news and forecasts**, **Launch at login**, whether [AI Usage League](../../docs/league.md) has a page in the sidebar, updates, and at the foot the version, the **User guide** and **Report a problem…** |
+| General | Notifications and the **Alert at** line (50% to 95% used), **Reset news and forecasts**, **Launch at login**, whether [BurnBoard](../../docs/league.md) has a page in the sidebar, updates, and at the foot the version, the **User guide** and **Report a problem…** |
 | Appearance | How opaque the glass is, **Show time markers on quota rings**, how fast the reset bar moves on, how far a card rises under the pointer, the language, and the order of the cards |
 | Other places | The notch panel, the menu bar icons and the desktop widget |
 | Sources | What each source reads, how, and whether it is working |
@@ -209,7 +209,7 @@ language has an entry the others don't.
 
 1. Install the built app in Applications and open it once.
 2. Control-click the desktop, choose **Edit Widgets**, and search for
-   **AI Usage Dashboard**.
+   **BurnRings**.
 3. Drag a small, medium, or large widget onto the desktop. Use its system
    context menu to resize or remove it.
 
@@ -350,7 +350,7 @@ account settings. More flags help when checking a layout:
 | Flag | Effect |
 | --- | --- |
 | `--demo-page settings` | Opens a page: `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `appearance`, `otherPlaces`, `sources`, or a source's id. Any other name ends the app with a message and exit code 2. The League has no demo page: it reads the collector, which a demo never opens |
-| `--demo-reset-feed` | Populates **Reset calendar** and ring notices with simulated public announcements and forecasts, with no network request |
+| `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (a first run), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
 | `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
@@ -467,4 +467,4 @@ swiftc apps/macos-menu-bar/Sources/UsageMenuBar/MenuPresentation.swift \
 ```
 
 If the label is hidden, open **System Settings › Menu Bar › Allow in the Menu
-Bar** and enable **AI Usage Dashboard Menu Bar**.
+Bar** and enable **BurnRings**.

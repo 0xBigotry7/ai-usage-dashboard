@@ -1019,7 +1019,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
   assert.equal(sentEmails.length, 1);
   assert.equal(sentEmails[0].to, '123456789@qq.com');
   assert.equal(sentEmails[0].expiresInSeconds, 600);
-  assert.equal(sentEmails[0].app, 'AI Usage Dashboard');
+  assert.equal(sentEmails[0].app, 'BurnRings');
   const code1 = sentEmails[0].code;
   assert.match(code1, /^\d{6}$/);
 
@@ -1219,7 +1219,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
     LIMIT: allow,
     SYNC_PEPPER: 'pepper-email-test',
     RESEND_API_KEY: 're_test_123456',
-    EMAIL_FROM: 'AI Usage Dashboard <sync@sailinglabs.ai>',
+    EMAIL_FROM: 'BurnRings <sync@sailinglabs.ai>',
   };
   assert.equal((await reqJson(resendEnv, 'GET', '/v1/auth/providers')).json.emailOtp, true);
   const resendStart = await reqJson(resendEnv, 'POST', '/v1/auth/email/start', {
@@ -1228,7 +1228,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
   assert.equal(resendStart.status, 200);
   assert.equal(capturedFetches[0].url, 'https://api.resend.com/emails');
   assert.equal(capturedFetches[0].headers.Authorization, 'Bearer re_test_123456');
-  assert.equal(capturedFetches[0].body.from, 'AI Usage Dashboard <sync@sailinglabs.ai>');
+  assert.equal(capturedFetches[0].body.from, 'BurnRings <sync@sailinglabs.ai>');
   assert.deepEqual(capturedFetches[0].body.to, ['resend.user@gmail.com']);
   assert.match(capturedFetches[0].body.subject, /^\d{6} /);
 
@@ -1249,7 +1249,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
   assert.equal(capturedFetches[1].body.to, 'webhook.user@163.com');
   assert.match(capturedFetches[1].body.code, /^\d{6}$/);
   assert.equal(capturedFetches[1].body.expiresInSeconds, 600);
-  assert.equal(capturedFetches[1].body.app, 'AI Usage Dashboard');
+  assert.equal(capturedFetches[1].body.app, 'BurnRings');
 
   // 7) Scheduled cron prunes expired sync_email_otps rows cleanly.
   const beforeCron = await db.prepare('SELECT COUNT(*) AS n FROM sync_email_otps').first('n');

@@ -285,9 +285,9 @@ It targets macOS 14 or newer and contains no provider SDKs or credentials. The
 [macOS guide](../apps/macos-menu-bar/README.md) covers everything in the app;
 there is a [Chinese version](../apps/macos-menu-bar/README.zh-CN.md) too.
 
-### Reset calendar
+### NextReset
 
-The macOS app includes a local **Reset calendar** page. It shows the next
+The macOS app includes a local **NextReset** page. It shows the next
 provider reset and recent early recoveries. Collection and a readable local
 history database are needed to identify recoveries. A new installation may
 have no entries.
@@ -458,7 +458,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_GROK_BIN` | local collector | `grok` executable; enables the Grok Build card |
 | `USAGE_HUB_AGY_BIN` | local collector | `agy` executable; enables the Antigravity card through `agy usage` |
 | `USAGE_HUB_ANTIGRAVITY_PLAN` | local collector | Plan name to show on the Antigravity card, such as `Google AI Pro`; `agy usage` does not report it |
-| `USAGE_HUB_BRAND_NAME` | local collector | Name this installation shows in the macOS app (window title, the link that opens the dashboard); default `AI Usage Dashboard` |
+| `USAGE_HUB_BRAND_NAME` | local collector | Name this installation shows in the macOS app (window title, the link that opens the dashboard); default `BurnRings` |
 | `USAGE_HUB_BRAND_MARK` | local collector | Short mark, up to 16 characters, shown in place of the name at the top of the macOS panels |
 | `USAGE_HUB_CLAUDE_QUOTA_FILE` | local collector | Optional status-line snapshot path, shared by the collector and `collector/claude-statusline.mjs` |
 | `USAGE_HUB_KIMI_QUOTA_FILE` | local collector | Optional saved Kimi reading, for the passive and hybrid methods |

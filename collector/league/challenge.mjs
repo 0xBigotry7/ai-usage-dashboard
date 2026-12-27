@@ -94,7 +94,7 @@ function draw(canvas,s,qr) {
     ctx.fillStyle=color;
     ctx.fillText(label,x,y,max);
   }
-  text('AI Usage League',75,107,46,'#fff','left');
+  text('BurnBoard',75,107,46,'#fff','left');
   text(s.day?'DAILY SEASON':'MONTHLY SEASON',1125,104,30,accent,'right','monospace');
   seal(ctx,s.medal,accent);
   text(s.medal?'T O P':'LEAGUE',600,419,26,accent,'center','monospace');
@@ -106,7 +106,7 @@ function draw(canvas,s,qr) {
   ctx.fillStyle=accent+'66';
   ctx.fillRect(75,1151,1050,2);
   text('Where do you rank?',75,1260,58,'#fff','left');
-  text('Install AI Usage Dashboard',75,1339,38,'#fff','left','system-ui',400);
+  text('Install BurnRings',75,1339,38,'#fff','left','system-ui',400);
   text('npx ai-usage-hub',75,1412,35,accent,'left','monospace');
   ctx.imageSmoothingEnabled=false;
   ctx.drawImage(qr,900,1200,225,225);
@@ -164,9 +164,9 @@ export function challenge(root,input,t) {
   };
   const copy = add('button',t('Copy invitation','复制邀请'),row);
   copy.onclick=async()=>{
-    const label = s.global?'Global board (Tokscale + Viberank + clawdboard) local estimate':s.local?'Tokscale local estimate':'AI Usage League community';
+    const label = s.global?'Global board (Tokscale + Viberank + clawdboard) local estimate':s.local?'Tokscale local estimate':'BurnBoard community';
     const invitation = label+' · '+s.period+' UTC · #'+s.rank+'/'+s.size+
-      (s.partial?' · Partial logs':'')+'\nTry AI Usage Dashboard\n'+install;
+      (s.partial?' · Partial logs':'')+'\nTry BurnRings\n'+install;
     try { await navigator.clipboard.writeText(invitation); copy.textContent=t('Copied','已复制'); }
     catch { add('p',invitation); copy.disabled=true; }
   };

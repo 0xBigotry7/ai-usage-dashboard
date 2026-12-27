@@ -631,7 +631,7 @@ server.listen(PORT, HOST, () => {
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();
-  console.log(`AI Usage Dashboard collector: http://${family === "IPv6" ? `[${address}]` : address}:${PORT}`);
+  console.log(`BurnRings collector: http://${family === "IPv6" ? `[${address}]` : address}:${PORT}`);
   // `ai-usage-hub` shows its address only once this collector holds its port.
   // Asking the port would not tell it from another collector already there.
   process.send?.("listening");

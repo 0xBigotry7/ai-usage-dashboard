@@ -47,7 +47,7 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
         case .localAndFeeds:
             return tr("Everything local, plus public reset announcements and forecasts, and read-only Global Leaderboard comparison.")
         case .cloudSync:
-            return tr("Everything above, plus cloud history backup, automatic multi-device merging, and account-backed AI Usage League standings.")
+            return tr("Everything above, plus cloud history backup, automatic multi-device merging, and account-backed BurnBoard standings.")
         }
     }
 
@@ -80,7 +80,7 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
             return [
                 tr("Everything in Local + Live Feeds"),
                 tr("Multi-device history backup & merge"),
-                tr("Account-backed AI Usage League rank"),
+                tr("Account-backed BurnBoard rank"),
             ]
         }
     }
@@ -220,7 +220,7 @@ struct OnboardingView: View {
                 .shadow(color: .black.opacity(dark ? 0.35 : 0.14), radius: 8, y: 3)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(tr("Choose how AI Usage Dashboard uses the network"))
+                Text(tr("Choose how BurnRings uses the network"))
                     .font(.system(size: 20, weight: .semibold))
                     .tracking(-0.25)
                     .fixedSize(horizontal: false, vertical: true)
@@ -513,7 +513,7 @@ struct CloudSyncWelcomeBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Cloud Sync & Community is ready whenever you are"))
                     .font(.system(size: 12.5, weight: .semibold))
-                Text(tr("You can keep using the dashboard locally, or connect an account anytime to merge devices and sync your League rank."))
+                Text(tr("You can keep using BurnRings locally, or connect an account anytime to merge devices and sync your BurnBoard rank."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

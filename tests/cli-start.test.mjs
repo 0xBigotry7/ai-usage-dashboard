@@ -140,7 +140,7 @@ test("the packed package serves both pages and every file they use, then stops o
     const { status, headers, body } = await ask(port, page);
     assert.equal(status, 200, page);
     assert.equal(headers["content-type"], "text/html; charset=utf-8", page);
-    assert.match(body.toString(), /AI Usage Dashboard/, page);
+    assert.match(body.toString(), /BurnRings/, page);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       assert.equal(headers[name.toLowerCase()], value, `${page} ${name}`);
     }
@@ -418,7 +418,7 @@ test("a collector that cannot start is a failure, with no double-error and no ad
   assert.equal(await exited, 1);
   assert.match(output.stderr, new RegExp(`Port ${collectorPort} is already in use`));
   assert.doesNotMatch(output.stderr, /collector exited unexpectedly/);
-  assert.doesNotMatch(output.stdout, /AI Usage Dashboard:/);
+  assert.doesNotMatch(output.stdout, /BurnRings:/);
   await assert.rejects(readFile(opened), { code: "ENOENT" });
 });
 
@@ -561,7 +561,7 @@ test("--no-open shows the address and opens nothing; every line of the collector
   const port = await freePort();
   const started = await start(t, { port, collectorPort: await freePort(), args: ["--no-open"] });
   await shown(started, "Press Ctrl-C");
-  assert.match(started.output.stdout, new RegExp(`AI Usage Dashboard: http://localhost:${port}\\n`));
+  assert.match(started.output.stdout, new RegExp(`BurnRings: http://localhost:${port}\\n`));
   for (const line of started.output.stdout.split("\n")) {
     if (/collector|\[source\]/.test(line) && !line.startsWith("  ")) assert.match(line, /^\[collector\] /);
   }

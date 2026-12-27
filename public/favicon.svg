@@ -1,6 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#121519"/>
-  <circle cx="32" cy="32" r="19" fill="none" stroke="#2a3340" stroke-width="7"/>
-  <path d="M 32 13 A 19 19 0 1 1 15.5 41.5" fill="none" stroke="#7bf1a8" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="32" cy="32" r="6" fill="#7bf1a8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#1b2230"/>
+      <stop offset="50%" stop-color="#0d1119"/>
+      <stop offset="100%" stop-color="#06080d"/>
+    </linearGradient>
+    <linearGradient id="dome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="46%" cy="38%" r="58%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.24"/>
+      <stop offset="62%" stop-color="#ea580c" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="35%" stop-color="#fed7aa" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="outer" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="44%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f0f9ff"/>
+      <stop offset="45%" stop-color="#7dd3fc"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#bg)"/>
+  <rect width="128" height="128" rx="29" fill="url(#aura)"/>
+  <path d="M 30 2 H 98 A 27 27 0 0 1 125 29 V 44 Q 64 62 3 44 V 29 A 27 27 0 0 1 30 2 Z" fill="url(#dome)"/>
+  <rect x="1.2" y="1.2" width="125.6" height="125.6" rx="27.8" fill="none" stroke="url(#rim)" stroke-width="2.4"/>
+  <g transform="rotate(-90 64 64)" fill="none" stroke-linecap="round">
+    <circle cx="64" cy="64" r="40.5" stroke="#f59e0b" stroke-opacity="0.19" stroke-width="14"/>
+    <circle cx="64" cy="64" r="40.5" stroke="url(#outer)" stroke-width="14" stroke-dasharray="193 255"/>
+    <circle cx="64" cy="64" r="22.4" stroke="#38bdf8" stroke-opacity="0.19" stroke-width="9"/>
+    <circle cx="64" cy="64" r="22.4" stroke="url(#inner)" stroke-width="9" stroke-dasharray="84.5 141"/>
+  </g>
+  <circle cx="36.3" cy="93.5" r="6.3" fill="#ffffff" stroke="#090c12" stroke-width="1.6"/>
 </svg>

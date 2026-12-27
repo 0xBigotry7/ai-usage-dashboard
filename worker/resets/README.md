@@ -1,4 +1,4 @@
-# AI Usage Dashboard public reset feed
+# BurnRings · NextReset public feed
 
 The native Mac client reads [the public feed](https://ai-resets.sailinglabs.ai/v1/resets.json) only when the user turns on reset news and collection is running. Every installation requests the same URL. The Worker can see network metadata such as IP addresses. It stores no client records in its Durable Object. Only the Mac reads local recovery history or matches accounts.
 

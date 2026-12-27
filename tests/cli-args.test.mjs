@@ -607,7 +607,7 @@ test("ai-usage-hub inspect-outbound exposes help, human-readable audit output, a
     [cliPath, "inspect-outbound", "--port", String(unusedPort)],
     { env: { HOME: home, PATH: process.env.PATH } },
   );
-  assert.match(textOut, /AI Usage Dashboard — Outbound Data Inspector \(Dry-Run & Audit\)/);
+  assert.match(textOut, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(textOut, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
   assert.match(textOut, /https:\/\/league-api\.sailinglabs\.ai\/v1\/sync\/push/);
   assert.match(textOut, /OFF \(local only — nothing is sent\)/);

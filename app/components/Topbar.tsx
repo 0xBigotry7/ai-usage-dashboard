@@ -6,6 +6,7 @@ import {
 } from "../../lib/copy-summary";
 import { getLocalCollectorUrl } from "../../lib/usage-load";
 import { ProviderLogo } from "../provider-logo";
+import { BurnRingsMark } from "./BurnRingsMark";
 import { RefreshCountdown } from "./RefreshCountdown";
 
 /** Title and page-level actions. Copying builds its text on click, not before. */
@@ -84,13 +85,11 @@ export const Topbar = memo(function Topbar({
     <header className="topbar">
       <div className="brand">
         <span className="brand__signal" aria-hidden="true">
-          <i />
-          <i />
-          <i />
+          <BurnRingsMark />
         </span>
         <div>
           <span className="eyebrow">LOCAL-FIRST · MULTI-PROVIDER</span>
-          <h1>AI Usage Dashboard</h1>
+          <h1>BurnRings</h1>
         </div>
       </div>
 
@@ -104,7 +103,7 @@ export const Topbar = memo(function Topbar({
               </svg>
             )}
           </span>
-          {leagueOpen ? "Overview" : "League"}
+          {leagueOpen ? "Overview" : "BurnBoard"}
         </button>}
         {shortcuts?.gemini && <a className="utility-button gemini-launch" href="https://gemini.google.com/" target="_blank" rel="noreferrer"
           title="Open Gemini, then choose Settings → Usage limits">

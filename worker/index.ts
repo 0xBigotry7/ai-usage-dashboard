@@ -1,4 +1,4 @@
-/** Cloudflare Worker entry point for AI Usage Dashboard. */
+/** Cloudflare Worker entry point for BurnRings. */
 import handler from "vinext/server/app-router-entry";
 import {
   DEFAULT_COLLECTOR_PORT,

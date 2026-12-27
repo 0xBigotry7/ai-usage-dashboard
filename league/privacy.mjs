@@ -2,7 +2,7 @@
 export function notice() {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Usage League · Privacy</title>
+<title>BurnBoard · Privacy</title>
 <style>
 body{color:#f6f8fa;background:#101724;font:16px/1.62 system-ui;margin:7vh auto;padding:0 24px;max-width:660px}
 h1{font-size:clamp(30px,6vw,48px);letter-spacing:-.04em;line-height:1.1}
@@ -11,7 +11,7 @@ b,a{color:#afffe1}small{letter-spacing:.1em;color:#afffe1}
 </style>
 <main><small>✳ AI USAGE LEAGUE</small><h1>Community standings</h1>
 <p>Self-reported, cache-inclusive coding tokens. This community does not represent all AI users. One random client credential can submit one score per UTC day or month. Resubmission replaces that score.</p>
-<h2>Local by default</h2><p>Open League in AI Usage Dashboard. Local mode makes no community requests. Read only downloads a distribution for the chosen period and group. Scores stay on your device. Results require at least 20 entries. Each published interval contains at least five entries.</p>
+<h2>Local by default</h2><p>Open BurnBoard in BurnRings. Local mode makes no community requests. Read only downloads a distribution for the chosen period and group. Scores stay on your device. Results require at least 20 entries. Each published interval contains at least five entries.</p>
 <h2>What participation sends</h2><p>After each confirmation the service receives a UTC period, tokens rounded down to thousands, optional budget group and random credential. It stores a digest of that credential with the score. No model names, account details, logs or prompts are required. The network processes IP addresses for delivery and rate limiting. Scores are pseudonymous and may be linkable.</p>
 <h2>Open League and circles</h2><p>These separate boards never import anonymous submissions. Joining sends your chosen alias and a random board key. The service stores its digest. Circle owners can see member aliases and remove members. Invitations expire in up to 30 days and can be revoked. Servers see IP addresses. Membership persists until you leave, are removed, or the owner dissolves the circle.</p>
 <p>Confirm each score to send the selected UTC period and thousands of tokens, optionally including model and agent totals. Public aliases and rounded totals are visible at 20 entries. Circle members see them at three. Separately opting in to daily sharing shows the same audience up to 31 recorded UTC dates and rounded daily totals under your alias. This may reveal work patterns. Resubmit without daily sharing to remove those details. Listed circles also show their name and combined total publicly at three entries. A model or tool total appears once three members of a circle, or five on Open League, have reported it. Small groups may still reveal individual usage. Withdraw a period, or leave to delete all your circle results. Results expire after 90 days. Keep the client key until withdrawal.</p>
@@ -24,7 +24,7 @@ b,a{color:#afffe1}small{letter-spacing:.1em;color:#afffe1}
 // The invitation lives after # so the browser never sends it with the page request.
 export function invitationPage(){
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Join a circle · AI Usage League</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Join a circle · BurnBoard</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#eef4ff;font:16px/1.6 system-ui;background:radial-gradient(ellipse at 75% 10%,#243361,#0b111f 55%);min-height:100vh}
 main{max-width:640px;margin:auto;padding:8vh 24px}small,b,a{color:#a4eedb}small{font:14px monospace;letter-spacing:2px}h1{font-size:clamp(32px,7vw,60px);line-height:1.1;letter-spacing:-.04em}p{color:#b8c7df}
@@ -37,7 +37,7 @@ svg{display:block;margin-bottom:20px}
 <main><svg viewBox="-90 -90 180 180" width="145" height="145" fill="none" stroke="#abbbff">
 ${Array.from({length:44},(_,i)=>'<ellipse rx="82" ry="40" transform="rotate('+i*180/44+')" opacity=".62"/>').join('')}</svg>
 <small>AI USAGE LEAGUE / CIRCLES</small>
-<h1>Join a private circle</h1><p>Install AI Usage Dashboard, turn on League in the web dashboard’s Manage panel or under Settings › General in the Mac app, then open League → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
+<h1>Join a private circle</h1><p>Install BurnRings, turn on BurnBoard in the web dashboard’s Manage panel or under Settings › General in the Mac app, then open BurnBoard → Circles → Join by invitation. Paste this code and review the circle before joining.</p>
 <p><code>npx ai-usage-hub</code> · <a href="https://github.com/0xBigotry7/ai-usage-dashboard#quick-start" rel="noreferrer">Installation guide</a></p>
 <noscript><p>This page shows the code with JavaScript. Without it, the code is the part of the link after #.</p></noscript>
 <p role="alert" hidden>Missing or invalid invitation. Request a fresh link.</p>

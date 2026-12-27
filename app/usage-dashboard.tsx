@@ -216,7 +216,7 @@ export function UsageDashboard({
                   <iframe
                     className="league-frame"
                     id="main-content"
-                    title="AI Usage League"
+                    title="BurnBoard"
                     referrerPolicy="no-referrer"
                     // Share and Copy inside the League need these two.
                     allow="clipboard-write; web-share"

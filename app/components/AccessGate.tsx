@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { BurnRingsMark } from "./BurnRingsMark";
 import type { FormEvent } from "react";
 
 const SESSION_TIMEOUT_MS = 15_000;
@@ -98,12 +99,10 @@ export function AccessGate({
   return (
     <section className="access-gate" aria-labelledby="access-title">
       <span className="access-gate__mark" aria-hidden="true">
-        <i />
-        <i />
-        <i />
+        <BurnRingsMark />
       </span>
       <span className="eyebrow">LOCAL-FIRST · PRIVATE DISPLAY</span>
-      <h1 id="access-title">AI Usage Dashboard</h1>
+      <h1 id="access-title">BurnRings</h1>
       <p>Enter the view code once; this device stays signed in for 30 days.</p>
       <form onSubmit={unlock}>
         <label htmlFor="view-code">View code</label>

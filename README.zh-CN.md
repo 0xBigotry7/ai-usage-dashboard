@@ -1,4 +1,6 @@
-# AI Usage Dashboard（AI 用量仪表盘）
+# BurnRings
+
+> 原 **BurnRings** — 本地优先的 AI 额度圆环、**BurnBoard** 排行榜与 **NextReset** 重置日历。
 
 [![CI](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/0xBigotry7/ai-usage-dashboard/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/0xBigotry7/ai-usage-dashboard)](https://github.com/0xBigotry7/ai-usage-dashboard/releases)
@@ -17,7 +19,7 @@
 *图为 macOS 应用的离线演示，图中数字全部是虚构的。*
 
 [English](README.md) · [快速开始](#快速开始) · [macOS 应用](#macos-应用) ·
-[AI Usage League](#ai-usage-league) · [支持的来源](#支持的来源) · [文档](#文档)
+[BurnBoard](#burnboard) · [支持的来源](#支持的来源) · [文档](#文档)
 
 每个 AI 编程工具都把用量藏在不同的地方。本工具在你自己的机器上读取它们，
 用三种界面呈现同一份诚实的数据：
@@ -45,7 +47,7 @@ OpenCode Go、GitHub Copilot、OpenAI API、OpenRouter、DeepSeek**，另有一�
   头的请求（`collector/server.mjs`）。没有遥测，也没有统计上报。读取额度时，
   采集器只联系你在用的服务商。macOS 应用另外每天向 GitHub 查询一次最新版本；
   不需要的话，在「通用 › 有新版本时」里选「仅手动」。macOS 应用的「联网查看重置动态与预测」
-  默认关闭。AI Usage League 也默认关闭，从 tokscale.ai、viberank.app 和 clawdboard.ai
+  默认关闭。BurnBoard 也默认关闭，从 tokscale.ai、viberank.app 和 clawdboard.ai
   下载[公开榜单](docs/league.md#global-board)之前会先问你。
 - **由各家自己的工具去问。** Claude Code、Codex、Grok Build 和 Antigravity
   都能报告自己的用量。告诉采集器工具在哪里，它就运行该工具并读取结果；登录
@@ -208,7 +210,7 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 每一项的细节见 [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)。
 
-## AI Usage League
+## BurnBoard
 
 一个可选页面，把你的 token 用量整理成可以对比的报告。默认关闭，需要时在 Mac 应用的
 「设置 › 通用」或网页的「Manage」面板里打开。
@@ -226,7 +228,7 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 - **赛季与卡片。** 日赛季和月赛季保留你的本地名次历史，以及前 1%、5%、10% 徽章。
   挑战卡带有指向安装指南的二维码，朋友可以先在本地对比，不必提交成绩。
 
-细节见 [AI Usage League](docs/league.md)，以及
+细节见 [BurnBoard](docs/league.md)，以及
 [数据来源和别人能看到什么](docs/league.md#explore-league)。
 
 ---
@@ -330,7 +332,7 @@ provider 对象，所有界面自动适配。动手前请读
 app/                  仪表盘与云端 API 路由
 app/display/          外接常亮小屏
 collector/providers/  各来源的适配器与注册表
-collector/league/     AI Usage League：本地报告与公开榜单
+collector/league/     BurnBoard：本地报告与公开榜单
 collector/            历史记录与 token 估算
 lib/                  快照脱敏与查看者认证
 db/ + drizzle/        D1 表结构与迁移
@@ -349,7 +351,7 @@ tests/                规范化、估算、安全与渲染测试
 除 macOS 使用指南外，以下文档目前只有英文版。
 
 - [macOS 使用指南](apps/macos-menu-bar/README.zh-CN.md)
-- [AI Usage League](docs/league.md)
+- [BurnBoard](docs/league.md)
 - [架构与数据流](docs/architecture.md)
 - [重置判断、预测口径与数据来源](docs/architecture.md#account-resets-and-public-forecasts)
 - [外接屏与 kiosk 部署](docs/external-display.md)

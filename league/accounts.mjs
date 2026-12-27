@@ -342,13 +342,13 @@ function oauthHandoffPage(handle, handoffCode) {
   const safeCode = escapeHtml(handoffCode);
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-      `<title>AI Usage Dashboard · Cloud Sync</title><style>` +
+      `<title>BurnRings · Cloud Sync</title><style>` +
       `body{margin:0;background:#0d1424;color:#eef4ff;font:16px/1.6 system-ui;padding:8vh 24px}` +
       `main{max-width:560px;margin:0 auto;background:#131d33;border:1px solid #2a3958;border-radius:14px;padding:28px}` +
       `code{display:block;padding:12px 14px;background:#0a1020;border-radius:10px;word-break:break-all;color:#9ef2db;font:14px/1.5 ui-monospace,monospace}` +
       `h1{margin:0 0 8px;font-size:24px}p{color:#bcc9df;margin:10px 0}</style><main>` +
       `<h1>Signed in as @${safeHandle}</h1>` +
-      `<p>Paste this one-time handoff code into AI Usage Dashboard within 5 minutes to connect this device:</p>` +
+      `<p>Paste this one-time handoff code into BurnRings within 5 minutes to connect this device:</p>` +
       `<code>${safeCode}</code>` +
       `<p>You can close this tab after linking.</p></main></html>`,
     {
@@ -521,7 +521,7 @@ async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sen
       to,
       code,
       expiresInSeconds,
-      app: 'AI Usage Dashboard',
+      app: 'BurnRings',
     });
     if (res === false) return { ok: false };
     return { ok: true };
@@ -543,15 +543,15 @@ async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sen
       body: JSON.stringify({
         from: emailFrom,
         to: [to],
-        subject: `${code} is your AI Usage Dashboard verification code / 验证码`,
+        subject: `${code} is your BurnRings verification code / 验证码`,
         text:
-          `Your AI Usage Dashboard Cloud Sync verification code is: ${code}\n\n` +
+          `Your BurnRings Cloud Sync verification code is: ${code}\n\n` +
           `This 6-digit code expires in ${Math.round(expiresInSeconds / 60)} minutes and can only be used once.\n` +
-          `您的 AI Usage Dashboard 云同步 6 位验证码为：${code}（${Math.round(expiresInSeconds / 60)} 分钟内有效，单次使用）。\n\n` +
+          `您的 BurnRings 云同步 6 位验证码为：${code}（${Math.round(expiresInSeconds / 60)} 分钟内有效，单次使用）。\n\n` +
           `If you did not request this code, you can safely ignore this email.\n`,
         html:
           `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">` +
-          `<h2 style="margin:0 0 12px;font-size:20px">AI Usage Dashboard · Cloud Sync</h2>` +
+          `<h2 style="margin:0 0 12px;font-size:20px">BurnRings · Cloud Sync</h2>` +
           `<p style="margin:0 0 16px;color:#475569">Enter this 6-digit verification code to link your device (valid for ${Math.round(expiresInSeconds / 60)} minutes):</p>` +
           `<div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px 20px;background:#f1f5f9;border-radius:12px;text-align:center;font-family:ui-monospace,monospace">${escapeHtml(code)}</div>` +
           `<p style="margin:16px 0 0;color:#475569;font-size:13px">您的云同步 6 位验证码为 <strong>${escapeHtml(code)}</strong>，${Math.round(expiresInSeconds / 60)} 分钟内有效。如非本人操作请忽略此邮件。</p>` +
@@ -578,7 +578,7 @@ async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sen
         to,
         code,
         expiresInSeconds,
-        app: 'AI Usage Dashboard',
+        app: 'BurnRings',
       }),
     });
     return { ok: Boolean(resp?.ok) };

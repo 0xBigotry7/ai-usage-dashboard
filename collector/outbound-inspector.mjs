@@ -921,7 +921,7 @@ export function formatOutboundInspection(report, { source = 'offline', collector
     `${checkMark(audit.rawSessionIds)} ${audit.rawSessionIds ?? 0} raw session IDs`;
 
   const lines = [
-    'AI Usage Dashboard — Outbound Data Inspector (Dry-Run & Audit)',
+    'BurnRings — Outbound Data Inspector (Dry-Run & Audit)',
     '==============================================================',
     `Source:        ${sourceLine}`,
     `Cloud Sync:    ${syncState}`,

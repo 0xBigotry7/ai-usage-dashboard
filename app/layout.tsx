@@ -3,32 +3,32 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "AI Usage Dashboard",
-    template: "%s · AI Usage Dashboard",
+    default: "BurnRings",
+    template: "%s · BurnRings",
   },
-  description: "An extensible AI quota and token usage dashboard.",
+  description: "BurnRings — local-first AI quota rings, BurnBoard rankings, and NextReset calendar.",
   icons: {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
   },
   openGraph: {
-    title: "AI Usage Dashboard",
+    title: "BurnRings",
     description:
-      "A local-first dashboard for AI quotas, tokens, and balances across providers.",
+      "Local-first AI quota rings, token usage history, BurnBoard rankings, and NextReset calendar across providers.",
     type: "website",
     images: [
       {
         url: "/og.png",
         width: 1200,
         height: 630,
-        alt: "AI Usage Dashboard",
+        alt: "BurnRings",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "AI Usage Dashboard",
+    title: "BurnRings",
     description:
-      "A local-first dashboard for AI quotas, tokens, and balances across providers.",
+      "Local-first AI quota rings, token usage history, BurnBoard rankings, and NextReset calendar across providers.",
     images: ["/og.png"],
   },
 };

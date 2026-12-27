@@ -1,6 +1,6 @@
 # Third-party notices
 
-AI Usage Dashboard includes and references open-source software. The lockfile
+BurnRings includes and references open-source software. The lockfile
 is the authoritative record for installed package versions and transitive
 dependencies; each dependency remains subject to its own license.
 
@@ -106,7 +106,7 @@ approach to local CLI usage analysis. No ccusage source code is vendored here.
 For a more complete dependency and provenance summary, see
 [Attribution and provenance](docs/attribution.md).
 
-## AI Usage League
+## BurnBoard
 
 The League page ships with code and data from other projects. Each keeps its
 notice beside it in `collector/league/atlas/`, which is part of the npm package

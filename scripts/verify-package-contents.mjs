@@ -48,7 +48,7 @@ function publicDefaults(directory) {
   const swift = "apps/macos-menu-bar/Sources/UsageMenuBar/";
   for (const file of ["UsageMenuBarApp.swift", "WindowSidebar.swift"]) {
     if (!/"League\.feature\.enabled"\)[^\n]*= false/.test(read(swift + file))) {
-      throw new Error(`AI Usage League must be opt-in in ${file}`);
+      throw new Error(`BurnBoard must be opt-in in ${file}`);
     }
   }
 }

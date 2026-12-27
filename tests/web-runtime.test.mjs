@@ -57,7 +57,7 @@ test("built Workers runtime renders both views and rejects unauthorized requests
   assert.ok(ready, `Preview failed to start: ${output}`);
   // A page comes from the Worker and a picture from the assets layer, which
   // does not ask it: both carry the same base headers plus Content-Security-Policy.
-  for (const [route, content] of [["/", /AI Usage Dashboard/], ["/display", /AI Usage Dashboard/], ["/favicon.svg", /<svg/]]) {
+  for (const [route, content] of [["/", /BurnRings/], ["/display", /BurnRings/], ["/favicon.svg", /<svg/]]) {
     const response = await fetch(origin + route);
     assert.equal(response.status, 200, route);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {

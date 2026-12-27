@@ -49,10 +49,11 @@ if (!meetsNodeRequirement(process.versions.node, MINIMUM_NODE_VERSION)) {
   process.exit(1);
 }
 
-const HELP = `ai-usage-hub ${pkg.version}
-A local-first AI quota, API usage, and token dashboard.
+const HELP = `BurnRings (ai-usage-hub) ${pkg.version}
+Local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.
 
 Usage:
+  burnrings [command] [options]
   ai-usage-hub [command] [options]
 
 Commands:
@@ -237,7 +238,7 @@ async function runStart({ open }) {
   }
 
   const ready = () => {
-    console.log(`\n  AI Usage Dashboard: ${url}`);
+    console.log(`\n  BurnRings: ${url}`);
     console.log(`  Collector API:      http://127.0.0.1:${collectorPort}\n`);
     if (host && host !== "127.0.0.1" && host !== "localhost") {
       console.log(

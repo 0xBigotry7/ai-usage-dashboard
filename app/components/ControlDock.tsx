@@ -133,10 +133,10 @@ export function ControlDock({
               checked={leagueEnabled}
               onChange={(event) => onToggleLeague(event.target.checked)}
             />
-            Show AI Usage League
+            Show BurnBoard
           </label>
           <small>
-            Needs the collector on this computer. The League asks before it
+            Needs the collector on this computer. BurnBoard asks before it
             downloads public standings from tokscale.ai, viberank.app and
             clawdboard.ai once a day; switching it off here asks the collector
             to stop that. Nothing is submitted automatically.
@@ -144,7 +144,7 @@ export function ControlDock({
           {leagueDownloadsLeftOn ? (
             <small className="control-dock__warning" role="status">
               The collector could not be told to stop the daily downloads.
-              Switch the League on again and pause them under Global board ›
+              Switch BurnBoard on again and pause them under Global board ›
               Download settings.
             </small>
           ) : null}
