@@ -8,7 +8,7 @@ import { valueNote } from '../collector/league/card.mjs';
 import { createMonthReader } from '../collector/league/month.mjs';
 import { scan } from '../collector/league/route.mjs';
 import { priceRow, summarize } from '../collector/league/stats.mjs';
-import { computeCacheSavings, computeTokenCost } from '../collector/pricing.mjs';
+import { computeCacheSavings, computeTokenCost, summarizeProvidersCost } from '../collector/pricing.mjs';
 import { computePaybackSummary } from '../collector/subscriptions.mjs';
 
 const today = new Date(2024, 1, 29, 12).getTime();
@@ -94,7 +94,7 @@ test('month reads respect source switches, deduplicate mirrored counters and avo
   assert.equal(calls.length, 4);
 });
 
-test('partial, failed and unpriced scans cannot support payback', async () => {
+test('partial and mixed-unpriced scans contribute conservative lower-bound spend while flagging incompleteProviders; failed scans stay excluded', async () => {
   const readMonth = createMonthReader(async source => {
     if (source === 'kimi') throw Error('Synthetic unreadable file');
     return { version: 1, partial: source === 'claude', rows: [
@@ -102,9 +102,29 @@ test('partial, failed and unpriced scans cannot support payback', async () => {
       { source, date: '2024-02-29', key: '2'.repeat(32), total: 1000000, model: 'other', cache: 0, output: 0, write: 0 },
     ] };
   });
-  const result = await readMonth([{ id: 'kimi' }, { id: 'claude' }, { id: 'codex' }], {}, {}, today);
-  assert.deepEqual(result.usageByProviderUsd, {});
-  assert.deepEqual(result.incompleteProviders, ['kimi', 'claude', 'codex']);
+  const result = await readMonth([{ id: 'kimi' }, { id: 'claude' }, { id: 'codex' }, { id: 'antigravity--local' }], {}, {}, today);
+  assert.deepEqual(result.usageByProviderUsd, { claude: 2.5, codex: 2.5, antigravity: 2.5 });
+  assert.deepEqual(result.incompleteProviders, ['kimi', 'claude', 'codex', 'antigravity']);
+});
+
+test('weekly cost summary prefers trailing rolling_7d over shorter post-reset weekly_cycle and prices gemini-4 tiered models', () => {
+  const summary = summarizeProvidersCost([
+    {
+      id: 'codex',
+      name: 'OpenAI Codex',
+      tokenEstimates: [
+        { periodId: 'today', totalTokens: 20_000_000, inputTokens: 20_000_000, cachedInputTokens: 0, outputTokens: 0, models: [{ label: 'gpt-5.4', estimatedTokens: 20_000_000, inputTokens: 20_000_000, cachedInputTokens: 0, outputTokens: 0 }] },
+        { periodId: 'weekly_cycle', totalTokens: 5_000_000, inputTokens: 5_000_000, cachedInputTokens: 0, outputTokens: 0, models: [{ label: 'gpt-5.4', estimatedTokens: 5_000_000, inputTokens: 5_000_000, cachedInputTokens: 0, outputTokens: 0 }] },
+        { periodId: 'rolling_7d', totalTokens: 40_000_000, inputTokens: 40_000_000, cachedInputTokens: 0, outputTokens: 0, models: [{ label: 'gpt-5.4', estimatedTokens: 40_000_000, inputTokens: 40_000_000, cachedInputTokens: 0, outputTokens: 0 }] },
+      ],
+    },
+  ]);
+  assert.equal(summary.totals.today.costUsd, 50);
+  assert.equal(summary.totals.weekly.costUsd, 100);
+  assert.ok(summary.totals.weekly.costUsd >= summary.totals.today.costUsd);
+
+  const tiered = priceRow({ model: 'gemini-4-hydrogen-tiered-high', total: 1_000_000, cache: 0, output: 0, write: 0 });
+  assert.ok(tiered && tiered.costUsd > 0);
 });
 
 test('BurnBoard uses the collector list prices, including cache reads and write premiums', () => {

@@ -439,6 +439,22 @@ export async function estimateLocalCliTokenEstimates(providerId, env = process.e
     coverageNote,
   );
 
+  // Also emit a trailing 7-day layer when aligned to weekly_cycle so 7-day cost
+  // summaries never drop below today's spend right after a quota reset.
+  let rolling7d = null;
+  if (weekPeriod.periodId === "weekly_cycle") {
+    const rollingSinceMs = now - WEEK_SECONDS * 1000;
+    const rollingSummary = summarizeRecords(scanned.records, rollingSinceMs, now, spec);
+    rolling7d = sessionLogEstimate(
+      rollingSummary,
+      rollingSinceMs,
+      WEEK_SECONDS,
+      "rolling_7d",
+      spec.assumptions.rolling_7d,
+      coverageNote,
+    );
+  }
+
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(60, Math.round((now - todaySinceMs) / 1000));
   const todaySummary = summarizeRecords(scanned.records, todaySinceMs, now, spec);
@@ -449,10 +465,10 @@ export async function estimateLocalCliTokenEstimates(providerId, env = process.e
     "today",
     spec.assumptions.today,
     coverageNote,
-    Boolean(week),
+    Boolean(week || rolling7d),
   );
 
-  return [today, week].filter(Boolean);
+  return [today, week, rolling7d].filter(Boolean);
 }
 
 export function estimateKimiSessionLogTokenEstimates(env = process.env, options = {}) {

@@ -30,6 +30,10 @@ export const MODEL_ALIASES = Object.freeze({
   "model_placeholder_m8": "claude-opus-4-6",
   "model_placeholder_m18": "gemini-3-pro",
   "model_placeholder_m19": "gemini-3-flash",
+  "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
+  "gemini-4-neon-tiered-high": "gemini-4-neon",
+  "gemini-4-pro-tiered-high": "gemini-4-pro",
+  "gemini-4-flash-tiered-high": "gemini-4-flash",
 });
 
 /**

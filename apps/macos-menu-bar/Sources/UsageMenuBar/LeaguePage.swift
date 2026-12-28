@@ -98,6 +98,10 @@ private enum LeaguePricing {
         "claude-haiku-4.5": "claude-haiku-4-5",
         "k3.1-pro": "kimi-k3.1-pro",
         "k3.2-flash": "kimi-k3.2-flash",
+        "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
+        "gemini-4-neon-tiered-high": "gemini-4-neon",
+        "gemini-4-pro-tiered-high": "gemini-4-pro",
+        "gemini-4-flash-tiered-high": "gemini-4-flash",
     ]
 
     private static let rates: [String: Rate] = [

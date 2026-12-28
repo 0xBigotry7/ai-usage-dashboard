@@ -231,11 +231,13 @@ test("Kimi local logs produce today, rolling_7d, and weekly_cycle layers without
   );
   assert.deepEqual(
     cycleEstimates.map((entry) => entry.periodId),
-    ["today", "weekly_cycle"],
+    ["today", "weekly_cycle", "rolling_7d"],
   );
   assert.equal(cycleEstimates[1].periodStartAt, new Date(now - 2 * DAY_MS).toISOString());
   assert.equal(cycleEstimates[1].totalTokens, 920);
   assert.equal(cycleEstimates[1].sessionCount, 1);
+  assert.equal(cycleEstimates[2].periodId, "rolling_7d");
+  assert.ok(cycleEstimates[2].totalTokens >= cycleEstimates[1].totalTokens);
 
   // 3) Opt-out env flag disables log scanning completely.
   for (const flag of ["off", "0", "false", "NO"]) {
@@ -294,9 +296,9 @@ test("Kimi provider attaches local logs alongside calibrated quota estimate and 
     assert.equal(withBoth.tokenUsage.totalTokens, 1_200);
     assert.deepEqual(
       withBoth.tokenEstimates.map((e) => `${e.basis}:${e.periodId}`),
-      ["session_logs:today", "session_logs:weekly_cycle", "quota_percentage:weekly_quota"],
+      ["session_logs:today", "session_logs:weekly_cycle", "session_logs:rolling_7d", "quota_percentage:weekly_quota"],
     );
-    assert.equal(withBoth.tokenEstimates[2].totalTokens, 2_500_000);
+    assert.equal(withBoth.tokenEstimates[3].totalTokens, 2_500_000);
 
     // Passes the hosted remote snapshot sanitizer with full breakdown intact.
     const sanitized = sanitizeRemoteSnapshot({
@@ -306,7 +308,7 @@ test("Kimi provider attaches local logs alongside calibrated quota estimate and 
     });
     assert.equal(sanitized.providers[0].tokenUsage.totalTokens, 1_200);
     assert.equal(sanitized.providers[0].tokenUsage.cachedInputTokens, 700);
-    assert.equal(sanitized.providers[0].tokenEstimates.length, 3);
+    assert.equal(sanitized.providers[0].tokenEstimates.length, 4);
 
     // Without local logs (missing directory): 100% identical to legacy behavior.
     const missingLogs = await collectKimiUsage({
@@ -546,7 +548,7 @@ test("Antigravity attaches local tokens only for the default local CLI account, 
   assert.equal(card.tokenUsage.reasoningOutputTokens, 300);
   assert.deepEqual(
     card.tokenEstimates.map((e) => e.periodId),
-    ["today", "weekly_cycle"],
+    ["today", "weekly_cycle", "rolling_7d"],
   );
 
   // Passes hosted remote snapshot sanitization.
@@ -679,7 +681,7 @@ test("Zero-today reading, outboundSnapshot sanitization, Antigravity unkeyed ses
   );
   assert.deepEqual(
     agyAligned.map((e) => [e.periodId, e.totalTokens, e.sessionCount]),
-    [["today", 700, 1], ["weekly_cycle", 700, 1]],
+    [["today", 700, 1], ["weekly_cycle", 700, 1], ["rolling_7d", 700, 1]],
   );
 
   // When all weekly windows have null resetsAt, fall back to rolling_7d.
@@ -716,7 +718,7 @@ test("Zero-today reading, outboundSnapshot sanitization, Antigravity unkeyed ses
     ],
   });
   assert.equal(outgoing.providers[0].tokenUsage.totalTokens, 700);
-  assert.equal(outgoing.providers[0].tokenEstimates.length, 2);
+  assert.equal(outgoing.providers[0].tokenEstimates.length, 3);
   assert.doesNotMatch(JSON.stringify(outgoing), /single\.db|antigravity-cli/);
   assert.ok(!JSON.stringify(outgoing).includes(home));
 });

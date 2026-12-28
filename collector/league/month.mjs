@@ -16,7 +16,7 @@ function groupAccounts(providers, desktop, env) {
     const setting = sourceConfiguration(base, desktop, env);
     if (setting.mode === 'off') continue;
     let config = setting;
-    if (key) {
+    if (key && key !== 'local') {
       const account = extraAccounts(base, desktop).find(a => a.key === key);
       if (!account) continue;
       config = sourceConfiguration(base, accountSettings(base, account, desktop), accountEnvironment(base, env, account));
@@ -91,7 +91,10 @@ export function createMonthReader(scan) {
       }
       const report = await entry.result;
       if (report.incomplete) incompleteProviders.push(source);
-      else if (report.cost > 0) usageByProviderUsd[source] = report.cost;
+      // Include positive priced spend as a conservative lower bound even when a
+      // scan had skipped lines or unpriced legacy rows, while still flagging
+      // the provider in incompleteProviders. Failed/zero-cost scans stay excluded.
+      if (report.cost > 0) usageByProviderUsd[source] = report.cost;
       for (const point of report.points) historyPoints.push(point);
     }
     return { usageByProviderUsd, incompleteProviders, historyPoints };
