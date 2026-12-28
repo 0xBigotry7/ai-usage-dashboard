@@ -11,6 +11,7 @@ struct OutboundCloudSyncInfo: Equatable, Sendable {
     let connected: Bool
     let origin: String?
     let handle: String?
+    var cloudAllowed = true
 
     var displayHandle: String? {
         guard let handle = handle?.trimmingCharacters(in: .whitespacesAndNewlines), !handle.isEmpty else { return nil }
@@ -38,6 +39,8 @@ struct OutboundDryRunPayload: Equatable, Sendable {
     let dailyUsageCount: Int
     let quotaHourlyCount: Int
     let prettyBodyJSON: String
+    var truncated = false
+    var previewRowCount = 0
 }
 
 struct OutboundUploadRecord: Identifiable, Equatable, Sendable {
@@ -77,7 +80,8 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
         let cloudSync = OutboundCloudSyncInfo(
             connected: boolValue(syncObj["connected"]) ?? false,
             origin: stringValue(syncObj["origin"]),
-            handle: stringValue(syncObj["handle"])
+            handle: stringValue(syncObj["handle"]),
+            cloudAllowed: boolValue(syncObj["cloudAllowed"] ?? syncObj["cloud_allowed"]) ?? true
         )
 
         let auditObj = root["audit"] as? [String: Any] ?? [:]
@@ -101,12 +105,18 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
         let dryObj = root["dryRunPayload"] as? [String: Any] ?? root["dry_run_payload"] as? [String: Any] ?? [:]
         let bodyObject = dryObj["body"] ?? [String: Any]()
         let prettyBody = prettyJSON(bodyObject)
+        let body = bodyObject as? [String: Any]
+        let previewRowCount = ["dailyUsage", "quotaHourly"].reduce(0) {
+            $0 + ((body?[$1] as? [Any])?.count ?? 0)
+        }
         let dryRunPayload = OutboundDryRunPayload(
             destination: stringValue(dryObj["destination"]),
             bytes: intValue(dryObj["bytes"]) ?? prettyBody.utf8.count,
             dailyUsageCount: intValue(dryObj["dailyUsageCount"] ?? dryObj["daily_usage_count"]) ?? 0,
             quotaHourlyCount: intValue(dryObj["quotaHourlyCount"] ?? dryObj["quota_hourly_count"]) ?? 0,
-            prettyBodyJSON: prettyBody
+            prettyBodyJSON: prettyBody,
+            truncated: boolValue(dryObj["truncated"]) ?? false,
+            previewRowCount: previewRowCount
         )
 
         let rawUploads = root["recentUploads"] as? [[String: Any]] ?? root["recent_uploads"] as? [[String: Any]] ?? []
@@ -141,7 +151,7 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
 
     static var demo: OutboundInspectorSnapshot {
         let body: [String: Any] = [
-            "schemaVersion": 1,
+            "deviceLabel": "macOS Device",
             "dailyUsage": [
                 [
                     "utcDate": "2026-12-27",
@@ -383,10 +393,15 @@ struct OutboundInspectorView: View {
                     .font(.system(size: 15, weight: .semibold))
                 HStack(spacing: 6) {
                     if let sync = client.snapshot?.cloudSync {
-                        Circle()
-                            .fill(sync.connected ? Color.green : Color.secondary.opacity(0.6))
-                            .frame(width: 6, height: 6)
-                        if sync.connected, let handle = sync.displayHandle {
+                        if !sync.cloudAllowed {
+                            Label(tr("Cloud Sync") + " · " + tr("Paused"), systemImage: "pause.circle")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        } else if sync.connected, let handle = sync.displayHandle {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
                             Text(tr("Cloud Sync connected as %@", handle))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
@@ -541,6 +556,18 @@ struct OutboundInspectorView: View {
                     label: tr("Copy JSON"),
                     action: { copyToPasteboard(payload.prettyBodyJSON, flag: $copiedJSON) }
                 )
+            }
+
+            if payload.truncated {
+                Label(
+                    tr("Preview shows %d of %d rows. Copy JSON copies only these rows.",
+                       payload.previewRowCount, payload.dailyUsageCount + payload.quotaHourlyCount),
+                    systemImage: "info.circle"
+                )
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             jsonViewer(payload.prettyBodyJSON, dark: dark)

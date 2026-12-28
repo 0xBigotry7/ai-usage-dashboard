@@ -127,6 +127,8 @@ test("deduplicates repeated logs of the same API call, keeping the last occurren
   assert.equal(rolling.inputTokens, 156);
   assert.equal(rolling.outputTokens, 55);
   assert.equal(rolling.cachedInputTokens, 40);
+  assert.equal(rolling.cacheWriteTokens, 6);
+  assert.equal(rolling.models[0].cacheWriteTokens, 6);
   assert.equal(rolling.totalTokens, 211);
   assert.equal(rolling.sessionCount, 1);
   assert.deepEqual(

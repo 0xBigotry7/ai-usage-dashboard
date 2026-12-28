@@ -1,38 +1,52 @@
-# Opt-In Cloud Sync & Persistent Accounts
+# Cloud Sync
 
-BurnRings remains **local-first and zero-account by default**. When Cloud Sync is off (`enabled: false`), the collector makes **zero** outbound requests to any sync service.
+## Connect two computers
 
-Users who explicitly opt in can connect their local collector to the Cloud Sync endpoints hosted on the League Worker (`https://league-api.sailinglabs.ai` by default, or self-hosted) to:
+Each computer reads its own local subscriptions. Use one BurnRings account on both computers. The default sync service is `https://league-api.sailinglabs.ai`. You can also run your own Worker.
 
-1. **Back up sanitized long-term usage history** so daily token totals and optional hourly quota snapshots survive uninstalls, OS wipes, and laptop migrations.
-2. **Merge usage across multiple machines** (e.g. MacBook Pro + Mac mini + Linux server) automatically without double-counting mirrored sessions.
-3. **Maintain one persistent leaderboard identity** across devices and browser resets, publishing true merged cross-device totals to Open League and joined circles.
+1. On the first Mac, choose Cloud Sync and sign in. For a recovery-code account, save the code somewhere private. You only see it once.
+2. To share quota cards, opt in to hourly quota snapshots and sync once. Review the outbound preview before sending. The first request includes the device label, so use a generic label.
+3. On the second computer, sign in with the same provider account or link with the same handle and recovery code. Enable quota snapshots here too. Sync both machines after they have collected local readings.
+4. Check the usage page for cards marked **Cloud Sync** with the other device's label and a short suffix. Automatic sync runs every 15 minutes when enabled. Publishing on Open League is a separate choice and is off by default.
 
----
+This path uses no private dashboard URL, view code, fleet secret, shared folders, or remote shell. Provider logins remain on their original devices. An online device cannot refresh an offline computer's account.
 
-## Privacy & Data Minimization Guarantee
+### What the cards mean
 
-Cloud Sync enforces strict allowlist sanitization on **both** the local collector (`collector/cloud-sync.mjs`) and the Cloudflare Worker (`league/sync.mjs`). Unknown fields (such as `prompt`, `messages`, `filePath`, `apiKey`, `hostname`, or `rawSessionId`) are stripped locally and rejected with `400` on ingest.
+- Quotas are hourly snapshots. The displayed time is the start of the sample's UTC hour. A reset that has passed, a sample at least 24 hours old, or a device absent from the last linked-device list suppresses the corresponding card or window. The collector keeps the most recent sample for each window.
+- Local and remote cards stay separate. BurnRings never adds percentages across machines. A subscription used on two computers can appear twice. In v1.2.2 only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
+- Only samples recorded as local by the upgraded collector are eligible. Pre-upgrade rows, manual readings, imported or hosted snapshots and remote agent cards are excluded. After upgrading, collect a new local reading before syncing.
+- Remote cards are added at display time. They do not feed local history, spend estimates or further uploads. A server running older software may only return one sample across all machines for a given provider, window and hour. Upgrade the Worker for separate cards.
+- Daily token totals come only from validated BurnBoard checkpoints for enabled, current primary log folders. Old roots, additional accounts and backup files are excluded. A computer with no retained scans can share quota snapshots without uploading any daily rows. Distinct sessions are added and mirrored sessions are deduplicated.
 
-### What Cloud Sync NEVER sends or stores
-- Prompts, chat messages, responses, or code snippets
-- File paths, project names, or local directory structures
-- API keys, OAuth tokens, or provider credentials
-- Raw session IDs (only an account-salted one-way SHA-256 digest is sent)
-- Real OS hostnames or email addresses (device labels default to generic OS labels like `macOS Device` and reject paths, emails, `.local` hostnames, and secret patterns)
+## Privacy controls
 
-### Exact Stored Cloud Schema (`league/sync.sql`)
+On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to cloud mode requires choosing these options again. The collector checks its policy before each request, including background jobs. Choosing a cloud provider can request available login methods before sign-in.
+
+On the command line, `npx burnrings inspect-outbound` previews the default next push. Use `--json` to inspect each batch's size and row counts. The preview shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
+
+Desktop sources set to **Off**, sources excluded via `USAGE_HUB_PROVIDERS`, and those disabled via `USAGE_HUB_DISABLE_PROVIDERS` are excluded from new uploads, even if their checkpoints remain on disk. Previous uploads and already published scores remain on the server. Signing out revokes the current session when the server is reachable and frees its device slot. History remains recoverable. Deleting the cloud account while connected removes its synced history, sessions and account-linked leaderboard data.
+
+### Data sent to the service
+
+Usage pushes contain a device label on the first batch, sanitized daily counters and, if explicitly enabled, hourly quota or balance samples for the preceding 31 days. Each session is represented by an account-specific digest. The collector excludes prompts, transcript text, paths, raw session IDs and provider credentials from usage pushes. The Worker rejects unrecognized fields. Device labels and explicitly chosen handles are user-entered text. Avoid anything identifying. The service receives your IP address and can read the stored counters.
+
+Sign-in has a separate data flow. GitHub and Google use a stable provider ID and may supply an avatar URL. Email sign-in sends the address to the Worker and mail service to deliver a code. New OAuth accounts and email accounts without an explicit handle receive a random `Ringer-` alias. Existing OAuth accounts upgrade their old auto-generated handles on authenticated access. An existing Open League alias updates on the next publication. Review any previously supplied email or recovery-code handle before publishing.
+
+### Storage in `league/sync.sql`
 
 | Table | Stored Columns | Purpose |
 | --- | --- | --- |
 | `sync_accounts` | `id`, `handle`, `provider`, `provider_sub`, `avatar_url`, `recovery_hash`, `recovery_salt`, `member_digest`, `created_at`, `updated_at` | Persistent account identity (`provider` in `recovery \| github \| google \| email`, unique `(provider, provider_sub)`). Recovery codes stored only as PBKDF2-SHA256 (100,000 iterations + 128-bit salt); email accounts store only salted SHA-256 `email_hash` in `provider_sub`. |
-| `sync_devices` | `id`, `account_id`, `label`, `platform`, `created_at`, `last_seen_at` | User-chosen display labels for linked machines (max 20 per account). |
+| `sync_devices` | `id`, `account_id`, `label`, `platform`, `created_at`, `last_seen_at` | User-chosen display labels for linked machines (max 20 active devices per account). |
 | `sync_sessions` | `token_hash`, `account_id`, `device_id`, `created_at`, `expires_at`, `last_used_at` | Device bearer sessions stored **only** as SHA-256 digests (`90`-day TTL). |
 | `sync_email_otps` | `email_hash`, `code_hash`, `code_salt`, `requested_handle`, `attempts`, `send_count`, `window_started_at`, `last_sent_at`, `created_at`, `expires_at` | Ephemeral 6-digit Email OTP challenges (`10`-minute TTL, max `5` attempts before lockout, per-email send rate limit). **Never stores plaintext email addresses or plaintext OTP codes.** |
-| `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
-| `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Optional hourly downsampled quota/balance snapshots (`0 <= used_percent <= 100`; account suffixes stripped). |
+| `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
+| `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Optional hourly downsampled quota/balance snapshots (`0 <= used_percent <= 100`; primary account only). |
 
-### Multi-Device Deduplication Semantics
+The Worker also uses short-lived `sync_oauth_states` and `sync_oauth_handoffs` for single-use sign-in state and handoff codes. Expired sessions, OAuth state, handoffs and OTP challenges are pruned by the scheduled job. Expired device slots are reclaimed on relink.
+
+### How token totals are combined
 
 - **Within one device (`POST /v1/sync/push`)**: Rows are keyed by `(account_id, device_id, utc_date, source, model, session_hash)`. Re-pushes retain `MAX(existing, incoming)` on `total_tokens` (and the richer breakdown on ties), so log rotation or partial rescans never erase prior readings.
 - **Across devices (`GET /v1/sync/pull` & `POST /v1/sync/leaderboard/publish`)**: Each local session key is hashed with the account ID (`SHA-256("aiud-sync-session:v1:" + accountId + ":" + source + ":" + utcDate + ":" + key).slice(0, 32)`).
@@ -42,9 +56,9 @@ Cloud Sync enforces strict allowlist sanitization on **both** the local collecto
 
 ---
 
-## 4-Channel Passwordless Authentication Modes
+## Sign-in methods
 
-BurnRings Cloud Sync uses **zero passwords** across four globally + China-friendly channels. Clients discover enabled methods dynamically via `GET /v1/auth/providers`:
+Clients discover available methods using `GET /v1/auth/providers`.
 
 ```json
 {
@@ -55,8 +69,8 @@ BurnRings Cloud Sync uses **zero passwords** across four globally + China-friend
 }
 ```
 
-### Channel 1: Zero-Friction Sync Recovery Code (Always On — No Email, No Third-Party Dependencies)
-Works out-of-the-box anywhere (including mainland China without VPN or email):
+### Recovery code
+
 1. Device #1 calls `POST /v1/auth/register` with `{ handle, deviceLabel }`.
    - Handle must be 2–24 valid characters (checked against `league_words` moderation table) and unique case-insensitively.
    - The service generates a 150-bit recovery code (`AIUD-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX`), stores only its salted PBKDF2-SHA256 hash in D1, issues a 256-bit device bearer token (`aiud_s_...`, stored only as SHA-256), and returns `recoveryCode` **once**.
@@ -64,7 +78,7 @@ Works out-of-the-box anywhere (including mainland China without VPN or email):
    - Verified in constant time via PBKDF2-SHA256 + timing-safe comparison.
    - Issues a fresh device session token and immediately pulls merged cloud history.
 
-### Channel 2: GitHub OAuth (Optional)
+### GitHub OAuth
 Enabled automatically when `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are configured on the Worker:
 1. Create a GitHub OAuth App with callback URL `https://<your-worker-host>/v1/auth/github/callback`.
 2. Configure Worker secrets:
@@ -79,7 +93,7 @@ Enabled automatically when `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are con
 5. `GET /v1/auth/github/callback` verifies and consumes the state token, exchanges the code, fetches the user's GitHub ID/login/avatar, upserts `sync_accounts(provider='github', provider_sub=...)`, and issues a 5-minute single-use handoff code (`aiud_gh_...`).
 6. The local collector or macOS app exchanges the handoff code via `POST /v1/auth/github/exchange` for a device session token.
 
-### Channel 3: Google OAuth (Optional)
+### Google OAuth
 Enabled automatically when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are configured on the Worker:
 1. Create an OAuth 2.0 Web Client in Google Cloud Console with authorized redirect URI `https://<your-worker-host>/v1/auth/google/callback`.
 2. Configure Worker secrets:
@@ -88,12 +102,13 @@ Enabled automatically when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are con
    wrangler secret put GOOGLE_CLIENT_SECRET
    ```
 3. `GET /v1/auth/providers` advertises `"google": true`.
-4. `GET /v1/auth/google/start` generates a provider-scoped HMAC-signed single-use state token, enforces loopback-only `callbackUrl`, and redirects to Google requesting minimal OIDC scopes (`openid email profile`).
+4. `GET /v1/auth/google/start` generates a provider-scoped HMAC-signed single-use state token, enforces loopback-only `callbackUrl`, and redirects to Google requesting minimal OIDC scopes (`openid profile`).
 5. `GET /v1/auth/google/callback` verifies and atomically consumes the state token, exchanges the authorization code at `https://oauth2.googleapis.com/token`, reads `https://openidconnect.googleapis.com/v1/userinfo`, upserts `sync_accounts(provider='google', provider_sub=sub)` (never persisting the email address in D1; only Google `lh*.googleusercontent.com` avatars are retained), and issues a 5-minute single-use handoff code (`aiud_go_...`).
 6. The local collector or macOS app exchanges the handoff code via `POST /v1/auth/google/exchange` for a device session token. Subsequent sign-ins from Device #2 automatically link to the existing Google account.
 
-### Channel 4: Email 6-Digit Magic Code / OTP (Optional — China-Friendly)
-Works with QQ Mail, 163 Mail, Gmail, and corporate mail without clickable magic links. Enabled automatically when either Resend or a custom mailer webhook is configured on the Worker:
+### Email verification code
+
+Enable email sign-in by configuring Resend or a custom mailer webhook on the Worker.
 
 - **Option A — Resend REST API**:
   ```bash
@@ -113,25 +128,39 @@ Works with QQ Mail, 163 Mail, Gmail, and corporate mail without clickable magic 
 1. Plaintext email addresses and plaintext 6-digit codes are **never** stored in D1 or `~/.usage-hub/cloud-sync.json`.
 2. D1 stores only a salted SHA-256 hash of the normalized lowercase email (`email_hash`) and a per-challenge 128-bit-salted SHA-256 hash of the 6-digit code (`code_hash`).
 3. Challenges expire after **10 minutes (`600s`)**, allow at most **5 verification attempts** before automatic lockout/invalidation (`429`), use constant-time comparison, and enforce both per-IP and per-email rate limits.
-4. On first sign-in, a requested valid `handle` is moderated via `league_words` (or safely derived and deduplicated from the email local-part if omitted). On Device #2, verifying the same email automatically resolves to the existing `sync_accounts(provider='email', provider_sub=email_hash)` row, registers Device #2, and pulls merged history immediately.
+4. On first sign-in, a requested valid `handle` is moderated via `league_words` (or a random alias is generated if omitted). On Device #2, verifying the same email automatically resolves to the existing `sync_accounts(provider='email', provider_sub=email_hash)` row, registers Device #2, and pulls merged history immediately.
 
 ---
 
-## D1 Deployment Guide
+## Worker rollout for operators
 
-Apply the additive migration after `schema.sql` and `circles.sql`:
+### Fresh database
+
+Copy [the example](../league/wrangler.example.jsonc) to the ignored file `league/wrangler.local.jsonc` and configure the dedicated League D1 database. Run these commands only against a new, verified target.
 
 ```bash
-wrangler d1 execute ai-usage-league --remote --file=league/schema.sql
-wrangler d1 execute ai-usage-league --remote --file=league/circles.sql
-wrangler d1 execute ai-usage-league --remote --file=league/sync.sql
+wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/schema.sql
+wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/circles.sql
+wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/sync.sql
 ```
 
-`league/sync.sql` is idempotent (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`) and safe to re-apply during upgrades. The Worker's daily `scheduled` cron automatically prunes expired `sync_sessions`, `sync_oauth_states`, `sync_oauth_handoffs`, and `sync_email_otps`.
+### Upgrading a four-source database
 
-> **Upgrading from an early Wave 1 D1 database**: If `sync_accounts` was created before `google` and `email` were added to its `CHECK(provider IN (...))` constraint, recreate/migrate `sync_accounts` in D1 with the updated constraint before enabling Google OAuth or Email OTP.
+The original `sync_daily_usage` table only accepted Codex, Claude, Kimi and Antigravity. Reapplying `sync.sql` leaves the old constraint in place. Mixed batches can still return 503 until the migration runs.
 
----
+1. Verify your Worker configuration points to the dedicated League database. Inspect the table definition and row count. Make a recoverable backup and validate the upgrade on a copy first.
+2. If the original four-source constraint is present, apply [0001_sync_daily_sources.sql](../league/migrations/0001_sync_daily_sources.sql) through D1 migrations as **one transaction**. The migration rebuilds this table, copies the original counters with their account, device and session keys, and recreates the account/date index. It does not alter authentication or quota rows.
+3. Confirm the row count, index and account foreign key. Check that all eight values in [the source registry](../collector/league/stats.mjs) appear in the new constraint. Deploy the updated Worker before releasing the clients.
+4. Verify a test account can push a mixed batch, replay it without increasing totals, and read distinct quota windows on a second device. Local regression tests use a temporary Wrangler D1 instance and synthetic login flows.
+
+For a Wrangler configuration in `league/` with the default adjacent `migrations/` directory, review the pending migrations before applying them.
+
+```sh
+wrangler d1 migrations list ai-usage-league --config league/wrangler.local.jsonc --remote
+wrangler d1 migrations apply ai-usage-league --config league/wrangler.local.jsonc --remote
+```
+
+For databases predating Google or email sign-in, also check the `sync_accounts.provider` constraint separately. The history migration only changes accepted usage sources.
 
 ## Local Collector Loopback API (`/api/cloud-sync/*`)
 
@@ -147,9 +176,9 @@ All `/api/cloud-sync/*` endpoints enforce:
 
 | Method & Path | Request Body | Response |
 | --- | --- | --- |
-| `GET /api/cloud-sync/status` | — | `{ connected, enabled, origin, handle, provider, avatarUrl, deviceId, deviceLabel, autoSync, autoPublishLeaderboard, lastSyncAt, lastError, devices, mergedSummary }` |
+| `GET /api/cloud-sync/status` | — | `{ connected, enabled, origin, handle, provider, avatarUrl, deviceId, deviceLabel, cloudAllowed, autoSync, includeQuota, autoPublishLeaderboard, lastSyncAt, lastError, devices, mergedSummary }` |
 | `GET /api/cloud-sync/providers` | Optional `?origin=...` | `{ origin, recoveryCode, github, google, emailOtp, githubStartUrl, googleStartUrl }` (graceful offline fallback `{ recoveryCode: true, github: false, google: false, emailOtp: false }`) |
-| `GET /api/cloud-sync/merged` | — | `{ version: 1, partial: false, rows, summary, connected, devices }` |
+| `GET /api/cloud-sync/merged` | Optional `?includeQuota=1` | `{ version: 1, partial: false, rows, summary, connected, devices, quotaHourly? }` |
 | `POST /api/cloud-sync/register` | `{ handle, deviceLabel?, origin? }` | `201 { ok: true, status, recoveryCode }` |
 | `POST /api/cloud-sync/link` | `{ handle, recoveryCode, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
 | `POST /api/cloud-sync/github/exchange` | `{ handoffCode, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
@@ -157,20 +186,11 @@ All `/api/cloud-sync/*` endpoints enforce:
 | `POST /api/cloud-sync/email/start` | `{ email, handle?, origin? }` | `200 { ok: true, expiresInSeconds: 600, maskedEmail }` |
 | `POST /api/cloud-sync/email/verify` | `{ email, code, handle?, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
 | `POST /api/cloud-sync/sync` | `{ publishLeaderboard?, periods?, rooms?, includeDaily?, includeQuota? }` | `200 { ok: true, status, push, pull, publish }` |
-| `POST /api/cloud-sync/settings` | `{ autoSync?, autoPublishLeaderboard?, deviceLabel? }` | `200 { ok: true, status }` |
+| `POST /api/cloud-sync/settings` | `{ autoSync?, autoPublishLeaderboard?, includeQuota?, deviceLabel? }` | `200 { ok: true, status }` |
 | `POST /api/cloud-sync/disconnect` | `{ deleteCloudAccount? }` | `200 { ok: true, deletedCloudAccount, status }` |
 
-### Wiring into `collector/server.mjs` (3-Line Hook)
+### Quota controls
 
-```js
-// 1. Top-level import in collector/server.mjs:
-import { handleCloudSyncRequest } from "./cloud-sync.mjs";
+The persisted setting `includeQuota` defaults to false on a new connection. A manual sync can explicitly override it for that request. False skips the local quota read and both quota upload and download. A link or sign-in request may ask for an initial download without enabling future uploads. The local merged endpoint returns its cached quota rows only in cloud mode when the persisted option is on and the caller requests them.
 
-// 2. Inside createServer(...) before the OPTIONS/route checks (or right after the Host/peer check):
-if (await handleCloudSyncRequest(request, response, {
-  readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
-  allowedOrigins: ALLOWED_BROWSER_ORIGINS,
-})) return;
-```
-
-That's it: `handleCloudSyncRequest` handles `OPTIONS`, `GET`, `HEAD`, and `POST` for `/api/cloud-sync/*`, enforces its own loopback/CSRF guards, and returns `false` for all other routes.
+For implementation and tests, see [the collector client](../collector/cloud-sync.mjs), [the server](../collector/server.mjs), [the Worker](../league/sync.mjs), [the D1 migration tests](../tests/league-sync-worker.test.mjs) and [the two-collector test](../tests/cloud-sync.test.mjs).

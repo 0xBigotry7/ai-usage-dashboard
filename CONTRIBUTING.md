@@ -3,6 +3,8 @@
 Contributions are welcome, especially provider adapters, synthetic fixtures,
 accessibility improvements, small-screen QA, and documentation.
 
+Read [AGENTS.md](AGENTS.md) for the module map and [DESIGN.md](DESIGN.md) for visual conventions, accessibility and screenshot checks.
+
 ## Development
 
 Use Node.js 22.19+ for the locked build tools, or a current 24.x or 26.x

@@ -16,6 +16,8 @@ async function request(room,action,key,body,period){
   const headers=key?{Authorization:'Bearer '+key}:{};
   if(body)headers['Content-Type']='application/json';
   const url=base+'/v1/circles/'+room+'/'+action+(period?'?'+new URLSearchParams({period}):'');
+  const policy=await fetch('../network',{cache:'no-store',credentials:'omit'}).then(r=>r.json());
+  if(!(room==='open'&&!body&&!key?policy.feeds:policy.cloud))throw new Failure(action,403);
   const res=await fetch(url,{method:body?'PUT':'GET',headers,body:body?JSON.stringify(body):undefined,
     mode:'cors',referrerPolicy:'no-referrer',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
     .catch(()=>{throw new Failure(action);});

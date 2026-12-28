@@ -185,7 +185,7 @@ export function normalizeKimiUsage(
 // The CLI renews it; the collector never does, or the two would end each
 // other's session.
 async function readCliCredential(env) {
-  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(homedir(), ".kimi-code");
+  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code");
   try {
     const credential = await readJson(
       join(kimiHome, "credentials", "kimi-code.json"),
@@ -210,7 +210,7 @@ async function readCliCredential(env) {
 }
 
 async function readDeviceId(env) {
-  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(homedir(), ".kimi-code");
+  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code");
   try {
     const id = (await readFile(join(kimiHome, "device_id"), "utf8")).trim();
     return isSafeHeaderValue(id, { maxLength: 128 }) ? id : null;

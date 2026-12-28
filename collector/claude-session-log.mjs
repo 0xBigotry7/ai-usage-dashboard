@@ -49,7 +49,7 @@ export function _cacheStats() {
 }
 
 export function claudeProjectsDir(env = process.env) {
-  const configDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  const configDir = env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude");
   return join(configDir, "projects");
 }
 
@@ -228,28 +228,32 @@ export function summarizeClaudeUsageRecords(records, sinceMs, untilMs) {
   const countedSessions = new Set();
   let inputTokens = 0;
   let cachedInputTokens = 0;
+  let cacheWriteTokens = 0;
   let outputTokens = 0;
 
   for (const record of records) {
     if (record.timestamp < sinceMs || record.timestamp > untilMs) continue;
     // Claude Code logs uncached input, cache creation, and cache reads as
     // separate counters. All three are billed input, so the reported input
-    // total is their sum; cache reads are additionally kept as the
-    // non-additive cached-input subset.
+    // total includes all three. Keep both cache subsets for pricing
+    // without adding either one to the total a second time.
     const recordInput =
       record.inputTokens + record.cacheCreationTokens + record.cacheReadTokens;
     inputTokens += recordInput;
     cachedInputTokens += record.cacheReadTokens;
+    cacheWriteTokens += record.cacheCreationTokens;
     outputTokens += record.outputTokens;
     countedSessions.add(record.sessionId);
 
     const entry = modelTotals.get(record.model) || {
       inputTokens: 0,
       cachedInputTokens: 0,
+      cacheWriteTokens: 0,
       outputTokens: 0,
     };
     entry.inputTokens += recordInput;
     entry.cachedInputTokens += record.cacheReadTokens;
+    entry.cacheWriteTokens += record.cacheCreationTokens;
     entry.outputTokens += record.outputTokens;
     modelTotals.set(record.model, entry);
   }
@@ -258,6 +262,7 @@ export function summarizeClaudeUsageRecords(records, sinceMs, untilMs) {
     totalTokens: inputTokens + outputTokens,
     inputTokens,
     cachedInputTokens,
+    cacheWriteTokens,
     outputTokens,
     sessionCount: countedSessions.size,
     models: Array.from(modelTotals, ([label, entry]) => ({
@@ -266,6 +271,7 @@ export function summarizeClaudeUsageRecords(records, sinceMs, untilMs) {
       estimatedTokens: entry.inputTokens + entry.outputTokens,
       inputTokens: entry.inputTokens,
       cachedInputTokens: entry.cachedInputTokens,
+      cacheWriteTokens: entry.cacheWriteTokens,
       outputTokens: entry.outputTokens,
       countedInTotal: true,
     })).sort((left, right) => right.estimatedTokens - left.estimatedTokens),
@@ -296,6 +302,7 @@ function sessionLogEstimate(
     totalTokens: summary.totalTokens,
     inputTokens: summary.inputTokens,
     cachedInputTokens: summary.cachedInputTokens,
+    cacheWriteTokens: summary.cacheWriteTokens,
     outputTokens: summary.outputTokens,
     periodSeconds,
     periodStartAt: new Date(sinceMs).toISOString(),

@@ -764,16 +764,15 @@ struct CloudSyncRecoveryCodeCallout: View {
 // shows inline status, devices, toggles, and account actions once connected.
 struct CloudSyncSettingsView: View {
     @ObservedObject var client: CloudSyncClient
-    var localOnlyActive = false
+    @State private var confirmPublish = false
     @Environment(\.colorScheme) private var colorScheme
     @State private var showConnectSheet = false
     @State private var confirmDelete = false
 
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
 
-    init(client: CloudSyncClient = .shared, localOnlyActive: Bool = false) {
+    init(client: CloudSyncClient = .shared) {
         self.client = client
-        self.localOnlyActive = localOnlyActive
     }
 
     var body: some View {
@@ -880,7 +879,7 @@ struct CloudSyncSettingsView: View {
         let status = client.status
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Circle().fill(localOnlyActive && !status.autoSync ? Color.orange : Color.green).frame(width: 7, height: 7)
+                Circle().fill(status.autoSync ? Color.green : Color.secondary).frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(status.displayHandle ?? "@—")
@@ -964,17 +963,35 @@ struct CloudSyncSettingsView: View {
                     set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
                 ))
             }
-            if localOnlyActive && !status.autoSync {
-                Text(tr("Auto-sync paused while Local Only is active."))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            SettingsRow(tr("Sync hourly quota snapshots")) {
+                Toggle(tr("Sync hourly quota snapshots"), isOn: Binding(
+                    get: { status.includeQuota },
+                    set: { value in
+                        Task { await client.updatePreferences(autoSync: status.autoSync,
+                                                              autoPublishLeague: status.autoPublishLeague,
+                                                              includeQuota: value) }
+                    }
+                ))
             }
+            Text(tr("Enable on both devices. Recent remote readings appear separately on Overview after sync."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             SettingsRow(tr("Publish combined ranking to BurnBoard")) {
                 Toggle(tr("Publish combined ranking to BurnBoard"), isOn: Binding(
                     get: { status.autoPublishLeague },
-                    set: { value in Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: value) } }
+                    set: { value in
+                        if value { confirmPublish = true }
+                        else { Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: false) } }
+                    }
                 ))
+                .disabled(status.displayHandle == nil)
+            }
+            .confirmationDialog(tr("Publish combined ranking to BurnBoard"), isPresented: $confirmPublish, titleVisibility: .visible) {
+                Button(tr("Publish combined ranking to BurnBoard")) {
+                    Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: true) }
+                }
+                Button(tr("Cancel"), role: .cancel) {}
+            } message: {
+                Text(tr("Each sync will publish rounded token totals under %@ on the public board.", status.displayHandle ?? "—"))
             }
 
             Divider().opacity(0.45)
@@ -1315,24 +1332,25 @@ struct CloudSyncConnectSheet: View {
                         if showsSocialSection {
                             socialSignInSection(dark: dark)
                                 .padding(.top, 20)
-
-                            hairlineDivider(label: tr("or continue without a password"), dark: dark)
-                                .padding(.top, 18)
-                                .padding(.bottom, 15)
-                        } else {
-                            Spacer().frame(height: 18)
                         }
-
-                        channelPillSwitcher(dark: dark)
-
-                        Group {
-                            if channel == .emailOtp {
-                                emailOtpChannelView(dark: dark)
+                        if activeOAuth == nil {
+                            if showsSocialSection {
+                                hairlineDivider(label: tr("or continue without a password"), dark: dark)
+                                    .padding(.top, 18)
+                                    .padding(.bottom, 15)
                             } else {
-                                recoveryCodeChannelView(dark: dark)
+                                Spacer().frame(height: 18)
                             }
+                            channelPillSwitcher(dark: dark)
+                            Group {
+                                if channel == .emailOtp {
+                                    emailOtpChannelView(dark: dark)
+                                } else {
+                                    recoveryCodeChannelView(dark: dark)
+                                }
+                            }
+                            .padding(.top, 14)
                         }
-                        .padding(.top, 14)
                     }
 
                     if let info = client.infoMessage, !info.isEmpty {
@@ -1445,6 +1463,7 @@ struct CloudSyncConnectSheet: View {
                 .allowsHitTesting(false)
             }
         }
+        .task { if !isDemo { await client.refreshProviders() } }
         .onAppear {
             if !userSelectedChannel {
                 channel = emailOtpEnabled ? .emailOtp : .recoveryCode
@@ -1501,10 +1520,10 @@ struct CloudSyncConnectSheet: View {
 
     private func socialSignInSection(dark: Bool) -> some View {
         VStack(spacing: 9) {
-            if showsGitHub {
+            if activeOAuth == nil && showsGitHub {
                 githubSignInButton(dark: dark)
             }
-            if showsGoogle {
+            if activeOAuth == nil && showsGoogle {
                 googleSignInButton(dark: dark)
             }
             if let provider = activeOAuth {
@@ -1658,6 +1677,8 @@ struct CloudSyncConnectSheet: View {
                 .foregroundStyle(.secondary)
             }
 
+            Text(tr("Use the code within 5 minutes. If it expires, cancel and sign in again."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             GlassInputField(
                 icon: "key.fill",
                 placeholder: "handoff-…",
@@ -1678,7 +1699,7 @@ struct CloudSyncConnectSheet: View {
             cloudSyncPrimaryButton(
                 title: tr("Finish %@ sign-in", provider.name),
                 loading: client.isMutating,
-                disabled: client.isMutating,
+                disabled: client.isMutating || oauthHandoffCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 dark: dark
             ) {
                 Task {

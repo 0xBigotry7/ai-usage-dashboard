@@ -1,13 +1,10 @@
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { hostname } from 'node:os';
 import {
   DEFAULT_CLOUD_SYNC_ORIGIN,
+  buildSyncPushPlan,
+  isAllowedLoopbackOrigin,
   normalizeCloudSyncOrigin,
-  readLocalRetainedLeagueRows,
-  sanitizeDailyUsageRows,
-  sanitizeQuotaHourlyRows,
+  readSyncPreviewSettings,
 } from './cloud-sync.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 
@@ -16,7 +13,6 @@ export const MAX_RECENT_UPLOADS = 20;
 export const MAX_PREVIEW_ROWS = 100;
 export const MAX_PREVIEW_BYTES = 200 * 1024;
 const MAX_RECENT_PAYLOAD_BYTES = 32 * 1024;
-const THIRTY_ONE_DAYS_MS = 31 * 86_400_000;
 const INSPECT_FETCH_TIMEOUT_MS = 1_500;
 
 const LOCAL_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -492,94 +488,14 @@ export function wrapCloudSyncFetch(fetchImpl = fetch, { record = recordOutboundU
   };
 }
 
-function resolveStatePath(env = process.env, explicitPath = null) {
-  if (typeof explicitPath === 'string' && explicitPath.trim()) return explicitPath.trim();
-  if (typeof env?.USAGE_HUB_CLOUD_SYNC_FILE === 'string' && env.USAGE_HUB_CLOUD_SYNC_FILE.trim()) {
-    return env.USAGE_HUB_CLOUD_SYNC_FILE.trim();
-  }
-  return join(env?.HOME || homedir(), '.usage-hub', 'cloud-sync.json');
-}
-
-function resolveSafeOrigin(candidate, env) {
-  if (typeof candidate === 'string' && candidate.trim()) {
-    try {
-      return normalizeCloudSyncOrigin(candidate, { env });
-    } catch {
-      // Fall back to default origin when misconfigured.
-    }
-  }
-  if (typeof env?.USAGE_HUB_CLOUD_SYNC_ORIGIN === 'string' && env.USAGE_HUB_CLOUD_SYNC_ORIGIN.trim()) {
-    try {
-      return normalizeCloudSyncOrigin(env.USAGE_HUB_CLOUD_SYNC_ORIGIN, { env });
-    } catch {
-      // Fall back to default origin.
-    }
-  }
-  return DEFAULT_CLOUD_SYNC_ORIGIN;
-}
-
-async function readCloudSyncFileMeta(env, stateFile) {
-  const filePath = resolveStatePath(env, stateFile);
-  try {
-    const raw = JSON.parse(await readFile(filePath, 'utf8'));
-    if (!isPlainObject(raw)) return null;
-    return {
-      connected: Boolean(raw.enabled === true && raw.sessionToken && raw.accountId),
-      origin: typeof raw.origin === 'string' ? raw.origin : null,
-      handle: typeof raw.handle === 'string' && raw.handle.trim() ? raw.handle.trim() : null,
-      accountId: typeof raw.accountId === 'string' && raw.accountId ? raw.accountId : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function readLocalQuotaHourlyOffline(env = process.env, nowMs = Date.now()) {
-  const home = env?.HOME || homedir();
-  const dbPath =
-    typeof env?.USAGE_HUB_DB === 'string' && env.USAGE_HUB_DB.trim()
-      ? env.USAGE_HUB_DB.trim()
-      : join(home, '.usage-hub', 'usage.db');
-  if (!existsSync(dbPath)) return [];
-
-  let db = null;
-  try {
-    const { DatabaseSync } = await import('node:sqlite');
-    db = new DatabaseSync(dbPath, { readOnly: true });
-    db.exec('PRAGMA busy_timeout = 500');
-    const fromIso = new Date(Math.max(0, nowMs - THIRTY_ONE_DAYS_MS)).toISOString();
-    const toIso = new Date(nowMs).toISOString();
-    return db
-      .prepare(
-        `SELECT
-          provider_id AS providerId,
-          window_id AS windowId,
-          used_percent AS usedPercent,
-          captured_at AS capturedAt
-        FROM usage_history
-        WHERE captured_at BETWEEN ? AND ? AND window_id != 'balance'
-        ORDER BY captured_at ASC`,
-      )
-      .all(fromIso, toIso);
-  } catch {
-    return [];
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      // Ignore close error on read-only handle.
-    }
-  }
-}
-
-function buildPreviewBody(dailyUsage, quotaHourly, fullBytes) {
+function buildPreviewBody({ dailyUsage, quotaHourly, deviceLabel }, fullBytes) {
   if (
     dailyUsage.length <= MAX_PREVIEW_ROWS &&
     quotaHourly.length <= MAX_PREVIEW_ROWS &&
     fullBytes <= MAX_PREVIEW_BYTES
   ) {
     return {
-      body: { dailyUsage, quotaHourly },
+      body: { dailyUsage, quotaHourly, deviceLabel },
       truncated: false,
       truncationNote: null,
     };
@@ -589,7 +505,7 @@ function buildPreviewBody(dailyUsage, quotaHourly, fullBytes) {
   let previewQuota = quotaHourly.slice(-MAX_PREVIEW_ROWS);
 
   while (
-    Buffer.byteLength(JSON.stringify({ dailyUsage: previewDaily, quotaHourly: previewQuota }), 'utf8') >
+    Buffer.byteLength(JSON.stringify({ dailyUsage: previewDaily, quotaHourly: previewQuota, deviceLabel }), 'utf8') >
       MAX_PREVIEW_BYTES &&
     (previewDaily.length > 0 || previewQuota.length > 0)
   ) {
@@ -601,7 +517,7 @@ function buildPreviewBody(dailyUsage, quotaHourly, fullBytes) {
   }
 
   return {
-    body: { dailyUsage: previewDaily, quotaHourly: previewQuota },
+    body: { dailyUsage: previewDaily, quotaHourly: previewQuota, deviceLabel },
     truncated: true,
     truncationNote:
       `Display preview truncated to latest ${previewDaily.length} of ${dailyUsage.length} dailyUsage rows ` +
@@ -620,6 +536,7 @@ export async function buildOutboundInspection({
   readLocalLeagueRows = null,
   readLocalQuotaHourly = null,
   cloudSyncStatus = null,
+  includeQuota,
   recentUploads = null,
   now = Date.now(),
   localHostname = hostname(),
@@ -627,40 +544,46 @@ export async function buildOutboundInspection({
   const currentNow = typeof now === 'function' ? now() : now;
   const safeNow = Number.isFinite(currentNow) ? currentNow : Date.now();
 
-  const fileMeta = await readCloudSyncFileMeta(env, stateFile);
+  const fileMeta = await readSyncPreviewSettings(env, stateFile);
   const resolvedStatus =
     typeof cloudSyncStatus === 'function' ? await cloudSyncStatus() : cloudSyncStatus;
 
   const connected = isPlainObject(resolvedStatus)
     ? Boolean(resolvedStatus.connected)
     : Boolean(fileMeta?.connected);
-  const origin = resolveSafeOrigin(
-    isPlainObject(resolvedStatus) ? resolvedStatus.origin : fileMeta?.origin,
-    env,
-  );
+  const origin = normalizeCloudSyncOrigin(resolvedStatus?.origin ?? fileMeta.origin, { env });
   const handle = isPlainObject(resolvedStatus)
     ? typeof resolvedStatus.handle === 'string' && resolvedStatus.handle.trim()
       ? resolvedStatus.handle.trim()
       : null
     : (fileMeta?.handle ?? null);
-  const accountId = fileMeta?.accountId ?? null;
-
-  const rawDaily =
-    typeof readLocalLeagueRows === 'function'
-      ? await readLocalLeagueRows()
-      : await readLocalRetainedLeagueRows(env);
-  const rawQuota =
-    typeof readLocalQuotaHourly === 'function'
-      ? await readLocalQuotaHourly()
-      : await readLocalQuotaHourlyOffline(env, safeNow);
-
-  const dailyUsage = sanitizeDailyUsageRows(rawDaily, accountId, safeNow);
-  const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, safeNow);
-
-  const fullBody = { dailyUsage, quotaHourly };
-  const fullBytes = Buffer.byteLength(JSON.stringify(fullBody), 'utf8');
-  const audit = auditOutboundPayload(fullBody, { localHostname });
-  const { body, truncated, truncationNote } = buildPreviewBody(dailyUsage, quotaHourly, fullBytes);
+  const { dailyUsage, quotaHourly, batches } = await buildSyncPushPlan({
+    env, accountId: fileMeta.accountId,
+    deviceLabel: resolvedStatus?.deviceLabel ?? fileMeta.deviceLabel,
+    includeQuota: includeQuota ?? resolvedStatus?.includeQuota ?? fileMeta.includeQuota,
+    readLocalLeagueRows, readLocalQuotaHourly, now: safeNow,
+  });
+  const audit = auditOutboundPayload(undefined);
+  const batchSizes = batches.map(({ body, serialized }) => {
+    const checks = auditOutboundPayload(serialized, { localHostname });
+    for (const key of Object.keys(checks)) {
+      if (key === 'passed') audit.passed &&= checks.passed;
+      else audit[key] += checks[key];
+    }
+    return {
+      bytes: checks.checkedBytes,
+      dailyUsageCount: body.dailyUsage.length,
+      quotaHourlyCount: body.quotaHourly.length,
+      includesDeviceLabel: Object.hasOwn(body, 'deviceLabel'),
+    };
+  });
+  const fullBytes = audit.checkedBytes;
+  const preview = buildPreviewBody(batches[0].body, batchSizes[0].bytes);
+  const truncated = preview.truncated || batches.length > 1;
+  const truncationNote = [
+    ...(batches.length > 1 ? [`Showing batch 1 of ${batches.length}. All ${fullBytes} bytes were audited.`] : []),
+    preview.truncationNote,
+  ].filter(Boolean).join(' ');
 
   const uploads = Array.isArray(recentUploads)
     ? recentUploads.slice(0, MAX_RECENT_UPLOADS).map((entry) => ({
@@ -688,16 +611,18 @@ export async function buildOutboundInspection({
       connected,
       origin,
       handle,
+      ...(typeof resolvedStatus?.cloudAllowed === 'boolean' ? { cloudAllowed: resolvedStatus.cloudAllowed } : {}),
     },
     audit,
     dryRunPayload: {
       destination: `${origin}/v1/sync/push`,
       bytes: fullBytes,
+      batches: batchSizes,
       dailyUsageCount: dailyUsage.length,
       quotaHourlyCount: quotaHourly.length,
       truncated,
       ...(truncationNote ? { truncationNote } : {}),
-      body,
+      body: preview.body,
     },
     recentUploads: uploads,
   };
@@ -707,15 +632,6 @@ function isAllowedLoopbackHost(host) {
   const match = LOOPBACK_HOST_RE.exec(String(host || '').trim());
   if (!match) return false;
   if (!match[1]) return true;
-  const port = Number(match[1]);
-  return match[1] === String(port) && port >= 1 && port <= 65_535;
-}
-
-function isAllowedLoopbackOrigin(origin, allowedOrigins = null) {
-  if (typeof origin !== 'string' || !origin) return false;
-  if (allowedOrigins && allowedOrigins.has(origin)) return true;
-  const match = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(origin);
-  if (!match) return false;
   const port = Number(match[1]);
   return match[1] === String(port) && port >= 1 && port <= 65_535;
 }
@@ -763,7 +679,7 @@ export async function handleOutboundInspectorRequest(req, res, ctx = {}) {
   }
 
   const origin = req.headers?.origin || '';
-  const allowedOrigins = ctx.allowedOrigins ?? null;
+  let allowedOrigins = ctx.allowedOrigins ?? null;
 
   const remoteAddress = req.socket?.remoteAddress;
   if (!LOCAL_PEERS.has(remoteAddress) || !isAllowedLoopbackHost(req.headers?.host)) {
@@ -784,6 +700,7 @@ export async function handleOutboundInspectorRequest(req, res, ctx = {}) {
     return false;
   }
 
+  if (allowedOrigins && origin === url.origin) allowedOrigins = new Set([url.origin]);
   const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').toLowerCase();
   if ((origin && !isAllowedLoopbackOrigin(origin, allowedOrigins)) || secFetchSite === 'cross-site') {
     sendJson(res, 403, { error: 'origin_not_allowed' }, '', allowedOrigins);
@@ -809,6 +726,8 @@ export async function handleOutboundInspectorRequest(req, res, ctx = {}) {
       stateFile: ctx.stateFile ?? null,
       readLocalLeagueRows: ctx.readLocalLeagueRows ?? null,
       readLocalQuotaHourly: ctx.readLocalQuotaHourly ?? null,
+      includeQuota: url.searchParams.has('includeQuota')
+        ? url.searchParams.get('includeQuota') === '1' : ctx.includeQuota,
       cloudSyncStatus: ctx.getCloudSyncStatus ?? ctx.cloudSyncStatus ?? null,
       recentUploads:
         typeof ctx.getRecentUploads === 'function' ? ctx.getRecentUploads() : (ctx.recentUploads ?? null),
@@ -904,9 +823,11 @@ export function formatOutboundInspection(report, { source = 'offline', collector
   const dryRun = report?.dryRunPayload ?? {};
   const recent = Array.isArray(report?.recentUploads) ? report.recentUploads : [];
 
-  const syncState = cloud.connected
-    ? `Connected as @${cloud.handle || 'unknown'}`
-    : 'OFF (local only — nothing is sent)';
+  const syncState = cloud.cloudAllowed === false
+    ? 'PAUSED (privacy settings — nothing is sent)'
+    : cloud.connected
+      ? `Connected as @${cloud.handle || 'unknown'}`
+      : 'OFF (local only — nothing is sent)';
 
   const sourceLine =
     source === 'collector'

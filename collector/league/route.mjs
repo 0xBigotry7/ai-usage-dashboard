@@ -1,3 +1,4 @@
+import { networkPolicy } from '../network-policy.mjs';
 import { clearHistory, completeFrom, retainHistory } from './history.mjs';
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
@@ -16,13 +17,17 @@ import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../sessi
 import { antigravity, kimi } from './local-logs.mjs';
 import { sources, modelBucket, day, periods, merge } from './stats.mjs';
 
-export async function scan(source, env, now = Date.now(), history = false) {
+export async function scan(source, env, now = Date.now(), history = false, {
+  since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
+  calendar = day,
+} = {}) {
   const rows = new Map();
   const league = {
-    since: history ? 0 : Date.parse(periods(now)[2] + '-01'),
+    since,
     partial: false,
     add(session, ms, raw, total, cache, output, write, reasoning, last, reset) {
-      const date = day(ms);
+      if (ms < since || ms > now) return;
+      const date = calendar(ms);
       const modelId = String(raw ?? '')
         .toLowerCase()
         .replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, '');
@@ -77,7 +82,7 @@ export async function scan(source, env, now = Date.now(), history = false) {
   }
   return merge(
     [{ version: 1, rows: [...rows.values()], partial: league.partial }],
-    now,
+    Date.parse(calendar(now)),
   );
 }
 
@@ -92,6 +97,7 @@ const assets = new Map([
   ['world-view.mjs', 'world-view.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
+  ['pricing-core.mjs', 'pricing-core.mjs'],
   ['card.mjs', 'card.mjs'],
   ['titles.mjs', 'titles.mjs'],
   ['share.mjs', 'share.mjs'],
@@ -204,11 +210,17 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const framePorts = [...new Set([3000, Number.isInteger(envPort) && envPort >= 1 && envPort <= 65535 ? envPort : 3000])];
   const dashboards = framePorts.flatMap((port) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
   const frameOrigins = dashboards.join(' ');
+  const { feeds, cloud } = networkPolicy();
+  if (url.pathname === '/league/network' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ feeds, cloud }));
+    return;
+  }
   res.setHeader(
     'Content-Security-Policy',
     url.pathname === '/league/atlas/index.html'
-      ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' https://league-api.sailinglabs.ai; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
-      : `frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`,
+      ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'${feeds ? ' https://league-api.sailinglabs.ai' : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
+      : `frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self'${feeds ? ' https:' : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`,
   );
   // The error is named as the collector's other routes name theirs: "not_found".
   const fail = (status, headers) => {
@@ -256,6 +268,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
   )
     return fail(403);
+  if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
   if (avatar) {
     try {
       const state=await board.command('status');
@@ -454,7 +467,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       settings.mode === 'off' ||
       (process.env.USAGE_HUB_DISABLE_PROVIDERS || '')
         .split(',')
-        .some((id) => id.trim().toLowerCase() === source)
+        .some((id) => [source, configSource].includes(id.trim().toLowerCase()))
     )
       return fail(403);
     const now = Date.now(), all = req.headers['x-league-history'] === 'all';

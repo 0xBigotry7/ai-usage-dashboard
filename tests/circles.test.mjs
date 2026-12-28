@@ -328,7 +328,14 @@ async function circlesPage(t,{rooms={},range='month'}={}){
   t.after(()=>{globalThis.fetch=fetched;delete globalThis.localStorage;});
   const el=(parent,tag,text,cls)=>{const piece=new Piece(tag,text);piece.className=cls;parent.append(piece);return piece;};
   const page={root:new Piece('main'),boards:[],sent:[],saved:()=>JSON.parse(store.get('league/circles/v1'))};
-  page.answer=answer=>{globalThis.fetch=async(url,options)=>{page.sent.push({url,...options});return answer();};};
+  page.policy = { feeds: true, cloud: true };
+  page.answer = answer => {
+    globalThis.fetch = async (url, options) => {
+      if (url === '../network') return Response.json(page.policy);
+      page.sent.push({url, ...options});
+      return answer();
+    };
+  };
   page.press=text=>[page.dialog,page.root].find(x=>x?.find(text)).find(text).onclick();
   page.open=()=>manage({root:page.root,el,div:(p,c)=>el(p,'div',undefined,c),
     btn:(p,text,click,cls)=>Object.assign(el(p,'button',text,cls),{onclick:click}),
@@ -339,6 +346,14 @@ async function circlesPage(t,{rooms={},range='month'}={}){
   return page;
 }
 const json=(body,status=200)=>()=>new Response(JSON.stringify(body),{status});
+
+test('An open circle view checks current privacy consent before sending a membership key',async t=>{
+  const page=await circlesPage(t,{rooms:{open:{title:'Open League',key:'k'}}});
+  page.policy.cloud=false;
+  page.answer(()=>assert.fail('unexpected request'));
+  await page.open();
+  assert.deepEqual(page.sent,[]);
+});
 
 test('A member sees the own row ranked and counted like every other',async t=>{
   const page=await circlesPage(t,{rooms:{open:{title:'Open League',key:'k'}}});

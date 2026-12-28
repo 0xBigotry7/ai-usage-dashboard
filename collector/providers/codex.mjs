@@ -176,11 +176,18 @@ function withTokenEstimates(provider, logEstimates, env) {
 export async function readCodexSessionQuota(env, now = Date.now()) {
   const quota = {};
   const estimates = await estimateCodexSessionLogTokenEstimates(env, now, quota);
-  if (!quota.latest) return null;
-  const windows = quota.latest.windows.filter(w => w.resetsAtMs > now).map(w => ({
+  const windows = (quota.latest?.windows ?? []).filter(w => w.resetsAtMs > now).map(w => ({
     used_percent: w.usedPercent, reset_at: w.resetsAtMs, limit_window_seconds: w.windowSeconds,
   }));
-  if (!windows.length) return null;
+  if (!windows.length) {
+    if (!estimates.length) return null;
+    return withTokenEstimates({
+      id: CODEX.id, name: CODEX.name, shortName: CODEX.shortName, accent: CODEX.accent,
+      state: "ready", updatedAt: new Date(now).toISOString(), windows: [],
+      source: "Local Codex session logs", sourceKind: "session_logs",
+      balance: null, plan: null, message: null,
+    }, estimates, env);
+  }
   const provider = normalizeCodexUsage(
     {
       plan_type: quota.latest.planType ?? null,
@@ -194,7 +201,7 @@ export async function readCodexSessionQuota(env, now = Date.now()) {
 }
 
 export async function collectCodexUsage(env = process.env) {
-  const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+  const codexHome = env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
   const authPath = join(codexHome, "auth.json");
   const updatedAt = new Date().toISOString();
   let logEstimates = [];

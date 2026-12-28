@@ -1,16 +1,49 @@
-# BurnRings Headless Multi-Machine Agent (`burnrings agent`)
+# BurnRings headless agent
 
-Run BurnRings passively on secondary Macs (such as an always-on Mac mini) and headless Linux servers, streaming local CLI token logs and optional read-only quota readings into a single primary BurnRings Hub without ever triggering active Claude Code probes.
+Use `burnrings agent` on a second machine to send local token totals and quota
+readings to a BurnRings collector you control. This route uses a direct
+connection to your Hub. It works without a BurnRings sign-in or any custom
+provider adapter. For two Macs running the desktop app, see
+[account sync](../apps/macos-menu-bar/README.md#settings-in-the-app) instead.
 
----
+## Get started
 
-## Architecture Overview
+1. Run the primary collector. If the Mac app manages it, choose **Cloud Sync**
+   in **Settings › Sync & Privacy** to allow remote cards. Leave provider
+   queries off for a file-only setup.
+2. Set a strong random `USAGE_HUB_FLEET_SECRET` in the primary collector's
+   environment or its owner-only `~/.usage-hub/env` file. Keep your existing
+   entries. Restart the collector or wait for its next settings refresh.
+3. From the secondary machine, open an authenticated SSH tunnel to a trusted
+   primary host. Replace `primary-mac` with its SSH host name. Keep the tunnel
+   open while the agent runs.
 
-- **Primary Hub (`collector/server.mjs`)**: Accepts machine snapshots on `POST /api/fleet/ingest` and serves merged fleet totals + deduplicated quotas on `GET /api/fleet/summary`.
-- **Headless Agent (`burnrings agent`)**: Scans local CLI session logs (`codex`, `claude`, `kimi`, `antigravity`), optionally collects passive/API-key quotas, coalesces bursty limit updates, and pushes snapshots over HTTPS, Tailscale, or an SSH tunnel.
-- **Single-Collector Kernel Lock (`~/.usage-hub/collector-lock.sqlite`)**: Uses Node's built-in `node:sqlite` advisory locking (`BEGIN EXCLUSIVE` for the desktop app, `BEGIN IMMEDIATE` for the headless agent). The lock file is **never unlinked** so inode identity stays intact, and the OS kernel automatically releases the lock on crash or `SIGKILL`. Conflicts fail fast with `COLLECTOR_BUSY` and identify the holding owner (`desktop` vs `agent`).
+```bash
+ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:17322:127.0.0.1:4317 primary-mac
+```
 
----
+4. In another terminal on the secondary machine, preview the data, then
+   configure and test a single upload. These commands limit both log and
+   quota readers to Codex and Antigravity. Enter the shared secret at the
+   hidden prompt and accept passive mode.
+
+```bash
+burnrings agent preview --device studio --clients codex,antigravity --limit-providers codex,antigravity
+burnrings agent setup --hub http://127.0.0.1:17322 --device studio \
+  --clients codex,antigravity --limit-providers codex,antigravity --passive-only
+burnrings agent doctor
+burnrings agent once --passive-only
+```
+
+5. Check the Hub's dashboard for a card labeled **studio**. A quota appears
+   only when the secondary machine has a valid local reading. To keep
+   sending updates, run `burnrings agent run --passive-only`. Stop with Ctrl-C.
+
+The desktop collector and agent use the same SQLite lock in
+`~/.usage-hub/collector-lock.sqlite`. If you see `COLLECTOR_BUSY`, check which
+collector already owns that data directory. Stop one before starting the
+other. Keep the lock file in place. The OS releases the lock on exit.
 
 ## Subcommands
 
@@ -26,7 +59,7 @@ Run BurnRings passively on secondary Macs (such as an always-on Mac mini) and he
 
 ## Configuration Precedence & Flags
 
-Settings resolve in strict order:
+Settings resolve from highest to lowest priority. Changing the Hub URL does not reuse a different Hub's saved secret.
 
 ```text
 CLI flag  >  ENV (BURNRINGS_AGENT_*)  >  ~/.usage-hub/agent-config.json (0600)  >  defaults
@@ -37,14 +70,14 @@ CLI flag  >  ENV (BURNRINGS_AGENT_*)  >  ~/.usage-hub/agent-config.json (0600)  
 | `--hub <url>` | `BURNRINGS_AGENT_HUB` | `null` | Base URL of the primary BurnRings Hub (e.g. `http://127.0.0.1:17322`) |
 | `--secret <token>` | `BURNRINGS_AGENT_SECRET` | `""` | Shared Bearer token for `Authorization: Bearer <token>` |
 | `--device <id>` | `BURNRINGS_AGENT_DEVICE` | sanitized hostname | Unique identifier per machine (e.g. `mac-mini-studio`) |
-| `--clients <csv>` | `BURNRINGS_AGENT_CLIENTS` | `codex,claude,kimi,antigravity` | Local CLI log scanners to include |
+| `--clients <csv>` | `BURNRINGS_AGENT_CLIENTS` | `codex,claude,kimi,antigravity` | Local token logs. Also accepts `opencode`, `gemini-cli`, `qwen-code`, `command-code`. An empty list disables token scans |
 | `--interval <ms>` | `BURNRINGS_AGENT_INTERVAL_MS` | `300000` (5 min) | Periodic fallback rescan interval |
 | `--watch [bool]` | `BURNRINGS_AGENT_WATCH` | `true` | Watch local log roots (`1500ms` debounce); use `--no-watch` to disable |
 | `--limits [bool]` | `BURNRINGS_AGENT_LIMITS` | `true` | Include quota limit collection; `--limits=false` sends `limits: []` |
 | `--limit-providers <csv>` | `BURNRINGS_AGENT_LIMIT_PROVIDERS` | all enabled | Restrict quota collection to specific provider IDs (`""` disables limits) |
 | `--limits-refresh-ms <ms>` | `BURNRINGS_AGENT_LIMITS_REFRESH_MS` | `300000` | Expected refresh period used for provider staleness checks |
-| `--passive-only` | `BURNRINGS_AGENT_PASSIVE_ONLY` | `false` | Hard-block all active Claude Code / Volcengine / Minimax probes |
-| `--sync-session-titles [bool]` | `BURNRINGS_AGENT_SYNC_SESSION_TITLES` | `false` | Opt-in session title sync (stripped unless **both** Hub and agent opt in) |
+| `--passive-only [bool]` | `BURNRINGS_AGENT_PASSIVE_ONLY` | `true` | File-only provider collection. Explicit false permits configured provider APIs and CLIs during `run` or `once` |
+| `--sync-session-titles [bool]` | `BURNRINGS_AGENT_SYNC_SESSION_TITLES` | `false` | Reserved for compatible Hubs. The built-in agent sends counts only and the desktop Hub strips titles |
 | `--config <path>` | `BURNRINGS_AGENT_CONFIG` | `~/.usage-hub/agent-config.json` | Override agent config file path |
 | `--data-dir <path>` | `BURNRINGS_AGENT_DATA_DIR` | `~/.usage-hub` | Directory for `collector-lock.sqlite` and default config |
 | `--once` | — | `false` | Shorthand for `burnrings agent once` |
@@ -52,49 +85,56 @@ CLI flag  >  ENV (BURNRINGS_AGENT_*)  >  ~/.usage-hub/agent-config.json (0600)  
 
 ---
 
-## `--passive-only` Isolation Guarantee (Multi-Mac & Claude Code Safety)
+## What each machine can read
 
-Running active Claude Code probes from multiple Macs against the same subscription can cause competing OAuth token refreshes and strict `429` rate limits. On secondary machines (like a Mac mini), always enable **`--passive-only`** (or `--limits=false`).
+**Preview always stays offline**, including when an older configuration has
+`passiveOnly: false`. It shows local file readings only. An explicitly active
+upload may include additional provider results. Active mode can launch a
+vendor CLI or use its signed-in account. Review older settings before running
+the agent. The agent reads its launch environment and agent configuration,
+independently of the desktop app's connection settings.
 
-When `--passive-only` is set (and automatically whenever `--limits=false`), `buildPassiveSafeEnv` enforces:
+In passive mode, the only outbound upload goes to the configured Hub. The
+agent does not launch a provider program or call a provider API. It reads
+available Codex quota events, Grok Bot personal quotas and AGY status-line
+snapshots. Kimi and Claude require explicitly configured quota snapshots.
+See [passive inputs](../apps/macos-menu-bar/README.md#choose-a-quota-method).
+Token logs alone may have no quota data.
 
-1. `USAGE_HUB_CLAUDE_OAUTH_USAGE="0"` — blocks stored-token OAuth usage requests.
-2. Deletes `USAGE_HUB_CLAUDE_BIN`, `USAGE_HUB_CLAUDE_SIGNIN_DIR`, and `CLAUDE_WEB_COOKIE` — guarantees the agent never spawns `claude` CLI / PTY probes or reads browser cookies.
-3. `USAGE_HUB_DISABLE_ACTIVE_PROBES="1"`, `VOLCENGINE_ALLOW_ACTIVE_PROBE="0"`, and `MINIMAX_ALLOW_MCODE_RENEW="0"`.
-4. Appends `claude` and `claude-fable` to `USAGE_HUB_DISABLE_PROVIDERS` **unless** `USAGE_HUB_CLAUDE_QUOTA_FILE` (a purely local read-only status-line snapshot file) is explicitly configured.
-5. Local CLI session log scanning (`~/.claude/projects`, `~/.codex/sessions`, `~/.kimi-code/sessions`, `~/.gemini/antigravity-cli/conversations`) continues to work read-only with zero network probes.
+- `--clients` controls which token totals are scanned. `--limit-providers`
+  independently controls quota readers before any provider starts. To skip a
+  source entirely, omit it from both lists as in the example above.
+- Use `--limits=false` for token totals alone. For quota readings alone,
+  use `--clients=` and name the quota providers. Codex quotas still require
+  reading local session events.
+- Choose a non-identifying `--device` label. It replaces the hostname in
+  uploads. Each snapshot includes the label, platform, agent runtime flags,
+  UTC day and month totals, daily and per-model counts and estimated costs.
+  It can also include plan, reset, balance and quota readings. It excludes
+  prompts, replies, session IDs and provider credentials.
 
-### Hub Merge Safety Guarantee
+## Reading and protecting the results
 
-- **Usage periods are SUMmed**: `aggregateDevices` sums non-expired `today`, `month`, and `allTime` token/cost/model/client totals across devices while preserving each machine's own timezone date boundaries and unioning `dailyTotals` by `date`.
-- **Stale devices are retained, never deleted**: offline machines remain in `devices[]` with `stale: true` and `ageMs`. Once a stale device's `today` or `month` belongs to a past calendar day/month (`isPeriodExpired`), it is omitted from fleet `today`/`month` rollups while keeping `allTime` and `dailyTotals` intact.
-- **Quotas are NEVER summed**: `aggregateLimits` elects one winner per account identity (`!stale` → status rank → window count → newest `updatedAt`), carries cash `balance` across readings of the same identity, preserves distinct `accountKey` rows for portable providers (`claude`, `codex`, `opencode`, `zai`, `zaiteam`, `deepseek`, `openrouter`, `volcengine`, `alibaba`, `relay`, `antigravity`), and collapses non-portable device-local rows to one best row per provider.
-- **Passive agents never wipe primary quotas**: an agent publishing `limits: []` or `needs_configuration` / `disabled` with zero windows can never overwrite or clear the primary Mac's live or retained quota card.
-
----
-
-## Transport & Security
-
-- **Ingest Security**:
-  - When a shared `secret` is configured on the Hub, `POST /api/fleet/ingest` requires a timing-safe `Authorization: Bearer <secret>` header (`401` otherwise).
-  - When no `secret` is configured, ingest is strictly restricted to loopback peers (`127.0.0.1` / `::1`).
-  - Payloads are capped at **2 MiB** (`413` on overflow), parsed safely against prototype pollution, and uploads use `redirect: "error"` with a `15s` timeout so Bearer credentials are never forwarded across redirects.
-- **Option A — SSH Local Port Forward (zero exposed Hub ports)**:
-  ```bash
-  # On the secondary Mac mini / Linux box, tunnel local 17322 -> primary Mac's 4317
-  ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes \
-    -L 127.0.0.1:17322:127.0.0.1:4317 primary-mac
-
-  # Preview locally first (outputs JSON only)
-  burnrings agent preview --passive-only
-
-  # Run agent against the tunneled Hub
-  burnrings agent run --hub http://127.0.0.1:17322 --device mac-mini --passive-only
-  ```
-- **Option B — Tailscale (`100.64.0.0/10` / `.ts.net`)**:
-  - Configure a strong shared secret on both Hub and agent (`BURNRINGS_AGENT_SECRET`), then point `--hub` to the primary Mac's Tailscale address (e.g. `http://macbook-pro.tailnet.ts.net:4317` or an HTTPS reverse proxy).
-
----
+- `GET /api/fleet/summary` lists reporting agents and aggregate token totals.
+  The Hub's own usage stays separate. Quotas are never added together.
+  The summary chooses one best reading per supported account identity.
+  The dashboard shows fresh readings per device with distinct labels because
+  an account on one machine may differ from the default on another.
+- Device reports are **in memory**. After a Hub restart, wait for the next
+  agent upload or run `agent once` on a stopped agent. Stale devices remain
+  visible in the summary until restart. Old day and month totals expire.
+  The Hub never republishes agent cards as local history or cloud usage.
+- The built-in Hub accepts requests only on loopback, even if a different
+  bind address is configured. Keep it private. If using a proxy, expose only
+  the required fleet endpoints over HTTPS with access control on both
+  endpoints. Direct remote HTTP is refused. A local port forward works with
+  an SSH connection over a private network too.
+- `POST /api/fleet/ingest` accepts up to 2 MiB. With a secret configured,
+  uploads and agent checks require the matching Bearer token. The local
+  dashboard can read the summary without it. Without a secret, other local
+  processes can also submit readings. Agent requests time out after 15 seconds
+  and never follow redirects. Avoid putting secrets in command arguments,
+  service definitions or shared logs.
 
 ## Service Managers
 
@@ -123,10 +163,6 @@ When `--passive-only` is set (and automatically whenever `--limits=false`), `bui
   <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
-  <key>StandardOutPath</key>
-  <string>/tmp/burnrings-agent.out.log</string>
-  <key>StandardErrorPath</key>
-  <string>/tmp/burnrings-agent.err.log</string>
 </dict>
 </plist>
 ```

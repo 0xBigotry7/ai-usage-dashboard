@@ -33,9 +33,10 @@ flowchart LR
 The registry holds Codex, Claude Code (plus its Fable limit), Grok Build,
 Antigravity, Kimi Code, OpenCode Go, GitHub Copilot AI Credits, OpenAI
 Organization Usage, OpenRouter, DeepSeek balance, and a hand-kept Meta Muse
-snapshot. The README's table says how each one gets its numbers. An optional
-adapter is enabled only when its local configuration exists, and a new adapter
-needs no UI change when it follows the normalized schema.
+snapshot. Z.AI, MiniMax, Volcengine, Alibaba and Relay have their own setup
+flows. OpenCode, Gemini CLI, Qwen Code and Command Code can also report local
+tokens without a subscription reading. The [provider guide](provider-development.md)
+lists the contracts for a new source.
 
 Each adapter runs on its own clock in `collector/provider-refresh.mjs`: at most
 one request every five minutes, one quick retry after a transient failure (not
@@ -76,6 +77,20 @@ Limits on the same allowance share a pool; a second allowance inside the plan
 is a second pool. A limit that is read separately, such as Claude's Fable, joins
 its plan's card and its own source is marked `mergedInto`.
 
+### Permissions and data flow
+
+`NetworkConsent.swift` writes the effective Mac mode and vendor permission to a
+separate file before reflecting the change in settings. `network-policy.mjs`
+rechecks the file at dispatch and the server watches it to cancel background
+work. An invalid managed policy is offline. See [configuration](configuration.md)
+for standalone CLI behavior. A desktop collector and a headless agent cannot
+own the same data directory at the same time.
+
+`collector/league/pricing-core.mjs` is shared by Node, BurnBoard and the Atlas
+WebView. The payback calculation reads current local calendar month logs and
+matches priced usage with the corresponding configured fees. The quota period,
+a rolling seven-day total and the local calendar month are separate measures.
+
 ### Local collector
 
 `collector/server.mjs`:
@@ -84,8 +99,12 @@ its plan's card and its own source is marked `mergedInto`.
   not loopback (`127.0.0.1`, `localhost`, or `[::1]`);
 - refreshes adapters concurrently;
 - serves the routes below;
-- stores normalized history in `~/.usage-hub/usage.db`, pruning rows older
-  than 31 days;
+- stores normalized history in `~/.usage-hub/usage.db`, compacting samples older
+  than 31 days and preserving reset and currency boundaries. Bounded retention
+  is optional. A local observation timestamp marks eligible primary samples.
+  Pre-upgrade and remote readings keep their history without being shared.
+- adds cloud and headless device cards only to the local usage, refresh and
+  widget responses. These projections never enter spend, export or history.
 - optionally pushes a sanitized snapshot to an HTTPS endpoint;
 - optionally merges additional sanitized providers from the hosted dashboard;
 - exits when the macOS app that started it is gone, so that a later launch
@@ -286,8 +305,7 @@ The Cloudflare deployment uses:
 - D1 for current provider rows and bounded history.
 
 The ingest route stores providers independently, so collectors can update at
-different times. Both ingest and local history keep only the most recent 31
-days of samples; older rows are pruned automatically. The `/api/history`
+different times. Hosted ingest prunes samples older than 31 days. Local SQLite keeps compacted history by default. The `/api/history`
 response includes a `truncated` flag that is true when a limit cut off older
 points within the requested range: 150,000 stored samples read, or 20,000 points
 returned. Samples older than 48 hours are first averaged by the hour.

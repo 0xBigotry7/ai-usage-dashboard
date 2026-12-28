@@ -326,6 +326,20 @@ export const cardWords = (t) => ({
   seal: t('Seriously assessed', '已严肃鉴定'),
 });
 
+// A poster can circulate independently of the report. Keep the currency
+// explicit and avoid exposing a fee (even indirectly through a multiplier).
+const usd = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+const amountUsd = amount => amount > 0 && amount < 0.01 ? '< USD 0.01' : 'USD ' + usd.format(amount);
+export function valueNote(report, t) {
+  if (!report?.total || report.partial || report.priced !== report.total ||
+      !Number.isFinite(report.value)) return null;
+  const api = (report.value > 0 && report.value < 0.01 ? 'API ' : 'API ≈ ') + amountUsd(report.value);
+  const net = report.netCacheSavingsUsd;
+  if (!Number.isFinite(net) || !net) return api;
+  const label = net > 0 ? t('Net cache savings', '缓存净节省') : t('Net cache cost', '缓存净成本');
+  return api + ' · ' + label + ' ' + amountUsd(Math.abs(net));
+}
+
 /**
  * Draws one card. `data`: total, start and span (days) of the period, days as
  * [date, tokens], models as { name, tokens } from most to least, badges as six
@@ -450,7 +464,7 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
     bar(x, y - models.size * 0.45, models.length, LINE);
     bar(x, y - models.size * 0.45, Math.max(8, models.length * share), tier.ink[i]);
     write(count + (eastern[language] ? ' ' : '') + countUnit, right - models.size * 2.95, y, models.size, { weight: 600, align: 'right' });
-    write(Math.floor(share * 100) + '%', right, y, models.size - 2, { color: SOFT, align: 'right' });
+    write(Math.floor(model.tokens * 100 / data.total) + '%', right, y, models.size - 2, { color: SOFT, align: 'right' });
   });
 
   const cell = shape.column / 6;
@@ -466,7 +480,11 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
   write(level, right, footY, footSize, { color: tier.ink[0], align: 'right' });
   const days = [words.days.replace('#', data.activeDays), words.run.replace('#', data.run)];
   const foot = [...(data.note ? [data.note] : days), data.partial && words.partial].filter(Boolean).join(' · ');
-  write(foot, margin, footY, footSize, { color: SOFT, room: shape.column - context.measureText(level).width - 40 });
+  write(foot, margin, footY, data.note ? footSize + 4 : footSize, {
+    color: data.note ? INK : SOFT,
+    weight: data.note ? 600 : 500,
+    room: shape.column - context.measureText(level).width - 40,
+  });
 
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', [data.title, data.period, data.total.toLocaleString('en-US') + ' ' + words.caption, data.sample && words.sample, compare, verdict && `${verdict.label}: ${verdict.name}. ${verdict.line}`, level, foot].filter(Boolean).join(' · '));

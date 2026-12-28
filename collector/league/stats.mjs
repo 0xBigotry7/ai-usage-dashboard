@@ -1,14 +1,8 @@
-// USD per million tokens. Reference scenario: standard short context,
-// 5-minute Claude and 30-minute GPT-6.2 cache writes. Unknown models never inherit a family price.
-export const rates = new Map([
-  ['gpt-5.2-codex', [1.75, 0.175, 14, 0]],
-  ['gpt-5.4', [2.5, 0.25, 15, 0]],
-  ['gpt-5.5', [5, 0.5, 30, 0]],
-  ['gpt-6.2-sol', [2, 0.1, 10, 2.5]],
-  ['claude-sonnet-4-5', [3, 0.3, 15, 3.75]],
-  ['claude-sonnet-4-6', [3, 0.3, 15, 3.75]],
-  ['claude-opus-4-6', [5, 0.5, 25, 6.25]],
-]);
+import {
+  ARCHIVED_MODEL_PRICING, BASELINE_MODEL_PRICING, MODEL_ALIASES,
+  standardCacheSavings, standardCostUsd, standardRates,
+} from './pricing-core.mjs';
+
 export const sources = {
   codex: 'Codex',
   claude: 'Claude Code',
@@ -38,8 +32,43 @@ const published = [
 export function modelBucket(id) {
   if (typeof id !== 'string') return 'other';
   const name = id.toLowerCase().replace(/^kimi-code\/k/, 'kimi-k');
-  return rates.has(name) || published.some((form) => form.test(name)) ? name : 'other';
+  return published.some((form) => form.test(name)) ? name : 'other';
 }
+// Only exact public names and declared aliases can get a price on a report.
+// The catalog must never widen the set of names allowed onto the wire.
+const catalog = { ...ARCHIVED_MODEL_PRICING, ...BASELINE_MODEL_PRICING };
+const prices = new Map();
+export const rates = new Map();
+for (const name of new Set([...Object.keys(catalog), ...Object.keys(MODEL_ALIASES)])) {
+  if (modelBucket(name) !== name) continue;
+  const pricing = catalog[MODEL_ALIASES[name] ?? name];
+  if (!pricing) continue;
+  prices.set(name, { pricing, standard: standardRates(pricing) });
+  rates.set(name, [pricing.input, pricing.cacheRead, pricing.output, pricing.cacheWrite]);
+}
+
+// A missing split (or a write for a model without a write rate) is not free.
+export function priceRow(row) {
+  const match = prices.get(row.model);
+  if (!match || row.cache == null || row.output == null || row.write == null ||
+      (row.write > 0 && !match.pricing.cacheWrite) ||
+      (row.cache > 0 && match.pricing.cacheRead == null)) return null;
+  const buckets = {
+    input: row.total - row.cache - row.output - row.write,
+    outputBillable: row.output,
+    cacheRead: row.cache,
+    cacheWrite: row.write,
+    cacheWrite5m: row.write,
+    cacheWrite1h: 0,
+    cacheReported: true,
+  };
+  if (buckets.input < 0) return null;
+  return {
+    costUsd: standardCostUsd(buckets, match.standard),
+    netCacheSavingsUsd: standardCacheSavings(buckets, match.pricing).netCacheSavingsUsd,
+  };
+}
+
 // A nickname or circle name as it is kept, or null: letters and digits of any
 // script with the marks that belong to them (Thai and Hindi vowels, an accent
 // typed apart), and the punctuation names are written with. Letters that show
@@ -141,12 +170,16 @@ export function summarize(file, period) {
     write = 0,
     known = 0,
     value = 0,
+    netCacheSavingsUsd = 0,
     priced = 0;
   const active = new Set();
   const bySource = Object.fromEntries(Object.keys(sources).map(id => [id, 0]));
   const byModel = {};
   for (const r of file.rows) {
-    if (!r.date.startsWith(period)) continue;
+    const included = typeof period === 'string'
+      ? r.date.startsWith(period)
+      : r.date >= period.start && r.date <= period.end;
+    if (!included) continue;
     active.add(r.date);
     total += r.total;
     if (!Number.isSafeInteger(total))
@@ -158,15 +191,12 @@ export function summarize(file, period) {
     cache += r.cache;
     output += r.output;
     write += r.write;
-    const rate = rates.get(r.model);
-    if (!rate || (r.write > 0 && !rate[3])) continue;
+    const price = priceRow(r);
+    if (!price) continue;
     priced += r.total;
-    value +=
-      ((r.total - r.cache - r.output - r.write) * rate[0] +
-        r.cache * rate[1] +
-        r.output * rate[2] +
-        r.write * rate[3]) /
-      1e6;
+    value += price.costUsd;
+    if (price.netCacheSavingsUsd === null) netCacheSavingsUsd = null;
+    else if (netCacheSavingsUsd !== null) netCacheSavingsUsd += price.netCacheSavingsUsd;
   }
   return {
     period,
@@ -177,6 +207,7 @@ export function summarize(file, period) {
     known,
     priced,
     value,
+    netCacheSavingsUsd: priced ? netCacheSavingsUsd : null,
     bySource,
     byModel,
     days: active.size,

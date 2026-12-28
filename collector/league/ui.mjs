@@ -2,7 +2,7 @@ import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import {awards, showAwards} from './awards.mjs';
 import { compact, sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
-import { cardWords, drawCard } from './card.mjs';
+import { cardWords, drawCard, valueNote } from './card.mjs';
 import { median, titlesOf, titleWords, unread, withImports } from './titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from './share.mjs';
 import { chosenLanguage, languageMenu, pickLanguage, single, translator, written } from './atlas/language.mjs';
@@ -175,10 +175,8 @@ function weekly() {
 }
 // What the last line says instead of the active days.
 function cardNote() {
-  const daily = report.period.length > 7, fee = monthlyFee();
-  if ($('focus').value === 'value')
-    return t('About # at list prices', '按目录价约 #').replace('#', money(report.value)) +
-      (!daily && fee > 0 ? ' · ' + t('#× the fee', '月费的 # 倍').replace('#', (report.value / fee).toFixed(2)) : '');
+  const daily = report.period.length > 7;
+  if ($('focus').value === 'value') return valueNote(report, t);
   if ($('focus').value === 'benchmark')
     return daily
       ? t('About # · median $29 · Viberank 2026', '约 # · 中位数 $29 · Viberank 2026').replace('#', money(report.value))
@@ -217,8 +215,7 @@ function drawPoster() {
 }
 function paint() {
   const focus = $('focus');
-  focus.options[1].disabled =
-    report.partial || !report.total || report.priced !== report.total;
+  focus.options[1].disabled = !valueNote(report, t);
   focus.options[2].disabled =
     report.partial ||
     !report.total ||
@@ -232,7 +229,7 @@ function paint() {
     sample
       ? t('Sample watermark included. No ranking.', '带有示例水印。不含排名。')
       : focus.value === 'value'
-        ? t('This card can reveal your fee through the multiplier.', '这张卡片上的倍数可能让人推算出你的月费。')
+        ? t('All tokens priced in USD. Fee and multiplier stay private.', '全部 Token 均已按美元估价。卡片不含月费和倍数。')
         : t('Only the preview is shared. No account details.', '分享的只有这张预览图，不含账号信息。'),
   );
 }
@@ -416,6 +413,7 @@ $('files').onclick = () => modal('transfer');
 $('close').onclick = () => $('sheet').close();
 for (const cancel of document.querySelectorAll('.cancel')) cancel.onclick = $('close').onclick;
 $('demo').onclick = () => {
+  $('focus').value = 'raw';
   sample = !sample;
   put('notice', '');
   render();
@@ -432,18 +430,19 @@ $('clear').onclick = () => {
   render();
 };
 try {
-  $('keepHistory').checked = localStorage.getItem('league-keep-history') !== 'off';
+  $('keepHistory').checked = localStorage.getItem('league-keep-history') === 'on';
 } catch { $('keepHistory').checked = false; }
 $('keepHistory').onchange = () => {
   try { localStorage.setItem('league-keep-history', $('keepHistory').checked ? 'on' : 'off'); }
   catch { /* Only apply the current selection. */ }
 };
 // Reading and deleting both need a tool to work on.
-const selectedSources = () => Object.keys(labels).filter((id) => $(id).checked);
+const sourceInputs = Object.keys(labels).map($).filter((input) => input?.type === 'checkbox');
+const selectedSources = () => sourceInputs.filter((input) => input.checked).map((input) => input.id);
 function offerSources() {
   $('read').disabled = $('eraseHistory').disabled = !selectedSources().length;
 }
-for (const id of Object.keys(labels)) $(id).onchange = offerSources;
+for (const input of sourceInputs) input.onchange = offerSources;
 offerSources();
 $('eraseHistory').onclick = async () => {
   const selected = selectedSources(), names = selected.map((id) => labels[id]).join(', ');
@@ -507,6 +506,7 @@ $('read').onclick = async () => {
     local.completeSince = completeSince;
     // The first day a read without full history covers.
     local.since = all ? undefined : periods(Date.now())[2] + '-01';
+    $('focus').value = 'raw';
     sample = false;
     scanned = true;
     render();
@@ -564,6 +564,7 @@ $('import').onchange = async (e) => {
     const combined = merge([local, next]);
     for (const period of current) summarize(combined, period);
     imported = next;deviceNumber+=reports.length;
+    $('focus').value = 'raw';
     sample = false;
     render();
     put(
@@ -629,6 +630,8 @@ async function request(server, method, body, tier) {
   const controller = new AbortController();
   community.add(controller);
   try {
+  const policy = await fetch('./network', {cache:'no-store', credentials:'omit'}).then(r => r.json());
+  if (!(method === 'GET' && !token ? policy.feeds : policy.cloud)) throw Error();
   const res = await fetch(server + '/v1/league' + query, {
     method,
     headers,

@@ -1,6 +1,6 @@
 {
   "name": "burnrings",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "BurnRings — local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.",
   "license": "MIT",
   "bin": {
@@ -60,6 +60,8 @@
     "collector/league/index.html",
     "collector/league/install-qr.png",
     "collector/league/local-logs.mjs",
+    "collector/league/pricing-core.mjs",
+    "collector/league/month.mjs",
     "collector/league/route.mjs",
     "collector/league/share.mjs",
     "collector/league/stats.mjs",
@@ -73,6 +75,7 @@
     "collector/local-token-logs.mjs",
     "collector/muse-form.mjs",
     "collector/orca-antigravity.mjs",
+    "collector/network-policy.mjs",
     "collector/outbound-inspector.mjs",
     "collector/outbound-snapshot.mjs",
     "collector/pricing.mjs",

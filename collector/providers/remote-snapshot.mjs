@@ -23,7 +23,9 @@ const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
 // One limit for the whole exchange. A timer cleared as soon as the headers are
 // in would leave a stalled body holding up every other source's refresh.
 // Redirects are never followed so view codes and session cookies cannot leak.
+import { networkPolicy } from "../network-policy.mjs";
 function timedFetch(url, options) {
+  if (!networkPolicy().cloud) throw new Error("offline");
   return fetch(url, {
     ...options,
     redirect: "manual",

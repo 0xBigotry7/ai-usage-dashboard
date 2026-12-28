@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { isolateRelayOverrides } from "./private-env.mjs";
 import sources from "./desktop-sources.json" with { type: "json" };
 
 const catalog = new Map(sources.map(source => [source.id, source]));
@@ -123,6 +124,7 @@ export function sourceConfiguration(id, desktop, base) {
       if (kind === "toggle") overrides[key] = value === "1" ? "1" : "0";
       else if (typeof value === "string" && value.trim()) overrides[key] = value.trim();
     }
+    if (id === "relay") isolateRelayOverrides(overrides);
     if (id === "claude-fable") overrides.USAGE_HUB_CLAUDE_OAUTH_USAGE = "1";
   }
   // Fable is read with Claude's own account query, so it follows Claude: not
@@ -189,7 +191,10 @@ export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = n
     const expiry = windowExpiry(window);
     if (expiry <= now) continue;
     const readAt = Date.parse(provider.updatedAt);
-    const staleAfter = provider.id.startsWith("claude") ? CLAUDE_STALE_AFTER_MS : STALE_AFTER_MS;
+    const remoteTTL = provider.sourceKind === "remote_snapshot" && provider.attentionAfterSeconds;
+    const staleAfter = Number.isFinite(remoteTTL) && remoteTTL > 0
+      ? Math.min(7200, remoteTTL) * 1000
+      : provider.id.startsWith("claude") ? CLAUDE_STALE_AFTER_MS : STALE_AFTER_MS;
     const ages = provider.sourceKind !== "manual";
     const staleAt = Math.min(
       ages && Number.isFinite(readAt) ? readAt + staleAfter : Infinity,

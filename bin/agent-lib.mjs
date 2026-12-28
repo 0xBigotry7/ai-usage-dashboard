@@ -2,8 +2,8 @@
  * Headless Multi-Machine Agent (`burnrings agent`) library.
  *
  * Allows secondary Macs and Linux servers to passively collect local CLI token
- * logs (and optional read-only quota readings) and push them to a primary
- * BurnRings Hub without ever triggering active Claude Code probes.
+ * logs and quota readings and push them to a primary BurnRings Hub.
+ * Active provider requests require an explicit opt-in.
  *
  * Subcommands:
  *   setup    Interactive TTY wizard that verifies Hub reachability and saves
@@ -28,10 +28,12 @@ import {
   createLimitsUploadBatcher,
   DEFAULT_LIMITS_MAX_WAIT_MS,
   DEFAULT_LIMITS_QUIET_MS,
+  validateAndSanitizeLimits,
 } from "../collector/fleet-merge.mjs";
 import { claudeProjectsDir } from "../collector/claude-session-log.mjs";
 import { scan as scanLeagueClient } from "../collector/league/route.mjs";
-import { rates as MODEL_RATES } from "../collector/league/stats.mjs";
+import { priceRow, sources as logSources } from "../collector/league/stats.mjs";
+import { commandCodeProjectsDir, geminiCliTmpDir, opencodePrimaryDataDir, qwenCodeProjectsDir } from "../collector/cli-log-parsers.mjs";
 import { antigravityConversationsDir, kimiSessionsDir } from "../collector/local-token-logs.mjs";
 import { withoutLocalDetails } from "../collector/outbound-snapshot.mjs";
 import { collectLocalProviders } from "../collector/providers/index.mjs";
@@ -47,7 +49,8 @@ export const AGENT_CONFIG_FILENAME = "agent-config.json";
 
 const MIN_INTERVAL_MS = 1_000;
 const MAX_CONFIG_FILE_BYTES = 256 * 1024;
-const SUPPORTED_CLIENTS = new Set(DEFAULT_AGENT_CLIENTS);
+const SUPPORTED_CLIENTS = new Set(Object.keys(logSources));
+const MAX_TIMER_MS = 2_147_483_647;
 const DEVICE_ID_SANITIZE_RE = /[^A-Za-z0-9._-]+/g;
 
 const VALUE_OPTIONS = new Set([
@@ -85,15 +88,15 @@ function parsePositiveInt(raw, flagName) {
     return { error: `${flagName} must be a whole number of milliseconds, not "${raw}".` };
   }
   const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < MIN_INTERVAL_MS) {
-    return { error: `${flagName} must be at least ${MIN_INTERVAL_MS}ms, not "${raw}".` };
+  if (!Number.isSafeInteger(value) || value < MIN_INTERVAL_MS || value > MAX_TIMER_MS) {
+    return { error: `${flagName} must be between ${MIN_INTERVAL_MS} and ${MAX_TIMER_MS}ms.` };
   }
   return { value };
 }
 
 function parseCsvList(raw) {
   if (Array.isArray(raw)) {
-    return raw.map((item) => String(item).trim().toLowerCase()).filter(Boolean);
+    return [...new Set(raw.map((item) => String(item).trim().toLowerCase()).filter(Boolean))];
   }
   if (typeof raw !== "string") return [];
   const trimmed = raw.trim();
@@ -141,7 +144,7 @@ Subcommands:
   doctor     Read-only check of local log sources, passive safety, and Hub auth.
   run        Continuous foreground daemon (FS watcher + periodic fallback scan).
   once       Single scan + upload + exit (for cron).
-  preview    Print one JSON snapshot to stdout only (no upload, no disk writes).
+  preview    Print a file-only JSON snapshot (no network access or disk writes).
 
 Options:
   --hub <url>                 Primary BurnRings Hub base URL.
@@ -153,7 +156,8 @@ Options:
   --limits [bool]             Collect local/API quota limits (default: true).
   --limit-providers <csv>     Allowlist of quota providers ("" disables limits).
   --limits-refresh-ms <ms>    Expected limits refresh period in ms (default: 300000).
-  --passive-only              Hard-disable active Claude Code/Volcengine/Minimax probes.
+  --passive-only [bool]       Read local files only (default: true). Use false to
+                              allow active provider requests in run/once.
   --sync-session-titles [b]   Opt in to syncing session titles (default: false).
   --config <path>             Path to agent-config.json.
   --data-dir <path>           Directory for collector lock and config.
@@ -255,7 +259,7 @@ export function parseAgentArgs(argv = []) {
       if (VALUE_OPTIONS.has(name)) {
         let rawValue = inlineValue;
         if (rawValue === undefined) {
-          if (i + 1 >= args.length) {
+          if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
             return fail(`Option --${name} requires a value.`);
           }
           rawValue = args[i + 1];
@@ -442,19 +446,14 @@ export async function resolveAgentConfig(flags = {}, env = process.env, fileConf
 
   const saved = fileConfigOverride ?? (await loadAgentConfigFile(configPath));
 
-  const hubUrl =
-    flags.hubUrl ??
-    (env?.BURNRINGS_AGENT_HUB?.trim() || env?.BURNRINGS_AGENT_HUB_URL?.trim() || undefined) ??
-    (typeof saved.hubUrl === "string" && saved.hubUrl.trim() ? saved.hubUrl.trim() : undefined) ??
-    null;
-
-  const secret =
-    flags.secret ??
-    (env?.BURNRINGS_AGENT_SECRET !== undefined && env.BURNRINGS_AGENT_SECRET !== ""
-      ? env.BURNRINGS_AGENT_SECRET
-      : undefined) ??
-    (typeof saved.secret === "string" && saved.secret !== "" ? saved.secret : undefined) ??
-    "";
+  const savedHub = typeof saved.hubUrl === "string" ? saved.hubUrl.trim() : "";
+  const envHub = env?.BURNRINGS_AGENT_HUB?.trim() || env?.BURNRINGS_AGENT_HUB_URL?.trim();
+  const hubUrl = flags.hubUrl ?? (envHub || savedHub || null);
+  // Never take a saved credential to a different destination. A command
+  // that changes the Hub must also supply a secret for that Hub.
+  const savedSecret = savedHub === hubUrl && typeof saved.secret === "string" ? saved.secret : "";
+  const envSecret = !envHub || envHub === hubUrl ? env?.BURNRINGS_AGENT_SECRET : undefined;
+  const secret = flags.secret ?? envSecret ?? savedSecret;
 
   const deviceId =
     flags.deviceId ??
@@ -472,7 +471,7 @@ export async function resolveAgentConfig(flags = {}, env = process.env, fileConf
     flags.intervalMs ??
     envPositiveInt(env, "BURNRINGS_AGENT_INTERVAL_MS") ??
     envPositiveInt(env, "BURNRINGS_AGENT_INTERVAL") ??
-    (typeof saved.intervalMs === "number" && saved.intervalMs >= MIN_INTERVAL_MS
+    (typeof saved.intervalMs === "number" && saved.intervalMs >= MIN_INTERVAL_MS && saved.intervalMs <= MAX_TIMER_MS
       ? Math.round(saved.intervalMs)
       : undefined) ??
     DEFAULT_AGENT_INTERVAL_MS;
@@ -498,7 +497,7 @@ export async function resolveAgentConfig(flags = {}, env = process.env, fileConf
   const limitsRefreshMs =
     flags.limitsRefreshMs ??
     envPositiveInt(env, "BURNRINGS_AGENT_LIMITS_REFRESH_MS") ??
-    (typeof saved.limitsRefreshMs === "number" && saved.limitsRefreshMs >= MIN_INTERVAL_MS
+    (typeof saved.limitsRefreshMs === "number" && saved.limitsRefreshMs >= MIN_INTERVAL_MS && saved.limitsRefreshMs <= MAX_TIMER_MS
       ? Math.round(saved.limitsRefreshMs)
       : undefined) ??
     DEFAULT_AGENT_LIMITS_REFRESH_MS;
@@ -507,7 +506,7 @@ export async function resolveAgentConfig(flags = {}, env = process.env, fileConf
     flags.passiveOnly ??
     envBoolean(env, "BURNRINGS_AGENT_PASSIVE_ONLY") ??
     (typeof saved.passiveOnly === "boolean" ? saved.passiveOnly : undefined) ??
-    false;
+    true;
 
   const syncSessionTitles =
     flags.syncSessionTitles ??
@@ -530,17 +529,6 @@ export async function resolveAgentConfig(flags = {}, env = process.env, fileConf
     passiveOnly,
     syncSessionTitles,
   };
-}
-
-function computeRowCostUsd(row) {
-  const rate = MODEL_RATES.get(row.model);
-  if (!rate) return 0;
-  const [inputRate, cacheRate, outputRate, writeRate] = rate;
-  const cache = row.cache ?? 0;
-  const output = row.output ?? 0;
-  const write = row.write ?? 0;
-  const input = Math.max(0, row.total - cache - output - write);
-  return (input * inputRate + cache * cacheRate + output * outputRate + write * writeRate) / 1_000_000;
 }
 
 function formatDeviceCalendarDate(ms, timezone) {
@@ -622,16 +610,16 @@ function normalizeProviderCardToLimitRow(card, limitsRefreshMs) {
     provider: split.base,
     accountKey: card.accountKey ?? split.key ?? null,
     status: card.status ?? card.state ?? "needs_configuration",
+    shortName: card.shortName,
+    accent: card.accent,
+    billing: card.billing,
     plan: typeof card.plan === "string" ? card.plan : null,
     source: typeof card.source === "string" ? withoutLocalDetails(card.source) : null,
     sourceKind: typeof card.sourceKind === "string" ? card.sourceKind : null,
-    updatedAt: card.updatedAt ?? new Date().toISOString(),
+    updatedAt: card.updatedAt ?? null,
     windows: Array.isArray(card.windows) ? card.windows : [],
     balance: card.balance ?? null,
     refreshMs: limitsRefreshMs,
-    ...(typeof card.message === "string" && card.message.trim()
-      ? { message: withoutLocalDetails(card.message) }
-      : {}),
   };
 }
 
@@ -645,7 +633,7 @@ export async function buildAgentSnapshot(options = {}) {
     : Date.now();
   const deviceHost = typeof options.hostname === "string" && options.hostname.trim()
     ? options.hostname.trim()
-    : hostname();
+    : options.deviceId?.trim() || hostname();
   const deviceId = typeof options.deviceId === "string" && options.deviceId.trim()
     ? options.deviceId.trim()
     : defaultDeviceId(deviceHost);
@@ -658,13 +646,13 @@ export async function buildAgentSnapshot(options = {}) {
     typeof options.timezone === "string" && options.timezone.trim()
       ? options.timezone.trim()
       : "UTC";
-  const clients = Array.isArray(options.clients) && options.clients.length > 0
-    ? options.clients.filter((c) => SUPPORTED_CLIENTS.has(c))
+  const clients = Array.isArray(options.clients)
+    ? parseCsvList(options.clients).filter((c) => SUPPORTED_CLIENTS.has(c))
     : [...DEFAULT_AGENT_CLIENTS];
   const limitsEnabled =
     options.limits !== false &&
     !(Array.isArray(options.limitProviders) && options.limitProviders.length === 0);
-  const passiveOnly = Boolean(options.passiveOnly);
+  const passiveOnly = options.passiveOnly !== false || !limitsEnabled;
   const limitsRefreshMs = options.limitsRefreshMs ?? DEFAULT_AGENT_LIMITS_REFRESH_MS;
   const intervalMs = options.intervalMs ?? options.syncUploadIntervalMs ?? DEFAULT_AGENT_INTERVAL_MS;
   const syncSessionTitles = Boolean(options.syncSessionTitles);
@@ -675,7 +663,7 @@ export async function buildAgentSnapshot(options = {}) {
   });
 
   const scanClient = options.scanClient ?? ((client, env, ts) => scanLeagueClient(client, env, ts, true));
-  const collectLimits = options.collectLimits ?? (async (env) => collectLocalProviders(env, { quiet: true }));
+  const collectLimits = options.collectLimits ?? collectLocalProviders;
   const logWarn = options.onWarn ?? (() => {});
 
   const todayDate = formatDeviceCalendarDate(nowMs, timezone);
@@ -695,7 +683,7 @@ export async function buildAgentSnapshot(options = {}) {
       const rows = Array.isArray(result?.rows) ? result.rows : [];
       for (const row of rows) {
         if (!row || typeof row !== "object" || typeof row.date !== "string") continue;
-        const costUsd = computeRowCostUsd(row);
+        const costUsd = priceRow(row)?.costUsd ?? 0;
         addRowToPeriod(allTime, row, costUsd, allTimeSessions);
         if (row.date.slice(0, 7) === currentMonth) {
           addRowToPeriod(month, row, costUsd, monthSessions);
@@ -728,18 +716,28 @@ export async function buildAgentSnapshot(options = {}) {
   let limitRows = [];
   if (limitsEnabled) {
     try {
-      const rawCards = await collectLimits(safeEnv, {
+      const providers = Array.isArray(options.limitProviders) ? parseCsvList(options.limitProviders) : null;
+      const allowlist = providers && new Set(providers);
+      // The selected token logs were already scanned above. Do not open
+      // additional logs for estimates that would never go into a quota row.
+      const rawCards = await collectLimits({
+        ...safeEnv,
+        USAGE_HUB_CODEX_LOG_ESTIMATE: "0",
+        USAGE_HUB_CLAUDE_LOG_ESTIMATE: "0",
+        USAGE_HUB_KIMI_LOG_ESTIMATE: "0",
+        USAGE_HUB_ANTIGRAVITY_LOG_ESTIMATE: "0",
+      }, {
         passiveOnly,
-        limitProviders: options.limitProviders ?? null,
+        quotaOnly: true,
+        limitProviders: providers,
+        quiet: true,
         now: nowMs,
       });
-      const allowlist =
-        Array.isArray(options.limitProviders) && options.limitProviders.length > 0
-          ? new Set(options.limitProviders.map((id) => id.toLowerCase()))
-          : null;
-      limitRows = (Array.isArray(rawCards) ? rawCards : [])
+      const readable = (Array.isArray(rawCards) ? rawCards : [])
         .map((card) => normalizeProviderCardToLimitRow(card, limitsRefreshMs))
-        .filter((row) => row && (!allowlist || allowlist.has(row.provider)));
+        .filter(row => row && (!allowlist || allowlist.has(row.provider)) &&
+          (row.windows.length || row.balance != null));
+      limitRows = validateAndSanitizeLimits(readable);
     } catch (error) {
       logWarn(`Quota limits collection failed: ${error?.message || "unknown error"}`);
       limitRows = [];
@@ -783,13 +781,16 @@ export function resolveHubEndpoint(hubUrl, routePath) {
   try {
     parsed = new URL(String(hubUrl ?? "").trim());
   } catch {
-    throw new Error(`Invalid Hub URL "${hubUrl}". Expected http:// or https:// URL.`);
+    throw new Error("Invalid Hub URL. Expected a loopback HTTP or HTTPS URL.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Hub URL must use http:// or https://, got "${parsed.protocol}".`);
   }
   if (parsed.username || parsed.password) {
     throw new Error("Hub URL must not embed credentials; pass --secret or BURNRINGS_AGENT_SECRET.");
+  }
+  if (parsed.protocol === "http:" && !["127.0.0.1", "[::1]", "localhost"].includes(parsed.hostname)) {
+    throw new Error("Use HTTPS or a loopback tunnel for remote Hub connections.");
   }
   const basePath = parsed.pathname.replace(/\/+$/, "");
   const fullPath = basePath.endsWith(routePath) ? basePath : `${basePath}${routePath}`;
@@ -843,6 +844,7 @@ async function probeHubSummary({ hubUrl, secret = "", fetchImpl = fetch, timeout
   const endpoint = resolveHubEndpoint(hubUrl, "/api/fleet/summary");
   const headers = {
     Accept: "application/json",
+    "X-BurnRings-Agent": "probe",
     "User-Agent": `BurnRings-Agent/${HUB_VERSION}`,
   };
   if (typeof secret === "string" && secret.trim()) {
@@ -887,6 +889,10 @@ function localLogDirectories(env) {
     codex: join(codexHome, "sessions"),
     kimi: kimiSessionsDir(env),
     antigravity: antigravityConversationsDir(env),
+    opencode: opencodePrimaryDataDir(env),
+    "gemini-cli": geminiCliTmpDir(env),
+    "qwen-code": qwenCodeProjectsDir(env),
+    "command-code": commandCodeProjectsDir(env),
   };
 }
 
@@ -945,7 +951,7 @@ async function runSetupSubcommand(config, deps) {
     const deviceAnswer = (await promptQuestion(rl, `Unique device ID [${defaultDevice}]: `)).trim();
     deviceId = deviceAnswer || defaultDevice;
 
-    const defaultClients = config.clients.join(",") || DEFAULT_AGENT_CLIENTS.join(",");
+    const defaultClients = config.clients.join(",");
     const clientsAnswer = (await promptQuestion(rl, `Local CLI clients [${defaultClients}]: `)).trim();
     clients = parseCsvList(clientsAnswer || defaultClients).filter((c) => SUPPORTED_CLIENTS.has(c));
 
@@ -956,7 +962,7 @@ async function runSetupSubcommand(config, deps) {
   }
 
   const secretAnswer = (await promptSecret(stdin, stdout, "Shared secret (leave blank for localhost-only): ")).trim();
-  const secret = secretAnswer || config.secret || "";
+  const secret = secretAnswer || (hubUrl === config.hubUrl ? config.secret : "");
 
   try {
     const probe = await probeHubSummary({ hubUrl, secret, fetchImpl });
@@ -965,7 +971,7 @@ async function runSetupSubcommand(config, deps) {
       return 1;
     }
   } catch (error) {
-    stderr.write(`Could not reach Hub at ${hubUrl}: ${error?.message || "unknown error"}\nConfig was not written.\n`);
+    stderr.write(`Could not reach Hub: ${error?.message || "unknown error"}\nConfig was not written.\n`);
     return 1;
   }
 
@@ -973,7 +979,7 @@ async function runSetupSubcommand(config, deps) {
     hubUrl,
     ...(secret ? { secret } : {}),
     deviceId,
-    clients: clients.length > 0 ? clients : [...DEFAULT_AGENT_CLIENTS],
+    clients,
     intervalMs: config.intervalMs,
     watch: config.watch,
     limits: config.limits,
@@ -1018,7 +1024,7 @@ async function runDoctorSubcommand(config, deps) {
     sources,
     hub: {
       configured: Boolean(config.hubUrl),
-      url: config.hubUrl,
+      url: config.hubUrl ? resolveHubEndpoint(config.hubUrl, "/api/fleet/summary").origin : null,
       authConfigured: Boolean(config.secret),
       reachable: null,
       status: null,
@@ -1057,6 +1063,7 @@ async function runPreviewSubcommand(config, deps) {
   const { stdout, stderr, env, buildSnapshot, now } = deps;
   const snapshot = await buildSnapshot({
     ...config,
+    passiveOnly: true,
     env,
     now: now(),
     onWarn: (message) => stderr.write(`[agent preview] ${message}\n`),
@@ -1205,7 +1212,7 @@ async function runDaemonSubcommand(config, deps) {
   intervalTimer = setInterval(() => {
     void enqueueCycle("interval");
   }, config.intervalMs);
-  intervalTimer.unref?.();
+  // This interval owns the foreground daemon's lifetime, including --no-watch.
 
   let resolveShutdown;
   const shutdownDone = new Promise((resolvePromise) => {
@@ -1316,6 +1323,14 @@ export async function runAgentCommand(argv = [], deps = {}) {
 
   if (parsed.subcommand === "setup") {
     return runSetupSubcommand(config, runtimeDeps);
+  }
+  if (parsed.subcommand !== "preview" && config.hubUrl) {
+    try {
+      resolveHubEndpoint(config.hubUrl, "/api/fleet/ingest");
+    } catch (error) {
+      runtimeDeps.stderr.write(`${error.message}\n`);
+      return 1;
+    }
   }
   if (parsed.subcommand === "doctor") {
     return runDoctorSubcommand(config, runtimeDeps);

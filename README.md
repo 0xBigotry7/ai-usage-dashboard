@@ -42,7 +42,7 @@
 
 ## Why BurnRings
 
-Every AI coding tool hides its quota in a different CLI, dashboard, or billing tab. **BurnRings** reads them all on your own computer and renders one honest, real-time view across three surfaces:
+Every AI coding tool hides its quota in a different CLI, dashboard, or billing tab. **BurnRings** reads supported sources on your computer and renders one honest, real-time view across three surfaces:
 
 - **Native macOS App (macOS 14+, Apple Silicon)** — SwiftUI window with **NextReset** calendar, **BurnBoard** view, a hover-reveal **Notch Panel**, a menu bar popover, and 3 desktop widgets, in **8 languages** with **System / Light / Dark** appearance switching.
 - **Browser Dashboard (`localhost:3000`)** — quota rings, pace markers, reset countdowns, balances, layered token views, and multi-day history trends on macOS & Linux.
@@ -53,9 +53,9 @@ Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity,
 ### Highlights
 
 - **Quota Rings & Pace Bead** — each ring shows what is *left* before you hit a wall; the white bead marks where an even burn pace would sit right now.
-- **Unlimited Local History (`~/.usage-hub/usage.db`)** — permanent SQLite daily archives for tokens and quota snapshots that survive CLI log rotation and app upgrades.
-- **3-Tier Privacy Onboarding + Outbound Inspector** — start in **Local Only**, **Local + Live Feeds**, or **Cloud Sync & BurnBoard**, and audit every byte that can ever leave your machine in-app or via `npx burnrings inspect-outbound`.
-- **Opt-In Cloud Sync & Cross-Device History** — sync daily totals across Macs with passwordless **Recovery Code**, **6-digit Email OTP**, **GitHub**, or **Google** sign-in.
+- **Local history** keeps detailed readings for 31 days, then compacts older data into hourly samples. Optional daily BurnBoard counters are stored separately.
+- **Privacy controls** let you choose network access, inspect the next sync payload and pause uploads. Run `npx burnrings inspect-outbound` to see the same preview from a terminal.
+- **Multi-device sync** can show recent quota snapshots from another Mac with the same BurnRings account. Connect with a recovery code, email, GitHub or Google.
 - **BurnBoard** — cache-inclusive token reports, 24 period titles, read-only global benchmarks (Tokscale, Viberank, clawdboard), optional community rankings & private circles, styled in both **Daylight Liquid Glass** and **Dark** themes.
 - **NextReset** — upcoming reset deadlines, 30-day local early-recovery tracking, and opt-in official reset announcements with restrained amber-dot alerts.
 
@@ -72,6 +72,10 @@ npx burnrings@latest menubar
 ```
 
 This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
+
+**First launch.** Start in Local Only to see available session logs and official local snapshots, including Grok Bot and the AGY status line. A tool folder alone cannot establish a subscription. For live account limits, choose Live Feeds or Cloud Sync in **Settings › Sync & Privacy**, then turn on **Allow provider queries**. Use **Sources** to select the account, CLI or API key. A source set to Passive stays local.
+
+**Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Look for the device label on Overview. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
 ### 2. Web Dashboard & CLI (macOS / Linux)
 
@@ -91,7 +95,7 @@ The CLI starts the local collector on `127.0.0.1:4317`, opens <http://localhost:
 | `npx burnrings status [--json]` | Print live quotas and reset timers in your terminal |
 | `npx burnrings doctor [--json]` | Read-only local health and provider diagnostics |
 | `npx burnrings inspect-outbound [--json]` | Audit the exact outbound endpoints and sanitized payloads enabled on this machine |
-| `npx burnrings configure <provider>` | Configure an API key (`kimi`, `openai-api`, `openrouter`, `deepseek`, `opencode-go`, `github-copilot`) |
+| `npx burnrings configure <provider>` | Configure credentials or a CLI for `kimi` `openai-api` `openrouter` `deepseek` `opencode-go` `github-copilot` `zai` `minimax` `volcengine` `alibaba` `relay` |
 | `npx burnrings configure capacity <provider> <tokens>` | Calibrate weekly token capacity for quota conversion (`kimi` / `codex`, or `clear`) |
 
 <p align="center">
@@ -126,20 +130,20 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 ## Privacy & Verifiable Trust
 
-BurnRings is **local-first by default**. On first launch you pick your network posture (and can switch anytime under **Settings › General**):
+BurnRings is **local-first by default**. On first launch you pick your network posture (and can switch anytime under **Settings › Sync & Privacy**):
 
 | Mode | What it enables | What leaves your Mac |
 | --- | --- | --- |
-| **Local Only** *(default)* | All provider quotas, unlimited local SQLite history, local NextReset | **Only** the AI providers you configure (`0` BurnRings server calls) |
-| **Local + Live Feeds** | + NextReset public feed + read-only BurnBoard global standings | Read-only GET requests to public feeds (`0` personal usage uploaded) |
-| **Cloud Sync & BurnBoard** | + Multi-device history backup + optional community rankings & circles | Strictly numeric daily totals & display metadata (allowlisted & auditable) |
+| **Local Only** (initial selection) | Local files, logs, history and reset times | No external requests from the managed collector or automatic update checks |
+| **Local + Live Feeds** | Public resets, updates and optional read-only comparisons | Public requests reveal your IP. No personal cloud sync or ranking submissions |
+| **Cloud Sync & BurnBoard** | Sign-in, opt-in device sync, optional rankings and circles | Device label and selected usage data. Publishing has a separate control |
 
-Every outbound boundary is verifiable in code and at runtime:
+Provider queries have a separate switch in both online modes. Leaving cloud mode stops automatic sync, quota sharing and ranking publication. It does not delete previous uploads. A standalone CLI with no Mac policy uses its own configured providers and can contact vendors. See [configuration](docs/configuration.md).
 
-- **One-command transparency audit.** Run `npx burnrings inspect-outbound` (or open **Settings › General › Inspect Outbound Data** in the macOS app) to inspect the exact endpoints, active network toggles, and sanitized JSON payload before anything is sent.
+- **Outbound preview.** Use **Settings › Sync & Privacy › Inspect outbound data** or `npx burnrings inspect-outbound --json` to review the sync destination, payload sample and batch sizes. The inspector does not intercept other applications or every vendor request.
 - **Loopback-only collector.** Binds `127.0.0.1:4317`, rejects non-loopback `Host` headers, and enforces `Origin` / `Sec-Fetch-Site` checks (`collector/server.mjs`). No telemetry, no analytics. *(Note: the local HTTP API has no password; review [network boundaries](docs/security.md#network-boundaries) before running on a shared multi-user machine.)*
 - **Vendors' own CLIs hold sign-in.** Claude Code, Codex, Grok Build, and Antigravity report their own usage through their official tools without sending prompts or spending quota.
-- **Keys never leave your disk.** Optional API keys stay in `0600` files outside the repo (`~/.usage-hub/env` and `~/.usage-hub/desktop-connections.json`). Credentials never enter the browser, SQLite history, logs, or cloud sync.
+- **Local keys.** Optional keys are stored in owner-only files outside the repo. Only the configured provider receives its credentials. Keep `~/.usage-hub/env`, `desktop-connections.json` and `cloud-sync.json` private.
 - **Logs are read for numbers only.** Codex and Claude Code JSONL parsers extract token counters, model names, and session lineage only — prompt and response text is never stored, displayed, or uploaded (`collector/session-log-estimate.mjs`, `collector/claude-session-log.mjs`).
 - **Strict cloud sync allowlist.** Hosted ingest accepts only numeric usage, reset times, and display metadata (`lib/remote-usage.ts`, enforced by unit tests), and strips local paths and email addresses from error strings (`collector/outbound-snapshot.mjs`).
 
@@ -164,7 +168,7 @@ Each ring represents one active limit and shows **remaining allowance**. Plans w
   <img src="docs/images/notch-panel.png" alt="BurnRings notch panel hovering open with five quota cards and pay-as-you-go balance" width="880">
 </p>
 
-Rest your pointer on the MacBook notch to drop every card down smoothly — even over full-screen apps. When closed, the panel can rotate active plans on either side of the notch. Non-notch displays have their own placement setting. Enable under **Settings › Other places › Notch panel**.
+Rest your pointer on the MacBook notch to drop every card down smoothly — even over full-screen apps. When closed, the panel can rotate active plans on either side of the notch. Non-notch displays have their own placement setting. Enable under **Settings › Display › Notch panel**.
 
 ### Per-Source Detail, Token Usage & History
 
@@ -198,8 +202,8 @@ See the complete [macOS App Guide](apps/macos-menu-bar/README.md) for every feat
 
 **NextReset** tracks upcoming account reset deadlines and early quota recoveries observed locally over the past 30 days — working 100% offline by default.
 
-- **Pace Bead on every ring.** The bead shows where an even pace across the window should be; hover to read the exact ahead/behind delta. Toggle under **Settings › Appearance › Show time markers on quota rings** (or **Manage › Time markers on rings** on web).
-- **Opt-in Reset News & Weighted Forecasts.** Enable **Settings › General › Reset news and forecasts** to subscribe to the [shared public feed](worker/resets/README.md) (~5-minute poll; receives no account, usage, or credentials).
+- **Pace Bead on every ring.** The bead shows where an even pace across the window should be; hover to read the exact ahead/behind delta. Toggle under **Settings › Display › Show time markers on quota rings** (or **Manage › Time markers on rings** on web).
+- **Opt-in Reset News & Weighted Forecasts.** Enable **Settings › Sync & Privacy › Reset news and forecasts** to subscribe to the [shared public feed](worker/resets/README.md) (~5-minute poll; receives no account, usage, or credentials).
 - **Official Signal Priority & Restrained Alerts.** Corroborated official announcements (such as verified Codex reset notices) carry high confidence and surface a gold diamond marker + quiet amber dot / one-time banner — never noisy popups. Early recovery on your own account automatically clears the marker.
 
 Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed`.
@@ -208,11 +212,11 @@ Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed
 
 ## BurnBoard
 
-**BurnBoard** is an optional token-reporting and ranking workspace (off by default; enable in **Settings › General** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
+**BurnBoard** is an optional token-reporting and ranking workspace (available in online modes under **Settings › Sync & Privacy** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
 
-- **Your Unlimited Local Totals.** Parses Codex (including compressed archives), Claude Code, Kimi Code, and Antigravity CLI logs into cache-inclusive UTC totals by provider or model, permanently archived in `~/.usage-hub/usage.db`. Import reports from other devices and export shareable PNG cards with one of **24 titles** ([list](docs/league.md#titles)).
+- **Local reports.** Read up to eight log sources, compare UTC periods and choose whether to save daily counters. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Read-Only Global Benchmarks.** Opt in to download daily public standings from **Tokscale**, **Viberank**, and **clawdboard** to estimate your monthly percentile locally — zero usage data leaves your computer.
-- **Opt-In Cloud Sync & Community Boards.** Connect via passwordless **Recovery Code**, **6-digit Email OTP**, **GitHub**, or **Google** to sync your daily history across devices or join [BurnBoard Community Standings](https://league.sailinglabs.ai/) and private invite-only circles. Every score submission is previewed before sending.
+- **Cloud and community.** Sign in to sync retained daily counters. Publishing rounded totals to [BurnBoard](https://league.sailinglabs.ai/) requires separate consent. If enabled, automatic publication can run on each sync.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
 
 Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.
@@ -226,7 +230,7 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | Source | Limits come from | Usage shown | Who holds sign-in |
 | --- | --- | --- | --- |
 | **OpenAI Codex** | `codex app-server`, or stored CLI auth | Local session logs; optional quota conversion | Codex CLI (read-only) |
-| **Claude Code** | Claude Code `get_usage` ([opt-in executable](docs/configuration.md#subscription-quota-opt-in)); includes Fable weekly limit | Local session logs (today & unlimited archive) | Claude Code CLI |
+| **Claude Code** | Claude Code `get_usage` ([opt-in executable](docs/configuration.md#subscription-quota-opt-in)); includes Fable weekly limit | Local session logs (available logs) | Claude Code CLI |
 | **Grok Build** | `grok` CLI or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | — | Grok CLI or Grok Bot |
 | **Antigravity** | `agy usage` or the [AGY status line](docs/configuration.md#passive-antigravity) for Gemini | Local session logs | Antigravity CLI |
 | **Kimi Code** | API key or active CLI session | Local logs; optional quota conversion | Your key (`0600` file) |
@@ -235,6 +239,10 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **OpenRouter** | Documented current-key endpoint | Spend, limit, and reset period | Your key (`0600` file) |
 | **DeepSeek API** | Documented balance endpoint | Balance only (no invented window) | Your key (`0600` file) |
 | **OpenAI API** | — | Exact 7-day tokens & requests per model | Org admin key (`0600` file) |
+| **Z.AI / MiniMax** | Configured coding plan or API | Plan windows or account balance | Provider key |
+| **Volcengine Ark / Alibaba Bailian** | Configured account API or official CLI | Available plan quotas | Provider credentials or CLI |
+| **Relay** | Operator endpoint you select | Reported credit or balance | Relay credentials |
+| **OpenCode / Gemini CLI / Qwen Code / Command Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
 | **Meta Muse** | Manual entry form at `/muse` | — | None |
 | **Custom Snapshot** | Any collector emitting the normalized schema | Any normalized method | Strict allowlist on hosted ingest |
 
@@ -269,7 +277,7 @@ The macOS app reads its local collector every 60 seconds; the collector queries 
 
 - **Always-on desk screen:** Open `/display` for auto-paging 480×320 / 800×480 views with fullscreen and Wake Lock ([setup guide](docs/external-display.md)).
 - **Self-hosted Cloudflare Worker:** Push sanitized snapshots via bearer token to your own Cloudflare Worker + D1 dashboard with a viewer access code ([deployment guide](docs/configuration.md)).
-- **Adding a provider:** Implement one adapter in `collector/providers/`, register it in `collector/providers/index.mjs`, and every surface adapts automatically ([provider guide](docs/provider-development.md)).
+- **Adding a provider** requires checking discovery, CLI configuration, desktop fields, translations, privacy and tests. Follow the [provider guide](docs/provider-development.md).
 
 ---
 
@@ -277,7 +285,8 @@ The macOS app reads its local collector every 60 seconds; the collector queries 
 
 - [macOS App Guide (page by page)](apps/macos-menu-bar/README.md) · [中文指南](apps/macos-menu-bar/README.zh-CN.md)
 - [BurnBoard Rankings & Privacy](docs/league.md)
-- [Cloud Sync & Passwordless Auth](docs/cloud-sync.md)
+- [Cloud Sync & Passwordless Auth](docs/cloud-sync.md) · [Headless Agent](docs/headless-agent.md)
+- [Contributor map](AGENTS.md) · [Design guide](DESIGN.md)
 - [Architecture & Data Flow](docs/architecture.md)
 - [Configuration & Cloudflare Deployment](docs/configuration.md)
 - [External Display & Kiosk Setup](docs/external-display.md)

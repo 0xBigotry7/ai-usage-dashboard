@@ -15,6 +15,7 @@ import { sourceConfiguration } from "../collector/desktop-preferences.mjs";
 import { scan } from "../collector/league/route.mjs";
 import { modelBucket, sources as leagueSources } from "../collector/league/stats.mjs";
 import { outboundSnapshot } from "../collector/outbound-snapshot.mjs";
+import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 import { providerAdapters, providerCatalog } from "../collector/providers/index.mjs";
 import { describeSources } from "../collector/source-inventory.mjs";
 
@@ -101,7 +102,7 @@ async function startCollector(t, { env = {}, setupHome = null } = {}) {
   return { ask, child, home, port };
 }
 
-test("provider catalog registers all Wave 2 providers without changing baseline defaults", async (t) => {
+test("provider catalog enables only sources with local evidence or configuration", async (t) => {
   const emptyHome = await mkdtemp(join(tmpdir(), "burnrings-wave2-cat-"));
   t.after(() => rm(emptyHome, { recursive: true, force: true }));
 
@@ -136,7 +137,7 @@ test("provider catalog registers all Wave 2 providers without changing baseline 
   const defaults = providerCatalog(baseEnv);
   assert.deepEqual(
     defaults.filter((p) => p.enabled).map((p) => p.id),
-    ["codex", "kimi"],
+    [],
   );
 
   // Domestic & relay providers activate strictly when configured via env.
@@ -155,8 +156,6 @@ test("provider catalog registers all Wave 2 providers without changing baseline 
     .filter((p) => p.enabled)
     .map((p) => p.id);
   assert.deepEqual(enabledDomestic, [
-    "codex",
-    "kimi",
     "zai",
     "minimax",
     "volcengine",
@@ -172,7 +171,7 @@ test("provider catalog registers all Wave 2 providers without changing baseline 
   const enabledLocal = providerCatalog(baseEnv)
     .filter((p) => p.enabled)
     .map((p) => p.id);
-  assert.deepEqual(enabledLocal, ["codex", "kimi", "gemini-cli", "qwen-code", "command-code"]);
+  assert.deepEqual(enabledLocal, ["gemini-cli", "qwen-code", "command-code"]);
 });
 
 test("desktop-sources.json, revision hashes, and source inventory cover all Wave 2 providers safely", async () => {
@@ -358,9 +357,60 @@ test("CLI args pass through burnrings agent commands and configure supports all 
   assert.match(savedEnv, /^RELAY_API_KEY=sk-relay-synthetic$/m);
   assert.match(savedEnv, /^RELAY_USER_ID=42$/m);
   assert.match(savedEnv, /^RELAY_NAME=My Relay$/m);
+
+  // Exercise the collector's real allowlist, not just the configure writer.
+  const env = { HOME: scratch, CLAUDE_CONFIG_DIR: join(scratch, ".claude"), USAGE_HUB_ENV_FILE: envPath };
+  await loadPrivateEnvironment(env);
+  const catalog = providerCatalog(env);
+  for (const [target, input] of cases) {
+    assert.ok(catalog.find((item) => item.id === target)?.enabled, target);
+    const answers = input.trimEnd().split("\n");
+    PROVIDER_CONFIGS[target].fields.forEach(({ key }, index) => assert.equal(env[key], answers[index], key));
+    const off = { sources: { [target]: { mode: "off" } } };
+    assert.equal(sourceConfiguration(target, off, env).mode, "off");
+  }
   if (process.platform !== "win32") {
     assert.equal((await stat(envPath)).mode & 0o777, 0o600);
   }
+});
+
+test("private provider settings keep command and relay credentials scoped across reloads", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "burnrings-provider-env-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = join(home, "env");
+  const launch = {
+    HOME: home, USAGE_HUB_ENV_FILE: file, RELAY_BASE_URL: "https://launch.invalid",
+    RELAY_API_KEY: "launch", RELAY_REFRESH_TOKEN: "refresh", RELAY_USER_ID: "21",
+  };
+  const env = { ...launch };
+  const bad = await runCli(["configure", "alibaba"], {
+    input: "/bin/other\ncn-personal\n", env: launch,
+  });
+  assert.equal(bad.code, 1);
+  for (const bin of ["./bl", "/bin/other"]) {
+    await writeFile(file, [
+      "PATH=/elsewhere", "NODE_OPTIONS=ignored", "USAGE_HUB_ARKCLI_BIN=/bin/other",
+      "USAGE_HUB_BL_BIN=" + bin, "ALIBABA_BAILIAN_MODE=cn-personal",
+    ].join("\n"));
+    await loadPrivateEnvironment(env);
+    assert.deepEqual(env, launch);
+  }
+  const url = "RELAY_BASE_URL=https://file.invalid\n";
+  const key = "RELAY_API_KEY=file\n";
+  for (const lines of [url, key, url + key]) {
+    await writeFile(file, lines);
+    await loadPrivateEnvironment(env);
+    assert.equal(env.RELAY_BASE_URL, lines.includes(url) ? "https://file.invalid" : "");
+    assert.equal(env.RELAY_API_KEY, lines.includes(key) ? "file" : "");
+    assert.equal(env.RELAY_REFRESH_TOKEN, "");
+    assert.equal(env.RELAY_USER_ID, "");
+  }
+  const values = { RELAY_BASE_URL: "https://app.invalid" };
+  const desktop = { sources: { relay: { mode: "on", values } } };
+  assert.equal(sourceConfiguration("relay", desktop, env).env.RELAY_API_KEY, "");
+  await writeFile(file, "");
+  await loadPrivateEnvironment(env);
+  assert.deepEqual(env, launch);
 });
 
 test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and /api/fleet/*", async (t) => {
@@ -590,6 +640,60 @@ test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and 
   assert.ok(Array.isArray(summary.limits));
 });
 
+test("two isolated homes relay passive quotas to a real collector without a private adapter or cloud login", async t => {
+  const secret = "synthetic-fleet-token";
+  const capturedAt = Date.now() - 1000;
+  const quota = remaining => JSON.stringify({
+    version: 1, capturedAt,
+    limits: {
+      gemini_weekly: { remaining, resetMs: capturedAt + 5 * 86400000 },
+      gemini_5h: { remaining: 0.42, resetMs: capturedAt + 3600000 },
+    },
+  });
+  const { home, port, ask } = await startCollector(t, {
+    setupHome: async root => {
+      await writeFile(join(root, ".usage-hub", "env"), `USAGE_HUB_FLEET_SECRET=${secret}\n`, { mode: 0o600 });
+      await writeFile(join(root, ".usage-hub", "antigravity-quota.json"), quota(0.85));
+    },
+  });
+  const other = await mkdtemp(join(tmpdir(), "burnrings-secondary-"));
+  t.after(() => rm(other, { recursive: true, force: true }));
+  await mkdir(join(other, ".usage-hub"));
+  await writeFile(join(other, ".usage-hub", "antigravity-quota.json"), quota(0.25));
+  const run = (root, command, token = secret) => runCli([
+    "agent", command, "--device", "studio", "--clients=", "--limit-providers", "antigravity",
+  ], { env: { HOME: root, BURNRINGS_AGENT_SECRET: token, BURNRINGS_AGENT_HUB: `http://127.0.0.1:${port}` } });
+
+  const busy = await run(home, "once");
+  assert.equal(busy.code, 1);
+  assert.match(busy.stderr, /COLLECTOR_BUSY.*desktop/i);
+  const unauth = await run(other, "doctor", "invalid");
+  assert.equal(unauth.code, 1);
+  assert.equal(JSON.parse(unauth.stdout).hub.status, 401);
+  const synced = await run(other, "once");
+  assert.equal(synced.code, 0, synced.stderr);
+  const summary = JSON.parse((await ask("/api/fleet/summary")).text);
+  assert.equal(summary.devices[0].hostname, "studio");
+  assert.equal(summary.devices[0].agentRuntime.passiveOnly, true);
+  assert.equal(summary.limits[0].updatedAt, new Date(capturedAt).toISOString());
+  assert.doesNotMatch(JSON.stringify(summary), /synthetic-fleet-token/);
+
+  const { providers } = JSON.parse((await ask("/api/usage")).text);
+  const remote = providers.find(p => p.sourceKind === "remote_snapshot");
+  assert.match(remote.id, /^antigravity--agent[0-9a-f]{12}$/);
+  assert.match(remote.name, /studio/);
+  assert.deepEqual(remote.gauge.pools[0].rings.map(ring => ring.usedPercent), [75, 58]);
+  assert.equal(remote.updatedAt, new Date(capturedAt).toISOString());
+  const local = providers.find(p => p.id === "antigravity");
+  assert.deepEqual(local.gauge.pools[0].rings.map(ring => ring.usedPercent), [15, 58]);
+  assert.deepEqual(outboundSnapshot({ providers }).providers.map(p => p.id), ["antigravity"]);
+  const widget = JSON.parse((await ask("/api/widget")).text);
+  assert.ok(widget.pools.some(pool => pool.id === remote.id && pool.remaining === 25));
+  const refreshed = JSON.parse((await ask("/api/refresh", { method: "POST" })).text);
+  assert.ok(refreshed.providers.some(p => p.id === remote.id));
+  assert.doesNotMatch((await ask("/api/export?format=json")).text, /--agent|studio/);
+});
+
 test("collector /api/cost and /api/subscriptions auto-infer payback with zero manual entries and honor manual overrides", async (t) => {
   const nowIso = new Date().toISOString();
   const { ask } = await startCollector(t, {
@@ -635,6 +739,10 @@ test("collector /api/cost and /api/subscriptions auto-infer payback with zero ma
   const cost = JSON.parse(costRes.text);
   assert.deepEqual(cost.supportedCurrencies.slice(0, 4), ["USD", "CNY", "JPY", "SGD"]);
   assert.equal(cost.payback.monthlyPaidUsd, 100);
+  // The monthly and daily reports price these same four token buckets once.
+  assert.equal(cost.today.apiEquivalentUsd, 6.975);
+  assert.equal(cost.today.netCacheSavingsUsd, 5.325);
+  assert.equal(cost.payback.monthlyUsageUsd, cost.today.apiEquivalentUsd);
   assert.ok(cost.payback.monthlyUsageUsd > 0);
   assert.ok(typeof cost.payback.valueMultiple === "number" && cost.payback.valueMultiple > 0);
   assert.equal(cost.payback.autoDetectedCount, 1);
@@ -699,6 +807,22 @@ test("collector /api/cost and /api/subscriptions auto-infer payback with zero ma
   assert.equal(afterManual.inferredEntries.length, 0);
   assert.equal(afterManual.payback.autoDetectedCount, 0);
   assert.equal(afterManual.payback.monthlyPaidUsd, 200);
+
+  // A paid provider with no local usage remains in the ledger. The displayed
+  // amounts must match the exact provider set used to compute the multiple.
+  const unpaired = { ...afterManual.entries[0], id: "manual-codex", provider: "codex" };
+  const pairedPost = await ask("/api/subscriptions", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" },
+    body: JSON.stringify({ version: 1, entries: [...afterManual.entries, unpaired] }),
+  });
+  assert.equal(pairedPost.status, 200);
+  for (const reply of [pairedPost, await ask("/api/cost"), await ask("/api/subscriptions")]) {
+    const { payback } = JSON.parse(reply.text);
+    assert.equal(payback.scope, "local_calendar_month");
+    assert.equal(payback.monthlyPaidUsd, 200);
+    assert.deepEqual(payback.excludedProviders, ["codex"]);
+    assert.equal(payback.valueMultiple, payback.monthlyUsageUsd / payback.monthlyPaidUsd);
+  }
 });
 
 test("palette.json and MIT third-party notices cover all Wave 2 providers and upstream projects", async () => {

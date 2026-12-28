@@ -31,6 +31,7 @@ import { dirname, join } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { BAILIAN_CLI_PATH } from "../collector/private-env.mjs";
 import { parseEnvAssignment, resolveHomePath } from "../collector/shared.mjs";
 
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -188,6 +189,8 @@ export const PROVIDER_CONFIGS = {
         label: "Alibaba Bailian CLI (bl) path",
         secret: false,
         optional: true,
+        accepts: BAILIAN_CLI_PATH,
+        expects: "an absolute path to bl, such as ~/.local/bin/bl",
       },
       {
         key: "ALIBABA_BAILIAN_MODE",

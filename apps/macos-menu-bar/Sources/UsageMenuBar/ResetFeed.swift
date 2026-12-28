@@ -280,7 +280,7 @@ final class ResetFeed: ObservableObject {
     // The existing one-minute collector timer drives this. No new wakeup,
     // no background network in demo mode or with collection switched off.
     func refreshIfDue() {
-        guard enabled, !paused, !demo, request == nil else { return }
+        guard NetworkConsent.allowsFeeds, enabled, !paused, !demo, request == nil else { return }
         if let lastAttempt {
             let elapsed = Date().timeIntervalSince(lastAttempt)
             if elapsed >= 0 && elapsed < (failed ? 60 : 300) { return }

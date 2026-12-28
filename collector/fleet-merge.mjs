@@ -16,9 +16,15 @@
  *   overwrites or clears another device's live or retained quota row.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import { splitAccountId } from "./accounts.mjs";
+import { accountOwner, splitAccountId } from "./accounts.mjs";
+import { providerMonth } from "./billing-cycle.mjs";
+import { sourceConfiguration } from "./desktop-preferences.mjs";
+import sources from "./desktop-sources.json" with { type: "json" };
+import { withGauges } from "./gauge.mjs";
 import { withoutLocalDetails } from "./outbound-snapshot.mjs";
 import { toIsoTime } from "./shared.mjs";
+
+const sourceNames = new Map(sources.map(source => [source.id, source.name]));
 
 export const DEFAULT_STALE_AFTER_MS = 600_000;
 export const DEFAULT_LIMITS_QUIET_MS = 1_000;
@@ -563,6 +569,8 @@ function statusRank(status) {
 export function hasValidBalance(balance) {
   if (typeof balance === "number") return Number.isFinite(balance) && balance >= 0;
   if (!isPlainObject(balance)) return false;
+  if (Number.isFinite(balance.value) && Math.abs(balance.value) <= Number.MAX_SAFE_INTEGER &&
+      typeof balance.label === "string" && typeof balance.unit === "string") return true;
   for (const key of ["remaining", "amount", "available", "balance", "credits", "total"]) {
     const value = balance[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
@@ -573,8 +581,18 @@ export function hasValidBalance(balance) {
 }
 
 function cloneBalance(balance) {
-  if (isPlainObject(balance)) return { ...balance };
-  return balance;
+  if (!isPlainObject(balance)) return balance;
+  // Accept current provider balances as well as the original fleet wire
+  // format. Never forward arbitrary provider response fields to a peer.
+  const clean = {};
+  for (const name of ["value", "remaining", "amount", "available", "balance", "credits", "total"]) {
+    if (Number.isFinite(balance[name]) && Math.abs(balance[name]) <= Number.MAX_SAFE_INTEGER) clean[name] = balance[name];
+  }
+  for (const name of ["label", "unit", "currency"]) {
+    if (typeof balance[name] === "string") clean[name] = sanitizeText(withoutLocalDetails(balance[name]), 64);
+  }
+  if (typeof balance.approximate === "boolean") clean.approximate = balance.approximate;
+  return clean;
 }
 
 function normalizeProviderKey(row) {
@@ -712,12 +730,12 @@ export function aggregateLimits(
       const providerStaleAfterMs = rowRefreshMs > 0
         ? Math.max(rowRefreshMs * 2, deviceStaleAfterMs)
         : deviceStaleAfterMs;
-      const updatedAtIso = toIsoTime(row.updatedAt ?? device.updatedAt ?? device.receivedAt) ?? null;
+      const updatedAtIso = toIsoTime(row.updatedAt) ?? null;
       const updatedAtMs = parseTimestampMs(updatedAtIso);
       const stale =
         row.stale === true ||
         deviceStale ||
-        (updatedAtMs !== null ? nowMs - updatedAtMs > providerStaleAfterMs : true);
+        updatedAtMs === null || updatedAtMs > nowMs || nowMs - updatedAtMs > providerStaleAfterMs;
 
       candidates.push({
         ...row,
@@ -1039,7 +1057,7 @@ function validateAndSanitizePeriod(rawPeriod, periodName, allowTitles) {
   return clean;
 }
 
-function validateAndSanitizeLimits(rawLimits) {
+export function validateAndSanitizeLimits(rawLimits) {
   let list;
   if (Array.isArray(rawLimits)) {
     list = rawLimits;
@@ -1074,9 +1092,22 @@ function validateAndSanitizeLimits(rawLimits) {
       if (!isPlainObject(win)) {
         throw new FleetValidationError(`limits[${provider}].windows entries must be objects.`);
       }
+      if (win.resetsAt && !toIsoTime(win.resetsAt)) {
+        throw new FleetValidationError(`limits[${provider}].windows contains an invalid reset.`);
+      }
+      for (const field of ["durationSeconds", "usedPercent", "used", "limit", "remaining"]) {
+        const value = win[field];
+        if (value != null && (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)) {
+          throw new FleetValidationError(`limits[${provider}].windows contains an invalid ${field}.`);
+        }
+      }
+      const cycle = win.cycleSource === "provider" && providerMonth(win.cycleStartAt, win.resetsAt, row.updatedAt);
       return {
         ...(typeof win.id === "string" ? { id: sanitizeText(win.id, 64) } : {}),
-        ...(typeof win.label === "string" ? { label: sanitizeText(win.label, 64) } : {}),
+        ...(typeof win.label === "string" ? { label: sanitizeText(withoutLocalDetails(win.label), 64) } : {}),
+        ...(typeof win.group === "string" ? { group: sanitizeText(withoutLocalDetails(win.group), 64) } : {}),
+        ...(win.groupBrand === "claude" ? { groupBrand: "claude" } : {}),
+        ...(Number.isSafeInteger(win.groupRank) ? { groupRank: win.groupRank } : {}),
         ...(typeof win.durationSeconds === "number" && Number.isFinite(win.durationSeconds)
           ? { durationSeconds: win.durationSeconds }
           : {}),
@@ -1089,6 +1120,8 @@ function validateAndSanitizeLimits(rawLimits) {
           ? { remaining: win.remaining }
           : {}),
         ...(win.resetsAt ? { resetsAt: toIsoTime(win.resetsAt) } : {}),
+        ...(typeof win.resetDate === "string" && ISO_DATE_RE.test(win.resetDate) ? { resetDate: win.resetDate } : {}),
+        ...(cycle || {}),
       };
     });
 
@@ -1101,8 +1134,11 @@ function validateAndSanitizeLimits(rawLimits) {
       updatedAt: toIsoTime(row.updatedAt) ?? null,
     };
     if (typeof row.plan === "string" && row.plan.trim()) {
-      entry.plan = sanitizeText(row.plan, 64);
+      entry.plan = sanitizeText(withoutLocalDetails(row.plan), 64);
     }
+    if (row.billing === "prepaid") entry.billing = "prepaid";
+    if (/^#[a-f0-9]{6}$/i.test(row.accent)) entry.accent = row.accent;
+    if (typeof row.shortName === "string") entry.shortName = sanitizeText(row.shortName, 4);
     if (typeof row.source === "string" && row.source.trim()) {
       entry.source = sanitizeText(withoutLocalDetails(row.source), 120);
     }
@@ -1154,9 +1190,46 @@ function validateAndSanitizeDailyTotals(rawDailyTotals) {
   return out;
 }
 
-/**
- * In-memory Hub store for multi-machine fleet ingest and aggregation.
- */
+// This projection is for the desktop display only. A default account on one
+// device need not belong to the same person as a default account on another.
+// Use device-specific ids, never local ids, aliases, prices or token counters.
+function agentQuotaCards(devices, now, staleAfterMs, desktop) {
+  const cards = [];
+  const providerSet = value => new Set((value || "").toLowerCase().split(/[,;\s]+/).filter(Boolean));
+  const disabled = providerSet(process.env.USAGE_HUB_DISABLE_PROVIDERS);
+  const selected = providerSet(process.env.USAGE_HUB_PROVIDERS);
+  const hidden = id => disabled.has(id) || sourceConfiguration(id, desktop, {}).mode === "off";
+  for (const device of devices) {
+    for (const row of aggregateLimits([device], { now, staleAfterMs })) {
+      const base = row.provider;
+      if (selected.size && !selected.has(base) && !selected.has(accountOwner(base))) continue;
+      const name = sourceNames.get(base);
+      if (!name || row.stale || row.status !== "ready" || hidden(base) || hidden(accountOwner(base))) continue;
+      const windows = row.windows.filter(window => window.id && Number.isFinite(window.usedPercent) &&
+        window.usedPercent >= 0 && window.usedPercent <= 100 &&
+        (!window.resetsAt || Date.parse(window.resetsAt) > now) &&
+        (!window.resetDate || window.resetDate >= formatCalendarDate(now, device.timezone)))
+        .map(window => ({ ...window, label: window.label || window.id }));
+      const balance = Number.isFinite(row.balance?.value) && row.balance.label && row.balance.unit ? row.balance : null;
+      if (!windows.length && !balance) continue;
+
+      const key = createHash("sha256").update(JSON.stringify([device.deviceId, row.accountKey])).digest("hex").slice(0, 12);
+      const alias = withoutLocalDetails(device.deviceId).slice(0, 24) + (row.accountKey ? ` · ${key.slice(-4)}` : "");
+      cards.push({
+        id: `${base}--agent${key}`, name: `${name} · ${alias}`,
+        sourceName: name, accountAlias: alias,
+        shortName: row.shortName || base.slice(0, 2).toUpperCase(), accent: row.accent || "#888888",
+        state: "ready", source: `BurnRings Agent · ${alias}`, sourceKind: "remote_snapshot",
+        updatedAt: row.updatedAt, windows, balance, plan: row.plan ?? null,
+        ...(row.billing === "prepaid" ? { billing: "prepaid" } : {}),
+        message: null, tokenUsage: null, tokenEstimates: [],
+      });
+    }
+  }
+  return withGauges(cards);
+}
+
+// Agent snapshots live in memory until the collector restarts.
 export function createFleetHubStore({
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
   maxDevices = DEFAULT_MAX_DEVICES,
@@ -1282,6 +1355,11 @@ export function createFleetHubStore({
   return {
     ingest,
     getSummary,
+    withAgentQuotas(providers, now = Date.now(), desktop) {
+      if (!devices.size) return providers;
+      const cards = agentQuotaCards(devices.values(), toEpochMs(now), hubStaleAfterMs, desktop);
+      return cards.length ? [...providers, ...cards] : providers;
+    },
     getDevice: (deviceId) => devices.get(deviceId) ?? null,
     listDevices: () => [...devices.values()],
     removeDevice: (deviceId) => devices.delete(deviceId),
@@ -1426,6 +1504,12 @@ export async function handleFleetHubRequest(
       return true;
     }
 
+    // This is an agent-only write. A browser may read a local summary, but
+    // must never be able to inject cards, even via a simple cross-site POST.
+    if (origin || request.headers?.["sec-fetch-site"]) {
+      sendJson(response, 403, { error: "origin_not_allowed" }, { origin, allowedOrigins });
+      return true;
+    }
     if (configuredSecret) {
       const token = extractBearerToken(request.headers?.authorization);
       if (!token || !timingSafeTokenMatch(token, configuredSecret)) {
@@ -1445,10 +1529,6 @@ export async function handleFleetHubRequest(
           { error: "unauthorized", message: "Remote fleet ingest requires a configured shared secret." },
           { origin, allowedOrigins, extraHeaders: { "WWW-Authenticate": "Bearer" } },
         );
-        return true;
-      }
-      if (origin && !allowedOrigins?.has?.(origin)) {
-        sendJson(response, 403, { error: "origin_not_allowed" }, { origin, allowedOrigins });
         return true;
       }
     }
@@ -1531,7 +1611,8 @@ export async function handleFleetHubRequest(
   const authorizedBySecret = Boolean(configuredSecret && token && timingSafeTokenMatch(token, configuredSecret));
 
   if (!authorizedBySecret) {
-    if (!isLocalPeer(request)) {
+    const probe = request.headers?.["x-burnrings-agent"] === "probe";
+    if (!isLocalPeer(request) || (configuredSecret && (probe || request.headers?.authorization))) {
       sendJson(
         response,
         401,

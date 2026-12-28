@@ -2723,6 +2723,10 @@ kbd {
   width: 100%;
 }
 
+.provider-grid + .token-overview {
+  margin-top: 20px;
+}
+
 .provider-empty-state {
   align-items: center;
   background: rgba(255, 255, 255, 0.02);
@@ -2753,7 +2757,9 @@ kbd {
 }
 
 .provider-empty-state p {
-  font-size: 11px;
+  font-size: 13px;
+  max-width: 46ch;
+  line-height: 1.55;
   margin: 7px 0 15px;
 }
 

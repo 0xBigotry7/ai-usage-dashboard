@@ -143,7 +143,7 @@ provide a credential-presence predicate:
 Do not render every unsupported provider as an error card. An optional adapter
 should disappear cleanly until configured.
 
-Three more places know a source by name:
+Check each place that knows a source by name.
 
 - `collector/desktop-sources.json`: the source's entry on the macOS app's
   **Sources** page. Each field is a variable from the environment reference with
@@ -157,6 +157,11 @@ Three more places know a source by name:
   `BrandAssets.names` (`UsageMenuBarApp.swift`). Without one the card shows the
   `shortName`, and without a color the one the adapter sends.
 - `PROVIDER_ORDER` in `lib/remote-usage.ts`: the order on the hosted dashboard.
+
+For CLI setup, keep `bin/configure-lib.mjs` and the explicit allowlist in
+`collector/private-env.mjs` in sync. Test a cold restart under a synthetic HOME.
+For log sources, update BurnBoard selection, desktop setup, the sync contract,
+the fresh Worker schema and the upgrade migration together.
 
 ## Testing checklist
 

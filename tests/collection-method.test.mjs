@@ -259,6 +259,25 @@ test("passive Claude honors custom clock, future snapshots fail freshness, and G
   assert.equal(await readGrokCache(grokDir, now), null);
 });
 
+test("auto-detection reads native Grok and AGY quotas without extra tools and respects off settings", async t => {
+  const home = await folder(t);
+  const cache = join(home, "Library/Application Support/Grok Bot/sand-client-persistence");
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
+  const now = Date.now();
+  await mkdir(cache, { recursive: true });
+  await writeFile(join(cache, grokFile), keyed(grokKey, grokData(now)));
+  await mkdir(join(home, ".usage-hub"));
+  await writeFile(join(home, ".usage-hub/antigravity-quota.json"), JSON.stringify({
+    version: 1, capturedAt: now, limits: { gemini_weekly: { remaining: 0.4, resetMs: now + 100000 } },
+  }));
+  const cards = await collectLocalProviders(env, { now, quiet: true });
+  assert.deepEqual(cards.map(c => [c.id, c.windows[0].usedPercent]), [["grok", 35], ["antigravity", 60]]);
+  const desktop = { sources: { antigravity: { mode: "off" } } };
+  assert.deepEqual(await collectLocalProviders({ ...env, USAGE_HUB_DISABLE_PROVIDERS: "grok" }, {
+    desktop, passiveOnly: true, force: true, quiet: true,
+  }), []);
+});
+
 test("Grok Bot passive collection needs no CLI and never lends its reading to another account", async t => {
   const home = await folder(t);
   const directory = join(home, "Library/Application Support/Grok Bot/sand-client-persistence");

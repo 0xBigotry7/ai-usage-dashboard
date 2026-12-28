@@ -33,7 +33,7 @@ export function claudeOAuthUsageEnabled(env = process.env) {
 }
 
 function claudeConfigDir(env) {
-  return env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  return env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude");
 }
 
 // Claude Code keeps ~/.claude.json next to the config directory by default,
@@ -41,7 +41,7 @@ function claudeConfigDir(env) {
 function claudeAccountFile(env) {
   return env.CLAUDE_CONFIG_DIR?.trim()
     ? join(env.CLAUDE_CONFIG_DIR.trim(), ".claude.json")
-    : join(homedir(), ".claude.json");
+    : join(env.HOME || homedir(), ".claude.json");
 }
 
 const TIER_LABELS = { pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise" };

@@ -759,6 +759,12 @@ dialog input[type='checkbox'] {
 dialog .row {
   margin-top: 20px;
 }
+#rates {
+  max-height: min(50vh, 28rem);
+  overflow-y: auto;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+}
 pre {
   white-space: pre-wrap;
   font-size: 12px;

@@ -23,6 +23,32 @@ app's values; one left on **Automatic** uses the environment.
 - [Disabling specific providers](#disabling-specific-providers)
 - [Several accounts of one source](#several-accounts-of-one-source)
 
+## Choose network access
+
+On a new Mac, the app reads local logs, snapshots and caches until you decide.
+In **Settings › Sync & Privacy**, the online modes allow public feeds and app
+updates. Enable **Allow provider queries** separately for approved CLI and API
+sources. **Passive** sources stay passive. Returning to **Local Only** clears
+the vendor switch. An API key alone cannot override this setting.
+
+Only **Cloud Sync** permits the account service, private dashboard traffic
+and ranking submissions. Sign-in, background syncing, quota sharing and
+publication are separate decisions. See [connecting two computers](cloud-sync.md#connect-two-computers)
+or [running an isolated headless collector](headless-agent.md).
+
+A standalone CLI without a Mac policy uses configured providers and can
+contact vendors. To run the collector offline, use the Mac setting or create
+`~/.usage-hub/network-policy.json` in a private directory before launch.
+
+```json
+{"version":1,"mode":"localOnly","vendors":false}
+```
+
+The other modes are `localAndFeeds` and `cloudSync`. The Mac app manages this
+file when launched. It never needs another machine’s login folders. External
+links, package installation and explicitly launched standalone commands have
+their own network behavior.
+
 ## First run, updates and removal
 
 For the browser dashboard, run `npx burnrings@latest`. The browser talks
@@ -71,7 +97,10 @@ Local private state:
 | Path | Purpose |
 | --- | --- |
 | `~/.usage-hub/env` | Provider keys, token calibration, and cloud-sync settings; mode `0600` |
-| `~/.usage-hub/usage.db` | Normalized local history; no credentials |
+| `~/.usage-hub/usage.db` | Quota and balance observations, detailed for 31 days and then compacted |
+| `~/.usage-hub/network-policy.json` | Mac mode and vendor permission, separate from any keys |
+| `~/.usage-hub/cloud-sync.json` | Private device session, cloud settings and cached results |
+| `~/.usage-hub/league-history/` | Optional daily counters and session fingerprints |
 | `~/.usage-hub/view-code` | Optional hosted viewer code; mode `0600` |
 | `~/.usage-hub/desktop-connections.json` | Written by the macOS app: which sources are on, how each is read, folders, keys entered in the app (in plain text), the widget's language; mode `0600` |
 
@@ -329,8 +358,9 @@ USAGE_HUB_PROVIDERS=codex,kimi,openrouter,deepseek
 ```
 
 The ids are `codex`, `claude`, `claude-fable`, `kimi`, `grok`, `antigravity`,
-`opencode-go`, `github-copilot`, `openai-api`, `openrouter`, `deepseek` and
-`muse`. `claude-fable` is the Fable weekly limit drawn on the Claude card; a
+`opencode-go`, `github-copilot`, `openai-api`, `openrouter`, `deepseek`, `muse`,
+`zai`, `minimax`, `volcengine`, `alibaba`, `relay`, `opencode-local`, `gemini-cli`,
+`qwen-code` and `command-code`. `claude-fable` is the Fable weekly limit drawn on the Claude card; a
 list that names `claude` includes it wherever the account's plan usage is read.
 A name that is none of these is reported in the collector's log.
 
@@ -364,7 +394,7 @@ provider reset and recent early recoveries. Collection and a readable local
 history database are needed to identify recoveries. A new installation may
 have no entries.
 
-**General › Reset news and forecasts** is off by default. Enable it to add
+**Sync & Privacy › Reset news and forecasts** appears in the two online modes. Enable it to add
 platform announcements and forecasts. Turn it off to cancel the request
 and clear the in-memory feed. This leaves local history intact. See the
 [network description](security.md#network-boundaries) and the
@@ -536,6 +566,9 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_KIMI_QUOTA_FILE` | local collector | Optional saved Kimi reading, for the passive and hybrid methods |
 | `USAGE_HUB_ANTIGRAVITY_QUOTA_FILE` | local collector | Optional [Antigravity quota file](#passive-antigravity) for Passive and Hybrid. The default account uses `~/.usage-hub/antigravity-quota.json` if unset. |
 | `USAGE_HUB_MUSE_FILE` | local collector | JSON file behind the hand-kept Muse card; enables it |
+| `USAGE_HUB_HISTORY_DAYS` | process environment | Optional retention cap of at least 31 days |
+| `USAGE_HUB_LEAGUE_RETAIN` | local collector | Set to `1` before launch for automatic background log checkpoints. Default off. Set to `0` to suppress the daily rows in cloud sync as well. |
+| `USAGE_HUB_FLEET_SECRET` | local collector | Optional [headless agent](headless-agent.md) secret for the loopback hub |
 | `USAGE_HUB_PUSH_URL` | local collector | Hosted `/api/ingest` endpoint |
 | `USAGE_HUB_PUSH_TOKEN` | local collector | Hosted ingest bearer secret |
 | `USAGE_HUB_CLOUD_URL` | local collector | Optional hosted root URL for merging additional sanitized providers |
@@ -647,9 +680,9 @@ GROK_HOME=/Users/me/.grok-work grok login
   account that has only a file of saved readings shows that file and is never
   queried.
 - `method` sets the account's quota method. It follows the source's otherwise.
-- Extra accounts are left out of outgoing sync unless they have
-  `"publish": true`. The default account is synced under the source's plain
-  name, without its alias.
+- For the self-hosted dashboard an extra account must opt in using
+  `"publish": true`. Managed Cloud Sync shares only eligible primary quota
+  observations. The hosted publication switch cannot enable it.
 
 The Fable limit follows Claude Code: each Claude account gets its own, and none
 is read while Claude Code is off or read passively.

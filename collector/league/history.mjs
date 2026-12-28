@@ -1,7 +1,7 @@
 // Only validated local counters enter this store. Never persist imported reports,
 // public profiles, raw session IDs or paths. The route serializes writes.
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.mjs';
@@ -13,7 +13,7 @@ import {
 } from '../cli-log-parsers.mjs';
 import { readDesktopPreferences, sourceConfiguration } from '../desktop-preferences.mjs';
 import { unread } from './titles.mjs';
-import { day, merge, periods, rates, sources } from './stats.mjs';
+import { day, merge, periods, sources } from './stats.mjs';
 
 const directory = join(homedir(), '.usage-hub', 'league-history');
 const DAY = 86400000;
@@ -49,8 +49,8 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 function files(source, env, dir) {
   if (!Object.hasOwn(sources, source)) throw Error('Unknown source');
   const home = env.HOME || homedir();
-  const scope = source === 'codex' ? env.CODEX_HOME || join(homedir(), '.codex')
-    : source === 'claude' ? env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude')
+  const scope = source === 'codex' ? env.CODEX_HOME?.trim() || join(home, '.codex')
+    : source === 'claude' ? env.CLAUDE_CONFIG_DIR?.trim() || join(home, '.claude')
     // Naming the usual folder keeps the history saved before it was named.
     : source === 'kimi' && env.KIMI_CODE_HOME && env.KIMI_CODE_HOME !== join(home, '.kimi-code') ? env.KIMI_CODE_HOME
     : source === 'opencode' && env.XDG_DATA_HOME?.trim() ? join(env.XDG_DATA_HOME.trim(), 'opencode')
@@ -65,7 +65,8 @@ function files(source, env, dir) {
 // The names a model kept in history saved before more of them were recognised.
 // Every other model was saved as 'other'.
 const formerly = /^(?:gpt-\d+(?:\.\d+)?(?:-codex|-sol|-astra)?|claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?|gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-n|-r|-tiered-high)?|kimi-k\d+(?:\.\d+)?(?:-pro)?)$/;
-const wasOther = row => !rates.has(row.model) && !formerly.test(row.model);
+// Keep this tied to the original name set even as price coverage grows.
+const wasOther = row => !formerly.test(row.model);
 // A saved 'other' row and the scan's rows for the same session and day that
 // were 'other' then are two readings of the same turns. Side by side they
 // would count twice, so the larger reading stands, as it does for any row
@@ -98,18 +99,20 @@ export async function clearHistory(source, env, dir = directory) {
   });
 }
 
+async function readCheckpoint(path, source, now) {
+  const { report, checksum, names, reach } = JSON.parse(await readFile(path, 'utf8'));
+  if (checksum !== digest(JSON.stringify(report)) || report.rows.some(row => row.source !== source))
+    throw Error('Invalid history');
+  return { report: merge([report], now), names, reach };
+}
+
 export async function retainHistory(source, env, scan, now, all, dir = directory) {
   const paths = files(source, env, dir);
   return withPathLock(paths[0], async () => {
     let previous, damage, names, reach;
     for (const path of paths) {
       try {
-        const { report, checksum, names: saved, reach: known } = JSON.parse(await readFile(path, 'utf8'));
-        if (checksum !== digest(JSON.stringify(report)) || report.rows.some(x => x.source !== source))
-          throw Error('Invalid history');
-        previous = merge([report], now);
-        names = saved;
-        reach = known;
+        ({ report: previous, names, reach } = await readCheckpoint(path, source, now));
         break;
       } catch (error) {
         if (error.code !== 'ENOENT') damage = error;
@@ -235,15 +238,40 @@ export async function needsCheckpoint(
   return true;
 }
 
-function isolateAccountEnv(source, accountEnv) {
-  if (!accountEnv?.HOME || accountEnv.HOME === homedir()) return accountEnv;
-  if (source === 'codex' && !accountEnv.CODEX_HOME) {
-    return { ...accountEnv, CODEX_HOME: join(accountEnv.HOME, '.codex') };
+function* enabledHistorySources(env, desktop) {
+  const providerSet = value => new Set((value || '').toLowerCase().split(/[,;\s]+/).filter(Boolean));
+  const disabled = providerSet(env.USAGE_HUB_DISABLE_PROVIDERS);
+  const selected = providerSet(env.USAGE_HUB_PROVIDERS);
+  for (const source of Object.keys(sources)) {
+    const configSource = source === 'opencode' ? 'opencode-local' : source;
+    if (disabled.has(source) || disabled.has(configSource)) continue;
+    if (selected.size && !selected.has(source) && !selected.has(configSource)) continue;
+    const settings = sourceConfiguration(configSource, desktop, env);
+    if (settings.mode !== 'off') yield { source, configSource, settings };
   }
-  if (source === 'claude' && !accountEnv.CLAUDE_CONFIG_DIR) {
-    return { ...accountEnv, CLAUDE_CONFIG_DIR: join(accountEnv.HOME, '.claude') };
+}
+
+// A checkpoint belongs to a particular log directory. Resolve the same file
+// as the writer for each current primary account. Former roots, additional
+// accounts and local recovery copies are never candidates for upload.
+export async function readPrimaryHistoryRows(env = process.env) {
+  const hub = join(env.HOME || homedir(), '.usage-hub');
+  const settingsPath = join(hub, 'desktop-connections.json');
+  if (await isLeagueRetainDisabled(env, settingsPath)) return [];
+  const desktop = await readDesktopPreferences(settingsPath);
+  const dir = join(hub, 'league-history');
+  const rows = [];
+  for (const { source, settings } of enabledHistorySources(env, desktop)) {
+    const [path] = files(source, settings.env, dir);
+    try {
+      if (!(await lstat(path)).isFile()) continue;
+      const { report } = await readCheckpoint(path, source, Date.now());
+      for (const row of report.rows) rows.push(row);
+    } catch {
+      // Absent or damaged checkpoints stay local. A manual scan can recover them.
+    }
   }
-  return accountEnv;
+  return rows;
 }
 
 // Quiet, local-only daily checkpoint so tools that prune their own logs
@@ -277,21 +305,11 @@ export async function runLeagueHistoryCheckpoint({
     return { skipped: 'invalid_settings', checkpointed: [], errors: [] };
   }
 
-  const disabledProviders = new Set(
-    (env?.USAGE_HUB_DISABLE_PROVIDERS || '')
-      .split(',')
-      .map((id) => id.trim().toLowerCase())
-      .filter(Boolean),
-  );
   const ts = typeof now === 'function' ? now() : now;
   const checkpointed = [];
   const errors = [];
 
-  for (const source of Object.keys(sources)) {
-    const configSource = source === 'opencode' ? 'opencode-local' : source;
-    if (disabledProviders.has(source) || disabledProviders.has(configSource)) continue;
-    const settings = sourceConfiguration(configSource, desktop, env);
-    if (settings.mode === 'off') continue;
+  for (const { source, configSource, settings } of enabledHistorySources(env, desktop)) {
     const accounts = [
       settings.env,
       ...extraAccounts(configSource, desktop).map((account) =>
@@ -302,8 +320,7 @@ export async function runLeagueHistoryCheckpoint({
         ).env,
       ),
     ];
-    for (const accountEnv of accounts) {
-      const scanEnv = isolateAccountEnv(source, accountEnv);
+    for (const scanEnv of accounts) {
       if (!(await hasLocalLogs(source, scanEnv))) continue;
       const scopeKey = files(source, scanEnv, targetDir)[0];
       const previousCheck = lastChecked?.get(scopeKey);

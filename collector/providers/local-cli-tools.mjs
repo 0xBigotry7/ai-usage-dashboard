@@ -100,7 +100,7 @@ async function collectLocalCliTool(id, env = process.env, options = {}) {
     const tokenUsage = preferredCliTokenUsage(estimates);
     return {
       ...base,
-      state: "ready",
+      state: tokenUsage ? "ready" : "needs_configuration",
       message:
         estimates.length === 0
           ? `No ${spec.name} token usage recorded on this machine in the last 7 days.`

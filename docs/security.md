@@ -78,6 +78,17 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 
 ## Network boundaries
 
+The Mac collector starts with local reads only. **Sync & Privacy** controls
+public feeds, optional provider queries and the cloud service. Leaving cloud
+mode pauses uploads and automatic publication and clears the quota opt-in.
+A server may already have received a request before consent changed. To
+remove previous uploads, use the account controls while connected. For
+[quota sharing](cloud-sync.md), review device labels, hourly readings and
+retained source counters. Use an anonymous label. The operator can see the
+submitted counters and connection metadata. A standalone CLI without a Mac
+policy can use configured vendor endpoints. See [configuration](configuration.md).
+
+
 - The local collector listens on loopback unless `USAGE_HUB_HOST` says otherwise,
   and always rejects requests whose `Host` header is not `127.0.0.1`,
   `localhost`, or `[::1]` on its port.
@@ -95,7 +106,7 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
   names local paths, accepts no web page at all.
 - The desktop widget runs in the App Sandbox. It reads only `/api/widget`, which
   carries names, percentages, reset times, and the display language.
-- The macOS app asks `api.github.com` for the project's latest release once a
+- In online modes the macOS app asks `api.github.com` for the project's latest release once a
   day, unless updates are set to **Only on request**. When GitHub refuses that
   request because too many came from the same address, the app reads the
   release pages on `github.com` instead. Either request carries the app's
@@ -121,7 +132,7 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
   Mac app doesn't stop them. The requests carry no usage and no handle, but
   each site sees the IP address. A handle marked with **This is me** stays in
   `~/.usage-hub/league-tokscale.json` on this computer. The community service at `league-api.sailinglabs.ai` receives
-  a score only when one is submitted. See [BurnBoard](league.md).
+  a score after a manual submission or an opt-in sync with automatic publication. See [BurnBoard](league.md).
 - An update is downloaded from that GitHub release. Its checksum comes from
   the same place, so it shows that the download is whole, not who made it. A
   copy signed with a Developer ID also refuses an update that its own team did
@@ -129,8 +140,9 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 - The hosted ingest endpoint requires a bearer token and limits requests to
   64 KiB.
 - Hosted usage responses require a viewer session and disable caching.
-- Local SQLite and hosted D1 history are pruned automatically; only the most
-  recent 31 days of samples are retained.
+- Hosted dashboard history keeps 31 days. Local SQLite keeps 31 days of
+  detailed samples and compacts older history by default. Optional BurnBoard
+  files persist until removed separately.
 
 The viewer code is suitable for a personal dashboard, not a multi-tenant
 service. There is no account system, RBAC, audit log, or built-in brute-force

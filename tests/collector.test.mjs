@@ -335,7 +335,7 @@ test("enables optional providers only after their local configuration exists", (
   const defaultCatalog = providerCatalog({ HOME: absentClaudeDir, CLAUDE_CONFIG_DIR: absentClaudeDir });
   assert.deepEqual(
     defaultCatalog.filter((provider) => provider.enabled).map(({ id }) => id),
-    ["codex", "kimi"],
+    [],
   );
 
   const configuredCatalog = providerCatalog({
@@ -348,7 +348,7 @@ test("enables optional providers only after their local configuration exists", (
     configuredCatalog
       .filter((provider) => provider.enabled)
       .map(({ id }) => id),
-    ["codex", "kimi", "openrouter", "deepseek"],
+    ["openrouter", "deepseek"],
   );
 
   const claudeConfigDir = mkdtempSync(join(tmpdir(), "usage-hub-claude-"));
@@ -357,7 +357,7 @@ test("enables optional providers only after their local configuration exists", (
     const claudeCatalog = providerCatalog({ HOME: absentClaudeDir, CLAUDE_CONFIG_DIR: claudeConfigDir });
     assert.deepEqual(
       claudeCatalog.filter((provider) => provider.enabled).map(({ id }) => id),
-      ["codex", "claude", "kimi"],
+      ["claude"],
     );
   } finally {
     rmSync(claudeConfigDir, { recursive: true, force: true });
@@ -1474,7 +1474,7 @@ test("USAGE_HUB_DISABLE_PROVIDERS pins providers off across modes", async () => 
   const { providerCatalog } = await import("../collector/providers/index.mjs");
   const base = { HOME: "/nonexistent-usage-hub-test", CLAUDE_CONFIG_DIR: "/nonexistent-usage-hub-test" };
 
-  const auto = providerCatalog({ ...base, USAGE_HUB_DISABLE_PROVIDERS: "codex" });
+  const auto = providerCatalog({ ...base, KIMI_CODE_API_KEY: "synthetic", USAGE_HUB_DISABLE_PROVIDERS: "codex" });
   assert.equal(auto.find((p) => p.id === "codex").enabled, false);
   assert.equal(auto.find((p) => p.id === "kimi").enabled, true);
 

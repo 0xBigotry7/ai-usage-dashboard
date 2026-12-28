@@ -221,10 +221,12 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(decoded.hasOAuthProviders)
     }
 
-    func testRefreshStatusFetchesProvidersAndFallsBackToRecoveryOnlyOn404() async {
+    func testStatusStaysLocalUntilProviderDiscoveryIsRequested() async {
+        let calls = CallRecorder()
         let client = CloudSyncClient(isDemo: false) { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Usage-Hub-Local"), "sync")
             let url = request.url!
+            calls.record(url.path)
             switch request.url?.path {
             case "/api/cloud-sync/status":
                 return (Data(#"{"connected":false}"#.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -235,6 +237,11 @@ final class CloudSyncClientTests: XCTestCase {
             }
         }
         await client.refreshStatus()
+        XCTAssertEqual(calls.values, ["/api/cloud-sync/status"])
+        XCTAssertEqual(CloudSyncClient.defaultDeviceName, "macOS Device")
+        XCTAssertFalse(client.status.includeQuota)
+        await client.refreshProviders()
+        XCTAssertEqual(calls.values.last, "/api/cloud-sync/providers")
         XCTAssertTrue(client.serviceAvailable)
         XCTAssertTrue(client.hasLoadedStatus)
         XCTAssertEqual(client.providers, .recoveryOnly)
@@ -293,6 +300,7 @@ final class CloudSyncClientTests: XCTestCase {
         }
 
         await client.refreshStatus()
+        await client.refreshProviders()
         XCTAssertTrue(client.providers.github)
         XCTAssertTrue(client.providers.google)
         XCTAssertTrue(client.providers.emailOtp)

@@ -17,6 +17,8 @@ export function ControlDock({
   onChooseWarningThreshold,
   showPace,
   onTogglePace,
+  shortcutsEnabled,
+  onToggleShortcuts,
   leagueEnabled,
   leagueDownloadsLeftOn,
   onToggleLeague,
@@ -113,6 +115,17 @@ export function ControlDock({
             />
             Time markers on rings
           </label>
+          {onToggleShortcuts && (
+            <label className="control-dock__switch">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={shortcutsEnabled ?? true}
+                onChange={(event) => onToggleShortcuts(event.target.checked)}
+              />
+              Keyboard shortcuts
+            </label>
+          )}
         </div>
         <p>
           <kbd>R</kbd> refresh <kbd>D</kbd> display view{" "}

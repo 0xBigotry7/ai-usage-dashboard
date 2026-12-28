@@ -49,8 +49,8 @@ export function normalizeLimitProvider(clientId) {
   const trimmed = clientId.trim().toLowerCase();
   if (!trimmed) return "";
   const base = trimmed.split("--")[0].trim();
-  if (!base) return "";
-  return LIMIT_PROVIDER_BY_CLIENT[base] ?? base;
+  if (!base || base === "__proto__" || base === "constructor" || base === "prototype") return "";
+  return Object.hasOwn(LIMIT_PROVIDER_BY_CLIENT, base) ? LIMIT_PROVIDER_BY_CLIENT[base] : base;
 }
 
 function isLeapYear(year) {
@@ -122,7 +122,7 @@ export function daysBetweenCalendarDates(fromDateStr, toDateStr) {
   return Math.round((toUtc - fromUtc) / MS_PER_DAY);
 }
 
-function toLocalCalendarDate(now = Date.now()) {
+export function toLocalCalendarDate(now = Date.now()) {
   if (typeof now === "string" && isValidCalendarDate(now)) return now;
   const date = now instanceof Date ? now : new Date(Number.isFinite(now) ? now : Date.now());
   return formatCalendarDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
@@ -683,7 +683,15 @@ export function computePaybackSummary({
     } else {
       windowFrom = `${today.slice(0, 7)}-01`;
       paidUsd = monthlyPaidUsd;
-      usageCostUsd = usageMap.get(provider) ?? 0;
+      const days = dailyMap.get(provider);
+      if (days) {
+        usageCostUsd = 0;
+        for (const [date, cost] of days) {
+          if (date >= windowFrom && date <= today) usageCostUsd += cost;
+        }
+      } else {
+        usageCostUsd = normalizedMonthly?.[provider]?.[today.slice(0, 7)] ?? usageMap.get(provider) ?? 0;
+      }
     }
 
     const valueMultiple = paidUsd > 0 && usageCostUsd > 0 ? usageCostUsd / paidUsd : null;

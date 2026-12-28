@@ -1,8 +1,8 @@
 import { chosenLanguage, languageMenu, pickLanguage, single, translator, writeOn, written } from './language.mjs';
-import { cardWords, drawCard, tierOf, tiers } from '../card.mjs';
+import { cardWords, drawCard, tierOf, tiers, valueNote } from '../card.mjs';
 import { closeRace, medianLine, titlesOf, titleWords } from '../titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from '../share.mjs';
-import { compact as short } from '../stats.mjs';
+import { compact as short, sources, summarize } from '../stats.mjs';
 
 const day = ms=>new Date(ms).toISOString().slice(0,10);
 const unit=86400000;
@@ -425,9 +425,9 @@ function table(p,entries,t) {
   more();
 }
 const agents={
-  codex:'Codex',claude:'Claude Code',kimi:'Kimi Code',antigravity:'Antigravity',
+  ...sources,
   'antigravity-cli':'Antigravity CLI','antigravity-extension':'Antigravity Extension',
-  opencode:'OpenCode',cursor:'Cursor',grok:'Grok',zed:'Zed',
+  cursor:'Cursor',grok:'Grok',zed:'Zed',
   'prime-agent':'Prime Agent',micode:'MiCode',hermes:'Hermes',pi:'Pi',vibe:'Vibe'
 };
 const money=n=>!Number.isFinite(n)?'—':n>=1000?'$'+short(n):'$'+n.toFixed(2);
@@ -842,23 +842,35 @@ function shareCard(s,r,ctx,t){
     {completeSince:ctx.local.completeSince,race:ctx.race}).map(x=>({...titleWords(x,t,language),optional:x.optional})):[];
   // Missing logs only make a total smaller, so this holds for them too.
   const compared=ctx.self&&medianLine(s.total,data.span,r.end,t,language);
-  let format='portrait',title=titles.find(x=>!x.optional)?.id??'',compare=!!compared;
+  const report=ctx.self?summarize(ctx.local,r):null;
+  const amount=report?.total===s.total?valueNote(report,t):null;
+  let format='portrait',title=titles.find(x=>!x.optional)?.id??'',compare=!!compared,showValue=false;
   const shapes=div(panel,'tools shapes');
   const draw=()=>{
     const chosen=titles.find(x=>x.id===title);
     data.verdict=chosen&&{label:words.verdict,name:chosen.name,line:chosen.line,seal:chosen.id==='overthinker'?undefined:words.seal};
     data.compare=compare?compared:undefined;
+    data.note=showValue?amount:undefined;
     drawCard(card,data,{format,language,words});
     for(const b of shapes.children)b.setAttribute('aria-pressed',String(b.value===format));
   };
   for(const [id,name] of [['portrait',t('Portrait 3:4','竖图 3:4')],['square',t('Square 1:1','方图 1:1')],['wide',t('Wide 16:9','横图 16:9')]])
     btn(shapes,name,()=>{format=id;draw();}).value=id;
-  if(titles.length||compared){
+  if(titles.length||compared||amount){
     const lines=div(panel,'tools shapes');
     if(titles.length)select(lines,[...titles.map(x=>[x.id,x.name]),['',t('No title','不要称号')]],title,id=>{title=id;draw();}).setAttribute('aria-label',t('Title','称号'));
     if(compared){
       const toggle=btn(lines,t('Ahead of half','超过一半'),()=>{compare=!compare;toggle.setAttribute('aria-pressed',String(compare));draw();});
       toggle.setAttribute('aria-pressed','true');toggle.title=compared;
+    }
+    if(amount){
+      const toggle=btn(lines,t('API equivalent','API 等价金额'),()=>{
+        showValue=!showValue;
+        toggle.setAttribute('aria-pressed',String(showValue));
+        draw();
+      });
+      toggle.setAttribute('aria-pressed','false');
+      toggle.title=t('All tokens priced in USD. Fee and multiplier stay private.', '全部 Token 均已按美元估价。卡片不含月费和倍数。');
     }
     if(titles.length)el(lines,'small',t('Winter 2026 set · 24 titles','2026 冬季版 · 共 24 种称号'));
   }

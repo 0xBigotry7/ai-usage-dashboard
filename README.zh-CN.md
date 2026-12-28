@@ -53,9 +53,9 @@
 ### 核心特性
 
 - **双环配额 + 额度时间珠（Pace Bead）** —— 每个圆环直觉呈现**还剩多少**，环上的白色时间珠标出当前时刻匀速消耗应处的位置，快了慢了一目了然。
-- **永久本地历史（`~/.usage-hub/usage.db`）** —— 本地 SQLite 长期归档每日 Token 与配额快照，永不自动清理，CLI 日志轮换或应用升级也不会丢数据。
-- **三档隐私模式 + 出站数据审计器** —— 首次启动自选**纯净本地 / 本地 + 实时动态 / 云端同步与 BurnBoard**，随时点一下或跑一条 `npx burnrings inspect-outbound`，就能把将要发出的每个字段看清。
-- **可选云端同步与跨设备历史** —— 支持无密码 **恢复码（Recovery Code）**、**6 位邮箱验证码（国内直连友好）**、**GitHub** 与 **Google** 登录，多台 Mac 自动汇总历史用量。
+- **本地历史**保留最近 31 天的详细读数，更早记录按小时汇总。BurnBoard 每日统计单独保存，需自行开启。
+- **隐私设置**可以管理联网权限、预览同步数据和暂停上传。终端也可运行 `npx burnrings inspect-outbound`。
+- **多设备同步**可在总览查看另一台 Mac 的近期额度快照。支持恢复码、邮箱验证码、GitHub 和 Google 登录。
 - **BurnBoard 排行榜与用量报告** —— 本地 Token 报表、24 种工作称号、只读全球对比榜（Tokscale / Viberank / clawdboard）、可选社区榜与私密圈子，完整适配**明亮液态玻璃**与**深色模式**。
 - **NextReset 重置日历** —— 聚合账号到期倒计时与本机近 30 天提前恢复记录；可选订阅高权重的官方重置动态，采用克制的琥珀红点 / 单次横幅提醒，不打扰工作流。
 
@@ -72,6 +72,10 @@ npx burnrings@latest menubar
 ```
 
 若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，首次启动前请参阅[签名说明](docs/macos-release.md)。
+
+**首次使用**可先选「纯净本地」，读取已有日志、Grok Bot 缓存和 AGY 状态栏快照。仅发现目录不会被视为已有订阅。需要实时额度时，在「设置 › 同步与隐私」选择实时动态或云同步，再打开「允许查询服务商额度」。到「来源」选择账号、命令行工具或密钥。被动来源仍只读取本地数据。
+
+**两台 Mac** 分别选择云同步，登录同一 BurnRings 账号，开启「同步每小时的额度快照」。两台机器各点一次「立即同步」，再回第一台同步一次，在总览按设备标签查看。每台电脑升级后都要先读取一次本机额度。每个服务商仅同步本机主账号的额度。无需私有仪表盘、SSH 或复制服务商登录凭据。[版本要求与限制](docs/cloud-sync.md)
 
 ### 2. 浏览器仪表盘与命令行（macOS / Linux）
 
@@ -91,7 +95,7 @@ npx burnrings@latest
 | `npx burnrings status [--json]` | 在终端直接查看实时配额与重置倒计时 |
 | `npx burnrings doctor [--json]` | 本地只读环境与来源健康诊断 |
 | `npx burnrings inspect-outbound [--json]` | 逐项审计当前开启的出站接口与脱敏后将发送的数据内容 |
-| `npx burnrings configure <provider>` | 交互配置 API Key（`kimi` / `openai-api` / `openrouter` / `deepseek` / `opencode-go` / `github-copilot`） |
+| `npx burnrings configure <provider>` | 配置密钥或工具，支持 `kimi` `openai-api` `openrouter` `deepseek` `opencode-go` `github-copilot` `zai` `minimax` `volcengine` `alibaba` `relay` |
 | `npx burnrings configure capacity <provider> <tokens>` | 校准周配额换算容量（`kimi` / `codex`，传 `clear` 清除） |
 
 <p align="center">
@@ -126,21 +130,21 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 ## 隐私与可验证透明
 
-BurnRings 默认坚持**本地优先**。首次打开时可按需选择三种网络档位，之后随时可在「设置 › 通用」切换：
+BurnRings 默认坚持**本地优先**。首次打开时可按需选择三种网络档位，之后随时可在「设置 › 同步与隐私」切换：
 
 | 模式 | 开启的能力 | 离开本机的数据 |
 | --- | --- | --- |
-| **纯净本地** *（默认）* | 全部配额卡片、永久本地 SQLite 历史、本地 NextReset | **仅**连接你启用的服务商（`0` 次连往 BurnRings 服务器） |
-| **本地 + 实时动态** | + NextReset 公共重置动态 + BurnBoard 只读全球榜单 | 仅只读拉取公共榜单与公告（`0` 字节个人用量上传） |
-| **云端同步与 BurnBoard** | + 跨设备用量云端备份 + 可选社区排行与私密圈子 | 仅上传严格白名单内的数值日统计与展示元数据（可一键审计） |
+| **纯净本地**（默认选中） | 本地快照、日志、历史和重置倒计时 | 受管采集器不对外请求，暂停自动检查更新 |
+| **本地 + 实时动态** | 公共重置动态、版本检查和可选的只读排行 | 公共请求会暴露 IP，禁止云同步和提交排名 |
+| **云端同步与 BurnBoard** | 登录、可选的设备同步、社区榜和私密圈子 | 设备标签及选定的用量数据，公开排名需单独开启 |
 
-每一条隐私边界都写死在代码、单测与审计工具里：
+两种联网模式均单独控制服务商查询。离开云模式会关闭自动同步、额度共享和自动上榜，已上传数据不会被删除。没有 Mac 隐私策略的独立 CLI 按自身配置运行，可能访问服务商。详见[配置指南](docs/configuration.md)。
 
-- **一键审计出站数据。** 在终端跑 `npx burnrings inspect-outbound`，或在 Mac 应用点「设置 › 通用 › 查看出站数据」，直接预览全部开启的网络地址与精确的脱敏 JSON 载荷。
+- **出站预览**可在「设置 › 同步与隐私 › 查看出站数据」或 `npx burnrings inspect-outbound --json` 查看同步目标、请求样本和各批次字节数。预览仅覆盖相应的同步操作。
 - **纯本机回环采集器。** 仅绑定 `127.0.0.1:4317`，拦截非本机 `Host` 头并对敏感路由校验 `Origin` / `Sec-Fetch-Site`（`collector/server.mjs`），无任何遥测埋点。*（本机回环接口不设密码；共用多用户电脑请先阅读[本机 API 访问边界](docs/security.md#network-boundaries)。）*
 - **登录由各家官方 CLI 保管。** Claude Code、Codex、Grok Build、Antigravity 均直接通过各自官方工具读取用量，不发提示词、不消耗额度。
-- **密钥只存你自己的 `0600` 文件。** 可选 API Key 保存在仓库外的 `~/.usage-hub/env` 与 `~/.usage-hub/desktop-connections.json`，绝不进入浏览器、SQLite 数据库、日志或云同步。
-- **日志只读数字，绝不读内容。** Codex 与 Claude Code 本地 JSONL 解析器只提取 Token 计数器、模型名和会话父子关系，绝不读取、存储或上传提示词与回复正文（`collector/session-log-estimate.mjs`、`collector/claude-session-log.mjs`）。
+- **本地密钥**保存在仅自己可读的私有文件中，向指定的服务商认证时使用。请妥善保管 `~/.usage-hub/env`、`desktop-connections.json` 和 `cloud-sync.json`。
+- **会话日志**在本机解析，提取 Token 计数、模型和会话关系。同步报表不含提示词或回复正文。
 - **云端严格字段白名单。** 云端接收端只放行数值用量、重置时间与展示元数据（`lib/remote-usage.ts`，单元测试强制守护）；报错文本出站前会自动剔除本机路径与邮箱地址（`collector/outbound-snapshot.mjs`）。
 
 ---
@@ -164,7 +168,7 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
   <img src="docs/images/zh-Hans/notch-panel.png" alt="BurnRings 刘海面板展开：五张额度卡片与下方按量付费余额条" width="880">
 </p>
 
-把光标停在 MacBook 刘海区域即可丝滑落下所有卡片，即使其他应用处于全屏模式也能随时瞄一眼；收起时支持在刘海两侧轮播关键额度。无刘海屏幕也有独立顶部停靠选项。在「设置 › 其他入口 › 刘海面板」开启。
+把光标停在 MacBook 刘海区域即可丝滑落下所有卡片，即使其他应用处于全屏模式也能随时瞄一眼；收起时支持在刘海两侧轮播关键额度。无刘海屏幕也有独立顶部停靠选项。在「设置 › 显示 › 刘海面板」开启。
 
 ### 每个来源独立详情、Token 用量与历史趋势
 
@@ -198,8 +202,8 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 
 **NextReset** 聚合你各个账号的下次重置时间，以及本机过去 30 天内观测到的提前恢复记录 —— 默认完全离线运行。
 
-- **圆环时间珠（Pace Bead）。** 标出按时间匀速消耗时应剩的百分比，悬停直接看超前/落后百分点；可在「设置 › 外观 › 显示额度时间珠」或网页「Manage › Time markers on rings」开关。
-- **可选重置动态与预测。** 在「设置 › 通用 › 联网查看重置动态与预测」开启后，每约 5 分钟拉取一次[公共数据](worker/resets/README.md)（不发送账号、用量或凭据）。
+- **圆环时间珠（Pace Bead）。** 标出按时间匀速消耗时应剩的百分比，悬停直接看超前/落后百分点；可在「设置 › 显示 › 显示额度时间珠」或网页「Manage › Time markers on rings」开关。
+- **可选重置动态与预测。** 在「设置 › 同步与隐私 › 联网查看重置动态与预测」开启后，每约 5 分钟拉取一次[公共数据](worker/resets/README.md)（不发送账号、用量或凭据）。
 - **官方信源加权与克制提醒。** 对经交叉验证的官方重置公告（如 Codex 官方预告）赋予更高权重，在圆环上点亮金色菱形，并以低打扰的琥珀红点与单次可关闭横幅提示；一旦本机检测到你的账号实际恢复，标记自动收起。
 
 在源码目录运行 `npm run menubar -- --demo --demo-reset-feed` 可离线体验模拟公告效果。
@@ -208,11 +212,11 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 
 ## BurnBoard
 
-**BurnBoard** 是可选的 Token 汇总报告与排行榜工作台（默认关闭，可在 Mac 应用「设置 › 通用」或网页「Manage」开启），现已完整适配**明亮液态玻璃**与**暗夜深色**两套视觉风格。
+**BurnBoard** 是可选的 Token 汇总报告与排行榜工作台（本地模式下隐藏，可在 Mac 联网模式的「设置 › 同步与隐私」或网页「Manage」开启），现已完整适配**明亮液态玻璃**与**暗夜深色**两套视觉风格。
 
-- **永久本地统计。** 扫描 Codex（含压缩历史日志）、Claude Code、Kimi Code 与 Antigravity CLI 日志，按来源或模型统计任意 UTC 区间的含缓存总 Token，并持久化在 `~/.usage-hub/usage.db`。支持导入其他设备报表，导出带 **24 种称号**（[列表](docs/league.md#titles)）的 PNG 分享卡。
+- **本地报告**可选八种日志来源，按 UTC 时间段比较，可选择保存每日计数。分享卡支持三种画幅及 [24 种称号](docs/league.md#titles)。计价完整时可主动展示 API 等价金额与缓存净节省。月费和回本倍数不出现在卡上。
 - **只读国际对比榜。** 经你同意后每天从 **Tokscale**、**Viberank**、**clawdboard** 下载公开排名分布，在**本机离线估算**你本月的百分位 —— 个人用量绝不离开电脑。
-- **可选云端同步与社区榜。** 通过无密码**恢复码**、**6 位邮箱验证码**、**GitHub** 或 **Google** 登录，即可多端同步每日历史，或自愿加入 [BurnBoard 社区榜](https://league.sailinglabs.ai/)与邀请制私密圈子；每次提交成绩前都会完整展示待发内容。
+- **云同步和社区榜**可以分别开启。登录后可同步已保留的每日统计。开启自动上榜后，每次同步都可能向 [BurnBoard](https://league.sailinglabs.ai/) 提交取整的 Token 总量。
 - **赛季与挑战卡。** 日/月赛季保留你的本地排位记录与前 1% / 5% / 10% 徽章；挑战卡附带安装二维码，朋友可在本地直接对比。
 
 详见 [docs/league.md](docs/league.md) 与 [docs/cloud-sync.md](docs/cloud-sync.md)。
@@ -226,7 +230,7 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 | 来源 | 限额来源 | 展示用量 | 登录凭证归属 |
 | --- | --- | --- | --- |
 | **OpenAI Codex** | `codex app-server`，或已存 CLI 登录态 | 本地会话日志；可选配额换算 | Codex CLI（只读不写） |
-| **Claude Code** | Claude Code `get_usage`（需[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)），含 Fable 周限额 | 本地会话日志（今日 + 永久归档） | Claude Code CLI |
+| **Claude Code** | Claude Code `get_usage`（需[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)），含 Fable 周限额 | 本地会话日志（仅可用日志） | Claude Code CLI |
 | **Grok Build** | `grok` CLI 或 [macOS 版 Grok Bot 的周额度缓存](docs/configuration.md#passive-grok-bot) | — | Grok CLI 或 Grok Bot |
 | **Antigravity** | `agy usage` 或通过 [AGY 状态栏](docs/configuration.md#passive-antigravity) 被动读取 Gemini 额度 | 本地会话日志 | Antigravity CLI |
 | **Kimi Code** | API Key 或未过期 CLI 会话 | 本地日志；可选配额换算 | 你的 Key（`0600` 文件） |
@@ -235,6 +239,10 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 | **OpenRouter** | 文档化 current-key 接口 | 花费、上限与重置周期 | 你的 Key（`0600` 文件） |
 | **DeepSeek API** | 文档化余额接口 | 仅显示余额，不虚构配额窗口 | 你的 Key（`0600` 文件） |
 | **OpenAI API** | — | 按模型分列的精确 7 天 Token 与请求数 | 组织 Admin Key（`0600` 文件） |
+| **Z.AI / MiniMax** | 已配置的编程套餐或 API | 套餐窗口或余额 | 服务商密钥 |
+| **火山方舟 / 阿里百炼** | 账号接口或官方命令行工具 | 可读的套餐额度 | 服务商凭据或 CLI |
+| **Relay** | 用户指定的服务端点 | 上报的余额或点数 | 中转站凭据 |
+| **OpenCode / Gemini CLI / Qwen Code / Command Code** | 本地会话日志 | 仅已观测的 Token | 无需登录 BurnRings |
 | **Meta Muse** | 在 `/muse` 表单手动填写 | — | 无 |
 | **自定义快照** | 任意输出规范化 Schema 的采集器 | 任意规范化口径 | 云端严格字段白名单 |
 
@@ -250,7 +258,7 @@ app/display/          外接常亮小屏视图（/display，适配 480×320 / 80
 apps/macos-menu-bar/  原生 SwiftUI macOS 应用（主窗口、刘海面板、菜单栏、首次引导）
 apps/macos-widget/    macOS WidgetKit 桌面小组件（小/中/大）
 bin/                  命令行入口（`burnrings`）
-collector/            本地采集器（127.0.0.1:4317）、SQLite 永久历史、出站审计器
+collector/            本地采集器（127.0.0.1:4317）、SQLite 历史、出站审计器
 collector/providers/  各服务商适配器与注册表
 collector/league/     BurnBoard 本地统计引擎、国际只读榜与前端页面
 league/               可选 Cloudflare Worker + D1 后端（云同步与 BurnBoard 社区榜）
@@ -269,7 +277,7 @@ Mac 应用每 60 秒轮询自带采集器；采集器对每个上游服务商最
 
 - **桌面常亮小屏：** 访问 `/display` 即可在 480×320 / 800×480 副屏上每 8 秒自动翻页，支持全屏与 Wake Lock（[部署指南](docs/external-display.md)）。
 - **自托管 Cloudflare 仪表盘：** 通过 Bearer Token 将脱敏快照推送到你自己的 Cloudflare Worker + D1，并用独立访问码查看（[部署配置](docs/configuration.md)）。
-- **新增服务商：** 在 `collector/providers/` 新增单个适配器并在 `index.mjs` 注册，所有界面自动适配（[开发契约](docs/provider-development.md)）。
+- **新增服务商**时需核对发现逻辑、CLI 配置、桌面字段、翻译、隐私和测试。详见[开发契约](docs/provider-development.md)。
 
 ---
 
@@ -279,7 +287,8 @@ Mac 应用每 60 秒轮询自带采集器；采集器对每个上游服务商最
 
 - [macOS 使用指南（逐页详解）](apps/macos-menu-bar/README.zh-CN.md) · [English Guide](apps/macos-menu-bar/README.md)
 - [BurnBoard 排行榜与隐私说明](docs/league.md)
-- [云端同步与无密码认证架构](docs/cloud-sync.md)
+- [云端同步与无密码认证架构](docs/cloud-sync.md) · [无界面 Agent](docs/headless-agent.md)
+- [协作指南](AGENTS.md) · [设计规范](DESIGN.md)
 - [整体架构与数据流](docs/architecture.md)
 - [配置与 Cloudflare 部署指南](docs/configuration.md)
 - [外接副屏与 Kiosk 模式](docs/external-display.md)

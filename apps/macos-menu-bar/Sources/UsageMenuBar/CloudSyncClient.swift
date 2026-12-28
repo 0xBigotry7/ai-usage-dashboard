@@ -65,6 +65,7 @@ struct CloudSyncStatus: Equatable, Sendable {
     let deviceName: String?
     let devices: [CloudSyncDevice]
     let autoSync: Bool
+    var includeQuota = false
     let autoPublishLeague: Bool
     let lastSyncedAt: String?
     let lastError: String?
@@ -78,7 +79,7 @@ struct CloudSyncStatus: Equatable, Sendable {
 
     static let disconnected = CloudSyncStatus(
         connected: false, handle: nil, deviceId: nil, deviceName: nil,
-        devices: [], autoSync: true, autoPublishLeague: false, lastSyncedAt: nil, lastError: nil
+        devices: [], autoSync: false, autoPublishLeague: false, lastSyncedAt: nil, lastError: nil
     )
 }
 
@@ -89,7 +90,7 @@ extension CloudSyncStatus: Decodable {
         case deviceId, device_id, currentDeviceId
         case deviceLabel, device_label, deviceName, device_name, currentDeviceName
         case devices, linkedDevices, linked_devices
-        case autoSync, auto_sync
+        case autoSync, auto_sync, includeQuota
         case autoPublishLeaderboard, auto_publish_leaderboard
         case autoPublishLeague, auto_publish_league, publishToLeague, autoPublishToLeague
         case lastSyncAt, last_sync_at, lastSyncedAt, last_synced_at
@@ -113,7 +114,8 @@ extension CloudSyncStatus: Decodable {
             return CloudSyncDevice(id: device.id, name: device.name, platform: device.platform,
                                    lastSeenAt: device.lastSeenAt, isCurrent: current)
         }
-        self.autoSync = try container.decodeFirst(Bool.self, forKeys: [.autoSync, .auto_sync]) ?? true
+        self.includeQuota = try container.decodeIfPresent(Bool.self, forKey: .includeQuota) ?? false
+        self.autoSync = try container.decodeFirst(Bool.self, forKeys: [.autoSync, .auto_sync]) ?? false
         self.autoPublishLeague = try container.decodeFirst(Bool.self, forKeys: [
             .autoPublishLeaderboard, .auto_publish_leaderboard,
             .autoPublishLeague, .auto_publish_league, .publishToLeague, .autoPublishToLeague,
@@ -254,10 +256,17 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
-    static var defaultDeviceName: String {
-        let host = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let host, !host.isEmpty { return host }
-        return ProcessInfo.processInfo.hostName
+    static let defaultDeviceName = "macOS Device"
+
+    // This operation is loopback-only. The collector independently enforces
+    // the persisted policy even if this process exits before the response.
+    func pause() async {
+        guard !isDemo else { return }
+        providers = .recoveryOnly
+        _ = try? await perform(method: "POST", path: "/api/cloud-sync/settings", body: [
+            "autoSync": false, "autoPublishLeaderboard": false, "includeQuota": false,
+        ])
+        await refreshStatus()
     }
 
     static func normalizedHandle(_ raw: String) -> String {
@@ -296,7 +305,6 @@ final class CloudSyncClient: ObservableObject {
             serviceAvailable = true
             status = try JSONDecoder().decode(CloudSyncStatus.self, from: data)
             errorMessage = status.lastError
-            await refreshProviders()
         } catch {
             NSLog("Cloud sync status check failed: %@", String(describing: error))
             serviceAvailable = false
@@ -575,7 +583,7 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
-    func updatePreferences(autoSync: Bool, autoPublishLeague: Bool) async {
+    func updatePreferences(autoSync: Bool, autoPublishLeague: Bool, includeQuota: Bool? = nil) async {
         guard !isDemo, status.connected else { return }
         let previous = status
         status = CloudSyncStatus(
@@ -585,6 +593,7 @@ final class CloudSyncClient: ObservableObject {
             deviceName: previous.deviceName,
             devices: previous.devices,
             autoSync: autoSync,
+            includeQuota: includeQuota ?? previous.includeQuota,
             autoPublishLeague: autoPublishLeague,
             lastSyncedAt: previous.lastSyncedAt,
             lastError: previous.lastError
@@ -593,6 +602,7 @@ final class CloudSyncClient: ObservableObject {
         do {
             let body: [String: Bool] = [
                 "autoSync": autoSync,
+                "includeQuota": includeQuota ?? previous.includeQuota,
                 "autoPublishLeaderboard": autoPublishLeague,
             ]
             var (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/settings", body: body)

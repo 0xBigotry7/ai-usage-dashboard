@@ -1,0 +1,52 @@
+# BurnRings design guide
+
+**Surface**  A native Mac utility and a compact web dashboard for watching subscriptions. Use quiet materials, legible type and the provider’s color for identity.
+**First glance**  The viewer should find the limiting allowance, the amount left and the next personal reset in three seconds.
+**Interaction**  Select a ring or its row to focus its countdown. Compare the pace bead to the remaining arc. Keep the original deadline visible when an announcement is present.
+
+## What the marks mean
+
+| Element | Meaning and behavior |
+| --- | --- |
+| Arc and large number | Remaining allowance. Convert used to remaining once. Zero is a real exhausted allowance. Use an em dash for a missing reading and keep its explanation nearby. |
+| Nested rings | Limits drawing on the same pool. The longest window starts on the outside. Separate pools get a smaller dial. On the web, the leading allowance and the window rows can use different layouts. |
+| Small contrasting bead | Share of time remaining in the current personal cycle. Compare the same rounded percentages as the visible numbers. Use an actual start and end when available. Flag a fallback month as approximate. Omit the bead for invalid or date-only intervals and respect the preference. |
+| Gold diamond | A qualifying, pending Codex weekly announcement earlier than the personal reset. The current code checks a score of at least 80 and at most 48 hours ahead, among other conditions. Use `ResetPeriod.swift` for eligibility and `ResetMatch.swift` for recovery. Keep the personal timer independent. Historical odds alone never earn a diamond. |
+| Alert color | Use danger for little allowance left, amber for announcements or a recoverable warning. Pair color with numbers, wording or a shape. |
+| Time and account | Preserve the reading’s own update time during retries. Distinguish accounts even when their plan and logo match. A fresh weekly reading cannot refresh an older five-hour window. |
+| Tokens and money | Keep observed log counts, official API records, quota estimates and balances separate. Indicate the period, timezone, currency and pricing coverage for a value estimate. |
+
+Canonical implementation locations are `collector/gauge.mjs`, `collector/billing-cycle.mjs`, `lib/quota-pace.ts` and the Mac files `GaugeModel.swift`, `GaugeViews.swift`, `QuotaPace.swift` and `GaugeInspection.swift`. Mac sources live under `apps/macos-menu-bar/Sources/UsageMenuBar/`. Reuse the provider and window IDs in those models. Account names are for display only.
+
+## Layout and visual tokens
+
+- Mac window, menu popover and notch share the card’s meaning. Use the existing card and gauge components. At narrow widths collapse navigation before losing the percentage, reset or account suffix. Test 680 and 1160 pt. Include a populated and an exhausted plan.
+- Web overview uses `app/globals.css`. Existing dark colors include background `#0b0d10`, panel `#15181d`, foreground `#f4f1e8`, secondary `#8f96a0`, good `#7bf1a8`, warning `#f4ca71` and danger `#f58f83`. Use the existing variables. BurnBoard report and Atlas have their own light/dark variables in `collector/league/style.css` and `collector/league/atlas/atlas.css`.
+- Use system fonts and tabular figures. Allow growth for Arabic and German-length labels. Align columns by unit. Test Arabic direction, Chinese line breaking and English truncation. Keep icon-only controls named for accessibility.
+- Keyboard focus must survive refresh and remain visible. Escape should restore focus to the opener. Respect Reduce Motion and stop timed changes while the user is inspecting a card. Animate a state change once. Avoid idle motion behind numerical comparisons.
+- `/display` must fit 480×320 and 800×480 without scrolling. Use paging when there are more plans. Never encode an unavailable plan as 0%.
+- Mac Settings are **General**, **Display**, **Sync & Privacy**, **Sources**. Use those strings in instructions. The old deep links for Appearance and Other Places resolve to Display.
+
+## States to design before adding a feature
+
+| State | Show | Avoid |
+| --- | --- | --- |
+| No evidence of a subscription | A connection choice and a local sample | An unrequested wall of failed accounts |
+| Only local logs | Observed tokens and the last observed day | An inferred quota percentage |
+| Valid cache | Remaining amount, scope, timestamp and next known reset | Prompting for a key just to replace a usable reading |
+| Stale or incomplete | Last valid value with age, missing windows and an action | Advancing the sample time on a failed refresh |
+| Rate limited or offline | The saved reading and retry status | Bypassing provider backoff with animation or repeated refresh |
+| Multiple accounts | A stable alias or ordinal on the row and detail | Combining two distinct reset clocks |
+| Optional network operation | Destination, data categories, consent and how to stop | Coupling the visibility of a tab to permission to publish |
+
+## Interaction checks
+
+1. Put a usable quota or a setup action above aggregate costs. At 390×844 ensure at least one meaningful plan or primary setup action is visible. Collapse empty value metrics.
+2. Give all sources one home. Use a primary setup category plus capability badges. Offer **Local reading**, **Tokens only**, **Needs permission** and **Needs setup** with the precise next action. List a tool that supports both keys and CLI once.
+3. While completing GitHub or Google sign-in, keep one primary action. Explain the short-lived code, retain a way to switch methods and offer a neutral device name. Require a separate public alias preview before posting.
+4. Keep the time and reset marks on personal quota views. For a share card, default to a UTC period, total, model mix and activity. Add API equivalent and net cache savings as optional details from a shared pricing result. Show coverage or omit money when it is unavailable. An API equivalent and a multiplier together reveal the fee. Keep that pair, device names, real names, account labels, raw paths, prompts, balances and future personal deadlines private by default.
+5. Review portrait 1080×1440, square 1080×1080 and wide 1600×900. Preview must contain everything that gets exported. Preserve the sample watermark and incomplete-data notice. Keep the report, Atlas and native bridges on one card payload.
+
+## Before a visual change ships
+
+Use synthetic fixtures only. Check empty, trouble, full and multiple-account states. Capture light, dark and narrow Mac views, both web viewports and both kiosk sizes. Check the quota threshold, pace preference, timer, focus, keyboard and reduced motion. Click every BurnBoard tab, open the scan sheet and download each PNG. Inspect the console and the rendered image. Include the exact fixture, reproduction command and screenshot in the PR. The regression checks described here are acceptance targets, not a claim that CI already enforces them.

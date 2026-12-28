@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS sync_daily_usage (
   account_id TEXT NOT NULL REFERENCES sync_accounts(id) ON DELETE CASCADE,
   device_id TEXT NOT NULL,
   utc_date TEXT NOT NULL,
-  source TEXT NOT NULL CHECK(source IN ('codex', 'claude', 'kimi', 'antigravity')),
+  source TEXT NOT NULL CHECK(source IN ('codex', 'claude', 'kimi', 'antigravity', 'opencode', 'gemini-cli', 'qwen-code', 'command-code')),
   model TEXT NOT NULL,
   session_hash TEXT NOT NULL,
   total_tokens INTEGER NOT NULL CHECK(total_tokens BETWEEN 1 AND 1000000000000),
