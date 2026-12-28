@@ -44,7 +44,12 @@ private enum LeagueReader {
     static let offset = 0
     static let zone = "UTC"
 
-    static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false) async throws -> LeagueReport {
+    struct ReadResult {
+        var report: LeagueReport
+        var skippedDisabled: [String]
+    }
+
+    static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false) async throws -> ReadResult {
         let origin = "http://127.0.0.1:4317"
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -54,6 +59,8 @@ private enum LeagueReader {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         var report = LeagueReport()
+        var skippedDisabled: [String] = []
+        var succeeded = 0
         for id in selected.sorted() where labels[id] != nil {
             try Task.checkCancellation()
             var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
@@ -63,19 +70,30 @@ private enum LeagueReader {
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue("scan", forHTTPHeaderField: "X-League-Local")
             let (data, response) = try await session.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if erase {
-                guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw URLError(.badServerResponse) }
+                if code == 403 { skippedDisabled.append(id); continue }
+                guard code == 204 else { throw URLError(.badServerResponse) }
+                succeeded += 1
                 continue
             }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            // A tool turned off in Settings › Sources returns 403; skip it cleanly
+            // instead of aborting the other enabled local tools.
+            if code == 403 {
+                skippedDisabled.append(id)
+                continue
+            }
+            guard code == 200 else { throw URLError(.badServerResponse) }
             let part = try JSONDecoder().decode(LeagueReport.self, from: data)
             report.partial = report.partial || part.partial
             report.rows += part.rows
             report.reach[id] = part.completeSince
             report.retainedDates?.append(contentsOf: part.retainedDates ?? [])
+            succeeded += 1
         }
+        guard succeeded > 0 else { throw URLError(.badServerResponse) }
         report.retainedDates = Array(Set(report.retainedDates ?? [])).sorted()
-        return report
+        return ReadResult(report: report, skippedDisabled: skippedDisabled)
     }
 }
 
@@ -894,8 +912,9 @@ struct WholeLineDisclosure: DisclosureGroupStyle {
 
 struct LeaguePage: View {
     @AppStorage("league.retain") private var retain = false
+    @AppStorage("league.fullHistory") private var fullHistory = true
+    @AppStorage("league.selectedSources") private var savedSources = ""
     @State private var confirmErase = false
-    @State private var fullHistory = false
     @State private var selected = Set<String>()
     @Binding var report: LeagueReport
     var initialTab = "boards"
@@ -911,6 +930,14 @@ struct LeaguePage: View {
     @State private var range = 1
     @State private var models = false
     @State private var date = Date()
+
+    private static func decodeSources(_ raw: String) -> Set<String> {
+        Set(raw.split(separator: ",").map(String.init).filter { LeagueReader.labels[$0] != nil })
+    }
+
+    private func persistSelection() {
+        savedSources = selected.sorted().joined(separator: ",")
+    }
 
     private var period: String {
         var calendar = Calendar(identifier: .gregorian)
@@ -941,6 +968,15 @@ struct LeaguePage: View {
             }
         }
         .disclosureGroupStyle(WholeLineDisclosure())
+        .task {
+            if selected.isEmpty {
+                let restored = Self.decodeSources(savedSources)
+                selected = restored.isEmpty ? Set(LeagueReader.labels.keys) : restored
+            }
+            if report.rows.isEmpty && !scanned && !busy && !selected.isEmpty {
+                startLoad(automatic: true)
+            }
+        }
         .onDisappear {
             loadTask?.cancel()
             loadTask = nil
@@ -988,6 +1024,7 @@ struct LeaguePage: View {
                 ForEach(LeagueReader.labels.keys.sorted(), id: \.self) { id in
                     Toggle(LeagueReader.labels[id]!, isOn: Binding(get: { selected.contains(id) }, set: { on in
                         if on { selected.insert(id) } else { selected.remove(id) }
+                        persistSelection()
                     })).toggleStyle(.checkbox)
                 }
             }.disabled(busy)
@@ -1004,7 +1041,7 @@ struct LeaguePage: View {
                 Button(tr("Import device…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
                 Button(tr("Clear view")) {
-                    report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""; scanned = false
+                    report = LeagueReport(); revision = UUID(); selected.removeAll(); persistSelection(); message = ""; scanned = false
                 }.disabled(busy)
             }
         }
@@ -1058,27 +1095,41 @@ struct LeaguePage: View {
         } catch {message=tr("Invalid BurnBoard export")}
     }
 
-    private func startLoad(erase: Bool = false) {
+    private func startLoad(erase: Bool = false, automatic: Bool = false) {
         loadTask?.cancel()
         loadTask = Task {
-            await load(erase: erase)
+            await load(erase: erase, automatic: automatic)
             if !Task.isCancelled { loadTask = nil }
         }
     }
 
-    private func load(erase: Bool = false) async {
+    private func load(erase: Bool = false, automatic: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
-            report = try await LeagueReader.read(selected,history:fullHistory,retain:retain,erase:erase)
+            let result = try await LeagueReader.read(selected, history: fullHistory, retain: retain, erase: erase)
             guard !Task.isCancelled else { return }
+            report = result.report
             scanned = !erase
             revision = UUID()
-            showSources=false
+            showSources = false
             date = Date()
-            message = erase ? tr("History deleted") : tr("Last read %@",localDateTime(date))
+            if automatic && !result.skippedDisabled.isEmpty {
+                selected.subtract(result.skippedDisabled)
+                persistSelection()
+            } else if !erase {
+                persistSelection()
+            }
+            if erase {
+                message = tr("History deleted")
+            } else if !automatic && !result.skippedDisabled.isEmpty {
+                let names = result.skippedDisabled.compactMap { LeagueReader.labels[$0] }.joined(separator: ", ")
+                message = tr("Skipped tools turned off in Settings: %@", names)
+            } else {
+                message = tr("Last read %@", localDateTime(date))
+            }
         } catch {
-            if !Task.isCancelled {
+            if !Task.isCancelled && !automatic {
                 message = tr("Read failed. Check source settings. Previous results retained.")
             }
         }

@@ -891,30 +891,6 @@ struct CloudSyncSettingsView: View {
                         Text(status.displayHandle ?? "@—")
                             .font(.system(size: 13.5, weight: .semibold))
                             .lineLimit(1)
-                        if status.isAnonymousHandle {
-                            Text(tr("Anonymous"))
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
-                        }
-                        Button {
-                            openHandleEditor(for: status)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: isEditingHandle ? "xmark" : "pencil")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                Text(isEditingHandle ? tr("Cancel") : tr("Edit"))
-                                    .font(.system(size: 10, weight: .medium))
-                            }
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.16 : 0.10)))
-                        }
-                        .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
-                        .disabled(client.isMutating)
                         if let name = status.deviceName, !name.isEmpty {
                             Text("\(tr("This Mac")) · \(name)")
                                 .font(.system(size: 10, weight: .medium))
@@ -952,7 +928,7 @@ struct CloudSyncSettingsView: View {
             if isEditingHandle {
                 displayNameEditor(status: status, dark: dark)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-            } else if status.isAnonymousHandle {
+            } else {
                 displayNameQuickStrip(status: status, dark: dark)
                     .transition(.opacity)
             }
@@ -1087,13 +1063,36 @@ struct CloudSyncSettingsView: View {
         }
     }
 
+    private func displayNameBadgeLabel(for status: CloudSyncStatus) -> String {
+        if status.isAnonymousHandle { return tr("Anonymous") }
+        if status.isUsingSuggestedHandle {
+            if status.provider == "github" { return tr("GitHub username") }
+            if status.provider == "google" { return tr("Google name") }
+        }
+        return tr("Custom nickname")
+    }
+
     private func displayNameQuickStrip(status: CloudSyncStatus, dark: Bool) -> some View {
         HStack(spacing: 8) {
             providerIcon(for: status.provider)
                 .foregroundStyle(.secondary)
-            Text(tr("Display name"))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(tr("Display name"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(displayNameBadgeLabel(for: status))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(status.isAnonymousHandle ? Color.secondary : Color.accentColor)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule().fill(
+                            status.isAnonymousHandle
+                                ? Color.primary.opacity(dark ? 0.08 : 0.055)
+                                : Color.accentColor.opacity(dark ? 0.16 : 0.10)
+                        )
+                    )
+            }
             Spacer(minLength: 6)
             if status.canUseSuggestedHandle, let suggested = status.displaySuggestedHandle {
                 Button {
@@ -1140,6 +1139,26 @@ struct CloudSyncSettingsView: View {
             .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
             .foregroundStyle(.primary)
             .disabled(client.isMutating)
+            if !status.isAnonymousHandle {
+                Button {
+                    Task {
+                        let ok = await client.useAnonymousHandle()
+                        if ok { isEditingHandle = false }
+                    }
+                } label: {
+                    Text(tr("Use anonymous alias"))
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.primary.opacity(dark ? 0.065 : 0.045))
+                        )
+                }
+                .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
+                .foregroundStyle(.secondary)
+                .disabled(client.isMutating)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

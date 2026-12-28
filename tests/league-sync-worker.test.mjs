@@ -14,6 +14,7 @@ import {
   handleAuthRequest,
   hashEmailOtpCode,
   hashRecoveryCode,
+  isAnonymousHandle,
   maskEmail,
   normalizeEmail,
   normalizeEmailOtpCode,
@@ -589,7 +590,7 @@ test('GitHub OAuth start, callback, one-time handoff exchange, open-redirect gua
   assert.equal(callback.status, 302);
   const handoffRedirect = new URL(callback.headers.get('Location'));
   assert.equal(handoffRedirect.origin, 'http://127.0.0.1:4317');
-  assert.match(handoffRedirect.searchParams.get('handle'), /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(handoffRedirect.searchParams.get('handle')));
   const handoffCode = handoffRedirect.searchParams.get('code');
   assert.match(handoffCode, /^aiud_gh_[a-f0-9]{48}$/);
 
@@ -630,7 +631,7 @@ test('GitHub OAuth start, callback, one-time handoff exchange, open-redirect gua
   });
   assert.equal(publish.status, 200);
   const alias = await db.prepare("SELECT alias FROM league_members WHERE room = 'open'").first('alias');
-  assert.match(alias, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(alias));
   assert.equal(publish.json.handle, alias);
 
   // Replaying the same handoff code fails (401).
@@ -746,7 +747,7 @@ test('Worker sync enforces batch limits, streaming byte cap, device purgeData, l
   });
   assert.equal(exchanged.status, 200);
   // The alias reveals neither login nor provider ID, and non-GitHub avatars are dropped.
-  assert.match(exchanged.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(exchanged.json.account.handle));
   assert.equal(exchanged.json.account.avatarUrl, null);
 });
 
@@ -864,7 +865,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   assert.equal(cb1.status, 302);
   const redirect1 = new URL(cb1.headers.get('Location'));
   assert.equal(redirect1.origin, 'http://127.0.0.1:4317');
-  assert.match(redirect1.searchParams.get('handle'), /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(redirect1.searchParams.get('handle')));
   assert.equal(redirect1.searchParams.get('provider'), 'google');
   const handoff1 = redirect1.searchParams.get('code');
   assert.match(handoff1, /^aiud_go_[a-f0-9]{48}$/);
@@ -969,7 +970,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
     body: { handoffCode: codeMatch[0], deviceLabel: 'Linux Laptop', platform: 'linux' },
   });
   assert.equal(ex3.status, 200);
-  assert.match(ex3.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(ex3.json.account.handle));
   assert.notEqual(ex3.json.account.handle, ex1.json.account.handle);
   assert.notEqual(ex3.json.account.id, ex1.json.account.id);
 });
@@ -1203,7 +1204,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
     body: { email: 'forbiddenword@163.com', code: autoCode1 },
   });
   assert.equal(autoVerify1.status, 200);
-  assert.match(autoVerify1.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(autoVerify1.json.account.handle));
 
   // ChinaDev is already taken -> explicit handle collision returns 409 WITHOUT burning OTP,
   // and omitting handle auto-deduplicates cleanly using the same 6-digit code!
@@ -1220,7 +1221,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
     body: { email: 'ChinaDev@163.com', code: autoCode2 },
   });
   assert.equal(autoVerify2.status, 200);
-  assert.match(autoVerify2.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(autoVerify2.json.account.handle));
 
   // Per-IP rate limiting via env.LIMIT rejects email/start cleanly with 429 + Retry-After.
   const limitedEnv = {
@@ -1462,7 +1463,8 @@ test('Post-login handle choice: GitHub account name opt-in, moderated custom nic
   );
   assert.equal(cb.status, 200);
   const cbJson = await cb.json();
-  assert.match(cbJson.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(cbJson.account.handle));
+  assert.match(cbJson.account.handle, /^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$/);
   assert.equal(cbJson.account.suggestedHandle, '0xBigotry7');
   assert.equal(cbJson.account.handleCustom, false);
 
@@ -1547,7 +1549,10 @@ test('Post-login handle choice: GitHub account name opt-in, moderated custom nic
   // 5) Reset back to anonymous alias works cleanly and clears handleCustom.
   const anon = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { anonymous: true } });
   assert.equal(anon.status, 200);
-  assert.match(anon.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.ok(isAnonymousHandle(anon.json.account.handle));
+  assert.match(anon.json.account.handle, /^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$/);
+  // Legacy Ringer-hex aliases are still recognized as anonymous.
+  assert.equal(isAnonymousHandle('Ringer-f2605f9efa82'), true);
   assert.equal(anon.json.account.handleCustom, false);
   assert.equal(anon.json.account.suggestedHandle, '0xBigotry7');
   assert.equal(

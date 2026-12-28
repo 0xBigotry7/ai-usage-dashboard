@@ -88,10 +88,20 @@ struct CloudSyncStatus: Equatable, Sendable {
     var isAnonymousHandle: Bool {
         guard !handleCustom,
               let clean = handle?.trimmingCharacters(in: .whitespacesAndNewlines),
-              clean.hasPrefix("Ringer-")
+              !clean.isEmpty
         else { return false }
-        let suffix = clean.dropFirst("Ringer-".count)
-        return suffix.count == 12 && suffix.allSatisfy { $0.isHexDigit }
+        if clean.hasPrefix("Ringer-") {
+            let suffix = clean.dropFirst("Ringer-".count)
+            if suffix.count == 12 && suffix.allSatisfy({ $0.isHexDigit }) { return true }
+        }
+        return clean.range(of: #"^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$"#, options: .regularExpression) != nil
+    }
+
+    var isUsingSuggestedHandle: Bool {
+        guard let suggested = suggestedHandle?.trimmingCharacters(in: .whitespacesAndNewlines), !suggested.isEmpty,
+              let current = handle?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty
+        else { return false }
+        return suggested.caseInsensitiveCompare(current) == .orderedSame
     }
 
     var canUseSuggestedHandle: Bool {

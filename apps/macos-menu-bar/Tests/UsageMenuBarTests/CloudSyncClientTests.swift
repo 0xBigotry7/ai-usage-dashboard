@@ -374,7 +374,7 @@ final class CloudSyncClientTests: XCTestCase {
                 }
                 if bodyText.contains("\"anonymous\":true") {
                     let body = """
-                    {"ok":true,"status":{"connected":true,"handle":"Ringer-001122334455","provider":"github","suggestedHandle":"0xBigotry7","handleCustom":false,"deviceId":"dev-1","deviceLabel":"MBP","devices":[]}}
+                    {"ok":true,"status":{"connected":true,"handle":"SolarRing-4829","provider":"github","suggestedHandle":"0xBigotry7","handleCustom":false,"deviceId":"dev-1","deviceLabel":"MBP","devices":[]}}
                     """
                     return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
                 }
