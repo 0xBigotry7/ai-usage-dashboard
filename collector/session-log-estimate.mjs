@@ -967,6 +967,19 @@ export async function estimateCodexSessionLogTokenEstimates(
       : "Counts only this machine's Codex session logs, accumulating token_count deltas over the past 7 days, because the logs name no current subscription cycle; total = input (incl. cached input) + output; usage from other devices is not included.",
     coverageNote,
   );
+  // Always include a true trailing 7-day layer alongside weekly_cycle so 7-day
+  // API cost summaries never drop below today's spend right after a quota reset.
+  const rolling7d =
+    periodId === "weekly_cycle"
+      ? sessionLogEstimate(
+          summarizeTokenCountRecords(records, fallbackSinceMs, now),
+          fallbackSinceMs,
+          WEEK_SECONDS,
+          "rolling_7d",
+          "Counts only this machine's Codex session logs, accumulating token_count deltas over the past 7 days; total = input (incl. cached input) + output; usage from other devices is not included.",
+          coverageNote,
+        )
+      : null;
   // Logs that hold this week's usage and nothing since midnight say that
   // nothing was used today: 0, which is not the same as no logs to read.
   const today = sessionLogEstimate(
@@ -976,9 +989,9 @@ export async function estimateCodexSessionLogTokenEstimates(
     "today",
     "Counts only this machine's Codex token_count deltas since local midnight; total = input (incl. cached input) + output, where cached input and reasoning output are subsets of input and output and are not added twice; prompts and response bodies are never read or uploaded.",
     coverageNote,
-    Boolean(week),
+    Boolean(week || rolling7d),
   );
-  return [today, week].filter(Boolean);
+  return [today, week, rolling7d].filter(Boolean);
 }
 
 export async function estimateCodexSessionLogTokens(
@@ -988,6 +1001,7 @@ export async function estimateCodexSessionLogTokens(
   const estimates = await estimateCodexSessionLogTokenEstimates(env, now);
   if (!estimates.length) return null;
   return (
+    estimates.find((estimate) => estimate.periodId === "weekly_cycle") ||
     estimates.find((estimate) => estimate.periodId !== "today") ||
     estimates[0] ||
     null

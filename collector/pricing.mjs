@@ -1473,8 +1473,8 @@ export function summarizeProvidersCost(providers = [], options = {}) {
       estimates.find((e) => e?.periodId === "today") ||
       (provider.tokenUsage?.periodId === "today" ? provider.tokenUsage : null);
     const weeklyEstimate =
-      estimates.find((e) => e?.periodId === "weekly_cycle") ||
       estimates.find((e) => e?.periodId === "rolling_7d") ||
+      estimates.find((e) => e?.periodId === "weekly_cycle") ||
       null;
 
     const today = summarizeEstimatePeriod(todayEstimate, options);
