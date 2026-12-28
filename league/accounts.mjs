@@ -34,6 +34,7 @@ const EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
 const EMAIL_DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const EMAIL_TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
 const EMAIL_OTP_CODE_RE = /^\d{6}$/;
+const ANONYMOUS_HANDLE_RE = /^Ringer-[a-f0-9]{12}$/;
 const FORBIDDEN_LABEL_RE = /(?:\/|\\|@|\.local\b|\b(?:sk-|gh[pousr]_|github_pat_|AIza|ya29\.|eyJ|bearer\s+))/i;
 
 const DUMMY_SALT_HEX = '0123456789abcdef0123456789abcdef';
@@ -350,6 +351,7 @@ function oauthHandoffPage(handle, handoffCode) {
       `<h1>Signed in as @${safeHandle}</h1>` +
       `<p>Paste this one-time handoff code into BurnRings within 5 minutes to connect this device:</p>` +
       `<code>${safeCode}</code>` +
+      `<p>Your account starts with an anonymous alias for privacy. Once linked, you can switch to your account username or pick a custom display name in BurnRings Settings.</p>` +
       `<p>You can close this tab after linking.</p></main></html>`,
     {
       status: 200,
@@ -370,6 +372,8 @@ function publicAccount(row) {
     handle: row.handle,
     provider: row.provider,
     avatarUrl: row.avatar_url ?? null,
+    suggestedHandle: row.provider_handle ?? null,
+    handleCustom: row.handle_custom === 1,
     createdAt: row.created_at,
   };
 }
@@ -405,7 +409,7 @@ export async function authenticateSession(req, db, now) {
     .prepare(
       `SELECT
          s.token_hash, s.account_id, s.device_id, s.expires_at,
-         a.handle, a.provider, a.provider_sub, a.avatar_url, a.member_digest, a.created_at AS account_created_at,
+         a.handle, a.provider, a.provider_sub, a.provider_handle, a.handle_custom, a.avatar_url, a.member_digest, a.created_at AS account_created_at,
          d.label AS device_label, d.platform AS device_platform, d.created_at AS device_created_at, d.last_seen_at AS device_last_seen_at
        FROM sync_sessions s
        JOIN sync_accounts a ON a.id = s.account_id
@@ -419,15 +423,18 @@ export async function authenticateSession(req, db, now) {
     db.prepare('UPDATE sync_sessions SET last_used_at = ? WHERE token_hash = ?').bind(now, tokenHash),
     db.prepare('UPDATE sync_devices SET last_seen_at = ? WHERE id = ? AND account_id = ?').bind(now, row.device_id, row.account_id),
   ]);
+  const resolvedHandle = ['github', 'google'].includes(row.provider)
+    ? await oauthHandle(db, row.account_id, row.handle, row.handle_custom, now)
+    : row.handle;
   return {
     tokenHash,
     account: {
       id: row.account_id,
-      handle: ['github', 'google'].includes(row.provider)
-        ? await oauthHandle(db, row.account_id, row.handle, now)
-        : row.handle,
+      handle: resolvedHandle,
       provider: row.provider,
       providerSub: row.provider_sub ?? null,
+      suggestedHandle: row.provider_handle ?? null,
+      handleCustom: row.handle_custom === 1,
       avatarUrl: row.avatar_url ?? null,
       memberDigest: row.member_digest,
       createdAt: row.account_created_at,
@@ -445,25 +452,36 @@ export async function authenticateSession(req, db, now) {
 
 // Identity providers authenticate the account. Their profile fields and stable
 // identifiers must never become a public Open League name by default.
+async function sanitizeSuggestedHandle(raw, db, now) {
+  const candidate = validateHandle(raw);
+  if (!candidate) return null;
+  const words = await blockedWords(db, now);
+  return refuses(candidate, words) ? null : candidate;
+}
+
 async function anonymousHandle(db, now) {
   const words = await blockedWords(db, now);
   for (let i = 0; i < 8; i += 1) {
     const handle = `Ringer-${randomHex(6)}`;
     if (refuses(handle, words)) continue;
-    const taken = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(handle).first();
-    if (!taken) return handle;
+    const [takenAccount, takenOpen] = await db.batch([
+      db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(handle),
+      db.prepare("SELECT 1 FROM league_members WHERE room = 'open' AND alias = ?").bind(handle),
+    ]);
+    if (takenAccount.results.length === 0 && takenOpen.results.length === 0) return handle;
   }
   throw new Error('Could not reserve an anonymous handle');
 }
 
 // Older OAuth sign-ins automatically used a name, login or email prefix.
-// Replace that default once, including for sessions issued before the upgrade.
-// The conditional update lets simultaneous sign-ins converge on the same name.
-async function oauthHandle(db, id, handle, now) {
-  if (/^Ringer-[a-f0-9]{12}$/.test(handle)) return handle;
+// Replace that default once for uncustomized rows (handle_custom = 0), including
+// sessions issued before the upgrade, while preserving handles the owner later chose.
+async function oauthHandle(db, id, handle, handleCustom, now) {
+  if (handleCustom === 1 || handleCustom === true) return handle;
+  if (ANONYMOUS_HANDLE_RE.test(handle)) return handle;
   const next = await anonymousHandle(db, now);
   const updated = await db.prepare(
-    'UPDATE sync_accounts SET handle = ?, updated_at = ? WHERE id = ? AND handle = ? RETURNING handle',
+    'UPDATE sync_accounts SET handle = ?, updated_at = ? WHERE id = ? AND handle = ? AND handle_custom = 0 RETURNING handle',
   ).bind(next, now, id, handle).first();
   if (updated) return updated.handle;
   const current = await db.prepare('SELECT handle FROM sync_accounts WHERE id = ?').bind(id).first();
@@ -572,11 +590,11 @@ async function handleOAuthExchange({ req, db, now, reply, provider, handoffRegex
   if (!deviceLabel || !platform) return reply({ error: 'Invalid device metadata' }, 400);
 
   const accountRow = await db
-    .prepare('SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE id = ? AND provider = ?')
+    .prepare('SELECT id, handle, provider, provider_handle, handle_custom, avatar_url, created_at FROM sync_accounts WHERE id = ? AND provider = ?')
     .bind(handoff.account_id, provider)
     .first();
   if (!accountRow) return reply({ error: 'Account not found' }, 404);
-  accountRow.handle = await oauthHandle(db, accountRow.id, accountRow.handle, now);
+  accountRow.handle = await oauthHandle(db, accountRow.id, accountRow.handle, accountRow.handle_custom, now);
 
   const issued = await issueDeviceSession(db, accountRow.id, deviceLabel, platform, now);
   if (issued.error) return reply({ error: issued.error }, issued.status);
@@ -681,8 +699,8 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       db
         .prepare(
           `INSERT INTO sync_accounts(
-             id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
-           ) VALUES(?, ?, 'recovery', NULL, NULL, ?, ?, ?, ?, ?)`,
+             id, handle, provider, provider_sub, provider_handle, handle_custom, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
+           ) VALUES(?, ?, 'recovery', NULL, NULL, 1, NULL, ?, ?, ?, ?, ?)`,
         )
         .bind(accountId, handle, recoveryHash, recoverySalt, memberDigest, now, now),
       db
@@ -695,7 +713,15 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     return reply(
       {
-        account: { id: accountId, handle, provider: 'recovery', avatarUrl: null, createdAt: now },
+        account: {
+          id: accountId,
+          handle,
+          provider: 'recovery',
+          avatarUrl: null,
+          suggestedHandle: null,
+          handleCustom: true,
+          createdAt: now,
+        },
         device: { id: deviceId, label: deviceLabel, platform, createdAt: now, lastSeenAt: now },
         deviceId,
         sessionToken,
@@ -720,7 +746,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     }
 
     const accountRow = await db
-      .prepare('SELECT id, handle, provider, avatar_url, recovery_hash, recovery_salt, created_at FROM sync_accounts WHERE handle = ?')
+      .prepare('SELECT id, handle, provider, provider_handle, handle_custom, avatar_url, recovery_hash, recovery_salt, created_at FROM sync_accounts WHERE handle = ?')
       .bind(handle)
       .first();
 
@@ -846,19 +872,20 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     const ghLogin = typeof ghUser?.login === 'string' ? ghUser.login : '';
     if (!ghId || !ghLogin) return reply({ error: 'Invalid GitHub user profile' }, 502);
     const avatarUrl = sanitizeAvatarUrl(ghUser.avatar_url);
+    const suggestedHandle = await sanitizeSuggestedHandle(ghLogin, db, now);
 
     let accountRow = await db
-      .prepare("SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE provider = 'github' AND provider_sub = ?")
+      .prepare("SELECT id, handle, provider, provider_handle, handle_custom, avatar_url, created_at FROM sync_accounts WHERE provider = 'github' AND provider_sub = ?")
       .bind(ghId)
       .first();
 
     if (accountRow) {
       await db
-        .prepare('UPDATE sync_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?')
-        .bind(avatarUrl, now, accountRow.id)
+        .prepare('UPDATE sync_accounts SET avatar_url = ?, provider_handle = ?, updated_at = ? WHERE id = ?')
+        .bind(avatarUrl, suggestedHandle, now, accountRow.id)
         .run();
-      const handle = await oauthHandle(db, accountRow.id, accountRow.handle, now);
-      accountRow = { ...accountRow, handle, avatar_url: avatarUrl };
+      const handle = await oauthHandle(db, accountRow.id, accountRow.handle, accountRow.handle_custom, now);
+      accountRow = { ...accountRow, handle, provider_handle: suggestedHandle, avatar_url: avatarUrl };
     } else {
       const accountId = randomHex(16);
       const handle = await anonymousHandle(db, now);
@@ -866,12 +893,20 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       await db
         .prepare(
           `INSERT INTO sync_accounts(
-             id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
-           ) VALUES(?, ?, 'github', ?, ?, NULL, NULL, ?, ?, ?)`,
+             id, handle, provider, provider_sub, provider_handle, handle_custom, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
+           ) VALUES(?, ?, 'github', ?, ?, 0, ?, NULL, NULL, ?, ?, ?)`,
         )
-        .bind(accountId, handle, ghId, avatarUrl, memberDigest, now, now)
+        .bind(accountId, handle, ghId, suggestedHandle, avatarUrl, memberDigest, now, now)
         .run();
-      accountRow = { id: accountId, handle, provider: 'github', avatar_url: avatarUrl, created_at: now };
+      accountRow = {
+        id: accountId,
+        handle,
+        provider: 'github',
+        provider_handle: suggestedHandle,
+        handle_custom: 0,
+        avatar_url: avatarUrl,
+        created_at: now,
+      };
     }
 
     const handoffCode = `aiud_gh_${randomHex(24)}`;
@@ -1022,19 +1057,20 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     const googleSub = typeof gUser?.sub === 'string' && GOOGLE_SUB_RE.test(gUser.sub.trim()) ? gUser.sub.trim() : null;
     if (!googleSub) return reply({ error: 'Invalid Google user profile' }, 502);
     const avatarUrl = sanitizeGoogleAvatarUrl(gUser.picture);
+    const suggestedHandle = await sanitizeSuggestedHandle(typeof gUser?.name === 'string' ? gUser.name : '', db, now);
 
     let accountRow = await db
-      .prepare("SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE provider = 'google' AND provider_sub = ?")
+      .prepare("SELECT id, handle, provider, provider_handle, handle_custom, avatar_url, created_at FROM sync_accounts WHERE provider = 'google' AND provider_sub = ?")
       .bind(googleSub)
       .first();
 
     if (accountRow) {
       await db
-        .prepare('UPDATE sync_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?')
-        .bind(avatarUrl, now, accountRow.id)
+        .prepare('UPDATE sync_accounts SET avatar_url = ?, provider_handle = ?, updated_at = ? WHERE id = ?')
+        .bind(avatarUrl, suggestedHandle, now, accountRow.id)
         .run();
-      const handle = await oauthHandle(db, accountRow.id, accountRow.handle, now);
-      accountRow = { ...accountRow, handle, avatar_url: avatarUrl };
+      const handle = await oauthHandle(db, accountRow.id, accountRow.handle, accountRow.handle_custom, now);
+      accountRow = { ...accountRow, handle, provider_handle: suggestedHandle, avatar_url: avatarUrl };
     } else {
       const accountId = randomHex(16);
       const handle = await anonymousHandle(db, now);
@@ -1042,12 +1078,20 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       await db
         .prepare(
           `INSERT INTO sync_accounts(
-             id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
-           ) VALUES(?, ?, 'google', ?, ?, NULL, NULL, ?, ?, ?)`,
+             id, handle, provider, provider_sub, provider_handle, handle_custom, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
+           ) VALUES(?, ?, 'google', ?, ?, 0, ?, NULL, NULL, ?, ?, ?)`,
         )
-        .bind(accountId, handle, googleSub, avatarUrl, memberDigest, now, now)
+        .bind(accountId, handle, googleSub, suggestedHandle, avatarUrl, memberDigest, now, now)
         .run();
-      accountRow = { id: accountId, handle, provider: 'google', avatar_url: avatarUrl, created_at: now };
+      accountRow = {
+        id: accountId,
+        handle,
+        provider: 'google',
+        provider_handle: suggestedHandle,
+        handle_custom: 0,
+        avatar_url: avatarUrl,
+        created_at: now,
+      };
     }
 
     const handoffCode = `aiud_go_${randomHex(24)}`;
@@ -1278,11 +1322,12 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     }
 
     let accountRow = await db
-      .prepare("SELECT id, handle, provider, avatar_url, created_at FROM sync_accounts WHERE provider = 'email' AND provider_sub = ?")
+      .prepare("SELECT id, handle, provider, provider_handle, handle_custom, avatar_url, created_at FROM sync_accounts WHERE provider = 'email' AND provider_sub = ?")
       .bind(emailHash)
       .first();
 
     let resolvedNewHandle = null;
+    let resolvedHandleCustom = 0;
     if (!accountRow) {
       const explicitHandle =
         typeof parsed.value.handle === 'string' && parsed.value.handle.trim()
@@ -1296,6 +1341,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         const taken = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(cleanHandle).first();
         if (taken) return reply({ error: 'Handle already taken' }, 409);
         resolvedNewHandle = cleanHandle;
+        resolvedHandleCustom = 1;
       } else {
         resolvedNewHandle = await anonymousHandle(db, now);
       }
@@ -1320,12 +1366,20 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       await db
         .prepare(
           `INSERT INTO sync_accounts(
-             id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
-           ) VALUES(?, ?, 'email', ?, NULL, NULL, NULL, ?, ?, ?)`,
+             id, handle, provider, provider_sub, provider_handle, handle_custom, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at
+           ) VALUES(?, ?, 'email', ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?)`,
         )
-        .bind(accountId, resolvedNewHandle, emailHash, memberDigest, now, now)
+        .bind(accountId, resolvedNewHandle, emailHash, resolvedHandleCustom, memberDigest, now, now)
         .run();
-      accountRow = { id: accountId, handle: resolvedNewHandle, provider: 'email', avatar_url: null, created_at: now };
+      accountRow = {
+        id: accountId,
+        handle: resolvedNewHandle,
+        provider: 'email',
+        provider_handle: null,
+        handle_custom: resolvedHandleCustom,
+        avatar_url: null,
+        created_at: now,
+      };
     } else {
       await db.prepare('UPDATE sync_accounts SET updated_at = ? WHERE id = ?').bind(now, accountRow.id).run();
     }
@@ -1359,10 +1413,81 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         handle: session.account.handle,
         provider: session.account.provider,
         avatarUrl: session.account.avatarUrl,
+        suggestedHandle: session.account.suggestedHandle,
+        handleCustom: session.account.handleCustom,
         createdAt: session.account.createdAt,
       },
       currentDeviceId: session.device.id,
       devices: deviceRows.map((row) => publicDevice(row, session.device.id)),
+    });
+  }
+
+  if (path === 'handle') {
+    if (req.method !== 'PATCH') return reply({ error: 'Method not allowed' }, 405, { Allow: 'PATCH' });
+    const session = await authenticateSession(req, db, now);
+    if (!session) return reply({ error: 'Unauthorized' }, 401);
+    const parsed = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+    if (!parsed.ok || !allowedKeysOnly(parsed.value, new Set(['handle', 'useAccountName', 'anonymous']))) {
+      return reply({ error: 'Invalid handle update payload' }, 400);
+    }
+    const wantsAnonymous = parsed.value.anonymous === true;
+    const wantsAccountName = parsed.value.useAccountName === true;
+    const hasExplicitHandle = parsed.value.handle !== undefined && parsed.value.handle !== null;
+    if (Number(wantsAnonymous) + Number(wantsAccountName) + Number(hasExplicitHandle) !== 1) {
+      return reply({ error: 'Specify handle, useAccountName, or anonymous' }, 400);
+    }
+
+    let nextHandle;
+    let nextCustom;
+    if (wantsAnonymous) {
+      nextHandle = await anonymousHandle(db, now);
+      nextCustom = 0;
+    } else {
+      const rawCandidate = wantsAccountName ? session.account.suggestedHandle : parsed.value.handle;
+      if (wantsAccountName && !rawCandidate) {
+        return reply({ error: 'No account name available for this sign-in method' }, 400);
+      }
+      const cleanHandle = validateHandle(rawCandidate);
+      if (!cleanHandle) {
+        return reply({ error: 'Handle must be 2 to 24 valid characters' }, 400);
+      }
+      const words = await blockedWords(db, now);
+      if (refuses(cleanHandle, words)) {
+        return reply({ error: 'Handle not allowed' }, 422);
+      }
+      const [takenAccount, takenOpen] = await db.batch([
+        db.prepare('SELECT id FROM sync_accounts WHERE handle = ? AND id <> ?').bind(cleanHandle, session.account.id),
+        db
+          .prepare("SELECT member FROM league_members WHERE room = 'open' AND alias = ? AND member <> ?")
+          .bind(cleanHandle, session.account.memberDigest),
+      ]);
+      if (takenAccount.results.length > 0 || takenOpen.results.length > 0) {
+        return reply({ error: 'Handle already taken' }, 409);
+      }
+      nextHandle = cleanHandle;
+      nextCustom = 1;
+    }
+
+    await db.batch([
+      db
+        .prepare('UPDATE sync_accounts SET handle = ?, handle_custom = ?, updated_at = ? WHERE id = ?')
+        .bind(nextHandle, nextCustom, now, session.account.id),
+      db
+        .prepare("UPDATE league_members SET alias = ? WHERE room = 'open' AND member = ?")
+        .bind(nextHandle, session.account.memberDigest),
+    ]);
+
+    return reply({
+      ok: true,
+      account: {
+        id: session.account.id,
+        handle: nextHandle,
+        provider: session.account.provider,
+        avatarUrl: session.account.avatarUrl,
+        suggestedHandle: session.account.suggestedHandle,
+        handleCustom: nextCustom === 1,
+        createdAt: session.account.createdAt,
+      },
     });
   }
 

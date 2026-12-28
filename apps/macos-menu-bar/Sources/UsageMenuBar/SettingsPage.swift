@@ -763,11 +763,17 @@ struct CloudSyncRecoveryCodeCallout: View {
 // Collapses disconnected auth setup into one clean summary row + Connect sheet;
 // shows inline status, devices, toggles, and account actions once connected.
 struct CloudSyncSettingsView: View {
+    private enum HandleFocus: Hashable { case customHandle }
+
     @ObservedObject var client: CloudSyncClient
     @State private var confirmPublish = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showConnectSheet = false
     @State private var confirmDelete = false
+    @State private var isEditingHandle = false
+    @State private var handleDraft = ""
+    @FocusState private var focusedHandleField: HandleFocus?
 
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
 
@@ -884,10 +890,36 @@ struct CloudSyncSettingsView: View {
                     HStack(spacing: 6) {
                         Text(status.displayHandle ?? "@—")
                             .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                        if status.isAnonymousHandle {
+                            Text(tr("Anonymous"))
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
+                        }
+                        Button {
+                            openHandleEditor(for: status)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: isEditingHandle ? "xmark" : "pencil")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(isEditingHandle ? tr("Cancel") : tr("Edit"))
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.16 : 0.10)))
+                        }
+                        .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
+                        .disabled(client.isMutating)
                         if let name = status.deviceName, !name.isEmpty {
                             Text("\(tr("This Mac")) · \(name)")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                                 .padding(.horizontal, 6.5)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
@@ -915,6 +947,14 @@ struct CloudSyncSettingsView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(client.isSyncing || client.isMutating)
+            }
+
+            if isEditingHandle {
+                displayNameEditor(status: status, dark: dark)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            } else if status.isAnonymousHandle {
+                displayNameQuickStrip(status: status, dark: dark)
+                    .transition(.opacity)
             }
 
             if !status.devices.isEmpty {
@@ -1015,6 +1055,228 @@ struct CloudSyncSettingsView: View {
                 .disabled(client.isMutating)
             }
         }
+    }
+
+    private func openHandleEditor(for status: CloudSyncStatus) {
+        let toggle = {
+            if isEditingHandle {
+                isEditingHandle = false
+                focusedHandleField = nil
+            } else {
+                handleDraft = status.isAnonymousHandle ? (status.suggestedHandle ?? "") : (status.handle ?? "")
+                client.errorMessage = nil
+                client.infoMessage = nil
+                isEditingHandle = true
+                focusedHandleField = .customHandle
+            }
+        }
+        if reduceMotion { toggle() }
+        else { withAnimation(.spring(response: 0.28, dampingFraction: 1.0), toggle) }
+    }
+
+    @ViewBuilder
+    private func providerIcon(for provider: String?) -> some View {
+        switch provider {
+        case "github":
+            GitHubOctocatMark(size: 12)
+        case "google":
+            GoogleGMark(size: 12)
+        default:
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 12, weight: .medium))
+        }
+    }
+
+    private func displayNameQuickStrip(status: CloudSyncStatus, dark: Bool) -> some View {
+        HStack(spacing: 8) {
+            providerIcon(for: status.provider)
+                .foregroundStyle(.secondary)
+            Text(tr("Display name"))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 6)
+            if status.canUseSuggestedHandle, let suggested = status.displaySuggestedHandle {
+                Button {
+                    Task {
+                        let ok = await client.useAccountName()
+                        if ok { isEditingHandle = false }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if client.isMutating {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(tr("Use %@", suggested))
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.accentColor.opacity(dark ? 0.22 : 0.14))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(dark ? 0.42 : 0.30), lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
+                .foregroundStyle(Color.accentColor)
+                .disabled(client.isMutating)
+            }
+            Button {
+                openHandleEditor(for: status)
+            } label: {
+                Text(tr("Custom nickname"))
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(dark ? 0.08 : 0.055))
+                    )
+            }
+            .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
+            .foregroundStyle(.primary)
+            .disabled(client.isMutating)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(dark ? 0.045 : 0.032))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(dark ? 0.085 : 0.07), lineWidth: 0.8)
+        )
+    }
+
+    private func displayNameEditor(status: CloudSyncStatus, dark: Bool) -> some View {
+        let cleanDraft = CloudSyncClient.normalizedHandle(handleDraft)
+        let charCount = cleanDraft.count
+        let countValid = charCount >= 2 && charCount <= 24
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text(tr("Change display name"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                Text("\(charCount)/24")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(charCount > 24 ? alertText : Color.secondary)
+            }
+
+            if status.canUseSuggestedHandle, let suggested = status.displaySuggestedHandle {
+                Button {
+                    Task {
+                        let ok = await client.useAccountName()
+                        if ok {
+                            isEditingHandle = false
+                            focusedHandleField = nil
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        providerIcon(for: status.provider)
+                        Text(tr("Use %@", suggested))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.accentColor.opacity(dark ? 0.18 : 0.11))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(dark ? 0.36 : 0.25), lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(TactileSignInButtonStyle(pressScale: 0.96))
+                .foregroundStyle(Color.accentColor)
+                .disabled(client.isMutating)
+            }
+
+            GlassInputField(
+                icon: "at",
+                placeholder: tr("2–24 characters (letters, numbers, spaces, _ . -)"),
+                text: $handleDraft,
+                focusBinding: $focusedHandleField,
+                focusValue: .customHandle
+            ) {
+                guard countValid, !client.isMutating else { return }
+                Task {
+                    let ok = await client.updateHandle(handleDraft)
+                    if ok {
+                        isEditingHandle = false
+                        focusedHandleField = nil
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task {
+                        let ok = await client.updateHandle(handleDraft)
+                        if ok {
+                            isEditingHandle = false
+                            focusedHandleField = nil
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if client.isMutating {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(tr("Save"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!countValid || client.isMutating)
+
+                Button(tr("Cancel")) {
+                    openHandleEditor(for: status)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(client.isMutating)
+
+                Spacer(minLength: 6)
+
+                if !status.isAnonymousHandle {
+                    Button(tr("Use anonymous alias")) {
+                        Task {
+                            let ok = await client.useAnonymousHandle()
+                            if ok {
+                                isEditingHandle = false
+                                focusedHandleField = nil
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .disabled(client.isMutating)
+                }
+            }
+
+            Text(tr("Checked for prohibited words and shown on BurnBoard if you publish."))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(dark ? 0.05 : 0.032))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(dark ? 0.10 : 0.08), lineWidth: 0.85)
+        )
     }
 
     private func deviceSymbol(for platform: String?) -> String {

@@ -170,7 +170,7 @@ const leagueWorker = {
           if (!isAllowedLoopbackOrigin(origin)) return reply({ error: 'Origin not allowed' }, 403);
           headers['Access-Control-Allow-Origin'] = origin;
           headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
-          headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS';
+          headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
         } else {
           const site = String(req.headers.get('Sec-Fetch-Site') || '').toLowerCase();
           if (site === 'cross-site') return reply({ error: 'Origin not allowed' }, 403);

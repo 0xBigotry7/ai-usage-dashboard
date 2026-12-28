@@ -1187,3 +1187,104 @@ test('Antigravity remote cards retain four public windows in two pools, ordered 
   ]);
   assert.ok(!JSON.stringify(card).includes('Private Name'));
 });
+
+test('Loopback /api/cloud-sync/handle proxies account-name opt-in, moderated custom handle, and anonymous reset with CSRF guard', async (t) => {
+  const { home, harness } = await isolatedCloud(t);
+  await harness.db.prepare("INSERT INTO league_words(word, whole) VALUES('forbiddenword', 0)").run();
+  const stateFile = join(home, '.usage-hub', 'cloud-sync.json');
+
+  // Seed a GitHub OAuth account with suggestedHandle = '0xBigotry7'.
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+  globalThis.fetch = async (url) => {
+    if (String(url) === 'https://github.com/login/oauth/access_token') {
+      return Response.json({ access_token: 'gho_local_handle_test' });
+    }
+    return Response.json({ id: 551199, login: '0xBigotry7', avatar_url: 'https://avatars.githubusercontent.com/u/551199?v=4' });
+  };
+  const ghEnv = {
+    ...harness.env,
+    GITHUB_CLIENT_ID: 'gh_id_local',
+    GITHUB_CLIENT_SECRET: 'gh_sec_local',
+  };
+  const ghStart = await worker.fetch(new Request('https://league-api.sailinglabs.ai/v1/auth/github/start'), ghEnv);
+  const ghState = new URL(ghStart.headers.get('Location')).searchParams.get('state');
+  const ghCb = await worker.fetch(
+    new Request(`https://league-api.sailinglabs.ai/v1/auth/github/callback?code=code12345678&state=${encodeURIComponent(ghState)}`, {
+      headers: { Accept: 'application/json' },
+    }),
+    ghEnv,
+  );
+  const { handoffCode } = await ghCb.json();
+  globalThis.fetch = origFetch;
+
+  const client = createCloudSyncClient({
+    env: { HOME: home },
+    stateFile,
+    fetchImpl: async (url, init) => worker.fetch(new Request(String(url), init), ghEnv),
+  });
+  const { port } = await startLoopbackServer(t, () => ({ client }));
+
+  const exResp = await fetch(`http://127.0.0.1:${port}/api/cloud-sync/github/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE },
+    body: JSON.stringify({ handoffCode, deviceLabel: 'MBP' }),
+  });
+  assert.equal(exResp.status, 200);
+  const exJson = await exResp.json();
+  assert.match(exJson.status.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.equal(exJson.status.suggestedHandle, '0xBigotry7');
+  assert.equal(exJson.status.handleCustom, false);
+
+  // Missing CSRF header rejected with 403.
+  const noCsrf = await fetch(`http://127.0.0.1:${port}/api/cloud-sync/handle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ useAccountName: true }),
+  });
+  assert.equal(noCsrf.status, 403);
+
+  // Switch to GitHub username via useAccountName: true.
+  const useAcct = await fetch(`http://127.0.0.1:${port}/api/cloud-sync/handle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE },
+    body: JSON.stringify({ useAccountName: true }),
+  });
+  assert.equal(useAcct.status, 200);
+  const useAcctJson = await useAcct.json();
+  assert.equal(useAcctJson.status.handle, '0xBigotry7');
+  assert.equal(useAcctJson.status.handleCustom, true);
+
+  // Prohibited custom nickname rejected with 422 and preserves local handle!
+  const blocked = await fetch(`http://127.0.0.1:${port}/api/cloud-sync/handle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE },
+    body: JSON.stringify({ handle: '@f0rbiddenword' }),
+  });
+  assert.equal(blocked.status, 422);
+  const statusAfterBlocked = await (await fetch(`http://127.0.0.1:${port}/api/cloud-sync/status`)).json();
+  assert.equal(statusAfterBlocked.handle, '0xBigotry7');
+
+  // Custom nickname with leading @ stripped cleanly -> persists locally.
+  const custom = await fetch(`http://127.0.0.1:${port}/api/cloud-sync/handle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE },
+    body: JSON.stringify({ handle: '@BurnPilot' }),
+  });
+  assert.equal(custom.status, 200);
+  assert.equal((await custom.json()).status.handle, 'BurnPilot');
+
+  // Switch back to anonymous alias.
+  const anon = await fetch(`http://127.0.0.1:${port}/api/cloud-sync/handle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE },
+    body: JSON.stringify({ anonymous: true }),
+  });
+  assert.equal(anon.status, 200);
+  const anonJson = await anon.json();
+  assert.match(anonJson.status.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.equal(anonJson.status.handleCustom, false);
+  assert.equal(anonJson.status.suggestedHandle, '0xBigotry7');
+});

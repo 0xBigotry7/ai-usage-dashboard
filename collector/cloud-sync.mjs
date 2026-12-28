@@ -52,6 +52,7 @@ const ROUTE_METHODS = {
   '/api/cloud-sync/email/start': 'POST',
   '/api/cloud-sync/email/verify': 'POST',
   '/api/cloud-sync/sync': 'POST',
+  '/api/cloud-sync/handle': 'POST',
   '/api/cloud-sync/settings': 'POST',
   '/api/cloud-sync/disconnect': 'POST',
 };
@@ -653,6 +654,8 @@ function emptyState(env = process.env) {
     origin,
     accountId: null,
     handle: null,
+    suggestedHandle: null,
+    handleCustom: false,
     provider: null,
     avatarUrl: null,
     deviceId: null,
@@ -703,6 +706,11 @@ async function readStateFile(filePath, env) {
       origin: typeof raw.origin === 'string' ? raw.origin : base.origin,
       accountId: typeof raw.accountId === 'string' ? raw.accountId : null,
       handle: typeof raw.handle === 'string' ? raw.handle : null,
+      suggestedHandle:
+        typeof raw.suggestedHandle === 'string' && raw.suggestedHandle.trim()
+          ? raw.suggestedHandle.trim()
+          : null,
+      handleCustom: raw.handleCustom === true,
       provider: typeof raw.provider === 'string' ? raw.provider : null,
       avatarUrl: typeof raw.avatarUrl === 'string' ? raw.avatarUrl : null,
       deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : null,
@@ -769,6 +777,8 @@ export function publicSyncStatus(state) {
     enabled: Boolean(state.enabled),
     origin: state.origin,
     handle: state.handle,
+    suggestedHandle: state.suggestedHandle ?? null,
+    handleCustom: state.handleCustom === true,
     provider: state.provider,
     avatarUrl: state.avatarUrl,
     deviceId: state.deviceId,
@@ -898,6 +908,16 @@ export function createCloudSyncClient({
     const nextState = {
       ...state,
       handle: typeof pulled.account?.handle === 'string' ? pulled.account.handle : state.handle,
+      suggestedHandle:
+        typeof pulled.account?.suggestedHandle === 'string'
+          ? pulled.account.suggestedHandle
+          : pulled.account?.suggestedHandle === null
+            ? null
+            : state.suggestedHandle,
+      handleCustom:
+        typeof pulled.account?.handleCustom === 'boolean'
+          ? pulled.account.handleCustom
+          : state.handleCustom,
       provider: typeof pulled.account?.provider === 'string' ? pulled.account.provider : state.provider,
       avatarUrl: pulled.account?.avatarUrl ?? state.avatarUrl,
       devices: Array.isArray(pulled.devices) ? pulled.devices : state.devices,
@@ -932,6 +952,11 @@ export function createCloudSyncClient({
       origin,
       accountId: result.account.id,
       handle: result.account.handle ?? handle,
+      suggestedHandle:
+        typeof result.account.suggestedHandle === 'string' && result.account.suggestedHandle.trim()
+          ? result.account.suggestedHandle.trim()
+          : null,
+      handleCustom: result.account.handleCustom === true,
       provider: result.account.provider ?? provider,
       avatarUrl: result.account.avatarUrl ?? null,
       deviceId: result.deviceId ?? result.device.id,
@@ -1258,6 +1283,58 @@ export function createCloudSyncClient({
       permission.abort();
       permission = new AbortController();
       return client.updateSettings({ autoSync: false, autoPublishLeaderboard: false, includeQuota: false });
+    },
+
+    updateHandle({ handle, useAccountName = false, anonymous = false } = {}) {
+      return serialize(async () => {
+        const current = await readStateFile(filePath, env);
+        if (!current.enabled || !current.sessionToken || !current.accountId) {
+          throw new CloudSyncError('Cloud sync is not connected', 401, 'not_connected');
+        }
+        const wantsAnonymous = anonymous === true;
+        const wantsAccountName = useAccountName === true;
+        const hasExplicitHandle = handle !== undefined && handle !== null;
+        if (Number(wantsAnonymous) + Number(wantsAccountName) + Number(hasExplicitHandle) !== 1) {
+          throw new CloudSyncError('Specify handle, useAccountName, or anonymous', 400, 'invalid_handle');
+        }
+        let body;
+        if (wantsAnonymous) {
+          body = { anonymous: true };
+        } else if (wantsAccountName) {
+          body = { useAccountName: true };
+        } else {
+          const clean = typeof handle === 'string' ? handle.trim().replace(/^@+/, '').trim() : '';
+          if (!clean) {
+            throw new CloudSyncError('Handle is required', 400, 'invalid_handle');
+          }
+          body = { handle: clean };
+        }
+        const result = await remoteCall(current.origin, '/v1/auth/handle', {
+          method: 'PATCH',
+          token: current.sessionToken,
+          body,
+        });
+        const nextState = {
+          ...current,
+          handle: typeof result?.account?.handle === 'string' ? result.account.handle : current.handle,
+          suggestedHandle:
+            typeof result?.account?.suggestedHandle === 'string'
+              ? result.account.suggestedHandle
+              : result?.account?.suggestedHandle === null
+                ? null
+                : current.suggestedHandle,
+          handleCustom:
+            typeof result?.account?.handleCustom === 'boolean'
+              ? result.account.handleCustom
+              : current.handleCustom,
+          lastError: null,
+        };
+        await atomicWriteJson(filePath, nextState);
+        return {
+          ok: true,
+          status: publicSyncStatus(nextState),
+        };
+      });
     },
 
     updateSettings({ autoSync, autoPublishLeaderboard, includeQuota, deviceLabel } = {}) {
@@ -1666,6 +1743,16 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         rooms: body.rooms,
         includeDaily: body.includeDaily === true,
         includeQuota: body.includeQuota,
+      });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/handle') {
+      const result = await client.updateHandle({
+        handle: body.handle,
+        useAccountName: body.useAccountName === true,
+        anonymous: body.anonymous === true,
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;

@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS sync_accounts (
   handle TEXT NOT NULL COLLATE NOCASE UNIQUE,
   provider TEXT NOT NULL DEFAULT 'recovery' CHECK(provider IN ('recovery', 'github', 'google', 'email')),
   provider_sub TEXT,
+  provider_handle TEXT,
+  handle_custom INTEGER NOT NULL DEFAULT 0 CHECK(handle_custom IN (0, 1)),
   avatar_url TEXT,
   recovery_hash TEXT,
   recovery_salt TEXT,

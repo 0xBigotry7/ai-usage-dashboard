@@ -1412,3 +1412,199 @@ test('Device slots follow live sessions and logout/relink preserves account hist
   assert.equal(pull.json.totals.totalTokens, 9000);
   assert.equal(pull.json.quotaHourly[0].usedPercent, 53);
 });
+
+test('Post-login handle choice: GitHub account name opt-in, moderated custom nickname, conflict guard, anonymous reset, and D1 migration 0002', async (t) => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  await db.prepare("INSERT INTO league_words(word, whole) VALUES('badword', 0), ('违规词', 0)").run();
+
+  const env = {
+    LEAGUE: db,
+    LIMIT: allow,
+    GITHUB_CLIENT_ID: 'gh_handle_id',
+    GITHUB_CLIENT_SECRET: 'gh_handle_secret',
+  };
+
+  // Unauthenticated PATCH rejected with 401; wrong method rejected with 405; CORS preflight advertises PATCH.
+  assert.equal((await reqJson(env, 'PATCH', '/v1/auth/handle', { body: { handle: 'CleanName' } })).status, 401);
+  const preflight = await worker.fetch(
+    new Request('https://league-api.sailinglabs.ai/v1/auth/handle', {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://127.0.0.1:4317' },
+    }),
+    env,
+  );
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('Access-Control-Allow-Methods'), /\bPATCH\b/);
+
+  // Sign in via GitHub OAuth -> starts anonymous with suggestedHandle stored privately for the owner.
+  const start = await worker.fetch(new Request('https://league-api.sailinglabs.ai/v1/auth/github/start'), env);
+  const state = new URL(start.headers.get('Location')).searchParams.get('state');
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  globalThis.fetch = async (url) => {
+    if (String(url) === 'https://github.com/login/oauth/access_token') {
+      return Response.json({ access_token: 'gho_handle_choice' });
+    }
+    return Response.json({
+      id: 192658339,
+      login: '0xBigotry7',
+      avatar_url: 'https://avatars.githubusercontent.com/u/192658339?v=4',
+    });
+  };
+  const cb = await worker.fetch(
+    new Request(`https://league-api.sailinglabs.ai/v1/auth/github/callback?code=validhandle123&state=${encodeURIComponent(state)}`, {
+      headers: { Accept: 'application/json' },
+    }),
+    env,
+  );
+  assert.equal(cb.status, 200);
+  const cbJson = await cb.json();
+  assert.match(cbJson.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.equal(cbJson.account.suggestedHandle, '0xBigotry7');
+  assert.equal(cbJson.account.handleCustom, false);
+
+  const ex = await reqJson(env, 'POST', '/v1/auth/github/exchange', {
+    body: { handoffCode: cbJson.handoffCode, deviceLabel: 'MBP' },
+  });
+  assert.equal(ex.status, 200);
+  const token = ex.json.sessionToken;
+  assert.equal(ex.json.account.suggestedHandle, '0xBigotry7');
+  assert.equal(ex.json.account.handleCustom, false);
+
+  // Push and publish once under anonymous alias so league_members row exists.
+  const today = new Date().toISOString().slice(0, 10);
+  await reqJson(env, 'POST', '/v1/sync/push', {
+    token,
+    body: { dailyUsage: [{ utcDate: today, source: 'codex', model: 'gpt-5.4', sessionHash: 'c'.repeat(32), totalTokens: 15000 }] },
+  });
+  const pub0 = await reqJson(env, 'POST', '/v1/sync/leaderboard/publish', { token, body: { periods: [today] } });
+  assert.equal(pub0.status, 200);
+
+  // 1) Opt into GitHub account username -> updates sync_accounts & Open BurnBoard alias AND persists across /me and /pull!
+  const useAcct = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { useAccountName: true } });
+  assert.equal(useAcct.status, 200);
+  assert.equal(useAcct.json.account.handle, '0xBigotry7');
+  assert.equal(useAcct.json.account.handleCustom, true);
+  assert.equal(
+    await db.prepare("SELECT alias FROM league_members WHERE room = 'open'").first('alias'),
+    '0xBigotry7',
+  );
+  const meAfter = await reqJson(env, 'GET', '/v1/auth/me', { token });
+  assert.equal(meAfter.json.account.handle, '0xBigotry7');
+  assert.equal(meAfter.json.account.suggestedHandle, '0xBigotry7');
+  assert.equal(meAfter.json.account.handleCustom, true);
+
+  // Subsequent GitHub login on Device #2 must preserve custom handle instead of clobbering back to Ringer-…!
+  const start2 = await worker.fetch(new Request('https://league-api.sailinglabs.ai/v1/auth/github/start'), env);
+  const state2 = new URL(start2.headers.get('Location')).searchParams.get('state');
+  const cb2 = await worker.fetch(
+    new Request(`https://league-api.sailinglabs.ai/v1/auth/github/callback?code=validhandle456&state=${encodeURIComponent(state2)}`, {
+      headers: { Accept: 'application/json' },
+    }),
+    env,
+  );
+  const cb2Json = await cb2.json();
+  assert.equal(cb2Json.account.handle, '0xBigotry7');
+
+  // 2) Sensitive-word moderation blocks leetspeak & CJK prohibited words with 422 without changing handle.
+  for (const blocked of ['b4dword', 'my违规词nick', 'BADWORD99']) {
+    const rej = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: blocked } });
+    assert.equal(rej.status, 422, `Expected 422 for ${blocked}`);
+    assert.equal(rej.json.error, 'Handle not allowed');
+  }
+
+  // Invalid format / length / ambiguous payload rejected with 400.
+  assert.equal((await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: 'x' } })).status, 400);
+  assert.equal((await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: 'a@b.com' } })).status, 400);
+  assert.equal((await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: 'OkName', anonymous: true } })).status, 400);
+
+  // 3) Collision against another sync account OR another Open League member returns 409.
+  await reqJson(env, 'POST', '/v1/auth/register', { body: { handle: 'TakenName' } });
+  const conflict = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: 'takenname' } });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.json.error, 'Handle already taken');
+
+  await db
+    .prepare("INSERT INTO league_members(room, member, alias, joined) VALUES('open', ?, 'BoardOnlyAlias', ?)")
+    .bind('e'.repeat(64), Date.now())
+    .run();
+  const boardConflict = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: 'BoardOnlyAlias' } });
+  assert.equal(boardConflict.status, 409);
+
+  // 4) Valid custom nickname (including CJK) succeeds and syncs Open BurnBoard alias!
+  const custom = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { handle: '星环玩家' } });
+  assert.equal(custom.status, 200);
+  assert.equal(custom.json.account.handle, '星环玩家');
+  assert.equal(custom.json.account.handleCustom, true);
+  assert.equal(
+    await db.prepare("SELECT alias FROM league_members WHERE room = 'open' AND member <> ?").bind('e'.repeat(64)).first('alias'),
+    '星环玩家',
+  );
+
+  // 5) Reset back to anonymous alias works cleanly and clears handleCustom.
+  const anon = await reqJson(env, 'PATCH', '/v1/auth/handle', { token, body: { anonymous: true } });
+  assert.equal(anon.status, 200);
+  assert.match(anon.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.equal(anon.json.account.handleCustom, false);
+  assert.equal(anon.json.account.suggestedHandle, '0xBigotry7');
+  assert.equal(
+    await db.prepare("SELECT alias FROM league_members WHERE room = 'open' AND member <> ?").bind('e'.repeat(64)).first('alias'),
+    anon.json.account.handle,
+  );
+});
+
+test('Worker D1 migration 0002_handle_preferences upgrades pre-migration sync_accounts cleanly', needsWrangler, async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'league-mig0002-'));
+  process.env.WRANGLER_LOG_PATH = scratch;
+  process.env.WRANGLER_REGISTRY_PATH = scratch;
+  process.env.WRANGLER_SEND_METRICS = 'false';
+  const { getPlatformProxy } = await import('wrangler');
+  const proxy = await getPlatformProxy({
+    configPath: fileURLToPath(new URL('../league/wrangler.example.jsonc', import.meta.url)),
+    persist: false,
+  });
+  t.after(async () => {
+    await proxy.dispose();
+    await rm(scratch, { recursive: true, force: true });
+  });
+  const db = proxy.env.LEAGUE;
+  for (const name of ['schema', 'circles']) {
+    for (const stmt of applySqlFile(db, name)) await db.prepare(stmt).run();
+  }
+  const preSyncSql = readFileSync(new URL('../league/sync.sql', import.meta.url), 'utf8')
+    .replace(/\n\s*provider_handle TEXT,/, '')
+    .replace(/\n\s*handle_custom INTEGER NOT NULL DEFAULT 0 CHECK\(handle_custom IN \(0, 1\)\),/, '');
+  for (const stmt of preSyncSql.split(/;\n(?=CREATE|INSERT)/).map((s) => s.trim()).filter(Boolean)) {
+    await db.prepare(stmt).run();
+  }
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO sync_accounts(id, handle, provider, provider_sub, avatar_url, recovery_hash, recovery_salt, member_digest, created_at, updated_at)
+       VALUES('acc1', 'bigotry7', 'recovery', NULL, NULL, 'h', 's', 'm1', ?, ?),
+             ('acc2', 'Ringer-f2605f9efa82', 'github', '192658339', NULL, NULL, NULL, 'm2', ?, ?)`,
+    )
+    .bind(now, now, now, now)
+    .run();
+
+  const migration = readFileSync(new URL('../league/migrations/0002_handle_preferences.sql', import.meta.url), 'utf8');
+  const statements = migration
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((sql) => db.prepare(sql));
+  await db.batch(statements);
+
+  const rows = (await db.prepare('SELECT id, handle, provider_handle, handle_custom FROM sync_accounts ORDER BY id').all()).results;
+  assert.deepEqual(rows, [
+    { id: 'acc1', handle: 'bigotry7', provider_handle: null, handle_custom: 1 },
+    { id: 'acc2', handle: 'Ringer-f2605f9efa82', provider_handle: null, handle_custom: 0 },
+  ]);
+  assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+});
