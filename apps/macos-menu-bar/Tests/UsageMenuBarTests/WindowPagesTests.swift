@@ -303,6 +303,7 @@ final class WindowPagesTests: XCTestCase {
     func testADemoPageIsOpenedOnlyByAKnownName() throws {
         func place(_ name: String?) -> DemoPlace? { DemoPlace(name, plans: ["claude", "codex"], prepaid: ["deepseek"]) }
         XCTAssertEqual(place(nil)?.page, .overview)
+        XCTAssertEqual(place("tokens")?.page, .overview)
         XCTAssertEqual(place("history")?.page, .history)
         XCTAssertEqual(place("codex")?.page, .detail("codex"))
         XCTAssertEqual(place("deepseek")?.page, .prepaid)

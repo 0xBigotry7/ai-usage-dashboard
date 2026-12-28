@@ -34,6 +34,7 @@ import {
   normalizeCurrencyCode,
 } from "./exchange-rates.mjs";
 import {
+  OFFICIAL_PLAN_PRESETS,
   computePaybackSummary,
   inferSubscriptionsFromProviders,
   normalizeLimitProvider,
@@ -948,6 +949,7 @@ const server = createServer(async (request, response) => {
             ...manualLedger,
             inferredEntries,
             effectiveEntries,
+            catalogPresets: OFFICIAL_PLAN_PRESETS,
             payback,
           },
           origin,
@@ -995,6 +997,7 @@ const server = createServer(async (request, response) => {
           ...saved,
           inferredEntries,
           effectiveEntries,
+          catalogPresets: OFFICIAL_PLAN_PRESETS,
           payback,
         },
         origin,

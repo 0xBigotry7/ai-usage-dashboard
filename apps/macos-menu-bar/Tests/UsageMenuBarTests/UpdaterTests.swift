@@ -392,4 +392,38 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(UpdateCheck.reminds("0.10.3", mode: .install, failed: "0.10.3"))
         XCTAssertFalse(UpdateCheck.reminds("0.10.4", mode: .install, failed: "0.10.3"))
     }
+
+    @MainActor
+    func testNearInstantCheckCadenceAndActivationThrottleContract() {
+        XCTAssertEqual(Updater.backgroundCheckInterval, 15 * 60)
+        XCTAssertEqual(Updater.backgroundCheckTolerance, 60)
+        XCTAssertEqual(Updater.activationCheckThrottle, 2 * 60)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Background 15-minute cadence.
+        XCTAssertTrue(UpdateCheck.isCheckDue(lastChecked: nil, now: now, interval: Updater.backgroundCheckInterval))
+        XCTAssertFalse(UpdateCheck.isCheckDue(lastChecked: now.addingTimeInterval(-60), now: now, interval: Updater.backgroundCheckInterval))
+        XCTAssertFalse(UpdateCheck.isCheckDue(lastChecked: now.addingTimeInterval(-(15 * 60 - 1)), now: now, interval: Updater.backgroundCheckInterval))
+        XCTAssertTrue(UpdateCheck.isCheckDue(lastChecked: now.addingTimeInterval(-15 * 60), now: now, interval: Updater.backgroundCheckInterval))
+        // Backwards clock jump counts as due.
+        XCTAssertTrue(UpdateCheck.isCheckDue(lastChecked: now.addingTimeInterval(300), now: now, interval: Updater.backgroundCheckInterval))
+
+        // Activation 2-minute throttle considers both last completion and last attempt.
+        XCTAssertTrue(UpdateCheck.shouldCheckOnActivation(lastChecked: nil, lastAttempt: nil, now: now, throttle: Updater.activationCheckThrottle))
+        XCTAssertFalse(UpdateCheck.shouldCheckOnActivation(lastChecked: now.addingTimeInterval(-119), lastAttempt: nil, now: now, throttle: Updater.activationCheckThrottle))
+        XCTAssertTrue(UpdateCheck.shouldCheckOnActivation(lastChecked: now.addingTimeInterval(-120), lastAttempt: nil, now: now, throttle: Updater.activationCheckThrottle))
+        XCTAssertFalse(UpdateCheck.shouldCheckOnActivation(lastChecked: now.addingTimeInterval(-600), lastAttempt: now.addingTimeInterval(-30), now: now, throttle: Updater.activationCheckThrottle))
+        XCTAssertTrue(UpdateCheck.shouldCheckOnActivation(lastChecked: now.addingTimeInterval(-600), lastAttempt: now.addingTimeInterval(-121), now: now, throttle: Updater.activationCheckThrottle))
+
+        // Help wording reflects automatic checks rather than "once a day".
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("en", forKey: AppLanguage.preferenceKey)
+        XCTAssertFalse(UpdateMode.remind.help.lowercased().contains("once a day"))
+        XCTAssertFalse(UpdateMode.install.help.lowercased().contains("once a day"))
+        XCTAssertEqual(UpdateMode.remind.help, "Check automatically and notify me when a new version is out")
+        XCTAssertEqual(UpdateMode.install.help, "Check automatically and install new versions when idle")
+    }
 }

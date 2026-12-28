@@ -1,5 +1,6 @@
 import { chosenLanguage, languageMenu, pickLanguage, single, translator, writeOn, written } from './language.mjs';
-import { cardWords, drawCard, tierOf, tiers, valueNote } from '../card.mjs';
+import { achievementWords, awards as computeAwards, CATEGORY_FILTERS, matchesFilter } from '../awards.mjs';
+import { cardWords, drawCard, formatTierLabel, tierOf, tiers, valueNote } from '../card.mjs';
 import { closeRace, medianLine, titlesOf, titleWords } from '../titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from '../share.mjs';
 import { compact as short, sources, summarize } from '../stats.mjs';
@@ -40,6 +41,12 @@ export function themePalette(theme=resolveTheme()) {
       clients:['#EA580C','#4F46E5','#0284C7','#0D9488','#DB2777','#7C3AED','#CA8A04'],
       hues:['#2563EB','#0284C7','#0D9488','#D97706','#7C3AED','#4F46E5','#475569'],
       sealEarned:['#0D9488','#2563EB','#6366F1','#1D4ED8','#0891B2'],
+      sealRarity:{
+        common:['#0284C7','#2563EB','#6366F1','#1D4ED8','#0891B2'],
+        rare:['#0D9488','#059669','#0284C7','#1D4ED8','#14B8A6'],
+        epic:['#9333EA','#7C3AED','#DB2777','#4F46E5','#C026D3'],
+        mythic:['#D97706','#EA580C','#B45309','#9333EA','#F59E0B'],
+      },
       sealLocked:['#94A3B8','#64748B','#CBD5E1','#475569','#94A3B8'],
       pulseCurrent:'#0D9488',
       pulsePrevious:'#94A3B8',
@@ -66,6 +73,12 @@ export function themePalette(theme=resolveTheme()) {
     clients:['#fb923c','#818cf8','#38bdf8','#34d399','#f472b6','#a78bfa','#facc15'],
     hues:['#96a3ff','#58c5e5','#84dfbe','#e9b880','#c4a2f5','#7594c9','#a0a8bb'],
     sealEarned:['#b6fffa','#7199ff','#efe6ff','#7964da','#83f5f1'],
+    sealRarity:{
+      common:['#b6fffa','#7199ff','#efe6ff','#7964da','#83f5f1'],
+      rare:['#a8fff0','#3df5b0','#70d6ff','#2563eb','#6effec'],
+      epic:['#ffe0f7','#d872c6','#a855f7','#6d28d9','#f472b6'],
+      mythic:['#fff8dc','#ffd166','#ff8c42','#e040fb','#ffe5a0'],
+    },
     sealLocked:['#838a9c','#63697b','#babfcb','#464b5a','#838a9c'],
     pulseCurrent:'#9de8da',
     pulsePrevious:'#878fb6',
@@ -755,24 +768,24 @@ const sourceName=s=>Object.hasOwn(agents,s)?agents[s]:s;
 const stamp=d=>d&&Number.isFinite(+new Date(d))?new Date(d).toISOString().slice(0,16).replace('T',' ')+' UTC':'—';
 const amount=(n,metric)=>metric==='cost'?'$'+short(n):short(n);
 const messageWord=(count,t)=>single(count)?t(' message',' 条消息'):t(' messages',' 条消息');
-function seal(parent,index,earned=true){
+function seal(parent,index,earned=true,rarity='common'){
   const canvas=el(parent,'canvas',undefined,'seal');
   canvas.width=canvas.height=300;
   canvas.setAttribute('aria-hidden','true');
   const c=canvas.getContext('2d'),palette=themePalette();
   c.translate(150,150);
   const gradient=c.createLinearGradient(-105,-123,111,114);
-  const colors=earned?palette.sealEarned:palette.sealLocked;
+  const colors=earned?(palette.sealRarity?.[rarity]??palette.sealEarned):palette.sealLocked;
   colors.forEach((v,i)=>gradient.addColorStop(i/4,v));
   c.strokeStyle=gradient;
-  const sides=[5,3,8,4,6,10][index%6];
+  const sides=[5,3,8,4,6,10,7,9,12][Math.abs(index)%9];
   for(let j=0;j<48;j++){
     const u=j/47;
     c.beginPath();
     for(let k=0;k<=240;k++){
       const a=k/120*Math.PI;
       const radius=87+23*Math.cos(sides*a+u*2.4)+16*Math.sin(u*6.28+a*2);
-      const angle=a+u*(index===5?.55:.87);
+      const angle=a+u*(index%6===5?.55:.87);
       c.lineTo(radius*Math.cos(angle),radius*Math.sin(angle));
     }
     c.lineWidth=j%12===0?3:1.35;c.globalAlpha=.32+.56*Math.pow(Math.cos(u*7),2);c.stroke();
@@ -793,26 +806,67 @@ export function achievements(s){
   }
   return {peak,best,items:[[s.total,1e6],[s.models.filter(x=>x.name!=='other').length,3],[s.agents.length,3],[peak,1e8],[best,7],[s.total,1e10]]};
 }
-function medals(root,s,t,full){
-  const awards=achievements(s).items;
-  const titles=t(['Ignition','Polyglot','Orbit','Surge','Momentum','Titan'],['点火','多面手','多轨并行','爆发','持续燃烧','百亿泰坦']);
-  const goals=t(['1M tokens','3 named models','3 tools','100M in one day','7 consecutive days','10B tokens'],['累计 100 万','3 个已识别模型','3 种工具','单日 1 亿','连续 7 天','累计 100 亿']);
+function medals(root,s,t,full,input,r){
+  const sourceRows=input?.rows?.length
+    ?input.rows
+    :s.days.map(([date,total])=>({date,total,source:'other',model:'other'}));
+  const computed=computeAwards(sourceRows,r??'all');
+  const text=achievementWords(t);
+  const tierNames=cardWords(t).tiers;
   const wrap=div(root,'block honors'),line=div(wrap,'line');
   el(line,'h3',t('Achievements','成就收藏'));
-  el(line,'small',awards.filter(([a,b])=>a>=b).length+' / 6 · '+t('Selected period','所选周期'));
+  const summaryParts=[computed.unlockedCount+' / '+computed.totalCount];
+  if(computed.level>0)summaryParts.push('LV '+computed.level+' '+formatTierLabel(tierNames[computed.level-1],computed.periodTotal));
+  if(computed.lifetimeTotal>computed.periodTotal&&computed.lifetimeLevel>0){
+    summaryParts.push(text.allTime+' '+short(computed.lifetimeTotal));
+  }
+  el(line,'small',summaryParts.join(' · '));
+
+  let active='all';
+  let expanded=full;
+  const controls=div(wrap,'tools');
   const group=div(wrap,full?'medals large':'medals');
-  awards.forEach(([v,n],i)=>{
-    const earned=v>=n;
-    const b=btn(group,'',()=>{
-      const panel=modal(titles[i]);seal(panel,i,earned);
-      el(panel,'h2',earned?t('Unlocked','已解锁'):t('In progress','尚未解锁'));
-      el(panel,'p',goals[i]+' · '+num(v)+' / '+num(n));
-      const meter=el(panel,'meter');meter.max=n;meter.value=Math.min(v,n);
-      if(!earned)el(panel,'strong',t('Remaining ','还差 ')+num(n-v));
-    },earned?'medal':'medal locked');
-    seal(b,i,earned);el(b,'b',titles[i]);el(b,'small',earned?goals[i]:Math.floor(v/n*1000)/10+'%');
-    b.title=written(goals[i]+' · '+num(v)+' / '+num(n));
-  });
+  const moreHost=div(wrap,'tools');
+
+  function paintMedals(){
+    for(const b of controls.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.filter===active));
+    group.replaceChildren();
+    moreHost.replaceChildren();
+    const filtered=computed.achievements.filter(item=>matchesFilter(item,active));
+    if(!filtered.length){
+      el(group,'small',text.emptyUnlocked);
+      return;
+    }
+    const visible=expanded?filtered:filtered.slice(0,12);
+    visible.forEach((item,idx)=>{
+      const info=text.badges[item.id]??{title:item.title,goal:item.goal};
+      const pct=Math.floor(item.progress*100);
+      const b=btn(group,'',()=>{
+        const panel=modal(info.title);
+        seal(panel,idx,item.earned,item.rarity);
+        el(panel,'h2',(item.earned?t('Unlocked','已解锁'):t('In progress','尚未解锁'))+' · '+text.rarities[item.rarity]);
+        el(panel,'p',info.goal+(item.earnedDate?' · '+item.earnedDate:''));
+        const meter=el(panel,'meter');meter.max=100;meter.value=Math.round(item.progress*100);
+        if(!item.earned&&item.target>0&&item.current<item.target){
+          const rem=Math.max(0,item.target-item.current);
+          el(panel,'strong',t('Remaining ','还差 ')+(item.target>=1e6?num(Math.round(rem)):num(Math.ceil(rem))));
+        }
+      },item.earned?'medal':'medal locked');
+      seal(b,idx,item.earned,item.rarity);
+      el(b,'b',info.title);
+      el(b,'small',item.earned?(item.earnedDate||info.goal):pct+'%');
+      b.title=written(info.goal+' · '+text.rarities[item.rarity]+' · '+pct+'%');
+    });
+    if(!expanded&&filtered.length>12){
+      btn(moreHost,t('Show more','查看更多')+' ('+filtered.length+')',()=>{expanded=true;paintMedals();});
+    }
+  }
+
+  for(const key of CATEGORY_FILTERS){
+    const b=btn(controls,text.filters[key],()=>{active=key;paintMedals();});
+    b.dataset.filter=key;
+  }
+  paintMedals();
 }
 function statsLine(parent,items){
   const strip=div(parent,'strip');
@@ -829,13 +883,18 @@ function periodLabel(r,first,language){
   return (start===r.end?start:start+' — '+r.end)+' · UTC';
 }
 function shareCard(s,r,ctx,t){
-  const language=document.documentElement.lang,start=r.id==='all'?s.days[0][0]:r.start,awards=achievements(s);
+  const language=document.documentElement.lang,start=r.id==='all'?s.days[0][0]:r.start,legacy=achievements(s);
   const panel=modal(t('Share card','分享卡')),card=el(panel,'canvas',undefined,'card');
+  const badgeText=achievementWords(t);
+  const rich=ctx.self?computeAwards(ctx.local.rows,r):null;
   const data={
     title:ctx.self?'BurnBoard':'Tokscale / '+ctx.name,period:periodLabel(r,start,language),
     start,span:(Date.parse(r.end)-Date.parse(start))/unit+1,total:s.total,days:s.days,
-    models:s.models.map(x=>({name:x.name,tokens:x.value})),badges:awards.items.map(([value,goal])=>value>=goal),
-    activeDays:s.days.length,run:awards.best,partial:ctx.self&&ctx.local.partial,
+    models:s.models.map(x=>({name:x.name,tokens:x.value})),
+    badges:rich
+      ?rich.showcase.map(item=>({...item,name:badgeText.badges[item.id]?.title??item.title}))
+      :legacy.items.map(([value,goal])=>value>=goal),
+    activeDays:s.days.length,run:rich?rich.longest:legacy.best,partial:ctx.self&&ctx.local.partial,
   };
   // A title is a remark about oneself: a public profile gets none.
   const words=cardWords(t),titles=ctx.self?titlesOf(ctx.local.rows,{start,end:r.end},day(Date.now()),
@@ -949,7 +1008,8 @@ function identity(input,s,r,t,ctx){
   }else if(!ctx.self && ctx.autoAvatar){
     ctx.autoAvatar(art);
   }else{
-    seal(art,s.total>=1e10?5:s.total>=1e9?4:s.total>=1e8?2:0,!!s.total);
+    const tierIdx=s.total?tiers.indexOf(tierOf(s.total)):0;
+    seal(art,tierIdx,!!s.total,tierIdx>=6?'mythic':tierIdx>=4?'epic':tierIdx>=2?'rare':'common');
   }
   const title=div(who);
   el(title,'h2',input.name||ctx.name||t('My usage','我的用量'));
@@ -965,7 +1025,8 @@ function identity(input,s,r,t,ctx){
     el(chip,'b','#'+rank+(ctx.self?' / '+(size+1):''));
   }
   if(ctx.self){
-    el(sub,'small',(s.total?cardWords(t).tiers[tiers.indexOf(tierOf(s.total))]:'—')+t(' · Local only · includes cache',' · 仅本机 · 含缓存'));
+    const tierNames=cardWords(t).tiers;
+    el(sub,'small',(s.total?formatTierLabel(tierNames[tiers.indexOf(tierOf(s.total))],s.total):'—')+t(' · Local only · includes cache',' · 仅本机 · 含缓存'));
   }else{
     if(input.joined)el(sub,'small',t('Joined ','加入 ')+stamp(input.joined).slice(0,7));
     if(input.updated)el(sub,'small',t('Updated ','更新 ')+stamp(input.updated));
@@ -976,9 +1037,20 @@ function identity(input,s,r,t,ctx){
   if(ctx.compare)btn(headerActions,ctx.comparing?t('Back to usage','返回用量'):t('Compare with me','与我对比'),ctx.compare,'primary');
   else if(ctx.self){
     const track=div(line,'milestone');
-    el(track,'strong',s.total>=1e10?t('Titan · unlocked','百亿泰坦 · 已解锁'):'TITAN   '+Math.floor(s.total/1e7)/10+'%');
-    const meter=el(track,'meter');meter.max=1e10;meter.value=Math.min(s.total,1e10);
-    el(track,'small',s.total>=1e10?t('10B tokens','100 亿 Token'):t('Remaining ','还差 ')+num(1e10-s.total));
+    const tierNames=cardWords(t).tiers;
+    const tierIdx=s.total?tiers.indexOf(tierOf(s.total)):-1;
+    const nextTier=tiers[tierIdx+1];
+    if(nextTier){
+      const nextName=tierNames[tierIdx+1];
+      const pct=Math.floor((s.total/nextTier.from)*1000)/10;
+      el(track,'strong',nextName.toUpperCase()+'   '+pct+'%');
+      const meter=el(track,'meter');meter.max=nextTier.from;meter.value=Math.min(s.total,nextTier.from);
+      el(track,'small',t('Remaining ','还差 ')+num(nextTier.from-s.total));
+    }else{
+      el(track,'strong',formatTierLabel(tierNames[tiers.length-1],s.total)+' · '+t('Unlocked','已解锁'));
+      const meter=el(track,'meter');meter.max=1;meter.value=1;
+      el(track,'small',t('1T tokens','累计 1 万亿'));
+    }
   }
   const mix=breakdown(input.mix??input.rows,r,s.total);
   const daily=input.mix?.filter(x=>x.date>=r.start&&x.date<=r.end)??[];
@@ -1946,7 +2018,7 @@ function profileView(root,input,r,t,mode,s,ctx){
   }
   if(!s.days.length){el(root,'p',t('No daily records for this selection.','当前选择没有每日明细。'));return;}
   if(mode==='devices')return devices(root,rows,r,t);
-  if(mode==='awards')return medals(root,s,t,true);
+  if(mode==='awards')return medals(root,s,t,true,input,r);
   if(mode==='models'){
     if(!rows.length)return void el(root,'p',t('No model data','无模型记录'));
     modelPanel(root,rows,t,'model',50);modelPanel(root,rows,t,'source',50);return;
@@ -2006,7 +2078,7 @@ function profileView(root,input,r,t,mode,s,ctx){
     usageDetailsCard(rightCol,input,rows,s,r,t);
     mixPanel(rightCol,input.mix??rows,r,s,t,input.stats);
     if(input.devices?.length)devicesTable(root,input.devices,t);
-    medals(root,s,t,false);
+    medals(root,s,t,false,input,r);
     const grid=div(root,'grid');modelPanel(grid,rows,t);modelPanel(grid,rows,t,'source');
   }else{
     chart(rightCol,s.days,t);

@@ -1,6 +1,6 @@
 import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
-import {awards, showAwards} from './awards.mjs';
+import { achievementWords, awards, showAwards } from './awards.mjs';
 import { compact, sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
 import { cardWords, drawCard, valueNote } from './card.mjs';
 import { median, titlesOf, titleWords, unread, withImports } from './titles.mjs';
@@ -200,6 +200,11 @@ function offerTitles() {
 function drawPoster() {
   const { period, total, awards: earned, partial } = report, month = period.length === 7, words = cardWords(t);
   const title = report.titles.find(({ id }) => id === $('title').value);
+  const badgeText = achievementWords(t);
+  const showcase = earned.showcase.map((item) => ({
+    ...item,
+    name: badgeText.badges[item.id]?.title ?? item.title,
+  }));
   drawCard($('poster'), {
     title: 'BurnBoard',
     // Latin digits, like the totals beside the date.
@@ -208,7 +213,7 @@ function drawPoster() {
     span: month ? new Date(Date.UTC(+period.slice(0, 4), +period.slice(5), 0)).getUTCDate() : 1,
     total, days: earned.days, activeDays: earned.days.length, run: earned.longest,
     models: Object.entries(report.byModel).map(([name, tokens]) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens),
-    badges: earned.badges.map(([, won]) => won),
+    badges: showcase,
     verdict: title && { label: words.verdict, name: title.name, line: title.line, seal: title.id === 'overthinker' ? undefined : words.seal },
     note: cardNote(), sample, partial,
   }, { format: $('format').value, language, words });

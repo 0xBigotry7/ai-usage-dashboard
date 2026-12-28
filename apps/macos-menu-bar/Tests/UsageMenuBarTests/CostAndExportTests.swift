@@ -493,4 +493,112 @@ final class CostAndExportTests: XCTestCase {
             XCTAssertEqual(BrandAssets.assetName(for: providerID), asset, providerID)
         }
     }
+
+    func testDecodesCatalogPresetsAndFallsBackToOfficialVendorCatalog() async throws {
+        let payloadJSON = """
+        {
+          "version": 1,
+          "entries": [],
+          "catalogPresets": {
+            "codex": [
+              { "id": "codex-pro-lite", "label": "Pro Lite", "currency": "USD", "amountMinor": 10000, "interval": "month" },
+              { "id": "broken-preset" }
+            ],
+            "kimi": [
+              { "id": "kimi-max", "label": "Kimi Max", "currency": "CNY", "amountMinor": 69900, "interval": "month" }
+            ]
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(SubscriptionsPayload.self, from: Data(payloadJSON.utf8))
+        XCTAssertEqual(decoded.catalogPresets?["codex"]?.count, 1)
+        XCTAssertEqual(decoded.catalogPresets?["codex"]?.first?.label, "Pro Lite")
+        XCTAssertEqual(decoded.catalogPresets?["codex"]?.first?.amountMinor, 10000)
+        XCTAssertEqual(decoded.catalogPresets?["kimi"]?.first?.amountInputText, "699")
+        speaking("en") {
+            XCTAssertEqual(decoded.catalogPresets?["codex"]?.first?.compactPriceDisplay, "$100/mo")
+            XCTAssertEqual(decoded.catalogPresets?["kimi"]?.first?.compactPriceDisplay, "¥699/mo")
+        }
+
+        // Built-in fallback catalog covers all 11 official vendors.
+        for vendor in ["codex", "claude", "antigravity", "kimi", "github-copilot", "grok", "zai", "minimax", "opencode-go", "volcengine", "alibaba"] {
+            XCTAssertFalse(CostFormatting.officialPlanPresets[vendor, default: []].isEmpty, vendor)
+        }
+        XCTAssertEqual(CostFormatting.officialPlanPresets["codex"]?.map(\.amountMinor), [800, 2000, 3000, 10000, 20000])
+        XCTAssertEqual(CostFormatting.officialPlanPresets["claude"]?.map(\.amountMinor), [2000, 3000, 10000, 20000])
+        XCTAssertEqual(CostFormatting.officialPlanPresets["antigravity"]?.map(\.amountMinor), [2000, 10000, 25000])
+        XCTAssertEqual(CostFormatting.officialPlanPresets["kimi"]?.map(\.amountMinor), [4900, 9900, 19900, 39900, 69900])
+
+        // Model prefers remote catalogPresets and preserves them across POST saves, falling back for unmentioned vendors.
+        let suite = "CostAndExportTests.Presets.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let model = CostAndExportModel(
+            baseURL: URL(string: "http://127.0.0.1:4317")!,
+            defaults: defaults,
+            isDemo: false,
+            fetch: { request in
+                let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                if request.url?.path == "/api/subscriptions" {
+                    if request.httpMethod == "POST", let body = request.httpBody {
+                        return (body, ok)
+                    }
+                    return (Data(payloadJSON.utf8), ok)
+                }
+                if request.url?.path == "/api/cost" {
+                    let snapshot = CostFormatting.demoCostSnapshot(currency: "USD", subscriptions: [])
+                    return (try JSONEncoder().encode(snapshot), ok)
+                }
+                return (Data(), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+        )
+        await model.refreshSubscriptions()
+        XCTAssertEqual(model.presets(for: "codex").map(\.id), ["codex-pro-lite"])
+        XCTAssertEqual(model.presets(for: "claude").map(\.amountMinor), [2000, 3000, 10000, 20000])
+
+        let saved = await model.saveSubscriptions([
+            SubscriptionEntry(provider: "codex", label: "Pro Lite", currency: "USD", amountMinor: 10000, source: "manual"),
+        ])
+        XCTAssertTrue(saved)
+        // Remote catalogPresets remain available even when POST /api/subscriptions echoes only entries.
+        XCTAssertEqual(model.presets(for: "codex").map(\.id), ["codex-pro-lite"])
+
+        // Preset matching highlights exact match and clears on manual discount tweaks.
+        let proLite = try XCTUnwrap(CostFormatting.officialPlanPresets["codex"]?.first { $0.id == "codex-pro-lite" })
+        XCTAssertTrue(PlanCostsSheet.matchesPreset(proLite, label: "Pro Lite", amountText: "100", currency: "USD", interval: "month"))
+        XCTAssertFalse(PlanCostsSheet.matchesPreset(proLite, label: "Pro Lite", amountText: "80", currency: "USD", interval: "month"))
+        XCTAssertFalse(PlanCostsSheet.matchesPreset(proLite, label: "Pro Lite", amountText: "100", currency: "CNY", interval: "month"))
+    }
+
+    func testProviderCostLookupAndQuotaOnlyExclusion() throws {
+        XCTAssertEqual(normalizeLimitProvider("codex--remote"), "codex")
+        XCTAssertEqual(normalizeLimitProvider("claude-code"), "claude")
+        XCTAssertEqual(normalizeLimitProvider("kimi-code--work"), "kimi")
+
+        let snapshot = CostFormatting.demoCostSnapshot(currency: "USD", subscriptions: [])
+        XCTAssertEqual(snapshot.providerCost(for: "claude")?.todayUsd ?? 0, 9.80, accuracy: 0.001)
+        XCTAssertEqual(snapshot.providerCost(for: "claude--demo")?.todayUsd ?? 0, 9.80, accuracy: 0.001)
+        // When normalized fallback is disabled (e.g. a remote snapshot with no local logs), do not attribute local spend.
+        XCTAssertNil(snapshot.providerCost(for: "claude--remote", allowNormalizedFallback: false))
+
+        let loggedJSON = """
+        {"id": "claude", "name": "Claude Code", "shortName": "CL", "accent": "#d97757", "state": "ready", "sourceKind": "cli", "windows": [],
+         "tokenUsage": {"basis": "session_logs", "periodId": "today", "totalTokens": 500000}}
+        """
+        let remoteJSON = """
+        {"id": "codex--remote", "name": "Codex · Remote", "shortName": "CX", "accent": "#7095FE", "state": "ready", "sourceKind": "remote_snapshot", "windows": []}
+        """
+        let quotaOnlyJSON = """
+        {"id": "grok", "name": "Grok", "shortName": "GK", "accent": "#8E8E93", "state": "ready", "sourceKind": "local_cache", "windows": []}
+        """
+        let authErrorJSON = """
+        {"id": "kimi", "name": "Kimi Code", "shortName": "KM", "accent": "#1783FF", "state": "auth_error", "sourceKind": "cli", "windows": []}
+        """
+        let plans = try [loggedJSON, remoteJSON, quotaOnlyJSON, authErrorJSON].map {
+            try JSONDecoder().decode(UsageProvider.self, from: Data($0.utf8))
+        }
+        let excluded = quotaOnlyExcludedFromTokenSpend(plans: plans)
+        XCTAssertEqual(excluded.map(\.id), ["codex--remote", "grok"])
+    }
 }

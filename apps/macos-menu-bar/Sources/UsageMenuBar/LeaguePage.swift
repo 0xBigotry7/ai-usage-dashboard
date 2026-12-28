@@ -79,81 +79,787 @@ private enum LeagueReader {
     }
 }
 
-struct LeagueAwards {
-    let level: Int
-    let badges: [Badge]
-    let remaining: Int
-    var name: String { [tr("Unranked"), tr("Ice"), tr("Aurora"), tr("Solar"), tr("Titan")][level] }
-    /// The first colour of the level's sky on the share card, see tiers in card.mjs.
-    var color: Color {
-        [Color.secondary, Color(red: 0.50, green: 0.86, blue: 1), Color(red: 0.24, green: 1, blue: 0.66),
-         Color(red: 0.94, green: 0.64, blue: 0.38), Color(red: 0.85, green: 0.45, blue: 0.78)][level]
+private enum LeaguePricing {
+    struct Rate: Sendable {
+        let input: Double
+        let output: Double
+        let cacheRead: Double
+        let cacheWrite: Double
     }
-    var count: Int { badges.filter(\.earned).count }
 
-    struct Badge {
+    private static let aliases: [String: String] = [
+        "claude-opus-4-0": "claude-opus-4",
+        "claude-sonnet-4-0": "claude-sonnet-4",
+        "claude-haiku-4-0": "claude-haiku-4",
+        "claude-opus-4.6": "claude-opus-4-6",
+        "claude-sonnet-4.6": "claude-sonnet-4-6",
+        "claude-opus-4.5": "claude-opus-4-5",
+        "claude-sonnet-4.5": "claude-sonnet-4-5",
+        "claude-haiku-4.5": "claude-haiku-4-5",
+        "k3.1-pro": "kimi-k3.1-pro",
+        "k3.2-flash": "kimi-k3.2-flash",
+    ]
+
+    private static let rates: [String: Rate] = [
+        "claude-opus-4-6": Rate(input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25),
+        "claude-opus-4-5": Rate(input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25),
+        "claude-opus-4-1": Rate(input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75),
+        "claude-opus-4": Rate(input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75),
+        "claude-sonnet-4-6": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-sonnet-4-5": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-sonnet-4": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-haiku-4-5": Rate(input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25),
+        "claude-3-7-sonnet": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-3-5-sonnet": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-3-5-haiku": Rate(input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1),
+        "claude-3-opus": Rate(input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75),
+        "claude-3-sonnet": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-3-haiku": Rate(input: 0.25, output: 1.25, cacheRead: 0.03, cacheWrite: 0.3),
+        "claude-haiku-5-5": Rate(input: 1.2, output: 6, cacheRead: 0.12, cacheWrite: 1.5),
+        "gpt-4o": Rate(input: 2.5, output: 10, cacheRead: 1.25, cacheWrite: 0),
+        "gpt-4o-mini": Rate(input: 0.15, output: 0.6, cacheRead: 0.075, cacheWrite: 0),
+        "gpt-4.1": Rate(input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0),
+        "gpt-4.1-mini": Rate(input: 0.4, output: 1.6, cacheRead: 0.1, cacheWrite: 0),
+        "gpt-4.1-nano": Rate(input: 0.1, output: 0.4, cacheRead: 0.025, cacheWrite: 0),
+        "gpt-5": Rate(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0),
+        "gpt-5-mini": Rate(input: 0.25, output: 2, cacheRead: 0.025, cacheWrite: 0),
+        "gpt-5-nano": Rate(input: 0.05, output: 0.4, cacheRead: 0.005, cacheWrite: 0),
+        "gpt-5-pro": Rate(input: 15, output: 120, cacheRead: 1.5, cacheWrite: 0),
+        "gpt-5-codex": Rate(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0),
+        "gpt-5.1": Rate(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0),
+        "gpt-5.1-codex": Rate(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0),
+        "gpt-5.1-codex-mini": Rate(input: 0.25, output: 2, cacheRead: 0.025, cacheWrite: 0),
+        "gpt-5.2": Rate(input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0),
+        "gpt-5.2-codex": Rate(input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0),
+        "gpt-5.2-pro": Rate(input: 21, output: 168, cacheRead: 2.1, cacheWrite: 0),
+        "gpt-5.3-codex": Rate(input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0),
+        "gpt-5.4": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gpt-5.4-mini": Rate(input: 0.75, output: 4.5, cacheRead: 0.075, cacheWrite: 0),
+        "gpt-5.4-nano": Rate(input: 0.2, output: 1.25, cacheRead: 0.02, cacheWrite: 0),
+        "gpt-5.4-codex": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gpt-5.4-pro": Rate(input: 30, output: 180, cacheRead: 3, cacheWrite: 0),
+        "gpt-5.5": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gpt-5.5-codex": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gpt-6": Rate(input: 3, output: 18, cacheRead: 0.3, cacheWrite: 0),
+        "gpt-6-mini": Rate(input: 0.6, output: 3.6, cacheRead: 0.06, cacheWrite: 0),
+        "gpt-6-codex": Rate(input: 3, output: 18, cacheRead: 0.3, cacheWrite: 0),
+        "gpt-6.1-sol": Rate(input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0),
+        "gpt-6.2-sol": Rate(input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5),
+        "gpt-6.1-astra": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gpt-6.3-astra": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "o3": Rate(input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0),
+        "o3-mini": Rate(input: 1.1, output: 4.4, cacheRead: 0.275, cacheWrite: 0),
+        "o3-pro": Rate(input: 20, output: 80, cacheRead: 5, cacheWrite: 0),
+        "o4-mini": Rate(input: 1.1, output: 4.4, cacheRead: 0.275, cacheWrite: 0),
+        "gemini-2.5-pro": Rate(input: 1.25, output: 10, cacheRead: 0.3125, cacheWrite: 0),
+        "gemini-2.5-flash": Rate(input: 0.3, output: 2.5, cacheRead: 0.075, cacheWrite: 0),
+        "gemini-2.5-flash-lite": Rate(input: 0.1, output: 0.4, cacheRead: 0.025, cacheWrite: 0),
+        "gemini-3-pro": Rate(input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0),
+        "gemini-3-pro-preview": Rate(input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0),
+        "gemini-3-flash": Rate(input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0),
+        "gemini-3-flash-preview": Rate(input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0),
+        "gemini-3-flash-lite": Rate(input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0),
+        "gemini-3.1-pro": Rate(input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0),
+        "gemini-4-pro": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gemini-4-flash": Rate(input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0),
+        "gemini-4-flash-lite": Rate(input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0),
+        "gemini-4-neon": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gemini-4-carbon": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
+        "gemini-4-helium": Rate(input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0),
+        "gemini-4-hydrogen": Rate(input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0),
+        "kimi-k2": Rate(input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0),
+        "kimi-k2.5": Rate(input: 0.6, output: 3, cacheRead: 0.1, cacheWrite: 0),
+        "kimi-k2.7-code": Rate(input: 0.6, output: 3, cacheRead: 0.1, cacheWrite: 0),
+        "kimi-k3": Rate(input: 0.8, output: 4, cacheRead: 0.12, cacheWrite: 0),
+        "kimi-k3.1-pro": Rate(input: 1, output: 5, cacheRead: 0.15, cacheWrite: 0),
+        "kimi-k3.2-flash": Rate(input: 0.35, output: 1.75, cacheRead: 0.05, cacheWrite: 0),
+        "deepseek-chat": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0),
+        "deepseek-reasoner": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0),
+        "deepseek-v3": Rate(input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0),
+        "deepseek-v3.1": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0),
+        "deepseek-v3.2": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0),
+        "deepseek-r1": Rate(input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0),
+        "glm-4.5": Rate(input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0),
+        "glm-4.5-air": Rate(input: 0.2, output: 1.1, cacheRead: 0.03, cacheWrite: 0),
+        "glm-4.7": Rate(input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0),
+        "glm-5": Rate(input: 0.8, output: 2.5, cacheRead: 0.15, cacheWrite: 0),
+        "minimax-m2": Rate(input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375),
+        "minimax-m2.1": Rate(input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375),
+        "minimax-m2.5": Rate(input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375),
+        "qwen3-coder": Rate(input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0),
+        "qwen3-coder-plus": Rate(input: 1, output: 5, cacheRead: 0.2, cacheWrite: 0),
+        "qwen3-235b-a22b": Rate(input: 0.22, output: 0.88, cacheRead: 0.05, cacheWrite: 0),
+        "qwq-32b": Rate(input: 0.15, output: 0.4, cacheRead: 0.03, cacheWrite: 0),
+        "doubao-seed-code": Rate(input: 0.18, output: 1.1, cacheRead: 0.036, cacheWrite: 0),
+        "doubao-seed-1.6": Rate(input: 0.15, output: 1.2, cacheRead: 0.03, cacheWrite: 0),
+        "grok-3": Rate(input: 3, output: 15, cacheRead: 0.75, cacheWrite: 0),
+        "grok-3-mini": Rate(input: 0.3, output: 0.5, cacheRead: 0.075, cacheWrite: 0),
+        "grok-4": Rate(input: 3, output: 15, cacheRead: 0.75, cacheWrite: 0),
+        "grok-code-fast-1": Rate(input: 0.2, output: 1.5, cacheRead: 0.02, cacheWrite: 0),
+    ]
+
+    static func price(_ row: LeagueRow) -> (costUsd: Double, netCacheSavingsUsd: Double)? {
+        guard let cache = row.cache, let output = row.output else { return nil }
+        let write = row.write ?? 0
+        guard let rate = rates[aliases[row.model] ?? row.model] else { return nil }
+        if write > 0 && rate.cacheWrite == 0 { return nil }
+        let input = row.total - cache - output - write
+        guard input >= 0 else { return nil }
+        let cost = (Double(input) * rate.input
+            + Double(output) * rate.output
+            + Double(cache) * rate.cacheRead
+            + Double(write) * rate.cacheWrite) / 1_000_000.0
+        let writeSurcharge = max(0, rate.cacheWrite - rate.input)
+        let netSavings = (Double(cache) * (rate.input - rate.cacheRead)
+            - Double(write) * writeSurcharge) / 1_000_000.0
+        return (cost, netSavings)
+    }
+}
+
+struct LeagueAwards: Sendable {
+    static let tierThresholds: [Int] = [
+        0,
+        1,
+        100_000_000,
+        1_000_000_000,
+        10_000_000_000,
+        50_000_000_000,
+        100_000_000_000,
+        500_000_000_000,
+        1_000_000_000_000,
+    ]
+
+    enum Category: String, CaseIterable, Identifiable, Sendable {
+        case daily, weekly, streaks, consistency, milestones, efficiency
+        var id: String { rawValue }
+    }
+
+    enum Rarity: String, Sendable {
+        case common, rare, epic, mythic
+
+        func color(for scheme: ColorScheme) -> Color {
+            switch (self, scheme) {
+            case (.common, .dark): Color(red: 0.52, green: 0.85, blue: 1.0)
+            case (.rare, .dark): Color(red: 0.30, green: 0.91, blue: 0.72)
+            case (.epic, .dark): Color(red: 0.85, green: 0.52, blue: 1.0)
+            case (.mythic, .dark): Color(red: 1.0, green: 0.82, blue: 0.40)
+            case (.common, _): Color(red: 0.01, green: 0.52, blue: 0.78)
+            case (.rare, _): Color(red: 0.06, green: 0.46, blue: 0.43)
+            case (.epic, _): Color(red: 0.49, green: 0.23, blue: 0.93)
+            case (.mythic, _): Color(red: 0.71, green: 0.33, blue: 0.04)
+            }
+        }
+    }
+
+    struct Badge: Identifiable, Sendable {
+        let id: String
+        let category: Category
+        let rarity: Rarity
         let icon: String
         let title: String
         let goal: String
         let earned: Bool
+        let progress: Double
+        let current: Double
+        let target: Double
+        let earnedDate: String?
     }
 
-    init(rows: [LeagueRow]) {
-        let used = rows.filter { $0.total > 0 }
+    let level: Int
+    let periodTotal: Int
+    let lifetimeTotal: Int
+    let lifetimeLevel: Int
+    let badges: [Badge]
+    let remaining: Int
+    let multiplier: Double?
+    let lifetimeMultiplier: Double?
+
+    static func levelFor(_ total: Int) -> Int {
+        guard total > 0 else { return 0 }
+        for lv in stride(from: tierThresholds.count - 1, through: 1, by: -1) {
+            if total >= tierThresholds[lv] { return lv }
+        }
+        return 1
+    }
+
+    static func multiplierFor(_ total: Int) -> Double? {
+        guard total > 1_000_000_000_000 else { return nil }
+        return floor(Double(total) / 100_000_000_000.0) / 10.0
+    }
+
+    static func tierName(for level: Int) -> String {
+        switch level {
+        case 1: tr("Ice")
+        case 2: tr("Aurora")
+        case 3: tr("Solar")
+        case 4: tr("Titan")
+        case 5: tr("Pulsar")
+        case 6: tr("Supernova")
+        case 7: tr("Quasar")
+        case 8: tr("Singularity")
+        default: tr("Unranked")
+        }
+    }
+
+    static func accentColor(for level: Int, scheme: ColorScheme) -> Color {
+        if scheme == .dark {
+            switch level {
+            case 1: Color(red: 0.50, green: 0.86, blue: 1.0)
+            case 2: Color(red: 0.24, green: 1.0, blue: 0.66)
+            case 3: Color(red: 0.94, green: 0.64, blue: 0.38)
+            case 4: Color(red: 0.85, green: 0.45, blue: 0.78)
+            case 5: Color(red: 0.34, green: 0.78, blue: 1.0)
+            case 6: Color(red: 1.0, green: 0.82, blue: 0.40)
+            case 7: Color(red: 0.78, green: 0.49, blue: 1.0)
+            case 8: Color(red: 1.0, green: 0.90, blue: 0.63)
+            default: .secondary
+            }
+        } else {
+            switch level {
+            case 1: Color(red: 0.01, green: 0.52, blue: 0.78)
+            case 2: Color(red: 0.06, green: 0.46, blue: 0.43)
+            case 3: Color(red: 0.76, green: 0.25, blue: 0.05)
+            case 4: Color(red: 0.64, green: 0.11, blue: 0.69)
+            case 5: Color(red: 0.11, green: 0.31, blue: 0.85)
+            case 6: Color(red: 0.71, green: 0.33, blue: 0.04)
+            case 7: Color(red: 0.43, green: 0.16, blue: 0.85)
+            case 8: Color(red: 0.57, green: 0.25, blue: 0.05)
+            default: .secondary
+            }
+        }
+    }
+
+    var name: String { Self.tierName(for: level) }
+    var lifetimeName: String { Self.tierName(for: lifetimeLevel) }
+    var displayName: String {
+        guard let multiplier else { return name }
+        return "\(name) ×\(String(format: "%.1f", multiplier))"
+    }
+    var lifetimeDisplayName: String {
+        guard let lifetimeMultiplier else { return lifetimeName }
+        return "\(lifetimeName) ×\(String(format: "%.1f", lifetimeMultiplier))"
+    }
+    /// The first colour of the level's sky on the share card, see tiers in card.mjs.
+    var color: Color { Self.accentColor(for: level, scheme: .dark) }
+    var count: Int { badges.filter(\.earned).count }
+    var totalCount: Int { badges.count }
+
+    var tierProgress: Double {
+        guard level > 0 else { return 0 }
+        guard level < Self.tierThresholds.count - 1 else { return 1 }
+        let start = Self.tierThresholds[level]
+        let end = Self.tierThresholds[level + 1]
+        return min(1, max(0, Double(periodTotal - start) / Double(max(1, end - start))))
+    }
+
+    init(rows: [LeagueRow], allRows: [LeagueRow]? = nil) {
+        let used = rows.filter { $0.total > 0 }.sorted { $0.date < $1.date }
+        let history = (allRows ?? rows).filter { $0.total > 0 }.sorted { $0.date < $1.date }
+
         let total = used.reduce(0) { $0 + $1.total }
-        level = total >= 10_000_000_000 ? 4 : total >= 1_000_000_000 ? 3 : total >= 100_000_000 ? 2 : total > 0 ? 1 : 0
-        remaining = max(0, [1, 100_000_000, 1_000_000_000, 10_000_000_000, 0][level] - total)
-        let models = Set(used.map(\.model)).subtracting(["other"])
-        let sources = Set(used.map(\.source))
-        let days = Dictionary(grouping: used, by: \.date).mapValues { $0.reduce(0) { $0 + $1.total } }
+        periodTotal = total
+        level = Self.levelFor(total)
+        remaining = level < Self.tierThresholds.count - 1 ? max(0, Self.tierThresholds[level + 1] - total) : 0
+        multiplier = Self.multiplierFor(total)
+
         let parser = ISO8601DateFormatter()
         parser.formatOptions = [.withFullDate]
         parser.timeZone = TimeZone(secondsFromGMT: 0)
-        var previous: Date?
-        var run = 0, longest = 0
-        for label in days.keys.sorted() {
-            guard let day = parser.date(from: label) else { continue }
-            run = previous.map { day.timeIntervalSince($0) == 86400 } == true ? run + 1 : 1
-            longest = max(longest, run)
-            previous = day
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        func parseDay(_ s: String) -> Date? {
+            guard s.count == 10, let d = parser.date(from: s), parser.string(from: d) == s else { return nil }
+            return d
         }
+
+        // Period aggregations (sorted chronologically for first-crossing dates).
+        var models = Set<String>()
+        var sources = Set<String>()
+        var bySource: [String: Int] = [:]
+        var known = 0, cacheTotal = 0, outputTotal = 0, reasoningTotal = 0
+        var pricedTokens = 0
+        var apiValue = 0.0, netCacheSavings = 0.0
+        var polyglotDate: String?
+        var collectorDate: String?
+        var orbitDate: String?
+        var fleetAdmiralDate: String?
+        var value1kDate: String?
+        var value10kDate: String?
+        var deepThinkerDate: String?
+        var outputForgeDate: String?
+
+        for row in used {
+            sources.insert(row.source)
+            bySource[row.source, default: 0] += row.total
+            if sources.count >= 3 && orbitDate == nil { orbitDate = row.date }
+            if sources.count >= 5 && fleetAdmiralDate == nil { fleetAdmiralDate = row.date }
+            if row.model != "other" {
+                models.insert(row.model)
+                if models.count >= 3 && polyglotDate == nil { polyglotDate = row.date }
+                if models.count >= 6 && collectorDate == nil { collectorDate = row.date }
+            }
+            if let cache = row.cache, let output = row.output {
+                known += row.total
+                cacheTotal += cache
+                outputTotal += output
+                if outputTotal >= 50_000_000 && outputForgeDate == nil { outputForgeDate = row.date }
+                if let priced = LeaguePricing.price(row) {
+                    pricedTokens += row.total
+                    apiValue += priced.costUsd
+                    netCacheSavings += priced.netCacheSavingsUsd
+                    if apiValue >= 1_000 && value1kDate == nil { value1kDate = row.date }
+                    if apiValue >= 10_000 && value10kDate == nil { value10kDate = row.date }
+                }
+            }
+            if let reasoning = row.reasoning, reasoning > 0 {
+                reasoningTotal += reasoning
+                if reasoningTotal >= 10_000_000 && deepThinkerDate == nil { deepThinkerDate = row.date }
+            }
+        }
+
+        let periodDaysMap = Dictionary(grouping: used, by: \.date).mapValues { $0.reduce(0) { $0 + $1.total } }
+        let periodDaysSorted: [(date: String, total: Int, parsed: Date)] = periodDaysMap.keys.sorted().compactMap { key in
+            guard let parsed = parseDay(key) else { return nil }
+            return (key, periodDaysMap[key]!, parsed)
+        }
+        let allDaysMap = Dictionary(grouping: history, by: \.date).mapValues { $0.reduce(0) { $0 + $1.total } }
+        let allDaysSorted: [(date: String, total: Int, parsed: Date)] = allDaysMap.keys.sorted().compactMap { key in
+            guard let parsed = parseDay(key) else { return nil }
+            return (key, allDaysMap[key]!, parsed)
+        }
+
+        // Daily spikes in period.
+        var peakDay = 0
+        var ignitionDate: String?, surgeDate: String?, gigaDayDate: String?, tenBDayDate: String?, overdriveDate: String?
+        for entry in periodDaysSorted {
+            if entry.total > peakDay { peakDay = entry.total }
+            if entry.total >= 10_000_000 && ignitionDate == nil { ignitionDate = entry.date }
+            if entry.total >= 100_000_000 && surgeDate == nil { surgeDate = entry.date }
+            if entry.total >= 1_000_000_000 && gigaDayDate == nil { gigaDayDate = entry.date }
+            if entry.total >= 10_000_000_000 && tenBDayDate == nil { tenBDayDate = entry.date }
+            if entry.total >= 50_000_000_000 && overdriveDate == nil { overdriveDate = entry.date }
+        }
+
+        // Weekend Burner: Sat & Sun in same weekend both >=100M.
+        var candidateSaturdays = Set<String>()
+        for entry in periodDaysSorted {
+            let weekday = utcCalendar.component(.weekday, from: entry.parsed) // Sun=1, Sat=7
+            if weekday == 7 {
+                candidateSaturdays.insert(entry.date)
+            } else if weekday == 1 {
+                candidateSaturdays.insert(parser.string(from: entry.parsed.addingTimeInterval(-86_400)))
+            }
+        }
+        var bestWeekendCapped = 0
+        var weekendEarned = false
+        var weekendDate: String?
+        for satDate in candidateSaturdays.sorted() {
+            guard let satParsed = parseDay(satDate) else { continue }
+            let sunDate = parser.string(from: satParsed.addingTimeInterval(86_400))
+            let sat = allDaysMap[satDate] ?? 0
+            let sun = allDaysMap[sunDate] ?? 0
+            let capped = min(sat, 100_000_000) + min(sun, 100_000_000)
+            if capped > bestWeekendCapped { bestWeekendCapped = capped }
+            if sat >= 100_000_000 && sun >= 100_000_000 {
+                weekendEarned = true
+                if weekendDate == nil { weekendDate = sunDate }
+            }
+        }
+
+        // Full history: lifetime total, streaks, comeback, ISO Mon-Sun weeks.
+        var allTotal = 0
+        var prevAllDate: Date?
+        var runAll = 0, longestAll = 0
+        var momentumDate: String?, fortnightDate: String?, ironMonthDate: String?, centuryFlameDate: String?
+        var comebackEarned = false, comebackBest = 0
+        var comebackDate: String?
+        var titanDate: String?, pulsarDate: String?, supernovaDate: String?, quasarDate: String?, singularityDate: String?
+
+        struct WeekBucket {
+            let mondayDate: Date
+            var total: Int = 0
+            var entries: [(date: String, total: Int)] = []
+        }
+        var weeks: [String: WeekBucket] = [:]
+
+        for entry in allDaysSorted {
+            allTotal += entry.total
+            if allTotal >= 10_000_000_000 && titanDate == nil { titanDate = entry.date }
+            if allTotal >= 50_000_000_000 && pulsarDate == nil { pulsarDate = entry.date }
+            if allTotal >= 100_000_000_000 && supernovaDate == nil { supernovaDate = entry.date }
+            if allTotal >= 500_000_000_000 && quasarDate == nil { quasarDate = entry.date }
+            if allTotal >= 1_000_000_000_000 && singularityDate == nil { singularityDate = entry.date }
+
+            if let prev = prevAllDate {
+                let gapDays = Int(round(entry.parsed.timeIntervalSince(prev) / 86_400)) - 1
+                if gapDays >= 3 {
+                    if entry.total > comebackBest { comebackBest = entry.total }
+                    if entry.total >= 1_000_000_000 {
+                        comebackEarned = true
+                        if comebackDate == nil { comebackDate = entry.date }
+                    }
+                }
+                runAll = Int(round(entry.parsed.timeIntervalSince(prev) / 86_400)) == 1 ? runAll + 1 : 1
+            } else {
+                runAll = 1
+            }
+            if runAll > longestAll { longestAll = runAll }
+            if runAll >= 7 && momentumDate == nil { momentumDate = entry.date }
+            if runAll >= 14 && fortnightDate == nil { fortnightDate = entry.date }
+            if runAll >= 30 && ironMonthDate == nil { ironMonthDate = entry.date }
+            if runAll >= 100 && centuryFlameDate == nil { centuryFlameDate = entry.date }
+            prevAllDate = entry.parsed
+
+            let weekday = utcCalendar.component(.weekday, from: entry.parsed) // Sun=1, Mon=2..Sat=7
+            let offsetFromMonday = (weekday + 5) % 7
+            let mondayParsed = entry.parsed.addingTimeInterval(Double(-offsetFromMonday) * 86_400)
+            let mondayKey = parser.string(from: mondayParsed)
+            var bucket = weeks[mondayKey] ?? WeekBucket(mondayDate: mondayParsed)
+            bucket.total += entry.total
+            bucket.entries.append((entry.date, entry.total))
+            weeks[mondayKey] = bucket
+        }
+
+        lifetimeTotal = allTotal
+        lifetimeLevel = Self.levelFor(allTotal)
+        lifetimeMultiplier = Self.multiplierFor(allTotal)
+
+        var peakWeek = 0, bestWeekDays = 0
+        var week100mDate: String?, week1bDate: String?, week10bDate: String?, week100bDate: String?, perfectWeekDate: String?
+        var doubleUpEarned = false, bestDoubleUpRatio = 0.0
+        var doubleUpDate: String?
+
+        for mondayKey in weeks.keys.sorted() {
+            let w = weeks[mondayKey]!
+            if w.total > peakWeek { peakWeek = w.total }
+            if w.entries.count > bestWeekDays { bestWeekDays = w.entries.count }
+            if w.entries.count == 7 && perfectWeekDate == nil { perfectWeekDate = w.entries[6].date }
+            var running = 0
+            for item in w.entries {
+                running += item.total
+                if running >= 100_000_000 && week100mDate == nil { week100mDate = item.date }
+                if running >= 1_000_000_000 && week1bDate == nil { week1bDate = item.date }
+                if running >= 10_000_000_000 && week10bDate == nil { week10bDate = item.date }
+                if running >= 100_000_000_000 && week100bDate == nil { week100bDate = item.date }
+            }
+            let prevMondayKey = parser.string(from: w.mondayDate.addingTimeInterval(-7 * 86_400))
+            if let prevWeek = weeks[prevMondayKey], prevWeek.total > 0 {
+                let needed = max(2 * prevWeek.total, 500_000_000)
+                let ratio = min(1.0, Double(w.total) / Double(needed))
+                if ratio > bestDoubleUpRatio { bestDoubleUpRatio = ratio }
+                if w.total >= needed {
+                    doubleUpEarned = true
+                    if doubleUpDate == nil {
+                        var sum = 0
+                        for item in w.entries {
+                            sum += item.total
+                            if sum >= needed {
+                                doubleUpDate = item.date
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        func thresholdStreak(minDaily: Int, targetDays: Int) -> (best: Int, earned: Bool, progress: Double, date: String?) {
+            var run = 0, best = 0
+            var prev: Date?
+            var earnedDate: String?
+            for entry in allDaysSorted {
+                if entry.total >= minDaily {
+                    if let p = prev, Int(round(entry.parsed.timeIntervalSince(p) / 86_400)) == 1 {
+                        run += 1
+                    } else {
+                        run = 1
+                    }
+                    prev = entry.parsed
+                    if run > best { best = run }
+                    if run >= targetDays && earnedDate == nil { earnedDate = entry.date }
+                } else {
+                    run = 0
+                    prev = nil
+                }
+            }
+            return (best, best >= targetDays, min(1.0, Double(best) / Double(targetDays)), earnedDate)
+        }
+
+        let s100m7d = thresholdStreak(minDaily: 100_000_000, targetDays: 7)
+        let s1b3d = thresholdStreak(minDaily: 1_000_000_000, targetDays: 3)
+        let s1b5d = thresholdStreak(minDaily: 1_000_000_000, targetDays: 5)
+        let s10b3d = thresholdStreak(minDaily: 10_000_000_000, targetDays: 3)
+
+        let clamp01 = { (v: Double) in min(1.0, max(0.0, v)) }
+        let lastPeriodDate = periodDaysSorted.last?.date
+        let promptTotal = max(0, known - outputTotal)
+        let cacheHitRate = promptTotal > 0 ? Double(cacheTotal) / Double(promptTotal) : 0.0
+
+        let cacheWizardEarned = known >= 100_000_000 && promptTotal > 0 && cacheHitRate >= 0.90
+        let cacheWizardProgress = cacheWizardEarned
+            ? 1.0
+            : min(0.99, (clamp01(Double(known) / 100_000_000.0) + clamp01(cacheHitRate / 0.90)) / 2.0)
+
+        let hasPricedSavings = pricedTokens > 0
+        let cacheGodSavingCurrent = hasPricedSavings ? max(0.0, netCacheSavings) : Double(cacheTotal)
+        let cacheGodSavingTarget = hasPricedSavings ? 1_000.0 : 1_000_000_000.0
+        let cacheGodEarned = promptTotal > 0 && cacheHitRate >= 0.97 && cacheGodSavingCurrent >= cacheGodSavingTarget
+        let cacheGodProgress = cacheGodEarned
+            ? 1.0
+            : min(0.99, (clamp01(cacheHitRate / 0.97) + clamp01(cacheGodSavingCurrent / cacheGodSavingTarget)) / 2.0)
+
+        let sortedSources = bySource.values.sorted(by: >)
+        let secondShare = total > 0 && sortedSources.count >= 2 ? Double(sortedSources[1]) / Double(total) : 0.0
+        let dualWieldEarned = total >= 10_000_000 && secondShare >= 0.30
+        let dualWieldProgress = dualWieldEarned
+            ? 1.0
+            : min(0.99, (clamp01(Double(total) / 10_000_000.0) + clamp01(secondShare / 0.30)) / 2.0)
+
+        func mk(
+            _ id: String, _ category: Category, _ rarity: Rarity, _ icon: String,
+            _ title: String, _ goal: String, _ earned: Bool, _ progress: Double,
+            _ current: Double, _ target: Double, _ date: String?
+        ) -> Badge {
+            Badge(
+                id: id, category: category, rarity: rarity, icon: icon,
+                title: title, goal: goal, earned: earned,
+                progress: earned ? 1.0 : clamp01(progress),
+                current: current, target: target, earnedDate: earned ? date : nil
+            )
+        }
+
         badges = [
-            Badge(icon: "sparkles", title: tr("Ignition"), goal: tr("1M tokens"), earned: total >= 1_000_000),
-            Badge(icon: "square.stack.3d.up.fill", title: tr("Polyglot"), goal: tr("3 named models"), earned: models.count >= 3),
-            Badge(icon: "circle.hexagongrid.fill", title: tr("Orbit"), goal: tr("3 sources"), earned: sources.count >= 3),
-            Badge(icon: "bolt.fill", title: tr("Surge"), goal: tr("100M in a day"), earned: (days.values.max() ?? 0) >= 100_000_000),
-            Badge(icon: "flame.fill", title: tr("Momentum"), goal: tr("7 consecutive days"), earned: longest >= 7),
-            Badge(icon: "crown.fill", title: tr("Titan"), goal: tr("10B tokens"), earned: total >= 10_000_000_000)
+            // Daily (6)
+            mk("ignition", .daily, .common, "sparkles", tr("Ignition"), tr("10M in one day"), peakDay >= 10_000_000, Double(peakDay) / 1e7, Double(peakDay), 1e7, ignitionDate),
+            mk("surge", .daily, .common, "bolt.fill", tr("Surge"), tr("100M in a day"), peakDay >= 100_000_000, Double(peakDay) / 1e8, Double(peakDay), 1e8, surgeDate),
+            mk("giga_day", .daily, .rare, "bolt.circle.fill", tr("Giga-Day"), tr("1B in one day"), peakDay >= 1_000_000_000, Double(peakDay) / 1e9, Double(peakDay), 1e9, gigaDayDate),
+            mk("ten_b_day", .daily, .epic, "sun.max.fill", tr("10B Day"), tr("10B in one day"), peakDay >= 10_000_000_000, Double(peakDay) / 1e10, Double(peakDay), 1e10, tenBDayDate),
+            mk("overdrive", .daily, .mythic, "flame.circle.fill", tr("Overdrive"), tr("50B in one day"), peakDay >= 50_000_000_000, Double(peakDay) / 5e10, Double(peakDay), 5e10, overdriveDate),
+            mk("weekend_burner", .daily, .rare, "moon.stars.fill", tr("Weekend Burner"), tr("Sat & Sun ≥100M same weekend"), weekendEarned, Double(bestWeekendCapped) / 2e8, Double(bestWeekendCapped), 2e8, weekendDate),
+
+            // Weekly (6)
+            mk("week_100m", .weekly, .common, "calendar.badge.plus", tr("Weekly 100M"), tr("100M in a calendar week"), peakWeek >= 100_000_000, Double(peakWeek) / 1e8, Double(peakWeek), 1e8, week100mDate),
+            mk("week_1b", .weekly, .rare, "gauge.with.needle.fill", tr("Weekly 1B"), tr("1B in a calendar week"), peakWeek >= 1_000_000_000, Double(peakWeek) / 1e9, Double(peakWeek), 1e9, week1bDate),
+            mk("week_10b", .weekly, .epic, "bolt.shield.fill", tr("Weekly 10B"), tr("10B in a calendar week"), peakWeek >= 10_000_000_000, Double(peakWeek) / 1e10, Double(peakWeek), 1e10, week10bDate),
+            mk("week_100b", .weekly, .mythic, "atom", tr("Weekly 100B"), tr("100B in a calendar week"), peakWeek >= 100_000_000_000, Double(peakWeek) / 1e11, Double(peakWeek), 1e11, week100bDate),
+            mk("perfect_week", .weekly, .rare, "checkmark.seal.fill", tr("Perfect Week"), tr("Active all 7 days of a week"), bestWeekDays >= 7, Double(bestWeekDays) / 7.0, Double(bestWeekDays), 7, perfectWeekDate),
+            mk("double_up_week", .weekly, .rare, "arrow.up.right.circle.fill", tr("Double-Up"), tr("Week ≥2× previous & ≥500M"), doubleUpEarned, bestDoubleUpRatio, round(bestDoubleUpRatio * 100), 100, doubleUpDate),
+
+            // Threshold Streaks (4)
+            mk("streak_100m_7d", .streaks, .epic, "flame.fill", tr("100M × 7d"), tr("7 consecutive days ≥100M"), s100m7d.earned, s100m7d.progress, Double(s100m7d.best), 7, s100m7d.date),
+            mk("streak_1b_3d", .streaks, .rare, "bolt.horizontal.fill", tr("1B × 3d"), tr("3 consecutive days ≥1B"), s1b3d.earned, s1b3d.progress, Double(s1b3d.best), 3, s1b3d.date),
+            mk("streak_1b_5d", .streaks, .epic, "bolt.heart.fill", tr("1B × 5d"), tr("5 consecutive days ≥1B"), s1b5d.earned, s1b5d.progress, Double(s1b5d.best), 5, s1b5d.date),
+            mk("streak_10b_3d", .streaks, .mythic, "burst.fill", tr("10B × 3d"), tr("3 consecutive days ≥10B"), s10b3d.earned, s10b3d.progress, Double(s10b3d.best), 3, s10b3d.date),
+
+            // Consistency & Rhythm (5)
+            mk("momentum", .consistency, .common, "flame", tr("Momentum"), tr("7 consecutive days"), longestAll >= 7, Double(longestAll) / 7.0, Double(longestAll), 7, momentumDate),
+            mk("fortnight", .consistency, .rare, "calendar", tr("Fortnight"), tr("14 consecutive days"), longestAll >= 14, Double(longestAll) / 14.0, Double(longestAll), 14, fortnightDate),
+            mk("iron_month", .consistency, .epic, "shield.lefthalf.filled", tr("Iron Month"), tr("30 consecutive days"), longestAll >= 30, Double(longestAll) / 30.0, Double(longestAll), 30, ironMonthDate),
+            mk("century_flame", .consistency, .mythic, "sun.horizon.fill", tr("Century Flame"), tr("100 consecutive days"), longestAll >= 100, Double(longestAll) / 100.0, Double(longestAll), 100, centuryFlameDate),
+            mk("comeback", .consistency, .rare, "arrow.counterclockwise.circle.fill", tr("Comeback"), tr("≥3 inactive days then ≥1B day"), comebackEarned, Double(comebackBest) / 1e9, Double(comebackBest), 1e9, comebackDate),
+
+            // Period & Lifetime Milestones (5)
+            mk("titan", .milestones, .rare, "crown.fill", tr("Titan"), tr("10B tokens"), allTotal >= 10_000_000_000, Double(allTotal) / 1e10, Double(allTotal), 1e10, titanDate),
+            mk("pulsar", .milestones, .epic, "waveform.path.ecg", tr("Pulsar"), tr("50B tokens"), allTotal >= 50_000_000_000, Double(allTotal) / 5e10, Double(allTotal), 5e10, pulsarDate),
+            mk("supernova", .milestones, .epic, "rays", tr("Supernova"), tr("100B tokens"), allTotal >= 100_000_000_000, Double(allTotal) / 1e11, Double(allTotal), 1e11, supernovaDate),
+            mk("quasar", .milestones, .mythic, "hurricane", tr("Quasar"), tr("500B tokens"), allTotal >= 500_000_000_000, Double(allTotal) / 5e11, Double(allTotal), 5e11, quasarDate),
+            mk("singularity", .milestones, .mythic, "circle.circle.fill", tr("Singularity"), tr("1T tokens"), allTotal >= 1_000_000_000_000, Double(allTotal) / 1e12, Double(allTotal), 1e12, singularityDate),
+
+            // Efficiency, ROI & Craft (11)
+            mk("polyglot", .efficiency, .common, "square.stack.3d.up.fill", tr("Polyglot"), tr("3 named models"), models.count >= 3, Double(models.count) / 3.0, Double(models.count), 3, polyglotDate),
+            mk("collector", .efficiency, .rare, "books.vertical.fill", tr("Model Collector"), tr("6 named models"), models.count >= 6, Double(models.count) / 6.0, Double(models.count), 6, collectorDate),
+            mk("orbit", .efficiency, .common, "circle.hexagongrid.fill", tr("Orbit"), tr("3 sources"), sources.count >= 3, Double(sources.count) / 3.0, Double(sources.count), 3, orbitDate),
+            mk("fleet_admiral", .efficiency, .epic, "square.grid.3x3.fill", tr("Fleet Admiral"), tr("5 tools"), sources.count >= 5, Double(sources.count) / 5.0, Double(sources.count), 5, fleetAdmiralDate),
+            mk("cache_wizard", .efficiency, .rare, "wand.and.stars", tr("Cache Wizard"), tr("≥90% cache hit & ≥100M"), cacheWizardEarned, cacheWizardProgress, round(cacheHitRate * 1000) / 10, 90, lastPeriodDate),
+            mk("cache_god", .efficiency, .mythic, "crown", tr("Cache God"), tr("≥97% cache hit & ≥$1K saved"), cacheGodEarned, cacheGodProgress, cacheGodSavingCurrent, cacheGodSavingTarget, lastPeriodDate),
+            mk("value_1k", .efficiency, .rare, "banknote.fill", tr("$1K Value"), tr("$1,000 API equivalent"), apiValue >= 1_000, apiValue / 1_000.0, apiValue, 1_000, value1kDate),
+            mk("value_10k", .efficiency, .mythic, "diamond.fill", tr("$10K Whale"), tr("$10,000 API equivalent"), apiValue >= 10_000, apiValue / 10_000.0, apiValue, 10_000, value10kDate),
+            mk("deep_thinker", .efficiency, .rare, "brain.head.profile", tr("Deep Thinker"), tr("10M reasoning tokens"), reasoningTotal >= 10_000_000, Double(reasoningTotal) / 1e7, Double(reasoningTotal), 1e7, deepThinkerDate),
+            mk("output_forge", .efficiency, .epic, "hammer.fill", tr("Output Forge"), tr("50M output tokens"), outputTotal >= 50_000_000, Double(outputTotal) / 5e7, Double(outputTotal), 5e7, outputForgeDate),
+            mk("dual_wield", .efficiency, .rare, "arrow.triangle.branch", tr("Dual-Wield"), tr("Top 2 tools each ≥30% (≥10M)"), dualWieldEarned, dualWieldProgress, round(secondShare * 1000) / 10, 30, lastPeriodDate),
         ]
     }
 }
 
 private struct LeagueBadges: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var filter: Filter = .all
     let awards: LeagueAwards
+
+    private enum Filter: String, CaseIterable, Identifiable {
+        case all, unlocked, daily, weekly, streaks, milestones, efficiency
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .all: tr("All")
+            case .unlocked: tr("Unlocked")
+            case .daily: tr("Daily")
+            case .weekly: tr("Weekly")
+            case .streaks: tr("Streaks")
+            case .milestones: tr("Milestones")
+            case .efficiency: tr("Efficiency")
+            }
+        }
+
+        func matches(_ badge: LeagueAwards.Badge) -> Bool {
+            switch self {
+            case .all: true
+            case .unlocked: badge.earned
+            case .daily: badge.category == .daily
+            case .weekly: badge.category == .weekly
+            case .streaks: badge.category == .streaks || badge.category == .consistency
+            case .milestones: badge.category == .milestones
+            case .efficiency: badge.category == .efficiency
+            }
+        }
+    }
+
+    private var accent: Color {
+        LeagueAwards.accentColor(for: awards.level, scheme: colorScheme)
+    }
+
+    private var filteredBadges: [LeagueAwards.Badge] {
+        awards.badges.filter { filter.matches($0) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(tr("LV %d  /  %@", awards.level, awards.name.uppercased())).bold()
-                Text(tr("%d / 6 badges", awards.count)).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if awards.remaining > 0 {
-                    Text(tr("Next level in %@ tokens", awards.remaining.formatted(.number.locale(AppLanguage.current.locale))))
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(tr("Highest level")).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(tr("LV %d  /  %@", awards.level, awards.displayName.uppercased()))
+                        .fontWeight(.bold)
+                        .foregroundStyle(accent)
+                    Text("\(awards.count) / \(awards.totalCount)")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .foregroundStyle(accent)
+                        .background(accent.opacity(colorScheme == .dark ? 0.16 : 0.12), in: Capsule())
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.30), lineWidth: 0.75))
+                    Spacer()
+                    if awards.remaining > 0 {
+                        Text(tr("Next level in %@ tokens", awards.remaining.formatted(.number.locale(AppLanguage.current.locale))))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if awards.multiplier != nil {
+                        Text(awards.displayName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accent)
+                    } else {
+                        Text(tr("Highest level"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if awards.lifetimeTotal > awards.periodTotal && awards.lifetimeLevel > 0 {
+                    Text(tr("All-time %@ · LV %d %@",
+                        awards.lifetimeTotal.formatted(.number.notation(.compactName).locale(AppLanguage.current.locale)),
+                        awards.lifetimeLevel,
+                        awards.lifetimeDisplayName))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                ProgressView(value: awards.tierProgress)
+                    .tint(accent)
+                    .controlSize(.small)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Filter.allCases) { item in
+                        let selected = filter == item
+                        Button {
+                            filter = item
+                        } label: {
+                            Text(item.title)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(selected ? accent : Color.secondary)
+                                .background(
+                                    selected
+                                        ? accent.opacity(colorScheme == .dark ? 0.18 : 0.12)
+                                        : Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.04),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        selected ? accent.opacity(0.45) : Color.primary.opacity(0.10),
+                                        lineWidth: 0.75
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), alignment: .leading)], spacing: 8) {
-                ForEach(awards.badges, id: \.icon) { badge in
-                    HStack {
-                        Image(systemName: badge.earned ? badge.icon : "lock")
-                            .frame(width: 24).foregroundStyle(badge.earned ? awards.color : Color.secondary)
-                        VStack(alignment: .leading) {
-                            Text(badge.title).fontWeight(.semibold)
-                            Text(badge.goal).font(.caption).foregroundStyle(.secondary)
+
+            if filteredBadges.isEmpty {
+                Text(tr("No badges unlocked in this view yet."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), alignment: .leading)], spacing: 8) {
+                    ForEach(filteredBadges) { badge in
+                        let rarityColor = badge.rarity.color(for: colorScheme)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: badge.earned ? badge.icon : "lock")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .frame(width: 22, height: 22)
+                                    .foregroundStyle(badge.earned ? rarityColor : Color.secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(badge.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                            .foregroundStyle(badge.earned ? Color.primary : Color.secondary)
+                                        Spacer(minLength: 2)
+                                        Circle()
+                                            .fill(rarityColor.opacity(badge.earned ? 1 : 0.4))
+                                            .frame(width: 6, height: 6)
+                                    }
+                                    Text(badge.goal)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                            }
+                            if badge.earned {
+                                if let date = badge.earnedDate {
+                                    Text(date)
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(rarityColor.opacity(0.85))
+                                }
+                            } else {
+                                HStack(spacing: 6) {
+                                    ProgressView(value: badge.progress)
+                                        .tint(rarityColor.opacity(0.8))
+                                        .controlSize(.mini)
+                                    Text("\(Int(badge.progress * 100))%")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
-                    }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            badge.earned
+                                ? rarityColor.opacity(colorScheme == .dark ? 0.11 : 0.08)
+                                : Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10).strokeBorder(
+                                badge.earned ? rarityColor.opacity(0.32) : Color.primary.opacity(0.08),
+                                lineWidth: 0.75
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -256,7 +962,7 @@ struct LeaguePage: View {
             LeagueTokscale(period:period,total:total,partial:report.partial)
             LeagueCommunity(period:period,tokens:total,partial:report.partial)
             if total > 0 {
-                let awards = LeagueAwards(rows: rows)
+                let awards = LeagueAwards(rows: rows, allRows: report.rows)
                 ranking(groups, total)
                 Button(tr("Share card")) {
                     card = ["today", "month", "previous"][range]

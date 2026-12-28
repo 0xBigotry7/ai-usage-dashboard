@@ -836,11 +836,90 @@ function planHasToken(planLower, pattern) {
   return new RegExp(`(?:^|[^a-z0-9])${pattern}(?:$|[^a-z0-9])`, "i").test(planLower);
 }
 
-function monthlyPrice(currency, amount) {
-  return {
+function catalogPreset(id, label, currency, amount) {
+  return Object.freeze({
+    id,
+    label,
     currency,
     amountMinor: Math.round(amount * 100),
     interval: "month",
+  });
+}
+
+/**
+ * Single-source-of-truth official subscription tier presets for all supported
+ * providers. Exposed via GET/POST `/api/subscriptions` as `catalogPresets`
+ * and reused by Rule B auto-inference so UI pickers and payback stay in sync.
+ */
+export const OFFICIAL_PLAN_PRESETS = Object.freeze({
+  codex: Object.freeze([
+    catalogPreset("codex-go", "Go", "USD", 8),
+    catalogPreset("codex-plus", "Plus", "USD", 20),
+    catalogPreset("codex-team", "Team", "USD", 30),
+    catalogPreset("codex-pro-lite", "Pro Lite", "USD", 100),
+    catalogPreset("codex-pro", "Pro", "USD", 200),
+  ]),
+  claude: Object.freeze([
+    catalogPreset("claude-pro", "Pro", "USD", 20),
+    catalogPreset("claude-team", "Team", "USD", 30),
+    catalogPreset("claude-max-5x", "Max 5x", "USD", 100),
+    catalogPreset("claude-max-20x", "Max 20x", "USD", 200),
+  ]),
+  antigravity: Object.freeze([
+    catalogPreset("antigravity-ai-pro", "AI Pro", "USD", 20),
+    catalogPreset("antigravity-ai-ultra", "AI Ultra", "USD", 100),
+    catalogPreset("antigravity-ai-ultra-full", "AI Ultra Full", "USD", 250),
+  ]),
+  kimi: Object.freeze([
+    catalogPreset("kimi-andante", "Andante", "CNY", 49),
+    catalogPreset("kimi-moderato", "Moderato", "CNY", 99),
+    catalogPreset("kimi-allegretto", "Allegretto", "CNY", 199),
+    catalogPreset("kimi-adagio", "Adagio", "CNY", 399),
+    catalogPreset("kimi-max", "Max", "CNY", 699),
+  ]),
+  "github-copilot": Object.freeze([
+    catalogPreset("github-copilot-pro", "Pro", "USD", 10),
+    catalogPreset("github-copilot-business", "Business", "USD", 19),
+    catalogPreset("github-copilot-pro-plus", "Pro+", "USD", 39),
+    catalogPreset("github-copilot-enterprise", "Enterprise", "USD", 39),
+  ]),
+  grok: Object.freeze([
+    catalogPreset("grok-supergrok", "SuperGrok", "USD", 30),
+    catalogPreset("grok-supergrok-heavy", "SuperGrok Heavy", "USD", 300),
+  ]),
+  zai: Object.freeze([
+    catalogPreset("zai-lite-cn", "Lite CN", "CNY", 20),
+    catalogPreset("zai-pro-cn", "Pro CN", "CNY", 100),
+    catalogPreset("zai-max-cn", "Max CN", "CNY", 200),
+    catalogPreset("zai-lite-global", "Lite Global", "USD", 3),
+    catalogPreset("zai-pro-global", "Pro Global", "USD", 15),
+    catalogPreset("zai-max-global", "Max Global", "USD", 30),
+  ]),
+  minimax: Object.freeze([
+    catalogPreset("minimax-starter", "Starter", "CNY", 29),
+    catalogPreset("minimax-plus", "Plus", "CNY", 69),
+    catalogPreset("minimax-max", "Max", "CNY", 169),
+  ]),
+  "opencode-go": Object.freeze([
+    catalogPreset("opencode-go-go", "Go", "USD", 10),
+  ]),
+  volcengine: Object.freeze([
+    catalogPreset("volcengine-ark-coding-lite", "Ark Coding Lite", "CNY", 40),
+    catalogPreset("volcengine-ark-coding-pro", "Ark Coding Pro", "CNY", 200),
+  ]),
+  alibaba: Object.freeze([
+    catalogPreset("alibaba-bailian-coding-lite", "Bailian Coding Lite", "CNY", 40),
+    catalogPreset("alibaba-bailian-coding-pro", "Bailian Coding Pro", "CNY", 200),
+  ]),
+});
+
+function presetPrice(provider, presetId) {
+  const preset = OFFICIAL_PLAN_PRESETS[provider]?.find((item) => item.id === presetId);
+  if (!preset) return null;
+  return {
+    currency: preset.currency,
+    amountMinor: preset.amountMinor,
+    interval: preset.interval,
     intervalCount: 1,
   };
 }
@@ -856,34 +935,39 @@ function inferCatalogPlanPrice(baseProvider, provider) {
 
   switch (baseProvider) {
     case "codex":
-      if (planHasToken(planLower, "plus")) return monthlyPrice("USD", 20);
-      if (planHasToken(planLower, "team|business")) return monthlyPrice("USD", 30);
-      if (planHasToken(planLower, "pro")) return monthlyPrice("USD", 200);
-      if (planHasToken(planLower, "go")) return monthlyPrice("USD", 8);
+      if (planHasToken(planLower, "plus")) return presetPrice("codex", "codex-plus");
+      if (planHasToken(planLower, "team|business")) return presetPrice("codex", "codex-team");
+      // Match Pro Lite / ProLite BEFORE generic Pro so it isn't mispriced as $200/mo.
+      if (/(?:^|[^a-z0-9])pro[\s_-]*lite(?:$|[^a-z0-9])/i.test(planLower)) {
+        return presetPrice("codex", "codex-pro-lite");
+      }
+      if (planHasToken(planLower, "pro")) return presetPrice("codex", "codex-pro");
+      if (planHasToken(planLower, "go")) return presetPrice("codex", "codex-go");
       return null;
 
     case "claude":
       if (/(?:^|[^a-z0-9])max[\s_-]*20x(?:$|[^a-z0-9])/i.test(planLower)) {
-        return monthlyPrice("USD", 200);
+        return presetPrice("claude", "claude-max-20x");
       }
       if (/(?:^|[^a-z0-9])max(?:[\s_-]*5x)?(?:$|[^a-z0-9])/i.test(planLower)) {
-        return monthlyPrice("USD", 100);
+        return presetPrice("claude", "claude-max-5x");
       }
-      if (planHasToken(planLower, "team")) return monthlyPrice("USD", 30);
-      if (planHasToken(planLower, "pro")) return monthlyPrice("USD", 20);
+      if (planHasToken(planLower, "team")) return presetPrice("claude", "claude-team");
+      if (planHasToken(planLower, "pro")) return presetPrice("claude", "claude-pro");
       return null;
 
     case "antigravity":
-      if (planHasToken(planLower, "ultra")) return monthlyPrice("USD", 250);
-      if (planHasToken(planLower, "pro")) return monthlyPrice("USD", 20);
+      if (planHasToken(planLower, "ultra")) return presetPrice("antigravity", "antigravity-ai-ultra-full");
+      if (planHasToken(planLower, "pro")) return presetPrice("antigravity", "antigravity-ai-pro");
       return null;
 
     case "kimi":
-      if (planHasToken(planLower, "andante")) return monthlyPrice("CNY", 49);
-      if (planHasToken(planLower, "moderato")) return monthlyPrice("CNY", 99);
-      if (planHasToken(planLower, "allegretto")) return monthlyPrice("CNY", 199);
-      if (planHasToken(planLower, "adagio")) return monthlyPrice("CNY", 399);
-      if (planHasToken(planLower, "pro")) return monthlyPrice("CNY", 99);
+      if (planHasToken(planLower, "andante")) return presetPrice("kimi", "kimi-andante");
+      if (planHasToken(planLower, "moderato")) return presetPrice("kimi", "kimi-moderato");
+      if (planHasToken(planLower, "allegretto")) return presetPrice("kimi", "kimi-allegretto");
+      if (planHasToken(planLower, "adagio")) return presetPrice("kimi", "kimi-adagio");
+      if (planHasToken(planLower, "max")) return presetPrice("kimi", "kimi-max");
+      if (planHasToken(planLower, "pro")) return presetPrice("kimi", "kimi-moderato");
       return null;
 
     case "github-copilot":
@@ -891,20 +975,20 @@ function inferCatalogPlanPrice(baseProvider, provider) {
         /(?:^|[^a-z0-9])pro\s*\+(?:$|[^a-z0-9+])/i.test(planLower) ||
         /(?:^|[^a-z0-9])pro[\s_-]+plus(?:$|[^a-z0-9])/i.test(planLower)
       ) {
-        return monthlyPrice("USD", 39);
+        return presetPrice("github-copilot", "github-copilot-pro-plus");
       }
-      if (planHasToken(planLower, "enterprise")) return monthlyPrice("USD", 39);
-      if (planHasToken(planLower, "business")) return monthlyPrice("USD", 19);
-      if (planHasToken(planLower, "pro|individual")) return monthlyPrice("USD", 10);
+      if (planHasToken(planLower, "enterprise")) return presetPrice("github-copilot", "github-copilot-enterprise");
+      if (planHasToken(planLower, "business")) return presetPrice("github-copilot", "github-copilot-business");
+      if (planHasToken(planLower, "pro|individual")) return presetPrice("github-copilot", "github-copilot-pro");
       return null;
 
     case "opencode-go":
-      if (planHasToken(planLower, "go|pro")) return monthlyPrice("USD", 10);
+      if (planHasToken(planLower, "go|pro")) return presetPrice("opencode-go", "opencode-go-go");
       return null;
 
     case "grok":
-      if (planHasToken(planLower, "heavy")) return monthlyPrice("USD", 300);
-      if (planHasToken(planLower, "supergrok|pro")) return monthlyPrice("USD", 30);
+      if (planHasToken(planLower, "heavy")) return presetPrice("grok", "grok-supergrok-heavy");
+      if (planHasToken(planLower, "supergrok|pro")) return presetPrice("grok", "grok-supergrok");
       return null;
 
     case "zai": {
@@ -913,16 +997,22 @@ function inferCatalogPlanPrice(baseProvider, provider) {
         !meta.includes("bigmodel") &&
         !/\bcn\b|china/.test(meta) &&
         (meta.includes("api.z.ai") || /\bglobal\b/.test(meta) || meta.includes("z.ai coding plan"));
-      if (planHasToken(planLower, "max")) return isGlobal ? monthlyPrice("USD", 30) : monthlyPrice("CNY", 200);
-      if (planHasToken(planLower, "pro")) return isGlobal ? monthlyPrice("USD", 15) : monthlyPrice("CNY", 100);
-      if (planHasToken(planLower, "lite")) return isGlobal ? monthlyPrice("USD", 3) : monthlyPrice("CNY", 20);
+      if (planHasToken(planLower, "max")) {
+        return isGlobal ? presetPrice("zai", "zai-max-global") : presetPrice("zai", "zai-max-cn");
+      }
+      if (planHasToken(planLower, "pro")) {
+        return isGlobal ? presetPrice("zai", "zai-pro-global") : presetPrice("zai", "zai-pro-cn");
+      }
+      if (planHasToken(planLower, "lite")) {
+        return isGlobal ? presetPrice("zai", "zai-lite-global") : presetPrice("zai", "zai-lite-cn");
+      }
       return null;
     }
 
     case "minimax":
-      if (planHasToken(planLower, "max")) return monthlyPrice("CNY", 169);
-      if (planHasToken(planLower, "plus")) return monthlyPrice("CNY", 69);
-      if (planHasToken(planLower, "starter")) return monthlyPrice("CNY", 29);
+      if (planHasToken(planLower, "max")) return presetPrice("minimax", "minimax-max");
+      if (planHasToken(planLower, "plus")) return presetPrice("minimax", "minimax-plus");
+      if (planHasToken(planLower, "starter")) return presetPrice("minimax", "minimax-starter");
       return null;
 
     default:

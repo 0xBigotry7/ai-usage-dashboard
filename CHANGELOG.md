@@ -11,10 +11,22 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
-## [1.2.2] - Pending release
+## [1.2.2] - 2026-12-28
+
+### Added
+
+- **Near-instant macOS update detection**: Reduced ETag-cached background update polling from 24 hours to 15 minutes and added a 2-minute throttled activation check when opening the window or bringing the app to the foreground (gated by network consent and non-manual update mode).
+- **1-click official plan presets**: Added `OFFICIAL_PLAN_PRESETS` across 11 supported AI coding vendors (Codex, Claude, Antigravity, Kimi Code, GitHub Copilot, Grok, Z.AI / GLM, MiniMax, OpenCode Go, Volcengine Ark Coding, Alibaba Bailian Coding), exposed via `/api/subscriptions` (`catalogPresets`) and rendered as 1-tap chips in macOS Plan Costs.
+- **BurnBoard 8-tier Cosmic Ladder & 37-badge Achievement Wall**: Extended tiers beyond 10B Titan to `LV 5 Pulsar (50B)`, `LV 6 Supernova (100B)`, `LV 7 Quasar (500B)`, and `LV 8 Singularity (1T+ with ×N.N multiplier)`. Added 6-category achievements across Web BurnBoard and native macOS SwiftUI — including Daily, Weekly, Threshold Streaks (`100M × 7d`, `1B × 3d`, `1B × 5d`, `10B × 3d`), Consistency, Milestones, and Efficiency/Craft — while keeping Share Card PNGs crisp with the top 6 rarest unlocked badges.
+
+### Changed
+
+- **Unified Overview Value Strip & per-provider costs**: Dissolved the redundant `Token usage` sidebar tab on macOS; Today API equivalent, Cache Saved, Monthly Payback, live Burn Rate, Currency Picker, `Plan costs`, and `Export` now live directly on `Overview` (with a footnote noting quota-only sources excluded from token spend) and inline inside each provider's `PlanDetail`.
 
 ### Fixed
 
+- **Cloudflare Workers OAuth & Email OTP compatibility**: Switched outbound `fetch()` calls in `league/accounts.mjs` from `redirect: 'error'` to `redirect: 'manual'` (still refusing all 3xx redirects without following them) and trimmed OAuth credentials, fixing `TypeError` failures on Workers compatibility dates prior to `2026-12-22`.
+- **Codex Pro Lite & Kimi Max auto-pricing**: Fixed `collector/providers/codex.mjs` to forward `planType` (formatting `prolite` → `"Pro Lite"`) and updated `collector/subscriptions.mjs` to match `Pro Lite` (`$100/mo`) before `Pro` (`$200/mo`), plus `Kimi Max` (`¥699/mo`).
 - The Mac collector enforces privacy choices before first launch and after downgrade. Public feeds, live provider queries, background sync and publishing have distinct controls.
 - Optional hourly quota sync shows separate device readings. Local history retains old samples privately. Daily sync accepts all eight log sources and filters disabled sources. Linked devices can reconnect without exhausting the active-device limit.
 - Cloud previews use the sender’s batch serializer. Device names default to a generic label and new social sign-ins receive a pseudonym.

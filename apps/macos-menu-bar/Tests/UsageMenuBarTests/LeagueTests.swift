@@ -50,7 +50,7 @@ final class LeagueTests: XCTestCase {
 
     func testLevelsAndConsecutiveDays() {
         func row(_ total: Int, _ day: Int = 1) -> LeagueRow {
-            LeagueRow(date: "2026-01-0" + String(day), source: "codex", model: "other", total: total, cache: 0)
+            LeagueRow(date: String(format: "2026-01-%02d", day), source: "codex", model: "other", total: total, cache: 0)
         }
         XCTAssertEqual(LeagueAwards(rows: []).level, 0)
         XCTAssertEqual(LeagueAwards(rows: [row(99_999_999)]).level, 1)
@@ -58,9 +58,21 @@ final class LeagueTests: XCTestCase {
         XCTAssertEqual(LeagueAwards(rows: [row(1_000_000_000)]).level, 3)
         XCTAssertEqual(LeagueAwards(rows: [row(9_999_999_999)]).remaining, 1)
         XCTAssertEqual(LeagueAwards(rows: [row(10_000_000_000)]).level, 4)
-        XCTAssertEqual(LeagueAwards(rows: [row(10_000_000_000)]).remaining, 0)
+        XCTAssertEqual(LeagueAwards(rows: [row(10_000_000_000)]).remaining, 40_000_000_000)
+        XCTAssertEqual(LeagueAwards(rows: [row(50_000_000_000)]).level, 5)
+        XCTAssertEqual(LeagueAwards(rows: [row(100_000_000_000)]).level, 6)
+        XCTAssertEqual(LeagueAwards(rows: [row(500_000_000_000)]).level, 7)
+        XCTAssertEqual(LeagueAwards(rows: [row(1_000_000_000_000)]).level, 8)
+        XCTAssertEqual(LeagueAwards(rows: [row(1_000_000_000_000)]).remaining, 0)
         XCTAssertEqual(LeagueAwards(rows: (1...7).map { row(1,$0) }).count, 1)
         XCTAssertEqual(LeagueAwards(rows: (1...8).filter { $0 != 4 }.map { row(1,$0) }).count, 0)
+
+        // Threshold streaks: 5 consecutive days of >=1B earns both 1B x 3d and 1B x 5d
+        let fiveBillionStreak = LeagueAwards(rows: (1...5).map { row(1_000_000_000, $0) })
+        let earnedIds = Set(fiveBillionStreak.badges.filter(\.earned).map(\.id))
+        XCTAssertTrue(earnedIds.contains("streak_1b_3d"))
+        XCTAssertTrue(earnedIds.contains("streak_1b_5d"))
+        XCTAssertFalse(earnedIds.contains("streak_10b_3d"))
     }
 
     func testDecodesMixedReportWithMissingSplit() throws {

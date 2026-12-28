@@ -36,13 +36,43 @@ export const tiers = [
     sky: [['#ffe4f4', '#c44aae', '#4d2ba0'], ['#e6ffee', '#2fcf8e', '#7d2f9e'], ['#fff0d2', '#d49a4c', '#a02c62'], ['#e2ecff', '#4a80dc', '#5a34b0']],
     pitch: 0.98, height: 478, focal: 540, tall: [2.6, 6], strands: [2, 3], light: [0.36, 1.5], purity: 0.25, soft: 0.2,
   },
+  {
+    from: 5e10, name: 'Pulsar', ink: ['#56c8ff', '#a87dff', '#6effec'], night: ['#071430', '#0a0c24', '#050611'],
+    sky: [['#e0fbff', '#2cd4ff', '#3b3dff'], ['#f0e4ff', '#8f5aff', '#2238b8'], ['#dcfff8', '#2df0d4', '#1d6bff'], ['#ffffff', '#7bb2ff', '#6228d8']],
+    pitch: 0.84, height: 445, focal: 600, tall: [1.8, 4.4], strands: [2, 3], light: [0.28, 1.8], purity: 0.38, soft: 0.14,
+  },
+  {
+    from: 1e11, name: 'Supernova', ink: ['#ffd166', '#ff6b7a', '#ff9e44'], night: ['#221015', '#150914', '#09050d'],
+    sky: [['#fffbe0', '#ffb838', '#c8203a'], ['#ffe6ee', '#ff4f79', '#6e1678'], ['#fff2cc', '#ff7b29', '#8a1848'], ['#e8f8ff', '#6cc8ff', '#a82868']],
+    pitch: 0.9, height: 460, focal: 580, tall: [2.2, 5.2], strands: [2, 3], light: [0.3, 1.7], purity: 0.3, soft: 0.18,
+  },
+  {
+    from: 5e11, name: 'Quasar', ink: ['#c77dff', '#3ef4d8', '#ff85d0'], night: ['#13092b', '#081124', '#050510'],
+    sky: [['#f6e8ff', '#b54cff', '#2b189e'], ['#dcfffb', '#1ce8c8', '#4228c8'], ['#ffe4f6', '#f24cb2', '#4c1a9c'], ['#eef4ff', '#6ea4ff', '#8a2be2']],
+    pitch: 0.96, height: 472, focal: 550, tall: [2.8, 6.2], strands: [2, 3], light: [0.34, 1.55], purity: 0.28, soft: 0.22,
+  },
+  {
+    from: 1e12, name: 'Singularity', ink: ['#ffe5a0', '#b892ff', '#ffffff'], night: ['#0d0a1a', '#080612', '#030308'],
+    sky: [['#ffffff', '#ffd06b', '#8e2de2'], ['#fff6dc', '#f59f3d', '#3a1c71'], ['#f0e6ff', '#9d6bff', '#141e61'], ['#e8fbff', '#7ce8ff', '#7a28cb']],
+    pitch: 1.04, height: 486, focal: 520, tall: [3.2, 6.8], strands: [2, 3], light: [0.36, 1.45], purity: 0.24, soft: 0.24,
+  },
 ];
 export const tierOf = (total) => tiers.findLast((tier) => total >= tier.from) ?? tiers[0];
 
+/** Beyond 1T (Singularity), returns the floored ×N.N multiplier so power users never hit a ceiling. */
+export const singularityMultiplier = (total) => (total > 1e12 ? Math.floor((total / 1e12) * 10) / 10 : null);
+
+/** Formats a tier name, appending ×N.N beyond 1T. */
+export function formatTierLabel(name, total) {
+  const mult = singularityMultiplier(total);
+  return mult === null ? name : `${name} ×${mult.toFixed(1)}`;
+}
+
 /** How far a total has come inside its tier, 0 to 1. Every tenfold counts the same. */
 export function strengthOf(total) {
-  const from = Math.log10(Math.max(1e5, tierOf(total).from));
-  const to = Math.log10(tiers[tiers.indexOf(tierOf(total)) + 1]?.from ?? 1e12);
+  const tier = tierOf(total);
+  const from = Math.log10(Math.max(1e5, tier.from));
+  const to = Math.log10(tiers[tiers.indexOf(tier) + 1]?.from ?? 1e14);
   return clamp((Math.log10(Math.max(1, total)) - from) / (to - from));
 }
 
@@ -72,6 +102,39 @@ const paths = {
     return [
       x + 0.5 * Math.cos(x * 2.3 + seed + k),
       0.95 + k * 0.27 - 0.15 * x * x + 0.36 * Math.sin(x * (1.7 + 0.25 * k) + seed + k * 1.7) + 0.13 * Math.sin(x * 4.3 + seed * 2 + k),
+    ];
+  },
+  Pulsar: (k, seed) => (s) => {
+    const side = k % 2 ? 1 : -1;
+    const t = (s - 0.5) * 2;
+    const pulse = 0.42 * Math.sin(s * TAU * 3 + seed + k * 1.3);
+    return [
+      side * (0.45 + 2.4 * Math.abs(t)) * Math.sign(t || 1) + pulse,
+      1.6 + k * 0.32 + 1.45 * t * t + 0.35 * Math.cos(s * TAU * 2 + seed * 1.5 + k),
+    ];
+  },
+  Supernova: (k, seed) => (s) => {
+    const angle = s * TAU * 1.6 + seed + k * 0.85;
+    const shell = 0.65 + 1.85 * s + 0.32 * Math.sin(angle * 3 + seed + k);
+    return [
+      shell * Math.cos(angle) * 1.12,
+      2.35 + k * 0.26 + shell * Math.sin(angle) * 0.72 + 0.14 * Math.cos(angle * 5 + seed),
+    ];
+  },
+  Quasar: (k, seed) => (s) => {
+    const phase = s * TAU * 2.4 + seed + k * Math.PI * 0.5;
+    const taper = 0.35 + 1.95 * (1 - 0.55 * s);
+    return [
+      taper * Math.sin(phase) + (k - 1.5) * 0.28 + 0.14 * Math.sin(phase * 3),
+      5.4 - 4.7 * s ** 0.92 + 0.48 * Math.cos(phase) + k * 0.18,
+    ];
+  },
+  Singularity: (k, seed) => (s) => {
+    const angle = s * TAU * 2.1 + seed + k * (TAU / 4);
+    const orbit = 0.55 + 2.15 * Math.sqrt(s) + 0.18 * Math.sin(angle * 4 - seed);
+    return [
+      orbit * Math.cos(angle) * 1.18,
+      1.85 + k * 0.2 + orbit * Math.sin(angle) * 0.62 - 0.12 * orbit * orbit * 0.18,
     ];
   },
 };
@@ -214,7 +277,7 @@ function drawSky(context, data, view, width, quiet) {
     shrink.imageSmoothingQuality = 'high';
     shrink.drawImage(small, 0, 0, next.width, next.height);
     small = next;
-    context.globalAlpha = Math.min(1, gain * (0.35 + 0.16 * tiers.indexOf(tier) + 0.4 * strength));
+    context.globalAlpha = Math.min(1, gain * (0.35 + 0.08 * tiers.indexOf(tier) + 0.4 * strength));
     context.drawImage(small, 0, 0, width, height);
   }
   context.restore();
@@ -234,20 +297,73 @@ function drawStars(context, seed, width, height) {
   context.restore();
 }
 
+const RARITY_COLORS = {
+  common: ['#b6fffa', '#7199ff', '#efe6ff', '#7964da', '#83f5f1'],
+  rare: ['#a8fff0', '#3df5b0', '#70d6ff', '#2563eb', '#6effec'],
+  epic: ['#ffe0f7', '#d872c6', '#a855f7', '#6d28d9', '#f472b6'],
+  mythic: ['#fff8dc', '#ffd166', '#ff8c42', '#e040fb', '#ffe5a0'],
+};
+const BADGE_GEOMETRY = {
+  ignition: { sides: 5, twist: 0.87, center: 'star' },
+  surge: { sides: 4, twist: 0.92, center: 'bolt' },
+  giga_day: { sides: 6, twist: 0.84, center: 'bolt' },
+  ten_b_day: { sides: 8, twist: 0.68, center: 'sun' },
+  overdrive: { sides: 12, twist: 0.52, center: 'sun' },
+  weekend_burner: { sides: 6, twist: 0.75, center: 'ring' },
+  week_100m: { sides: 4, twist: 0.8, center: 'diamond' },
+  week_1b: { sides: 6, twist: 0.72, center: 'diamond' },
+  week_10b: { sides: 8, twist: 0.62, center: 'ring' },
+  week_100b: { sides: 10, twist: 0.54, center: 'sun' },
+  perfect_week: { sides: 7, twist: 0.78, center: 'star' },
+  double_up_week: { sides: 5, twist: 0.95, center: 'bolt' },
+  streak_100m_7d: { sides: 7, twist: 0.82, center: 'star' },
+  streak_1b_3d: { sides: 5, twist: 0.9, center: 'bolt' },
+  streak_1b_5d: { sides: 9, twist: 0.66, center: 'bolt' },
+  streak_10b_3d: { sides: 11, twist: 0.56, center: 'sun' },
+  momentum: { sides: 6, twist: 0.87, center: 'star' },
+  fortnight: { sides: 8, twist: 0.74, center: 'ring' },
+  iron_month: { sides: 10, twist: 0.6, center: 'ring' },
+  century_flame: { sides: 12, twist: 0.48, center: 'sun' },
+  comeback: { sides: 5, twist: 0.7, center: 'diamond' },
+  titan: { sides: 10, twist: 0.55, center: 'star' },
+  pulsar: { sides: 8, twist: 0.64, center: 'ring' },
+  supernova: { sides: 12, twist: 0.5, center: 'sun' },
+  quasar: { sides: 9, twist: 0.58, center: 'bolt' },
+  singularity: { sides: 14, twist: 0.44, center: 'horizon' },
+  polyglot: { sides: 3, twist: 0.87, center: 'diamond' },
+  collector: { sides: 6, twist: 0.8, center: 'diamond' },
+  orbit: { sides: 8, twist: 0.87, center: 'ring' },
+  fleet_admiral: { sides: 10, twist: 0.72, center: 'ring' },
+  cache_wizard: { sides: 6, twist: 0.92, center: 'star' },
+  cache_god: { sides: 12, twist: 0.54, center: 'horizon' },
+  value_1k: { sides: 4, twist: 0.76, center: 'diamond' },
+  value_10k: { sides: 8, twist: 0.58, center: 'horizon' },
+  deep_thinker: { sides: 7, twist: 0.7, center: 'ring' },
+  output_forge: { sides: 5, twist: 0.84, center: 'bolt' },
+  dual_wield: { sides: 4, twist: 0.94, center: 'bolt' },
+};
+
 // The achievement badges of the League page, drawn to stay clear at a small size.
-function drawBadge(context, index, x, y, size, earned) {
+function drawBadge(context, badgeOrIndex, x, y, size, earned) {
+  const isObject = badgeOrIndex && typeof badgeOrIndex === 'object';
+  const index = isObject ? 0 : badgeOrIndex;
+  const legacySides = [5, 3, 8, 4, 6, 10][index % 6];
+  const spec = isObject ? (BADGE_GEOMETRY[badgeOrIndex.id] ?? { sides: legacySides, twist: 0.82, center: 'star' })
+    : { sides: legacySides, twist: index === 5 ? 0.55 : 0.87, center: 'star' };
+  const rarity = isObject ? (badgeOrIndex.rarity ?? 'common') : 'common';
+  const palette = earned ? (RARITY_COLORS[rarity] ?? RARITY_COLORS.common) : ['#4a5268', '#363d50', '#59627a', '#30364a', '#4a5268'];
+
   context.save();
   context.translate(x, y);
   context.scale(size / 300, size / 300);
-  const color = blend(context, [-105, -123, 111, 114], earned ? ['#b6fffa', '#7199ff', '#efe6ff', '#7964da', '#83f5f1'] : ['#4a5268', '#363d50', '#59627a', '#30364a', '#4a5268']);
-  const sides = [5, 3, 8, 4, 6, 10][index];
+  const color = blend(context, [-105, -123, 111, 114], palette);
   context.strokeStyle = context.fillStyle = color;
   for (let j = 0; j < 48; j++) {
     const u = j / 47;
     context.beginPath();
     for (let k = 0; k <= 240; k++) {
-      const a = (k / 120) * Math.PI, angle = a + u * (index === 5 ? 0.55 : 0.87);
-      const radius = 87 + 23 * Math.cos(sides * a + u * 2.4) + 16 * Math.sin(u * 6.28 + a * 2);
+      const a = (k / 120) * Math.PI, angle = a + u * spec.twist;
+      const radius = 87 + 23 * Math.cos(spec.sides * a + u * 2.4) + 16 * Math.sin(u * 6.28 + a * 2);
       context.lineTo(radius * Math.cos(angle), radius * Math.sin(angle));
     }
     context.lineWidth = j % 12 ? 1.5 : 3.2;
@@ -259,9 +375,61 @@ function drawBadge(context, index, x, y, size, earned) {
   context.beginPath();
   context.arc(0, 0, 134, 0, TAU);
   context.stroke();
-  context.beginPath();
-  for (let k = 0; k < 8; k++) context.lineTo(Math.cos((k * Math.PI) / 4) * (k % 2 ? 7 : 31), Math.sin((k * Math.PI) / 4) * (k % 2 ? 7 : 31));
-  context.fill();
+  if (earned && (rarity === 'epic' || rarity === 'mythic')) {
+    context.save();
+    context.setLineDash([3, 7]);
+    context.lineWidth = 3;
+    context.beginPath();
+    context.arc(0, 0, 142, 0, TAU);
+    context.stroke();
+    context.restore();
+  }
+  if (spec.center === 'diamond') {
+    context.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2, r = k % 2 ? 22 : 34;
+      context.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    context.closePath();
+    context.fill();
+  } else if (spec.center === 'ring') {
+    context.lineWidth = 5;
+    context.beginPath();
+    context.arc(0, 0, 22, 0, TAU);
+    context.stroke();
+    context.beginPath();
+    context.arc(0, 0, 8, 0, TAU);
+    context.fill();
+  } else if (spec.center === 'bolt') {
+    context.beginPath();
+    for (const [bx, by] of [[4, -34], [-18, 4], [-2, 4], [-8, 34], [18, -4], [2, -4]]) context.lineTo(bx, by);
+    context.closePath();
+    context.fill();
+  } else if (spec.center === 'sun') {
+    context.beginPath();
+    for (let k = 0; k < 16; k++) {
+      const a = (k * Math.PI) / 8, r = k % 2 ? 15 : 34;
+      context.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    context.closePath();
+    context.fill();
+  } else if (spec.center === 'horizon') {
+    context.lineWidth = 4.5;
+    context.beginPath();
+    context.arc(0, 0, 26, 0, TAU);
+    context.stroke();
+    context.lineWidth = 2.5;
+    context.beginPath();
+    context.ellipse(0, 0, 44, 13, -0.32, 0, TAU);
+    context.stroke();
+    context.beginPath();
+    context.arc(0, 0, 10, 0, TAU);
+    context.fill();
+  } else {
+    context.beginPath();
+    for (let k = 0; k < 8; k++) context.lineTo(Math.cos((k * Math.PI) / 4) * (k % 2 ? 7 : 31), Math.sin((k * Math.PI) / 4) * (k % 2 ? 7 : 31));
+    context.fill();
+  }
   context.restore();
 }
 
@@ -317,7 +485,8 @@ export const cardWords = (t) => ({
   caption: t('tokens, cache reads included', 'token，含缓存读取'),
   sample: t('Sample data, not a real total', '示例数据，不是真实用量'),
   badges: t(['Ignition', 'Polyglot', 'Orbit', 'Surge', 'Momentum', 'Titan'], ['点火', '多面手', '多轨并行', '爆发', '持续燃烧', '百亿泰坦']),
-  tiers: t(['Ice', 'Aurora', 'Solar', 'Titan'], ['寒冰', '极光', '日冕', '泰坦']),
+  tiers: t(['Ice', 'Aurora', 'Solar', 'Titan', 'Pulsar', 'Supernova', 'Quasar', 'Singularity'],
+    ['寒冰', '极光', '日冕', '百亿泰坦', '脉冲星', '超新星', '类星体', '奇点']),
   other: t('Other models', '其他模型'),
   days: t('Active days #', '活跃 # 天'),
   run: t('Longest run #', '最长连续 # 天'),
@@ -468,13 +637,17 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
   });
 
   const cell = shape.column / 6;
-  words.badges.forEach((name, i) => {
+  const showcase = Array.isArray(data.badges) && data.badges.length && typeof data.badges[0] === 'object'
+    ? data.badges.slice(0, 6)
+    : words.badges.map((name, i) => ({ index: i, name, earned: Boolean(data.badges?.[i]) }));
+  showcase.forEach((badge, i) => {
     const x = margin + cell * (i + 0.5);
-    drawBadge(context, i, x, badges.y, badges.size, data.badges[i]);
-    write(name, x, badges.label, badges.font, { color: data.badges[i] ? INK : DIM, align: 'center', room: cell - 10 });
+    const won = Boolean(badge.earned);
+    drawBadge(context, badge.id ? badge : (badge.index ?? i), x, badges.y, badges.size, won);
+    write(badge.name, x, badges.label, badges.font, { color: won ? INK : DIM, align: 'center', room: cell - 10 });
   });
 
-  const [lineY, footY, footSize] = shape.foot, level = words.tiers[tiers.indexOf(tier)];
+  const [lineY, footY, footSize] = shape.foot, level = formatTierLabel(words.tiers[tiers.indexOf(tier)], data.total);
   context.fillStyle = LINE;
   context.fillRect(margin, lineY, shape.column, 2);
   write(level, right, footY, footSize, { color: tier.ink[0], align: 'right' });

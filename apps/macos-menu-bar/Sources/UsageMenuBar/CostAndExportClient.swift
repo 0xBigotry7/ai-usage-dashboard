@@ -3,6 +3,28 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Mirrors collector/subscriptions.mjs `normalizeLimitProvider` so client/tool
+// aliases and multi-account suffixes roll up cleanly to their billing provider.
+func normalizeLimitProvider(_ clientId: String) -> String {
+    let trimmed = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !trimmed.isEmpty else { return "" }
+    let base = accountBaseID(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !base.isEmpty else { return "" }
+    let aliases: [String: String] = [
+        "droid": "factory",
+        "zcode": "zai",
+        "qodercn": "qoder",
+        "dsh": "deepseek",
+        "mcode": "minimax",
+        "claude-code": "claude",
+        "claude-fable": "claude",
+        "kimi-code": "kimi",
+        "openai-codex": "codex",
+        "opencode-local": "opencode",
+    ]
+    return aliases[base] ?? base
+}
+
 // MARK: - Backend Contract Models
 
 struct CostPeriodMetrics: Codable, Equatable, Sendable {
@@ -234,6 +256,20 @@ struct CostSummarySnapshot: Codable, Equatable, Sendable {
         burnRate = (try? container.decodeIfPresent(BurnRateSnapshot.self, forKey: .burnRate))
             ?? BurnRateSnapshot(tokensPerMinute: 0, outputTokensPerSecond: 0, idle: true, basis: "idle")
     }
+
+    // Finds the matching cost entry for a plan card: prefers an exact provider ID
+    // match, and optionally falls back to the normalized billing provider ID.
+    func providerCost(for providerID: String, allowNormalizedFallback: Bool = true) -> ProviderCostEntry? {
+        let trimmed = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let exact = providers.first(where: { $0.id == trimmed || $0.id.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            return exact
+        }
+        guard allowNormalizedFallback else { return nil }
+        let normalized = normalizeLimitProvider(trimmed)
+        guard !normalized.isEmpty else { return nil }
+        return providers.first(where: { normalizeLimitProvider($0.id) == normalized })
+    }
 }
 
 struct SubscriptionPeriod: Codable, Equatable, Sendable {
@@ -375,15 +411,83 @@ struct SubscriptionEntry: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct OfficialPlanPreset: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let currency: String
+    let amountMinor: Int
+    let interval: String
+
+    init(
+        id: String,
+        label: String,
+        currency: String,
+        amountMinor: Int,
+        interval: String = "month"
+    ) {
+        self.id = id
+        self.label = label
+        self.currency = CostFormatting.normalizeCurrency(currency)
+        self.amountMinor = max(0, amountMinor)
+        self.interval = interval == "year" ? "year" : "month"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        let rawCurrency = (try? container.decodeIfPresent(String.self, forKey: .currency)) ?? "USD"
+        currency = CostFormatting.normalizeCurrency(rawCurrency)
+        amountMinor = max(0, try container.decode(Int.self, forKey: .amountMinor))
+        let rawInterval = (try? container.decodeIfPresent(String.self, forKey: .interval)) ?? "month"
+        interval = rawInterval == "year" ? "year" : "month"
+    }
+
+    var amountInputText: String {
+        let major = Double(amountMinor) / 100.0
+        if major.truncatingRemainder(dividingBy: 1) == 0 {
+            return String(Int(major))
+        }
+        return String(format: "%.2f", major)
+    }
+
+    var compactPriceDisplay: String {
+        let major = Double(amountMinor) / 100.0
+        let symbol = CostFormatting.currencySymbol(for: currency)
+        let number: String
+        if major.truncatingRemainder(dividingBy: 1) == 0 {
+            number = formatCompactNumber(major, minimumFractionDigits: 0, maximumFractionDigits: 0)
+        } else {
+            let decimals = CostFormatting.currencyDecimals(for: currency)
+            number = formatCompactNumber(major, minimumFractionDigits: decimals, maximumFractionDigits: decimals)
+        }
+        let price = "\(symbol)\(number)"
+        return interval == "year" ? tr("%@/yr", price) : tr("%@/mo", price)
+    }
+}
+
+typealias SubscriptionsPayload = SubscriptionLedger
+
 struct SubscriptionLedger: Codable, Equatable, Sendable {
     var version: Int
     var entries: [SubscriptionEntry]
     var inferredEntries: [SubscriptionEntry]?
+    var catalogPresets: [String: [OfficialPlanPreset]]?
 
-    init(version: Int = 1, entries: [SubscriptionEntry] = [], inferredEntries: [SubscriptionEntry]? = nil) {
+    init(
+        version: Int = 1,
+        entries: [SubscriptionEntry] = [],
+        inferredEntries: [SubscriptionEntry]? = nil,
+        catalogPresets: [String: [OfficialPlanPreset]]? = nil
+    ) {
         self.version = version
         self.entries = entries
         self.inferredEntries = inferredEntries
+        self.catalogPresets = catalogPresets
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, entries, inferredEntries, catalogPresets
     }
 
     init(from decoder: Decoder) throws {
@@ -396,6 +500,20 @@ struct SubscriptionLedger: Codable, Equatable, Sendable {
         } else {
             inferredEntries = nil
         }
+        if let decodedCatalog = try? container.decodeIfPresent([String: [LossyDecodable<OfficialPlanPreset>]].self, forKey: .catalogPresets) {
+            let mapped = decodedCatalog.mapValues { $0.compactMap(\.value) }.filter { !$0.value.isEmpty }
+            catalogPresets = mapped.isEmpty ? nil : mapped
+        } else {
+            catalogPresets = nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(entries, forKey: .entries)
+        try container.encodeIfPresent(inferredEntries, forKey: .inferredEntries)
+        try container.encodeIfPresent(catalogPresets, forKey: .catalogPresets)
     }
 }
 
@@ -563,6 +681,71 @@ enum CostFormatting {
         .init(id: "qwen-code", title: "Qwen Code", defaultPlanLabel: "Qwen Code", accent: "#615CED"),
         .init(id: "opencode-local", title: "OpenCode", defaultPlanLabel: "OpenCode", accent: "#8E8E93"),
         .init(id: "command-code", title: "Command Code", defaultPlanLabel: "Command Code", accent: "#14B8A6"),
+    ]
+
+    // Built-in official vendor subscription presets used as a fallback in demo,
+    // offline, or older-collector environments when GET /api/subscriptions does
+    // not provide `catalogPresets`.
+    static let officialPlanPresets: [String: [OfficialPlanPreset]] = [
+        "codex": [
+            .init(id: "codex-go", label: "Go", currency: "USD", amountMinor: 800, interval: "month"),
+            .init(id: "codex-plus", label: "Plus", currency: "USD", amountMinor: 2000, interval: "month"),
+            .init(id: "codex-team", label: "Team", currency: "USD", amountMinor: 3000, interval: "month"),
+            .init(id: "codex-pro-lite", label: "Pro Lite", currency: "USD", amountMinor: 10000, interval: "month"),
+            .init(id: "codex-pro", label: "Pro", currency: "USD", amountMinor: 20000, interval: "month"),
+        ],
+        "claude": [
+            .init(id: "claude-pro", label: "Pro", currency: "USD", amountMinor: 2000, interval: "month"),
+            .init(id: "claude-team", label: "Team", currency: "USD", amountMinor: 3000, interval: "month"),
+            .init(id: "claude-max-5x", label: "Max 5x", currency: "USD", amountMinor: 10000, interval: "month"),
+            .init(id: "claude-max-20x", label: "Max 20x", currency: "USD", amountMinor: 20000, interval: "month"),
+        ],
+        "antigravity": [
+            .init(id: "antigravity-ai-pro", label: "AI Pro", currency: "USD", amountMinor: 2000, interval: "month"),
+            .init(id: "antigravity-ai-ultra", label: "AI Ultra", currency: "USD", amountMinor: 10000, interval: "month"),
+            .init(id: "antigravity-ai-ultra-full", label: "AI Ultra Full", currency: "USD", amountMinor: 25000, interval: "month"),
+        ],
+        "kimi": [
+            .init(id: "kimi-andante", label: "Andante", currency: "CNY", amountMinor: 4900, interval: "month"),
+            .init(id: "kimi-moderato", label: "Moderato", currency: "CNY", amountMinor: 9900, interval: "month"),
+            .init(id: "kimi-allegretto", label: "Allegretto", currency: "CNY", amountMinor: 19900, interval: "month"),
+            .init(id: "kimi-adagio", label: "Adagio", currency: "CNY", amountMinor: 39900, interval: "month"),
+            .init(id: "kimi-max", label: "Max", currency: "CNY", amountMinor: 69900, interval: "month"),
+        ],
+        "github-copilot": [
+            .init(id: "github-copilot-pro", label: "Pro", currency: "USD", amountMinor: 1000, interval: "month"),
+            .init(id: "github-copilot-business", label: "Business", currency: "USD", amountMinor: 1900, interval: "month"),
+            .init(id: "github-copilot-pro-plus", label: "Pro+", currency: "USD", amountMinor: 3900, interval: "month"),
+            .init(id: "github-copilot-enterprise", label: "Enterprise", currency: "USD", amountMinor: 3900, interval: "month"),
+        ],
+        "grok": [
+            .init(id: "grok-supergrok", label: "SuperGrok", currency: "USD", amountMinor: 3000, interval: "month"),
+            .init(id: "grok-supergrok-heavy", label: "SuperGrok Heavy", currency: "USD", amountMinor: 30000, interval: "month"),
+        ],
+        "zai": [
+            .init(id: "zai-lite-cn", label: "Lite CN", currency: "CNY", amountMinor: 2000, interval: "month"),
+            .init(id: "zai-pro-cn", label: "Pro CN", currency: "CNY", amountMinor: 10000, interval: "month"),
+            .init(id: "zai-max-cn", label: "Max CN", currency: "CNY", amountMinor: 20000, interval: "month"),
+            .init(id: "zai-lite-global", label: "Lite Global", currency: "USD", amountMinor: 300, interval: "month"),
+            .init(id: "zai-pro-global", label: "Pro Global", currency: "USD", amountMinor: 1500, interval: "month"),
+            .init(id: "zai-max-global", label: "Max Global", currency: "USD", amountMinor: 3000, interval: "month"),
+        ],
+        "minimax": [
+            .init(id: "minimax-starter", label: "Starter", currency: "CNY", amountMinor: 2900, interval: "month"),
+            .init(id: "minimax-plus", label: "Plus", currency: "CNY", amountMinor: 6900, interval: "month"),
+            .init(id: "minimax-max", label: "Max", currency: "CNY", amountMinor: 16900, interval: "month"),
+        ],
+        "opencode-go": [
+            .init(id: "opencode-go-go", label: "Go", currency: "USD", amountMinor: 1000, interval: "month"),
+        ],
+        "volcengine": [
+            .init(id: "volcengine-ark-coding-lite", label: "Ark Coding Lite", currency: "CNY", amountMinor: 4000, interval: "month"),
+            .init(id: "volcengine-ark-coding-pro", label: "Ark Coding Pro", currency: "CNY", amountMinor: 20000, interval: "month"),
+        ],
+        "alibaba": [
+            .init(id: "alibaba-bailian-coding-lite", label: "Bailian Coding Lite", currency: "CNY", amountMinor: 4000, interval: "month"),
+            .init(id: "alibaba-bailian-coding-pro", label: "Bailian Coding Pro", currency: "CNY", amountMinor: 20000, interval: "month"),
+        ],
     ]
 
     static func providerDisplayName(_ providerID: String) -> String {
@@ -900,6 +1083,23 @@ final class CostAndExportModel: ObservableObject {
         subscriptions.entries.filter { $0.kind == "subscription" && $0.source != "auto" }
     }
 
+    // Official vendor presets for the selected provider: prefers server-provided
+    // `catalogPresets` from GET /api/subscriptions and falls back cleanly to the
+    // built-in catalog for demo/offline/older-collector sessions.
+    func presets(for providerID: String) -> [OfficialPlanPreset] {
+        let rawBase = accountBaseID(providerID).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalized = normalizeLimitProvider(providerID)
+        if let remote = subscriptions.catalogPresets {
+            for key in [providerID, rawBase, normalized] where !key.isEmpty {
+                if let list = remote[key], !list.isEmpty { return list }
+            }
+        }
+        for key in [providerID, rawBase, normalized] where !key.isEmpty {
+            if let list = CostFormatting.officialPlanPresets[key], !list.isEmpty { return list }
+        }
+        return []
+    }
+
     init(
         baseURL: URL = CostAndExportModel.defaultCollectorBaseURL(),
         defaults: UserDefaults = .standard,
@@ -1082,10 +1282,16 @@ final class CostAndExportModel: ObservableObject {
                 subscriptionError = Self.decodeErrorMessage(from: data) ?? tr("Could not save plan costs.")
                 return false
             }
-            if let returned = try? JSONDecoder().decode(SubscriptionLedger.self, from: data) {
+            let existingPresets = subscriptions.catalogPresets
+            if var returned = try? JSONDecoder().decode(SubscriptionLedger.self, from: data) {
+                if returned.catalogPresets == nil {
+                    returned.catalogPresets = existingPresets
+                }
                 subscriptions = returned
             } else {
-                subscriptions = ledger
+                var fallback = ledger
+                fallback.catalogPresets = existingPresets
+                subscriptions = fallback
             }
             await refreshCost()
             return true

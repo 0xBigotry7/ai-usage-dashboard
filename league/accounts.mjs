@@ -489,7 +489,7 @@ async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sen
   if (resendKey && emailFrom) {
     const resp = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${resendKey}`,
@@ -523,7 +523,7 @@ async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sen
     const webhookToken = typeof env?.EMAIL_WEBHOOK_TOKEN === 'string' ? env.EMAIL_WEBHOOK_TOKEN.trim() : '';
     const resp = await fetchImpl(webhookUrl, {
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
       headers: {
         'Content-Type': 'application/json',
@@ -622,8 +622,12 @@ async function issueDeviceSession(db, accountId, deviceLabel, platform, now) {
 
 export async function handleAuthRequest({ req, url, env, db, now, reply, fetchImpl = fetch, sendEmail = null }) {
   const path = url.pathname.slice('/v1/auth/'.length);
-  const githubEnabled = Boolean(env?.GITHUB_CLIENT_ID && env?.GITHUB_CLIENT_SECRET);
-  const googleEnabled = Boolean(env?.GOOGLE_CLIENT_ID && env?.GOOGLE_CLIENT_SECRET);
+  const githubClientId = typeof env?.GITHUB_CLIENT_ID === 'string' ? env.GITHUB_CLIENT_ID.trim() : '';
+  const githubClientSecret = typeof env?.GITHUB_CLIENT_SECRET === 'string' ? env.GITHUB_CLIENT_SECRET.trim() : '';
+  const googleClientId = typeof env?.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
+  const googleClientSecret = typeof env?.GOOGLE_CLIENT_SECRET === 'string' ? env.GOOGLE_CLIENT_SECRET.trim() : '';
+  const githubEnabled = Boolean(githubClientId && githubClientSecret);
+  const googleEnabled = Boolean(googleClientId && googleClientSecret);
   const emailOtpEnabled = Boolean(
     typeof sendEmail === 'function' ||
       typeof env?.SEND_EMAIL === 'function' ||
@@ -753,7 +757,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       return reply({ error: 'Invalid loopback callback URL' }, 400);
     }
 
-    const state = await createSignedState(env.GITHUB_CLIENT_SECRET, now, 'github');
+    const state = await createSignedState(githubClientSecret, now, 'github');
     const stateHash = await sha256Hex(state);
     await db
       .prepare('INSERT INTO sync_oauth_states(state_hash, device_label, platform, callback_url, created_at, expires_at) VALUES(?,?,?,?,?,?)')
@@ -762,7 +766,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const redirectUri = `${url.origin}/v1/auth/github/callback`;
     const authorizeUrl = new URL('https://github.com/login/oauth/authorize');
-    authorizeUrl.searchParams.set('client_id', env.GITHUB_CLIENT_ID);
+    authorizeUrl.searchParams.set('client_id', githubClientId);
     authorizeUrl.searchParams.set('redirect_uri', redirectUri);
     authorizeUrl.searchParams.set('scope', 'read:user');
     authorizeUrl.searchParams.set('state', state);
@@ -783,7 +787,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const code = url.searchParams.get('code') || '';
     const state = url.searchParams.get('state') || '';
-    if (!/^[A-Za-z0-9_-]{8,256}$/.test(code) || !(await verifySignedState(env.GITHUB_CLIENT_SECRET, state, now, 'github'))) {
+    if (!/^[A-Za-z0-9_-]{8,256}$/.test(code) || !(await verifySignedState(githubClientSecret, state, now, 'github'))) {
       return reply({ error: 'Invalid or expired OAuth state' }, 400);
     }
 
@@ -799,7 +803,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     try {
       tokenResp = await fetchImpl('https://github.com/login/oauth/access_token', {
         method: 'POST',
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
         headers: {
           Accept: 'application/json',
@@ -807,8 +811,8 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
           'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
         },
         body: JSON.stringify({
-          client_id: env.GITHUB_CLIENT_ID,
-          client_secret: env.GITHUB_CLIENT_SECRET,
+          client_id: githubClientId,
+          client_secret: githubClientSecret,
           code,
           redirect_uri: redirectUri,
         }),
@@ -825,7 +829,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     try {
       userResp = await fetchImpl('https://api.github.com/user', {
         method: 'GET',
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
         headers: {
           Accept: 'application/vnd.github+json',
@@ -927,7 +931,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       return reply({ error: 'Invalid loopback callback URL' }, 400);
     }
 
-    const state = await createSignedState(env.GOOGLE_CLIENT_SECRET, now, 'google');
+    const state = await createSignedState(googleClientSecret, now, 'google');
     const stateHash = await sha256Hex(state);
     await db
       .prepare('INSERT INTO sync_oauth_states(state_hash, device_label, platform, callback_url, created_at, expires_at) VALUES(?,?,?,?,?,?)')
@@ -936,7 +940,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const redirectUri = `${url.origin}/v1/auth/google/callback`;
     const authorizeUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    authorizeUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+    authorizeUrl.searchParams.set('client_id', googleClientId);
     authorizeUrl.searchParams.set('redirect_uri', redirectUri);
     authorizeUrl.searchParams.set('response_type', 'code');
     authorizeUrl.searchParams.set('scope', 'openid profile');
@@ -959,7 +963,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const code = url.searchParams.get('code') || '';
     const state = url.searchParams.get('state') || '';
-    if (!GOOGLE_OAUTH_CODE_RE.test(code) || !(await verifySignedState(env.GOOGLE_CLIENT_SECRET, state, now, 'google'))) {
+    if (!GOOGLE_OAUTH_CODE_RE.test(code) || !(await verifySignedState(googleClientSecret, state, now, 'google'))) {
       return reply({ error: 'Invalid or expired OAuth state' }, 400);
     }
 
@@ -975,7 +979,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     try {
       tokenResp = await fetchImpl('https://oauth2.googleapis.com/token', {
         method: 'POST',
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
         headers: {
           Accept: 'application/json',
@@ -983,8 +987,8 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
           'User-Agent': 'AI-Usage-Dashboard-Sync/1.1',
         },
         body: new URLSearchParams({
-          client_id: env.GOOGLE_CLIENT_ID,
-          client_secret: env.GOOGLE_CLIENT_SECRET,
+          client_id: googleClientId,
+          client_secret: googleClientSecret,
           code,
           redirect_uri: redirectUri,
           grant_type: 'authorization_code',
@@ -1002,7 +1006,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     try {
       userResp = await fetchImpl('https://openidconnect.googleapis.com/v1/userinfo', {
         method: 'GET',
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(OUTBOUND_AUTH_TIMEOUT_MS),
         headers: {
           Accept: 'application/json',
