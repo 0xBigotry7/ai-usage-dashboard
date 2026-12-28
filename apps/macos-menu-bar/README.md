@@ -280,14 +280,15 @@ do not understand the method field.
 | --- | --- |
 | Codex | Latest valid account quota in a local session’s `token_count` event under the selected Codex data folder. Review-specific limits are ignored. Use separate folders for separate accounts. |
 | Claude Code | Existing [status-line snapshot](../../collector/claude-statusline.mjs) selected in the editor. Passive and Hybrid suppress the separate Fable reader so it cannot start another account query. |
-| Grok Build | A single personal Grok Bot weekly cache on macOS. Ambiguous profiles, team seats and expired caches are ignored. |
-| Antigravity | A JSON file containing `capturedAt` (ISO time) and `report` (saved tab-separated agy usage output). |
+| Grok Build | The [Grok Bot weekly cache](../../docs/configuration.md#passive-grok-bot) for one personal account. The newer `.kblob` takes precedence over `.blob`. Ambiguous profiles, team seats and expired caches are ignored. |
+| Antigravity | [Set up the AGY status line](../../docs/configuration.md#passive-antigravity) to read Gemini five-hour and weekly quotas directly during interactive sessions. Existing JSON files with `capturedAt` and a saved `agy usage` report also work. |
 | Kimi Code | A JSON file containing `capturedAt` and `report` (saved usage response object). |
 
-The last two files must already be produced by a trusted local process.
-The dashboard does not create a scheduled query to populate them. Keep the
-account used for local data and any active fallback the same. The collector
-does not join windows across readings or verify that two accounts match.
+For Antigravity, leave the snapshot field blank to read
+`~/.usage-hub/antigravity-quota.json`. A non-interactive session may leave
+the previous reading unchanged. Kimi needs a file from a trusted local
+process. Use the same account for local data and any active fallback.
+The collector cannot verify that the two accounts match.
 
 For example, a Kimi snapshot with synthetic data looks like this.
 

@@ -110,51 +110,9 @@ export function opencodePrimaryDataDir(env = process.env) {
   return join(resolveHome(clean), ".local", "share", "opencode");
 }
 
-function discoverOrcaOpencodeDirsSync(home) {
-  const base = join(home, ".config", "orca", "managed-data-accounts", "opencode");
-  const results = [];
-  let baseInfo;
-  try {
-    baseInfo = lstatSync(base);
-  } catch {
-    return results;
-  }
-  if (baseInfo.isSymbolicLink() || !baseInfo.isDirectory()) return results;
-  let entries;
-  try {
-    entries = readdirSync(base, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
-    const candidate = join(base, entry.name, "data", "opencode");
-    try {
-      const dataInfo = lstatSync(join(base, entry.name, "data"));
-      if (dataInfo.isSymbolicLink() || !dataInfo.isDirectory()) continue;
-      const ocInfo = lstatSync(candidate);
-      if (ocInfo.isSymbolicLink() || !ocInfo.isDirectory()) continue;
-      results.push(candidate);
-    } catch {
-      // Absent or inaccessible; ignore silently.
-    }
-  }
-  return results;
-}
-
+// Only OpenCode's own data root, including an explicitly selected XDG location.
 export function opencodeDataDirs(env = process.env) {
-  const clean = normalizedEnv(env);
-  const primary = opencodePrimaryDataDir(clean);
-  const dirs = [primary];
-  const seen = new Set([primary]);
-  for (const dir of discoverOrcaOpencodeDirsSync(resolveHome(clean))) {
-    if (!seen.has(dir)) {
-      seen.add(dir);
-      dirs.push(dir);
-    }
-  }
-  return dirs;
+  return [opencodePrimaryDataDir(env)];
 }
 
 /**

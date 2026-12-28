@@ -70,6 +70,16 @@ test("every documented command parses", () => {
   }
 });
 
+test("agy-statusline takes stdin only and accepts the standard help flag", () => {
+  const command = "agy-statusline";
+  assert.equal(parseCliArgs([command]).command, command);
+  assert.equal(parseCliArgs([command, "--help"]).help, true);
+  assert.match(parseCliArgs([command, "extra"]).error, /Unexpected extra argument/);
+  for (const flag of ["--json", "--no-open", "--port=4417"]) {
+    assert.match(parseCliArgs([command, flag]).error, /only supported/);
+  }
+});
+
 test("configure keeps its extra positionals as commandArgs", () => {
   const provider = parseCliArgs(["configure", "kimi"]);
   assert.equal(provider.command, "configure");

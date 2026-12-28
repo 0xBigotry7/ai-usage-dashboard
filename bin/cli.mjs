@@ -10,6 +10,7 @@
  *                    calibration to ~/.usage-hub/env.
  *   status           Print live AI quotas, pace, reset times, balances, and
  *                    today's tokens from the running local collector.
+ *   agy-statusline   Save Gemini quota readings from AGY status line input.
  *   doctor           Run read-only local health and security checks.
  *   inspect-outbound Show the exact dry-run JSON payload and privacy audit
  *                    for Cloud Sync without sending any network request.
@@ -75,6 +76,9 @@ Commands:
                Without a terminal, each answer is read as a line of input.
   status       Show live AI quotas, pace, reset countdowns, balances, and
                today's tokens from the running local collector (read-only).
+  agy-statusline
+               Read Antigravity CLI status line JSON from stdin and save
+               Gemini quota readings locally without printing anything.
   doctor       Check Node.js, collector port 4317, ~/.usage-hub/env permissions,
                and detected local tools (read-only, prints no secrets).
   inspect-outbound
@@ -611,6 +615,9 @@ if (args.command === "start") {
   await runConfigure(args.commandArgs);
 } else if (args.command === "status") {
   await runStatusCommand(args);
+} else if (args.command === "agy-statusline") {
+  const { captureStatusLine } = await import("../collector/agy-statusline.mjs");
+  await captureStatusLine();
 } else if (args.command === "doctor") {
   await runDoctorCommand(args);
 } else if (args.command === "inspect-outbound") {

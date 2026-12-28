@@ -11,6 +11,22 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- OpenCode log collection now uses just the native data directory. If you
+  used an Orca-managed profile, [select its data directory](docs/configuration.md#opencode-local-logs)
+  with `XDG_DATA_HOME` to keep reading that profile.
+
+### Added
+
+- Passive Antigravity collection can read Gemini five-hour and weekly limits
+  directly from the official CLI through `burnrings agy-statusline`.
+
+### Fixed
+
+- Grok Bot weekly usage on macOS now works with both the new `.kblob` cache
+  and older `.blob` files. If both exist for one account, the new format wins.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

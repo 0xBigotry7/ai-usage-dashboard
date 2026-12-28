@@ -15,6 +15,7 @@ import {
   normalizeGeminiSessionTokens,
   normalizeQwenUsageMetadata,
   opencode,
+  opencodeDataDirs,
   scanExtraCliLogs,
 } from "../collector/cli-log-parsers.mjs";
 import { outboundSnapshot } from "../collector/outbound-snapshot.mjs";
@@ -42,6 +43,14 @@ async function makeTempDir(t, prefix) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("OpenCode reads the native data root without scanning other apps' profiles", async t => {
+  const home = await makeTempDir(t, "opencode-native-");
+  const custom = join(home, ".config", "orca", "managed-data-accounts", "opencode", "fixture", "data");
+  await mkdir(join(custom, "opencode"), { recursive: true });
+  assert.deepEqual(opencodeDataDirs({ HOME: home }), [join(home, ".local", "share", "opencode")]);
+  assert.deepEqual(opencodeDataDirs({ HOME: home, XDG_DATA_HOME: custom }), [join(custom, "opencode")]);
+});
 
 function createLeagueCollector(since = 0) {
   const rows = [];

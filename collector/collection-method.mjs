@@ -1,12 +1,16 @@
-import { orcaAntigravity } from "./orca-antigravity.mjs";
-import { lstat, readFile, readdir } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cardFromSnapshot, defaultAgyQuotaPath } from "./agy-statusline.mjs";
+import { orcaAntigravity } from "./orca-antigravity.mjs";
+import { readGrokCache } from "./grok-cache.mjs";
 import { normalizeAntigravityUsage } from "./providers/antigravity.mjs";
 import { readClaudeStatusLine } from "./providers/claude-code.mjs";
 import { readCodexSessionQuota } from "./providers/codex.mjs";
 import { normalizeKimiUsage, withQuotaEstimate } from "./providers/kimi.mjs";
-import { clampPercent, durationToWindow, toIsoTime } from "./shared.mjs";
+import { toIsoTime } from "./shared.mjs";
+
+export { readGrokCache };
 
 async function snapshot(path, maxSize = 256 * 1024) {
   if (!path) return null;
@@ -15,56 +19,30 @@ async function snapshot(path, maxSize = 256 * 1024) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-// Grok Bot uses base32 storage keys. Match only the weekly cache, never
-// load account stores, and decline ambiguous profiles.
-function weeklyBlob(name) {
-  if (!/^[a-z2-7]+\.blob$/.test(name)) return false;
-  let bits = 0, buffer = 0, key = "";
-  for (const char of name.slice(0, -5)) {
-    buffer = (buffer << 5) | "abcdefghijklmnopqrstuvwxyz234567".indexOf(char);
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      key += String.fromCharCode((buffer >>> bits) & 255);
-    }
-  }
-  return key.startsWith("sand.client.slice.account.") && key.endsWith(".weekly-usage.cache");
-}
-
-export async function readGrokCache(directory, now = Date.now()) {
-  const names = (await readdir(directory)).filter(weeklyBlob);
-  if (names.length !== 1) return null;
-  const cache = (await snapshot(join(directory, names[0])))?.value;
-  const reading = cache?.reading;
-  const usage = reading?.usage;
-  const end = usage?.nextResetMs;
-  const at = reading?.readAtMs;
-  const percent = usage?.percentUsed;
-  if (cache?.kind !== "present" || !Number.isSafeInteger(at) || at <= 0 || at > now ||
-      !Number.isSafeInteger(cache.expiresAtMs) || cache.expiresAtMs <= now ||
-      !Number.isSafeInteger(end) || end <= now || end > at + 605100000 ||
-      !Number.isFinite(percent) || percent < 0 || percent > 100 ||
-      usage.isTeamSeat || (cache.selectedTeamId ?? null) !== (usage.readForTeamId ?? null)) return null;
-  return {
-    id: "grok", name: "Grok Build", shortName: "GB", accent: "#d7d9e0",
-    source: "Grok Bot desktop cache", sourceKind: "local_cache", state: "ready",
-    updatedAt: toIsoTime(at), plan: null, balance: null, message: null,
-    windows: [{ ...durationToWindow(604800), usedPercent: clampPercent(percent), used: null, limit: null, remaining: null, resetsAt: toIsoTime(end) }],
-  };
-}
-
-// Grok Bot keeps one cache in one place, for whoever is signed in to it, so
-// it can only be taken for the default account's.
+// A desktop cache or the default status line cannot identify an extra
+// account. Extra AGY accounts must supply their own snapshot path.
 async function localReading(id, env, now, extraAccount) {
   switch (id) {
     case "codex": return readCodexSessionQuota(env, now);
     case "claude": return readClaudeStatusLine(env, now);
-    case "grok": return extraAccount ? null : readGrokCache(join(homedir(), "Library/Application Support/Grok Bot/sand-client-persistence"), now);
+    case "grok": {
+      if (extraAccount) return null;
+      const dir = join(env.HOME || homedir(), "Library/Application Support/Grok Bot/sand-client-persistence");
+      return readGrokCache(dir, now);
+    }
     case "antigravity":
     case "kimi": {
-      const path = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`]?.trim();
-      const data = await snapshot(path, id === "antigravity" ? 8 * 1024 * 1024 : undefined);
-      if (id === "antigravity" && data?.series) return orcaAntigravity(data, now);
+      const selected = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`]?.trim();
+      if (id === "antigravity" && !selected) {
+        if (extraAccount) return null;
+        return cardFromSnapshot(await snapshot(defaultAgyQuotaPath(env.HOME || homedir()), 4096), now);
+      }
+      const data = await snapshot(selected, id === "antigravity" ? 8 * 1024 * 1024 : undefined);
+      if (id === "antigravity") {
+        if (data?.limits) return cardFromSnapshot(data, now);
+        // Older saved reports remain explicit imports. Never look up other apps.
+        if (data?.series) return orcaAntigravity(data, now);
+      }
       const updatedAt = toIsoTime(data?.capturedAt);
       if (!updatedAt || Date.parse(updatedAt) > now) return null;
       const card = id === "kimi"
