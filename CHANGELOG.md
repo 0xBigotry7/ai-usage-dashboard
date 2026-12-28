@@ -11,16 +11,18 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
-### Changed
-
-- OpenCode log collection now uses just the native data directory. If you
-  used an Orca-managed profile, [select its data directory](docs/configuration.md#opencode-local-logs)
-  with `XDG_DATA_HOME` to keep reading that profile.
+## [1.2.1] - 2026-12-28
 
 ### Added
 
 - Passive Antigravity collection can read Gemini five-hour and weekly limits
   directly from the official CLI through `burnrings agy-statusline`.
+
+### Changed
+
+- OpenCode log collection now uses just the native data directory. If you
+  used an Orca-managed profile, [select its data directory](docs/configuration.md#opencode-local-logs)
+  with `XDG_DATA_HOME` to keep reading that profile.
 
 ### Fixed
 
@@ -675,7 +677,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.1
 [1.2.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.0
 [1.0.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.0.0
 [0.12.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v0.12.0
