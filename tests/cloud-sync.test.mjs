@@ -946,6 +946,8 @@ test('Two clean collectors opt into hourly sync and see distinct remote rings wi
   assert.match(cards[1].id, /^codex--cloud[a-f0-9]{12}$/);
   assert.match(cards[1].name, /Test Device · [a-f0-9]{4}$/);
   assert.equal(cards[1].windows.length, 1);
+  assert.equal(cards[1].windows[0].used, null);
+  assert.equal(cards[1].windows[0].limit, null);
   assert.equal(cards[1].windows[0].resetsAt, futureReset);
   assert.equal(cards[1].gauge.pools[0].rings[0].usedPercent, 84);
   const otherCards = await second.client.withRemoteQuotas([], now);

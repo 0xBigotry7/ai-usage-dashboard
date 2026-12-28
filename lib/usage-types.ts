@@ -96,6 +96,8 @@ export type Provider = {
   plan: string | null;
   source: string;
   sourceKind?: string;
+  sourceName?: string;
+  accountAlias?: string;
   historyOnly?: boolean;
   attentionAfterSeconds?: number;
   /**

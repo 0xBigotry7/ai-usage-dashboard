@@ -74,7 +74,9 @@ export const ProviderCard = memo(function ProviderCard({
   const stale = providerHealth(provider, now) === "stale";
   const isManual = provider.sourceKind === "manual";
   const logsOnly = provider.sourceKind === "session_logs" && !provider.windows.length;
-  const planLabel = provider.plan || (logsOnly ? "Local session logs" : "Plan unknown");
+  const device = isRelayed(provider) && provider.sourceName ? provider.accountAlias : null;
+  const title = device ? provider.sourceName : provider.name;
+  const planLabel = device || provider.plan || (logsOnly ? "Local session logs" : "Plan unknown");
   const isAntigravity = sourceOf(provider.id) === "antigravity";
   const usageDetails = provider.usageDetails;
   const usedPercent = primary?.usedPercent ?? null;
@@ -145,8 +147,8 @@ export const ProviderCard = memo(function ProviderCard({
         <div className="provider-identity">
           <ProviderLogo provider={provider} />
           <div>
-            <h2 title={provider.name}>{provider.name}</h2>
-            <p title={planLabel}>{planLabel}</p>
+            <h2 title={provider.name}>{title}</h2>
+            <p className={device ? "device-alias" : undefined} title={planLabel}>{planLabel}</p>
           </div>
         </div>
         <span
@@ -358,8 +360,8 @@ export const ProviderCard = memo(function ProviderCard({
 
       <footer className="provider-card__footer">
         {/* The trend of the headline limit: a card without one has none, and
-            a figure typed in by hand has no history. */}
-        {isManual || !primary ? null : <div>
+            manual and remote readings never enter local history. */}
+        {isManual || isRelayed(provider) || !primary ? null : <div>
           <span className="eyebrow">Past 24 hours</span>
           {trend && trend.filter((point) => point !== null).length > 1 ? (
             <div className="micro-bars" role="img" aria-label={describeTrend(trend)}>

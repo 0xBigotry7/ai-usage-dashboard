@@ -576,7 +576,7 @@ function quotaWindowMetadata(provider, id) {
     const { label, durationSeconds } = durationToWindow(duration);
     return { label, durationSeconds };
   }
-  return { label: id === 'monthly' ? 'Monthly' : id };
+  return { label: id === 'monthly' ? 'Monthly' : id, durationSeconds: null };
 }
 
 // The Worker returns one sanitized sample per provider/window/hour and
@@ -610,12 +610,13 @@ export function remoteQuotaProviders(state, allowed, now = Date.now()) {
       id: `${providerId}--cloud${suffix}`,
       name: `${name} · ${alias}`, sourceName: name, accountAlias: alias,
       shortName: providerId.slice(0, 2).toUpperCase(), accent: '#5999C6',
+      plan: null, balance: null, message: null, tokenUsage: null,
       state: 'ready', sourceKind: 'remote_snapshot', source: `Cloud Sync · ${alias}`,
       updatedAt: new Date(Math.max(...rows.map(row => row.hourBucket)) * HOUR_MS).toISOString(),
       attentionAfterSeconds: 2 * 3600,
       windows: limits.map(row => ({
         id: row.windowId, ...quotaWindowMetadata(providerId, row.windowId),
-        usedPercent: row.usedPercent, remaining: row.remainingValue,
+        usedPercent: row.usedPercent, remaining: row.remainingValue, used: null, limit: null,
         resetsAt: row.resetsAt, updatedAt: new Date(row.hourBucket * HOUR_MS).toISOString(),
       })).sort((a, b) => (a.durationSeconds ?? Infinity) - (b.durationSeconds ?? Infinity) ||
         a.usedPercent - b.usedPercent),

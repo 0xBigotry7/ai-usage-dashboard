@@ -1656,6 +1656,11 @@ kbd {
   unicode-bidi: plaintext;
 }
 
+.provider-identity p.device-alias {
+  /* A short suffix distinguishes two devices with the same label. */
+  white-space: normal;
+}
+
 .provider-identity p {
   color: #adb4be;
   font-size: 12px;
@@ -2723,7 +2728,7 @@ kbd {
   width: 100%;
 }
 
-.provider-grid + .token-overview {
+:is(.provider-grid, .balance-strip, .history-truncated) + :is(.token-overview, .value-telemetry) {
   margin-top: 20px;
 }
 
