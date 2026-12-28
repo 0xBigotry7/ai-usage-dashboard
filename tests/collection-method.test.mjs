@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -109,18 +109,77 @@ test("Codex reads quota-only events, skips unrelated limits and drops expired wi
   assert.equal((await read(now + 61000))[0].windows.length, 0);
 });
 
+// Independent test vectors: unpadded lowercase base32 of the key (.blob)
+// or of its UTF-8 SHA-256 digest (.kblob).
+const legacyGrok = "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufz2gk43ufz3wkzllnr4s25ltmftwkltdmfrwqzi.blob";
+const grokKey = "sand.client.slice.account.test.weekly-usage.cache";
+const grokFile = "zwie5jzhrsdanfynstacllggrd4bevi7zvvxxl5gkz7txq5inznq.kblob";
+const otherKey = "sand.client.slice.account.other.weekly-usage.cache";
+const otherFile = "hz25ribtw6c3h7sguzrfln5a7qfqd6huej63xhkm3zzv56kht3ha.kblob";
+
+function grokData(now, { percentUsed = 35, isTeamSeat = false, readAtMs = now - 1000 } = {}) {
+  return JSON.stringify({ value: { kind: "present", expiresAtMs: now + 2000, reading: {
+    readAtMs, usage: { percentUsed, nextResetMs: now + 10000, isTeamSeat },
+  } } });
+}
+
+const keyed = (key, data) => JSON.stringify(key) + "\n" + data;
+
 test("Grok reads one unexpired personal cache and rejects ambiguous accounts", async t => {
   const dir = await folder(t);
   const now = Date.now();
-  const name = "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufz2gk43ufz3wkzllnr4s25ltmftwkltdmfrwqzi.blob";
-  const data = JSON.stringify({ value: { kind: "present", expiresAtMs: now + 2000, reading: {
-    readAtMs: now - 1000, usage: { percentUsed: 35, nextResetMs: now + 10000, isTeamSeat: false },
-  } } });
-  await writeFile(join(dir, name), data);
+  const data = grokData(now);
+  await writeFile(join(dir, legacyGrok), data);
   assert.equal((await readGrokCache(dir, now)).windows[0].usedPercent, 35);
   assert.equal(await readGrokCache(dir, now + 3000), null);
   await writeFile(join(dir, "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufzxxi2dfoixhozlfnnwhsllvonqwozjomnqwg2df.blob"), data);
   assert.equal(await readGrokCache(dir, now), null);
+});
+
+test("Grok .kblob keeps the original weekly reading and ignores unrelated keys", async t => {
+  const dir = await folder(t);
+  const now = Date.now();
+  await writeFile(join(dir, "pao3i33kjtb6iozyqfb4ys7vaf7vhlfcpijdk2hlnvuf5q75i5za.kblob"),
+    keyed("sand.client.slice.account.test.preferences", grokData(now)));
+  await writeFile(join(dir, "qznn2an6kzlgij7djd2cipkl5crgw4nlud34wsbuwicf5uwxz7ia.kblob"),
+    keyed("sand.client.slice.account..weekly-usage.cache", grokData(now)));
+  assert.equal(await readGrokCache(dir, now), null);
+  await writeFile(join(dir, grokFile), keyed(grokKey, grokData(now)));
+  const card = await readGrokCache(dir, now);
+  assert.equal(card.updatedAt, new Date(now - 1000).toISOString());
+  assert.equal(card.windows[0].usedPercent, 35);
+  assert.equal(card.windows[0].resetsAt, new Date(now + 10000).toISOString());
+  await writeFile(join(dir, otherFile), keyed(otherKey, grokData(now)));
+  assert.equal(await readGrokCache(dir, now), null);
+});
+
+test("Grok .kblob supersedes the same account's .blob even when expired or for a team", async t => {
+  const dir = await folder(t);
+  const now = Date.now();
+  const save = options => writeFile(join(dir, grokFile), keyed(grokKey, grokData(now, options)));
+  await save({ percentUsed: 0 });
+  await writeFile(join(dir, legacyGrok), grokData(now + 500));
+  assert.equal((await readGrokCache(dir, now)).windows[0].usedPercent, 0);
+  assert.equal(await readGrokCache(dir, now + 2000), null);
+  await save({ isTeamSeat: true });
+  assert.equal(await readGrokCache(dir, now), null);
+  await writeFile(join(dir, grokFile), keyed(grokKey, "{"));
+  assert.equal(await readGrokCache(dir, now), null);
+});
+
+test("Grok rejects different accounts across formats, mismatched digests and symlinks", async t => {
+  const now = Date.now();
+  const data = grokData(now);
+  const mixed = await folder(t);
+  await writeFile(join(mixed, legacyGrok), data);
+  await writeFile(join(mixed, otherFile), keyed(otherKey, data));
+  assert.equal(await readGrokCache(mixed, now), null);
+  const mismatch = await folder(t);
+  await writeFile(join(mismatch, otherFile), keyed(grokKey, data));
+  assert.equal(await readGrokCache(mismatch, now), null);
+  const linked = await folder(t);
+  await symlink(join(mixed, otherFile), join(linked, otherFile));
+  assert.equal(await readGrokCache(linked, now), null);
 });
 
 test("Antigravity accepts a saved report without starting agy", async t => {
@@ -196,13 +255,25 @@ test("passive Claude honors custom clock, future snapshots fail freshness, and G
 
   // Grok cache with readAtMs <= 0 is rejected.
   const grokDir = await folder(t);
-  const name = "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufz2gk43ufz3wkzllnr4s25ltmftwkltdmfrwqzi.blob";
-  await writeFile(join(grokDir, name), JSON.stringify({
-    value: {
-      kind: "present",
-      expiresAtMs: now + 60_000,
-      reading: { readAtMs: 0, usage: { percentUsed: 10, nextResetMs: now + 60_000, isTeamSeat: false } },
-    },
-  }));
+  await writeFile(join(grokDir, legacyGrok), grokData(now, { readAtMs: 0 }));
   assert.equal(await readGrokCache(grokDir, now), null);
+});
+
+test("Grok Bot passive collection needs no CLI and never lends its reading to another account", async t => {
+  const home = await folder(t);
+  const directory = join(home, "Library/Application Support/Grok Bot/sand-client-persistence");
+  await mkdir(directory, { recursive: true });
+  const at = Date.now();
+  await writeFile(join(directory, grokFile), keyed(grokKey, grokData(at)));
+  const [primary, other] = await collectLocalProviders({ HOME: home, USAGE_HUB_PROVIDERS: "grok" }, {
+    force: true, quiet: true, desktop: { sources: { grok: {
+      mode: "on", method: "passive", accounts: [{ key: "work", values: { GROK_HOME: join(home, "work") } }],
+    } } },
+  });
+  assert.equal(primary.id, "grok");
+  assert.equal(primary.updatedAt, new Date(at - 1000).toISOString());
+  assert.equal(primary.windows[0].usedPercent, 35);
+  assert.equal(other.id, "grok--work");
+  assert.equal(other.state, "needs_configuration");
+  assert.deepEqual(other.windows, []);
 });

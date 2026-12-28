@@ -220,13 +220,14 @@ Grok Build 卡片涵盖整个 Grok 订阅，包括原先叫 Cursor 的桌面应�
 | --- | --- |
 | Codex | 所选 Codex 数据目录里，本地会话 `token_count` 事件中最近一次有效的账户额度。代码评审专用的限额不计。不同账号请用不同的目录 |
 | Claude Code | 编辑页里选定的[状态栏快照](../../collector/claude-statusline.mjs)。仅被动和混合会停用单独的 Fable 读取，避免它另外发起账户查询 |
-| Grok Build | macOS 上 Grok Bot 的个人每周用量缓存，且只能有一份。无法确定归属的配置、团队席位和过期缓存都不采用 |
-| Antigravity | 一个 JSON 文件，含 `capturedAt`（ISO 时间）和 `report`（保存下来的 `agy usage` 制表符分隔输出） |
+| Grok Build | [Grok Bot 的个人周额度缓存](../../docs/configuration.md#passive-grok-bot)。同一账号优先读新版 `.kblob`，也支持旧版 `.blob`。匹配到多个账号、团队席位或缓存过期时，等待有效读数 |
+| Antigravity | [配置 AGY 状态栏](../../docs/configuration.md#passive-antigravity)后，直接从交互会话读取 Gemini 的 5 小时和每周额度。仍可使用含 `capturedAt` 和 `report`（已保存的 `agy usage` 输出）的 JSON 文件 |
 | Kimi Code | 一个 JSON 文件，含 `capturedAt` 和 `report`（保存下来的用量响应对象） |
 
-后两种文件必须由你信任的本机程序生成，本应用不会为了产生它们而安排查询。本地数据与
-备用的主动查询应当属于同一个账号：采集器不会拼接不同读数里的窗口，也不会核对两边
-是不是同一个账号。
+Antigravity 的「本地用量快照」留空时，默认读取
+`~/.usage-hub/antigravity-quota.json`。非交互任务可能不会触发状态栏更新。
+Kimi Code 的快照需要由可信的本机程序生成。请确保本地数据和主动查询来自同一个账号，
+采集器无法自动核对账号是否一致。
 
 例如，一份用虚构数据写的 Kimi 快照是这样：
 

@@ -227,8 +227,8 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 | --- | --- | --- | --- |
 | **OpenAI Codex** | `codex app-server`，或已存 CLI 登录态 | 本地会话日志；可选配额换算 | Codex CLI（只读不写） |
 | **Claude Code** | Claude Code `get_usage`（需[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)），含 Fable 周限额 | 本地会话日志（今日 + 永久归档） | Claude Code CLI |
-| **Grok Build** | `grok` CLI | — | Grok CLI |
-| **Antigravity** | `agy usage` | 本地会话日志 | Antigravity CLI |
+| **Grok Build** | `grok` CLI 或 [macOS 版 Grok Bot 的周额度缓存](docs/configuration.md#passive-grok-bot) | — | Grok CLI 或 Grok Bot |
+| **Antigravity** | `agy usage` 或通过 [AGY 状态栏](docs/configuration.md#passive-antigravity) 被动读取 Gemini 额度 | 本地会话日志 | Antigravity CLI |
 | **Kimi Code** | API Key 或未过期 CLI 会话 | 本地日志；可选配额换算 | 你的 Key（`0600` 文件） |
 | **OpenCode Go** | [文档化用量接口](https://opencode.ai/docs/console/go/) | — | 你的 Key（`0600` 文件） |
 | **GitHub Copilot** | 文档化 AI Credits 计费接口 | 月度积分对比自设上限 | 细粒度 Token（仅 `Plan: read`） |

@@ -14,6 +14,7 @@ export const CLI_COMMANDS = [
   "menubar",
   "configure",
   "status",
+  "agy-statusline",
   "doctor",
   "inspect-outbound",
   "agent",

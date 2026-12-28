@@ -175,8 +175,8 @@ refreshed is marked stale instead of looking current.
 
 ### Grok Build and Antigravity
 
-Sign in with each vendor's own command-line tool, then point the collector at
-it. There is no key to enter, and no request reaches a model:
+For active queries, sign in with each vendor's own command-line tool and
+set its executable path. These commands do not send a model prompt.
 
 ```text
 USAGE_HUB_GROK_BIN=/absolute/path/to/grok
@@ -188,6 +188,63 @@ desktop app formerly called Cursor. Antigravity reports two allowances, one for
 Gemini models and one for the other models, each with a weekly and a 5-hour
 limit. `agy usage` leaves out the plan's name; set `USAGE_HUB_ANTIGRAVITY_PLAN`
 to show it.
+
+#### Passive Grok Bot
+
+On macOS, set **Grok Build** to **On** and **Passive** in **Sources → Edit**.
+Open Grok Bot to populate its personal weekly quota cache. BurnRings reads
+`.kblob` and older `.blob` files directly. If both exist for the same account,
+the new format takes precedence, even when it has expired. The collector
+waits for a valid reading if the cache has expired, belongs to a team seat
+or matches more than one account.
+
+#### Passive Antigravity
+
+Use the [official AGY status line](https://antigravity.google/docs/cli/statusline/)
+to capture Gemini quotas during interactive sessions. No other usage tracker
+is required.
+
+1. In **Sources → Edit → Antigravity**, set **Collect** to **On** and **Quota**
+   to **Passive**. Leave the snapshot path blank for the default location.
+   **Hybrid** can run `agy usage` when a recent reading is missing.
+2. Make sure the installed `burnrings` command is on AGY's `PATH`. Merge this
+   block into `~/.gemini/antigravity-cli/settings.json`. If you already use a
+   custom status command, keep it and pass the same JSON input to both commands
+   in a wrapper. `stack_with_default` preserves AGY's built-in display only.
+
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "burnrings agy-statusline",
+       "stack_with_default": true
+     }
+   }
+   ```
+
+3. Start a new interactive AGY session. The command runs silently and saves
+   only Gemini five-hour and weekly quota fractions and timestamps to
+   `~/.usage-hub/antigravity-quota.json`. Non-interactive runs may never call
+   the status line. Each window expires independently. A full window whose
+   reset time moves with the clock has no fixed countdown.
+
+For a standalone collector, merge
+`"antigravity": {"mode": "on", "method": "passive"}` into the `sources` object
+in `~/.usage-hub/desktop-connections.json`. Preserve any existing account
+entries.
+
+If you only installed the Mac app, use `node "<collector>/agy-statusline.mjs"`
+as the command, replacing `<collector>` with the absolute path to the app's
+`Contents/Resources/collector` directory. Escape the inner quotes in JSON.
+For a custom location, run
+`node "<collector>/agy-statusline.mjs" /absolute/path/reading.json`
+as the status command and select the same file in **Local usage snapshot
+(JSON)** or set `USAGE_HUB_ANTIGRAVITY_QUOTA_FILE` to it.
+
+Existing files with `capturedAt` and a saved `agy usage` report still work.
+You can also explicitly select a legacy Orca v1 readings file. Only its local
+default Gemini entries with future resets are used, with their original
+change times.
 
 ### Kimi Code
 
@@ -204,6 +261,21 @@ The collector reads the limits Kimi supplies, which can include a five-hour,
 weekly or monthly meter. A monthly limit may start on a subscription date.
 [How the dashboard determines cycle length](architecture.md#account-resets-and-public-forecasts)
 explains when a 30-day window is approximate.
+
+### OpenCode local logs
+
+BurnRings reads OpenCode token usage from `$XDG_DATA_HOME/opencode`, which
+defaults to `~/.local/share/opencode`. It no longer scans Orca-managed
+profiles automatically. To keep reading one of those profiles, start the
+collector with `XDG_DATA_HOME` set to the **parent** of its `opencode`
+directory. For example, if the logs are in `/path/to/profile/data/opencode`, run
+
+```sh
+XDG_DATA_HOME=/path/to/profile/data burnrings collector
+```
+
+This selects a single log directory. OpenCode Go subscription quotas have
+their own API configuration below.
 
 ### Documented API adapters
 
@@ -462,7 +534,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_BRAND_MARK` | local collector | Short mark, up to 16 characters, shown in place of the name at the top of the macOS panels |
 | `USAGE_HUB_CLAUDE_QUOTA_FILE` | local collector | Optional status-line snapshot path, shared by the collector and `collector/claude-statusline.mjs` |
 | `USAGE_HUB_KIMI_QUOTA_FILE` | local collector | Optional saved Kimi reading, for the passive and hybrid methods |
-| `USAGE_HUB_ANTIGRAVITY_QUOTA_FILE` | local collector | Optional saved Antigravity reading, for the passive and hybrid methods |
+| `USAGE_HUB_ANTIGRAVITY_QUOTA_FILE` | local collector | Optional [Antigravity quota file](#passive-antigravity) for Passive and Hybrid. The default account uses `~/.usage-hub/antigravity-quota.json` if unset. |
 | `USAGE_HUB_MUSE_FILE` | local collector | JSON file behind the hand-kept Muse card; enables it |
 | `USAGE_HUB_PUSH_URL` | local collector | Hosted `/api/ingest` endpoint |
 | `USAGE_HUB_PUSH_TOKEN` | local collector | Hosted ingest bearer secret |
@@ -597,9 +669,3 @@ even after renaming it. Old unsplit history is retained separately. Switching
 login within a slot does not create a new identity, and accounts are not
 detected automatically. For two sign-ins on this Mac, see
 [several accounts of one source](#several-accounts-of-one-source).
-
-For Antigravity passive collection, the snapshot file can also be an existing
-Orca v1 usage-readings JSON file. Only local default Gemini weekly and
-five-hour points with valid future resets are used. Orca stores changes, so
-a reading can be old even when Orca is running. Choose Passive to prevent
-account queries when readings are old or missing.
