@@ -630,6 +630,8 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
         handle: session.account.handle,
         provider: session.account.provider,
         avatarUrl: session.account.avatarUrl,
+        suggestedHandle: session.account.suggestedHandle ?? null,
+        handleCustom: Boolean(session.account.handleCustom),
       },
       since: sinceParam || null,
       serverTime: now,
@@ -684,10 +686,20 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
         .bind(room, memberDigest)
         .first();
       if (existingMember) {
-        // A legacy OAuth alias may have contained a profile name. Refresh it
-        // when the owner next publishes, without changing private room names.
-        if (room === 'open' && ['github', 'google'].includes(session.account.provider)
-            && existingMember.alias !== session.account.handle) {
+        // Keep the public Open League alias aligned with the owner's current
+        // account handle without altering private circle nicknames.
+        if (room === 'open' && existingMember.alias !== session.account.handle) {
+          const words = await blockedWords(db, now);
+          if (refuses(session.account.handle, words)) {
+            return reply({ error: 'Handle not allowed on Open League' }, 422);
+          }
+          const aliasTaken = await db
+            .prepare("SELECT member FROM league_members WHERE room = 'open' AND alias = ? AND member <> ?")
+            .bind(session.account.handle, memberDigest)
+            .first();
+          if (aliasTaken) {
+            return reply({ error: 'Handle is already used by another Open League member' }, 409);
+          }
           await db.prepare("UPDATE league_members SET alias = ? WHERE room = 'open' AND member = ?")
             .bind(session.account.handle, memberDigest).run();
         }

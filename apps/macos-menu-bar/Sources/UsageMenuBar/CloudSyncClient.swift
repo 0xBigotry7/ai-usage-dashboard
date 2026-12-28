@@ -61,6 +61,9 @@ extension CloudSyncDevice: Decodable {
 struct CloudSyncStatus: Equatable, Sendable {
     let connected: Bool
     let handle: String?
+    var provider: String? = nil
+    var suggestedHandle: String? = nil
+    var handleCustom = false
     let deviceId: String?
     let deviceName: String?
     let devices: [CloudSyncDevice]
@@ -77,6 +80,30 @@ struct CloudSyncStatus: Equatable, Sendable {
         return handle.hasPrefix("@") ? handle : "@\(handle)"
     }
 
+    var displaySuggestedHandle: String? {
+        guard let suggested = suggestedHandle?.trimmingCharacters(in: .whitespacesAndNewlines), !suggested.isEmpty else { return nil }
+        return suggested.hasPrefix("@") ? suggested : "@\(suggested)"
+    }
+
+    var isAnonymousHandle: Bool {
+        guard !handleCustom,
+              let clean = handle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              clean.hasPrefix("Ringer-")
+        else { return false }
+        let suffix = clean.dropFirst("Ringer-".count)
+        return suffix.count == 12 && suffix.allSatisfy { $0.isHexDigit }
+    }
+
+    var canUseSuggestedHandle: Bool {
+        guard let suggested = suggestedHandle?.trimmingCharacters(in: .whitespacesAndNewlines), !suggested.isEmpty else {
+            return false
+        }
+        guard let current = handle?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty else {
+            return true
+        }
+        return suggested.caseInsensitiveCompare(current) != .orderedSame
+    }
+
     static let disconnected = CloudSyncStatus(
         connected: false, handle: nil, deviceId: nil, deviceName: nil,
         devices: [], autoSync: false, autoPublishLeague: false, lastSyncedAt: nil, lastError: nil
@@ -87,6 +114,9 @@ extension CloudSyncStatus: Decodable {
     private enum CodingKeys: String, CodingKey {
         case connected, linked, enabled
         case handle, username, accountHandle
+        case provider
+        case suggestedHandle, suggested_handle
+        case handleCustom, handle_custom
         case deviceId, device_id, currentDeviceId
         case deviceLabel, device_label, deviceName, device_name, currentDeviceName
         case devices, linkedDevices, linked_devices
@@ -104,6 +134,11 @@ extension CloudSyncStatus: Decodable {
         let explicitConnected = try container.decodeFirst(Bool.self, forKeys: [.connected, .linked, .enabled])
         self.connected = explicitConnected ?? (cleanHandle?.isEmpty == false)
         self.handle = cleanHandle?.isEmpty == false ? cleanHandle : nil
+        let decodedProvider = try container.decodeIfPresent(String.self, forKey: .provider)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.provider = decodedProvider?.isEmpty == false ? decodedProvider : nil
+        let decodedSuggested = try container.decodeFirst(String.self, forKeys: [.suggestedHandle, .suggested_handle])?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.suggestedHandle = decodedSuggested?.isEmpty == false ? decodedSuggested : nil
+        self.handleCustom = try container.decodeFirst(Bool.self, forKeys: [.handleCustom, .handle_custom]) ?? false
         let decodedDeviceId = try container.decodeFirst(String.self, forKeys: [.deviceId, .device_id, .currentDeviceId])
         self.deviceId = decodedDeviceId
         self.deviceName = try container.decodeFirst(String.self, forKeys: [.deviceLabel, .device_label, .deviceName, .device_name, .currentDeviceName])
@@ -589,6 +624,9 @@ final class CloudSyncClient: ObservableObject {
         status = CloudSyncStatus(
             connected: previous.connected,
             handle: previous.handle,
+            provider: previous.provider,
+            suggestedHandle: previous.suggestedHandle,
+            handleCustom: previous.handleCustom,
             deviceId: previous.deviceId,
             deviceName: previous.deviceName,
             devices: previous.devices,
@@ -623,6 +661,72 @@ final class CloudSyncClient: ObservableObject {
         } catch {
             status = previous
             errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
+    @discardableResult
+    func updateHandle(_ rawHandle: String) async -> Bool {
+        let clean = Self.normalizedHandle(rawHandle)
+        guard !clean.isEmpty else {
+            errorMessage = tr("Enter a display name to continue.")
+            return false
+        }
+        return await mutateHandle(body: ["handle": clean])
+    }
+
+    @discardableResult
+    func useAccountName() async -> Bool {
+        await mutateHandle(body: ["useAccountName": true])
+    }
+
+    @discardableResult
+    func useAnonymousHandle() async -> Bool {
+        await mutateHandle(body: ["anonymous": true])
+    }
+
+    private func mutateHandle<Body: Encodable>(body: Body) async -> Bool {
+        guard !isDemo, status.connected else { return false }
+        isMutating = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isMutating = false }
+        do {
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/handle", body: body)
+            guard (200..<300).contains(http.statusCode) else {
+                errorMessage = Self.localizedHandleError(from: data) ?? tr("Could not reach the local collector.")
+                return false
+            }
+            if let wrapped = try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data),
+               let updated = wrapped.status {
+                status = updated
+            } else if let direct = try? JSONDecoder().decode(CloudSyncStatus.self, from: data), direct.connected {
+                status = direct
+            } else {
+                await refreshStatus()
+            }
+            if let display = status.displayHandle {
+                infoMessage = tr("Display name updated to %@.", display)
+            }
+            return true
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+            return false
+        }
+    }
+
+    private static func localizedHandleError(from data: Data) -> String? {
+        guard let raw = decodeErrorMessage(from: data) else { return nil }
+        switch raw {
+        case "Handle not allowed":
+            return tr("This display name is not allowed.")
+        case "Handle already taken":
+            return tr("That display name is already taken.")
+        case "Handle must be 2 to 24 valid characters":
+            return tr("Display name must be 2 to 24 valid characters.")
+        case "No account name available for this sign-in method":
+            return tr("No account name is available for this sign-in method.")
+        default:
+            return raw
         }
     }
 
@@ -697,7 +801,7 @@ final class CloudSyncClient: ObservableObject {
             let message: String?
         }
         guard let payload = try? JSONDecoder().decode(ErrorPayload.self, from: data) else { return nil }
-        let raw = (payload.error ?? payload.message)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = (payload.message ?? payload.error)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return raw?.isEmpty == false ? raw : nil
     }
 }

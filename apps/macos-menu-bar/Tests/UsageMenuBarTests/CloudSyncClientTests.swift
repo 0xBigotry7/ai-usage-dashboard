@@ -336,6 +336,83 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertEqual(client.pendingRecoveryCode, "SYNC-EMAIL-9999")
         XCTAssertTrue(calls.values.contains { $0.contains("POST /api/cloud-sync/email/verify") && $0.contains("123456") })
     }
+
+    func testDisplayHandleChoiceModerationAndAnonymousReset() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Usage-Hub-Local"), "sync")
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            let bodyText = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            calls.record("\(method) \(path) \(bodyText)")
+            let url = request.url!
+            switch "\(method) \(path)" {
+            case "GET /api/cloud-sync/status":
+                let body = """
+                {
+                  "connected": true,
+                  "handle": "Ringer-f2605f9efa82",
+                  "provider": "github",
+                  "suggestedHandle": "0xBigotry7",
+                  "handleCustom": false,
+                  "deviceId": "dev-1",
+                  "deviceLabel": "MBP",
+                  "devices": []
+                }
+                """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case "POST /api/cloud-sync/handle":
+                if bodyText.contains("\"useAccountName\":true") {
+                    let body = """
+                    {"ok":true,"status":{"connected":true,"handle":"0xBigotry7","provider":"github","suggestedHandle":"0xBigotry7","handleCustom":true,"deviceId":"dev-1","deviceLabel":"MBP","devices":[]}}
+                    """
+                    return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                }
+                if bodyText.contains("badword") {
+                    let body = #"{"error":"remote_error","message":"Handle not allowed"}"#
+                    return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 422, httpVersion: nil, headerFields: nil)!)
+                }
+                if bodyText.contains("\"anonymous\":true") {
+                    let body = """
+                    {"ok":true,"status":{"connected":true,"handle":"Ringer-001122334455","provider":"github","suggestedHandle":"0xBigotry7","handleCustom":false,"deviceId":"dev-1","deviceLabel":"MBP","devices":[]}}
+                    """
+                    return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                }
+                let body = """
+                {"ok":true,"status":{"connected":true,"handle":"BurnPilot","provider":"github","suggestedHandle":"0xBigotry7","handleCustom":true,"deviceId":"dev-1","deviceLabel":"MBP","devices":[]}}
+                """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            default:
+                return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+
+        await client.refreshStatus()
+        XCTAssertTrue(client.status.isAnonymousHandle)
+        XCTAssertTrue(client.status.canUseSuggestedHandle)
+        XCTAssertEqual(client.status.displaySuggestedHandle, "@0xBigotry7")
+
+        let usedAcct = await client.useAccountName()
+        XCTAssertTrue(usedAcct)
+        XCTAssertEqual(client.status.displayHandle, "@0xBigotry7")
+        XCTAssertFalse(client.status.isAnonymousHandle)
+        XCTAssertFalse(client.status.canUseSuggestedHandle)
+
+        let blocked = await client.updateHandle("badword")
+        XCTAssertFalse(blocked)
+        XCTAssertEqual(client.errorMessage, tr("This display name is not allowed."))
+        XCTAssertEqual(client.status.displayHandle, "@0xBigotry7")
+
+        let renamed = await client.updateHandle("@BurnPilot")
+        XCTAssertTrue(renamed)
+        XCTAssertEqual(client.status.displayHandle, "@BurnPilot")
+        XCTAssertTrue(client.status.canUseSuggestedHandle)
+
+        let resetAnon = await client.useAnonymousHandle()
+        XCTAssertTrue(resetAnon)
+        XCTAssertTrue(client.status.isAnonymousHandle)
+        XCTAssertTrue(client.status.canUseSuggestedHandle)
+    }
 }
 
 private final class CallRecorder: @unchecked Sendable {
