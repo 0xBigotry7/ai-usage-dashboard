@@ -23,6 +23,7 @@ import {
   wrapCloudSyncFetch,
 } from '../collector/outbound-inspector.mjs';
 import { createHistoryStore } from '../collector/history.mjs';
+import { retainHistory } from '../collector/league/history.mjs';
 
 const execFileAsync = promisify(execFile);
 const serverPath = fileURLToPath(new URL('../collector/server.mjs', import.meta.url));
@@ -342,6 +343,10 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
   const hubDir = join(home, '.usage-hub');
   const leagueDir = join(hubDir, 'league-history');
   await mkdir(leagueDir, { recursive: true });
+  await retainHistory('codex', { HOME: home }, { version: 1, rows: [{
+    date: '2025-12-27', source: 'codex', key: 'a'.repeat(32), model: 'gpt-5.4',
+    total: 25_000, cache: 10_000, output: 5_000, write: 0, reasoning: 1_000,
+  }] }, now, true, leagueDir);
 
   await writeFile(
     join(leagueDir, 'codex-test.json'),
@@ -358,7 +363,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
             output: 5_000,
             write: 0,
             reasoning: 1_000,
-            // Adversarial fields that real sanitizer MUST strip:
+            // Unrelated files must stay out of the preview and push.
             prompt: 'SECRET_PROMPT_MUST_NOT_LEAK',
             messages: [{ role: 'user', content: 'PRIVATE_CONVERSATION' }],
             apiKey: 'sk-proj-leakedkey12345678',
@@ -376,7 +381,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
   store.save(
     [
       {
-        id: 'claude--work',
+        id: 'claude',
         state: 'ready',
         updatedAt: '2026-12-27T08:30:00.000Z',
         windows: [{ id: '5h', usedPercent: 42.5, resetsAt: '2026-12-27T12:00:00.000Z' }],
@@ -393,6 +398,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
       enabled: true,
       origin: 'https://league-api.sailinglabs.ai',
       accountId: 'acct-internal-secret-id',
+      includeQuota: true,
       handle: 'gary',
       sessionToken: 'st-super-secret-token-never-expose',
     }),
@@ -418,6 +424,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
   assert.equal(report.audit.rawSessionIds, 0);
   assert.equal(report.dryRunPayload.destination, 'https://league-api.sailinglabs.ai/v1/sync/push');
   assert.equal(report.dryRunPayload.dailyUsageCount, 1);
+  assert.equal(report.dryRunPayload.body.dailyUsage[0].utcDate, '2025-12-27');
   assert.equal(report.dryRunPayload.quotaHourlyCount, 1);
   assert.equal(report.dryRunPayload.truncated, false);
   assert.equal(report.dryRunPayload.bytes, report.audit.checkedBytes);
@@ -529,6 +536,11 @@ test('handleOutboundInspectorRequest enforces loopback-only, Origin, method, and
   assert.equal(evilOrigin.status, 403);
   assert.equal(evilOrigin.headers.get('access-control-allow-origin'), null);
 
+  const untrustedPort = await fetch(`${srv.baseUrl}/api/outbound-inspector`, {
+    headers: { Origin: 'http://localhost:9300' },
+  });
+  assert.equal(untrustedPort.status, 403);
+  assert.equal(untrustedPort.headers.get('access-control-allow-origin'), null);
   const crossSite = await fetch(`${srv.baseUrl}/api/outbound-inspector`, {
     headers: { 'Sec-Fetch-Site': 'cross-site' },
   });
@@ -551,26 +563,12 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   t.after(() => rm(home, { recursive: true, force: true }));
   const leagueDir = join(home, '.usage-hub', 'league-history');
   await mkdir(leagueDir, { recursive: true });
-  await writeFile(
-    join(leagueDir, 'claude-e2e.json'),
-    JSON.stringify({
-      report: {
-        rows: [
-          {
-            date: '2026-12-27',
-            source: 'claude',
-            key: 'e2e-session',
-            model: 'claude-sonnet-4-6',
-            total: 9_000,
-            cache: 3_000,
-            output: 2_000,
-            write: 500,
-            prompt: 'NEVER_LEAK_E2E_PROMPT',
-          },
-        ],
-      },
-    }),
-  );
+  await retainHistory('claude', { HOME: home }, { version: 1, rows: [{
+    date: new Date().toISOString().slice(0, 10), source: 'claude', key: 'c'.repeat(32),
+    model: 'claude-sonnet-4-6', total: 9_000, cache: 3_000, output: 2_000, write: 500,
+  }] }, Date.now(), true, leagueDir);
+  await writeFile(join(leagueDir, 'claude-e2e.json'), JSON.stringify({ prompt: 'NEVER_LEAK_E2E_PROMPT' }));
+  await writeFile(join(home, '.usage-hub', 'network-policy.json'), JSON.stringify({ version: 1, mode: 'localOnly' }));
 
   const port = await freePort();
   const child = spawn(process.execPath, [serverPath], {
@@ -595,7 +593,8 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   assert.equal(liveResp.status, 200);
   const liveJson = await liveResp.json();
   assert.equal(liveJson.audit.passed, true);
-  assert.equal(liveJson.dryRunPayload.dailyUsageCount, 1);
+  // Explicitly selecting no providers must also exclude old checkpoints.
+  assert.equal(liveJson.dryRunPayload.dailyUsageCount, 0);
   assert.equal(JSON.stringify(liveJson).includes('NEVER_LEAK_E2E_PROMPT'), false);
 
   const badHostStatus = await new Promise((resolve, reject) => {
@@ -624,7 +623,7 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   );
   const parsedLiveCli = JSON.parse(liveCliJson);
   assert.equal(parsedLiveCli.audit.passed, true);
-  assert.equal(parsedLiveCli.dryRunPayload.dailyUsageCount, 1);
+  assert.equal(parsedLiveCli.dryRunPayload.dailyUsageCount, 0);
 
   const { stdout: liveCliText } = await execFileAsync(
     process.execPath,
@@ -634,7 +633,7 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   assert.match(liveCliText, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(liveCliText, /Live collector/);
   assert.match(liveCliText, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
-  assert.match(liveCliText, /OFF \(local only — nothing is sent\)/);
+  assert.match(liveCliText, /PAUSED \(privacy settings — nothing is sent\)/);
 
   // CLI offline fallback mode (unused port where no collector runs).
   const closedPort = await freePort();

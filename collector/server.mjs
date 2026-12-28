@@ -1,7 +1,11 @@
+import { watchFile, unwatchFile } from "node:fs";
+import { acquireCollectorLock } from "./collector-lock.mjs";
+import { networkPolicy, policyFile } from "./network-policy.mjs";
 import { localResetEvents } from "./reset-events.mjs";
 import { withBillingCycles } from "./billing-cycle.mjs";
 import { tokScale } from "./league/tokscale.mjs";
 import { scan, serveLeague } from "./league/route.mjs";
+import { createMonthReader } from "./league/month.mjs";
 import { scheduleLeagueHistoryCheckpoint } from "./league/history.mjs";
 import { accountCards } from "./account-cards.mjs";
 import { splitAccountId } from "./accounts.mjs";
@@ -88,11 +92,13 @@ await loadPrivateEnvironment();
 
 // Opened once the collector holds its port, so a second launch on an occupied
 // port never touches or contends on ~/.usage-hub/usage.db.
+let collectorLock;
 let history = null;
 let leagueCheckpoint = null;
 const cloudSync = createCloudSyncClient({
   env: process.env,
   fetchImpl: wrapCloudSyncFetch(),
+  canUseCloud: () => networkPolicy().cloud,
 });
 const fleetStore = createFleetHubStore({ syncSessionTitles: false });
 const burnRateTracker = createLiveTokenRateGroupTracker();
@@ -130,6 +136,7 @@ const MAX_REFRESH_BODY_BYTES = 65_536;
 const MAX_LOGGED_FAILURES = 200;
 
 async function pushRemoteSnapshot(snapshot, { url, token }) {
+  if (!networkPolicy().cloud) return;
   const endpoint = new URL(url);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) {
     throw new Error("Cloud sync URL must use credential-free HTTPS");
@@ -148,7 +155,7 @@ async function pushRemoteSnapshot(snapshot, { url, token }) {
         "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
       },
       body,
-      signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
+      signal: AbortSignal.any([snapshotUploads.signal, AbortSignal.timeout(CLOUD_TIMEOUT_MS)]),
     });
     status = response.status;
     await response.body?.cancel?.().catch(() => {});
@@ -171,7 +178,7 @@ async function pushRemoteSnapshot(snapshot, { url, token }) {
 const cloudPush = cloudChannel("Cloud sync", pushRemoteSnapshot);
 const cloudRead = cloudChannel("Reading the hosted dashboard", async () => {
   const { providers, error } = await collectRemoteSnapshotProviders(process.env);
-  remoteProviders = providers;
+  remoteProviders = networkPolicy().cloud ? providers : [];
   if (latest.generatedAt) publish();
   if (error) throw error;
 });
@@ -295,15 +302,10 @@ function readBurnRatePayload(nowMs = Date.now()) {
   };
 }
 
-function buildUsageAndBalancesForPayback(costSummary, providers) {
-  const usageByProviderUsd = {};
-  for (const entry of costSummary.providers || []) {
-    const providerKey = normalizeLimitProvider(entry.id) || entry.id;
-    const usageUsd = entry.weekly?.costUsd > 0 ? entry.weekly.costUsd : (entry.today?.costUsd ?? 0);
-    if (providerKey && usageUsd > 0) {
-      usageByProviderUsd[providerKey] = (usageByProviderUsd[providerKey] ?? 0) + usageUsd;
-    }
-  }
+const readMonth = createMonthReader(scan);
+const readLocalMonth = (nowMs) => readMonth(shownLocalProviders(), desktop, process.env, nowMs);
+
+function paybackBalances(providers) {
   const balancesByProvider = {};
   for (const provider of Array.isArray(providers) ? providers : []) {
     if (!provider || typeof provider !== "object") continue;
@@ -318,7 +320,7 @@ function buildUsageAndBalancesForPayback(costSummary, providers) {
       }
     }
   }
-  return { usageByProviderUsd, balancesByProvider };
+  return balancesByProvider;
 }
 
 function summarizeInferredEntries(inferredEntries = []) {
@@ -349,10 +351,20 @@ function stripAutoInferredEntries(raw) {
   return raw;
 }
 
-function formatPaybackPayload(paybackRaw, inferredEntries = []) {
+async function buildPaybackPayload(subscriptions, inferredEntries, rates, nowMs) {
+  const balancesByProvider = paybackBalances(latest.providers);
+  const { usageByProviderUsd, incompleteProviders } = await readLocalMonth(nowMs);
+  const paybackRaw = computePaybackSummary({
+    subscriptions, usageByProviderUsd, balancesByProvider, rates, now: nowMs, scope: "month",
+  });
   return {
-    monthlyPaidUsd: paybackRaw.totals.totalPaidUsd,
-    monthlyUsageUsd: paybackRaw.totals.totalUsageCostUsd,
+    scope: "local_calendar_month",
+    windowFrom: paybackRaw.asOf.slice(0, 7) + "-01",
+    windowTo: paybackRaw.asOf,
+    monthlyPaidUsd: paybackRaw.totals.pairedPaidUsd,
+    monthlyUsageUsd: paybackRaw.totals.pairedUsageCostUsd,
+    excludedProviders: paybackRaw.totals.excludedProviders,
+    incompleteProviders,
     valueMultiple: paybackRaw.totals.valueMultiple,
     positiveRoi: paybackRaw.totals.positiveRoi,
     autoDetectedCount: inferredEntries.length,
@@ -433,19 +445,6 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
     entries: [...manualLedger.entries, ...inferredEntries],
   };
 
-  const { usageByProviderUsd, balancesByProvider } = buildUsageAndBalancesForPayback(
-    cost,
-    latest.providers,
-  );
-  const paybackRaw = computePaybackSummary({
-    subscriptions: effectiveSubscriptions,
-    usageByProviderUsd,
-    balancesByProvider,
-    rates: fx.rates,
-    now: nowMs,
-    scope: "month",
-  });
-
   const formatPeriod = (period) => {
     const apiEquivalentUsd = period?.costUsd ?? 0;
     const grossCacheSavingsUsd = period?.grossCacheSavingsUsd ?? 0;
@@ -486,7 +485,7 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
         unpricedModels: entry.unpricedModels,
       };
     }),
-    payback: formatPaybackPayload(paybackRaw, inferredEntries),
+    payback: await buildPaybackPayload(effectiveSubscriptions, inferredEntries, fx.rates, nowMs),
     burnRate: readBurnRatePayload(nowMs),
   };
 }
@@ -550,6 +549,7 @@ function publish() {
       // How often a round is due, so that a client can tell a collector set
       // to a long interval from one that has stopped making rounds.
       pollIntervalMs: POLL_INTERVAL_MS,
+      historyDays: history?.retentionDays ?? null,
       ...(Object.keys(cloud).length ? { cloud } : {}),
     },
     providers,
@@ -576,7 +576,8 @@ async function refresh({ forceLocal = false } = {}) {
   }
   refreshIsForced = forceLocal;
   refreshPromise = (async () => {
-    push = await loadPrivateEnvironment();
+    const destination = await loadPrivateEnvironment();
+    push = networkPolicy().cloud ? destination : null;
     try {
       desktop = await readDesktopPreferences();
     } catch (error) {
@@ -592,10 +593,11 @@ async function refresh({ forceLocal = false } = {}) {
       };
       return latest;
     }
-    if (process.env.USAGE_HUB_CLOUD_URL?.trim()) void cloudRead.run({ force: forceLocal });
+    if (networkPolicy().cloud && process.env.USAGE_HUB_CLOUD_URL?.trim()) void cloudRead.run({ force: forceLocal });
     else remoteProviders = [];
     let published = false;
     const round = collectLocalProviders(process.env, {
+      passiveOnly: !networkPolicy().vendors,
       force: forceLocal,
       desktop,
       onProgress: () => {
@@ -721,6 +723,16 @@ const DESKTOP_ONLY_ROUTES = new Set(["/api/sources", "/api/resets"]);
 // can send whatever Host it likes.
 const LOCAL_PEERS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
+// Project remote cards only at the local display boundary. Never save, price,
+// export or re-upload those observations as readings from this machine.
+async function displaySnapshot(prefs = desktop) {
+  const snapshot = latest;
+  if (!prefs || !networkPolicy().cloud) return snapshot;
+  const local = fleetStore.withAgentQuotas(snapshot.providers, Date.now(), prefs);
+  const providers = await cloudSync.withRemoteQuotas(local, Date.now(), prefs);
+  return networkPolicy().cloud ? { ...snapshot, providers } : snapshot;
+}
+
 const server = createServer(async (request, response) => {
   const origin = request.headers.origin || "";
   if (!LOCAL_PEERS.has(request.socket.remoteAddress) || !allowedHostHeader(request.headers.host)) {
@@ -730,7 +742,6 @@ const server = createServer(async (request, response) => {
 
   if (await handleCloudSyncRequest(request, response, {
     client: cloudSync,
-    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;
@@ -738,7 +749,6 @@ const server = createServer(async (request, response) => {
 
   if (await handleOutboundInspectorRequest(request, response, {
     env: process.env,
-    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
     getCloudSyncStatus: () => cloudSync.getStatus(),
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
@@ -747,7 +757,7 @@ const server = createServer(async (request, response) => {
 
   if (await handleFleetHubRequest(request, response, {
     store: fleetStore,
-    secret: process.env.USAGE_HUB_FLEET_SECRET?.trim() || null,
+    secret: networkPolicy().cloud ? process.env.USAGE_HUB_FLEET_SECRET?.trim() || null : null,
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;
@@ -815,7 +825,7 @@ const server = createServer(async (request, response) => {
       }
       const desktopPrefs = await readDesktopPreferences();
       const sources = desktopPrefs?.sources;
-      const visible = latest.providers.filter((provider) => {
+      const visible = (await displaySnapshot(desktopPrefs)).providers.filter((provider) => {
         const base = splitAccountId(provider.id).base;
         if (sources && typeof sources === "object" && Object.hasOwn(sources, base) && sources[base]?.mode === "off") {
           return false;
@@ -856,7 +866,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (method === "GET" && url.pathname === "/api/usage") {
-      sendJson(response, 200, latest, origin);
+      sendJson(response, 200, await displaySnapshot(), origin);
       return;
     }
     if (method === "GET" && url.pathname === "/api/sources") {
@@ -870,7 +880,8 @@ const server = createServer(async (request, response) => {
       }
       sendJson(response, 200, {
         version: HUB_VERSION,
-        sources: await describeSources(await readDesktopPreferences(), process.env),
+        sources: await describeSources(await readDesktopPreferences(), process.env,
+          networkPolicy().vendors ? {} : { ask: async () => "" }),
       }, origin);
       return;
     }
@@ -907,7 +918,7 @@ const server = createServer(async (request, response) => {
       }
       const payload = await buildCostResponse({
         currencyParam: url.searchParams.get("currency"),
-        allowNetwork: url.searchParams.get("live") === "1",
+        allowNetwork: networkPolicy().feeds && url.searchParams.get("live") === "1",
         nowMs: Date.now(),
       });
       sendJson(response, 200, payload, origin);
@@ -920,11 +931,6 @@ const server = createServer(async (request, response) => {
       }
       const nowMs = Date.now();
       const fx = await getExchangeRates({ allowNetwork: false, now: nowMs });
-      const cost = summarizeProvidersCost(latest.providers, { now: nowMs });
-      const { usageByProviderUsd, balancesByProvider } = buildUsageAndBalancesForPayback(
-        cost,
-        latest.providers,
-      );
       if (method === "GET") {
         const manualLedger = await readSubscriptions();
         const inferredEntries = inferSubscriptionsFromProviders(latest.providers, {
@@ -932,14 +938,9 @@ const server = createServer(async (request, response) => {
           now: nowMs,
         });
         const effectiveEntries = [...manualLedger.entries, ...inferredEntries];
-        const paybackRaw = computePaybackSummary({
-          subscriptions: { version: manualLedger.version ?? 1, entries: effectiveEntries },
-          usageByProviderUsd,
-          balancesByProvider,
-          rates: fx.rates,
-          now: nowMs,
-          scope: "month",
-        });
+        const payback = await buildPaybackPayload(
+          { version: manualLedger.version ?? 1, entries: effectiveEntries }, inferredEntries, fx.rates, nowMs,
+        );
         sendJson(
           response,
           200,
@@ -947,7 +948,7 @@ const server = createServer(async (request, response) => {
             ...manualLedger,
             inferredEntries,
             effectiveEntries,
-            payback: formatPaybackPayload(paybackRaw, inferredEntries),
+            payback,
           },
           origin,
         );
@@ -983,14 +984,9 @@ const server = createServer(async (request, response) => {
         now: nowMs,
       });
       const effectiveEntries = [...saved.entries, ...inferredEntries];
-      const paybackRaw = computePaybackSummary({
-        subscriptions: { version: saved.version ?? 1, entries: effectiveEntries },
-        usageByProviderUsd,
-        balancesByProvider,
-        rates: fx.rates,
-        now: nowMs,
-        scope: "month",
-      });
+      const payback = await buildPaybackPayload(
+        { version: saved.version ?? 1, entries: effectiveEntries }, inferredEntries, fx.rates, nowMs,
+      );
       sendJson(
         response,
         200,
@@ -999,7 +995,7 @@ const server = createServer(async (request, response) => {
           ...saved,
           inferredEntries,
           effectiveEntries,
-          payback: formatPaybackPayload(paybackRaw, inferredEntries),
+          payback,
         },
         origin,
       );
@@ -1013,46 +1009,7 @@ const server = createServer(async (request, response) => {
       const format = (url.searchParams.get("format") || "json").trim().toLowerCase();
       const nowMs = Date.now();
       const costSummary = summarizeProvidersCost(latest.providers, { now: nowMs });
-      const historyPoints = [];
-      if (costSummary.totals.today.totalTokens > 0 || costSummary.totals.today.costUsd > 0) {
-        const perClient = {};
-        const perModel = {};
-        for (const prov of costSummary.providers) {
-          if (prov.today.totalTokens > 0 || prov.today.costUsd > 0) {
-            const tool = normalizeLimitProvider(prov.id) || prov.id;
-            const prev = perClient[tool] ?? { tokens: 0, cost: 0 };
-            perClient[tool] = {
-              tokens: prev.tokens + prov.today.totalTokens,
-              cost: prev.cost + prov.today.costUsd,
-            };
-            for (const m of prov.today.models) {
-              const key = m.canonicalId || m.model;
-              if (!key) continue;
-              const prevM = perModel[key] ?? {
-                tokens: 0,
-                cost: 0,
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-              };
-              perModel[key] = {
-                tokens: prevM.tokens + m.totalTokens,
-                cost: prevM.cost + (m.costUsd ?? 0),
-                input: prevM.input + m.inputTokens,
-                output: prevM.output + m.outputTokens,
-                cacheRead: prevM.cacheRead + m.cacheReadTokens,
-                cacheWrite: prevM.cacheWrite + m.cacheWriteTokens,
-              };
-            }
-          }
-        }
-        historyPoints.push({
-          date: new Date(nowMs).toISOString().slice(0, 10),
-          perClient,
-          perModel,
-        });
-      }
+      const { historyPoints } = await readLocalMonth(nowMs);
       const bundle = buildExportFromCollector({
         providers: latest.providers,
         historyPoints,
@@ -1143,7 +1100,8 @@ const server = createServer(async (request, response) => {
         }
       }
       const extraHeaders = request.headers["transfer-encoding"] ? { Connection: "close" } : {};
-      sendJson(response, 200, await refresh({ forceLocal: true }), origin, extraHeaders);
+      await refresh({ forceLocal: true });
+      sendJson(response, 200, await displaySnapshot(), origin, extraHeaders);
       return;
     }
     const allowed = Object.hasOwn(ROUTE_METHODS, url.pathname) ? ROUTE_METHODS[url.pathname] : null;
@@ -1214,16 +1172,38 @@ server.on("error", (error) => {
   console.error(LISTEN_FAILURES[error.code]);
   process.exit(1);
 });
+let snapshotUploads = new AbortController();
+function reconcilePolicy() {
+  const policy = networkPolicy();
+  if (policy.feeds) tokScale.start();
+  else tokScale.stop();
+  if (!policy.cloud) {
+    snapshotUploads.abort();
+    snapshotUploads = new AbortController();
+    remoteProviders = [];
+    push = null;
+    void cloudSync.pause().catch(() => console.warn("Could not persist sync preferences"));
+  }
+}
+
 server.listen(PORT, HOST, () => {
+  collectorLock = acquireCollectorLock({ role: "desktop" });
+  if (!collectorLock.acquired) {
+    console.error(collectorLock.message);
+    process.exit(1);
+  }
   history = createHistoryStore();
-  tokScale.start();
-  leagueCheckpoint = scheduleLeagueHistoryCheckpoint({
-    scan,
-    env: process.env,
+  reconcilePolicy();
+  watchFile(policyFile(), { persistent: false, interval: 300 }, () => {
+    reconcilePolicy();
+    void refreshQuietly();
   });
-  cloudSync.startAutoSync({
-    readLocalQuotaHourly: () => (history ? history.recent(24 * 31) : []),
-  });
+  // Manual reads retain only when requested. Background scans require an
+  // independent, explicit opt-in, including on upgraded installations.
+  if (process.env.USAGE_HUB_LEAGUE_RETAIN === "1") {
+    leagueCheckpoint = scheduleLeagueHistoryCheckpoint({ scan, env: process.env });
+  }
+  cloudSync.startAutoSync();
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();
@@ -1286,6 +1266,7 @@ function exit() {
   exited = true;
   try {
     history?.close();
+    collectorLock?.release();
   } finally {
     process.exit(0);
   }
@@ -1301,6 +1282,7 @@ function shutdown(reason) {
   } catch {
     // Parent stdout pipe may already be closed (EPIPE); still close SQLite cleanly.
   }
+  unwatchFile(policyFile());
   tokScale.stop();
   leagueCheckpoint?.stop();
   cloudSync.stopAutoSync();

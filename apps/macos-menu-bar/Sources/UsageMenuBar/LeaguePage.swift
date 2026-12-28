@@ -37,7 +37,10 @@ struct LeagueReport: Decodable {
 }
 
 private enum LeagueReader {
-    static let labels = ["codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity"]
+    static let labels = [
+        "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
+        "opencode": "OpenCode", "gemini-cli": "Gemini CLI", "qwen-code": "Qwen Code", "command-code": "Command Code",
+    ]
     static let offset = 0
     static let zone = "UTC"
 
@@ -180,7 +183,7 @@ struct WholeLineDisclosure: DisclosureGroupStyle {
 }
 
 struct LeaguePage: View {
-    @AppStorage("league.retain") private var retain = true
+    @AppStorage("league.retain") private var retain = false
     @State private var confirmErase = false
     @State private var fullHistory = false
     @State private var selected = Set<String>()

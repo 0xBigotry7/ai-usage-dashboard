@@ -75,7 +75,30 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertEqual(AppLink(URL(string: "aiusage-dashboard://settings/sync")!), .settingsSection(.sync))
     }
 
-    func testLocalOnlyModeDisablesOnlineFeedsAndPausesCloudSync() {
+    func testPolicyIsSeparateFromPrivateConnections() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let connections = folder.appendingPathComponent("desktop-connections.json")
+        let original = Data(#"{"version":1,"unknown":"preserve"}"#.utf8)
+        try original.write(to: connections)
+        let file = folder.appendingPathComponent("network-policy.json")
+        for mode in PrivacyNetworkMode.allCases {
+            try NetworkConsent(mode, vendors: true).save(to: file)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            XCTAssertEqual(json["mode"] as? String, mode.rawValue)
+            XCTAssertEqual(json["vendors"] as? Bool, mode != .localOnly)
+            XCTAssertEqual(json["version"] as? Int, 1)
+            XCTAssertEqual(try Data(contentsOf: connections), original)
+        }
+        let events = parseSourceEvents("""
+        [source] 2026-12-01T06:06:00.000Z deepseek: started as auth_error, no reading, via API
+        [source] 2026-12-01T06:07:00.000Z deepseek: now ready, balance, via API
+        """)
+        XCTAssertEqual(events["deepseek"]?.map { $0.reading }, [false, true])
+    }
+
+    func testLeavingCloudModePausesSyncForBothLowerModes() {
         let (defaults, suite) = freshDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -98,7 +121,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
             setResetFeed: { feedStates.append($0) },
             pauseCloudSyncIfConnected: { pauseCalls += 1 }
         )
-        XCTAssertEqual(pauseCalls, 0)
+        XCTAssertEqual(pauseCalls, 1)
         XCTAssertEqual(feedStates, [true, true])
 
         applyPrivacyNetworkMode(
@@ -107,7 +130,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
             setResetFeed: { feedStates.append($0) },
             pauseCloudSyncIfConnected: { pauseCalls += 1 }
         )
-        XCTAssertEqual(pauseCalls, 1)
+        XCTAssertEqual(pauseCalls, 2)
         XCTAssertEqual(feedStates, [true, true, false])
         XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.publicResetFeedKey))
         XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
@@ -202,6 +225,24 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertEqual(snapshot.recentUploads.count, 1)
         XCTAssertEqual(snapshot.recentUploads[0].status, 200)
         XCTAssertTrue(snapshot.recentUploads[0].prettyPayloadJSON.contains("\"acceptedDaily\" : 12"))
+    }
+
+    func testInspectorDistinguishesPausedAccountsAndPartialPreviews() throws {
+        let data = Data("""
+        {
+          "cloudSync": {"connected": true, "cloudAllowed": false},
+          "dryRunPayload": {
+            "truncated": true, "dailyUsageCount": 401, "quotaHourlyCount": 2,
+            "body": {"dailyUsage": [{}, {}], "quotaHourly": [{}], "deviceLabel": "macOS Device"}
+          }
+        }
+        """.utf8)
+        let snapshot = try OutboundInspectorSnapshot.decode(from: data)
+        XCTAssertTrue(snapshot.cloudSync.connected)
+        XCTAssertFalse(snapshot.cloudSync.cloudAllowed)
+        XCTAssertTrue(snapshot.dryRunPayload.truncated)
+        XCTAssertEqual(snapshot.dryRunPayload.previewRowCount, 3)
+        XCTAssertTrue(snapshot.dryRunPayload.prettyBodyJSON.contains("macOS Device"))
     }
 
     func testOutboundInspectorClientHandlesSuccess404AndDemo() async {

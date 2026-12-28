@@ -583,6 +583,9 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
 
     let quotaHourly = [];
     if (includeQuota) {
+      // Existing clients expect one row per hour across all devices. Newer
+      // clients can show individual machine snapshots without combining plans.
+      const partition = url.searchParams.get('quotaByDevice') === '1' ? 'device_id, ' : '';
       const qClause = quotaSinceHour !== null ? ' AND hour_bucket >= ?' : '';
       const qArgs = quotaSinceHour !== null ? [session.account.id, quotaSinceHour] : [session.account.id];
       const rawQuota = (
@@ -592,8 +595,8 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
                SELECT
                  provider_id, window_id, hour_bucket, used_percent, remaining_value, unit, resets_at, device_id, updated_at,
                  ROW_NUMBER() OVER (
-                   PARTITION BY provider_id, window_id, hour_bucket
-                   ORDER BY updated_at DESC
+                   PARTITION BY ${partition}provider_id, window_id, hour_bucket
+                   ORDER BY updated_at DESC, device_id ASC
                  ) AS rn
                FROM sync_quota_hourly
                WHERE account_id = ?${qClause}
@@ -681,6 +684,13 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
         .bind(room, memberDigest)
         .first();
       if (existingMember) {
+        // A legacy OAuth alias may have contained a profile name. Refresh it
+        // when the owner next publishes, without changing private room names.
+        if (room === 'open' && ['github', 'google'].includes(session.account.provider)
+            && existingMember.alias !== session.account.handle) {
+          await db.prepare("UPDATE league_members SET alias = ? WHERE room = 'open' AND member = ?")
+            .bind(session.account.handle, memberDigest).run();
+        }
         enrolledRooms.push(room);
         continue;
       }

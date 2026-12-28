@@ -423,7 +423,9 @@ export async function authenticateSession(req, db, now) {
     tokenHash,
     account: {
       id: row.account_id,
-      handle: row.handle,
+      handle: ['github', 'google'].includes(row.provider)
+        ? await oauthHandle(db, row.account_id, row.handle, now)
+        : row.handle,
       provider: row.provider,
       providerSub: row.provider_sub ?? null,
       avatarUrl: row.avatar_url ?? null,
@@ -441,77 +443,32 @@ export async function authenticateSession(req, db, now) {
   };
 }
 
-async function resolveGitHubHandle(db, ghLogin, ghId, now) {
+// Identity providers authenticate the account. Their profile fields and stable
+// identifiers must never become a public Open League name by default.
+async function anonymousHandle(db, now) {
   const words = await blockedWords(db, now);
-  const candidates = [];
-  const primary = validateHandle(ghLogin);
-  if (primary && !refuses(primary, words)) candidates.push(primary);
-  const fallback = validateHandle(`gh-${String(ghId).slice(0, 18)}`);
-  if (fallback && !refuses(fallback, words)) candidates.push(fallback);
-  for (let i = 0; i < 6; i += 1) {
-    const suffixed = validateHandle(`${(primary || 'user').slice(0, 17)}-${randomHex(3)}`);
-    if (suffixed && !refuses(suffixed, words)) candidates.push(suffixed);
-  }
-  for (const candidate of candidates) {
-    const existing = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(candidate).first();
-    if (!existing) return candidate;
-  }
-  return `gh-${randomHex(8)}`;
-}
-
-function deriveHandleSeed(raw) {
-  if (typeof raw !== 'string') return null;
-  const cleaned = raw
-    .normalize('NFC')
-    .replace(/[^\p{L}\p{N} _.'-]+/gu, ' ')
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return null;
-  const sliced = [...cleaned].slice(0, 24).join('').trim();
-  return validateHandle(sliced);
-}
-
-async function resolveGoogleHandle(db, gUser, googleSub, now) {
-  const words = await blockedWords(db, now);
-  const candidates = [];
-  const nameSeed = deriveHandleSeed(gUser?.name) || deriveHandleSeed(gUser?.given_name);
-  if (nameSeed && !refuses(nameSeed, words)) candidates.push(nameSeed);
-  const normalizedEmail = normalizeEmail(gUser?.email);
-  const emailSeed = normalizedEmail ? deriveHandleSeed(normalizedEmail.split('@')[0]) : null;
-  if (emailSeed && !refuses(emailSeed, words) && !candidates.includes(emailSeed)) {
-    candidates.push(emailSeed);
-  }
-  const fallback = validateHandle(`g-${String(googleSub).slice(0, 18)}`);
-  if (fallback && !refuses(fallback, words)) candidates.push(fallback);
-  const prefix = (candidates[0] || 'user').slice(0, 17).trim() || 'user';
-  for (let i = 0; i < 6; i += 1) {
-    const suffixed = validateHandle(`${prefix}-${randomHex(3)}`);
-    if (suffixed && !refuses(suffixed, words)) candidates.push(suffixed);
-  }
-  for (const candidate of candidates) {
-    const existing = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(candidate).first();
-    if (!existing) return candidate;
-  }
-  return `g-${randomHex(8)}`;
-}
-
-async function resolveEmailHandle(db, normalizedEmail, now) {
-  const words = await blockedWords(db, now);
-  const localPart = normalizedEmail.split('@')[0] || '';
-  const base = deriveHandleSeed(localPart);
-  const candidates = [];
-  if (base && !refuses(base, words)) candidates.push(base);
-  const prefix = (base && !refuses(base, words) ? base : 'sync').slice(0, 17).trim() || 'sync';
   for (let i = 0; i < 8; i += 1) {
-    const suffixed = validateHandle(`${prefix}-${randomHex(3)}`);
-    if (suffixed && !refuses(suffixed, words)) candidates.push(suffixed);
+    const handle = `Ringer-${randomHex(6)}`;
+    if (refuses(handle, words)) continue;
+    const taken = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(handle).first();
+    if (!taken) return handle;
   }
-  for (const candidate of candidates) {
-    const existing = await db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(candidate).first();
-    if (!existing) return candidate;
-  }
-  return `sync-${randomHex(8)}`;
+  throw new Error('Could not reserve an anonymous handle');
+}
+
+// Older OAuth sign-ins automatically used a name, login or email prefix.
+// Replace that default once, including for sessions issued before the upgrade.
+// The conditional update lets simultaneous sign-ins converge on the same name.
+async function oauthHandle(db, id, handle, now) {
+  if (/^Ringer-[a-f0-9]{12}$/.test(handle)) return handle;
+  const next = await anonymousHandle(db, now);
+  const updated = await db.prepare(
+    'UPDATE sync_accounts SET handle = ?, updated_at = ? WHERE id = ? AND handle = ? RETURNING handle',
+  ).bind(next, now, id, handle).first();
+  if (updated) return updated.handle;
+  const current = await db.prepare('SELECT handle FROM sync_accounts WHERE id = ?').bind(id).first();
+  if (!current) throw new Error('Account no longer available');
+  return current.handle;
 }
 
 async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sendEmail }) {
@@ -619,6 +576,7 @@ async function handleOAuthExchange({ req, db, now, reply, provider, handoffRegex
     .bind(handoff.account_id, provider)
     .first();
   if (!accountRow) return reply({ error: 'Account not found' }, 404);
+  accountRow.handle = await oauthHandle(db, accountRow.id, accountRow.handle, now);
 
   const issued = await issueDeviceSession(db, accountRow.id, deviceLabel, platform, now);
   if (issued.error) return reply({ error: issued.error }, issued.status);
@@ -633,25 +591,27 @@ async function handleOAuthExchange({ req, db, now, reply, provider, handoffRegex
 }
 
 async function issueDeviceSession(db, accountId, deviceLabel, platform, now) {
-  const countRow = await db
-    .prepare('SELECT COUNT(*) AS n FROM sync_devices WHERE account_id = ?')
-    .bind(accountId)
-    .first();
-  if ((countRow?.n ?? 0) >= MAX_DEVICES_PER_ACCOUNT) {
-    return { error: 'Device limit reached. Remove an old device first.', status: 409 };
-  }
+  // D1 batches are atomic. Clean up old logouts and expired sessions, enforce
+  // the live-device limit and issue a token only if this device was inserted.
+  // Historical usage belongs to the account and survives device removal.
   const deviceId = randomHex(16);
   const sessionToken = `aiud_s_${randomHex(32)}`;
   const tokenHash = await sha256Hex(sessionToken);
   const expiresAt = now + SESSION_TTL_MS;
-  await db.batch([
-    db
-      .prepare('INSERT INTO sync_devices(id, account_id, label, platform, created_at, last_seen_at) VALUES(?,?,?,?,?,?)')
-      .bind(deviceId, accountId, deviceLabel, platform, now, now),
-    db
-      .prepare('INSERT INTO sync_sessions(token_hash, account_id, device_id, created_at, expires_at, last_used_at) VALUES(?,?,?,?,?,?)')
-      .bind(tokenHash, accountId, deviceId, now, expiresAt, now),
+  const [, inserted] = await db.batch([
+    db.prepare(`DELETE FROM sync_devices WHERE account_id = ? AND NOT EXISTS (
+      SELECT 1 FROM sync_sessions WHERE device_id = sync_devices.id AND expires_at > ?
+    )`).bind(accountId, now),
+    db.prepare(`INSERT INTO sync_devices(id, account_id, label, platform, created_at, last_seen_at)
+      SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM sync_devices WHERE account_id = ?) < ?
+      RETURNING id`).bind(deviceId, accountId, deviceLabel, platform, now, now, accountId, MAX_DEVICES_PER_ACCOUNT),
+    db.prepare(`INSERT INTO sync_sessions(token_hash, account_id, device_id, created_at, expires_at, last_used_at)
+      SELECT ?, account_id, id, ?, ?, ? FROM sync_devices WHERE id = ? AND account_id = ?`)
+      .bind(tokenHash, now, expiresAt, now, deviceId, accountId),
   ]);
+  if (!inserted.results.length) {
+    return { error: 'Device limit reached. Remove an old device first.', status: 409 };
+  }
   return {
     device: { id: deviceId, label: deviceLabel, platform, createdAt: now, lastSeenAt: now },
     deviceId,
@@ -893,10 +853,11 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         .prepare('UPDATE sync_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?')
         .bind(avatarUrl, now, accountRow.id)
         .run();
-      accountRow = { ...accountRow, avatar_url: avatarUrl };
+      const handle = await oauthHandle(db, accountRow.id, accountRow.handle, now);
+      accountRow = { ...accountRow, handle, avatar_url: avatarUrl };
     } else {
       const accountId = randomHex(16);
-      const handle = await resolveGitHubHandle(db, ghLogin, ghId, now);
+      const handle = await anonymousHandle(db, now);
       const memberDigest = await deriveMemberDigest(accountId, env);
       await db
         .prepare(
@@ -978,7 +939,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     authorizeUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
     authorizeUrl.searchParams.set('redirect_uri', redirectUri);
     authorizeUrl.searchParams.set('response_type', 'code');
-    authorizeUrl.searchParams.set('scope', 'openid email profile');
+    authorizeUrl.searchParams.set('scope', 'openid profile');
     authorizeUrl.searchParams.set('state', state);
     authorizeUrl.searchParams.set('prompt', 'select_account');
 
@@ -1068,10 +1029,11 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         .prepare('UPDATE sync_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?')
         .bind(avatarUrl, now, accountRow.id)
         .run();
-      accountRow = { ...accountRow, avatar_url: avatarUrl };
+      const handle = await oauthHandle(db, accountRow.id, accountRow.handle, now);
+      accountRow = { ...accountRow, handle, avatar_url: avatarUrl };
     } else {
       const accountId = randomHex(16);
-      const handle = await resolveGoogleHandle(db, gUser, googleSub, now);
+      const handle = await anonymousHandle(db, now);
       const memberDigest = await deriveMemberDigest(accountId, env);
       await db
         .prepare(
@@ -1331,7 +1293,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         if (taken) return reply({ error: 'Handle already taken' }, 409);
         resolvedNewHandle = cleanHandle;
       } else {
-        resolvedNewHandle = await resolveEmailHandle(db, normalizedEmail, now);
+        resolvedNewHandle = await anonymousHandle(db, now);
       }
     }
 
@@ -1404,7 +1366,12 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
     const session = await authenticateSession(req, db, now);
     if (!session) return reply({ error: 'Unauthorized' }, 401);
-    await db.prepare('DELETE FROM sync_sessions WHERE token_hash = ?').bind(session.tokenHash).run();
+    await db.batch([
+      db.prepare('DELETE FROM sync_sessions WHERE token_hash = ?').bind(session.tokenHash),
+      db.prepare(`DELETE FROM sync_devices WHERE id = ? AND account_id = ? AND NOT EXISTS (
+        SELECT 1 FROM sync_sessions WHERE device_id = sync_devices.id AND expires_at > ?
+      )`).bind(session.device.id, session.account.id, now),
+    ]);
     return reply({ ok: true, loggedOut: true });
   }
 

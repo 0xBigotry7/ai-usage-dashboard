@@ -19,14 +19,19 @@
 
 Open the app from Applications. The window lists its pages down the side: the
 overview, each source, pay-as-you-go balances, token usage, history, reset
-calendar, and the settings, which are grouped into **General**, **Appearance**, **Other places** and **Sources**.
+calendar, and four settings pages, **General**, **Display**, **Sync & Privacy** and **Sources**.
 Drag the sidebar's edge to change its width, down to a strip of icons, and
 double-click the edge to fit the names again. In the menu bar popover the
 settings groups are tabs.
 
-Under **Other places**, **Menu bar icons** is off by default, and **Desktop
-widget readings** separately controls whether a placed widget can show quota
-readings. Only the notch panel floats above other windows.
+The first launch defaults to **Local Only**. Check **Sources** for detected logs
+and quota snapshots. For live account queries, choose **Local + Live Feeds** or
+**Cloud Sync** in **Settings › Sync & Privacy**, then turn on **Allow provider
+queries**. It starts off. A source set to **Passive** keeps using local files.
+
+**Display › Menu Bar & Notch** controls the optional menu bar icons and notch
+panel. **Display › Advanced › Desktop widget readings** controls what an
+installed widget can show.
 
 The switch at the foot of the sidebar stops the collector and starts it
 again. While it is stopped, nothing is read and the cards keep their last
@@ -37,7 +42,8 @@ example, is not the app's to stop: the app only stops reading it.
 
 The app on the [release page](https://github.com/0xBigotry7/burnrings/releases/latest)
 is `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip`. It runs on a Mac with
-Apple silicon and macOS 14 or later.
+Apple silicon, macOS 14 or later and **Node.js 22.13+** installed. Building
+from source requires Node.js 22.19+.
 
 1. Unzip it and move the app to **Applications**.
 2. Open it. The app is not signed with an Apple developer certificate, so
@@ -54,10 +60,12 @@ left. Limits on one allowance sit inside each other, the longest outermost. A
 second allowance in the same plan, such as Claude models in Antigravity, gets
 a smaller dial. Rings keep the source's colour until a limit reaches the
 **Alert at** line, then turn red. A dot on the ring marks the share that would
-remain at an even pace; hover over the ring to compare, or hide the dots under
-**Settings › Appearance › Show time markers on quota rings**. A gold diamond
-marks a corroborated Codex reset announcement with a score of 90% or higher and
-a deadline within 48 hours before your weekly reset.
+remain at an even pace. Hover over the ring to compare, or hide the dots under
+**Settings › Display › Show time markers on quota rings**. A gold diamond marks
+a Codex full reset announcement scoring at least 80% when its deadline falls
+within the next 48 hours and before this account's weekly reset. A historical
+probability alone cannot trigger it. The marker clears when the announcement
+expires, its deadline passes or this account's early recovery is confirmed.
 
 | To | Do this |
 | --- | --- |
@@ -81,7 +89,10 @@ every mark still.
 
 A source's page adds the pace you are on, its trend over 24 hours, 7 days or
 30 days, and the tokens recorded on this Mac. **Token usage** and **History**
-in the sidebar put all sources side by side.
+in the sidebar put all sources side by side. The collector keeps detailed
+readings for 31 days and compacts older readings into hourly buckets by
+default. Set `USAGE_HUB_HISTORY_DAYS` to a whole number of days (at least 31)
+to limit retention.
 
 ## NextReset
 
@@ -91,8 +102,9 @@ lists upcoming resets for your connected accounts alongside early recoveries
 and refills confirmed in this Mac's local history over the past 30 days. It
 needs no network access of its own.
 
-**Reset news and forecasts** (on the page or under **Settings › General**) is
-off by default. While enabled and collecting, the app requests
+Choose a network mode with public feeds to see **Settings › Sync & Privacy ›
+Online features › Reset news and forecasts**. Local Only hides online features.
+While the feed is enabled and collecting, the app requests
 `https://ai-resets.sailinglabs.ai/v1/resets.json` roughly every five minutes.
 The service sees your IP address and receives no accounts, usage, or
 credentials. It adds corroborated announcements (from SI Resets, AI Resets, and
@@ -106,7 +118,7 @@ and the [public feed details](../../worker/resets/README.md).
 <img src="../../docs/images/notch-panel.png" alt="The open notch panel: a row of cards on black" width="880">
 
 The panel has one setting for screens with a notch and one for screens
-without, under **Other places**. Both are off to begin with.
+without, under **Settings › Display › Menu Bar & Notch**. Both are off to begin with.
 
 | Setting | Screen with a notch | Screen without a notch |
 | --- | --- | --- |
@@ -132,7 +144,7 @@ a script can open too:
 | --- | --- |
 | `aiusage-dashboard://notch` | The notch panel, for a few seconds. With the panel switched off, the dashboard |
 | `aiusage-dashboard://pool/<id>` | A small window with one source's limits; `<id>` is the source's id, such as `codex` |
-| `aiusage-dashboard://settings` | **Settings › Other places** while the widget's readings are switched off there, otherwise the dashboard |
+| `aiusage-dashboard://settings` | **Settings › Display** when widget readings are disabled under **Advanced**, otherwise the dashboard |
 
 Any other `aiusage-dashboard://` link opens the dashboard.
 
@@ -160,10 +172,18 @@ for how to add one.
 
 | Page | What it sets |
 | --- | --- |
-| General | Notifications and the **Alert at** line (50% to 95% used), **Reset news and forecasts**, **Launch at login**, whether [BurnBoard](../../docs/league.md) has a page in the sidebar, updates, and at the foot the version, the **User guide** and **Report a problem…** |
-| Appearance | How opaque the glass is, **Show time markers on quota rings**, how fast the reset bar moves on, how far a card rises under the pointer, the language, and the order of the cards |
-| Other places | The notch panel, the menu bar icons and the desktop widget |
+| General | Language, launch at login, quota alerts (5% to 50% remaining), reset notifications, updates, version, user guide and issue reporting |
+| Display | Theme, time markers, menu bar icons, notch panel and card order. Expand **Advanced** for card tint, reset bar rotation and widget readings |
+| Sync & Privacy | Network mode, outbound data preview, provider queries, reset news, [BurnBoard](../../docs/league.md) visibility and cloud sync |
 | Sources | What each source reads, how, and whether it is working |
+
+To see quotas from another Mac, select **Cloud Sync** on both Macs, sign in
+to the same BurnRings account and enable **Sync hourly quota snapshots** on
+both. Run a sync on the sending Mac, then sync the receiving Mac. For regular
+updates, enable **Auto-sync in background** on both. Each Mac reads its own
+sources. Keep each Mac's provider credentials and settings on that Mac.
+Sharing with BurnBoard is a separate choice. For a machine without the
+desktop app, see the [headless agent](../../docs/headless-agent.md).
 
 An alert fires once per limit and cycle, and only after you allow
 notifications. **Report a problem…** opens a GitHub issue with the versions
@@ -171,7 +191,7 @@ and each source's state filled in; nothing is sent until you submit it.
 
 ## Updates
 
-The app asks GitHub once a day whether there is a newer release. Under
+Automatic update checks require a network mode with public feeds. Under
 **General › When a new version is out**, choose to be reminded, to have it
 installed, or to look only on request. A reminder is a notification, which
 macOS asks you to allow when the first new version is found; the new version
@@ -195,7 +215,7 @@ show up as updates.
 
 The app follows the system language when it speaks it: English, Simplified
 and Traditional Chinese, Japanese, Korean, Arabic (right to left), Spanish and
-French. Pick one under **Appearance › Language** to override; it switches in
+French. Pick one under **General › Language** to override. It switches in
 place. Dates follow the language too, in the Mac's own format, such as a 24-hour
 clock, when the Mac speaks the same one.
 
@@ -227,13 +247,17 @@ The widget speaks the language chosen in the app, or the system's while the
 app follows it. Its description in the widget gallery is shown by macOS, which
 may keep the language the widget was first registered in.
 
-The order of the cards (drag them in the app, or use **Settings › Appearance**)
+The order of the cards (drag them in the app, or use **Settings › Display › Card order**)
 is the app's own and isn't shared with the widget.
 
 ## Choose data sources
 
 Open **Sources** to set each source to **Automatic**, **On**, or **Off**.
-Automatic follows existing collector detection and environment settings. On
+Automatic checks local folders, snapshots and configured keys. Codex, Claude
+Code, Kimi Code and Antigravity can report token counts from local sessions.
+OpenCode, Gemini CLI, Qwen Code and Command Code also report local token
+counts. A token log alone does not establish a quota. Grok Bot can supply a
+personal weekly reading directly from its cache. On
 enables the selected adapter and displays its supported connection fields.
 Select a local CLI, a client profile or snapshot, or enter a provider API
 key as indicated. Sign in using the corresponding provider app or CLI first
@@ -259,6 +283,8 @@ Open **Sources → Edit** for Codex, Claude Code, Grok Build, Antigravity or
 Kimi Code. **Collect** controls whether a source runs. **Quota** controls how
 an enabled source reads its limits. Selecting a method switches Automatic to
 On so a local file works without a configured account. Save to apply.
+The global **Allow provider queries** switch takes precedence over these
+settings. With it off, BurnRings reads only local files for provider data.
 
 | Method | What happens on each collector cycle or manual refresh |
 | --- | --- |
@@ -350,7 +376,7 @@ account settings. More flags help when checking a layout:
 
 | Flag | Effect |
 | --- | --- |
-| `--demo-page settings` | Opens a page: `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `appearance`, `otherPlaces`, `sources`, or a source's id. Any other name ends the app with a message and exit code 2. The League has no demo page: it reads the collector, which a demo never opens |
+| `--demo-page settings` | Opens `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `display`, `sync`, `sources`, `onboarding`, `inspector`, `connect`, or a source's id. Unknown names exit with code 2. BurnBoard needs a collector and has no demo page |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (a first run), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
@@ -378,20 +404,17 @@ the window's content:
 ```json
 [
   {"do": "tree", "file": "overview.json"},
-  {"do": "click", "label": "Appearance", "required": true},
-  {"do": "click", "label": "Keep every card still"},
-  {"do": "expect", "label": "Keep every card still", "selected": true},
-  {"do": "export", "file": "appearance.png"},
-  {"do": "click", "label": "Overview"},
-  {"do": "drag", "from": {"contains": "OpenCode Go, Monthly"},
-   "to": {"contains": "OpenAI Codex, Weekly"}, "hold": 0.5, "steps": 20},
-  {"do": "export", "file": "reordered.png"}
+  {"do": "page", "id": "display"},
+  {"do": "click", "contains": "Advanced", "via": "accessibility"},
+  {"do": "click", "label": "Cycle reset bar", "role": "AXCheckBox", "via": "accessibility"},
+  {"do": "export", "file": "display.png"}
 ]
 ```
 
 ```bash
 apps/macos-menu-bar/.build/debug/UsageMenuBar --demo -appLanguage en \
-  --demo-script steps.json --demo-script-output /tmp/run
+  --demo-state empty --demo-width 1160 --demo-height 850 \
+  --demo-script steps.json --demo-script-strict --demo-script-output /tmp/run
 ```
 
 | Step | Fields |
@@ -445,7 +468,7 @@ screen, because hover and the card drags go by where the pointer really is, and
 it takes the keyboard for its window. So one script plays at a time on a Mac;
 `--demo-script-wait 120` waits up to that many seconds for its turn. The
 pointer is put back at the end, and so are the preferences a script changed,
-by the next run if this one was killed. Under a script the Appearance settings
+by the next run if this one was killed. Under a script the Display settings
 answer, which a demo opened by hand keeps disabled with the rest: the other
 groups hold the Mac's own settings and stay disabled.
 

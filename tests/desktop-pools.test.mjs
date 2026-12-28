@@ -247,3 +247,13 @@ test("claude-quota millisecond resets, Muse calendar dates, and Orca malformed s
   assert.equal(orcaAntigravity({ version: 1, series: [] }, now), null);
   assert.equal(orcaAntigravity({ version: 1, series: {} }, Number.NaN), null);
 });
+
+test("widget keeps an hourly cloud reading for its declared lifetime, bounded by reset", () => {
+  const now = Date.UTC(2030, 1, 1, 1);
+  const provider = { id: "codex--cloud123456789abc", name: "Test", sourceKind: "remote_snapshot",
+    attentionAfterSeconds: 7200, state: "ready", updatedAt: new Date(now - 3_600_000).toISOString(),
+    windows: [{ id: "weekly", usedPercent: 22, resetsAt: new Date(now + 600_000).toISOString() }] };
+  const at = ms => widgetSnapshot({ providers: [provider] }, true, ms).pools;
+  assert.equal(at(now)[0].stale, false);
+  assert.deepEqual(at(now + 600_000), []);
+});

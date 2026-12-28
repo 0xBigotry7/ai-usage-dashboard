@@ -171,7 +171,7 @@ struct ResetPlatformPanel: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         if let round = row.rounds.first {
-                            note(caption(round)).lineLimit(1).minimumScaleFactor(0.83)
+                            note(caption(round)).fixedSize(horizontal: false, vertical: true)
                         }
                     }.frame(minWidth: wide ? 165 : 65, alignment: .leading)
                     Spacer(minLength: 0)
@@ -182,12 +182,12 @@ struct ResetPlatformPanel: View {
                     if let current = row.rounds.first, recovered(current) {
                         Label(tr("Recovered locally"), systemImage: "checkmark.circle")
                             .foregroundStyle(green).font(.system(size: 12, weight: .medium))
-                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(width: wide ? 180 : 108, alignment: .trailing)
                     } else if let current = row.rounds.first, let score = current.activeScore(now) {
                         HStack(spacing: 8) {
                             Text(tr("Announcement confidence")).font(.system(size: 11, weight: .medium))
-                                .lineLimit(1).minimumScaleFactor(0.75)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(formatPercent(Double(score))).font(.system(size: wide ? 18 : 15, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                         }
@@ -259,8 +259,9 @@ struct ResetPlatformPanel: View {
     private func stages(_ item: ResetNotice) -> some View {
         let match = recoveries(item).last
         let tracked = !item.conflict && (item.kind == .full || item.kind == .partial)
-        return HStack(spacing: wide ? 9 : 5) {
+        return HStack(spacing: wide ? 6 : 5) {
             stage(tr("Announcement"), item.announcedAt, amber)
+                .layoutPriority(1)
             if tracked {
                 connector
                 stage(tr("Observed elsewhere"), item.observedAt, blue)
@@ -276,13 +277,16 @@ struct ResetPlatformPanel: View {
         }.frame(width: wide ? 331 : nil, alignment: .leading)
     }
     private var connector: some View {
-        Capsule().fill(Color.secondary.opacity(0.25)).frame(minWidth: 7, maxWidth: wide ? 38 : 20, minHeight: 1, maxHeight: 1)
+        Capsule().fill(Color.secondary.opacity(0.25)).frame(minWidth: 7, maxWidth: 14, minHeight: 1, maxHeight: 1)
     }
     private func stage(_ text: String, _ date: Date?, _ color: Color) -> some View {
         HStack(spacing: 5) {
             Image(systemName: date == nil ? "circle" : "checkmark.circle.fill")
                 .font(.system(size: 12, weight: .medium))
-            Text(text).font(.system(size: 11.5, weight: .medium)).minimumScaleFactor(0.8).lineLimit(1)
+            Text(text).font(.system(size: 11, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .layoutPriority(1)
         }.foregroundStyle(date == nil ? Color.secondary : color)
           .help(text + " · " + (date.map { resetDateTime($0) } ?? "—"))
           .accessibilityElement(children: .combine)

@@ -26,6 +26,7 @@ import {
 } from '../league/accounts.mjs';
 import { validateDailyRow, validateQuotaRow } from '../league/sync.mjs';
 import worker from '../league/worker.mjs';
+import { sources } from '../collector/league/stats.mjs';
 
 const allow = { limit: async () => ({ success: true }) };
 const needsWrangler = {
@@ -106,7 +107,7 @@ function createMemoryD1() {
 }
 
 // Real local D1 through wrangler's getPlatformProxy (identical to tests/circles.test.mjs).
-async function localSyncD1(t) {
+async function localSyncD1(t, { legacy = false } = {}) {
   const scratch = await mkdtemp(join(tmpdir(), 'league-sync-d1-'));
   process.env.WRANGLER_LOG_PATH = scratch;
   process.env.WRANGLER_REGISTRY_PATH = scratch;
@@ -124,7 +125,11 @@ async function localSyncD1(t) {
   // Apply migrations twice to guarantee idempotency across upgrades.
   for (const name of ['schema', 'circles', 'sync', 'sync']) {
     for (const statement of applySqlFile(db, name)) {
-      await db.prepare(statement).run();
+      const schema = legacy ? statement.replace(
+        /CHECK\(source IN \([^)]+\)\)/,
+        "CHECK(source IN ('codex', 'claude', 'kimi', 'antigravity'))",
+      ) : statement;
+      await db.prepare(schema).run();
     }
   }
   return db;
@@ -583,7 +588,7 @@ test('GitHub OAuth start, callback, one-time handoff exchange, open-redirect gua
   assert.equal(callback.status, 302);
   const handoffRedirect = new URL(callback.headers.get('Location'));
   assert.equal(handoffRedirect.origin, 'http://127.0.0.1:4317');
-  assert.equal(handoffRedirect.searchParams.get('handle'), 'OctoBuilder');
+  assert.match(handoffRedirect.searchParams.get('handle'), /^Ringer-[a-f0-9]{12}$/);
   const handoffCode = handoffRedirect.searchParams.get('code');
   assert.match(handoffCode, /^aiud_gh_[a-f0-9]{48}$/);
 
@@ -600,10 +605,32 @@ test('GitHub OAuth start, callback, one-time handoff exchange, open-redirect gua
   });
   assert.equal(exchanged.status, 200);
   assert.equal(exchanged.json.account.provider, 'github');
-  assert.equal(exchanged.json.account.handle, 'OctoBuilder');
+  assert.equal(exchanged.json.account.handle, handoffRedirect.searchParams.get('handle'));
   assert.equal(exchanged.json.account.avatarUrl, 'https://avatars.githubusercontent.com/u/424242');
   assert.equal(exchanged.json.device.label, 'Studio Mac');
   assert.match(exchanged.json.sessionToken, /^aiud_s_[a-f0-9]{64}$/);
+
+  // Simulate a pre-upgrade profile alias on both the account and Open League.
+  // Existing sessions must publish under an anonymous alias as well.
+  const accountId = exchanged.json.account.id;
+  await db.prepare("UPDATE sync_accounts SET handle = 'OctoBuilder' WHERE id = ?").bind(accountId).run();
+  await db.prepare(`INSERT INTO league_members(room,member,alias,joined)
+    SELECT 'open', member_digest, handle, created_at FROM sync_accounts WHERE id = ?`).bind(accountId).run();
+  const today = new Date().toISOString().slice(0, 10);
+  const token = exchanged.json.sessionToken;
+  const push = await reqJson(ghEnv, 'POST', '/v1/sync/push', {
+    token, body: { dailyUsage: [
+      { utcDate: today, source: 'codex', model: 'gpt-5.4', sessionHash: 'a'.repeat(32), totalTokens: 12000 },
+    ] },
+  });
+  assert.equal(push.status, 200);
+  const publish = await reqJson(ghEnv, 'POST', '/v1/sync/leaderboard/publish', {
+    token, body: { periods: [today] },
+  });
+  assert.equal(publish.status, 200);
+  const alias = await db.prepare("SELECT alias FROM league_members WHERE room = 'open'").first('alias');
+  assert.match(alias, /^Ringer-[a-f0-9]{12}$/);
+  assert.equal(publish.json.handle, alias);
 
   // Replaying the same handoff code fails (401).
   const replayHandoff = await reqJson(ghEnv, 'POST', '/v1/auth/github/exchange', {
@@ -717,8 +744,8 @@ test('Worker sync enforces batch limits, streaming byte cap, device purgeData, l
     body: { handoffCode: codeMatch[0], deviceLabel: 'GitHub Mac' },
   });
   assert.equal(exchanged.status, 200);
-  // Collided handle resolved cleanly to gh-777888, and non-GitHub avatar URL stripped to null!
-  assert.equal(exchanged.json.account.handle, 'gh-777888');
+  // The alias reveals neither login nor provider ID, and non-GitHub avatars are dropped.
+  assert.match(exchanged.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
   assert.equal(exchanged.json.account.avatarUrl, null);
 });
 
@@ -778,7 +805,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   assert.equal(authUrl.pathname, '/o/oauth2/v2/auth');
   assert.equal(authUrl.searchParams.get('client_id'), env.GOOGLE_CLIENT_ID);
   assert.equal(authUrl.searchParams.get('response_type'), 'code');
-  assert.equal(authUrl.searchParams.get('scope'), 'openid email profile');
+  assert.equal(authUrl.searchParams.get('scope'), 'openid profile');
   assert.equal(authUrl.searchParams.get('redirect_uri'), 'https://league-api.sailinglabs.ai/v1/auth/google/callback');
   const state1 = authUrl.searchParams.get('state');
   assert.ok(state1 && state1.includes('.'));
@@ -835,7 +862,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   assert.equal(cb1.status, 302);
   const redirect1 = new URL(cb1.headers.get('Location'));
   assert.equal(redirect1.origin, 'http://127.0.0.1:4317');
-  assert.equal(redirect1.searchParams.get('handle'), 'Gary Builder');
+  assert.match(redirect1.searchParams.get('handle'), /^Ringer-[a-f0-9]{12}$/);
   assert.equal(redirect1.searchParams.get('provider'), 'google');
   const handoff1 = redirect1.searchParams.get('code');
   assert.match(handoff1, /^aiud_go_[a-f0-9]{48}$/);
@@ -865,7 +892,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   });
   assert.equal(ex1.status, 200);
   assert.equal(ex1.json.account.provider, 'google');
-  assert.equal(ex1.json.account.handle, 'Gary Builder');
+  assert.equal(ex1.json.account.handle, redirect1.searchParams.get('handle'));
   assert.equal(ex1.json.account.avatarUrl, googlePicture);
   assert.equal(ex1.json.device.label, 'Work MacBook');
   assert.match(ex1.json.sessionToken, /^aiud_s_[a-f0-9]{64}$/);
@@ -901,6 +928,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   });
   assert.equal(ex2.status, 200);
   assert.equal(ex2.json.account.id, ex1.json.account.id);
+  assert.equal(ex2.json.account.handle, ex1.json.account.handle);
   assert.equal(ex2.json.account.avatarUrl, null);
   assert.notEqual(ex2.json.deviceId, ex1.json.deviceId);
 
@@ -939,7 +967,8 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
     body: { handoffCode: codeMatch[0], deviceLabel: 'Linux Laptop', platform: 'linux' },
   });
   assert.equal(ex3.status, 200);
-  assert.equal(ex3.json.account.handle, 'other.gary');
+  assert.match(ex3.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.notEqual(ex3.json.account.handle, ex1.json.account.handle);
   assert.notEqual(ex3.json.account.id, ex1.json.account.id);
 });
 
@@ -1162,7 +1191,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
   });
   assert.equal(ttlVerifyExpired.status, 401);
 
-  // 5) Handle auto-derivation when handle omitted (banned local-part falls back safely; taken local-part deduplicates).
+  // 5) Email sign-ins without a requested handle never publish a mailbox prefix.
   const autoStart1 = await reqJson(hookEnv, 'POST', '/v1/auth/email/start', {
     body: { email: 'forbiddenword@163.com' },
   });
@@ -1172,7 +1201,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
     body: { email: 'forbiddenword@163.com', code: autoCode1 },
   });
   assert.equal(autoVerify1.status, 200);
-  assert.match(autoVerify1.json.account.handle, /^sync-[a-f0-9]{6}$/);
+  assert.match(autoVerify1.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
 
   // ChinaDev is already taken -> explicit handle collision returns 409 WITHOUT burning OTP,
   // and omitting handle auto-deduplicates cleanly using the same 6-digit code!
@@ -1189,7 +1218,7 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
     body: { email: 'ChinaDev@163.com', code: autoCode2 },
   });
   assert.equal(autoVerify2.status, 200);
-  assert.match(autoVerify2.json.account.handle, /^chinadev-[a-f0-9]{6}$/i);
+  assert.match(autoVerify2.json.account.handle, /^Ringer-[a-f0-9]{12}$/);
 
   // Per-IP rate limiting via env.LIMIT rejects email/start cleanly with 429 + Retry-After.
   const limitedEnv = {
@@ -1293,4 +1322,91 @@ test('Worker D1 integration: Google OAuth + Email 6-digit OTP on real Wrangler D
 
   // Scheduled cleanup succeeds on real Wrangler D1.
   await worker.scheduled(null, env);
+});
+
+for (const legacy of [false, true]) {
+  test(`Worker D1: all source IDs, mixed push and replay on ${legacy ? 'upgraded' : 'new'} schema`, needsWrangler, async t => {
+    const db = await localSyncD1(t, { legacy });
+    const env = { LEAGUE: db, LIMIT: allow };
+    const { json: account } = await reqJson(env, 'POST', '/v1/auth/register', {
+      body: { handle: 'HistoryOwner', deviceLabel: 'Test' },
+    });
+    const token = account.sessionToken;
+    const utcDate = new Date().toISOString().slice(0, 10);
+    const dailyUsage = Object.keys(sources).map((source, index) => ({
+      utcDate, source, model: 'other', sessionHash: index.toString(16).padStart(32, '0'),
+      totalTokens: 11000, inputTokens: 7300, cachedTokens: 200, cacheWriteTokens: 500,
+      outputTokens: 3000, reasoningTokens: 1000,
+    }));
+    const old = { ...dailyUsage[0], inputTokens: 5300, totalTokens: 9000 };
+    const push = rows => reqJson(env, 'POST', '/v1/sync/push', { token, body: { dailyUsage: rows } });
+    assert.equal((await push([old])).status, 200);
+    if (legacy) {
+      const schema = await db.prepare("SELECT sql FROM sqlite_schema WHERE name='sync_daily_usage'").first('sql');
+      assert.doesNotMatch(schema, /opencode/);
+      const before = await db.prepare('SELECT * FROM sync_daily_usage').first();
+      const migration = readFileSync(new URL('../league/migrations/0001_sync_daily_sources.sql', import.meta.url), 'utf8');
+      const statements = migration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => db.prepare(sql));
+      await db.batch(statements);
+      assert.deepEqual(await db.prepare('SELECT * FROM sync_daily_usage').first(), before);
+      assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    }
+    const index = await db.prepare("SELECT name FROM sqlite_schema WHERE name = 'sync_daily_usage_account_date'").first();
+    assert.ok(index);
+    const schema = await db.prepare("SELECT sql FROM sqlite_schema WHERE name='sync_daily_usage'").first('sql');
+    const check = schema.match(/CHECK\(source IN \(([^)]+)\)\)/)[1];
+    assert.deepEqual(check.split(',').map(id => id.trim().slice(1, -1)).sort(), Object.keys(sources).sort());
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const mixed = await push(dailyUsage);
+      assert.equal(mixed.status, 200);
+      assert.equal(mixed.json.acceptedDaily, dailyUsage.length);
+    }
+    assert.equal((await push([{ ...old, source: 'unknown' }])).status, 400);
+    assert.equal((await push([old])).status, 200);
+    const pull = await reqJson(env, 'GET', '/v1/sync/pull', { token });
+    assert.equal(pull.json.totals.totalTokens, dailyUsage.length * 11000);
+    assert.equal(pull.json.mergedRows.length, dailyUsage.length);
+    assert.equal((await reqJson(env, 'DELETE', '/v1/auth/account', { token })).status, 200);
+    assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_daily_usage').first('n'), 0);
+  });
+}
+
+test('Device slots follow live sessions and logout/relink preserves account history', async t => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  const env = { LEAGUE: db, LIMIT: allow };
+  const handle = 'TwentyDevices';
+  const { json: initial } = await reqJson(env, 'POST', '/v1/auth/register', { body: { handle } });
+  let token = initial.sessionToken;
+  const today = new Date().toISOString().slice(0, 10);
+  const first = await reqJson(env, 'POST', '/v1/sync/push', {
+    token,
+    body: {
+      dailyUsage: [{ utcDate: today, source: 'codex', model: 'other', sessionHash: 'a'.repeat(32), totalTokens: 9000 }],
+      quotaHourly: [{ providerId: 'codex', windowId: 'weekly', hourBucket: Math.floor(Date.now() / 3600000), usedPercent: 53 }],
+    },
+  });
+  assert.equal(first.status, 200);
+  const link = () => reqJson(env, 'POST', '/v1/auth/link', {
+    body: { handle, recoveryCode: initial.recoveryCode, deviceLabel: 'Test' },
+  });
+  for (let count = 0; count < 21; count++) {
+    assert.equal((await reqJson(env, 'POST', '/v1/auth/logout', { token })).status, 200);
+    assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_devices').first('n'), 0);
+    const linked = await link();
+    assert.equal(linked.status, 200);
+    token = linked.json.sessionToken;
+  }
+  for (let count = 1; count < 20; count++) assert.equal((await link()).status, 200);
+  assert.equal((await link()).status, 409);
+  // A legacy orphan and an expired device should not permanently consume slots.
+  await db.prepare('DELETE FROM sync_sessions WHERE token_hash IN (SELECT token_hash FROM sync_sessions LIMIT 1)').run();
+  await db.prepare('UPDATE sync_sessions SET expires_at = 1 WHERE token_hash IN (SELECT token_hash FROM sync_sessions LIMIT 1)').run();
+  assert.equal((await link()).status, 200);
+  const last = await link();
+  assert.equal(last.status, 200);
+  const pull = await reqJson(env, 'GET', '/v1/sync/pull?includeQuota=1', { token: last.json.sessionToken });
+  assert.equal(pull.json.devices.length, 20);
+  assert.equal(pull.json.totals.totalTokens, 9000);
+  assert.equal(pull.json.quotaHourly[0].usedPercent, 53);
 });

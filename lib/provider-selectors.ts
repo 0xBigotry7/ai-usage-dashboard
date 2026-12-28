@@ -91,11 +91,14 @@ export function providerHealth(
 
 /** "4 live · 1 stale · 2 unavailable", leaving out the empty groups. */
 export function healthSummary(providers: Provider[], now = Date.now()) {
-  const counts = { live: 0, stale: 0, unavailable: 0 };
-  for (const provider of providers) counts[providerHealth(provider, now)] += 1;
+  const counts = { live: 0, remote: 0, stale: 0, unavailable: 0 };
+  for (const provider of providers) {
+    const health = providerHealth(provider, now);
+    counts[health === "live" && isRelayed(provider) ? "remote" : health] += 1;
+  }
   return {
     ...counts,
-    text: (["live", "stale", "unavailable"] as const)
+    text: (["live", "remote", "stale", "unavailable"] as const)
       .filter((health) => counts[health] > 0)
       .map((health) => `${counts[health]} ${health}`)
       .join(" · "),
@@ -106,6 +109,7 @@ export function providerStateLabel(provider: Provider, now = Date.now()) {
   switch (provider.state) {
     case "ready":
       if (isProviderStale(provider, now)) return "Data stale";
+      if (isRelayed(provider)) return "Remote snapshot";
       return provider.sourceKind === "manual" ? "Manual snapshot" : "Live";
     case "needs_configuration":
       return provider.sourceKind === "manual" ? "Awaiting entry" : "Needs setup";

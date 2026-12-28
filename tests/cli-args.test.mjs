@@ -639,6 +639,7 @@ test("burnrings inspect-outbound exposes help, human-readable audit output, and 
   assert.equal(parsed.audit.hostnames, 0);
   assert.equal(parsed.audit.rawSessionIds, 0);
   assert.equal(parsed.dryRunPayload.destination, "https://league-api.sailinglabs.ai/v1/sync/push");
-  assert.deepEqual(parsed.dryRunPayload.body, { dailyUsage: [], quotaHourly: [] });
+  const deviceLabel = { darwin: "macOS Device", linux: "Linux Device", win32: "Windows Device" }[process.platform] ?? "My Device";
+  assert.deepEqual(parsed.dryRunPayload.body, { dailyUsage: [], quotaHourly: [], deviceLabel });
   assert.deepEqual(parsed.recentUploads, []);
 });

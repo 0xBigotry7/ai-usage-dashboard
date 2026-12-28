@@ -2,6 +2,8 @@ import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { cardFromSnapshot, defaultAgyQuotaPath } from "./agy-statusline.mjs";
+import { estimateClaudeSessionLogTokenEstimates } from "./claude-session-log.mjs";
+import { estimateLocalCliTokenEstimates, preferredLocalTokenUsage } from "./local-token-logs.mjs";
 import { orcaAntigravity } from "./orca-antigravity.mjs";
 import { readGrokCache } from "./grok-cache.mjs";
 import { normalizeAntigravityUsage } from "./providers/antigravity.mjs";
@@ -11,6 +13,10 @@ import { normalizeKimiUsage, withQuotaEstimate } from "./providers/kimi.mjs";
 import { toIsoTime } from "./shared.mjs";
 
 export { readGrokCache };
+
+export function grokCacheDirectory(env) {
+  return join(env.HOME || homedir(), "Library/Application Support/Grok Bot/sand-client-persistence");
+}
 
 async function snapshot(path, maxSize = 256 * 1024) {
   if (!path) return null;
@@ -27,8 +33,7 @@ async function localReading(id, env, now, extraAccount) {
     case "claude": return readClaudeStatusLine(env, now);
     case "grok": {
       if (extraAccount) return null;
-      const dir = join(env.HOME || homedir(), "Library/Application Support/Grok Bot/sand-client-persistence");
-      return readGrokCache(dir, now);
+      return readGrokCache(grokCacheDirectory(env), now);
     }
     case "antigravity":
     case "kimi": {
@@ -54,6 +59,29 @@ async function localReading(id, env, now, extraAccount) {
   }
 }
 
+// Reading quotas and counting tokens are independent. Never give an extra
+// account the default account's logs. Codex already reads both in one pass.
+async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
+  const { id } = adapter;
+  let logs;
+  if (id === "claude" && (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim())) {
+    logs = await estimateClaudeSessionLogTokenEstimates(env, now);
+  } else if ((id === "kimi" || id === "antigravity") && !extraAccount) {
+    logs = await estimateLocalCliTokenEstimates(id, env, { now, windows: reading?.windows });
+  }
+  if (!logs?.length) return reading;
+  const card = reading ?? {
+    id, name: adapter.name, shortName: adapter.shortName, accent: adapter.accent,
+    state: "ready", updatedAt: new Date(now).toISOString(), windows: [],
+    source: `Local ${adapter.name} session logs`, sourceKind: "session_logs",
+    balance: null, plan: null, message: null,
+  };
+  return {
+    ...card, tokenUsage: preferredLocalTokenUsage(logs),
+    tokenEstimates: [...logs, ...(card.tokenEstimates ?? [])],
+  };
+}
+
 // Only the supplied active callback can enter the refresh coordinator.
 // A forced refresh still observes the policy, including the freshness test.
 export async function collectByMethod(adapter, method, env, active, now = Date.now(), extraAccount = false) {
@@ -64,7 +92,11 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const local = await localReading(adapter.id, env, now, extraAccount).catch(() => null);
   const windows = local?.windows.filter(w => Number.isFinite(w.usedPercent) &&
     (!w.resetsAt || Date.parse(w.resetsAt) > now)) ?? [];
-  const reading = windows.length ? { ...local, windows } : null;
+  let reading = windows.length ? { ...local, windows } : null;
+  if (method === "passive") {
+    if (local?.sourceKind === "session_logs" && local.tokenEstimates?.length) reading ??= local;
+    reading = await withPassiveLogs(adapter, reading, env, now, extraAccount).catch(() => reading);
+  }
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   if (reading && Number.isFinite(readAt) && readAt <= now && now - readAt <= ttl) return [reading];

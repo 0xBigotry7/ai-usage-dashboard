@@ -11,6 +11,7 @@ import { scan, serveLeague } from '../collector/league/route.mjs';
 import {
   merge,
   modelBucket,
+  sources,
   periods,
   submission,
   summarize,
@@ -288,6 +289,44 @@ test('A public profile cannot turn its text round or claim a time that has not b
   assert.deepEqual([json.user.displayName, json.user.createdAt, json.updatedAt], ['Admin', null, null]);
   assert.deepEqual(json.modelUsage, [{ model: 'gpt-5.5', tokens: 10, cost: null, percentage: null }]);
   assert.deepEqual([json.devices[0].displayName, json.devices[0].lastSubmittedAt], ['gnp.exe', null]);
+});
+
+test('BurnBoard offers every scan source exactly once, with no logs selected by default', async () => {
+  const html = await readFile(new URL('../collector/league/index.html', import.meta.url), 'utf8');
+  const picker = html.match(/<section id="choose">([\s\S]*?)<\/section>/)[1];
+  const inputs = [...picker.matchAll(/<input\b[^>]*>/g)].map(([tag]) => tag);
+  for (const id of Object.keys(sources)) {
+    const matches = inputs.filter((tag) => tag.includes(`id="${id}"`));
+    assert.equal(matches.length, 1, id);
+    assert.match(matches[0], /type="checkbox"/);
+    assert.doesNotMatch(matches[0], /\bchecked\b|\bdisabled\b/);
+  }
+});
+
+test('All BurnBoard scan routes read locally and respect the OpenCode provider switch', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'burnboard-scans-'));
+  const keys = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'KIMI_CODE_HOME', 'XDG_DATA_HOME',
+    'GEMINI_CLI_HOME', 'QWEN_HOME', 'COMMANDCODE_HOME', 'USAGE_HUB_DISABLE_PROVIDERS'];
+  const before = new Map(keys.map((key) => [key, process.env[key]]));
+  t.after(async () => {
+    for (const [key, value] of before) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  for (const key of keys) delete process.env[key];
+  process.env.HOME = process.env.USERPROFILE = home;
+  const local = (id) => leagueRoute('scan/' + id, () => assert.fail('A scan asked a public service'));
+  for (const id of Object.keys(sources)) {
+    const { status, json } = await local(id);
+    assert.equal(status, 200, id);
+    assert.deepEqual(json.rows, [], id);
+  }
+  for (const id of ['opencode-local', 'opencode']) {
+    process.env.USAGE_HUB_DISABLE_PROVIDERS = id;
+    assert.equal((await local('opencode')).status, 403, id);
+  }
 });
 
 test('A League scan reads every account of the source and names no account', async (t) => {

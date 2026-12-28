@@ -539,7 +539,10 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
           </small>
         </article>
 
-        <article className="value-telemetry__tile value-telemetry__tile--payback">
+        <article
+          className="value-telemetry__tile value-telemetry__tile--payback"
+          title="This calendar month on this device. Only plans with a known fee and fully priced logs count."
+        >
           <div className="value-telemetry__tile-head">
             <span>Plan payback</span>
           </div>
@@ -557,7 +560,7 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
           <small>
             {hasPayback
               ? `${usageDisplay} value vs ${paidDisplay}/mo`
-              : "No monthly plan cost configured"}
+              : "No plan with priced usage this month"}
           </small>
         </article>
 

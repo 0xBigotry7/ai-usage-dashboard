@@ -48,6 +48,7 @@ struct UsagePayload: Decodable {
     let skippedProviderCount: Int
     // How often the collector makes a round. An older one does not say.
     let pollIntervalMs: Double?
+    let historyDays: Int?
     // Why the collector reads no source, while it cannot read its settings.
     let collectorMessage: String?
 
@@ -60,6 +61,7 @@ struct UsagePayload: Decodable {
 
     private struct Collector: Decodable {
         let pollIntervalMs: Double?
+        let historyDays: Int?
         let message: String?
     }
 
@@ -68,6 +70,7 @@ struct UsagePayload: Decodable {
         generatedAt = try container.decodeIfPresent(String.self, forKey: .generatedAt)
         branding = try? container.decodeIfPresent(UsageBranding.self, forKey: .branding)
         let collector = try? container.decodeIfPresent(Collector.self, forKey: .collector)
+        historyDays = collector?.historyDays
         pollIntervalMs = collector?.pollIntervalMs
         collectorMessage = collector?.message
         let decoded = try container.decode(
@@ -132,7 +135,8 @@ struct UsageProvider: Decodable, Identifiable {
     var lastObservation: Bool { isStale || olderReading }
 
     var olderReading: Bool {
-        guard let updatedDate, attentionAfterSeconds != nil else { return false }
+        guard let updatedDate, let attentionAfterSeconds else { return false }
+        if sourceKind == "remote_snapshot" { return Date().timeIntervalSince(updatedDate) > attentionAfterSeconds }
         return Date().timeIntervalSince(updatedDate) > defaultStaleInterval
     }
 
@@ -363,6 +367,7 @@ final class UsageStore: ObservableObject {
     // cards still have something to show after a relaunch.
     private var lastPayload: Data?
     // The collector's own interval between rounds, from its latest answer.
+    private(set) var historyDays: Int?
     private var pollIntervalMs: Double?
     private let defaults = UserDefaults.standard
     private var sentQuotaAlerts = QuotaAlertLog()
@@ -644,6 +649,7 @@ final class UsageStore: ObservableObject {
             providers = payload.providers
             ResetFeed.shared.refreshRecoveriesIfDue()
             branding = payload.branding
+            historyDays = payload.historyDays
             pollIntervalMs = payload.pollIntervalMs
             // Stays nil until the collector has finished its first cycle.
             lastUpdated = parseISO8601(payload.generatedAt)
@@ -1033,21 +1039,6 @@ final class UsageStore: ObservableObject {
     }
 }
 
-// Applies a privacy & network mode consistently: Local Only turns off
-// NextReset, hides BurnBoard, and pauses Cloud Sync auto-sync if connected.
-@MainActor
-func applyPrivacyNetworkMode(
-    _ mode: PrivacyNetworkMode,
-    defaults: UserDefaults = .standard,
-    setResetFeed: ((Bool) -> Void)? = nil,
-    pauseCloudSyncIfConnected: (() -> Void)? = nil
-) {
-    mode.apply(to: defaults, setResetFeed: setResetFeed)
-    if mode == .localOnly {
-        pauseCloudSyncIfConnected?()
-    }
-}
-
 // Where the panel is shown: under the menu bar item, or as the dashboard window.
 enum PanelStyle {
     case popover, window
@@ -1133,7 +1124,7 @@ private struct MenuBarPanel: View {
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
     private var currentPrivacyMode: PrivacyNetworkMode {
-        PrivacyNetworkMode(rawValue: onboardingModeRaw) ?? .localAndFeeds
+        PrivacyNetworkMode(rawValue: onboardingModeRaw) ?? .localOnly
     }
     private var showingOnboarding: Bool {
         style == .window && (page == .onboarding || PrivacyNetworkMode.needsOnboarding(storedRaw: onboardingModeRaw, isDemo: isDemo))
@@ -1150,28 +1141,33 @@ private struct MenuBarPanel: View {
             || NotchMode.stored(notchModePlainRaw, notched: false, legacy: notchModeLegacy) != .off
     }
 
+    @AppStorage(NetworkConsent.vendorKey) private var vendorQueries = false
+    @State private var policyIssue = false
+
+    private func publishConsent(_ mode: PrivacyNetworkMode, vendors: Bool) -> Bool {
+        guard !isDemo else { return false }
+        do {
+            try NetworkConsent(mode, vendors: vendors).save()
+            policyIssue = false
+            return true
+        } catch {
+            policyIssue = true
+            return false
+        }
+    }
+
     private func applyPrivacyMode(_ mode: PrivacyNetworkMode) {
-        guard !isDemo else { return }
+        guard publishConsent(mode, vendors: vendorQueries) else { return }
+        if mode == .localOnly { vendorQueries = false }
         applyPrivacyNetworkMode(
             mode,
-            defaults: .standard,
-            setResetFeed: { enabled in
-                ResetFeed.shared.setEnabled(enabled)
-            },
+            setResetFeed: { ResetFeed.shared.setEnabled($0) },
             pauseCloudSyncIfConnected: {
-                Task {
-                    if !cloudSync.hasLoadedStatus {
-                        await cloudSync.refreshStatus()
-                    }
-                    if cloudSync.status.connected && cloudSync.status.autoSync {
-                        await cloudSync.updatePreferences(
-                            autoSync: false,
-                            autoPublishLeague: cloudSync.status.autoPublishLeague
-                        )
-                    }
-                }
+                Task { await cloudSync.pause() }
             }
         )
+        if mode == .localOnly { Updater.shared.stop() } else { Updater.shared.start() }
+        Task { await store.refresh(collect: true) }
         onboardingModeRaw = mode.rawValue
         leagueEnabled = mode.enablesLeague
         if !mode.enablesLeague {
@@ -1291,9 +1287,6 @@ private struct MenuBarPanel: View {
                         .padding(.vertical, 36)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .task {
-                    await cloudSync.refreshStatus()
-                }
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     if showsSidebar {
@@ -1721,6 +1714,19 @@ private struct MenuBarPanel: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            if !store.collectionStopped, store.lastUpdated != nil {
+                HStack {
+                    Button(tr("Sources")) {
+                        if style == .window { settingsSection = .sources; page = .settings }
+                        else { store.openWindow(at: .settings, section: .sources) }
+                    }
+                    Button(tr("Sync & Privacy")) {
+                        if style == .window { settingsSection = .sync; page = .settings }
+                        else { store.openWindow(at: .settings, section: .sync) }
+                    }
+                }
+                .controlSize(.small)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 34)
@@ -1855,7 +1861,13 @@ private struct MenuBarPanel: View {
                     }
                 }
             }
-            SettingsGroup(tr("Updates")) { UpdateSettings() }
+            SettingsGroup(tr("Updates")) {
+                if currentPrivacyMode == .localOnly {
+                    Button(tr("Manage in Sync & Privacy")) { settingsSection = .sync }
+                } else {
+                    UpdateSettings()
+                }
+            }
             AboutLine(store: store)
 
         case .display:
@@ -1951,8 +1963,21 @@ private struct MenuBarPanel: View {
                         openInspector: { showOutboundInspectorSheet = true }
                     )
                 }
+                if policyIssue { SettingsIssue(tr("Could not save the private connection settings.")) }
                 if currentPrivacyMode != .localOnly {
                     SettingsGroup(tr("Online features")) {
+                        SettingsRow(tr("Allow provider queries")) {
+                            Toggle(tr("Allow provider queries"), isOn: Binding(
+                                get: { vendorQueries },
+                                set: { value in
+                                    guard publishConsent(currentPrivacyMode, vendors: value) else { return }
+                                    vendorQueries = value
+                                    Task { await store.refresh(collect: true) }
+                                }
+                            )).disabled(isDemo)
+                        }
+                        Text(tr("Allows enabled sources to run their CLI or contact their provider for live quotas. Passive sources stay local."))
+                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         ResetFeedToggle(stopped: store.collectionStopped)
                         Divider().opacity(0.45).padding(.vertical, 2)
                         SettingsRow(tr("Show BurnBoard in sidebar")) {
@@ -1969,14 +1994,14 @@ private struct MenuBarPanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if currentPrivacyMode == .cloudSync || cloudSync.status.connected {
+                if currentPrivacyMode == .cloudSync {
                     SettingsGroup(tr("Cloud Sync & Multi-Device")) {
-                        CloudSyncSettingsView(client: cloudSync, localOnlyActive: currentPrivacyMode == .localOnly)
+                        CloudSyncSettingsView(client: cloudSync)
                     }
                 }
             }
             .task {
-                if !isDemo, !cloudSync.hasLoadedStatus {
+                if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
                     await cloudSync.refreshStatus()
                 }
             }
@@ -4178,6 +4203,7 @@ func collectorEnvironment(_ inherited: [String: String], nodeURL: URL, ownerPID:
         "USAGE_HUB_PORT": String(collectorPort),
         // Lets the collector stop itself if this app is killed without the
         // chance to stop it, so a later launch never adopts stale code.
+        "USAGE_HUB_DESKTOP": "1",
         "USAGE_HUB_OWNER_PID": String(ownerPID),
     ]) { _, bundledValue in bundledValue }
 }
@@ -4393,7 +4419,14 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 self?.showDashboard()
             }
             // Collecting switched off stays off: the collector isn't started.
-            if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
+            do {
+                try NetworkConsent(PrivacyNetworkMode.stored() ?? .localOnly,
+                                   vendors: UserDefaults.standard.bool(forKey: NetworkConsent.vendorKey)).save()
+                if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
+            } catch {
+                DesktopPreferences.shared.issue = tr("Could not save the private connection settings.")
+                store.setCollecting(false)
+            }
         }
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
             AppAppearance.applyStored()
@@ -4401,7 +4434,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             if !Updater.shared.reopenedByItself { showDashboard() }
             updateMenuVisibility()
             DesktopPreferences.shared.shareLanguageWithWidget()
-            Updater.shared.start()
+            if NetworkConsent.allowsFeeds { Updater.shared.start() }
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     AppAppearance.applyStored()

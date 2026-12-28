@@ -286,6 +286,7 @@ export class HistoryStore {
           resets_at TEXT,
           captured_at TEXT NOT NULL,
           capture_bucket INTEGER NOT NULL,
+          local_observation TEXT,
           UNIQUE(provider_id, window_id, capture_bucket)
         );
         CREATE INDEX IF NOT EXISTS usage_history_time_idx
@@ -298,6 +299,12 @@ export class HistoryStore {
           unit TEXT
         );
       `);
+      // Old rows carry no proof of origin. Keep them locally, including on
+      // upgrade. A v1.2.1 writer can still update a five-minute bucket after
+      // rollback, so eligibility is bound to the exact observation time.
+      if (!this.database.prepare("PRAGMA table_info(usage_history)").all().some(c => c.name === "local_observation")) {
+        this.database.exec("ALTER TABLE usage_history ADD COLUMN local_observation TEXT");
+      }
       // WAL mode may just have created -wal and -shm siblings; restrict them too.
       tightenDatabasePermissions(dbPath);
       // The collector looks every minute and a row covers five, so most saves
@@ -306,17 +313,19 @@ export class HistoryStore {
       this.insert = this.database.prepare(`
         INSERT INTO usage_history (
           provider_id, window_id, used_percent, used_value, limit_value,
-          remaining_value, resets_at, captured_at, capture_bucket
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          remaining_value, resets_at, captured_at, capture_bucket, local_observation
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(provider_id, window_id, capture_bucket) DO UPDATE SET
           used_percent = excluded.used_percent,
           used_value = excluded.used_value,
           limit_value = excluded.limit_value,
           remaining_value = excluded.remaining_value,
           resets_at = excluded.resets_at,
-          captured_at = excluded.captured_at
+          captured_at = excluded.captured_at,
+          local_observation = excluded.local_observation
         WHERE excluded.captured_at >= captured_at AND (
-          used_percent IS NOT excluded.used_percent
+          (local_observation IS captured_at) != (excluded.local_observation IS NOT NULL)
+          OR used_percent IS NOT excluded.used_percent
           OR used_value IS NOT excluded.used_value
           OR limit_value IS NOT excluded.limit_value
           OR remaining_value IS NOT excluded.remaining_value
@@ -642,11 +651,14 @@ export class HistoryStore {
       const cached = ["remote_snapshot", "local_cache", "session_log", "status_line"].includes(provider.sourceKind);
       if (cached && !(observed <= end)) continue;
       const providerTime = observed <= end ? observed : end;
+      const own = !provider.id.includes("--") && !provider.accountKey && !provider.accountSlot &&
+        provider.sourceKind !== "remote_snapshot" && provider.sourceKind !== "manual";
       for (const window of Array.isArray(provider.windows) ? provider.windows : []) {
         if (typeof window?.id !== "string" || !window.id || window.id === BALANCE_WINDOW_ID) continue;
         const time = window.updatedAt == null ? providerTime : quotaTimestamp(window.updatedAt);
         if (!(start <= time && time <= end)) continue;
         const reset = quotaTimestamp(window.resetsAt);
+        const capturedIso = new Date(time).toISOString();
         this.insert.run(
           provider.id,
           window.id,
@@ -655,8 +667,9 @@ export class HistoryStore {
           finiteOrNull(window.limit),
           finiteOrNull(window.remaining),
           Number.isFinite(reset) ? new Date(reset).toISOString() : null,
-          new Date(time).toISOString(),
+          capturedIso,
           Math.floor(time / 300_000),
+          own ? capturedIso : null,
           null,
         );
       }
@@ -674,6 +687,7 @@ export class HistoryStore {
           null,
           capturedIso,
           Math.floor(providerTime / 300_000),
+          own ? capturedIso : null,
           unit,
         );
         if (saved) this.saveUnit.run(saved.id, capturedIso, unit);

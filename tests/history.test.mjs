@@ -212,3 +212,33 @@ test("HistoryStore restricts usage.db and WAL/SHM sibling permissions to 0600", 
   t.after(() => reopened.close());
   assert.equal(statSync(dbFile).mode & 0o777, 0o600);
 });
+
+test("an upgraded history keeps old samples private and binds origin to the exact observation", t => {
+  const dir = mkdtempSync(join(tmpdir(), "burnrings-origin-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "usage.db");
+  const old = new HistoryStore(file);
+  old.save([card("codex", now, [week(43)])], current);
+  old.database.exec("ALTER TABLE usage_history DROP COLUMN local_observation");
+  old.close();
+  const history = new HistoryStore(file);
+  t.after(() => history.close());
+  const eligible = () => history.database.prepare(
+    "SELECT provider_id FROM usage_history WHERE local_observation = captured_at ORDER BY provider_id",
+  ).all().map(row => row.provider_id);
+  assert.deepEqual(eligible(), []);
+  assert.equal(history.recent(2)[0].usedPercent, 43);
+  history.save([
+    card("codex", now, [week(43)]), balance(5, "USD"),
+    card("grok", now, [week(1)], { sourceKind: "remote_snapshot" }),
+    card("muse", now, [week(5)], { sourceKind: "manual" }),
+    card("codex--work", now, [week(90)], { accountPublish: true }),
+    card("kimi--remote", now, [week(2)]),
+  ], current);
+  assert.deepEqual(eligible(), ["codex", "deepseek"]);
+  history.save([card("codex", now, [week(43)], { sourceKind: "remote_snapshot" })], current);
+  assert.deepEqual(eligible(), ["deepseek"]);
+  history.database.prepare("UPDATE usage_history SET captured_at = ? WHERE provider_id = 'deepseek'").run(iso(now + minute));
+  assert.deepEqual(eligible(), []);
+  assert.equal(history.database.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+});

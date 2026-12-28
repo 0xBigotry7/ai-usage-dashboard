@@ -165,7 +165,7 @@ struct OnboardingView: View {
     let onCancel: (() -> Void)?
 
     init(
-        initialSelection: PrivacyNetworkMode = .localAndFeeds,
+        initialSelection: PrivacyNetworkMode = .localOnly,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
         isReopening: Bool = false,
         onComplete: @escaping (PrivacyNetworkMode) -> Void,

@@ -123,7 +123,7 @@ func readSourceEvents(keeping limit: Int = 6) -> [String: [SourceEvent]] {
 // pattern and that format have to change together.
 func parseSourceEvents(_ log: String, keeping limit: Int = 6) -> [String: [SourceEvent]] {
     let pattern = try! NSRegularExpression(
-        pattern: #"^\[source\] (\S+) ([a-z0-9-]+): (started as|now) ([a-z_]+), (reading|no reading), via (.*)$"#
+        pattern: #"^\[source\] (\S+) ([a-z0-9-]+): (started as|now) ([a-z_]+), (reading|balance|no reading), via (.*)$"#
     )
     let fractional = ISO8601DateFormatter()
     fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -145,7 +145,7 @@ func parseSourceEvents(_ log: String, keeping limit: Int = 6) -> [String: [Sourc
         }
         number += 1
         let event = SourceEvent(id: number, date: date, started: group(3) == "started as", state: group(4),
-                                reading: group(5) == "reading", via: via, note: note)
+                                reading: group(5) != "no reading", via: via, note: note)
         let id = group(2)
         if let last = events[id]?.last, last.state == event.state, last.reading == event.reading,
            last.via == event.via, last.note == event.note { continue }
@@ -225,7 +225,14 @@ struct SourcesPage: View {
     }
 
     private var commandLines: [SourceSetup] { inCardOrder(preferences.catalog.filter { $0.fields.contains { $0.kind == "executable" } }) }
-    private var keyed: [SourceSetup] { inCardOrder(preferences.catalog.filter { $0.fields.contains { $0.kind == "secret" } }) }
+    private var keyed: [SourceSetup] {
+        inCardOrder(preferences.catalog.filter { source in
+            source.fields.contains { $0.kind == "secret" } && !source.fields.contains { $0.kind == "executable" }
+        })
+    }
+    private var logSources: [SourceSetup] {
+        inCardOrder(preferences.catalog.filter { !$0.fields.isEmpty && $0.fields.allSatisfy { $0.kind == "directory" } })
+    }
     private var manual: [SourceSetup] { preferences.catalog.filter { $0.fields.contains { $0.kind == "snapshot" } } }
 
     // A key source with a key, or with a reading, gets a line of its own;
@@ -252,12 +259,14 @@ struct SourcesPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             collector
-            Text(tr("Signing in is left to each provider's own command line: this app never handles a token and has no sign-in of its own. A key you enter is kept in a settings file only you can read, and is never shown back."))
+            Text(tr("Provider keys stay in your private settings. Cloud sign-in is optional. Manage live queries in Sync & Privacy."))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 4)
-            group(tr("Official command lines"), tr("The app finds each one and reads its version."))
+            group(tr("Official command lines"), tr("Version checks require provider queries."))
             plate { lines(commandLines) }
+            group(tr("Local session logs"), tr("Token counts only"))
+            plate { lines(logSources) }
             group(tr("API keys"), tr("These services have no command line that reports usage."))
             plate {
                 lines(keyed.filter(inUse))
@@ -316,7 +325,8 @@ struct SourcesPage: View {
             },
             health.stopped ? nil : store.lastUpdated.map { tr("round done at %@", $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale))) },
             health.stopped ? nil : tr("every 60 seconds"),
-            tr("history kept 31 days"),
+            tr("31 days of raw history, then hourly"),
+            store.historyDays.map { tr("Retention limit: %d days", $0) },
         ].compactMap { $0 }
         return HStack(spacing: 10) {
             Circle().fill(health.color).frame(width: 8, height: 8)

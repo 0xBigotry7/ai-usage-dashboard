@@ -169,8 +169,8 @@
           </section>
           <section id="method" hidden>
             <h3 data-zh="如何解读这张卡片">How to read this card</h3>
-            <p data-zh="只统计 Codex 的累计差值和 Claude Code 的消息计数。缓存读取和写入各计一次。推理已包含在输出里。未知的构成保持未知。不把额度百分比换算成 Token。">
-              Codex cumulative deltas and Claude Code message counters only.
+            <p data-zh="只统计所选工具的本地日志。缓存读取和写入各计一次。推理已包含在输出里。未知的构成保持未知。不把额度百分比换算成 Token。">
+              Only local logs from selected tools count.
               Cache reads and writes count once. Reasoning is already in output.
               Unknown splits stay unknown. No quota percentages are converted
               into tokens.
@@ -190,7 +190,7 @@
             </p>
             <details>
               <summary data-zh="价目表 · 美元 / 百万 Token">Price sheet · USD per million</summary>
-              <pre id="rates"></pre>
+              <pre id="rates" tabindex="0"></pre>
               <a
                 target="_blank"
                 rel="noreferrer"
@@ -280,8 +280,12 @@
         ><label><input type="checkbox" id="claude" /> <span data-zh="Claude Code 会话">Claude Code sessions</span></label
         ><label><input type="checkbox" id="kimi" /> <span data-zh="Kimi Code 会话">Kimi Code sessions</span></label
         ><label><input type="checkbox" id="antigravity" /> <span data-zh="Antigravity CLI 会话">Antigravity CLI sessions</span></label
+        ><label><input type="checkbox" id="opencode" /> <span data-zh="OpenCode 会话">OpenCode sessions</span></label
+        ><label><input type="checkbox" id="gemini-cli" /> <span data-zh="Gemini CLI 会话">Gemini CLI sessions</span></label
+        ><label><input type="checkbox" id="qwen-code" /> <span data-zh="Qwen Code 会话">Qwen Code sessions</span></label
+        ><label><input type="checkbox" id="command-code" /> <span data-zh="Command Code 会话">Command Code sessions</span></label
         ><label><input type="checkbox" id="fullHistory" /> <span data-zh="包括所有保留下来的日志">Include all retained logs</span></label
-        ><label><input type="checkbox" id="keepHistory" checked /> <span data-zh="在运行采集器的设备上保存每日统计和经哈希的会话标识">Keep daily counters and hashed session keys on the collector device</span></label>
+        ><label><input type="checkbox" id="keepHistory" /> <span data-zh="在运行采集器的设备上保存每日统计和经哈希的会话标识">Keep daily counters and hashed session keys on the collector device</span></label>
         <div class="row">
           <button id="read" class="primary" data-zh="读取所选日志">Read selected logs</button
           ><button id="eraseHistory" data-zh="删除所选工具已保存的历史…">Delete saved history for selected tools…</button>

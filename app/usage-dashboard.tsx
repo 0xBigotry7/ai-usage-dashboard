@@ -240,18 +240,6 @@ export function UsageDashboard({
                 hosted={hosted}
               />
 
-              <TokenOverview
-                providers={visibleProviders}
-                loading={!data && !failure}
-                remote={hosted}
-                now={now}
-              />
-
-              <ValueTelemetryBar
-                hosted={hosted}
-                refreshKey={data?.generatedAt ?? null}
-              />
-
               <ConnectionAlert failure={failure} hosted={hosted} retrying={refreshing} onRetry={refresh} />
 
               {/* With only prepaid sources on screen the grid has nothing to
@@ -281,6 +269,22 @@ export function UsageDashboard({
               ) : null}
 
               <BalanceStrip providers={prepaidProviders} now={now} />
+
+              {visibleProviders.length > 0 && (
+                <>
+                  <TokenOverview
+                    providers={visibleProviders}
+                    loading={!data && !failure}
+                    remote={hosted}
+                    now={now}
+                  />
+
+                  <ValueTelemetryBar
+                    hosted={hosted}
+                    refreshKey={data?.generatedAt ?? null}
+                  />
+                </>
+              )}
 
               </>}
               <DashboardFooter

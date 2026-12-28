@@ -234,6 +234,7 @@ let collectorMessageFormats = [
     "This key has no spending limit. Spent this month: $%@.",
     "Cloud view-code verification returned HTTP %@",
     "Cloud snapshot returned HTTP %@",
+    "Local %@ session logs",
     "%@ and local logs",
     "%@ contains invalid characters. Re-copy the value without spaces or line breaks.",
     "%@ contains invalid characters.",

@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { Agent, request } from "node:http";
 import { connect, createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createPolicyReader, policyFile } from "../collector/network-policy.mjs";
 import { escapeHtml, localInputDate } from "../collector/muse-form.mjs";
 
 // The collector as it really runs: its own process, with a home directory that
@@ -31,7 +32,7 @@ async function startCollector(t, { desktop, settings = desktop && JSON.stringify
   if (settings) await writeFile(join(home, ".usage-hub", "desktop-connections.json"), settings);
   const port = await freePort();
   const child = spawn(process.execPath, ["--import", closedLid, serverPath], {
-    env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse", ...env },
+    env: { HOME: home, PATH: process.env.PATH, TEST_FETCH_LOG: join(home, "requests.log"), USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse", ...env },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   t.after(async () => {
@@ -450,4 +451,81 @@ test("collector exits cleanly and immediately on IPC disconnect even when stdout
   const [code] = await exited;
   assert.equal(code, 0);
   assert.ok(performance.now() - startedDisconnect < 1_500, "IPC disconnect should trigger immediate shutdown");
+});
+
+test("standalone settings remain available, managed policies never widen on file loss or invalid data", async t => {
+  const home = await mkdtemp(join(tmpdir(), "burnrings-policy-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, ".usage-hub"));
+  const env = { HOME: home };
+  const read = createPolicyReader(env);
+  const file = policyFile(env);
+  const offline = { feeds: false, vendors: false, cloud: false };
+  assert.deepEqual(read(), { feeds: true, vendors: true, cloud: true });
+  assert.deepEqual(createPolicyReader({ ...env, USAGE_HUB_DESKTOP: "1" })(), offline);
+  for (const invalid of ["{", "null", '{"mode":"cloudSync"}', '{"version":1,"mode":"later"}']) {
+    await writeFile(file, invalid);
+    assert.deepEqual(read(), offline);
+  }
+  for (const mode of ["localOnly", "localAndFeeds", "cloudSync"]) {
+    for (const vendors of [false, true, "true"]) {
+      await writeFile(file, JSON.stringify({ version: 1, mode, vendors }));
+      assert.deepEqual(read(), {
+        cloud: mode === "cloudSync", feeds: mode !== "localOnly",
+        vendors: vendors === true && mode !== "localOnly",
+      });
+    }
+  }
+  await rm(file);
+  assert.deepEqual(read(), offline);
+});
+
+test("desktop collector gates first launch, provider discovery, feed reads and queued cloud settings", async t => {
+  const settings = JSON.stringify({ version: 1, sources: { kimi: { mode: "on", method: "active" } }, custom: "untouched" });
+  const { home, ask, port } = await startCollector(t, { settings, env: {
+    USAGE_HUB_DESKTOP: "1", USAGE_HUB_PROVIDERS: "kimi,deepseek",
+    KIMI_CODE_API_KEY: "synthetic", DEEPSEEK_API_KEY: "synthetic",
+  } });
+  const file = policyFile({ HOME: home });
+  const setMode = async mode => {
+    await writeFile(file + ".tmp", JSON.stringify({ version: 1, mode, vendors: false }));
+    await rename(file + ".tmp", file);
+  };
+  const requests = join(home, "requests.log");
+  const post = body => ({ method: "POST", headers: {
+    "x-usage-hub-local": "sync", "Content-Type": "application/json",
+  }, body: JSON.stringify(body) });
+  const settingsPath = "/api/cloud-sync/settings";
+  const optIn = { autoSync: true, autoPublishLeaderboard: true, includeQuota: true };
+  const status = async () => JSON.parse((await ask("/api/cloud-sync/status")).text);
+
+  assert.equal((await status()).cloudAllowed, false);
+  await ask("/api/cloud-sync/providers");
+  await ask("/api/sources");
+  assert.equal((await ask(settingsPath, post(optIn))).status, 403);
+  assert.equal((await ask("/league/tokscale/on", {
+    method: "POST", headers: { Origin: "http://127.0.0.1:" + port, "X-League-Local": "scan" },
+  })).status, 403);
+  assert.match((await ask("/league/")).headers["content-security-policy"], /connect-src 'self';/);
+  assert.equal(existsSync(requests), false);
+
+  await setMode("cloudSync");
+  assert.equal((await ask(settingsPath, post(optIn))).status, 200);
+  assert.equal((await status()).autoSync, true);
+  await ask("/api/cloud-sync/providers");
+  assert.equal(await readFile(requests, "utf8"), "/v1/auth/providers\n");
+
+  await setMode("localAndFeeds");
+  assert.equal((await ask(settingsPath, post(optIn))).status, 403);
+  await ask("/api/cloud-sync/providers");
+  for (let attempt = 0; attempt < 60 && (await status()).autoSync; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const paused = await status();
+  for (const key of Object.keys(optIn)) assert.equal(paused[key], false, key);
+  assert.deepEqual(JSON.parse((await ask("/league/network")).text), { feeds: true, cloud: false });
+  await setMode("localOnly");
+  await ask("/api/cloud-sync/providers");
+  assert.equal(await readFile(requests, "utf8"), "/v1/auth/providers\n");
+  assert.equal(await readFile(join(home, ".usage-hub", "desktop-connections.json"), "utf8"), settings);
 });

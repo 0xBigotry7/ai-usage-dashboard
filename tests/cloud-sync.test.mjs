@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,10 +14,14 @@ import {
   handleCloudSyncRequest,
   mergeCloudAndLocalRows,
   normalizeCloudSyncOrigin,
+  remoteQuotaProviders,
   sanitizeDailyUsageRows,
   sanitizeQuotaHourlyRows,
 } from '../collector/cloud-sync.mjs';
 import { summarize } from '../collector/league/stats.mjs';
+import { retainHistory } from '../collector/league/history.mjs';
+import { createHistoryStore } from '../collector/history.mjs';
+import { buildOutboundInspection } from '../collector/outbound-inspector.mjs';
 import worker from '../league/worker.mjs';
 
 function createWorkerFetchHarness() {
@@ -227,11 +231,11 @@ test('Strict allowlist sanitizer strips prompts, paths, keys, hostnames, and pri
     reasoningTokens: 400,
   });
 
-  // Quota sanitizer strips account suffix (--work), downsamples hourly keeping latest, drops out-of-range.
+  // Keep the latest primary reading without ever folding in another account.
   const quota = sanitizeQuotaHourlyRows(
     [
       {
-        providerId: 'claude--work',
+        providerId: 'claude',
         windowId: '5h',
         usedPercent: 20,
         capturedAt: '2026-12-20T10:05:00.000Z',
@@ -239,7 +243,7 @@ test('Strict allowlist sanitizer strips prompts, paths, keys, hostnames, and pri
         hostname: 'secret.local',
       },
       {
-        providerId: 'claude--work',
+        providerId: 'claude',
         windowId: '5h',
         usedPercent: 48.5,
         capturedAt: '2026-12-20T10:55:00.000Z',
@@ -331,9 +335,10 @@ test('Multi-device cloud sync lifecycle via loopback HTTP handler + real Worker 
 
   const srv1 = await startLoopbackServer(t, () => ({
     client: client1,
+    allowedOrigins: new Set(['http://localhost:3000']),
     readLocalLeagueRows: async () => device1LocalRows,
     readLocalQuotaHourly: async () => [
-      { providerId: 'claude--personal', windowId: '5h', usedPercent: 28, capturedAt: capturedIso },
+      { providerId: 'claude', windowId: '5h', usedPercent: 28, capturedAt: capturedIso },
     ],
   }));
   const srv2 = await startLoopbackServer(t, () => ({
@@ -373,6 +378,16 @@ test('Multi-device cloud sync lifecycle via loopback HTTP handler + real Worker 
     body: '{}',
   });
   assert.equal(foreignPost.status, 403);
+
+  const untrustedPort = await fetch(`${srv1.baseUrl}/api/cloud-sync/settings`, {
+    method: 'POST',
+    headers: { Origin: 'http://localhost:9300', [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE },
+    body: '{}',
+  });
+  assert.equal(untrustedPort.status, 403);
+  assert.equal(untrustedPort.headers.get('access-control-allow-origin'), null);
+  const ownPort = await fetch(`${srv1.baseUrl}/api/cloud-sync/status`, { headers: { Origin: srv1.baseUrl } });
+  assert.equal(ownPort.status, 200);
 
   // 4) Non-loopback peer or Host is rejected directly on handler (403).
   for (const [remoteAddress, host] of [
@@ -840,7 +855,7 @@ test('4-channel auth loopback routes: providers discovery + offline fallback, Go
   assert.equal(googleEx.ok, true);
   assert.equal(googleEx.status.connected, true);
   assert.equal(googleEx.status.provider, 'google');
-  assert.equal(googleEx.status.handle, 'GoogleSyncUser');
+  assert.match(googleEx.status.handle, /^Ringer-[a-f0-9]{12}$/);
   assert.equal(googleEx.status.deviceLabel, 'Mac Studio');
   assert.equal(googleEx.status.avatarUrl, 'https://lh3.googleusercontent.com/a/ACg8ocK_collectorTest=s96-c');
   if (process.platform !== 'win32') {
@@ -849,4 +864,326 @@ test('4-channel auth loopback routes: providers discovery + offline fallback, Go
   const googleStatusText = await (await fetch(`${srvGoogle.baseUrl}/api/cloud-sync/status`)).text();
   assert.ok(!googleStatusText.includes('google.user@gmail.com'));
   assert.ok(!googleStatusText.includes(handoffCode));
+});
+
+async function isolatedCloud(t) {
+  const home = await mkdtemp(join(tmpdir(), 'burnrings-cloud-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const harness = createWorkerFetchHarness();
+  t.after(() => harness.close());
+  return { home, harness };
+}
+
+test('Two clean collectors opt into hourly sync and see distinct remote rings without relaying them', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const now = Date.now();
+  const timestamp = new Date(now);
+  const futureReset = new Date(now + 3600000).toISOString();
+  const makeDevice = async (id, value) => {
+    const env = { HOME: join(home, id) };
+    if (id === 'one') env.USAGE_HUB_DB = join(home, 'custom-history.db');
+    const history = createHistoryStore(env.USAGE_HUB_DB || join(env.HOME, '.usage-hub', 'usage.db'));
+    history.save([
+      { id: 'codex', state: 'ready', windows: [
+        { id: 'weekly', usedPercent: value, resetsAt: futureReset },
+        { id: 'five_hour', usedPercent: 99, resetsAt: new Date(now - 12000).toISOString() },
+      ] },
+      { id: 'kimi', state: 'ready', windows: [{ id: 'weekly', usedPercent: 60 }] },
+    ], new Date(now - 25 * 3600000));
+    history.save([{ id: 'codex', state: 'ready', windows: [
+      { id: 'weekly', usedPercent: value, resetsAt: futureReset },
+      { id: 'five_hour', usedPercent: 99, resetsAt: new Date(now - 12000).toISOString() },
+    ] }], timestamp);
+    history.close();
+    const client = createCloudSyncClient({ env, fetchImpl: harness.fetchImpl, now: () => now });
+    const { baseUrl } = await startLoopbackServer(t, () => ({ client }));
+    async function request(path, body) {
+      const response = await fetch(`${baseUrl}/api/cloud-sync/${path}`, body === undefined ? {} : {
+        method: 'POST',
+        headers: { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.ok(response.ok, `${path} returned ${response.status}`);
+      return response.json();
+    }
+    return { request, client, env };
+  };
+  const first = await makeDevice('one', 22);
+  const second = await makeDevice('two', 84);
+  const handle = 'TwoSyntheticDevices';
+  const { recoveryCode } = await first.request('register', { handle, deviceLabel: 'Test Device' });
+  assert.equal((await first.request('status')).includeQuota, false);
+  assert.equal((await first.request('sync', {})).push.acceptedQuota, 0);
+  await first.request('settings', { includeQuota: true });
+  assert.equal((await first.request('status')).includeQuota, true);
+  const preview = await buildOutboundInspection({ env: first.env, now });
+  const firstSync = await first.request('sync', {});
+  assert.ok(firstSync.push.acceptedQuota > 0);
+  const firstPush = harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).at(-1);
+  assert.equal(JSON.stringify(preview.dryRunPayload.body), firstPush.body);
+  assert.equal(preview.dryRunPayload.bytes, Buffer.byteLength(firstPush.body));
+  assert.equal(preview.dryRunPayload.body.deviceLabel, 'Test Device');
+  await second.request('link', { handle, recoveryCode, deviceLabel: 'Test Device' });
+  assert.equal((await second.request('merged?includeQuota=1')).quotaHourly.length, 0);
+  await second.request('settings', { includeQuota: true });
+  await second.request('sync', {});
+  await first.request('sync', {});
+  await first.request('sync', {});
+  const merged = await first.request('merged?includeQuota=1');
+  const currentHour = Math.floor(now / 3600000);
+  const weekly = merged.quotaHourly.filter(row => row.providerId === 'codex' &&
+    row.hourBucket === currentHour && row.windowId === 'weekly');
+  assert.deepEqual(weekly.map(row => row.usedPercent).sort(), [22, 84]);
+  assert.equal(new Set(weekly.map(row => row.deviceId)).size, 2);
+  assert.equal((await first.request('merged')).quotaHourly, undefined);
+  const local = [{ id: 'codex', windows: [{ id: 'weekly', usedPercent: 22 }] }];
+  const cards = await first.client.withRemoteQuotas(local, now);
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0], local[0]);
+  assert.equal(cards[1].sourceKind, 'remote_snapshot');
+  assert.equal(cards[1].attentionAfterSeconds, 7200);
+  assert.equal(Date.parse(cards[1].updatedAt), currentHour * 3600000);
+  assert.match(cards[1].id, /^codex--cloud[a-f0-9]{12}$/);
+  assert.match(cards[1].name, /Test Device · [a-f0-9]{4}$/);
+  assert.equal(cards[1].windows.length, 1);
+  assert.equal(cards[1].windows[0].used, null);
+  assert.equal(cards[1].windows[0].limit, null);
+  assert.equal(cards[1].windows[0].resetsAt, futureReset);
+  assert.equal(cards[1].gauge.pools[0].rings[0].usedPercent, 84);
+  const otherCards = await second.client.withRemoteQuotas([], now);
+  assert.equal(otherCards[0].windows[0].usedPercent, 22);
+  assert.notEqual(otherCards[0].id, cards[1].id);
+  assert.equal((await first.client.withRemoteQuotas(local, now + 3600000)).length, 1);
+  assert.equal((await first.client.withRemoteQuotas(local, now, { sources: { codex: { mode: 'off' } } })).length, 1);
+  const latest = JSON.parse(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).at(-1).body);
+  assert.ok(!latest.quotaHourly.some(row => row.usedPercent === 84 || row.deviceId));
+  await first.request('settings', { includeQuota: false });
+  assert.equal((await first.client.withRemoteQuotas(local, now)).length, 1);
+  assert.equal((await first.request('sync', {})).push.acceptedQuota, 0);
+});
+
+test('Inspector and upload agree across batches, explicit opt-out and disabled retained sources', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const env = { HOME: home, USAGE_HUB_DISABLE_PROVIDERS: 'opencode-local; gemini-cli' };
+  const client = createCloudSyncClient({ env, fetchImpl: harness.fetchImpl });
+  await client.register({ handle: 'Inspection', deviceLabel: '测试设备' });
+  await client.updateSettings({ includeQuota: true });
+  const dir = join(home, '.usage-hub', 'league-history');
+  await mkdir(dir, { recursive: true });
+  const now = Date.now();
+  const date = new Date(now).toISOString().slice(0, 10);
+  const rows = Array.from({ length: 404 }, (_, i) => ({
+    date, source: 'codex', model: 'other', key: i.toString(16).padStart(32, '0'),
+    total: 11000, cache: 0, output: 0, write: 0,
+  }));
+  await retainHistory('codex', env, { version: 1, rows }, now, true, dir);
+  for (const source of ['opencode', 'gemini-cli', 'qwen-code']) {
+    await retainHistory(source, env, { version: 1, rows: [{ ...rows[0], source }] }, now, true, dir);
+  }
+  const desktopPath = join(home, '.usage-hub', 'desktop-connections.json');
+  await writeFile(desktopPath, JSON.stringify({ version: 1, sources: { 'qwen-code': { mode: 'off' } } }));
+  const readLocalQuotaHourly = () => [
+    { providerId: 'qwen-code', windowId: 'weekly', usedPercent: 13, hourBucket: Math.floor(now / 3600000) },
+    { providerId: 'codex', windowId: 'weekly', usedPercent: 31, hourBucket: Math.floor(now / 3600000) },
+  ];
+  const report = await buildOutboundInspection({ env, now, readLocalQuotaHourly });
+  assert.equal(report.dryRunPayload.dailyUsageCount, 404);
+  assert.equal(report.dryRunPayload.quotaHourlyCount, 1);
+  assert.equal(report.dryRunPayload.body.deviceLabel, '测试设备');
+  assert.equal(report.dryRunPayload.truncated, true);
+  const result = await client.sync({ readLocalQuotaHourly });
+  assert.equal(result.push.acceptedDaily, 404);
+  const sent = harness.requests.filter(r => r.url.endsWith('/v1/sync/push'));
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every(r => r.url === report.dryRunPayload.destination));
+  assert.ok(sent.every(r => !/opencode|gemini-cli|qwen-code/.test(r.body)));
+  assert.deepEqual(report.dryRunPayload.batches.map(b => b.bytes), sent.map(r => Buffer.byteLength(r.body)));
+  assert.deepEqual(report.dryRunPayload.batches.map(b => b.includesDeviceLabel), [true, false]);
+  assert.equal(report.audit.checkedBytes, sent.reduce((sum, r) => sum + Buffer.byteLength(r.body), 0));
+  const explicit = await client.sync({ includeQuota: false, readLocalQuotaHourly: () => assert.fail('unexpected quota read') });
+  assert.equal(explicit.push.acceptedQuota, 0);
+  assert.equal(explicit.pull.quotaCount, 0);
+  assert.ok(!harness.requests.at(-1).url.includes('includeQuota'));
+  const before = harness.requests.length;
+  await writeFile(desktopPath, '{malformed');
+  await assert.rejects(client.sync(), /connection settings/);
+  assert.equal(harness.requests.length, before);
+});
+
+test('Daily preview and push use only the configured primary log root and respect changes', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const env = { HOME: home, USAGE_HUB_PROVIDERS: 'codex' };
+  const dir = join(home, '.usage-hub', 'league-history');
+  const path = join(home, '.usage-hub', 'desktop-connections.json');
+  const now = Date.now();
+  const row = {
+    date: new Date(now).toISOString().slice(0, 10), source: 'codex', model: 'other',
+    key: 'a'.repeat(32), total: 100, cache: 0, output: 0, write: 0,
+  };
+  const primary = join(home, 'main'), secondary = join(home, 'work');
+  const settings = { version: 1, sources: { codex: {
+    mode: 'on', values: { CODEX_HOME: primary },
+    accounts: [{ key: 'work', values: { CODEX_HOME: secondary } }],
+  } } };
+  // The private and former accounts deliberately have larger counters
+  // for the same session. They must be excluded before deduplication.
+  for (const [root, total] of [[primary, 100], [secondary, 200], [join(home, 'old'), 300], [undefined, 400]]) {
+    await retainHistory('codex', { ...env, CODEX_HOME: root }, {
+      version: 1, rows: [{ ...row, total }],
+    }, now, true, dir);
+  }
+  await retainHistory('kimi', env, { version: 1, rows: [{ ...row, source: 'kimi' }] }, now, true, dir);
+  await writeFile(join(dir, 'other.json'), JSON.stringify({ report: { rows: [{ ...row, total: 500 }] } }));
+  await writeFile(path, JSON.stringify(settings));
+  const client = createCloudSyncClient({ env, fetchImpl: harness.fetchImpl });
+  await client.register({ handle: 'Checkpoints', deviceLabel: 'Sync test' });
+  async function verify(expected) {
+    const preview = await buildOutboundInspection({ env, now });
+    const synced = await client.sync();
+    const pushed = JSON.parse(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).at(-1).body);
+    assert.deepEqual(preview.dryRunPayload.body.dailyUsage, pushed.dailyUsage);
+    assert.deepEqual(pushed.dailyUsage.map(item => item.totalTokens), expected);
+    assert.equal(synced.push.acceptedDaily, expected.length);
+  }
+  await verify([100]);
+  settings.sources.codex.values.CODEX_HOME = join(home, 'new');
+  await writeFile(path, JSON.stringify(settings));
+  await verify([]);
+  await writeFile(path, JSON.stringify({ ...settings, league: { retain: false }, sources: {} }));
+  await verify([]);
+});
+
+test('Privacy downgrade aborts a pending push, queued work, discovery and timer sync across restart', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  let allowed = true;
+  let started;
+  const pushing = new Promise(resolve => { started = resolve; });
+  let suspendedRequests = 0;
+  const options = {
+    env: { HOME: home }, canUseCloud: () => allowed,
+    fetchImpl: async (url, init) => {
+      if (!url.endsWith('/v1/sync/push')) return harness.fetchImpl(url, init);
+      suspendedRequests++;
+      started();
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+    },
+  };
+  const client = createCloudSyncClient(options);
+  await client.register({ handle: 'SyntheticPrivacy' });
+  await client.updateSettings({ autoSync: true, autoPublishLeaderboard: true, includeQuota: true });
+  const before = harness.requests.length;
+  const active = assert.rejects(client.sync(), { code: 'cloud_disabled' });
+  const queued = assert.rejects(client.sync(), { code: 'cloud_disabled' });
+  await pushing;
+  allowed = false;
+  await client.pause();
+  await Promise.all([active, queued]);
+  const restarted = createCloudSyncClient(options);
+  const status = await restarted.getStatus();
+  assert.equal(status.cloudAllowed, false);
+  assert.equal(status.autoSync, false);
+  assert.equal(status.autoPublishLeaderboard, false);
+  assert.equal(status.includeQuota, false);
+  assert.equal((await restarted.getProviders()).google, false);
+  await assert.rejects(restarted.updateSettings({ autoSync: true }), { code: 'cloud_disabled' });
+  await assert.rejects(restarted.sync(), { code: 'cloud_disabled' });
+  restarted.startAutoSync({}, 3);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  restarted.stopAutoSync();
+  assert.equal(suspendedRequests, 1);
+  assert.equal(harness.requests.length, before);
+  const version = { version: 2, enabled: true, autoSync: true, sessionToken: 'fake' };
+  await writeFile(restarted.stateFile, JSON.stringify(version));
+  allowed = true;
+  await assert.rejects(restarted.sync(), { code: 'unsupported_version' });
+  assert.deepEqual(JSON.parse(await readFile(restarted.stateFile, 'utf8')), version);
+  assert.equal(harness.requests.length, before);
+});
+
+test('Hourly sync and preview admit only the local primary, even across upgrades and rollback writes', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const env = { HOME: home, USAGE_HUB_DB: join(home, 'history.db') };
+  const client = createCloudSyncClient({ env, fetchImpl: harness.fetchImpl });
+  await client.register({ handle: 'PrivateSlots' });
+  await client.updateSettings({ includeQuota: true });
+  const hour = Math.floor(Date.now() / 3600000) - 1;
+  const at = minute => new Date(hour * 3600000 + minute * 60000);
+  function save(store, id, minute, metadata = {}) {
+    const stamp = at(minute);
+    store.save([{
+      id, state: 'ready', updatedAt: stamp.toISOString(),
+      windows: [{ id: 'weekly', usedPercent: minute }], ...metadata,
+    }], stamp);
+  }
+  const legacy = createHistoryStore(env.USAGE_HUB_DB);
+  save(legacy, 'kimi', 1);
+  legacy.database.exec('ALTER TABLE usage_history DROP COLUMN local_observation');
+  legacy.close();
+  const preview = async () => (await buildOutboundInspection({ env })).dryRunPayload.body;
+  assert.deepEqual((await preview()).quotaHourly, []);
+  const old = new DatabaseSync(env.USAGE_HUB_DB, { readOnly: true });
+  assert.ok(old.prepare('PRAGMA table_info(usage_history)').all().every(c => c.name !== 'local_observation'));
+  old.close();
+
+  const store = createHistoryStore(env.USAGE_HUB_DB);
+  save(store, 'codex', 2);
+  save(store, 'codex--work', 3, { accountKey: 'work' });
+  save(store, 'codex--pub', 4, { accountKey: 'pub', accountPublish: true });
+  save(store, 'codex--local', 5, { accountSlot: 'local' });
+  save(store, 'codex--remote', 6, { accountSlot: 'remote' });
+  save(store, 'codex--agent0123456789ab', 7, { sourceKind: 'remote_snapshot' });
+  save(store, 'codex--cloud0123456789ab', 8, { sourceKind: 'remote_snapshot' });
+  save(store, 'codex', 11, { sourceKind: 'manual' });
+  save(store, 'codex', 16, { sourceKind: 'remote_snapshot' });
+  save(store, 'codex', 21, { accountKey: 'work', accountPublish: true });
+  // Older writers update the observation without updating its provenance.
+  save(store, 'codex', 26);
+  store.database.prepare('UPDATE usage_history SET captured_at = ? WHERE used_percent = 26').run(at(27).toISOString());
+  store.close();
+
+  const data = await preview();
+  assert.deepEqual(data.quotaHourly.map(row => [row.providerId, row.usedPercent]), [['codex', 2]]);
+  const sync = await client.sync();
+  assert.equal(sync.push.acceptedQuota, 1);
+  const sent = harness.requests.filter(request => request.url.endsWith('/v1/sync/push')).at(-1);
+  assert.equal(sent.body, JSON.stringify(data));
+
+  const readLocalQuotaHourly = () => [
+    { providerId: 'codex', usedPercent: 2 },
+    ...['--work', '--pub', '--local', '--remote', '--cloud0123456789ab', '--agent0123456789ab'].map(suffix => ({
+      providerId: 'codex' + suffix, usedPercent: 99, accountPublish: true,
+    })),
+    { providerId: 'codex', usedPercent: 97, sourceKind: 'remote_snapshot' },
+    { providerId: 'codex', usedPercent: 96, sourceKind: 'manual' },
+    { providerId: 'codex', usedPercent: 95, accountKey: 'pub', accountPublish: true },
+    { providerId: 'codex', usedPercent: 94, local_observation: null },
+  ].map(row => ({ ...row, windowId: 'weekly', hourBucket: hour }));
+  const callback = await buildOutboundInspection({ env, readLocalQuotaHourly });
+  assert.deepEqual(callback.dryRunPayload.body.quotaHourly, data.quotaHourly);
+  await writeFile(join(home, '.usage-hub', 'desktop-connections.json'), JSON.stringify({
+    version: 1, sources: { codex: { separateAccounts: true } },
+  }));
+  assert.deepEqual((await preview()).quotaHourly, []);
+  assert.equal((await client.sync({ readLocalQuotaHourly })).push.acceptedQuota, 0);
+});
+
+test('Antigravity remote cards retain four public windows in two pools, ordered weekly first', () => {
+  const now = Date.now();
+  const deviceId = 'b'.repeat(32);
+  const rows = ['3p_5h', '3p_weekly', 'gemini_5h', 'gemini_weekly'].map((windowId, i) => ({
+    deviceId, providerId: 'antigravity', windowId, usedPercent: i * 10 + 1,
+    hourBucket: Math.floor(now / 3600000), resetsAt: new Date(now + 1800000).toISOString(),
+    group: 'Private Name', groupBrand: 'private', durationSeconds: 1,
+  }));
+  const [card] = remoteQuotaProviders({
+    deviceId: 'a'.repeat(32), devices: [{ id: deviceId, label: 'Device' }], cloudQuotaHourly: rows,
+  }, new Set(['antigravity']), now);
+  assert.equal(card.windows.length, 4);
+  assert.equal(card.windows.at(-1).id, 'gemini_weekly');
+  assert.deepEqual(card.gauge.pools.map(pool => [pool.name, pool.brand]), [['Gemini', null], ['Claude', 'claude']]);
+  assert.deepEqual(card.gauge.pools.map(pool => pool.rings.map(ring => [ring.windowId, ring.durationSeconds])), [
+    [['gemini_weekly', 604800], ['gemini_5h', 18000]],
+    [['3p_weekly', 604800], ['3p_5h', 18000]],
+  ]);
+  assert.ok(!JSON.stringify(card).includes('Private Name'));
 });

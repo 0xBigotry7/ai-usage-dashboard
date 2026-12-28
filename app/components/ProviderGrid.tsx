@@ -42,7 +42,9 @@ export const ProviderGrid = memo(function ProviderGrid({
   return (
     <section className="provider-grid" aria-label="AI provider usage">
       {providers.length ? (
-        providers.map((provider) => (
+        // Keep the saved order within each group. Token-only sources
+        // should not push a usable quota below the first mobile screen.
+        [...providers].sort((a, b) => Number(!!b.windows.length) - Number(!!a.windows.length)).map((provider) => (
           <ProviderCard
             showPace={showPace}
             key={provider.id}
@@ -77,8 +79,13 @@ export const ProviderGrid = memo(function ProviderGrid({
           <p>
             {remote
               ? "The collector that pushes to this dashboard has no source switched on."
-              : "The collector is running, but no source is switched on. Add one with npx burnrings configure, or on the Sources page of the macOS app."}
+              : "Use your CLI once, then refresh. For an API key, run npx burnrings configure or open Sources in the Mac app."}
           </p>
+          {!remote && (
+            <a href="https://github.com/0xBigotry7/burnrings#supported-sources" target="_blank" rel="noopener noreferrer">
+              Set up a source ↗
+            </a>
+          )}
         </div>
       )}
     </section>

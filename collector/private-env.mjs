@@ -8,6 +8,21 @@ const MAX_ENV_FILE_BYTES = 1_048_576;
 // The private env file may set only these keys; anything else in it is
 // ignored so a stray line cannot change PATH, HOME or Node behaviour.
 const PRIVATE_ENV_KEYS = new Set([
+  // Only the fields written by the five new configure flows.
+  "ZAI_API_KEY",
+  "ZAI_API_REGION",
+  "MINIMAX_CODING_API_KEY",
+  "MINIMAX_API_REGION",
+  "MINIMAX_BILLING_MODE",
+  "VOLCENGINE_ACCESS_KEY_ID",
+  "VOLCENGINE_SECRET_ACCESS_KEY",
+  "USAGE_HUB_BL_BIN",
+  "ALIBABA_BAILIAN_MODE",
+  "RELAY_ADAPTER",
+  "RELAY_BASE_URL",
+  "RELAY_API_KEY",
+  "RELAY_USER_ID",
+  "RELAY_NAME",
   "USAGE_HUB_MUSE_FILE",
   "DEEPSEEK_API_KEY",
   "GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT",
@@ -21,6 +36,8 @@ const PRIVATE_ENV_KEYS = new Set([
   "OPENCODE_GO_API_KEY",
   "USAGE_HUB_DISABLE_PROVIDERS",
   "USAGE_HUB_PROVIDERS",
+  "USAGE_HUB_FLEET_SECRET",
+  "USAGE_HUB_LEAGUE_RETAIN",
   "USAGE_HUB_PUSH_TOKEN",
   "USAGE_HUB_PUSH_URL",
   "USAGE_HUB_CLOUD_URL",
@@ -43,6 +60,21 @@ const PRIVATE_ENV_KEYS = new Set([
   "USAGE_HUB_BRAND_MARK",
   "USAGE_HUB_DB",
 ]);
+
+// An omitted command uses the adapter's normal bl lookup. A supplied path
+// must name bl explicitly, never an unrelated program or a relative path.
+export const BAILIAN_CLI_PATH = /^~?\/(?:[^/]+\/)*bl$/;
+
+// A relay can point at a user-selected server. Keep its address and credentials
+// together when layering the private file over launch values or desktop settings
+// over the file. A partial connection must not inherit another account's token.
+export function isolateRelayOverrides(values) {
+  if (!Object.hasOwn(values, "RELAY_BASE_URL") && !Object.hasOwn(values, "RELAY_API_KEY")) return;
+  values.RELAY_BASE_URL ??= "";
+  values.RELAY_API_KEY ??= "";
+  values.RELAY_USER_ID ??= "";
+  values.RELAY_REFRESH_TOKEN = "";
+}
 
 // Per environment object: the values it held before the file overrode them,
 // so a line removed from the file takes effect on the next reload instead of
@@ -106,21 +138,26 @@ export async function loadPrivateEnvironment(env = process.env) {
     contents = "";
   }
   overriddenValues.set(env, overridden);
-  const present = new Set();
+  const values = Object.create(null);
   for (const rawLine of contents.split(/\r\n|\n|\r/)) {
     const assignment = parseEnvAssignment(rawLine);
     if (!assignment || !PRIVATE_ENV_KEYS.has(assignment.key)) continue;
     if (/\p{Cc}/u.test(assignment.value)) continue;
-    if (!overridden.has(assignment.key)) overridden.set(assignment.key, env[assignment.key]);
+    values[assignment.key] = assignment.value;
+  }
+  if (values.USAGE_HUB_BL_BIN && !BAILIAN_CLI_PATH.test(values.USAGE_HUB_BL_BIN)) {
+    // Do not silently switch to another bl on PATH on a bad override.
+    delete values.USAGE_HUB_BL_BIN;
+    delete values.ALIBABA_BAILIAN_MODE;
+  }
+  isolateRelayOverrides(values);
+  for (const [key, value] of Object.entries(values)) {
+    if (!overridden.has(key)) overridden.set(key, env[key]);
     // No shell reads this file, so nothing else would expand "~" or "~/".
-    env[assignment.key] =
-      assignment.value === "~" || assignment.value.startsWith("~/")
-        ? resolveHomePath(assignment.value)
-        : assignment.value;
-    present.add(assignment.key);
+    env[key] = value === "~" || value.startsWith("~/") ? resolveHomePath(value) : value;
   }
   for (const [key, original] of overridden) {
-    if (present.has(key)) continue;
+    if (Object.hasOwn(values, key)) continue;
     if (original === undefined) delete env[key];
     else env[key] = original;
     overridden.delete(key);

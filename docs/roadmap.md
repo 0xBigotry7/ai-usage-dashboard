@@ -4,6 +4,14 @@ The project is intentionally capability-led. Adding a provider is valuable only
 when its data source is trustworthy and it adds a useful signal. A long list of
 logos backed by fragile scraping is not a product goal.
 
+## Available in 1.1 and 1.2
+
+- Token totals from local OpenCode, Gemini CLI, Qwen Code and Command Code
+  sessions, alongside the four original readers.
+- Configurable Z.AI, MiniMax, Volcengine, Alibaba Bailian and API relay adapters.
+- Local history with detailed readings for 31 days and hourly archives for
+  older data, plus optional account sync and a [headless agent](headless-agent.md).
+
 ## Shipped in 1.0.0
 
 - The Mac app and web dashboard compare remaining quota against an even pace,
@@ -111,16 +119,13 @@ design rules below before it becomes built-in support:
 
 1. **ccusage JSON adapter** — reuse its provider-neutral CLI output instead of
    reimplementing log parsers for every supported coding agent.
-2. **Gemini CLI** — ingest model/session statistics exposed by its documented
-   `/stats model` behavior or a stable local record.
-3. **GitHub organization AI Credits** — extend the existing personally billed
+2. **GitHub organization AI Credits** — extend the existing personally billed
    user adapter for organization-managed seats without broadening default
    token permissions.
-4. **Cursor teams** — prefer documented team/enterprise APIs over
-   browser-cookie extraction. A personal plan is already covered by the Grok
-   Build card.
-5. **Kilo, Qwen, MiniMax, and other coding agents** — add through isolated
-   adapters or the custom snapshot protocol. OpenCode Go is built in.
+3. **Team subscriptions** — investigate documented team or enterprise quota
+   APIs where personal readings cannot establish a team's allowance.
+4. **Kilo and other coding agents** — add through isolated adapters or the
+   custom snapshot protocol.
 
 ## Design rules for expansion
 

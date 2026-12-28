@@ -49,6 +49,10 @@ private final class LeagueTransport: NSObject, URLSessionTaskDelegate {
     }
 
     static func send(_ request: URLRequest) async throws -> Data {
+        let isPublicRead = request.httpMethod == "GET" && request.value(forHTTPHeaderField: "Authorization") == nil
+        guard isPublicRead ? NetworkConsent.allowsFeeds : PrivacyNetworkMode.stored() == .cloudSync else {
+            throw URLError(.notConnectedToInternet)
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil

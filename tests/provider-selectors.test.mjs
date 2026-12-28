@@ -174,6 +174,13 @@ test("a limit with nothing left is called used up, not low", () => {
   assert.equal(riskLabel(weekly({ usedPercent: 100 })), "used up");
 });
 
+test("remote readings keep their own freshness and never claim to be live", () => {
+  const remote = provider("codex", { sourceKind: "remote_snapshot", attentionAfterSeconds: 7200, updatedAt: minutesAgo(50) });
+  assert.equal(providerStateLabel(remote, now), "Remote snapshot");
+  assert.equal(healthSummary([provider("codex"), remote], now).text, "1 live · 1 remote");
+  assert.equal(healthSummary([remote], now + 7200000).text, "1 stale");
+});
+
 test("a source that is not ready is never counted or labelled as live", () => {
   const broken = provider("cursor", { state: "error", windows: [], updatedAt: minutesAgo(1) });
   const waiting = provider("claude-fable", { state: "auth_error", windows: [], updatedAt: minutesAgo(40 * 60) });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
   buildAgentSnapshot,
   buildPassiveSafeEnv,
   parseAgentArgs,
+  resolveHubEndpoint,
   resolveAgentConfig,
   runAgentCommand,
   saveAgentConfigFile,
@@ -32,6 +33,7 @@ import {
   PORTABLE_ACCOUNT_KEY_PROVIDERS,
 } from "../collector/fleet-merge.mjs";
 import { claudeAccountUsageEnabled } from "../collector/providers/claude-code.mjs";
+import { collectLocalProviders, providerAdapters } from "../collector/providers/index.mjs";
 
 async function makeTempDir(prefix = "burnrings-fleet-") {
   return mkdtemp(join(tmpdir(), prefix));
@@ -653,6 +655,74 @@ describe("createLimitsUploadBatcher (quiet debounce + max-wait cap + immediate f
 });
 
 describe("buildPassiveSafeEnv (--passive-only hard safety contract)", () => {
+  it("preview, --dry-run, and passive snapshots never ask a provider, even with credentials and active settings", async t => {
+    const home = await makeTempDir();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const env = {
+      HOME: home, CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      KIMI_CODE_API_KEY: "fixture", USAGE_HUB_CLAUDE_BIN: "forbidden",
+      USAGE_HUB_GROK_BIN: "forbidden", USAGE_HUB_AGY_BIN: "forbidden",
+      USAGE_HUB_CLAUDE_OAUTH_USAGE: "1", OPENROUTER_API_KEY: "fixture",
+      BURNRINGS_AGENT_PASSIVE_ONLY: "false", BURNRINGS_AGENT_HUB: "https://example.invalid",
+    };
+    await mkdir(env.CODEX_HOME);
+    await writeFile(join(env.CODEX_HOME, "auth.json"), JSON.stringify({ tokens: { access_token: "fixture" } }));
+    await mkdir(join(home, ".usage-hub"));
+    await writeFile(join(home, ".usage-hub", "antigravity-quota.json"), JSON.stringify({
+      version: 1, capturedAt: Date.now() - 1000,
+      limits: { gemini_weekly: { remaining: 0.5, resetMs: Date.now() + 600000 } },
+    }));
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async url => { calls.push(String(url)); return Response.json({}); });
+    for (const adapter of providerAdapters.filter(a => !a.localOnly)) {
+      t.mock.method(adapter, "collect", async () => { calls.push(adapter.id); return {}; });
+    }
+    for (const args of [["preview"], ["run", "--dry-run", "--passive-only=false"]]) {
+      const stdout = createMemoryStream();
+      const code = await runAgentCommand(args, { env, stdout, stderr: createMemoryStream() });
+      assert.equal(code, 0);
+      const report = JSON.parse(stdout.text());
+      assert.equal(report.passiveOnly, true);
+      assert.deepEqual(report.limits.map(row => row.provider), ["antigravity"]);
+      assert.doesNotMatch(stdout.text(), /fixture|forbidden/);
+    }
+    const passive = await buildAgentSnapshot({ env, passiveOnly: true, clients: [] });
+    assert.equal(passive.limits[0].windows[0].usedPercent, 50);
+    const desktop = { sources: { codex: { mode: "on", method: "active" }, claude: { mode: "on", method: "hybrid" } } };
+    await collectLocalProviders(env, { passiveOnly: true, force: true, desktop, quiet: true });
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await readdir(join(home, ".usage-hub")), ["antigravity-quota.json"]);
+  });
+
+  it("an active quota allowlist takes effect before discovery and API dispatch", async t => {
+    const home = await makeTempDir();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const env = { HOME: home, CODEX_HOME: home, CLAUDE_CONFIG_DIR: home, KIMI_CODE_HOME: home, KIMI_CODE_API_KEY: "test" };
+    await writeFile(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: "fixture" } }));
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async url => {
+      calls.push(new URL(url).hostname);
+      return Response.json({ usage: { used: 15, limit: 100 } });
+    });
+    const off = t.mock.method(providerAdapters.find(a => a.id === "codex"), "configured", () => true);
+    const options = { env, clients: [], passiveOnly: false };
+    const result = await buildAgentSnapshot({ ...options, limitProviders: ["kimi"] });
+    assert.deepEqual(result.limits.map(row => row.provider), ["kimi"]);
+    assert.deepEqual(calls, ["api.kimi.com"]);
+    assert.equal(off.mock.callCount(), 0);
+    await buildAgentSnapshot({ ...options, limitProviders: [] });
+    await buildAgentSnapshot({ ...options, limitProviders: ["unknown"] });
+    await buildAgentSnapshot({ ...options, limits: false });
+    assert.deepEqual(calls, ["api.kimi.com"]);
+    assert.equal(off.mock.callCount(), 0);
+  });
+
+  it("rejects cleartext remote transport and timers that Node would turn into a busy loop", () => {
+    assert.throws(() => resolveHubEndpoint("http://outside.invalid", "/api/fleet/ingest"), /HTTPS/);
+    assert.ok(parseAgentArgs(["run", "--interval", "2147483648"]).error);
+    assert.ok(parseAgentArgs(["run", "--device", "--passive-only"]).error);
+  });
+
   it("strips all active Claude Code / Volcengine / Minimax probes under --passive-only and --limits=false", () => {
     const hostileEnv = {
       HOME: "/Users/gary",
@@ -762,7 +832,8 @@ describe("parseAgentArgs, precedence, preview dry-run, and graceful signal handl
 
       assert.equal(resolved.hubUrl, "http://from-cli:4317"); // CLI wins over ENV & file
       assert.equal(resolved.deviceId, "env-device"); // ENV wins over file
-      assert.equal(resolved.secret, "file-secret"); // file wins over default
+      assert.equal(resolved.secret, ""); // the file's secret belongs to a different Hub
+      assert.equal((await resolveAgentConfig({}, { BURNRINGS_AGENT_DATA_DIR: dir })).secret, "file-secret");
       assert.equal(resolved.intervalMs, 180_000); // file wins over default
       assert.equal(resolved.passiveOnly, true); // file wins over default
       assert.equal(resolved.watch, true); // default
@@ -893,6 +964,36 @@ describe("parseAgentArgs, precedence, preview dry-run, and graceful signal handl
 });
 
 describe("createFleetHubStore + handleFleetHubRequest (auth, 2 MiB body cap, session-title stripping)", () => {
+  it("projects only fresh, enabled quota windows and sanitized balances, with separate device identities", () => {
+    const store = createFleetHubStore();
+    const now = Date.now();
+    const updatedAt = new Date(now - 5000).toISOString();
+    const active = { id: "weekly", usedPercent: 40, resetsAt: new Date(now + 60000).toISOString() };
+    const expired = { id: "five_hour", usedPercent: 2, resetsAt: updatedAt };
+    for (const deviceId of ["desk", "studio"]) {
+      store.ingest(makeValidPayload({ deviceId, updatedAt, limits: [
+        { provider: "codex", status: "ready", updatedAt, windows: [expired, active] },
+        { provider: "deepseek", status: "ready", updatedAt, billing: "prepaid", windows: [],
+          balance: { label: "Balance", value: 4.5, unit: "USD", unrelated: "omit-me" } },
+        { provider: "kimi", status: "ready", windows: [active] },
+        { provider: "grok", status: "ready", windows: [active], updatedAt: new Date(now + 120000).toISOString() },
+      ] }), now);
+    }
+    const base = [{ id: "codex", name: "local" }];
+    const all = store.withAgentQuotas(base, now);
+    assert.equal(all.length, 5);
+    assert.equal(new Set(all.map(card => card.id)).size, all.length);
+    assert.equal(base.length, 1);
+    assert.equal(all[0], base[0]);
+    assert.deepEqual(all[1].windows.map(window => window.id), ["weekly"]);
+    assert.deepEqual(all[2].balance, { label: "Balance", value: 4.5, unit: "USD" });
+    assert.equal(all[2].billing, "prepaid");
+    assert.doesNotMatch(JSON.stringify(store.getSummary(now)), /omit-me/);
+    assert.deepEqual(store.withAgentQuotas(base, now + 610000), base);
+    const desktop = { sources: { codex: { mode: "off" }, deepseek: { mode: "off" } } };
+    assert.deepEqual(store.withAgentQuotas(base, now, desktop), base);
+  });
+
   it("enforces Bearer auth, 2 MiB max body, strict schema validation, and session-title privacy", async () => {
     const fixedNow = Date.parse("2026-12-27T18:05:00.000Z");
     const store = createFleetHubStore({ staleAfterMs: 600_000, syncSessionTitles: false });
@@ -935,6 +1036,12 @@ describe("createFleetHubStore + handleFleetHubRequest (auth, 2 MiB body cap, ses
         body: JSON.stringify(makeValidPayload()),
       });
       assert.equal(badAuth.status, 401);
+      const fromBrowser = await fetch(`${baseUrl}/api/fleet/ingest`, {
+        method: "POST",
+        headers: { Origin: "http://localhost:3000", Authorization: `Bearer ${secret}` },
+        body: JSON.stringify(makeValidPayload()),
+      });
+      assert.equal(fromBrowser.status, 403);
 
       // 3. Invalid JSON -> 400
       const badJson = await fetch(`${baseUrl}/api/fleet/ingest`, {

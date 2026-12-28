@@ -1017,6 +1017,8 @@ test("Local CLI provider cards work passively with zero API keys, zero outbound 
 
   // Create logs with activity 3 days ago (today === 0, rolling_7d > 0) for all 4 tools.
   await mkdir(join(home, ".gemini", "tmp"), { recursive: true });
+  await writeFile(join(home, ".gemini", "tmp", "session-empty.json"), "{}");
+  assert.equal((await collectGeminiCliUsage(env, { now })).state, "needs_configuration");
   await writeFile(
     join(home, ".gemini", "tmp", "session-old.json"),
     JSON.stringify({

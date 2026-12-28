@@ -499,8 +499,9 @@ function runMenubar() {
     process.exit(1);
   }
   console.log(
-    "The app is open. Its window lists your sources; menu bar icons are a " +
-      "setting under Other places.",
+    "The app is open. Check Settings › Sources for detected logs and quotas. " +
+      "Enable menu bar icons under Settings › Display. To allow provider queries, " +
+      "select a network mode with live feeds under Settings › Sync & Privacy, then enable Allow provider queries.",
   );
 }
 
@@ -587,7 +588,8 @@ async function runInspectOutboundCommand({ json, port }) {
 
 async function runAgent(commandArgs) {
   const { runAgentCommand } = await import("./agent-lib.mjs");
-  process.exit(await runAgentCommand(commandArgs));
+  // A large preview may still be draining into a pipe when the command resolves.
+  process.exitCode = await runAgentCommand(commandArgs);
 }
 
 const args = parseCliArgs(process.argv.slice(2));

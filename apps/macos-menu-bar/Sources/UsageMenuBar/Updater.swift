@@ -588,7 +588,7 @@ final class Updater: ObservableObject {
     }
 
     func start() {
-        guard timer == nil, !fromSource else { return }
+        guard NetworkConsent.allowsFeeds, timer == nil, !fromSource else { return }
         reportLastInstall()
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in await self?.checkIfDue() }
@@ -606,7 +606,7 @@ final class Updater: ObservableObject {
     // set to install waits until the app isn't in use, and gives way to a
     // newer one that comes out meanwhile.
     func checkIfDue() async {
-        guard phase == .idle, mode != .manual else { return }
+        guard NetworkConsent.allowsFeeds, phase == .idle, mode != .manual else { return }
         if let lastChecked, (0..<(24 * 3600)).contains(Date.now.timeIntervalSince(lastChecked)) {
             if let offer { await installUnasked(offer) }
         } else {
@@ -623,6 +623,7 @@ final class Updater: ObservableObject {
     // `asked` is a click on Check for updates: it shows a skipped version
     // again and doesn't send a notification, since the page already shows it.
     func check(asked: Bool) async {
+        guard NetworkConsent.allowsFeeds else { return }
         guard phase == .idle,
               UpdateCheck.isTrustedRepository(repository),
               let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest"),
@@ -745,6 +746,7 @@ final class Updater: ObservableObject {
     // Download, check, then hand over to a small script that waits for this
     // copy to quit, puts the new one in its place and opens it.
     func install(_ offer: UpdateOffer, byItself: Bool = false) async {
+        guard NetworkConsent.allowsFeeds else { return }
         guard phase == .idle else { return }
         problem = nil
         downloadProgress = nil

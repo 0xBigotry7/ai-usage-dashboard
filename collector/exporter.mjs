@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { summarizeProvidersCost } from "./pricing.mjs";
-import { normalizeLimitProvider } from "./subscriptions.mjs";
+import { modelBucket } from "./league/stats.mjs";
+import { normalizeLimitProvider, toLocalCalendarDate } from "./subscriptions.mjs";
 
 export const EXPORT_FILES = Object.freeze({
   JSON: "burnrings-export.json",
@@ -491,8 +492,8 @@ export async function writeExportBundle(
 }
 
 function addEntryToBreakdown(map, key, { tokens = 0, cost = 0, input = null, output = null, cacheRead = null, cacheWrite = null }) {
-  if (!key) return;
-  const existing = map[key] || { tokens: 0, cost: 0 };
+  if (!key || key === "__proto__" || key === "constructor" || key === "prototype") return;
+  const existing = Object.hasOwn(map, key) ? map[key] : { tokens: 0, cost: 0 };
   existing.tokens += finiteNonNeg(tokens);
   existing.cost = roundCost(existing.cost + finiteNonNeg(cost));
   if (input !== null) existing.input = (existing.input ?? 0) + finiteNonNeg(input);
@@ -567,13 +568,13 @@ function buildDailyAndMonthlyFromHistory(historyPoints = []) {
     if (point.perModel && typeof point.perModel === "object") {
       for (const [modelKey, entry] of Object.entries(point.perModel)) {
         const sanitized = sanitizeBreakdownEntry(entry);
-        addEntryToBreakdown(day.perModel, modelKey, sanitized);
-        addEntryToBreakdown(mon.perModel, modelKey, sanitized);
+        addEntryToBreakdown(day.perModel, modelBucket(modelKey), sanitized);
+        addEntryToBreakdown(mon.perModel, modelBucket(modelKey), sanitized);
       }
     } else if (typeof point.model === "string" && point.model.trim()) {
       const sanitized = sanitizeBreakdownEntry(point);
-      addEntryToBreakdown(day.perModel, point.model.trim(), sanitized);
-      addEntryToBreakdown(mon.perModel, point.model.trim(), sanitized);
+      addEntryToBreakdown(day.perModel, modelBucket(point.model.trim()), sanitized);
+      addEntryToBreakdown(mon.perModel, modelBucket(point.model.trim()), sanitized);
     }
   }
 
@@ -600,7 +601,6 @@ export function buildExportFromCollector({
   const summary = costSummary || summarizeProvidersCost(providers, pricingOptions);
 
   const todayPeriod = { tokens: 0, cost: 0, perClient: {}, perModel: {} };
-  const monthPeriod = { tokens: 0, cost: 0, perClient: {}, perModel: {} };
 
   for (const prov of summary.providers || []) {
     // Roll up under provider/tool id without any `--account` suffix!
@@ -613,26 +613,7 @@ export function buildExportFromCollector({
       todayPeriod.tokens += prov.today.totalTokens;
       todayPeriod.cost = roundCost(todayPeriod.cost + prov.today.costUsd);
       for (const m of prov.today.models || []) {
-        addEntryToBreakdown(todayPeriod.perModel, m.canonicalId || m.model, {
-          tokens: m.totalTokens,
-          cost: m.costUsd ?? 0,
-          input: m.inputTokens,
-          output: m.outputTokens,
-          cacheRead: m.cacheReadTokens,
-          cacheWrite: m.cacheWriteTokens,
-        });
-      }
-    }
-
-    if (prov.weekly && (prov.weekly.totalTokens > 0 || prov.weekly.costUsd > 0)) {
-      addEntryToBreakdown(monthPeriod.perClient, tool, {
-        tokens: prov.weekly.totalTokens,
-        cost: prov.weekly.costUsd,
-      });
-      monthPeriod.tokens += prov.weekly.totalTokens;
-      monthPeriod.cost = roundCost(monthPeriod.cost + prov.weekly.costUsd);
-      for (const m of prov.weekly.models || []) {
-        addEntryToBreakdown(monthPeriod.perModel, m.canonicalId || m.model, {
+        addEntryToBreakdown(todayPeriod.perModel, modelBucket(m.canonicalId || m.model), {
           tokens: m.totalTokens,
           cost: m.costUsd ?? 0,
           input: m.inputTokens,
@@ -645,8 +626,11 @@ export function buildExportFromCollector({
   }
 
   const { daily, monthly } = buildDailyAndMonthlyFromHistory(historyPoints);
+  const currentMonth = toLocalCalendarDate(safeNowMs).slice(0, 7);
+  const monthPeriod = monthly.find(row => row.month === currentMonth)
+    ?? { tokens: 0, cost: 0, perClient: {}, perModel: {} };
 
-  // Build allTime from monthly history if available, otherwise fall back to weekly/today totals.
+  // Only dated observations can contribute to a calendar month.
   let allTimePeriod = { tokens: 0, cost: 0, perClient: {}, perModel: {} };
   if (monthly.length > 0) {
     for (const mon of monthly) {
@@ -660,7 +644,7 @@ export function buildExportFromCollector({
       }
     }
   } else {
-    allTimePeriod = monthPeriod.tokens > 0 ? monthPeriod : todayPeriod;
+    allTimePeriod = todayPeriod;
   }
 
   return buildExportBundle({

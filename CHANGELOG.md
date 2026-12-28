@@ -11,6 +11,23 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.2.2] - Pending release
+
+### Fixed
+
+- The Mac collector enforces privacy choices before first launch and after downgrade. Public feeds, live provider queries, background sync and publishing have distinct controls.
+- Optional hourly quota sync shows separate device readings. Local history retains old samples privately. Daily sync accepts all eight log sources and filters disabled sources. Linked devices can reconnect without exhausting the active-device limit.
+- Cloud previews use the sender’s batch serializer. Device names default to a generic label and new social sign-ins receive a pseudonym.
+- Five additional CLI configuration flows survive restart. Grok Bot and AGY support local discovery. Passive agent preview avoids provider commands. The desktop and headless collectors enforce exclusive ownership.
+- BurnBoard reads all eight sources on Mac and web. Background retention requires explicit configuration. API equivalents and net cache savings are optional on eligible PNGs.
+- Monthly payback pairs costs with local calendar-month usage. The web dashboard shows quotas before aggregate metrics, and the Mac login handoff has a single primary action.
+
+### Upgrade notes
+
+- Review [network permissions](docs/configuration.md#choose-network-access) after upgrading. Live provider queries and hourly sharing start off.
+- Operators should [migrate existing D1 tables](docs/cloud-sync.md) and deploy the matching Worker before distributing clients. Fresh installations use the updated schema.
+
+
 ## [1.2.1] - 2026-12-28
 
 ### Added
@@ -677,7 +694,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.2
 [1.2.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.1
 [1.2.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.0
 [1.0.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.0.0

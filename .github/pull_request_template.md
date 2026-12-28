@@ -25,3 +25,7 @@
       (`README.zh-CN.md`, `apps/macos-menu-bar/README.zh-CN.md`) with them.
 - [ ] No estimated quota percentages are invented; inferred reset times and
       token values are labeled as estimates.
+- [ ] Native changes include the Swift test result and a replay of the affected demo flow.
+- [ ] Visible changes include synthetic screenshots at narrow and regular widths.
+- [ ] Any new network activity has a consent check and a test for revocation.
+- [ ] Schema changes include a data-preserving upgrade path and a fresh-install test.

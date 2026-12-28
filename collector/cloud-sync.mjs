@@ -1,11 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { splitAccountId } from './accounts.mjs';
+import { accountOwner, splitAccountId } from './accounts.mjs';
+import { readDesktopPreferences, sourceConfiguration } from './desktop-preferences.mjs';
+import desktopSources from './desktop-sources.json' with { type: 'json' };
+import { withGauges } from './gauge.mjs';
+import { readPrimaryHistoryRows } from './league/history.mjs';
 import { day, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
-import { HUB_VERSION } from './shared.mjs';
+import { durationToWindow, HUB_VERSION } from './shared.mjs';
 
 export const DEFAULT_CLOUD_SYNC_ORIGIN = 'https://league-api.sailinglabs.ai';
 export const CLOUD_SYNC_CSRF_HEADER = 'x-usage-hub-local';
@@ -16,6 +21,9 @@ const MAX_REMOTE_BODY_BYTES = 8 * 1024 * 1024;
 const REMOTE_TIMEOUT_MS = 15_000;
 const PROVIDERS_TIMEOUT_MS = 5_000;
 const PUSH_BATCH_SIZE = 400;
+const HOUR_MS = 3_600_000;
+const QUOTA_HISTORY_HOURS = 31 * 24;
+const sourceNames = new Map(desktopSources.map(({ id, name }) => [id, name]));
 const MAX_TOKENS = 1_000_000_000_000;
 const EARLIEST_DATE = '2020-01-01';
 const EARLIEST_HOUR_BUCKET = Math.floor(Date.UTC(2020, 0, 1) / 3_600_000);
@@ -284,9 +292,10 @@ function isBetterDailyRow(incoming, existing) {
 
 /**
  * Strict allowlist sanitizer & hourly downsampler for quota history readings.
- * Strips personal account suffixes (e.g. claude--work -> claude) and any non-allowlisted fields.
+ * Only unsuffixed primary accounts can contribute. Dropping a suffix would
+ * merge an extra or hosted account into the primary account's hourly reading.
  */
-export function sanitizeQuotaHourlyRows(rows, now = Date.now()) {
+export function sanitizeQuotaHourlyRows(rows, now = Date.now(), { byDevice = false } = {}) {
   if (!Array.isArray(rows)) return [];
   const maxHourBucket = Math.floor((now + 86_400_000) / 3_600_000);
   const byBucket = new Map();
@@ -294,11 +303,19 @@ export function sanitizeQuotaHourlyRows(rows, now = Date.now()) {
   for (const row of rows) {
     if (!isPlainObject(row)) continue;
     const rawProvider = typeof row.providerId === 'string' ? row.providerId : row.provider_id;
-    const baseProvider = splitAccountId(String(rawProvider ?? '').trim().toLowerCase()).base;
-    if (!PROVIDER_ID_RE.test(baseProvider) || baseProvider.includes('--')) continue;
+    const { base: baseProvider, key } = splitAccountId(String(rawProvider ?? '').trim().toLowerCase());
+    if (key || !PROVIDER_ID_RE.test(baseProvider) || baseProvider.includes('--')) continue;
+    if (!byDevice) {
+      // The optional callback path must enforce the same boundary before the
+      // hourly selection. Hosted dashboard publishing grants no quota access.
+      if (row.deviceId || row.device_id || row.accountKey || row.accountSlot ||
+          ['manual', 'remote_snapshot'].includes(row.sourceKind ?? row.source_kind)) continue;
+      if (Object.hasOwn(row, 'local_observation') && (!row.local_observation ||
+          row.local_observation !== (row.captured_at ?? row.capturedAt))) continue;
+    }
 
     const windowId = String(row.windowId ?? row.window_id ?? '').trim();
-    if (!WINDOW_ID_RE.test(windowId)) continue;
+    if (!WINDOW_ID_RE.test(windowId) || FORBIDDEN_LABEL_RE.test(windowId)) continue;
 
     let hourBucket = row.hourBucket ?? row.hour_bucket;
     let timestampMs = 0;
@@ -348,12 +365,17 @@ export function sanitizeQuotaHourlyRows(rows, now = Date.now()) {
       }
     }
 
-    const bucketKey = `${baseProvider}|${windowId}|${hourBucket}`;
+    // A server-assigned device id is only retained on pull. Never round-trip
+    // it in a push or re-upload another device's readings.
+    const deviceId = byDevice && typeof row.deviceId === 'string' && /^[a-f0-9]{32}$/.test(row.deviceId)
+      ? row.deviceId : null;
+    const bucketKey = `${deviceId ?? ''}|${baseProvider}|${windowId}|${hourBucket}`;
     const existing = byBucket.get(bucketKey);
     if (!existing || timestampMs >= existing.timestampMs) {
       byBucket.set(bucketKey, {
         timestampMs,
         value: {
+          ...(deviceId ? { deviceId } : {}),
           providerId: baseProvider,
           windowId,
           hourBucket,
@@ -449,32 +471,163 @@ export function mergeCloudAndLocalRows({ localRows = [], cloudRows = [], account
   };
 }
 
-/**
- * Fallback reader that reads retained local League checkpoints (~/.usage-hub/league-history/*.json)
- * when the caller does not supply a custom `readLocalLeagueRows` callback.
- */
-export async function readLocalRetainedLeagueRows(env = process.env) {
-  const home = env?.HOME || homedir();
-  const dir = join(home, '.usage-hub', 'league-history');
-  let entries;
+export const readLocalRetainedLeagueRows = readPrimaryHistoryRows;
+
+// Read the same hourly samples for the live collector and offline inspector.
+// history.recent() is chart data: it downsamples across hours and omits resets.
+async function readLocalQuotaHourlyRows(env, now) {
+  const dbPath = env?.USAGE_HUB_DB?.trim() || join(env?.HOME || homedir(), '.usage-hub', 'usage.db');
+  if (!existsSync(dbPath)) return [];
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
+    db.exec('PRAGMA busy_timeout = 500');
+    // An offline pre-upgrade database has no provenance. Leave it untouched.
+    const columns = db.prepare('PRAGMA table_info(usage_history)').all();
+    if (!columns.some(column => column.name === 'local_observation')) return [];
+    return db.prepare(`
+      WITH hourly AS (
+        SELECT h.provider_id AS providerId, h.window_id AS windowId, h.used_percent AS usedPercent,
+               h.captured_at AS capturedAt, h.resets_at AS resetsAt, h.remaining_value AS remainingValue,
+               u.unit, ROW_NUMBER() OVER (
+                 PARTITION BY h.provider_id, h.window_id, substr(h.captured_at, 1, 13)
+                 ORDER BY h.captured_at DESC, h.id DESC
+               ) AS rowNumber
+        FROM usage_history h
+        LEFT JOIN balance_units u ON u.history_id = h.id AND u.captured_at = h.captured_at
+        WHERE h.local_observation = h.captured_at
+          AND instr(h.provider_id, '--') = 0
+          AND h.captured_at BETWEEN ? AND ?
+      )
+      SELECT * FROM hourly WHERE rowNumber = 1 ORDER BY capturedAt
+    `).all(new Date(now - QUOTA_HISTORY_HOURS * HOUR_MS).toISOString(), new Date(now).toISOString());
+  } finally {
+    db.close();
   }
-  const collected = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-    try {
-      const parsed = JSON.parse(await readFile(join(dir, entry.name), 'utf8'));
-      if (Array.isArray(parsed?.report?.rows)) {
-        collected.push(...parsed.report.rows);
-      }
-    } catch {
-      // Skip unreadable or corrupt checkpoint files.
-    }
+}
+
+async function enabledSources(env, desktop) {
+  const settings = desktop ?? await readDesktopPreferences(
+    join(env?.HOME || homedir(), '.usage-hub', 'desktop-connections.json'),
+  );
+  const providerSet = value => new Set((value || '').toLowerCase().split(/[,;\s]+/).filter(Boolean));
+  const disabled = providerSet(env?.USAGE_HUB_DISABLE_PROVIDERS);
+  const selected = providerSet(env?.USAGE_HUB_PROVIDERS);
+  const allowed = new Set();
+  for (const id of sourceNames.keys()) {
+    const owner = accountOwner(id);
+    if (disabled.has(id) || disabled.has(owner)) continue;
+    if (selected.size && !selected.has(id) && !selected.has(owner) &&
+        !(id === 'opencode-local' && selected.has('opencode'))) continue;
+    if (sourceConfiguration(id, settings, env).mode !== 'off') allowed.add(id);
   }
-  return collected;
+  if (allowed.has('opencode-local') && !disabled.has('opencode')) allowed.add('opencode');
+  // Turning on split accounts also excludes older unsplit history from
+  // uploads, since that history is no longer attributable to one local slot.
+  const quotas = new Set([...allowed].filter(id => settings.sources?.[id]?.separateAccounts !== true));
+  return { allowed, quotas };
+}
+
+// Single source of truth for the serialized POST bodies, including the heartbeat
+// and first-batch device label. The inspector consumes the very same strings.
+export async function buildSyncPushPlan({
+  env = process.env, accountId, deviceLabel, includeQuota = false,
+  readLocalLeagueRows, readLocalQuotaHourly, now = Date.now(),
+} = {}) {
+  const skipHistory = /^(0|false|off)$/i.test(env?.USAGE_HUB_LEAGUE_RETAIN?.trim() || '');
+  const rawDaily = skipHistory ? [] : await (readLocalLeagueRows?.() ?? readLocalRetainedLeagueRows(env));
+  const rawQuota = includeQuota === true
+    ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
+    : [];
+  const { allowed, quotas } = await enabledSources(env);
+  const dailyUsage = sanitizeDailyUsageRows(rawDaily, accountId, now).filter(row => allowed.has(row.source));
+  const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now).filter(row => quotas.has(row.providerId));
+  const label = sanitizeDeviceLabel(deviceLabel) || defaultDeviceLabel();
+  const batches = [];
+  for (let start = 0; start < Math.max(1, dailyUsage.length, quotaHourly.length); start += PUSH_BATCH_SIZE) {
+    const body = {
+      dailyUsage: dailyUsage.slice(start, start + PUSH_BATCH_SIZE),
+      quotaHourly: quotaHourly.slice(start, start + PUSH_BATCH_SIZE),
+      ...(start === 0 ? { deviceLabel: label } : {}),
+    };
+    batches.push({ body, serialized: JSON.stringify(body) });
+  }
+  return { dailyUsage, quotaHourly, batches };
+}
+
+// Rebuild public display metadata from stable IDs. No account labels, group
+// names or styling are accepted from a remote snapshot. Monthly duration is
+// intentionally omitted: the hourly contract does not include the cycle start.
+function quotaWindowMetadata(provider, id) {
+  const group = provider === 'antigravity' && /^(gemini|3p)_(5h|weekly)$/.exec(id);
+  if (group) {
+    const gemini = group[1] === 'gemini';
+    const weekly = group[2] === 'weekly';
+    return {
+      label: `${gemini ? 'Gemini models' : 'Claude and GPT models'} · ${weekly ? 'Weekly' : '5 hours'}`,
+      durationSeconds: weekly ? 604_800 : 18_000,
+      group: gemini ? 'Gemini' : 'Claude',
+      groupBrand: gemini ? null : 'claude',
+      groupRank: gemini ? 0 : 1,
+    };
+  }
+  const duration = { weekly: 604_800, daily: 86_400, five_hour: 18_000, '5h': 18_000 }[id];
+  if (Number.isFinite(duration)) {
+    const { label, durationSeconds } = durationToWindow(duration);
+    return { label, durationSeconds };
+  }
+  return { label: id === 'monthly' ? 'Monthly' : id, durationSeconds: null };
+}
+
+// The Worker returns one sanitized sample per provider/window/hour and
+// machine. Project only the latest valid sample from *other* linked machines.
+// Do not infer an account match, add quotas together, or replace a local card.
+export function remoteQuotaProviders(state, allowed, now = Date.now()) {
+  const devices = new Map((state.devices || []).map(device => [device?.id, device]));
+  const latest = new Map();
+  for (const row of sanitizeQuotaHourlyRows(state.cloudQuotaHourly, now, { byDevice: true })) {
+    const { providerId, deviceId, hourBucket, windowId } = row;
+    if (!deviceId || deviceId === state.deviceId || !devices.has(deviceId) || !allowed.has(providerId)) continue;
+    const age = now - hourBucket * HOUR_MS;
+    if (age < 0 || age >= 24 * HOUR_MS) continue;
+    const key = `${providerId}|${deviceId}`;
+    if (!latest.has(key)) latest.set(key, new Map());
+    latest.get(key).set(windowId, row);
+  }
+  const providers = [];
+  for (const windows of latest.values()) {
+    const rows = [...windows.values()].filter(row => !row.resetsAt || Date.parse(row.resetsAt) > now);
+    if (!rows.length) continue;
+    const { providerId, deviceId } = rows[0];
+    const suffix = createHash('sha256').update(deviceId).digest('hex').slice(0, 12);
+    const label = sanitizeDeviceLabel(devices.get(deviceId).label, 'Device') || 'Device';
+    const alias = `${label} · ${suffix.slice(0, 4)}`;
+    const name = sourceNames.get(providerId) ?? providerId;
+    const balance = rows.find(row => row.windowId === 'balance' && row.remainingValue !== null && row.unit);
+    const limits = rows.filter(row => row.windowId !== 'balance' && row.usedPercent !== null);
+    if (!balance && !limits.length) continue;
+    const snapshot = {
+      id: `${providerId}--cloud${suffix}`,
+      name: `${name} · ${alias}`, sourceName: name, accountAlias: alias,
+      shortName: providerId.slice(0, 2).toUpperCase(), accent: '#5999C6',
+      plan: null, balance: null, message: null, tokenUsage: null,
+      state: 'ready', sourceKind: 'remote_snapshot', source: `Cloud Sync · ${alias}`,
+      updatedAt: new Date(Math.max(...rows.map(row => row.hourBucket)) * HOUR_MS).toISOString(),
+      attentionAfterSeconds: 2 * 3600,
+      windows: limits.map(row => ({
+        id: row.windowId, ...quotaWindowMetadata(providerId, row.windowId),
+        usedPercent: row.usedPercent, remaining: row.remainingValue, used: null, limit: null,
+        resetsAt: row.resetsAt, updatedAt: new Date(row.hourBucket * HOUR_MS).toISOString(),
+      })).sort((a, b) => (a.durationSeconds ?? Infinity) - (b.durationSeconds ?? Infinity) ||
+        a.usedPercent - b.usedPercent),
+      ...(balance ? {
+        billing: 'prepaid',
+        balance: { label: 'Balance', value: balance.remainingValue, unit: balance.unit },
+      } : {}),
+    };
+    providers.push(snapshot);
+  }
+  return withGauges(providers);
 }
 
 function resolveStatePath(env = process.env, explicitPath = null) {
@@ -507,6 +660,7 @@ function emptyState(env = process.env) {
     sessionToken: null,
     expiresAt: null,
     autoSync: false,
+    includeQuota: false,
     autoPublishLeaderboard: false,
     lastSyncAt: null,
     lastError: null,
@@ -540,6 +694,9 @@ async function readStateFile(filePath, env) {
   try {
     const raw = JSON.parse(await readFile(filePath, 'utf8'));
     if (!isPlainObject(raw)) return base;
+    if (raw.version !== undefined && raw.version !== base.version) {
+      throw new CloudSyncError('Unsupported cloud sync settings version', 409, 'unsupported_version');
+    }
     return {
       ...base,
       enabled: raw.enabled === true,
@@ -553,6 +710,7 @@ async function readStateFile(filePath, env) {
       sessionToken: typeof raw.sessionToken === 'string' ? raw.sessionToken : null,
       expiresAt: Number.isSafeInteger(raw.expiresAt) ? raw.expiresAt : null,
       autoSync: raw.autoSync === true,
+      includeQuota: raw.includeQuota === true,
       autoPublishLeaderboard: raw.autoPublishLeaderboard === true,
       lastSyncAt: typeof raw.lastSyncAt === 'string' ? raw.lastSyncAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
@@ -563,7 +721,8 @@ async function readStateFile(filePath, env) {
     };
   } catch (error) {
     if (error?.code === 'ENOENT') return base;
-    return base;
+    if (error instanceof CloudSyncError) throw error;
+    throw new CloudSyncError('Cannot read cloud sync settings', 409, 'invalid_state');
   }
 }
 
@@ -615,6 +774,7 @@ export function publicSyncStatus(state) {
     deviceId: state.deviceId,
     deviceLabel: state.deviceLabel,
     autoSync: Boolean(state.autoSync),
+    includeQuota: state.includeQuota === true,
     autoPublishLeaderboard: Boolean(state.autoPublishLeaderboard),
     lastSyncAt: state.lastSyncAt,
     lastError: state.lastError,
@@ -623,24 +783,43 @@ export function publicSyncStatus(state) {
   };
 }
 
+// Internal metadata for the dry run. Keep the hashing salt out of the local API.
+export async function readSyncPreviewSettings(env = process.env, stateFile = null) {
+  const state = await readStateFile(resolveStatePath(env, stateFile), env);
+  return { ...publicSyncStatus(state), accountId: state.accountId };
+}
+
 export function createCloudSyncClient({
   env = process.env,
   stateFile = null,
   fetchImpl = fetch,
+  canUseCloud = () => true,
   allowLocalHttp = false,
   now = () => Date.now(),
 } = {}) {
   const filePath = resolveStatePath(env, stateFile);
   let queue = Promise.resolve();
   let timer = null;
+  let permission = new AbortController();
+
+  function requireCloud() {
+    if (canUseCloud() !== true) {
+      throw new CloudSyncError('Cloud sync is disabled by privacy settings', 403, 'cloud_disabled');
+    }
+  }
 
   function serialize(fn) {
-    const next = queue.then(fn, fn);
+    const { signal } = permission;
+    const next = queue.then(() => {
+      if (signal.aborted) throw new CloudSyncError('Cloud sync was paused', 403, 'cloud_disabled');
+      return fn(signal);
+    });
     queue = next.catch(() => {});
     return next;
   }
 
   async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined, timeoutMs = REMOTE_TIMEOUT_MS } = {}) {
+    requireCloud();
     const safeOrigin = normalizeCloudSyncOrigin(origin, { env, allowLocalHttp });
     const headers = {
       Accept: 'application/json',
@@ -649,7 +828,7 @@ export function createCloudSyncClient({
     if (token) headers.Authorization = `Bearer ${token}`;
     let serializedBody;
     if (body !== undefined) {
-      serializedBody = JSON.stringify(body);
+      serializedBody = typeof body === 'string' ? body : JSON.stringify(body);
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = String(Buffer.byteLength(serializedBody, 'utf8'));
     }
@@ -663,7 +842,7 @@ export function createCloudSyncClient({
         redirect: 'error',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.any([permission.signal, AbortSignal.timeout(timeoutMs)]),
       });
     } catch (error) {
       throw new CloudSyncError(
@@ -700,7 +879,11 @@ export function createCloudSyncClient({
   async function pullInternal(state, { since = null, includeQuota = false } = {}) {
     const params = new URLSearchParams();
     if (since) params.set('since', since);
-    if (includeQuota) params.set('includeQuota', '1');
+    if (includeQuota) {
+      params.set('includeQuota', '1');
+      params.set('quotaByDevice', '1');
+      params.set('quotaSinceHour', String(Math.floor(now() / HOUR_MS) - QUOTA_HISTORY_HOURS));
+    }
     const query = params.toString();
     const pulled = await remoteCall(state.origin, `/v1/sync/pull${query ? `?${query}` : ''}`, {
       method: 'GET',
@@ -709,8 +892,8 @@ export function createCloudSyncClient({
     const currentNow = now();
     const cleanRows = sanitizeDailyUsageRows(pulled.mergedRows ?? [], state.accountId, currentNow);
     const cleanQuota = includeQuota
-      ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], currentNow)
-      : state.cloudQuotaHourly;
+      ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], currentNow, { byDevice: true })
+      : [];
 
     const nextState = {
       ...state,
@@ -737,12 +920,56 @@ export function createCloudSyncClient({
     };
   }
 
+  // A new sign-in starts from an empty account. Never carry another user's
+  // cached rows, publishing choice or quota permission into this session.
+  async function connect(result, { origin, label, provider, handle = null, includeQuota = false, restore = true }) {
+    if (!result?.account?.id || !result.sessionToken || !(result.deviceId || result.device?.id)) {
+      throw new CloudSyncError('Incomplete sign-in response', 502, 'invalid_response');
+    }
+    const state = {
+      ...emptyState(env),
+      enabled: true,
+      origin,
+      accountId: result.account.id,
+      handle: result.account.handle ?? handle,
+      provider: result.account.provider ?? provider,
+      avatarUrl: result.account.avatarUrl ?? null,
+      deviceId: result.deviceId ?? result.device.id,
+      deviceLabel: sanitizeDeviceLabel(result.device?.label, label) || label,
+      sessionToken: result.sessionToken,
+      expiresAt: result.expiresAt ?? null,
+      devices: result.device ? [{ ...result.device, current: true }] : [],
+      mergedSummary: summarizeDailyRows([]),
+    };
+    await atomicWriteJson(filePath, state);
+    if (!restore) return { ok: true, status: publicSyncStatus(state), recoveryCode: result.recoveryCode };
+    const pulled = await pullInternal(state, { includeQuota: includeQuota === true });
+    return { ok: true, status: publicSyncStatus(pulled.state), pull: pulled.pull };
+  }
+
+  function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}) {
+    return serialize(async () => {
+      const current = await readStateFile(filePath, env);
+      const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
+      const label = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
+      if (!label) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
+      if (typeof handoffCode !== 'string' || !handoffCode.trim()) {
+        throw new CloudSyncError('handoffCode is required', 400, 'invalid_handoff');
+      }
+      const result = await remoteCall(safeOrigin, `/v1/auth/${provider}/exchange`, {
+        method: 'POST',
+        body: { handoffCode: handoffCode.trim(), deviceLabel: label, platform: runtimePlatform() },
+      });
+      return connect(result, { origin: safeOrigin, label, provider, includeQuota });
+    });
+  }
+
   const client = {
     stateFile: filePath,
 
     async getStatus() {
       const state = await readStateFile(filePath, env);
-      return publicSyncStatus(state);
+      return { ...publicSyncStatus(state), cloudAllowed: canUseCloud() === true };
     },
 
     async getProviders({ origin } = {}) {
@@ -772,7 +999,21 @@ export function createCloudSyncClient({
       };
     },
 
-    async readMergedLeagueRows(localRows = null) {
+    async withRemoteQuotas(providers, timestamp = now(), desktop) {
+      if (canUseCloud() !== true) return providers;
+      try {
+        const state = await readStateFile(filePath, env);
+        if (!state.enabled || !state.sessionToken || !state.includeQuota || !state.deviceId) return providers;
+        const { allowed } = await enabledSources(env, desktop);
+        const remote = remoteQuotaProviders(state, allowed, timestamp);
+        return canUseCloud() === true ? [...providers, ...remote] : providers;
+      } catch {
+        // Unreadable settings must not suppress the local dashboard.
+        return providers;
+      }
+    },
+
+    async readMergedLeagueRows(localRows = null, { includeQuota = false } = {}) {
       const state = await readStateFile(filePath, env);
       const local = Array.isArray(localRows) ? localRows : await readLocalRetainedLeagueRows(env);
       const merged = mergeCloudAndLocalRows({
@@ -785,6 +1026,8 @@ export function createCloudSyncClient({
         ...merged,
         connected: Boolean(state.enabled && state.sessionToken && state.accountId),
         devices: state.enabled ? state.devices : [],
+        ...(includeQuota ? { quotaHourly: state.enabled && state.includeQuota && canUseCloud() === true
+          ? state.cloudQuotaHourly : [] } : {}),
       };
     },
 
@@ -807,30 +1050,9 @@ export function createCloudSyncClient({
           },
         });
 
-        const nextState = {
-          ...current,
-          enabled: true,
-          origin: safeOrigin,
-          accountId: result.account?.id ?? null,
-          handle: result.account?.handle ?? handle.trim(),
-          provider: result.account?.provider ?? 'recovery',
-          avatarUrl: result.account?.avatarUrl ?? null,
-          deviceId: result.deviceId ?? result.device?.id ?? null,
-          deviceLabel: result.device?.label ?? safeLabel,
-          sessionToken: result.sessionToken ?? null,
-          expiresAt: result.expiresAt ?? null,
-          lastError: null,
-          devices: result.device ? [{ ...result.device, current: true }] : [],
-          cloudRows: [],
-          cloudQuotaHourly: [],
-          mergedSummary: summarizeDailyRows([]),
-        };
-        await atomicWriteJson(filePath, nextState);
-        return {
-          ok: true,
-          status: publicSyncStatus(nextState),
-          recoveryCode: result.recoveryCode,
-        };
+        return connect(result, {
+          origin: safeOrigin, label: safeLabel, provider: 'recovery', handle: handle.trim(), restore: false,
+        });
       });
     },
 
@@ -854,119 +1076,14 @@ export function createCloudSyncClient({
           },
         });
 
-        const connectedState = {
-          ...current,
-          enabled: true,
-          origin: safeOrigin,
-          accountId: result.account?.id ?? null,
-          handle: result.account?.handle ?? handle.trim(),
-          provider: result.account?.provider ?? 'recovery',
-          avatarUrl: result.account?.avatarUrl ?? null,
-          deviceId: result.deviceId ?? result.device?.id ?? null,
-          deviceLabel: result.device?.label ?? safeLabel,
-          sessionToken: result.sessionToken ?? null,
-          expiresAt: result.expiresAt ?? null,
-          lastError: null,
-        };
-        await atomicWriteJson(filePath, connectedState);
-
-        // Immediately restore cloud history on the newly linked device.
-        const pulled = await pullInternal(connectedState, { includeQuota });
-        return {
-          ok: true,
-          status: publicSyncStatus(pulled.state),
-          pull: pulled.pull,
-        };
-      });
-    },
-
-    exchangeGitHub({ handoffCode, deviceLabel, origin, includeQuota = false } = {}) {
-      return serialize(async () => {
-        const current = await readStateFile(filePath, env);
-        const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
-        const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
-        if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
-        if (typeof handoffCode !== 'string' || !handoffCode.trim()) {
-          throw new CloudSyncError('handoffCode is required', 400, 'invalid_handoff');
-        }
-
-        const result = await remoteCall(safeOrigin, '/v1/auth/github/exchange', {
-          method: 'POST',
-          body: {
-            handoffCode: handoffCode.trim(),
-            deviceLabel: safeLabel,
-            platform: runtimePlatform(),
-          },
+        return connect(result, {
+          origin: safeOrigin, label: safeLabel, provider: 'recovery', handle: handle.trim(), includeQuota,
         });
-
-        const connectedState = {
-          ...current,
-          enabled: true,
-          origin: safeOrigin,
-          accountId: result.account?.id ?? null,
-          handle: result.account?.handle ?? null,
-          provider: result.account?.provider ?? 'github',
-          avatarUrl: result.account?.avatarUrl ?? null,
-          deviceId: result.deviceId ?? result.device?.id ?? null,
-          deviceLabel: result.device?.label ?? safeLabel,
-          sessionToken: result.sessionToken ?? null,
-          expiresAt: result.expiresAt ?? null,
-          lastError: null,
-        };
-        await atomicWriteJson(filePath, connectedState);
-
-        const pulled = await pullInternal(connectedState, { includeQuota });
-        return {
-          ok: true,
-          status: publicSyncStatus(pulled.state),
-          pull: pulled.pull,
-        };
       });
     },
 
-    exchangeGoogle({ handoffCode, deviceLabel, origin, includeQuota = false } = {}) {
-      return serialize(async () => {
-        const current = await readStateFile(filePath, env);
-        const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
-        const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
-        if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
-        if (typeof handoffCode !== 'string' || !handoffCode.trim()) {
-          throw new CloudSyncError('handoffCode is required', 400, 'invalid_handoff');
-        }
-
-        const result = await remoteCall(safeOrigin, '/v1/auth/google/exchange', {
-          method: 'POST',
-          body: {
-            handoffCode: handoffCode.trim(),
-            deviceLabel: safeLabel,
-            platform: runtimePlatform(),
-          },
-        });
-
-        const connectedState = {
-          ...current,
-          enabled: true,
-          origin: safeOrigin,
-          accountId: result.account?.id ?? null,
-          handle: result.account?.handle ?? null,
-          provider: result.account?.provider ?? 'google',
-          avatarUrl: result.account?.avatarUrl ?? null,
-          deviceId: result.deviceId ?? result.device?.id ?? null,
-          deviceLabel: result.device?.label ?? safeLabel,
-          sessionToken: result.sessionToken ?? null,
-          expiresAt: result.expiresAt ?? null,
-          lastError: null,
-        };
-        await atomicWriteJson(filePath, connectedState);
-
-        const pulled = await pullInternal(connectedState, { includeQuota });
-        return {
-          ok: true,
-          status: publicSyncStatus(pulled.state),
-          pull: pulled.pull,
-        };
-      });
-    },
+    exchangeGitHub: options => exchangeOAuth('github', options),
+    exchangeGoogle: options => exchangeOAuth('google', options),
 
     startEmailAuth({ email, handle, origin } = {}) {
       return serialize(async () => {
@@ -1023,28 +1140,7 @@ export function createCloudSyncClient({
         });
 
         // Never persist plaintext email or verification code to disk.
-        const connectedState = {
-          ...current,
-          enabled: true,
-          origin: safeOrigin,
-          accountId: result.account?.id ?? null,
-          handle: result.account?.handle ?? null,
-          provider: result.account?.provider ?? 'email',
-          avatarUrl: result.account?.avatarUrl ?? null,
-          deviceId: result.deviceId ?? result.device?.id ?? null,
-          deviceLabel: result.device?.label ?? safeLabel,
-          sessionToken: result.sessionToken ?? null,
-          expiresAt: result.expiresAt ?? null,
-          lastError: null,
-        };
-        await atomicWriteJson(filePath, connectedState);
-
-        const pulled = await pullInternal(connectedState, { includeQuota });
-        return {
-          ok: true,
-          status: publicSyncStatus(pulled.state),
-          pull: pulled.pull,
-        };
+        return connect(result, { origin: safeOrigin, label: safeLabel, provider: 'email', includeQuota });
       });
     },
 
@@ -1055,9 +1151,10 @@ export function createCloudSyncClient({
       periods = undefined,
       rooms = undefined,
       includeDaily = false,
-      includeQuota = false,
+      includeQuota,
+      automatic = false,
     } = {}) {
-      return serialize(async () => {
+      return serialize(async (signal) => {
         const current = await readStateFile(filePath, env);
         if (!current.enabled || !current.sessionToken || !current.accountId) {
           return {
@@ -1068,47 +1165,42 @@ export function createCloudSyncClient({
           };
         }
 
+        if (automatic && (!current.autoSync || canUseCloud() !== true)) {
+          return { ok: false, skipped: true, reason: 'paused', status: publicSyncStatus(current) };
+        }
+        requireCloud();
+        if (includeQuota !== undefined && typeof includeQuota !== 'boolean') {
+          throw new CloudSyncError('includeQuota must be a boolean', 400, 'invalid_settings');
+        }
+        const syncQuota = includeQuota ?? current.includeQuota;
         let latestState = current;
         try {
           const currentNow = now();
-          const rawDaily =
-            typeof readLocalLeagueRows === 'function'
-              ? await readLocalLeagueRows()
-              : await readLocalRetainedLeagueRows(env);
-          const rawQuota =
-            typeof readLocalQuotaHourly === 'function' ? await readLocalQuotaHourly() : [];
-
-          const sanitizedDaily = sanitizeDailyUsageRows(rawDaily, current.accountId, currentNow);
-          const sanitizedQuota = sanitizeQuotaHourlyRows(rawQuota, currentNow);
-
+          const { dailyUsage, quotaHourly, batches } = await buildSyncPushPlan({
+            env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota,
+            readLocalLeagueRows, readLocalQuotaHourly, now: currentNow,
+          });
           let acceptedDaily = 0;
           let acceptedQuota = 0;
-
-          // Push daily rows & quota rows in bounded batches (always at least one heartbeat push).
-          const dailyChunks = [];
-          for (let i = 0; i < sanitizedDaily.length; i += PUSH_BATCH_SIZE) {
-            dailyChunks.push(sanitizedDaily.slice(i, i + PUSH_BATCH_SIZE));
-          }
-          const quotaChunks = [];
-          for (let i = 0; i < sanitizedQuota.length; i += PUSH_BATCH_SIZE) {
-            quotaChunks.push(sanitizedQuota.slice(i, i + PUSH_BATCH_SIZE));
-          }
-          const rounds = Math.max(1, dailyChunks.length, quotaChunks.length);
-          for (let i = 0; i < rounds; i += 1) {
+          for (const [index, { body, serialized }] of batches.entries()) {
+            if (index > 0) {
+              // Source settings may change while the previous batch was in flight.
+              const { allowed, quotas } = await enabledSources(env);
+              if (body.dailyUsage.some(row => !allowed.has(row.source)) ||
+                  body.quotaHourly.some(row => !quotas.has(row.providerId))) {
+                throw new CloudSyncError('Sources changed. Sync again to refresh the batch.', 409, 'sources_changed');
+              }
+            }
+            signal.throwIfAborted();
             const pushed = await remoteCall(current.origin, '/v1/sync/push', {
-              method: 'POST',
-              token: current.sessionToken,
-              body: {
-                dailyUsage: dailyChunks[i] ?? [],
-                quotaHourly: quotaChunks[i] ?? [],
-                ...(i === 0 ? { deviceLabel: current.deviceLabel } : {}),
-              },
+              method: 'POST', token: current.sessionToken, body: serialized,
             });
             acceptedDaily += pushed.acceptedDaily ?? 0;
             acceptedQuota += pushed.acceptedQuota ?? 0;
           }
 
-          const pulled = await pullInternal(current, { includeQuota });
+          signal.throwIfAborted();
+          const pulled = await pullInternal(current, { includeQuota: syncQuota });
           latestState = pulled.state;
 
           const shouldPublish =
@@ -1117,6 +1209,7 @@ export function createCloudSyncClient({
               : current.autoPublishLeaderboard === true;
           let publishResult = null;
           if (shouldPublish) {
+            signal.throwIfAborted();
             const targetPeriods =
               Array.isArray(periods) && periods.length > 0
                 ? periods
@@ -1139,13 +1232,14 @@ export function createCloudSyncClient({
             push: {
               acceptedDaily,
               acceptedQuota,
-              sanitizedDailyCount: sanitizedDaily.length,
-              sanitizedQuotaCount: sanitizedQuota.length,
+              sanitizedDailyCount: dailyUsage.length,
+              sanitizedQuotaCount: quotaHourly.length,
             },
             pull: pulled.pull,
             publish: publishResult,
           };
         } catch (error) {
+          if (signal.aborted) throw new CloudSyncError('Cloud sync was paused', 403, 'cloud_disabled');
           const sanitizedMsg = withoutLocalDetails(error?.message || 'Sync failed');
           const revoked = error instanceof CloudSyncError && error.status === 401;
           const failedState = {
@@ -1159,10 +1253,25 @@ export function createCloudSyncClient({
       });
     },
 
-    updateSettings({ autoSync, autoPublishLeaderboard, deviceLabel } = {}) {
+    pause() {
+      // Stop in-flight uploads and invalidate work already waiting on the queue.
+      permission.abort();
+      permission = new AbortController();
+      return client.updateSettings({ autoSync: false, autoPublishLeaderboard: false, includeQuota: false });
+    },
+
+    updateSettings({ autoSync, autoPublishLeaderboard, includeQuota, deviceLabel } = {}) {
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         const next = { ...current };
+        if (autoSync || autoPublishLeaderboard || includeQuota) requireCloud();
+        if (includeQuota !== undefined) {
+          if (typeof includeQuota !== 'boolean') {
+            throw new CloudSyncError('includeQuota must be a boolean', 400, 'invalid_settings');
+          }
+          next.includeQuota = includeQuota;
+          if (!includeQuota) next.cloudQuotaHourly = [];
+        }
         if (autoSync !== undefined) {
           if (typeof autoSync !== 'boolean') {
             throw new CloudSyncError('autoSync must be a boolean', 400, 'invalid_settings');
@@ -1180,7 +1289,11 @@ export function createCloudSyncClient({
           if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
           next.deviceLabel = safeLabel;
         }
-        await atomicWriteJson(filePath, next);
+        if (next.autoSync !== current.autoSync || next.autoPublishLeaderboard !== current.autoPublishLeaderboard ||
+            next.includeQuota !== current.includeQuota || next.deviceLabel !== current.deviceLabel ||
+            next.cloudQuotaHourly.length !== current.cloudQuotaHourly.length) {
+          await atomicWriteJson(filePath, next);
+        }
         return {
           ok: true,
           status: publicSyncStatus(next),
@@ -1226,8 +1339,8 @@ export function createCloudSyncClient({
       timer = setInterval(async () => {
         try {
           const state = await readStateFile(filePath, env);
-          if (!state.enabled || !state.autoSync || !state.sessionToken) return;
-          await client.sync(ctx);
+          if (!timer || !state.enabled || !state.autoSync || !state.sessionToken || canUseCloud() !== true) return;
+          await client.sync({ ...ctx, automatic: true });
         } catch {
           // Recorded in state.lastError; never crash background loop.
         }
@@ -1253,9 +1366,9 @@ function isAllowedLoopbackHost(host) {
   return match[1] === String(port) && port >= 1 && port <= 65_535;
 }
 
-function isAllowedLoopbackOrigin(origin, allowedOrigins = null) {
+export function isAllowedLoopbackOrigin(origin, allowedOrigins = null) {
   if (typeof origin !== 'string' || !origin) return false;
-  if (allowedOrigins && allowedOrigins.has(origin)) return true;
+  if (allowedOrigins && !allowedOrigins.has(origin)) return false;
   const match = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(origin);
   if (!match) return false;
   const port = Number(match[1]);
@@ -1340,7 +1453,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
   }
 
   const origin = req.headers?.origin || '';
-  const allowedOrigins = ctx.allowedOrigins ?? null;
+  let allowedOrigins = ctx.allowedOrigins ?? null;
 
   // Enforce strict loopback peer + Host header to block DNS rebinding and LAN access.
   const remoteAddress = req.socket?.remoteAddress;
@@ -1358,6 +1471,9 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     return true;
   }
 
+  // Trusted dashboard origins are explicit. Arbitrary local web servers must
+  // not be able to read account data or change sync settings.
+  if (allowedOrigins && origin === url.origin) allowedOrigins = new Set([url.origin]);
   const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').toLowerCase();
   if ((origin && !isAllowedLoopbackOrigin(origin, allowedOrigins)) || secFetchSite === 'cross-site') {
     sendJson(res, 403, { error: 'origin_not_allowed' }, '', allowedOrigins);
@@ -1405,11 +1521,12 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
   const env = ctx.env ?? process.env;
   const client =
     ctx.client ??
-    (ctx.stateFile || ctx.fetch || ctx.allowLocalHttp || ctx.now
+    (ctx.stateFile || ctx.fetch || ctx.allowLocalHttp || ctx.now || ctx.canUseCloud
       ? createCloudSyncClient({
           env,
           stateFile: ctx.stateFile,
           fetchImpl: ctx.fetch ?? fetch,
+          canUseCloud: ctx.canUseCloud,
           allowLocalHttp: Boolean(ctx.allowLocalHttp),
           now: ctx.now ?? (() => Date.now()),
         })
@@ -1455,7 +1572,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     if (method === 'GET' && pathname === '/api/cloud-sync/merged') {
       const localRows =
         typeof ctx.readLocalLeagueRows === 'function' ? await ctx.readLocalLeagueRows() : null;
-      const merged = await client.readMergedLeagueRows(localRows);
+      const merged = await client.readMergedLeagueRows(localRows, { includeQuota: url.searchParams.get('includeQuota') === '1' });
       if (req.method === 'HEAD') {
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -1548,7 +1665,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         periods: body.periods,
         rooms: body.rooms,
         includeDaily: body.includeDaily === true,
-        includeQuota: body.includeQuota === true,
+        includeQuota: body.includeQuota,
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
@@ -1557,6 +1674,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     if (pathname === '/api/cloud-sync/settings') {
       const result = await client.updateSettings({
         autoSync: body.autoSync,
+        includeQuota: body.includeQuota,
         autoPublishLeaderboard: body.autoPublishLeaderboard ?? body.autoPublishLeague,
         deviceLabel: body.deviceLabel ?? body.deviceName,
       });

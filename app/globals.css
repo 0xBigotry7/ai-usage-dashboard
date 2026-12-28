@@ -1656,6 +1656,11 @@ kbd {
   unicode-bidi: plaintext;
 }
 
+.provider-identity p.device-alias {
+  /* A short suffix distinguishes two devices with the same label. */
+  white-space: normal;
+}
+
 .provider-identity p {
   color: #adb4be;
   font-size: 12px;
@@ -2723,6 +2728,10 @@ kbd {
   width: 100%;
 }
 
+:is(.provider-grid, .balance-strip, .history-truncated) + :is(.token-overview, .value-telemetry) {
+  margin-top: 20px;
+}
+
 .provider-empty-state {
   align-items: center;
   background: rgba(255, 255, 255, 0.02);
@@ -2753,7 +2762,9 @@ kbd {
 }
 
 .provider-empty-state p {
-  font-size: 11px;
+  font-size: 13px;
+  max-width: 46ch;
+  line-height: 1.55;
   margin: 7px 0 15px;
 }
 

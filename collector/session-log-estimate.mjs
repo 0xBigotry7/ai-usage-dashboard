@@ -760,7 +760,7 @@ export async function estimateCodexSessionLogTokenEstimates(
   if (!quota && skipEstimates) return [];
 
   const fallbackSinceMs = league?.since ?? now - WEEK_SECONDS * 1000;
-  const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+  const codexHome = env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
   const records = [];
   const pathsByRollout = new Map();
   const statByPath = new Map();

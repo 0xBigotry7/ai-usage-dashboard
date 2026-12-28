@@ -1,4 +1,8 @@
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { defaultAgyQuotaPath } from "../agy-statusline.mjs";
+import { antigravityConversationsDir, kimiSessionsDir } from "../local-token-logs.mjs";
 import { claudeProjectsDir } from "../claude-session-log.mjs";
 import { collectAlibabaUsage, isAlibabaConfigured } from "./alibaba.mjs";
 import { collectAntigravityUsage } from "./antigravity.mjs";
@@ -30,7 +34,7 @@ import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
-import { collectByMethod } from "../collection-method.mjs";
+import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
 import { NOT_ON_THIS_ACCOUNT } from "../shared.mjs";
 import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, extraAccounts, withAccount,
@@ -70,15 +74,23 @@ function logTransitions(providers) {
   }
 }
 
+// File discovery does not execute a binary or inspect a credential's contents.
+const codexHome = env => env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
+const codexAccount = env => Boolean(env.USAGE_HUB_CODEX_BIN?.trim()) || existsSync(join(codexHome(env), "auth.json"));
+const kimiAccount = env => Boolean(env.KIMI_CODE_API_KEY?.trim()) ||
+  existsSync(join(env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code"), "credentials", "kimi-code.json"));
+
 export const providerAdapters = [
   {
     id: "codex",
     name: "OpenAI Codex",
-    defaultEnabled: true,
+    configured: env => codexAccount(env) || ["sessions", "archived_sessions"].some(dir => existsSync(join(codexHome(env), dir))),
+    preferLocal: env => !codexAccount(env),
     collect: collectCodexUsage,
   },
   {
     id: "muse",
+    localOnly: true,
     name: "Meta Muse",
     configured: (env) => Boolean(env.USAGE_HUB_MUSE_FILE?.trim()),
     // A local file the user edits by hand: re-read it on every cycle.
@@ -88,7 +100,8 @@ export const providerAdapters = [
   {
     id: "claude",
     name: "Claude Code",
-    defaultEnabled: false,
+    shortName: "CL", accent: "#D97757",
+    supportsPassive: true,
     configured: (env) =>
       Boolean(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim()) ||
       claudeAccountUsageEnabled(env) ||
@@ -104,7 +117,9 @@ export const providerAdapters = [
   {
     id: "kimi",
     name: "Kimi Code",
-    defaultEnabled: true,
+    shortName: "KM", accent: "#b7c8ff",
+    configured: env => Boolean(env.USAGE_HUB_KIMI_QUOTA_FILE?.trim()) || kimiAccount(env) || existsSync(kimiSessionsDir(env)),
+    preferLocal: env => !kimiAccount(env),
     collect: collectKimiUsage,
   },
   {
@@ -144,13 +159,17 @@ export const providerAdapters = [
   {
     id: "grok",
     name: "Grok Build",
-    configured: (env) => Boolean(env.USAGE_HUB_GROK_BIN?.trim()),
+    configured: env => Boolean(env.USAGE_HUB_GROK_BIN?.trim()) || existsSync(grokCacheDirectory(env)),
+    preferLocal: env => !env.USAGE_HUB_GROK_BIN?.trim(),
     collect: collectGrokUsage,
   },
   {
     id: "antigravity",
     name: "Antigravity",
-    configured: (env) => Boolean(env.USAGE_HUB_AGY_BIN?.trim()),
+    shortName: "AG", accent: "#94b9ff",
+    configured: env => Boolean(env.USAGE_HUB_AGY_BIN?.trim() || env.USAGE_HUB_ANTIGRAVITY_QUOTA_FILE?.trim()) ||
+      existsSync(defaultAgyQuotaPath(env.HOME || homedir())) || existsSync(antigravityConversationsDir(env)),
+    preferLocal: env => !env.USAGE_HUB_AGY_BIN?.trim(),
     collect: collectAntigravityUsage,
   },
   {
@@ -185,6 +204,8 @@ export const providerAdapters = [
   },
   {
     id: "opencode-local",
+    localOnly: true,
+    logsOnly: true,
     name: "OpenCode",
     defaultEnabled: false,
     configured: (env) => hasLocalCliLogs("opencode-local", env),
@@ -192,6 +213,8 @@ export const providerAdapters = [
   },
   {
     id: "gemini-cli",
+    localOnly: true,
+    logsOnly: true,
     name: "Gemini CLI",
     defaultEnabled: false,
     configured: (env) => hasLocalCliLogs("gemini-cli", env),
@@ -199,6 +222,8 @@ export const providerAdapters = [
   },
   {
     id: "qwen-code",
+    localOnly: true,
+    logsOnly: true,
     name: "Qwen Code",
     defaultEnabled: false,
     configured: (env) => hasLocalCliLogs("qwen-code", env),
@@ -206,6 +231,8 @@ export const providerAdapters = [
   },
   {
     id: "command-code",
+    localOnly: true,
+    logsOnly: true,
     name: "Command Code",
     defaultEnabled: false,
     configured: (env) => hasLocalCliLogs("command-code", env),
@@ -235,13 +262,13 @@ function parseProviderList(env, variable) {
   return new Set(ids);
 }
 
-function enabledAdapters(env) {
+function enabledAdapters(env, adapters = providerAdapters) {
   const selected = parseProviderList(env, "USAGE_HUB_PROVIDERS");
   // Subtractive override: keep the default/auto-detected set but pin
   // specific providers off (e.g. a laptop whose Claude usage is already
   // reported by another machine via cloud sync).
   const disabled = parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS");
-  return providerAdapters.filter((adapter) => {
+  return adapters.filter((adapter) => {
     // Fable is asked for through Claude Code, so it goes with it: off with
     // Claude, and in a list that names Claude wherever its account can be asked.
     const owner = accountOwner(adapter.id);
@@ -249,7 +276,7 @@ function enabledAdapters(env) {
     if (selected) {
       return selected.has(adapter.id) || (owner !== adapter.id && selected.has(owner) && Boolean(adapter.configured?.(env)));
     }
-    return adapter.defaultEnabled || adapter.configured?.(env);
+    return adapter.configured?.(env);
   });
 }
 
@@ -259,7 +286,7 @@ export function providerCatalog(env = process.env) {
     id: adapter.id,
     name: adapter.name,
     enabled: enabled.has(adapter.id),
-    configured: adapter.defaultEnabled || Boolean(adapter.configured?.(env)),
+    configured: Boolean(adapter.configured?.(env)),
   }));
 }
 
@@ -288,10 +315,22 @@ export function shownLocalProviders() {
 // Resolves once every source has answered. `onProgress` is called as each
 // one does, for a caller that will not wait that long.
 export async function collectLocalProviders(env = process.env, options = {}) {
-  const automatic = new Set(enabledAdapters(env).map(adapter => adapter.id));
+  // Apply restrictions before discovery, extra accounts and refresh scheduling.
+  // Passive mode is closed to new network adapters by default.
+  const allow = Array.isArray(options.limitProviders) ? new Set(options.limitProviders) : null;
+  const disabled = parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS");
+  const adapters = providerAdapters.filter(adapter =>
+    (!allow || allow.has(adapter.id)) &&
+    !disabled?.has(adapter.id) && !disabled?.has(accountOwner(adapter.id)) &&
+    (!options.quotaOnly || !adapter.logsOnly) &&
+    (!options.passiveOnly || adapter.localOnly || adapter.preferLocal || adapter.supportsPassive));
+  const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
   // Each run has its own refresh clock, so one account backing off never
   // delays another.
   function run(adapter, clockId, { method, env: sourceEnv, revision }) {
+    if (adapter.localOnly) method = "default";
+    else if (options.passiveOnly || (method === "default" && adapter.preferLocal?.(sourceEnv))) method = "passive";
+    revision = `${revision}:${method}`;
     let cache = coordinators.get(clockId);
     if (cache?.revision !== revision) {
       cache = { revision, coordinator: createProviderRefreshCoordinator({ sleptSince: sleepWatch.sleptSince }) };
@@ -302,10 +341,10 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     // Only active attempts use the retry/backoff clock. A new local reading
     // must be visible on the next cycle, including during an outage.
     return collectByMethod(adapter, method, sourceEnv, (activeEnv) =>
-      cache.coordinator.collect([adapter], activeEnv, options), Date.now(), clockId !== adapter.id);
+      cache.coordinator.collect([adapter], activeEnv, options), options.now ?? Date.now(), clockId !== adapter.id);
   }
   const runs = new Map();
-  for (const adapter of providerAdapters) {
+  for (const adapter of adapters) {
     const source = sourceConfiguration(adapter.id, options.desktop, env);
     const { mode } = source;
     const ownerOff = sourceConfiguration(accountOwner(adapter.id), options.desktop, env).mode === "off";
