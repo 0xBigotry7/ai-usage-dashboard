@@ -855,7 +855,7 @@ test('4-channel auth loopback routes: providers discovery + offline fallback, Go
   assert.equal(googleEx.ok, true);
   assert.equal(googleEx.status.connected, true);
   assert.equal(googleEx.status.provider, 'google');
-  assert.match(googleEx.status.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.match(googleEx.status.handle, /^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$/);
   assert.equal(googleEx.status.deviceLabel, 'Mac Studio');
   assert.equal(googleEx.status.avatarUrl, 'https://lh3.googleusercontent.com/a/ACg8ocK_collectorTest=s96-c');
   if (process.platform !== 'win32') {
@@ -1234,7 +1234,7 @@ test('Loopback /api/cloud-sync/handle proxies account-name opt-in, moderated cus
   });
   assert.equal(exResp.status, 200);
   const exJson = await exResp.json();
-  assert.match(exJson.status.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.match(exJson.status.handle, /^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$/);
   assert.equal(exJson.status.suggestedHandle, '0xBigotry7');
   assert.equal(exJson.status.handleCustom, false);
 
@@ -1284,7 +1284,7 @@ test('Loopback /api/cloud-sync/handle proxies account-name opt-in, moderated cus
   });
   assert.equal(anon.status, 200);
   const anonJson = await anon.json();
-  assert.match(anonJson.status.handle, /^Ringer-[a-f0-9]{12}$/);
+  assert.match(anonJson.status.handle, /^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$/);
   assert.equal(anonJson.status.handleCustom, false);
   assert.equal(anonJson.status.suggestedHandle, '0xBigotry7');
 });

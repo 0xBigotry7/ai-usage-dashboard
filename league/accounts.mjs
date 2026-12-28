@@ -34,8 +34,31 @@ const EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
 const EMAIL_DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const EMAIL_TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
 const EMAIL_OTP_CODE_RE = /^\d{6}$/;
-const ANONYMOUS_HANDLE_RE = /^Ringer-[a-f0-9]{12}$/;
+const ANON_ADJECTIVES = [
+  'Amber', 'Solar', 'Quiet', 'Swift', 'Crisp', 'Bright', 'Warm', 'Calm',
+  'Clear', 'Silver', 'Cobalt', 'Coral', 'Lunar', 'Nordic', 'Cedar', 'Ivory',
+];
+const ANON_NOUNS = [
+  'Ring', 'Orbit', 'Pulse', 'Spark', 'Prism', 'Arc', 'Beam', 'Glow', 'Drift', 'Halo',
+];
+const LEGACY_ANON_HANDLE_RE = /^Ringer-[a-f0-9]{12}$/;
+const FRIENDLY_ANON_HANDLE_RE = new RegExp(
+  `^(?:${ANON_ADJECTIVES.join('|')})(?:${ANON_NOUNS.join('|')})-\\d{4}$`,
+);
 const FORBIDDEN_LABEL_RE = /(?:\/|\\|@|\.local\b|\b(?:sk-|gh[pousr]_|github_pat_|AIza|ya29\.|eyJ|bearer\s+))/i;
+
+export function isAnonymousHandle(handle) {
+  return typeof handle === 'string' && (LEGACY_ANON_HANDLE_RE.test(handle) || FRIENDLY_ANON_HANDLE_RE.test(handle));
+}
+
+function randomInt(maxExclusive) {
+  const limit = Math.floor(0x1_0000_0000 / maxExclusive) * maxExclusive;
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) return buf[0] % maxExclusive;
+  }
+}
 
 const DUMMY_SALT_HEX = '0123456789abcdef0123456789abcdef';
 const DUMMY_HASH_HEX = '0'.repeat(64);
@@ -461,8 +484,11 @@ async function sanitizeSuggestedHandle(raw, db, now) {
 
 async function anonymousHandle(db, now) {
   const words = await blockedWords(db, now);
-  for (let i = 0; i < 8; i += 1) {
-    const handle = `Ringer-${randomHex(6)}`;
+  for (let i = 0; i < 12; i += 1) {
+    const adj = ANON_ADJECTIVES[randomInt(ANON_ADJECTIVES.length)];
+    const noun = ANON_NOUNS[randomInt(ANON_NOUNS.length)];
+    const num = 1000 + randomInt(9000);
+    const handle = `${adj}${noun}-${num}`;
     if (refuses(handle, words)) continue;
     const [takenAccount, takenOpen] = await db.batch([
       db.prepare('SELECT 1 FROM sync_accounts WHERE handle = ?').bind(handle),
@@ -478,7 +504,7 @@ async function anonymousHandle(db, now) {
 // sessions issued before the upgrade, while preserving handles the owner later chose.
 async function oauthHandle(db, id, handle, handleCustom, now) {
   if (handleCustom === 1 || handleCustom === true) return handle;
-  if (ANONYMOUS_HANDLE_RE.test(handle)) return handle;
+  if (isAnonymousHandle(handle)) return handle;
   const next = await anonymousHandle(db, now);
   const updated = await db.prepare(
     'UPDATE sync_accounts SET handle = ?, updated_at = ? WHERE id = ? AND handle = ? AND handle_custom = 0 RETURNING handle',
