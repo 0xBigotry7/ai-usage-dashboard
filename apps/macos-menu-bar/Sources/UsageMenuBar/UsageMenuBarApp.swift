@@ -1116,7 +1116,7 @@ private struct MenuBarPanel: View {
          section: SettingsSection = .general) {
         self.store = store
         self.style = style
-        _page = State(initialValue: page)
+        _page = State(initialValue: page == .tokens ? .overview : page)
         _settingsSection = State(initialValue: section)
     }
 
@@ -1299,13 +1299,14 @@ private struct MenuBarPanel: View {
                     VStack(spacing: 0) {
                         header
                         switch page {
-                        case .overview, .onboarding, .inspector, .connect:
+                        case .overview, .tokens, .onboarding, .inspector, .connect:
                             overview
                         case .detail:
                             if let provider = detailProvider {
                                 paged {
                                     PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id),
                                                alertAtUsed: Double(store.notificationThreshold), extended: style == .window,
+                                               costModel: costModel,
                                                openSources: { settingsSection = .sources; page = .settings })
                                 }
                             } else {
@@ -1313,15 +1314,6 @@ private struct MenuBarPanel: View {
                             }
                         case .prepaid:
                             if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
-                        case .tokens:
-                            paged {
-                                TokenUsagePage(
-                                    plans: planProviders,
-                                    prepaid: prepaidProviders,
-                                    openLeague: (leagueEnabled && !isDemo) ? { page = .league } : nil,
-                                    costModel: costModel
-                                )
-                            }
                         case .league:
                             if leagueEnabled && !isDemo { LeaguePage(report: $leagueReport, initialTab: "tracker") } else { overview }
                         case .resets:
@@ -1384,14 +1376,14 @@ private struct MenuBarPanel: View {
         .onChange(of: store.requestedPage, initial: true) {
             guard style == .window, let requested = store.requestedPage else { return }
             if let section = store.requestedSection { settingsSection = section }
-            page = requested
+            page = requested == .tokens ? .overview : requested
             store.requestedPage = nil
             store.requestedSection = nil
         }
         // A history read that failed is tried again with the collector's next
         // round, which is also what Refresh brings.
         .onChange(of: store.lastUpdated) {
-            if style == .window, page == .tokens {
+            if style == .window {
                 Task { await costModel.refreshAll() }
             }
             guard style == .window, history.failed, let range = history.range else { return }
@@ -1416,6 +1408,9 @@ private struct MenuBarPanel: View {
                 .environment(\.panelSurface, .glass)
                 // The content runs under the transparent title bar.
                 .ignoresSafeArea(.container, edges: .top)
+                .onAppear {
+                    if !isDemo { Updater.shared.checkOnActivation() }
+                }
         }
     }
 
@@ -1427,10 +1422,9 @@ private struct MenuBarPanel: View {
 
     private var title: String {
         switch page {
-        case .overview: return store.displayMark
+        case .overview, .tokens: return store.displayMark
         case .detail: return detailProvider?.name ?? store.displayMark
         case .prepaid: return tr("Pay-as-you-go")
-        case .tokens: return tr("Token usage")
         case .league: return "BurnBoard"
         case .resets: return "NextReset"
         case .history: return tr("History")
@@ -1446,7 +1440,6 @@ private struct MenuBarPanel: View {
         switch page {
         case .detail: return detailProvider.map { $0.plan ?? tr("Usage") } ?? statusText
         case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
-        case .tokens: return tr("This Mac's logs and official records")
         case .league: return tr("Token usage")
         case .resets: return tr("Account times and public announcements")
         case .history: return tr("What was left of each limit")
@@ -1567,11 +1560,11 @@ private struct MenuBarPanel: View {
     // sidebar is the way between the other pages.
     private var showsBackButton: Bool {
         switch page {
-        case .overview, .onboarding, .inspector, .connect: return false
+        case .overview, .tokens, .onboarding, .inspector, .connect: return false
         case .detail: return detailProvider != nil
         case .prepaid: return !showsSidebar || style == .window
         case .settings: return !showsSidebar
-        case .tokens, .history, .resets, .league: return !showsSidebar
+        case .history, .resets, .league: return !showsSidebar
         }
     }
 
@@ -1658,10 +1651,21 @@ private struct MenuBarPanel: View {
                                 .zIndex(1)
                         }
                         if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
+                        if let snapshot = costModel.cost {
+                            OverviewValueStrip(
+                                snapshot: snapshot,
+                                costModel: costModel,
+                                plans: planProviders,
+                                mergedFor: { store.mergedSources(into: $0) }
+                            )
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
+                }
+                .task {
+                    await costModel.refreshAll()
                 }
                 .task(id: currentPrivacyMode) {
                     if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
@@ -2113,6 +2117,416 @@ private struct MenuBarPanel: View {
     }
 }
 
+// Sleek, calm Liquid Glass value & payback strip on Overview, below the ring
+// cards and prepaid balances: Today API Value, Cache Saved, Monthly Payback
+// Multiple, live Burn Rate badge when active, plus compact Currency, Plan costs,
+// and Export controls.
+struct OverviewValueStrip: View {
+    let snapshot: CostSummarySnapshot
+    @ObservedObject var costModel: CostAndExportModel
+    let plans: [UsageProvider]
+    var mergedFor: (String) -> [UsageProvider] = { _ in [] }
+
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showPlanCosts = false
+    @State private var burnPulse = false
+
+    private var excludedQuotaOnly: [UsageProvider] {
+        quotaOnlyExcludedFromTokenSpend(plans: plans, mergedFor: mergedFor)
+    }
+
+    private var isBurning: Bool {
+        !snapshot.burnRate.idle && snapshot.burnRate.tokensPerMinute > 0
+    }
+
+    var body: some View {
+        let excluded = excludedQuotaOnly
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 14) {
+                    metricsRow
+                    Spacer(minLength: 8)
+                    controlsRow
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 155), spacing: 14, alignment: .topLeading)],
+                        alignment: .leading,
+                        spacing: 10
+                    ) {
+                        todayValueMetric
+                        cacheSavedMetric
+                        paybackMetric
+                        if isBurning {
+                            burnRateBadge
+                        }
+                    }
+                    Divider().opacity(0.45)
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        controlsRow
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(GlassCardBackground(tint: glassTint))
+            .overlay(GlassSheen())
+
+            if let status = costModel.exportStatusMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: costModel.exportStatusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(costModel.exportStatusIsError ? warningText : PageTint.payAsYouGo)
+                    Text(status)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)))
+                .transition(.opacity)
+            }
+
+            if !excluded.isEmpty {
+                let names = excluded.map(\.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
+                let note = tr("Quota-only sources excluded from token spend: %@", names)
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                    Text(note)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 4)
+                .help(note)
+            }
+        }
+        .sheet(isPresented: $showPlanCosts) {
+            PlanCostsSheet(costModel: costModel)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        }
+    }
+
+    private var metricsRow: some View {
+        HStack(alignment: .center, spacing: 16) {
+            todayValueMetric
+            stripDivider
+            cacheSavedMetric
+            stripDivider
+            paybackMetric
+            if isBurning {
+                stripDivider
+                burnRateBadge
+            }
+        }
+    }
+
+    private var stripDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09))
+            .frame(width: 1, height: 30)
+    }
+
+    private var todayValueMetric: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 4) {
+                Image(systemName: "dollarsign.circle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(PageTint.tokens)
+                Text(tr("Today API value"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text(snapshot.today.apiEquivalentDisplay)
+                .font(.system(size: 16.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .tracking(-0.3)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(tr("7d %@", snapshot.weekly.apiEquivalentDisplay))
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var cacheSavedMetric: some View {
+        let dark = colorScheme == .dark
+        let period = snapshot.today
+        let hasCacheData = period.cacheHitRate != nil || period.netCacheSavingsUsd > 0
+        let hitRate = period.cacheHitRate.map { min(1, max(0, $0)) }
+        let subline = snapshot.weekly.netCacheSavingsUsd > 0
+            ? tr("7d %@", snapshot.weekly.netCacheSavingsDisplay)
+            : (hasCacheData ? tr("Net prompt cache savings") : tr("No cache usage reported"))
+
+        return VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.shield.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(cachedInputColor)
+                Text(tr("Cache saved"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(hasCacheData ? period.netCacheSavingsDisplay : "—")
+                    .font(.system(size: 16.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .tracking(-0.3)
+                    .foregroundStyle(hasCacheData ? .primary : .secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if let hitRate, hitRate >= 0.01 {
+                    Text(formatPercent(hitRate * 100))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(dark ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.16, green: 0.42, blue: 0.86))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(cachedInputColor.opacity(dark ? 0.18 : 0.13)))
+                        .fixedSize()
+                }
+            }
+            Text(subline)
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var paybackMetric: some View {
+        let dark = colorScheme == .dark
+        let payback = snapshot.payback
+        let hasPlan = payback.monthlyPaidUsd > 0
+        let showsAutoBadge = hasPlan && (payback.autoDetectedCount ?? 0) > 0 && costModel.manualSubscriptions.isEmpty
+        let multipleText = CostFormatting.formatPaybackMultiple(payback.valueMultiple)
+        let badgeTint = payback.positiveRoi ? PageTint.payAsYouGo : warningText
+        let usageText = CostFormatting.formatCurrency(payback.monthlyUsageUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let paidText = CostFormatting.formatCurrency(payback.monthlyPaidUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+
+        return Button {
+            showPlanCosts = true
+        } label: {
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 4) {
+                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(tr("Plan payback"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if showsAutoBadge {
+                        Text(tr("Auto"))
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(PageTint.payAsYouGo)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.16 : 0.11)))
+                            .fixedSize()
+                    }
+                }
+                if hasPlan, let multipleText {
+                    Text(multipleText)
+                        .font(.system(size: 16.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(-0.3)
+                        .foregroundStyle(badgeTint)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(tr("%@ value vs %@/mo", usageText, paidText))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    HStack(spacing: 6) {
+                        Text("—")
+                            .font(.system(size: 16.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        Text(tr("Track plan cost"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(PageTint.payAsYouGo)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(PageTint.payAsYouGo.opacity(dark ? 0.16 : 0.11)))
+                            .fixedSize()
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tr("Plan costs"))
+    }
+
+    private var burnRateBadge: some View {
+        let dark = colorScheme == .dark
+        let formatted = CostFormatting.formatBurnRate(snapshot.burnRate)
+        return HStack(spacing: 6) {
+            ZStack {
+                if !reduceMotion {
+                    Circle()
+                        .fill(PageTint.payAsYouGo.opacity(burnPulse ? 0.08 : 0.34))
+                        .frame(width: burnPulse ? 12 : 7, height: burnPulse ? 12 : 7)
+                }
+                Circle()
+                    .fill(PageTint.payAsYouGo)
+                    .frame(width: 6, height: 6)
+            }
+            .frame(width: 12, height: 12)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    burnPulse = true
+                }
+            }
+            .onDisappear { burnPulse = false }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(formatted.headline)
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if let detail = formatted.detail {
+                    Text(detail)
+                        .font(.system(size: 9.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(PageTint.payAsYouGo.opacity(dark ? 0.12 : 0.085))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(PageTint.payAsYouGo.opacity(dark ? 0.28 : 0.22), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tr("Live burn rate"))
+    }
+
+    private var controlsRow: some View {
+        let dark = colorScheme == .dark
+        let available = snapshot.supportedCurrencies.isEmpty ? CostFormatting.allCurrencies : snapshot.supportedCurrencies
+        let primaryList = CostFormatting.primaryCurrencies.filter { available.contains($0) }
+        let extraList = CostFormatting.allCurrencies.filter { available.contains($0) && !primaryList.contains($0) }
+            + available.filter { !CostFormatting.allCurrencies.contains($0) && !primaryList.contains($0) }
+
+        return HStack(spacing: 6) {
+            Menu {
+                ForEach(primaryList, id: \.self) { code in
+                    Button {
+                        costModel.setCurrency(code)
+                    } label: {
+                        HStack {
+                            Text("\(code) · \(CostFormatting.currencySymbol(for: code).trimmingCharacters(in: .whitespaces))")
+                            if code == costModel.currency {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+                if !extraList.isEmpty {
+                    Divider()
+                    Menu(tr("More currencies")) {
+                        ForEach(extraList, id: \.self) { code in
+                            Button {
+                                costModel.setCurrency(code)
+                            } label: {
+                                HStack {
+                                    Text("\(code) · \(CostFormatting.currencySymbol(for: code).trimmingCharacters(in: .whitespaces))")
+                                    if code == costModel.currency {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text("\(costModel.currency) ▾")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(dark ? 0.09 : 0.065)))
+            .help(tr("Display currency"))
+            .accessibilityLabel(tr("Display currency"))
+
+            Button {
+                showPlanCosts = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "creditcard")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(tr("Plan costs"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(dark ? 0.09 : 0.065)))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help(tr("Plan costs"))
+
+            Menu {
+                ForEach(UsageExportFormat.allCases) { format in
+                    Button(format.menuTitle) {
+                        Task { await costModel.exportUsage(format: format) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(PageTint.history)
+                    Text(tr("Export"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(dark ? 0.09 : 0.065)))
+            .disabled(costModel.isExporting)
+            .help(tr("Export"))
+        }
+    }
+}
+
 // One plan on a page of its own: its dial, every limit with the time it has
 // left, and what the source reports beyond its limits. In the window
 // (`extended`) the page goes on with the limits' trend, every token layer,
@@ -2122,6 +2536,7 @@ private struct PlanDetail: View {
     let merged: [UsageProvider]
     let alertAtUsed: Double
     let extended: Bool
+    @ObservedObject var costModel: CostAndExportModel
     let openSources: () -> Void
 
     @AppStorage private var storedArrangement: String
@@ -2133,19 +2548,31 @@ private struct PlanDetail: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var highlighted: String?
     @State private var width: CGFloat = 0
+    @State private var showPlanCosts = false
 
     // Under this the limits go above the rest instead of beside it.
     private let sideBySideWidth: CGFloat = 600
 
     init(provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double, extended: Bool = false,
+         costModel: CostAndExportModel = .shared,
          openSources: @escaping () -> Void = {}) {
         self.provider = provider
         self.merged = merged
         self.alertAtUsed = alertAtUsed
         self.extended = extended
+        self.costModel = costModel
         self.openSources = openSources
         _storedArrangement = AppStorage(wrappedValue: "", "gauge.arrangement.\(provider.id)")
         _storedOrder = AppStorage(wrappedValue: "", KeptOrder.ringsKey(provider.id))
+    }
+
+    private var hasOwnTokenLogs: Bool {
+        ([provider] + merged).contains { source in
+            tokenLayers(source).contains { layer in
+                (layer.basis == "session_logs" || layer.basis == "api_usage")
+                    && (layer.totalTokens ?? 0) > 0
+            }
+        }
     }
 
     var body: some View {
@@ -2168,12 +2595,23 @@ private struct PlanDetail: View {
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .task {
+            if extended, costModel.cost == nil {
+                await costModel.refreshAll()
+            }
+        }
+        .sheet(isPresented: $showPlanCosts) {
+            PlanCostsSheet(costModel: costModel, initialProvider: provider.id)
+                .environment(\.locale, AppLanguage.current.locale)
+                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+        }
     }
 
     // The window's part of the page, under the limits.
     @ViewBuilder private var more: some View {
         let range = HistoryRange.stored(historyRange)
         let series = historySeries(for: provider, history: history, dark: colorScheme == .dark)
+        let dark = colorScheme == .dark
         // A source with no limit, such as an API billed by use, has no trend.
         if !series.isEmpty {
             section(tr("Trend of what is left")) {
@@ -2189,9 +2627,34 @@ private struct PlanDetail: View {
             }
         }
         section(tr("Tokens")) {
-            EmptyView()
+            Button {
+                showPlanCosts = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "creditcard")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                    Text(tr("Plan costs"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(dark ? 0.08 : 0.055)))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(tr("Plan costs"))
         } content: {
-            TokenLayersList(providers: [provider] + merged)
+            VStack(alignment: .leading, spacing: 12) {
+                if let snapshot = costModel.cost,
+                   let costRow = snapshot.providerCost(for: provider.id, allowNormalizedFallback: hasOwnTokenLogs),
+                   costRow.todayUsd > 0 || costRow.weeklyUsd > 0 {
+                    providerCostPillStrip(snapshot: snapshot, row: costRow, dark: dark)
+                    Divider().opacity(0.45)
+                }
+                TokenLayersList(providers: [provider] + merged)
+            }
         }
         HStack(spacing: 7) {
             Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
@@ -2204,6 +2667,49 @@ private struct PlanDetail: View {
                 .font(.system(size: 11))
         }
         .padding(.horizontal, 4)
+    }
+
+    private func providerCostPillStrip(snapshot: CostSummarySnapshot, row: ProviderCostEntry, dark: Bool) -> some View {
+        let todayDisplay = CostFormatting.formatCurrency(row.todayUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let weeklyDisplay = CostFormatting.formatCurrency(row.weeklyUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let cacheUsd = row.todayCacheSavingsUsd > 0 ? row.todayCacheSavingsUsd : row.weeklyCacheSavingsUsd
+        let cacheDisplay = CostFormatting.formatCurrency(cacheUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let hitRate = row.cacheHitRate.map { min(1, max(0, $0)) }
+
+        return FlowLayout(spacing: 6, lineSpacing: 6) {
+            costPill(symbol: "dollarsign.circle.fill", tint: PageTint.tokens, text: tr("Today %@", todayDisplay), dark: dark)
+                .help(tr("API equivalent"))
+            costPill(symbol: "calendar", tint: PageTint.history, text: tr("7d %@", weeklyDisplay), dark: dark)
+                .help(tr("API equivalent"))
+            if cacheUsd > 0 {
+                costPill(symbol: "bolt.shield.fill", tint: cachedInputColor, text: "\(tr("Cache saved")) \(cacheDisplay)", dark: dark)
+            }
+            if let hitRate, hitRate >= 0.01 {
+                Text(tr("%@ hit", formatPercent(hitRate * 100)))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(dark ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.16, green: 0.42, blue: 0.86))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(cachedInputColor.opacity(dark ? 0.18 : 0.13)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func costPill(symbol: String, tint: Color, text: String, dark: Bool) -> some View {
+        HStack(spacing: 4.5) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.primary.opacity(0.9))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(Color.primary.opacity(dark ? 0.075 : 0.05)))
     }
 
     private func section<Accessory: View, Content: View>(
@@ -4448,6 +4954,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 Task { @MainActor in
                     self?.store.refreshLaunchAtLoginStatus()
                     await self?.store.refreshNotificationAuthorizationOnActivation()
+                    Updater.shared.checkOnActivation()
                 }
             }
         }
@@ -4715,6 +5222,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         NSApp.activate(ignoringOtherApps: true)
         dashboardWindow?.makeKeyAndOrderFront(nil)
         updateDockPresence()
+        Updater.shared.checkOnActivation()
     }
 
     // This is a background (accessory) app: no Dock icon and no place in
@@ -4939,15 +5447,14 @@ struct DemoPlace {
     let section: SettingsSection
 
     static func names(plans: [String], prepaid: [String]) -> [String] {
-        ["overview", "tokens", "history", "resets", "prepaid", "settings", "onboarding", "inspector", "connect"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
+        ["overview", "history", "resets", "prepaid", "settings", "onboarding", "inspector", "connect"] + SettingsSection.allCases.map(\.rawValue) + plans + prepaid
     }
 
     init?(_ named: String?, plans: [String], prepaid: [String]) {
         section = named.flatMap(SettingsSection.init(legacyOrRawValue:)) ?? .general
         switch named {
-        case nil, "overview": page = .overview
+        case nil, "overview", "tokens": page = .overview
         case "prepaid": page = .prepaid
-        case "tokens": page = .tokens
         case "history": page = .history
         case "resets": page = .resets
         case "onboarding": page = .onboarding

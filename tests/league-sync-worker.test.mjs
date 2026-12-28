@@ -558,8 +558,9 @@ test('GitHub OAuth start, callback, one-time handoff exchange, open-redirect gua
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init) => {
     const target = String(url);
+    assert.equal(init?.redirect, 'manual');
     if (target === 'https://github.com/login/oauth/access_token') {
       return Response.json({ access_token: 'gho_mock_token_123', token_type: 'bearer', scope: 'read:user' });
     }
@@ -834,6 +835,7 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   let googlePicture = 'https://lh3.googleusercontent.com/a/ACg8ocK_validAvatar99=s96-c';
   globalThis.fetch = async (url, init) => {
     const target = String(url);
+    assert.equal(init?.redirect, 'manual');
     if (target === 'https://oauth2.googleapis.com/token') {
       assert.equal(init.method, 'POST');
       assert.match(String(init.body), /grant_type=authorization_code/);

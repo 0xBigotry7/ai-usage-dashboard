@@ -48,6 +48,26 @@ func noTokensText(_ provider: UsageProvider) -> String {
         : tr("%@ reports only how much of each limit is used, not tokens.", provider.name)
 }
 
+// Active overview plans that have no recorded local token logs or official API
+// token records (e.g. remote quota snapshots, cache-only sources, or quota-only
+// providers) and are therefore excluded from the API-equivalent dollar total.
+func quotaOnlyExcludedFromTokenSpend(
+    plans: [UsageProvider],
+    mergedFor: (String) -> [UsageProvider] = { _ in [] }
+) -> [UsageProvider] {
+    plans.filter { provider in
+        guard provider.state == "ready" else { return false }
+        let sources = [provider] + mergedFor(provider.id)
+        let hasRecordedTokens = sources.contains { source in
+            tokenLayers(source).contains { layer in
+                (layer.basis == "session_logs" || layer.basis == "api_usage")
+                    && (layer.totalTokens ?? 0) > 0
+            }
+        }
+        return !hasRecordedTokens
+    }
+}
+
 // The note under the token breakdown: which sources have no entry in it, and why.
 func tokenTableNote(plans: [UsageProvider], prepaid: [UsageProvider]) -> String? {
     let silent = plans.filter { tokenLayers($0).isEmpty }
@@ -90,7 +110,7 @@ func tokenBasisLabel(_ basis: String) -> String {
 }
 
 // Cached and new input are two strengths of one blue, because both are input.
-private let cachedInputColor = Color(red: 0.42, green: 0.61, blue: 1.0)
+let cachedInputColor = Color(red: 0.42, green: 0.61, blue: 1.0)
 private let freshInputColor = Color(red: 0.42, green: 0.61, blue: 1.0).opacity(0.42)
 private let outputColor = Color(red: 0.90, green: 0.63, blue: 0.22)
 
@@ -1420,6 +1440,7 @@ private struct TokenProviderBreakdownCard: View {
 
 struct PlanCostsSheet: View {
     @ObservedObject var costModel: CostAndExportModel
+    var initialProvider: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
@@ -1566,11 +1587,22 @@ struct PlanCostsSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 530, height: 520)
+        .frame(width: 530, height: 560)
         .onAppear {
             draftEntries = costModel.subscriptions.entries.filter { $0.kind == "subscription" && $0.source != "auto" }
             preservedTopUpEntries = costModel.subscriptions.entries.filter { $0.kind != "subscription" && $0.source != "auto" }
             selectedCurrency = costModel.currency
+            if let initialProvider {
+                let rawBase = accountBaseID(initialProvider).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let normalized = normalizeLimitProvider(initialProvider)
+                if CostFormatting.planProviderOptions.contains(where: { $0.id == rawBase }) {
+                    selectedProvider = rawBase
+                } else if CostFormatting.planProviderOptions.contains(where: { $0.id == normalized }) {
+                    selectedProvider = normalized
+                } else if !rawBase.isEmpty {
+                    selectedProvider = rawBase
+                }
+            }
             costModel.subscriptionError = nil
         }
     }
@@ -1698,6 +1730,7 @@ struct PlanCostsSheet: View {
 
     private var planEditorForm: some View {
         let dark = colorScheme == .dark
+        let presets = costModel.presets(for: selectedProvider)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(editingEntryID == nil ? tr("Add plan") : tr("Edit plan"))
@@ -1711,53 +1744,69 @@ struct PlanCostsSheet: View {
                 }
             }
 
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
-                GridRow {
-                    Text(tr("Provider"))
-                        .font(.system(size: 11.5))
+            HStack(spacing: 10) {
+                Text(tr("Provider"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 72, alignment: .leading)
+                Picker(tr("Provider"), selection: $selectedProvider) {
+                    ForEach(pickerProviderOptions) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !presets.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("Official plans"))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Picker(tr("Provider"), selection: $selectedProvider) {
-                        ForEach(pickerProviderOptions) { option in
-                            Text(option.title).tag(option.id)
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(presets) { preset in
+                            presetChip(preset, dark: dark)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.top, 1)
+            }
+
+            HStack(spacing: 10) {
+                Text(tr("Plan name"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 72, alignment: .leading)
+                TextField(defaultPlaceholderLabel, text: $planLabel)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 10) {
+                Text(tr("Amount"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 72, alignment: .leading)
+                HStack(spacing: 8) {
+                    TextField("20", text: $amountText)
+                        .textFieldStyle(.roundedBorder)
+                        .monospacedDigit()
+                        .frame(width: 110)
+
+                    Picker(tr("Currency"), selection: $selectedCurrency) {
+                        ForEach(CostFormatting.allCurrencies, id: \.self) { code in
+                            Text(code).tag(code)
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                    .frame(width: 84)
 
-                GridRow {
-                    Text(tr("Plan name"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    TextField(defaultPlaceholderLabel, text: $planLabel)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                GridRow {
-                    Text(tr("Amount"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
-                        TextField("20", text: $amountText)
-                            .textFieldStyle(.roundedBorder)
-                            .monospacedDigit()
-                            .frame(width: 110)
-
-                        Picker(tr("Currency"), selection: $selectedCurrency) {
-                            ForEach(CostFormatting.allCurrencies, id: \.self) { code in
-                                Text(code).tag(code)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 84)
-
-                        Picker(tr("Billing cycle"), selection: $selectedInterval) {
-                            Text(tr("Monthly")).tag("month")
-                            Text(tr("Yearly")).tag("year")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
+                    Picker(tr("Billing cycle"), selection: $selectedInterval) {
+                        Text(tr("Monthly")).tag("month")
+                        Text(tr("Yearly")).tag("year")
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
                 }
             }
 
@@ -1778,6 +1827,86 @@ struct PlanCostsSheet: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(dark ? 0.09 : 0.08), lineWidth: 1)
         )
+    }
+
+    private func presetChip(_ preset: OfficialPlanPreset, dark: Bool) -> some View {
+        let matched = Self.matchesPreset(
+            preset,
+            label: planLabel,
+            amountText: amountText,
+            currency: selectedCurrency,
+            interval: selectedInterval
+        )
+        return Button {
+            applyPreset(preset)
+        } label: {
+            HStack(spacing: 4) {
+                if matched {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(PageTint.payAsYouGo)
+                }
+                Text(preset.label)
+                    .font(.system(size: 11, weight: matched ? .semibold : .medium))
+                    .foregroundStyle(Color.primary.opacity(matched ? 1 : 0.88))
+                Text("·")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                Text(preset.compactPriceDisplay)
+                    .font(.system(size: 11, weight: matched ? .semibold : .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(matched ? PageTint.payAsYouGo : .secondary)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                Capsule().fill(
+                    matched
+                        ? PageTint.payAsYouGo.opacity(dark ? 0.18 : 0.12)
+                        : Color.primary.opacity(dark ? 0.075 : 0.05)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    matched
+                        ? PageTint.payAsYouGo.opacity(dark ? 0.58 : 0.48)
+                        : Color.primary.opacity(dark ? 0.11 : 0.09),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    static func parseAmountMinor(_ text: String) -> Int? {
+        let cleaned = text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let major = Double(cleaned), major.isFinite, major >= 0 else { return nil }
+        return Int((major * 100.0).rounded())
+    }
+
+    static func matchesPreset(
+        _ preset: OfficialPlanPreset,
+        label: String,
+        amountText: String,
+        currency: String,
+        interval: String
+    ) -> Bool {
+        guard let amountMinor = parseAmountMinor(amountText) else { return false }
+        return label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(preset.label) == .orderedSame
+            && amountMinor == preset.amountMinor
+            && CostFormatting.normalizeCurrency(currency) == preset.currency
+            && interval == preset.interval
+    }
+
+    private func applyPreset(_ preset: OfficialPlanPreset) {
+        planLabel = preset.label
+        amountText = preset.amountInputText
+        selectedCurrency = preset.currency
+        selectedInterval = preset.interval
+        validationMessage = nil
     }
 
     private var defaultPlaceholderLabel: String {
@@ -1820,15 +1949,11 @@ struct PlanCostsSheet: View {
     }
 
     private func commitForm() {
-        let cleaned = amountText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")
-        guard let major = Double(cleaned), major.isFinite, major >= 0 else {
+        guard let amountMinor = Self.parseAmountMinor(amountText) else {
             validationMessage = tr("Enter a valid non-negative amount.")
             return
         }
         validationMessage = nil
-        let amountMinor = Int((major * 100.0).rounded())
         let trimmedLabel = planLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLabel = trimmedLabel.isEmpty ? defaultPlaceholderLabel : trimmedLabel
 

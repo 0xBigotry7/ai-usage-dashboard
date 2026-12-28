@@ -16,9 +16,9 @@ import UserNotifications
 // installing a release over it by itself would quietly drop them.
 
 enum UpdateMode: String, CaseIterable, Identifiable {
-    // Look once a day and say when there is something new.
+    // Check automatically in the background and say when there is something new.
     case remind
-    // Look once a day and install what is found, then reopen.
+    // Check automatically and install what is found when idle, then reopen.
     case install
     // Look only when asked.
     case manual
@@ -37,8 +37,8 @@ enum UpdateMode: String, CaseIterable, Identifiable {
 
     var help: String {
         switch self {
-        case .remind: return tr("Look once a day and notify me of a new version; it also shows here if notifications are off")
-        case .install: return tr("Look once a day and install new versions by itself")
+        case .remind: return tr("Check automatically and notify me when a new version is out")
+        case .install: return tr("Check automatically and install new versions when idle")
         case .manual: return tr("Look only when I click Check for updates")
         }
     }
@@ -225,6 +225,26 @@ enum UpdateCheck {
     // would be wrong; a version that failed to install is one to be told of.
     static func reminds(_ version: String, mode: UpdateMode, failed: String?) -> Bool {
         mode != .install || version == failed
+    }
+
+    // Whether enough time has elapsed since `lastChecked` for a scheduled check.
+    // A clock jump backwards (negative interval) also counts as due.
+    static func isCheckDue(lastChecked: Date?, now: Date = .now, interval: TimeInterval) -> Bool {
+        guard let lastChecked else { return true }
+        return !(0..<interval).contains(now.timeIntervalSince(lastChecked))
+    }
+
+    // Activation checks throttle against both the last completed check and the
+    // most recent activation attempt so rapid app switches or offline retries
+    // stay respectful while still surfacing newly shipped releases within 2 min.
+    static func shouldCheckOnActivation(
+        lastChecked: Date?,
+        lastAttempt: Date?,
+        now: Date = .now,
+        throttle: TimeInterval
+    ) -> Bool {
+        let recent = [lastChecked, lastAttempt].compactMap { $0 }.max()
+        return isCheckDue(lastChecked: recent, now: now, interval: throttle)
     }
 
     static func numbers(_ version: String) -> [Int] {
@@ -493,7 +513,15 @@ final class Updater: ObservableObject {
     // the Mac is busy with something else, so no window opens.
     let reopenedByItself: Bool
 
+    // Background timer cadence (15 minutes) and activation throttle (2 minutes).
+    // Conditional ETag checks return HTTP 304 without consuming GitHub API quota,
+    // and rate-limited networks fall back to github.com web redirects.
+    static let backgroundCheckInterval: TimeInterval = 15 * 60
+    static let backgroundCheckTolerance: TimeInterval = 60
+    static let activationCheckThrottle: TimeInterval = 2 * 60
+
     private var timer: Timer?
+    private var lastActivationCheckAttempt: Date?
     private let defaults = UserDefaults.standard
     // github.com sets cookies that live for a year. Kept, they would go out
     // again with every later check and tell one Mac from another.
@@ -590,10 +618,10 @@ final class Updater: ObservableObject {
     func start() {
         guard NetworkConsent.allowsFeeds, timer == nil, !fromSource else { return }
         reportLastInstall()
-        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: Self.backgroundCheckInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in await self?.checkIfDue() }
         }
-        timer?.tolerance = 300
+        timer?.tolerance = Self.backgroundCheckTolerance
         Task { await checkIfDue() }
     }
 
@@ -602,16 +630,37 @@ final class Updater: ObservableObject {
         timer = nil
     }
 
-    // Once a day, unless checking is left to the user. An update found while
-    // set to install waits until the app isn't in use, and gives way to a
-    // newer one that comes out meanwhile.
+    // Every 15 minutes in the background, unless checking is left to the user.
+    // An update found while set to install waits until the app isn't in use,
+    // and gives way to a newer one that comes out meanwhile.
     func checkIfDue() async {
-        guard NetworkConsent.allowsFeeds, phase == .idle, mode != .manual else { return }
-        if let lastChecked, (0..<(24 * 3600)).contains(Date.now.timeIntervalSince(lastChecked)) {
+        guard NetworkConsent.allowsFeeds, !fromSource, phase == .idle, mode != .manual else { return }
+        if !UpdateCheck.isCheckDue(lastChecked: lastChecked, interval: Self.backgroundCheckInterval) {
             if let offer { await installUnasked(offer) }
         } else {
             await check(asked: false)
         }
+    }
+
+    // Near-instant check when the user activates BurnRings or opens the main
+    // window, throttled to at most once every 2 minutes. Strictly gated by
+    // network consent, idle phase, non-manual mode, and bundled builds.
+    func checkOnActivation() {
+        guard !ProcessInfo.processInfo.arguments.contains("--demo"),
+              NetworkConsent.allowsFeeds,
+              !fromSource,
+              phase == .idle,
+              mode != .manual
+        else { return }
+        let now = Date.now
+        guard UpdateCheck.shouldCheckOnActivation(
+            lastChecked: lastChecked,
+            lastAttempt: lastActivationCheckAttempt,
+            now: now,
+            throttle: Self.activationCheckThrottle
+        ) else { return }
+        lastActivationCheckAttempt = now
+        Task { await check(asked: false) }
     }
 
     private func installUnasked(_ offer: UpdateOffer) async {

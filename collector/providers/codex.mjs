@@ -38,7 +38,7 @@ function formatPlan(plan) {
   if (typeof plan !== "string") return null;
   const trimmed = plan.trim().slice(0, 60);
   if (!trimmed) return null;
-  if (trimmed === "prolite") return "Pro Lite";
+  if (/^pro[\s_-]*lite$/i.test(trimmed)) return "Pro Lite";
   return trimmed
     .split("_")
     .filter(Boolean)
@@ -185,12 +185,12 @@ export async function readCodexSessionQuota(env, now = Date.now()) {
       id: CODEX.id, name: CODEX.name, shortName: CODEX.shortName, accent: CODEX.accent,
       state: "ready", updatedAt: new Date(now).toISOString(), windows: [],
       source: "Local Codex session logs", sourceKind: "session_logs",
-      balance: null, plan: null, message: null,
+      balance: null, plan: formatPlan(quota.latest?.planType ?? quota.latest?.plan ?? null), message: null,
     }, estimates, env);
   }
   const provider = normalizeCodexUsage(
     {
-      plan_type: quota.latest.planType ?? null,
+      plan_type: quota.latest.planType ?? quota.latest.plan ?? null,
       rate_limit: { primary_window: windows[0], secondary_window: windows[1] },
       credits: quota.latest.credits ?? null,
     },

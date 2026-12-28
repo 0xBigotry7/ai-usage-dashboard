@@ -491,24 +491,48 @@ test('Kimi and Antigravity count real components once and keep local labels off 
   assert.throws(()=>merge([{version:1,rows:[{...fixture,model:'private-alias'}]}]));
 });
 
-test('League levels use raw period tokens, badges require distinct sources, days and known models', async () => {
+test('League levels use raw period tokens across 8 tiers, badges require distinct sources, days and known models', async () => {
   const { awards } = await import('../collector/league/awards.mjs');
-  for (const [total, level] of [[0,0],[1,1],[99999999,1],[100000000,2],[999999999,2],[1e9,3],[9999999999,3],[1e10,4]]) {
-    assert.equal(awards([{...fixture,total}],month).level,level);
+  for (const [total, level] of [
+    [0, 0], [1, 1], [99999999, 1], [100000000, 2], [999999999, 2], [1e9, 3], [9999999999, 3],
+    [1e10, 4], [49999999999, 4], [5e10, 5], [99999999999, 5], [1e11, 6], [499999999999, 6],
+    [5e11, 7], [999999999999, 7], [1e12, 8], [2.5e12, 8],
+  ]) {
+    assert.equal(awards([{ ...fixture, total }], month).level, level);
   }
-  const rows = Array.from({length:7},(_,i)=>({
-    date: '2026-01-0'+(i+1), source:['kimi','codex','antigravity'][i%3],
-    model:['kimi-k3','gpt-5.4','gemini-3.5-flash'][i%3],total:2e9,
+  assert.equal(awards([{ ...fixture, total: 2.5e12 }], month).multiplier, 2.5);
+  assert.equal(awards([{ ...fixture, total: 1e12 }], month).multiplier, null);
+
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    date: '2026-01-0' + (i + 1), source: ['kimi', 'codex', 'antigravity'][i % 3],
+    model: ['kimi-k3', 'gpt-5.4', 'gemini-3.5-flash'][i % 3], total: 2e9,
   }));
-  const all = awards(rows,'2026-01');
-  assert.equal(all.level,4);
-  assert.equal(all.longest,7);
-  assert.equal(all.badges.filter(b=>b[1]).length,6);
-  const gap = awards(rows.filter((_,i)=>i!==3).map(r=>({...r,model:'other'})),'2026-01');
-  assert.equal(gap.badges.filter(b=>b[1]).length,4);
-  assert.equal(awards(rows,'2026-02').level,0);
-  assert.equal(awards(rows,'2026-01-01').badges.filter(b=>b[1]).length,2);
-  assert.deepEqual(submission({...summarize(snapshot,month),awards:all},'Private'),{period:month,thousands:1234,tier:'Private'});
+  const all = awards(rows, '2026-01');
+  assert.equal(all.level, 4);
+  assert.equal(all.longest, 7);
+  assert.equal(all.totalCount, 37);
+  assert.equal(all.showcase.length, 6);
+  assert.equal(all.badges.filter((b) => b[1]).length, 6);
+  const byId = (res, id) => res.achievements.find((a) => a.id === id);
+  assert.equal(byId(all, 'polyglot').earned, true);
+  assert.equal(byId(all, 'orbit').earned, true);
+  assert.equal(byId(all, 'momentum').earned, true);
+  assert.equal(byId(all, 'titan').earned, true);
+  assert.equal(byId(all, 'streak_1b_5d').earned, true);
+
+  const gap = awards(rows.filter((_, i) => i !== 3).map((r) => ({ ...r, model: 'other' })), '2026-01');
+  assert.equal(byId(gap, 'polyglot').earned, false);
+  assert.equal(byId(gap, 'momentum').earned, false);
+  assert.equal(byId(gap, 'orbit').earned, true);
+
+  assert.equal(awards(rows, '2026-02').level, 0);
+  assert.equal(awards(rows, '2026-02').lifetimeTotal, 14e9);
+  const singleDay = awards(rows, '2026-01-01');
+  assert.equal(byId(singleDay, 'polyglot').earned, false);
+  assert.equal(byId(singleDay, 'orbit').earned, false);
+  assert.equal(byId(singleDay, 'giga_day').earned, true);
+  assert.equal(byId(singleDay, 'titan').earned, true);
+  assert.deepEqual(submission({ ...summarize(snapshot, month), awards: all }, 'Private'), { period: month, thousands: 1234, tier: 'Private' });
 });
 
 test('Aggregate cuts never expose groups of fewer than five entries', async () => {
