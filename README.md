@@ -73,7 +73,9 @@ npx burnrings@latest menubar
 
 This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
 
-**First launch.** Review the detected accounts in **Sources**. The Mac app stays offline until you choose a mode. **Local + Live Feeds** is preselected. Both online modes enable provider queries by default. BurnRings checks recent local quotas before asking a configured CLI or API for missing readings. **Local Only**, a disabled query switch and per-source **Passive** settings still take precedence. A missing snapshot can mean the tool has no reading yet. It does not establish that your login expired.
+**First launch.** Review the detected accounts in **Sources**. The Mac app stays offline until you choose a mode. **Local + Live Feeds** is preselected. Both online modes enable provider queries by default. BurnRings checks local quotas first. For the default AGY and Grok accounts, a configured official CLI can [refresh aging native readings](docs/configuration.md#grok-build-and-antigravity) shortly before they go stale. **Local Only**, a disabled query switch and per-source **Passive** settings still take precedence. A missing snapshot can mean the tool has no reading yet. It does not establish that your login expired.
+
+At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.
 
 **Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Look for the device label on Overview. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
@@ -187,7 +189,7 @@ The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-y
 
 ### More Native Details
 
-- **Multiple accounts per provider** — stack personal and work accounts cleanly via separate CLI homes or API keys ([guide](docs/configuration.md#several-accounts-of-one-source)).
+- **Multiple accounts per provider** — BurnRings detects common separate Codex homes and stacks their cards. You can also specify CLI folders or API keys ([guide](docs/configuration.md#several-accounts-of-one-source)).
 - **Desktop Widgets & Menu Bar Popover** — small, medium, and large macOS widgets plus optional menu bar icons.
 - **Eight Languages** — English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Arabic (full RTL), Spanish, and French.
 - **Per-Source Collection Methods** — Local-only passive reads, active account queries, or local-first with refresh on staleness ([guide](apps/macos-menu-bar/README.md#choose-a-quota-method)).
@@ -214,7 +216,7 @@ Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed
 
 **BurnBoard** is an optional token-reporting and ranking workspace (available in online modes under **Settings › Sync & Privacy** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
 
-- **Local reports.** Open BurnBoard to read the selected local logs automatically. Choose up to eight sources, compare UTC periods and choose whether to save daily counters. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
+- **Local reports.** Open BurnBoard to read the selected local logs automatically. If you save daily counters, the last completed report for that selection appears while new usage is counted in the background. The picker shows tools with local sessions or retained counts. Use **Add source** to include another supported tool. Compare periods in UTC. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Read-Only Global Benchmarks.** Opt in to download daily public standings from **Tokscale**, **Viberank**, and **clawdboard** to estimate your monthly percentile locally — zero usage data leaves your computer.
 - **Cloud and community.** Sign in to sync retained daily counters. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
@@ -242,7 +244,8 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **Z.AI / MiniMax** | Configured coding plan or API | Plan windows or account balance | Provider key |
 | **Volcengine Ark / Alibaba Bailian** | Configured account API or official CLI | Available plan quotas | Provider credentials or CLI |
 | **Relay** | Operator endpoint you select | Reported credit or balance | Relay credentials |
-| **OpenCode / Gemini CLI / Qwen Code / Command Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
+| **ZCode** | Local v2 usage ledger | Local BurnBoard token totals | No sign-in to BurnRings |
+| **OpenCode / Gemini CLI (legacy) / Qwen Code / Command Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
 | **Meta Muse** | Manual entry form at `/muse` | — | None |
 | **Custom Snapshot** | Any collector emitting the normalized schema | Any normalized method | Strict allowlist on hosted ingest |
 

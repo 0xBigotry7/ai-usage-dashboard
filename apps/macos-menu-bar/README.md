@@ -162,6 +162,10 @@ beside it while the dashboard installed from npm is running.
 
 ## Several accounts of one source
 
+For Codex, the default setup also looks for separate local homes such as
+`~/.codex-work`. Each detected home with usable session counters gets a
+numbered card. Switching sign-ins inside one folder leaves one set of logs.
+
 A source's accounts share one place in the row. The card in front is read as
 usual, and the others show their top edge behind it. Point at an edge to see
 which account it is, and click to bring it to the front. A number on the
@@ -256,8 +260,10 @@ is the app's own and isn't shared with the widget.
 Open **Sources** to set each source to **Automatic**, **On**, or **Off**.
 Automatic checks local folders, snapshots and configured keys. Codex, Claude
 Code, Kimi Code and Antigravity can report token counts from local sessions.
-OpenCode, Gemini CLI, Qwen Code and Command Code also report local token
-counts. A token log alone does not establish a quota. Grok Bot can supply a
+OpenCode, historical Gemini CLI sessions, Qwen Code and Command Code also report
+local token counts. BurnBoard shows tools with local session files or saved
+counts, including supported ZCode v2 databases. Use **Add source** to select
+other supported tools. An empty folder alone does not add a tool to the report. A token log alone does not establish a quota. Grok Bot can supply a
 personal weekly reading directly from its cache. On
 enables the selected adapter and displays its supported connection fields.
 Select a local CLI, a client profile or snapshot, or enter a provider API
@@ -291,9 +297,24 @@ settings. With it off, BurnRings reads only local files for provider data.
 | --- | --- |
 | Default | For the five sources above, prefer recent local quota data as in Hybrid. Fall back to a configured reader if available. Other sources keep their existing behavior. |
 | Passive | Read local data only. Show the original timestamp or a waiting state. Never probe the provider executable, read sign-in credentials or query the provider for that source. |
-| Hybrid | Prefer a valid local reading up to 10 minutes old (45 for Claude). Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
+| Hybrid | Prefer valid local readings for 10 minutes (45 for Claude), with the early checks below. Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
 | Active | Use the existing account reader for quota. Local token totals remain independent. |
 | Collect → Off | Skip the source and hide its card. |
+
+At startup each ready account can appear while slower sources finish. The
+primary Codex account can also show a recent quota before its totals arrive.
+The app checks for late cards with local reads only. Codex, Claude Code,
+Kimi Code and Antigravity can [reuse local counters](../../docs/configuration.md#local-log-caches)
+across updates. BurnBoard can reuse parsed files without saving history.
+With daily counters enabled, BurnBoard opens the last completed report for
+the current selection while it refreshes in the background. A cancelled read
+leaves that preview intact. Sharing uses the finished report.
+
+In Default or Hybrid mode the default AGY and Grok accounts can use a
+configured official CLI once a native reading is eight minutes old. This
+leaves time to refresh before the stale indicator. A failed early query
+keeps the original time. Additional accounts, explicit AGY imports and
+alternate Grok homes skip the early check.
 
 Use **Passive** when contacting the provider is unacceptable. **Hybrid**
 can send a request immediately on save if no recent reading exists. Saving

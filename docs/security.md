@@ -72,6 +72,17 @@ back to the trailing seven days. `totalTokens` equals input plus output when
 those source counters exist. Cached input and reasoning output are exposed as
 subsets and are not added again.
 
+The [local parse caches](configuration.md#local-log-caches) are disposable.
+They store counters, timestamps, model labels, parser state, file metadata
+and one-way fingerprints for deduplication. The weekly Codex cache also
+stores plan labels, quota windows and credits. Its separate cost report
+uses public model buckets and omits quota windows. Profile and session names
+are hashed. Fingerprints can link records from the same session. Raw prompts, responses, unfinished
+lines and sign-in material are excluded. The collector uses private
+directories and atomically replaces owner-only files. Compression and
+checksums detect damaged entries. They do not encrypt this data. A program
+running as the same user can read it. The cache files are never uploaded.
+
 This is a data-minimization property, not a filesystem sandbox: the local
 process still has the permissions of the user who starts it. Disable the scan
 with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
@@ -149,7 +160,11 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
 - Hosted usage responses require a viewer session and disable caching.
 - Hosted dashboard history keeps 31 days. Local SQLite keeps 31 days of
   detailed samples and compacts older history by default. Optional BurnBoard
-  files persist until removed separately.
+  files persist until removed separately. With daily retention enabled,
+  the last finished local report has an owner-only display copy without
+  session fingerprints. Older Codex counts use a separate per-profile cache.
+  Neither is a sync source. See [local history](league.md#local-history)
+  for deletion and fallback behavior.
 
 The viewer code is suitable for a personal dashboard, not a multi-tenant
 service. There is no account system, RBAC, audit log, or built-in brute-force
@@ -173,6 +188,16 @@ completions, message IDs, access tokens, refresh tokens, or API keys.
 A provider's own words, such as an error message, are free text, so they are
 cleaned before they leave this machine: `collector/outbound-snapshot.mjs`
 replaces local paths with `[path]` and email addresses with `[account]`.
+
+### Additional Codex homes
+
+[Automatic discovery](configuration.md#several-accounts-of-one-source)
+checks a bounded set of local directory entries. For discovered profiles,
+the collector reads log counters without opening sign-in files, running a CLI
+or querying the provider. These profiles have no automatic quota publishing
+or managed history sync. Their totals can appear in local exports and a
+BurnBoard report you choose to share. Disable discovery with
+`USAGE_HUB_CODEX_DISCOVER_PROFILES=off` to restrict reads to configured homes.
 
 ## Provider endpoint risk
 

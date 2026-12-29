@@ -48,9 +48,9 @@ export function useUsageData() {
   // Known only in the browser; the server renders the local wording.
   const [hosted, setHosted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  // Consecutive empty loads and whether the current round has completed.
-  const emptyLoadsRef = useRef(0);
-  const hasReadingsRef = useRef(false);
+  // A local collector can show the first cards while slower sources finish.
+  const pendingLoadsRef = useRef(0);
+  const hasCompleteRoundRef = useRef(false);
   const manualLoadRef = useRef(false);
   const loadSequenceRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -82,8 +82,8 @@ export function useUsageData() {
     cancelReads();
     historyRef.current = [];
     historyLoadedAtRef.current = 0;
-    hasReadingsRef.current = false;
-    emptyLoadsRef.current = 0;
+    hasCompleteRoundRef.current = false;
+    pendingLoadsRef.current = 0;
     lastAttemptAtRef.current = 0;
     lastFailedRef.current = false;
     setLocked(true);
@@ -163,20 +163,24 @@ export function useUsageData() {
     manualLoadRef.current = false;
     setRefreshing(false);
     const failed = "failure" in answer;
-    if (!failed) hasReadingsRef.current = Boolean(answer.payload.generatedAt);
-    emptyLoadsRef.current = hasReadingsRef.current && !failed
+    const local = apiBase.length > 0;
+    if (!failed) {
+      const initializing = local && answer.payload.collector.initializing === true;
+      hasCompleteRoundRef.current = Boolean(answer.payload.generatedAt) && !initializing;
+    }
+    pendingLoadsRef.current = hasCompleteRoundRef.current && !failed
       ? 0
-      : emptyLoadsRef.current + 1;
+      : pendingLoadsRef.current + 1;
     const completedAt = Date.now();
     lastAttemptAtRef.current = completedAt;
     lastFailedRef.current = failed;
     const nextDeadline =
       completedAt +
       nextPollDelay({
-        waiting: !hasReadingsRef.current,
-        emptyLoads: emptyLoadsRef.current,
+        waiting: !hasCompleteRoundRef.current,
+        emptyLoads: pendingLoadsRef.current,
         failed,
-        local: apiBase.length > 0,
+        local,
       });
     const pollId = ++pollSeqRef.current;
     setPollState({ at: nextDeadline, id: pollId });

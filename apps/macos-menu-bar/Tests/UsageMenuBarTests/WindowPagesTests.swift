@@ -186,6 +186,47 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(UsagePayload.self, from: Data(#"{"providers": [], "collector": {}}"#.utf8)).collectorMessage)
     }
 
+    @MainActor
+    func testStartupProgressOnlyReadsLocalSnapshotsUntilComplete() async throws {
+        func decode(_ fields: String) throws -> UsagePayload {
+            let data = Data(#"{"generatedAt":"2030-01-01T00:00:00Z","providers":[],"collector":{\#(fields)}}"#.utf8)
+            return try JSONDecoder().decode(UsagePayload.self, from: data)
+        }
+        XCTAssertTrue(try decode("").isComplete)
+        XCTAssertTrue(try decode(#""initializing":false"#).isComplete)
+        let partial = try decode(#""initializing":true"#)
+        XCTAssertFalse(partial.isComplete)
+        var pending = partial.collectorInitializing
+        var reads = 0
+        await CollectorRead.followStartup(whilePending: { pending }, pause: { _ in }) { kind in
+            XCTAssertFalse(kind.checksFeeds)
+            XCTAssertEqual(kind.request.httpMethod, "GET")
+            XCTAssertEqual(kind.request.url?.absoluteString, "http://127.0.0.1:4317/api/usage")
+            reads += 1
+            pending = reads < 3
+        }
+        XCTAssertEqual(reads, 3)
+        XCTAssertEqual(CollectorRead.manual.request.httpMethod, "POST")
+        XCTAssertTrue(CollectorRead.scheduled.checksFeeds)
+    }
+
+    @MainActor
+    func testStartupProgressStopsOnCancellationAndHasABoundedBudget() async {
+        var elapsed = Duration.zero
+        var reads = 0
+        await CollectorRead.followStartup(whilePending: { true }, pause: { elapsed += $0 }) { _ in reads += 1 }
+        XCTAssertGreaterThan(reads, 0)
+        XCTAssertLessThanOrEqual(reads, 12)
+        XCTAssertLessThan(elapsed, .seconds(45))
+
+        let progress = Task { @MainActor in
+            await CollectorRead.followStartup(whilePending: { true }, pause: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            }) { _ in XCTFail("The startup task was cancelled during the delay") }
+        }
+        await progress.value
+    }
+
     func testSourceEventsKeepChangesAndTheirNotes() {
         let log = """
         [collector] listening on 127.0.0.1:4317

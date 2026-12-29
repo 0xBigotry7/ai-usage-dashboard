@@ -51,6 +51,7 @@ final class SourcesModel: ObservableObject {
     static let shared = SourcesModel()
 
     @Published private(set) var statuses: [String: SourceStatus] = [:]
+    @Published private(set) var localLogs = Set<String>()
     @Published private(set) var collectorVersion: String?
     @Published private(set) var events: [String: [SourceEvent]] = [:]
     @Published private(set) var checking = false
@@ -67,6 +68,7 @@ final class SourcesModel: ObservableObject {
             collectorVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             return
         }
+        async let discovered = try? LeagueReader.discover()
         do {
             var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/sources")!)
             request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -87,6 +89,7 @@ final class SourcesModel: ObservableObject {
             NSLog("Source check failed: %@", String(describing: error))
             unreported = true
         }
+        if let found = await discovered { localLogs = found }
         events = await Task.detached(priority: .utility) { readSourceEvents() }.value
     }
 
@@ -250,12 +253,28 @@ struct SourcesPage: View {
     }
     private var manual: [SourceSetup] { preferences.catalog.filter { $0.fields.contains { $0.kind == "snapshot" } } }
 
-    // A key source with a key, or with a reading, gets a line of its own;
-    // the rest share one line that offers to connect them.
+    // An adapter in the catalog or an empty database can exist on a Mac
+    // that has never used that tool. The log picker and Sources share evidence.
+    static func isInUse(_ source: SourceSetup, choice: ConnectionChoice?, status: SourceStatus?,
+                        logs: Set<String>, hasReading: Bool) -> Bool {
+        guard choice?.mode != "off", status?.mode != "off" || choice?.mode == "on" else { return false }
+        if let choice, choice.mode == "on" || !choice.accounts.isEmpty || choice.method != "default" ||
+            choice.values.values.contains(where: { !$0.isEmpty }) { return true }
+        if hasReading || logs.contains(source.id == "opencode-local" ? "opencode" : source.id) { return true }
+        if source.id == "claude-fable" || source.fields.allSatisfy({ $0.kind == "directory" }) { return false }
+        return status?.fields.contains(where: { $0.set }) == true
+    }
+
     private func inUse(_ source: SourceSetup) -> Bool {
-        if store.providers.contains(where: { $0.id == source.id || $0.id == source.id + "--local" }) { return true }
-        if mode(source.id) == "off" { return true }
-        return model.statuses[source.id]?.fields.contains { $0.set } ?? false
+        if source.id == "muse", mode(source.id) != "off",
+           preferences.choices.shortcuts["muse"] == true ||
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.meta.endo") != nil { return true }
+        let logsOnly = source.fields.allSatisfy { $0.kind == "directory" }
+        let hasReading = store.providers.contains {
+            accountBaseID($0.id) == source.id && (logsOnly ? $0.state == "ready" : $0.state != "needs_configuration")
+        }
+        return !blockedByClaude(source.id) && Self.isInUse(source, choice: preferences.choices.sources[source.id],
+            status: model.statuses[source.id], logs: model.localLogs, hasReading: hasReading)
     }
 
     // Fable is read with Claude's account query, so it can't be on without it.
@@ -278,44 +297,21 @@ struct SourcesPage: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 4)
-            group(tr("Official command lines"), tr("Version checks require provider queries."))
-            plate { lines(commandLines) }
-            group(tr("Local session logs"), tr("Token counts only"))
-            plate { lines(logSources) }
-            group(tr("API keys"), tr("These services have no command line that reports usage."))
-            plate {
-                lines(keyed.filter(inUse))
-                let idle = keyed.filter { !inUse($0) }
-                if !idle.isEmpty {
-                    if keyed.contains(where: inUse) { Divider().opacity(0.5) }
-                    HStack(spacing: 9) {
-                        Circle().fill(Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
-                        Text(tr("Not connected: %@", idle.map(\.title).formatted(.list(type: .and).locale(AppLanguage.current.locale))))
-                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
-                        Spacer(minLength: 8)
-                        Button(tr("Connect…")) { editing = idle.first }
-                            .controlSize(.small)
+            sourceGroup(commandLines, tr("Official command lines"), tr("Version checks require provider queries."))
+            sourceGroup(logSources, tr("Local session logs"), tr("Token counts only"))
+            sourceGroup(keyed, tr("API keys"), tr("These services have no command line that reports usage."))
+            manualGroup
+            let idle = preferences.catalog.filter { !inUse($0) }
+            if !idle.isEmpty {
+                Menu {
+                    ForEach(idle) { source in
+                        Button(source.title) { editing = source }
+                            .disabled(blockedByClaude(source.id))
                     }
-                    .frame(minHeight: 34)
+                } label: {
+                    Label(tr("Add source"), systemImage: "plus")
                 }
-            }
-            group(tr("Checked by hand"), tr("No way to read these automatically; open them from here instead."))
-            plate {
-                shortcut("gemini", tr("Gemini app"), "com.google.GeminiMacOS",
-                         note: tr("Its allowance shows only on gemini.google.com."))
-                Divider().opacity(0.5)
-                if let muse = manual.first(where: { $0.id == "muse" }) {
-                    line(muse, displayTitle: "Muse", appBundleID: "com.meta.endo",
-                         idleNote: tr("No readable usage; you can keep a snapshot by hand."))
-                } else {
-                    shortcut("muse", "Muse", "com.meta.endo",
-                             note: tr("No readable usage; you can keep a snapshot by hand."))
-                }
-                let otherManual = manual.filter { $0.id != "muse" }
-                if !otherManual.isEmpty {
-                    Divider().opacity(0.5)
-                    lines(otherManual)
-                }
+                .fixedSize()
             }
             if let issue = preferences.issue { SettingsIssue(issue) }
         }
@@ -325,6 +321,39 @@ struct SourcesPage: View {
                          ? keyed.filter { !inUse($0) || $0.id == source.id } : [source],
                          status: model.statuses, store: store, preferences: preferences) {
                 Task { await model.check() }
+            }
+        }
+    }
+
+    @ViewBuilder private func sourceGroup(_ sources: [SourceSetup], _ title: String, _ note: String) -> some View {
+        let shown = sources.filter(inUse)
+        if !shown.isEmpty {
+            group(title, note)
+            plate { lines(shown) }
+        }
+    }
+
+    @ViewBuilder private var manualGroup: some View {
+        let gemini = preferences.choices.shortcuts["gemini"] == true ||
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.GeminiMacOS") != nil
+        let muse = manual.first { $0.id == "muse" && inUse($0) }
+        let other = manual.filter { $0.id != "muse" && inUse($0) }
+        if gemini || muse != nil || !other.isEmpty {
+            group(tr("Checked by hand"), tr("No way to read these automatically; open them from here instead."))
+            plate {
+                if gemini {
+                    shortcut("gemini", tr("Gemini app"), "com.google.GeminiMacOS",
+                             note: tr("Its allowance shows only on gemini.google.com."))
+                }
+                if let muse {
+                    if gemini { Divider().opacity(0.5) }
+                    line(muse, displayTitle: "Muse", appBundleID: "com.meta.endo",
+                         idleNote: tr("No readable usage; you can keep a snapshot by hand."))
+                }
+                if !other.isEmpty {
+                    if gemini || muse != nil { Divider().opacity(0.5) }
+                    lines(other)
+                }
             }
         }
     }

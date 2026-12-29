@@ -18,3 +18,23 @@ process.on("message", (milliseconds) => {
   slept += milliseconds;
   process.send("awake");
 });
+
+// Hold one synthetic rollout open until the test releases it. The HTTP
+// listener and the rest of the collector keep working during this read.
+if (process.env.TEST_PAUSED_ROLLOUT) {
+  const { default: fs } = await import("node:fs");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { PassThrough } = await import("node:stream");
+  const original = fs.createReadStream;
+  fs.createReadStream = (path, ...args) => {
+    if (path !== process.env.TEST_PAUSED_ROLLOUT) return original(path, ...args);
+    const stream = new PassThrough();
+    const timer = setInterval(() => {
+      if (!fs.existsSync(path + ".continue")) return;
+      clearInterval(timer);
+      original(path, ...args).pipe(stream);
+    }, 40);
+    return stream;
+  };
+  syncBuiltinESMExports();
+}

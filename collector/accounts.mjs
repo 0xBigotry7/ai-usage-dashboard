@@ -13,6 +13,8 @@ import sources from "./desktop-sources.json" with { type: "json" };
 // only 20 characters of an id: with the longest source id, four are left for the
 // key.
 
+// A non-serializable marker. Only a runtime discovery can set this flag.
+export const discoveredCodex = Symbol("discoveredCodex");
 const catalog = new Map(sources.map((source) => [source.id, source]));
 const KEY = /^[a-z0-9]{1,4}$/;
 // Kinds that describe the tool rather than whose account it is.
@@ -92,9 +94,10 @@ export function extraAccounts(id, desktop) {
       // The default account is number 1.
       number: accounts.length + 2,
       alias: alias(entry.alias),
-      method: entry.method,
+      method: entry[discoveredCodex] ? "passive" : entry.method,
+      ...(entry[discoveredCodex] ? { [discoveredCodex]: true } : {}),
       values,
-      publish: entry.publish === true,
+      publish: !entry[discoveredCodex] && entry.publish === true,
     });
   }
   return accounts;
@@ -111,7 +114,8 @@ export function accountSettings(id, account, desktop) {
   const ownValues = account?.values && typeof account.values === "object" ? account.values : {};
   const values = {};
   for (const { key, kind } of catalog.get(id)?.fields ?? []) {
-    const value = SHARED_KINDS.has(kind) ? record.values?.[key] : ownValues[key];
+    const shared = SHARED_KINDS.has(kind) && !account?.[discoveredCodex];
+    const value = shared ? record.values?.[key] : ownValues[key];
     if (given(value)) values[key] = value;
   }
   const method = canQuery(owner, ownValues)
@@ -128,6 +132,11 @@ export function accountSettings(id, account, desktop) {
 // also gets the owner's account folders that its own settings do not list.
 export function accountEnvironment(id, env, account) {
   const result = { ...env };
+  if (id === "codex" && account?.[discoveredCodex]) {
+    result[discoveredCodex] = true;
+    delete result.USAGE_HUB_CODEX_BIN;
+    delete result.USAGE_HUB_CODEX_WEEKLY_TOKEN_CAPACITY;
+  }
   const owner = accountOwner(id);
   // A Kimi API key does not name a local CLI profile, including for the
   // month view which selects accounts by their explicit log directory.

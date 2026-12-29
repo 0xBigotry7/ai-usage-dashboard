@@ -1,7 +1,8 @@
 import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import { achievementWords, awards, showAwards } from './awards.mjs';
-import { compact, sources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
+import { sourcePicker } from './source-picker.mjs';
+import { compact, boardSources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
 import { cardWords, drawCard, valueNote } from './card.mjs';
 import { median, titlesOf, titleWords, unread, withImports } from './titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from './share.mjs';
@@ -94,6 +95,7 @@ let local = empty(),
   dated = false;
 let current = periods(Date.now());
 let pending = null, reading = false, submitting = false;
+let previewSources = [], previewRows = [], previewAll = false;
 let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
 function restoreMode() {
@@ -175,6 +177,11 @@ function example() {
   return { version: 1, rows };
 }
 function modal(id) {
+  if (id === 'choose') {
+    $('moreSources').open = false;
+    showSources();
+    void checkSources();
+  }
   for (const el of $('sheet').querySelectorAll('section'))
     el.hidden = el.id !== id;
   $('sheet').setAttribute('aria-label', $(id).querySelector('h3').textContent);
@@ -451,8 +458,8 @@ $('demo').onclick = () => {
 $('clear').onclick = () => {
   imported = local = empty();deviceNumber=0;
   sample = scanned = false;
-  for (const input of sourceInputs) input.checked = false;
-  saveSources();
+  picker.clear();
+  showSources();
   $('fee').value = '';
   $('sheet').close();
   put(
@@ -478,21 +485,47 @@ function offerSources() {
 // address or link from an external page must never initiate a local scan.
 const embedded = location.hash === '#dashboard' && window.parent !== window;
 let automaticRead = embedded;
-function saveSources() {
+let sourceStorage;
+try { sourceStorage = localStorage; } catch { /* Session only. */ }
+const picker = sourcePicker(sourceInputs.map(input => input.id), sourceStorage);
+let checkingSources;
+function showSources() {
+  for (const { id, checked, visible } of picker.choices()) {
+    const input = $(id);
+    input.checked = checked;
+    const container = $(visible ? 'localSources' : 'otherSources');
+    const label = input.closest('label');
+    if (label.parentElement !== container) container.append(label);
+  }
+  $('moreSources').hidden = !$('otherSources').childElementCount;
   offerSources();
-  try {
-    localStorage.setItem('league-sources', JSON.stringify(selectedSources()));
-    localStorage.setItem('league-full-history', $('fullHistory').checked ? 'on' : 'off');
-  } catch { /* Session only. */ }
 }
-try {
-  const saved = JSON.parse(localStorage.getItem('league-sources'));
-  for (const input of sourceInputs)
-    input.checked = saved === null ? embedded : Array.isArray(saved) && saved.includes(input.id);
-  $('fullHistory').checked = localStorage.getItem('league-full-history') === 'on';
-} catch { /* Use the unchecked picker in a browser that disallows storage. */ }
-for (const input of [...sourceInputs, $('fullHistory')]) input.onchange = saveSources;
-offerSources();
+function checkSources() {
+  if (checkingSources) return checkingSources;
+  $('sourceStatus').hidden = !!$('localSources').childElementCount;
+  put('sourceStatus', t('Checking settings…', '正在检查设置…'));
+  checkingSources = picker.discover().then(status => {
+    checkingSources = undefined;
+    showSources();
+    $('sourceStatus').hidden = status === 'ready' || (status === 'empty' && !!$('localSources').childElementCount);
+    put('sourceStatus', status === 'failed' ? t('Scan unavailable.', '无法扫描。')
+      : t('No local logs found.', '没有找到本机日志。'));
+    return status !== 'failed';
+  });
+  return checkingSources;
+}
+for (const input of sourceInputs) input.onchange = () => {
+  picker.select(input.id, input.checked);
+  // Leave the focused checkbox in place until the next opening.
+  offerSources();
+};
+try { $('fullHistory').checked = sourceStorage?.getItem('league-full-history') === 'on'; }
+catch { /* Use the shorter range. */ }
+$('fullHistory').onchange = () => {
+  try { sourceStorage?.setItem('league-full-history', $('fullHistory').checked ? 'on' : 'off'); }
+  catch { /* Session only. */ }
+};
+showSources();
 $('eraseHistory').onclick = async () => {
   const selected = selectedSources(), names = selected.map((id) => labels[id]).join(', ');
   if (!confirm(t('Delete local League history and backup for #? Original logs are untouched.', '删除 # 的本机 League 历史和备份？原始日志不受影响。').replace('#', names))) return;
@@ -522,21 +555,35 @@ $('read').onclick = () => readLogs();
 async function readLogs(automatic = false) {
   const sources = selectedSources();
   if (reading || !sources.length) return;
+  // Freeze the selection, history range and retention for this whole read.
+  // Only the collector's local scan results can enter the saved report.
+  const retain = $('keepHistory').checked, all = $('fullHistory').checked;
+  const selected = [...sources].sort();
+  const headers = { 'X-League-Local': 'scan' };
+  if (all) headers['X-League-History'] = 'all';
+  if (retain) {
+    headers['X-League-Retain'] = 'local';
+    headers['X-League-Batch'] = crypto.randomUUID();
+    headers['X-League-Sources'] = selected.join(',');
+  }
   reading = true;
+  const opening = automatic && !local.rows.length && !imported.rows.length;
+  previewSources = opening && retain ? selected : [];
+  previewAll = all;
   $('clear').disabled = $('demo').disabled = $('submit').disabled = true;
   updateAtlas();
   $('sheet').close();
   $('scan').disabled = true;
   $('files').disabled = true;
   put('notice', t('Reading selected local logs…', '正在读取所选的本机日志…'));
-  const all = $('fullHistory').checked, failed = [];
+  const failed = [];
   try {
     const files = [], completeSince = {};
     for (const source of sources) {
       completeSince[source] = unread;
       const res = await fetch('./scan/' + source, {
         method: 'POST',
-        headers: { 'X-League-Local': 'scan', ...($('keepHistory').checked ? {'X-League-Retain':'local'} : {}), ...(all ? {'X-League-History':'all'} : {}) },
+        headers,
         credentials: 'omit',
         redirect: 'error',
       }).catch(() => null);
@@ -548,6 +595,10 @@ async function readLogs(automatic = false) {
         const file = await res.json();
         files.push(file);
         completeSince[source] = file.completeSince;
+        if (opening && !previewRows.length && file.rows?.length && source !== sources.at(-1)) {
+          previewRows = merge([file]).rows.map(displayRow);
+          updateAtlas();
+        }
       } else if (automatic && res.status === 403) {
         delete completeSince[source]; // Disabled in Sources, not a failed scan.
       } else failed.push(refusal(labels[source], res.status));
@@ -581,6 +632,9 @@ async function readLogs(automatic = false) {
     );
   } finally {
     reading = false;
+    previewSources = [];
+    previewRows = [];
+    previewAll = false;
     $('clear').disabled = $('demo').disabled = false;
     $('scan').disabled = false;
     $('files').disabled = false;
@@ -887,6 +941,7 @@ try {
 // from it to the report.
 async function showView() {
   const open = location.hash === '#dashboard';
+  const discovery = open && automaticRead && picker.wantsScan ? checkSources() : null;
   // A frame whose page cannot be fetched shows the browser's error page.
   if (open && !(await fetch('./atlas/index.html', { credentials: 'omit' }).then((res) => res.ok, () => false))) {
     put('notice', t('The local collector is not answering, so the League view cannot open. Start it again, then reload this page.', '本机采集器没有回应，League 视图打不开。请重新启动它，然后刷新本页。'));
@@ -903,8 +958,11 @@ async function showView() {
   atlasUrl.searchParams.set('theme', currentTheme());
   $('leagueView').contentWindow.location.replace(open ? atlasUrl : 'about:blank');
   if (open && automaticRead) {
+    const available = await discovery;
     automaticRead = false;
-    if (!scanned && !sample && !imported.rows.length) readLogs(true);
+    if (available && !$('explorer').hidden && !$('sheet').open && !scanned && !sample && !imported.rows.length && selectedSources().length)
+      readLogs(true);
+    else updateAtlas();
   }
 }
 // Opened from the report, the view goes back to it. Opened by its address,
@@ -926,6 +984,9 @@ window.addEventListener('message', e=>{
   if (e.data==='league-read') { matchLanguage(); modal('choose'); return; }
   if (e.data==='league-ready') updateAtlas();
 });
+function displayRow({date,total,source,model,cache,write,output,reasoning,check}) {
+  return {date,total,source,model,cache,write,output,reasoning,check};
+}
 function updateAtlas() {
   const target = $('leagueView').contentWindow;
   if ($('explorer').hidden || typeof target?.atlasReceive !== 'function') return;
@@ -935,11 +996,11 @@ function updateAtlas() {
   const originals=new Map(local.rows.map(x=>[id(x),x.total]));
   const imports=new Map(imported.rows.map(x=>[id(x),originOf.get(x)]));
   const rows=result.rows.map(x=>{
-    const {date,total,source,model,cache,write,output,reasoning}=x;
-    return {date,total,source,model,cache,write,output,reasoning,check:x.check,
-      device:originals.get(id(x))===total?'local':imports.get(id(x))};
+    return {...displayRow(x),
+      device:originals.get(id(x))===x.total?'local':imports.get(id(x))};
   });
-  target.atlasReceive({rows,loading:reading,retainedDates:local.retainedDates,partial:result.partial,since:local.since,
+  target.atlasReceive({rows,loading:reading || automaticRead,previewSources,previewRows,previewAll,
+    retainedDates:local.retainedDates,partial:result.partial,since:local.since,
     completeSince:withImports(local.completeSince,imported),scanned,theme:currentTheme()});
 }
 function speak() {

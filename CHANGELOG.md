@@ -11,6 +11,43 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- BurnBoard lists tools with local sessions or saved counters and keeps
+  other supported readers under **Add source**. On Mac and web, upgrading
+  preserves explicit deselections. ZCode v2 can contribute local usage
+  from its read-only SQLite ledger.
+
+- BurnRings can find additional Codex homes on one device. The overview
+  reads each discovered profile passively and gives existing accounts
+  priority for copied sessions. BurnBoard combines matching sessions once.
+  Set `USAGE_HUB_CODEX_DISCOVER_PROFILES=off` to use only configured homes.
+
+- With daily counters enabled, BurnBoard restores the last finished report
+  while it refreshes the selected tools. Interrupting a read leaves that
+  report intact. Older Codex archives reuse a separate counts-only cache
+  across restarts. The current tab and date range stay open.
+- Ready accounts remain visible while slower sources finish the first round.
+  The dashboard reuses Claude Code and Kimi Code log counters and unchanged
+  Antigravity databases across launches. The local Codex cost report caches
+  older monthly counts separately. BurnBoard can reuse parsed files, including
+  short-lived results for OpenCode, Gemini CLI, Qwen Code and Command Code.
+- Codex log scans now reuse local per-file results across restarts. A growing
+  JSONL file usually needs only a short prefix check and its new records.
+  Token totals and quota windows are still recalculated for the current time.
+
+### Fixed
+
+- At startup a recent Codex quota can appear before the seven-day token scan
+  finishes. The Mac app and local web dashboard check for late cards without
+  waiting a full minute or asking providers a second time.
+- Hosted dashboard reads recover sooner from network outages and intermittent
+  denials. Switching the viewer discards cached cards, cookies and late replies.
+  Server retry deadlines survive manual refreshes.
+- Auto and Hybrid can refresh native AGY and Grok readings before they go stale
+  when the default account has an eligible CLI. A delayed local update no longer
+  replaces a newer CLI reply, and a five-hour reset leaves the weekly limit intact.
+
 ## [1.2.3] - Pending release
 
 ### Changed

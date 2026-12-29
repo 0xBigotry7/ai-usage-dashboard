@@ -1,10 +1,11 @@
 import { createReadStream, lstatSync, readdirSync } from "node:fs";
-import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { digest, rolloutMetadata, safeLabel, unchanged } from "./log-cache.mjs";
 
 /**
  * Pure read-only local CLI token log parsers for Wave 2 tools:
@@ -44,8 +45,9 @@ import { pathToFileURL } from "node:url";
 const DAY_MS = 86_400_000;
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const SCAN_WINDOW_MS = 8 * DAY_MS;
-const CACHE_TTL_MS = 60_000;
-const MAX_CACHE_ENTRIES = 32;
+const CACHE_SWEEP_MS = 120_000;
+const MAX_CACHE_FILES = 4096;
+const MAX_CACHE_TURNS = 20_000;
 const MAX_DIR_DEPTH = 12;
 
 const MAX_LINE_LENGTH = 4 * 1024 * 1024;
@@ -65,6 +67,8 @@ const GEMINI_LEGACY_SESSION_NAME = /^session-.*\.json$/;
 const UNSAFE_LABEL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
 const scanCache = new Map();
+let cachedTurns = 0;
+let cacheTimer;
 
 export const EXTRA_CLI_SOURCE_IDS = Object.freeze([
   "opencode",
@@ -75,6 +79,22 @@ export const EXTRA_CLI_SOURCE_IDS = Object.freeze([
 
 export function _clearCliLogParserCache() {
   scanCache.clear();
+  cachedTurns = 0;
+  clearTimeout(cacheTimer);
+  cacheTimer = undefined;
+}
+
+// A one-minute timer would evict the entire cache just as the default
+// refresh starts. Drop idle files independently after one full quiet sweep.
+function expireIdleFiles() {
+  for (const [key, entry] of scanCache) {
+    if (entry.used) entry.used = false;
+    else {
+      cachedTurns -= entry.rows.length;
+      scanCache.delete(key);
+    }
+  }
+  cacheTimer = scanCache.size ? setTimeout(expireIdleFiles, CACHE_SWEEP_MS).unref() : undefined;
 }
 
 function isDisabled(env, key) {
@@ -249,27 +269,16 @@ async function* boundedLines(filePath, onOversizedLine) {
   }
 }
 
-async function readBoundedJsonFile(filePath, maxBytes, league) {
-  let info;
-  try {
-    info = await lstat(filePath);
-  } catch (error) {
-    if (error?.code !== "ENOENT") league.partial = true;
-    return null;
-  }
-  if (info.isSymbolicLink() || !info.isFile()) {
-    league.partial = true;
-    return null;
-  }
-  if (info.size > maxBytes) {
-    league.partial = true;
+async function readBoundedJsonFile(filePath, maxBytes, file) {
+  if (file.size > maxBytes) {
+    file.partial = true;
     return null;
   }
   try {
-    const raw = await readFile(filePath, "utf8");
-    return { data: JSON.parse(raw), mtimeMs: Math.floor(info.mtimeMs) };
+    const data = JSON.parse(await readFile(filePath, "utf8"));
+    return { data, mtimeMs: file.mtimeMs };
   } catch {
-    league.partial = true;
+    file.partial = true;
     return null;
   }
 }
@@ -278,7 +287,7 @@ async function readBoundedJsonFile(filePath, maxBytes, league) {
  * Opens a SQLite database strictly read-only without creating WAL/SHM sidecars.
  * Matches `collector/league/local-logs.mjs` including the Node 22.13 rollback-journal-only fallback.
  */
-async function openReadOnlyDb(dbPath) {
+export async function openReadOnlyDb(dbPath) {
   const options = { readOnly: true, enableDoubleQuotedStringLiterals: false };
   try {
     return new DatabaseSync(
@@ -404,6 +413,97 @@ function emitNormalizedRecord(
       providerHint: sanitizeProviderHint(providerHint),
     },
   );
+}
+
+async function logMetadata(path) {
+  const info = await rolloutMetadata(path, lstat);
+  if (!info) throw new Error("Expected a regular log file");
+  if (path.endsWith(".db")) {
+    // A WAL can change independently. Never open it or create SQLite sidecars.
+    try {
+      const wal = await rolloutMetadata(path + "-wal", lstat);
+      if (!wal) throw new Error("Expected a regular WAL file");
+      info.modified += ":" + [wal.identity, wal.modified, wal.size].join(":");
+      info.mtimeMs = Math.max(info.mtimeMs, wal.mtimeMs);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return info;
+}
+
+function cacheableLabel(value) {
+  return !value || (value.length <= 256 && value.split(/[/:]/).every(safeLabel));
+}
+
+// Cache individual files before cross-file deduplication and period filtering.
+// A deleted or newly preferred copy can change which records win on every scan.
+// Changed files are always reparsed, including streaming updates and rewinds.
+function fileScanner(source, now, league, root, defaultModel = "") {
+  const cutoff = league.since > 0 && Math.abs(now - Date.now()) < DAY_MS
+    ? league.since - DAY_MS : -Infinity;
+  const scope = digest(JSON.stringify([source, root, defaultModel, process.env.TZ]));
+  const seen = new Set();
+  function deliver(record, id) {
+    if (id) {
+      if (seen.has(id)) return;
+      seen.add(id);
+    }
+    emitNormalizedRecord(league, now, record);
+  }
+
+  return async function scan(path, parse) {
+    try {
+      const info = await logMetadata(path);
+      if (info.mtimeMs < cutoff) return;
+      const key = digest(scope + path);
+      const cached = scanCache.get(key);
+      if (unchanged(cached, info)) {
+        cached.used = true;
+        for (const [record, id] of cached.rows) deliver(record, id);
+        return;
+      }
+      if (cached) {
+        cachedTurns -= cached.rows.length;
+        scanCache.delete(key);
+      }
+
+      let rows = scanCache.size < MAX_CACHE_FILES && cachedTurns < MAX_CACHE_TURNS ? [] : null;
+      const file = {
+        size: info.size,
+        mtimeMs: Math.floor(info.mtimeMs),
+        partial: false,
+        // OpenCode ignores a malformed duplicate after the first valid ID.
+        invalid(id) {
+          rows = null;
+          if (!seen.has(id)) this.partial = true;
+        },
+        emit(record, id) {
+          if (rows && cachedTurns + rows.length < MAX_CACHE_TURNS &&
+              [id, record.key, record.model, record.providerHint].every(cacheableLabel)) {
+            rows.push([record, id]);
+          } else {
+            rows = null;
+          }
+          deliver(record, id);
+        },
+      };
+      await parse(file);
+      if (file.partial) {
+        league.partial = true;
+        return;
+      }
+      if (!rows || !unchanged(info, await logMetadata(path).catch(() => null))) return;
+      if (scanCache.has(key) || scanCache.size >= MAX_CACHE_FILES ||
+          cachedTurns + rows.length > MAX_CACHE_TURNS) return;
+      // Detach short string slices from any large backing JSON strings.
+      scanCache.set(key, { ...info, rows: structuredClone(rows), used: true });
+      cachedTurns += rows.length;
+      cacheTimer ??= setTimeout(expireIdleFiles, CACHE_SWEEP_MS).unref();
+    } catch {
+      league.partial = true;
+    }
+  };
 }
 
 /* ============================================================================
@@ -550,16 +650,16 @@ function prepareFirstValidQuery(db, candidates) {
   return null;
 }
 
-function processOpenCodeRow(row, fallbackDedupId, seenIds, league, now) {
+function processOpenCodeRow(row, fallbackDedupId, file) {
   if (row.valid_json === 0) {
-    league.partial = true;
+    file.partial = true;
     return;
   }
   const dedupId =
     nonEmptyString(row.data_id) ??
     nonEmptyString(row.row_id) ??
     fallbackDedupId;
-  if (!dedupId || seenIds.has(dedupId)) return;
+  if (!dedupId) return;
 
   // OpenCode strictly requires both cache.read and cache.write to be non-null.
   if (
@@ -587,7 +687,7 @@ function processOpenCodeRow(row, fallbackDedupId, seenIds, league, now) {
     cacheWrite === null ||
     reasoning === null
   ) {
-    league.partial = true;
+    file.invalid(dedupId);
     return;
   }
 
@@ -595,7 +695,7 @@ function processOpenCodeRow(row, fallbackDedupId, seenIds, league, now) {
   const completedMs = parseEpochMs(row.time_completed);
   const ms = createdMs ?? completedMs;
   if (ms === null) {
-    league.partial = true;
+    file.invalid(dedupId);
     return;
   }
   const rawDiff =
@@ -626,9 +726,7 @@ function processOpenCodeRow(row, fallbackDedupId, seenIds, league, now) {
   const sessionKey =
     nonEmptyString(row.session_id) ?? nonEmptyString(row.data_session_id) ?? dedupId;
 
-  seenIds.add(dedupId);
-
-  emitNormalizedRecord(league, now, {
+  file.emit({
     key: sessionKey,
     ms,
     model,
@@ -640,7 +738,7 @@ function processOpenCodeRow(row, fallbackDedupId, seenIds, league, now) {
     durationMs,
     providerReportedCostUsd,
     providerHint,
-  });
+  }, dedupId);
 }
 
 async function discoverOpencodeFiles(dataDir, league) {
@@ -742,39 +840,31 @@ async function discoverOpencodeFiles(dataDir, league) {
 export async function opencode(env, now, league) {
   const clean = normalizedEnv(env);
   const dirs = opencodeDataDirs(clean);
-  const filterByMtime = league.since > 0 && Math.abs(now - Date.now()) < DAY_MS;
-  const seenIds = new Set();
+  const scan = fileScanner("opencode", now, league, dirs);
 
   for (const dataDir of dirs) {
     const { dbPaths, legacyJsonFiles } = await discoverOpencodeFiles(dataDir, league);
 
     // 1) Scan SQLite databases first (v2 + v1 schemas) so SQLite wins on ID conflicts.
     for (const dbPath of dbPaths) {
-      let db;
-      try {
-        if (filterByMtime) {
-          const info = await stat(dbPath);
-          const walInfo = await stat(`${dbPath}-wal`).catch(() => null);
-          const latestMtime = Math.max(info.mtimeMs, walInfo?.mtimeMs ?? 0);
-          if (latestMtime < league.since - DAY_MS) continue;
-        }
-        db = await openReadOnlyDb(dbPath);
-        db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+      await scan(dbPath, async (file) => {
+        const db = await openReadOnlyDb(dbPath);
+        try {
+          db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
 
-        let count = 0;
-        for (const queryGroup of [OPENCODE_V2_QUERIES, OPENCODE_V1_QUERIES]) {
-          const stmt = prepareFirstValidQuery(db, queryGroup);
-          if (!stmt) continue;
-          for (const row of stmt.iterate()) {
-            if (++count % 200 === 0) await setImmediate();
-            processOpenCodeRow(row, null, seenIds, league, now);
+          let count = 0;
+          for (const queryGroup of [OPENCODE_V2_QUERIES, OPENCODE_V1_QUERIES]) {
+            const stmt = prepareFirstValidQuery(db, queryGroup);
+            if (!stmt) continue;
+            for (const row of stmt.iterate()) {
+              if (++count % 200 === 0) await setImmediate();
+              processOpenCodeRow(row, null, file);
+            }
           }
+        } finally {
+          db.close();
         }
-      } catch {
-        league.partial = true;
-      } finally {
-        db?.close();
-      }
+      });
     }
 
     // 2) Scan legacy pre-1.2 JSON files (deduped via MergeUnlessIdConflict against SQLite).
@@ -782,51 +872,42 @@ export async function opencode(env, now, league) {
     let jsonCount = 0;
     for (const filePath of legacyJsonFiles) {
       if (++jsonCount % 200 === 0) await setImmediate();
-      if (filterByMtime) {
-        try {
-          const info = await stat(filePath);
-          if (info.mtimeMs < league.since - DAY_MS) continue;
-        } catch {
-          league.partial = true;
-          continue;
+      await scan(filePath, async (file) => {
+        const parsed = await readBoundedJsonFile(filePath, MAX_SMALL_JSON_BYTES, file);
+        if (!parsed || !parsed.data || typeof parsed.data !== "object" || Array.isArray(parsed.data)) {
+          if (parsed) file.partial = true;
+          return;
         }
-      }
-      const parsed = await readBoundedJsonFile(filePath, MAX_SMALL_JSON_BYTES, league);
-      if (!parsed || !parsed.data || typeof parsed.data !== "object" || Array.isArray(parsed.data)) {
-        if (parsed) league.partial = true;
-        continue;
-      }
-      const d = parsed.data;
-      if (d.role !== "assistant" || !d.tokens || typeof d.tokens !== "object") {
-        continue;
-      }
-      const rel = toPosixRelative(storageMessageRoot, filePath);
-      const fallbackId = `legacy-json-path:${rel}`;
-      processOpenCodeRow(
-        {
-          valid_json: 1,
-          row_id: null,
-          session_id: null,
-          data_id: d.id,
-          data_session_id: d.sessionID,
-          model_id: d.modelID,
-          provider_id: d.providerID,
-          nested_model_id: d.model?.id,
-          nested_provider_id: d.model?.providerID,
-          tok_input: d.tokens?.input,
-          tok_output: d.tokens?.output,
-          tok_reasoning: d.tokens?.reasoning,
-          tok_cache_read: d.tokens?.cache?.read,
-          tok_cache_write: d.tokens?.cache?.write,
-          time_created: d.time?.created,
-          time_completed: d.time?.completed,
-          cost: d.cost,
-        },
-        fallbackId,
-        seenIds,
-        league,
-        now,
-      );
+        const d = parsed.data;
+        if (d.role !== "assistant" || !d.tokens || typeof d.tokens !== "object") {
+          return;
+        }
+        const rel = toPosixRelative(storageMessageRoot, filePath);
+        const fallbackId = `legacy-json-path:${rel}`;
+        processOpenCodeRow(
+          {
+            valid_json: 1,
+            row_id: null,
+            session_id: null,
+            data_id: d.id,
+            data_session_id: d.sessionID,
+            model_id: d.modelID,
+            provider_id: d.providerID,
+            nested_model_id: d.model?.id,
+            nested_provider_id: d.model?.providerID,
+            tok_input: d.tokens?.input,
+            tok_output: d.tokens?.output,
+            tok_reasoning: d.tokens?.reasoning,
+            tok_cache_read: d.tokens?.cache?.read,
+            tok_cache_write: d.tokens?.cache?.write,
+            time_created: d.time?.created,
+            time_completed: d.time?.completed,
+            cost: d.cost,
+          },
+          fallbackId,
+          file,
+        );
+      });
     }
   }
 }
@@ -991,12 +1072,12 @@ async function* walkGeminiTmpFiles(root, dir, league, depth = 0) {
   }
 }
 
-async function scanGeminiSessionJson(filePath, rel, league, now) {
-  const parsed = await readBoundedJsonFile(filePath, MAX_SESSION_JSON_BYTES, league);
+async function scanGeminiSessionJson(filePath, rel, file) {
+  const parsed = await readBoundedJsonFile(filePath, MAX_SESSION_JSON_BYTES, file);
   if (!parsed) return;
   const { data, mtimeMs } = parsed;
   if (!data || typeof data !== "object" || Array.isArray(data)) {
-    league.partial = true;
+    file.partial = true;
     return;
   }
   const sessionKey = nonEmptyString(data.sessionId) ?? rel;
@@ -1011,15 +1092,15 @@ async function scanGeminiSessionJson(filePath, rel, league, now) {
     const normalized = normalizeGeminiSessionTokens(message.tokens);
     if (!normalized) continue;
     if (normalized.invalid) {
-      league.partial = true;
+      file.partial = true;
       continue;
     }
     const ms = parseEpochMs(message.timestamp) ?? fallbackMs;
     if (ms === null) {
-      league.partial = true;
+      file.partial = true;
       continue;
     }
-    emitNormalizedRecord(league, now, {
+    file.emit({
       key: sessionKey,
       ms,
       model,
@@ -1033,7 +1114,7 @@ async function scanGeminiSessionJson(filePath, rel, league, now) {
   }
 }
 
-async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
+async function scanGeminiHeadlessJsonl(filePath, rel, file) {
   let sessionKey = rel;
   let defaultModel = "";
   let initMs = null;
@@ -1045,7 +1126,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
   let lineCount = 0;
   for await (const line of boundedLines(filePath, (start) => {
     if (/"(?:tokens|stats|gemini|init)"/.test(start)) {
-      league.partial = true;
+      file.partial = true;
     }
   })) {
     if (++lineCount % 2000 === 0) await setImmediate();
@@ -1054,7 +1135,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
     try {
       entry = JSON.parse(line);
     } catch {
-      league.partial = true;
+      file.partial = true;
       continue;
     }
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
@@ -1069,7 +1150,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
       continue;
     }
 
-    const entryMs = parseEpochMs(entry.timestamp) ?? initMs ?? mtimeMs;
+    const entryMs = parseEpochMs(entry.timestamp) ?? initMs ?? file.mtimeMs;
     const hasTokensObj =
       entry.tokens && typeof entry.tokens === "object" && !Array.isArray(entry.tokens);
 
@@ -1077,7 +1158,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
       const tokenSource = hasTokensObj ? entry.tokens : entry;
       const normalized = normalizeGeminiSessionTokens(tokenSource);
       if (normalized?.invalid) {
-        league.partial = true;
+        file.partial = true;
       } else if (normalized && normalized.totalTokens > 0) {
         const model = nonEmptyString(entry.model) ?? defaultModel;
         const record = {
@@ -1123,7 +1204,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
             { headlessStats: true, inTokensWrapper: hasWrapper },
           );
           if (normalized?.invalid) {
-            league.partial = true;
+            file.partial = true;
             continue;
           }
           if (normalized && normalized.totalTokens > 0) {
@@ -1140,7 +1221,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
           inTokensWrapper: false,
         });
         if (normalized?.invalid) {
-          league.partial = true;
+          file.partial = true;
         } else if (normalized && normalized.totalTokens > 0 && defaultModel) {
           statsByModel.set(defaultModel, {
             ms: entryMs,
@@ -1157,10 +1238,10 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
 
   for (const item of emitted) {
     if (item.ms === null) {
-      league.partial = true;
+      file.partial = true;
       continue;
     }
-    emitNormalizedRecord(league, now, {
+    file.emit({
       key: sessionKey,
       ms: item.ms,
       model: item.model,
@@ -1180,7 +1261,7 @@ async function scanGeminiHeadlessJsonl(filePath, rel, mtimeMs, league, now) {
 export async function geminiCli(env, now, league) {
   const clean = normalizedEnv(env);
   const root = geminiCliTmpDir(clean);
-  const filterByMtime = league.since > 0 && Math.abs(now - Date.now()) < DAY_MS;
+  const scan = fileScanner("gemini-cli", now, league, root);
 
   let rootInfo;
   try {
@@ -1194,28 +1275,10 @@ export async function geminiCli(env, now, league) {
     return;
   }
 
-  for await (const file of walkGeminiTmpFiles(root, root, league)) {
-    try {
-      const info = await lstat(file.path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        league.partial = true;
-        continue;
-      }
-      if (filterByMtime && info.mtimeMs < league.since - DAY_MS) continue;
-      if (file.kind === "json") {
-        await scanGeminiSessionJson(file.path, file.rel, league, now);
-      } else {
-        await scanGeminiHeadlessJsonl(
-          file.path,
-          file.rel,
-          Math.floor(info.mtimeMs),
-          league,
-          now,
-        );
-      }
-    } catch {
-      league.partial = true;
-    }
+  for await (const { path, rel, kind } of walkGeminiTmpFiles(root, root, league)) {
+    await scan(path, (file) => kind === "json"
+      ? scanGeminiSessionJson(path, rel, file)
+      : scanGeminiHeadlessJsonl(path, rel, file));
   }
 }
 
@@ -1368,24 +1431,15 @@ async function* walkQwenChatFiles(projectsRoot, league) {
 export async function qwenCode(env, now, league) {
   const clean = normalizedEnv(env);
   const projectsRoot = qwenCodeProjectsDir(clean);
-  const filterByMtime = league.since > 0 && Math.abs(now - Date.now()) < DAY_MS;
-  const seenPositionalKeys = new Set();
-
+  const scan = fileScanner("qwen-code", now, league, projectsRoot);
   let lineCount = 0;
-  for await (const file of walkQwenChatFiles(projectsRoot, league)) {
-    try {
-      const info = await lstat(file.path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        league.partial = true;
-        continue;
-      }
-      if (filterByMtime && info.mtimeMs < league.since - DAY_MS) continue;
-      const fileMtimeMs = Math.floor(info.mtimeMs);
+  for await (const { path, projectName, fileStem } of walkQwenChatFiles(projectsRoot, league)) {
+    await scan(path, async (file) => {
       let emittedIndex = 0;
 
-      for await (const line of boundedLines(file.path, (start) => {
+      for await (const line of boundedLines(path, (start) => {
         if (/"usageMetadata"/.test(start) || /"assistant"/.test(start)) {
-          league.partial = true;
+          file.partial = true;
         }
       })) {
         if (++lineCount % 2000 === 0) await setImmediate();
@@ -1395,7 +1449,7 @@ export async function qwenCode(env, now, league) {
         try {
           entry = JSON.parse(line);
         } catch {
-          league.partial = true;
+          file.partial = true;
           continue;
         }
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
@@ -1404,22 +1458,20 @@ export async function qwenCode(env, now, league) {
         const normalized = normalizeQwenUsageMetadata(entry.usageMetadata);
         if (!normalized) continue;
         if (normalized.invalid) {
-          league.partial = true;
+          file.partial = true;
           continue;
         }
         if (normalized.totalTokens <= 0) continue;
 
         const sessionId =
-          nonEmptyString(entry.sessionId) ?? `${file.projectName}-${file.fileStem}`;
+          nonEmptyString(entry.sessionId) ?? `${projectName}-${fileStem}`;
         const dedupKey = `qwen:${sessionId}:${emittedIndex}`;
         emittedIndex += 1;
-        if (seenPositionalKeys.has(dedupKey)) continue;
-        seenPositionalKeys.add(dedupKey);
 
         const model = nonEmptyString(entry.model) ?? "unknown";
-        const ms = parseEpochMs(entry.timestamp) ?? fileMtimeMs;
+        const ms = parseEpochMs(entry.timestamp) ?? file.mtimeMs;
 
-        emitNormalizedRecord(league, now, {
+        file.emit({
           key: sessionId,
           ms,
           model,
@@ -1429,11 +1481,9 @@ export async function qwenCode(env, now, league) {
           outputInclusive: normalized.outputInclusive,
           reasoning: normalized.reasoning,
           providerHint: "qwen",
-        });
+        }, dedupKey);
       }
-    } catch {
-      league.partial = true;
-    }
+    });
   }
 }
 
@@ -1557,7 +1607,6 @@ export async function commandCode(env, now, league) {
   const clean = normalizedEnv(env);
   const projectsRoot = commandCodeProjectsDir(clean);
   const homeRoot = dirname(projectsRoot);
-  const filterByMtime = league.since > 0 && Math.abs(now - Date.now()) < DAY_MS;
 
   try {
     const homeInfo = await lstat(homeRoot);
@@ -1576,19 +1625,10 @@ export async function commandCode(env, now, league) {
   }
 
   const configDefaultModel = await readCommandCodeConfigModel(projectsRoot, league);
-  const seenForkKeys = new Set();
-
+  const scan = fileScanner("command-code", now, league, projectsRoot, configDefaultModel);
   let lineCount = 0;
-  for await (const file of walkCommandCodeSessionFiles(projectsRoot, projectsRoot, league)) {
-    try {
-      const info = await lstat(file.path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        league.partial = true;
-        continue;
-      }
-      if (filterByMtime && info.mtimeMs < league.since - DAY_MS) continue;
-      const fileMtimeMs = Math.floor(info.mtimeMs);
-
+  for await (const { path, rel } of walkCommandCodeSessionFiles(projectsRoot, projectsRoot, league)) {
+    await scan(path, async (file) => {
       let sessionId = null;
       let currentModel = configDefaultModel;
       const parentMap = new Map();
@@ -1596,8 +1636,8 @@ export async function commandCode(env, now, league) {
       let treeBroken = false;
       const candidates = [];
 
-      for await (const line of boundedLines(file.path, () => {
-        league.partial = true;
+      for await (const line of boundedLines(path, () => {
+        file.partial = true;
         treeBroken = true;
       })) {
         if (++lineCount % 2000 === 0) await setImmediate();
@@ -1607,7 +1647,7 @@ export async function commandCode(env, now, league) {
         try {
           entry = JSON.parse(line);
         } catch {
-          league.partial = true;
+          file.partial = true;
           treeBroken = true;
           continue;
         }
@@ -1675,7 +1715,7 @@ export async function commandCode(env, now, league) {
           rawCacheRead.invalid ||
           rawCacheWrite.invalid
         ) {
-          league.partial = true;
+          file.partial = true;
           continue;
         }
 
@@ -1708,7 +1748,7 @@ export async function commandCode(env, now, league) {
         // Fork dedup key MUST use the entry's own parsed timestamp (or -1), NEVER file mtime.
         const entryTimestampMs = parseEpochMs(entry.timestamp);
         const forkDedupKey = entryId ? `${entryId}:${entryTimestampMs ?? -1}` : null;
-        const effectiveMs = entryTimestampMs ?? fileMtimeMs;
+        const effectiveMs = entryTimestampMs ?? file.mtimeMs;
 
         const rawModel =
           nonEmptyString(entry.model) ??
@@ -1734,17 +1774,13 @@ export async function commandCode(env, now, league) {
       const activeIds = treeBroken
         ? null
         : resolveActiveBranchIds(parentMap, lastEntryId);
-      const effectiveSessionKey = sessionId ?? file.rel;
+      const effectiveSessionKey = sessionId ?? rel;
 
       for (const item of candidates) {
         if (activeIds && item.entryId && !activeIds.has(item.entryId)) {
           continue;
         }
-        if (item.forkDedupKey) {
-          if (seenForkKeys.has(item.forkDedupKey)) continue;
-          seenForkKeys.add(item.forkDedupKey);
-        }
-        emitNormalizedRecord(league, now, {
+        file.emit({
           key: effectiveSessionKey,
           ms: item.ms,
           model: item.model,
@@ -1755,16 +1791,14 @@ export async function commandCode(env, now, league) {
           reasoning: 0,
           providerReportedCostUsd: item.providerReportedCostUsd,
           providerHint: item.providerHint,
-        });
+        }, item.forkDedupKey);
       }
-    } catch {
-      league.partial = true;
-    }
+    });
   }
 }
 
 /* ============================================================================
- * Unified Dispatcher, Fingerprinting, Caching & Structured Period Summaries
+ * Unified Dispatcher & Structured Period Summaries
  * ========================================================================== */
 
 export async function scanExtraCliLogs(sourceId, env, now, league) {
@@ -1780,262 +1814,6 @@ export async function scanExtraCliLogs(sourceId, env, now, league) {
     default:
       throw new Error(`Unsupported extra CLI source: ${String(sourceId)}`);
   }
-}
-
-async function statToken(filePath, label) {
-  const info = await stat(filePath, { bigint: true });
-  return `${label}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
-}
-
-async function fingerprintOpencode(env) {
-  const dirs = opencodeDataDirs(env);
-  const parts = [];
-  let sawAnyDir = false;
-
-  for (const dataDir of dirs) {
-    let rootInfo;
-    try {
-      rootInfo = await lstat(dataDir);
-    } catch (error) {
-      if (error?.code === "ENOENT") continue;
-      return { status: "bypass" };
-    }
-    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-      return { status: "bypass" };
-    }
-    sawAnyDir = true;
-    let entries;
-    try {
-      entries = await readdir(dataDir, { withFileTypes: true });
-    } catch {
-      return { status: "bypass" };
-    }
-    for (const entry of entries) {
-      if (!OPENCODE_DB_NAME.test(entry.name)) continue;
-      if (entry.isSymbolicLink()) return { status: "bypass" };
-      if (!entry.isFile()) continue;
-      const dbPath = join(dataDir, entry.name);
-      try {
-        parts.push(await statToken(dbPath, `db:${dbPath}`));
-        const walToken = await statToken(`${dbPath}-wal`, `wal:${dbPath}`).catch(() => null);
-        if (walToken) parts.push(walToken);
-      } catch {
-        return { status: "bypass" };
-      }
-    }
-
-    const storageDir = join(dataDir, "storage");
-    const msgDir = join(storageDir, "message");
-    try {
-      const sInfo = await lstat(storageDir);
-      if (sInfo.isSymbolicLink()) return { status: "bypass" };
-      if (sInfo.isDirectory()) {
-        const mInfo = await lstat(msgDir);
-        if (mInfo.isSymbolicLink()) return { status: "bypass" };
-        if (mInfo.isDirectory()) {
-          const sessions = await readdir(msgDir, { withFileTypes: true });
-          for (const session of sessions) {
-            if (session.isSymbolicLink()) return { status: "bypass" };
-            if (!session.isDirectory()) continue;
-            const sessionPath = join(msgDir, session.name);
-            const files = await readdir(sessionPath, { withFileTypes: true });
-            for (const f of files) {
-              if (!f.name.endsWith(".json")) continue;
-              if (f.isSymbolicLink()) return { status: "bypass" };
-              if (!f.isFile()) continue;
-              parts.push(await statToken(join(sessionPath, f.name), `json:${join(sessionPath, f.name)}`));
-            }
-          }
-        }
-      }
-    } catch (error) {
-      if (error?.code !== "ENOENT") return { status: "bypass" };
-    }
-  }
-
-  if (!sawAnyDir) return { status: "missing" };
-  if (!parts.length) return { status: "empty" };
-  parts.sort();
-  return { status: "ok", fingerprint: parts.join("\n") };
-}
-
-async function collectGeminiFingerprint(root, dir, depth, parts) {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === "ENOENT") return true;
-    return false;
-  }
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isSymbolicLink()) return false;
-    if (entry.isDirectory()) {
-      if (depth >= MAX_DIR_DEPTH) return false;
-      if (!(await collectGeminiFingerprint(root, fullPath, depth + 1, parts))) return false;
-    } else if (entry.isFile()) {
-      const rel = toPosixRelative(root, fullPath);
-      const segs = rel.split("/");
-      const accepted =
-        entry.name.endsWith(".jsonl") ||
-        GEMINI_LEGACY_SESSION_NAME.test(entry.name) ||
-        (segs.length === 3 && segs[1] === "chats" && segs[2].endsWith(".json"));
-      if (!accepted) continue;
-      try {
-        parts.push(await statToken(fullPath, rel));
-      } catch {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-async function fingerprintGemini(env) {
-  const root = geminiCliTmpDir(env);
-  let rootInfo;
-  try {
-    rootInfo = await lstat(root);
-  } catch (error) {
-    if (error?.code === "ENOENT") return { status: "missing" };
-    return { status: "bypass" };
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    return { status: "bypass" };
-  }
-  const parts = [];
-  if (!(await collectGeminiFingerprint(root, root, 0, parts))) {
-    return { status: "bypass" };
-  }
-  if (!parts.length) return { status: "empty" };
-  parts.sort();
-  return { status: "ok", fingerprint: parts.join("\n") };
-}
-
-async function fingerprintQwen(env) {
-  const projectsRoot = qwenCodeProjectsDir(env);
-  let rootInfo;
-  try {
-    rootInfo = await lstat(projectsRoot);
-  } catch (error) {
-    if (error?.code === "ENOENT") return { status: "missing" };
-    return { status: "bypass" };
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    return { status: "bypass" };
-  }
-  const parts = [];
-  let projects;
-  try {
-    projects = await readdir(projectsRoot, { withFileTypes: true });
-  } catch {
-    return { status: "bypass" };
-  }
-  for (const project of projects) {
-    if (project.isSymbolicLink()) return { status: "bypass" };
-    if (!project.isDirectory()) continue;
-    const chatsDir = join(projectsRoot, project.name, "chats");
-    let chatsInfo;
-    try {
-      chatsInfo = await lstat(chatsDir);
-    } catch (error) {
-      if (error?.code === "ENOENT") continue;
-      return { status: "bypass" };
-    }
-    if (chatsInfo.isSymbolicLink()) return { status: "bypass" };
-    if (!chatsInfo.isDirectory()) continue;
-    let chats;
-    try {
-      chats = await readdir(chatsDir, { withFileTypes: true });
-    } catch {
-      return { status: "bypass" };
-    }
-    for (const chat of chats) {
-      if (!chat.name.endsWith(".jsonl")) continue;
-      if (chat.isSymbolicLink()) return { status: "bypass" };
-      if (!chat.isFile()) continue;
-      const fullPath = join(chatsDir, chat.name);
-      try {
-        parts.push(await statToken(fullPath, `${project.name}/chats/${chat.name}`));
-      } catch {
-        return { status: "bypass" };
-      }
-    }
-  }
-  if (!parts.length) return { status: "empty" };
-  parts.sort();
-  return { status: "ok", fingerprint: parts.join("\n") };
-}
-
-async function collectCommandCodeFingerprint(projectsRoot, dir, depth, parts) {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === "ENOENT") return true;
-    return false;
-  }
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isSymbolicLink()) return false;
-    if (entry.isDirectory()) {
-      if (depth >= MAX_DIR_DEPTH) return false;
-      if (!(await collectCommandCodeFingerprint(projectsRoot, fullPath, depth + 1, parts))) {
-        return false;
-      }
-    } else if (
-      entry.isFile() &&
-      entry.name.endsWith(".jsonl") &&
-      !entry.name.endsWith(".checkpoints.jsonl")
-    ) {
-      try {
-        parts.push(await statToken(fullPath, toPosixRelative(projectsRoot, fullPath)));
-      } catch {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-async function fingerprintCommandCode(env) {
-  const projectsRoot = commandCodeProjectsDir(env);
-  const homeRoot = dirname(projectsRoot);
-  let homeInfo;
-  let rootInfo;
-  try {
-    homeInfo = await lstat(homeRoot);
-    if (homeInfo.isSymbolicLink() || !homeInfo.isDirectory()) {
-      return { status: "bypass" };
-    }
-    rootInfo = await lstat(projectsRoot);
-  } catch (error) {
-    if (error?.code === "ENOENT") return { status: "missing" };
-    return { status: "bypass" };
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    return { status: "bypass" };
-  }
-  const parts = [];
-  if (!(await collectCommandCodeFingerprint(projectsRoot, projectsRoot, 0, parts))) {
-    return { status: "bypass" };
-  }
-  if (!parts.length) return { status: "empty" };
-
-  // Include optional config.json in fingerprint so default model changes invalidate cache.
-  const configPath = join(homeRoot, "config.json");
-  try {
-    const cfgInfo = await lstat(configPath);
-    if (cfgInfo.isSymbolicLink()) return { status: "bypass" };
-    if (cfgInfo.isFile()) {
-      parts.push(await statToken(configPath, "config.json"));
-    }
-  } catch (error) {
-    if (error?.code !== "ENOENT") return { status: "bypass" };
-  }
-
-  parts.sort();
-  return { status: "ok", fingerprint: parts.join("\n") };
 }
 
 /**
@@ -2105,8 +1883,6 @@ const EXTRA_CLI_SPECS = {
     displayName: "OpenCode",
     fallbackModel: "OpenCode",
     disableEnv: "USAGE_HUB_OPENCODE_LOG_ESTIMATE",
-    cacheKeyRoot: (env) => opencodeDataDirs(env).join("\0"),
-    fingerprint: fingerprintOpencode,
     scan: opencode,
     coverageNote:
       "Some OpenCode databases or session log files could not be read, so this total is approximate.",
@@ -2124,8 +1900,6 @@ const EXTRA_CLI_SPECS = {
     displayName: "Gemini CLI",
     fallbackModel: "Gemini CLI",
     disableEnv: "USAGE_HUB_GEMINI_CLI_LOG_ESTIMATE",
-    cacheKeyRoot: (env) => geminiCliTmpDir(env),
-    fingerprint: fingerprintGemini,
     scan: geminiCli,
     coverageNote:
       "Some session log files or records could not be read, so this total is approximate.",
@@ -2143,8 +1917,6 @@ const EXTRA_CLI_SPECS = {
     displayName: "Qwen Code",
     fallbackModel: "Qwen Code",
     disableEnv: "USAGE_HUB_QWEN_CODE_LOG_ESTIMATE",
-    cacheKeyRoot: (env) => qwenCodeProjectsDir(env),
-    fingerprint: fingerprintQwen,
     scan: qwenCode,
     coverageNote:
       "Some session log files or records could not be read, so this total is approximate.",
@@ -2162,8 +1934,6 @@ const EXTRA_CLI_SPECS = {
     displayName: "Command Code",
     fallbackModel: "Command Code",
     disableEnv: "USAGE_HUB_COMMAND_CODE_LOG_ESTIMATE",
-    cacheKeyRoot: (env) => commandCodeProjectsDir(env),
-    fingerprint: fingerprintCommandCode,
     scan: commandCode,
     coverageNote:
       "Some session log files or records could not be read, so this total is approximate.",
@@ -2395,27 +2165,6 @@ async function scanExtraCliRecords(sourceId, env, now) {
   const clean = normalizedEnv(env);
   const scanSince = Math.max(0, now - SCAN_WINDOW_MS);
 
-  const fp = await spec.fingerprint(clean);
-  if (fp.status === "missing" || fp.status === "empty") {
-    return { records: [], partial: false };
-  }
-
-  const cacheKey = `${sourceId}\0${spec.cacheKeyRoot(clean)}`;
-  if (fp.status === "ok") {
-    const cached = scanCache.get(cacheKey);
-    if (
-      cached &&
-      !cached.partial &&
-      cached.fingerprint === fp.fingerprint &&
-      scanSince >= cached.since &&
-      now >= cached.until &&
-      now - cached.until <= CACHE_TTL_MS &&
-      Date.now() - cached.wallTime <= CACHE_TTL_MS
-    ) {
-      return { records: cached.records, partial: false };
-    }
-  }
-
   const records = [];
   const collector = {
     since: scanSince,
@@ -2471,23 +2220,6 @@ async function scanExtraCliRecords(sourceId, env, now) {
   };
 
   await spec.scan(clean, now, collector);
-
-  if (!collector.partial && fp.status === "ok") {
-    scanCache.delete(cacheKey);
-    scanCache.set(cacheKey, {
-      records,
-      partial: false,
-      since: scanSince,
-      until: now,
-      wallTime: Date.now(),
-      fingerprint: fp.fingerprint,
-    });
-    while (scanCache.size > MAX_CACHE_ENTRIES) {
-      scanCache.delete(scanCache.keys().next().value);
-    }
-  } else {
-    scanCache.delete(cacheKey);
-  }
 
   return { records, partial: collector.partial };
 }

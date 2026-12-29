@@ -8,7 +8,7 @@ import { collectAntigravityUsage, normalizeAntigravityUsage } from "../collector
 import { cloudChannel } from "../collector/cloud-channel.mjs";
 import { readCodexRateLimits, usagePayloadFromRateLimits } from "../collector/codex-app-server.mjs";
 import { collectCodexUsage, normalizeCodexUsage } from "../collector/providers/codex.mjs";
-import { collectRemoteSnapshotProviders } from "../collector/providers/remote-snapshot.mjs";
+import { createRemoteSnapshotReader } from "../collector/providers/remote-snapshot.mjs";
 import { collectDeepSeekBalance, normalizeDeepSeekBalance } from "../collector/providers/deepseek.mjs";
 import { collectGitHubCopilotUsage, normalizeGitHubCopilotUsage } from "../collector/providers/github-copilot.mjs";
 import { collectGrokUsage, normalizeGrokBilling } from "../collector/providers/grok.mjs";
@@ -303,7 +303,7 @@ test("a hosted dashboard that stops halfway through its answer does not hold up 
     })));
   let deadline;
   try {
-    const answer = collectRemoteSnapshotProviders({ USAGE_HUB_CLOUD_URL: "https://dashboard.example/", USAGE_HUB_VIEW_CODE_FILE: viewCode });
+    const answer = createRemoteSnapshotReader().run({ USAGE_HUB_CLOUD_URL: "https://dashboard.example/", USAGE_HUB_VIEW_CODE_FILE: viewCode });
     const late = new Promise((resolve) => { deadline = setTimeout(resolve, 2_000, "still waiting"); });
     const { providers, error } = await Promise.race([answer, late]);
     assert.deepEqual(providers, []);
@@ -723,7 +723,8 @@ test("a hosted dashboard's session is not sent to another address, nor its cards
       ? new Response("{}", { headers: { "Set-Cookie": `viewer=${origin}; Path=/` } })
       : jsonResponse(200, { providers: [{ id: "codex", name: "Codex", state: "ready" }] });
   });
-  const read = (origin) => collectRemoteSnapshotProviders({ USAGE_HUB_CLOUD_URL: origin, USAGE_HUB_VIEW_CODE_FILE: viewCode });
+  const reader = createRemoteSnapshotReader();
+  const read = (origin) => reader.run({ USAGE_HUB_CLOUD_URL: origin, USAGE_HUB_VIEW_CODE_FILE: viewCode }, { force: true });
   try {
     assert.equal((await read("https://first.example")).providers.length, 1);
     down.add("https://second.example");
@@ -941,6 +942,8 @@ test("remote snapshot refuses redirects, preserves multiple Set-Cookie headers, 
   await writeFile(viewCode, "synthetic-code");
   t.mock.method(console, "warn", () => {});
 
+  const reader = createRemoteSnapshotReader();
+  const collectRemoteSnapshotProviders = (env) => reader.run(env, { force: true });
   // Missing view code file never leaks local path in error.
   const missingRes = await collectRemoteSnapshotProviders({
     USAGE_HUB_CLOUD_URL: "https://missing-vc.example",

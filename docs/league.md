@@ -8,6 +8,14 @@ Open **BurnBoard** in the web dashboard or the Mac sidebar. BurnBoard reads sele
 
 ## Explore BurnBoard
 
+Selecting Codex includes [separate local Codex homes](configuration.md#several-accounts-of-one-source).
+The overview shows qualifying profiles separately. BurnBoard groups their
+counts under Codex and merges matching daily session fingerprints. A change
+to the set of homes invalidates the previous combined preview. Shared logs
+from accounts used in the same folder cannot be separated reliably.
+
+With daily counters saved, **Token usage** and **History** show the last completed report for the same tools, profiles and history range while local logs refresh. Without saved counters, the first tool with results can appear before the others finish. The report updates in place and keeps the selected tab and date range. Previews stay on this device and cannot be shared or submitted. If you deselect every tool, BurnBoard waits for a new selection.
+
 - **Mac**. In **Settings → Sync & Privacy**, select **Live Feeds** or **Cloud Sync** to reveal **Show BurnBoard in sidebar**. Open **BurnBoard** to read the enabled sources. Use **Cards & settings** to change the selection. Returning within a minute reuses the last report. Importing device reports protects them from automatic replacement. **Local Only** hides the online features.
 - **Web**. Choose **Manage → Show BurnBoard**, then open **BurnBoard**. The embedded dashboard reads selected sources automatically. A direct link to the standalone local report page waits for **Read local logs**. Use a supported loopback address on port 3000 or the dashboard port you configured.
 - **Network access**. On a Mac-managed collector, **Live Feeds** allows public lookups. Uploading scores and using private circles require **Cloud Sync**. You still choose what to submit. Standalone CLI installations use their own settings. The report and PNG are generated on the device.
@@ -57,7 +65,31 @@ These optional pseudonymous boards use the reference service and a key per board
 
 ## Local history
 
+Repeated reads check file metadata and recalculate UTC dates and deduplication
+for the selected logs. BurnBoard can read existing Codex, Kimi Code and
+Antigravity [dashboard caches](configuration.md#local-log-caches). The local
+cost report and BurnBoard also share temporary results. Claude Code reports
+keep their original session keys in memory so they still match saved history.
+Files outside the dashboard caches can require a first read after a restart
+or after ten idle minutes. OpenCode, Gemini CLI, Qwen Code and Command Code
+use a smaller memory cache with a two-minute idle sweep. Without daily retention, a wider
+BurnBoard read creates no additional disk cache. With retention enabled,
+Codex archives older than a week can reuse counts across restarts under
+`~/.usage-hub/league-history/cache/codex-board-v1/`. Changed or compressed
+files may still need a fresh parse.
+
 **Keep daily counters** starts off. Check it before **Read selected logs** to include and update saved counters for that scan. Your client remembers the checkbox. The collector keeps daily counts, model buckets, optional counter diagnostics and one-way session fingerprints in `~/.usage-hub/league-history/`. It excludes raw log text, imported reports and public profiles. Fingerprints can be linkable. Files persist until deleted and are shared by local clients of the same collector.
+
+The collector also keeps one display copy in `last-report-v1.cache` in
+the history folder. It replaces this file only after every eligible tool in
+a read has answered successfully. A completed read can still contain partial
+logs. The preview preserves those warnings, omits session fingerprints and
+never enters submissions or cloud sync. An interrupted refresh leaves the
+previous display copy intact. With a changed selection, no matching copy,
+a damaged file or a report above 100,000 rows or 32 MiB, BurnBoard falls
+back to the selected tools’ available daily counters. Deleting a source’s
+saved history clears the display copy and its pending refresh. Deleting
+Codex history also clears that profile’s BurnBoard archive cache.
 
 The manual checkbox does not schedule background reads. CLI operators can separately set `USAGE_HUB_LEAGUE_RETAIN=1` to enable periodic local checkpoints for supported, enabled sources. Background retention defaults to off. Unset this variable and restart the collector to stop future checkpoints. Neither local retention option enrolls you in rankings or enables cloud uploads. Review your cloud sync settings separately if you already sync saved history.
 
@@ -65,7 +97,7 @@ The manual checkbox does not schedule background reads. CLI operators can separa
 - League can stream Codex `.jsonl.zst` archives with [Node's native Zstandard reader](https://nodejs.org/api/zlib.html#zlibcreatezstddecompressoptions) on Node 22.15+, 23.8+ or newer major releases. No unpacked files are written. Unsupported or corrupt archives, decoded files over 2 GiB, records with an impossible token count and lines over 4 MB that may have carried usage make coverage partial. A line that long in a record that cannot hold usage, such as a pasted image or a tool's output, does not.
 - Each source and log root has a separate checkpoint. Repeated scans keep the larger reading per UTC day, source, session fingerprint and model. Missing or reduced readings show **Saved** in History and block submission of the incomplete scan. Changed session identities or model attribution can still skew totals. To accept a downward correction, first check that original records still exist, delete the saved history for that source and rescan.
 - Each write uses a temporary file, flush and atomic rename with a checksummed backup on the same disk. Two invalid copies fail closed. A checkpoint accepts up to 100,000 rows per source. Back up the directory privately for protection against disk failure.
-- Uncheck retention to bypass saved data for the scan. Use **Clear view** on the Mac or **Clear displayed reports** on the web to clear the report and deselect the sources. BurnBoard remembers an empty selection. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. This leaves original logs, downloaded boards, exports and previously shared scores alone.
+- Uncheck retention to bypass saved data for the scan. Use **Clear view** on the Mac or **Clear displayed reports** on the web to clear the report and deselect the sources. BurnBoard remembers an empty selection. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. To include an automatically discovered Codex home in a deletion, keep that home present and discovery enabled until the deletion finishes. This leaves original logs, downloaded boards, exports and previously shared scores alone.
 
 ## Local reconciliation
 
@@ -186,7 +218,7 @@ Use the Global board or the Tokscale comparison with a positive local report, or
 
 ## Web controls
 
-1. Open the dashboard report or try a watermarked sample. The first dashboard scan includes enabled sources among Codex, Claude Code, Kimi Code, Antigravity CLI, OpenCode, Gemini CLI, Qwen Code and Command Code. You can narrow this selection or deselect all sources. A selected source combines counters from its local accounts and deduplicates matching sessions. The scan reads log files locally without launching a model CLI or querying providers. Dashboard refreshes use separate source settings.
+1. Open the dashboard report or try a watermarked sample. On first use, BurnBoard selects enabled tools with local session files, supported database records or retained daily counts. **Add source** lets you include another supported reader. Upgrades keep explicit exclusions. The old defaults alone do not count as evidence of use. You can narrow this selection or deselect all sources. A selected source combines counters from its local accounts and deduplicates matching sessions. The scan reads log files locally without launching a model CLI or querying providers. Dashboard refreshes use separate source settings.
 2. Choose today, month to date or the last calendar month, in UTC. Re-scan to pick up new activity. A date without observations has no score. Tokens reflect the selected logs, which may not cover all activity.
 3. For multiple devices, export **Devices → Export this device** on each secondary device and import those files on one primary device. Only the local scan is exported. Imported reports stay in the current tab. Keep these private files off public channels.
 4. In **Card detail**, choose **Token mix**, **API equivalent** or **Industry reference**. Preview the result in portrait (1080 × 1440), square (1080 × 1080) or wide (1600 × 900). Copy, save or share the PNG. The Mac **Share card** dialog offers the same optional **API equivalent** toggle. Monetary values start hidden. An eligible card can show the estimated API cost in USD and the net cache savings or extra cache cost. The monthly fee and payback multiple stay off the card. Inspect the preview before sharing.
@@ -202,7 +234,9 @@ Cards use the activity by day and model to draw the aurora. Ice starts at one ob
 
 ### Additional local sources
 
-- OpenCode, Gemini CLI, Qwen Code and Command Code use the [local CLI log parsers](../collector/cli-log-parsers.mjs). Select **OpenCode** for local logs. OpenCode Go is a separate quota provider.
+- The local picker requests tool IDs from `POST /league/discover` on the collector. It looks for nonempty files matching known session paths, checks supported database tables and validates saved counters. It skips linked folders and bounds the directory search. A matching file can still contain no billable activity. If detection misses an unusual layout, add the supported tool and configure its log location where available.
+- ZCode v2 uses completed usage records from `model_usage` in `~/.zcode/cli/db/db.sqlite`. BurnBoard opens it read-only. Recent changes may appear after ZCode checkpoints the database. This local reader is independent of the Z.AI quota connection. It does not import older ZCode transcripts or extend the device sync protocol.
+- OpenCode, historical Gemini CLI sessions, Qwen Code and Command Code use the [local CLI log parsers](../collector/cli-log-parsers.mjs). Select **OpenCode** for local logs. OpenCode Go is a separate quota provider.
 
 - Kimi Code reads only `usage.record` events under `~/.kimi-code/sessions/**/wire.jsonl`, or in the same place under `KIMI_CODE_HOME` when that is set. The total adds other input, cache reads, cache writes and output. Context snapshots do not count as new calls.
 - Antigravity CLI reads `~/.gemini/antigravity-cli/conversations/*.db` in immutable read-only mode where available. On older runtimes without SQLite URI support, only rollback-journal files are opened read-only. Skipped WAL files mark the scan incomplete. It associates generation counters with timestamps via metadata or generation steps. Repeated response IDs count once. Output already includes reasoning when available. Uncheckpointed changes may be missing until a later scan. The local protobuf schema is version-dependent.

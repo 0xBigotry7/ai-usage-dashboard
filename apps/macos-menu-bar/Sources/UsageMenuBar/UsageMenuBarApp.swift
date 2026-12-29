@@ -49,6 +49,8 @@ struct UsagePayload: Decodable {
     // How often the collector makes a round. An older one does not say.
     let pollIntervalMs: Double?
     let historyDays: Int?
+    let collectorInitializing: Bool
+    var isComplete: Bool { generatedAt != nil && !collectorInitializing }
     // Why the collector reads no source, while it cannot read its settings.
     let collectorMessage: String?
 
@@ -62,6 +64,7 @@ struct UsagePayload: Decodable {
     private struct Collector: Decodable {
         let pollIntervalMs: Double?
         let historyDays: Int?
+        let initializing: Bool?
         let message: String?
     }
 
@@ -72,6 +75,7 @@ struct UsagePayload: Decodable {
         let collector = try? container.decodeIfPresent(Collector.self, forKey: .collector)
         historyDays = collector?.historyDays
         pollIntervalMs = collector?.pollIntervalMs
+        collectorInitializing = collector?.initializing == true
         collectorMessage = collector?.message
         let decoded = try container.decode(
             [LossyDecodable<UsageProvider>].self,
@@ -323,6 +327,38 @@ func parseISO8601(_ value: String?) -> Date? {
     UsageTimestamp.parse(value)
 }
 
+enum CollectorRead {
+    case scheduled, manual, startupProgress
+
+    var checksFeeds: Bool { self != .startupProgress }
+
+    var request: URLRequest {
+        let path = self == .manual ? "refresh" : "usage"
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/\(path)")!)
+        request.httpMethod = self == .manual ? "POST" : "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = self == .manual ? 90 : 8
+        return request
+    }
+
+    // The first cards are visible already. Pick up late arrivals without
+    // starting a second round, even if the collector never clears the flag.
+    @MainActor
+    static func followStartup(
+        whilePending pending: () -> Bool,
+        pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        read: (CollectorRead) async -> Void
+    ) async {
+        let deadline = ContinuousClock.now + .seconds(45)
+        for seconds in [1, 2, 2, 2, 3, 5, 5, 5, 5, 5, 5] {
+            guard !Task.isCancelled, pending() else { return }
+            do { try await pause(.seconds(seconds)) } catch { return }
+            guard !Task.isCancelled, pending(), ContinuousClock.now < deadline else { return }
+            await read(.startupProgress)
+        }
+    }
+}
+
 // The app's single source of truth: polls the local collector, holds the
 // latest snapshot, and owns the app-level toggles (login item, alerts).
 // Every window and panel observes the same instance.
@@ -356,11 +392,11 @@ final class UsageStore: ObservableObject {
     // delegate; nil in `swift run`, where the collector runs on its own.
     var collectorSwitch: ((Bool) -> Void)?
 
-    private let endpoint = URL(string: "http://127.0.0.1:4317/api/usage")!
-    private let refreshEndpoint = URL(string: "http://127.0.0.1:4317/api/refresh")!
     private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
     private var refreshTimer: Timer?
     private var firstRound: Task<Void, Never>?
+    private var collectorInitializing = false
+    private var readingSnapshot = false
     private var wakeObserver: NSObjectProtocol?
     private var readsAfterWake: Task<Void, Never>?
     // The last good answer, kept on disk while collection is off so the
@@ -522,16 +558,16 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    // The collector takes a few seconds to half a minute for its first
-    // round. Ask every second until a round finished after `since` is in,
-    // rather than leaving the window empty until the next minute's read.
+    // Ask every second until the collector has a first reading. A quota
+    // preview can be visible even before a round has a timestamp.
     private func waitForFirstRound(since: Date?) {
         firstRound?.cancel()
+        collectorInitializing = false
         awaitingCollector = true
         firstRound = Task {
             let start = Date()
             var fresh: Bool {
-                guard let lastUpdated else { return false }
+                guard let lastUpdated else { return collectorInitializing && !providers.isEmpty }
                 return since.map { lastUpdated >= $0 } ?? true
             }
             while Date().timeIntervalSince(start) < 180, !Task.isCancelled {
@@ -544,7 +580,13 @@ final class UsageStore: ObservableObject {
             // If no round came, asking for one reports why (the collector is
             // not there, or it answers with what stops it) instead of leaving
             // the window quietly empty.
-            if !fresh { await refresh(collect: true) }
+            if !fresh {
+                if !collectorInitializing { await refresh(collect: true) }
+                return
+            }
+            await CollectorRead.followStartup(whilePending: { collectorInitializing && !collectionStopped }) {
+                await readSnapshot($0)
+            }
         }
     }
 
@@ -611,34 +653,39 @@ final class UsageStore: ObservableObject {
     // collector to run a cycle first (the refresh button and connection
     // changes), which also retries sources that were waiting on a sign-in.
     func refresh(collect: Bool = false) async {
+        await readSnapshot(collect ? .manual : .scheduled)
+    }
+
+    private func readSnapshot(_ kind: CollectorRead) async {
         if ProcessInfo.processInfo.arguments.contains("--demo") { loadDemo(); return }
-        guard !collectionStopped else { return }
-        ResetFeed.shared.refreshIfDue()
-        if isRefreshing {
-            guard collect else { return }
+        guard !Task.isCancelled, !collectionStopped else { return }
+        if kind.checksFeeds { ResetFeed.shared.refreshIfDue() }
+        if readingSnapshot {
+            guard kind == .manual else { return }
             // A requested collection must not be dropped behind a timer read.
-            while isRefreshing {
+            while readingSnapshot {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 guard !collectionStopped else { return }
             }
         }
-        isRefreshing = true
-        defer { isRefreshing = false }
+        readingSnapshot = true
+        if kind != .startupProgress { isRefreshing = true }
+        defer {
+            readingSnapshot = false
+            if kind != .startupProgress { isRefreshing = false }
+        }
 
         do {
-            var request = URLRequest(url: collect ? refreshEndpoint : endpoint)
-            request.httpMethod = collect ? "POST" : "GET"
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.timeoutInterval = collect ? 90 : 8
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: kind.request)
             // Collecting was switched off while this read was under way.
-            guard !collectionStopped else { return }
+            guard !Task.isCancelled, !collectionStopped else { return }
             guard let httpResponse = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             guard (200..<300).contains(httpResponse.statusCode) else {
                 throw (try? JSONDecoder().decode(CollectorRefusal.self, from: data)) ?? URLError(.badServerResponse)
             }
             let payload = try JSONDecoder().decode(UsagePayload.self, from: data)
             collectorUnreachable = false
+            collectorInitializing = payload.collectorInitializing
             // A collector that has just started has no round yet; keep the
             // last reading on screen until it does, without the word that it
             // was disconnected.
@@ -647,19 +694,24 @@ final class UsageStore: ObservableObject {
                 return
             }
             providers = payload.providers
-            ResetFeed.shared.refreshRecoveriesIfDue()
+            if kind.checksFeeds { ResetFeed.shared.refreshRecoveriesIfDue() }
             branding = payload.branding
             historyDays = payload.historyDays
             pollIntervalMs = payload.pollIntervalMs
-            // Stays nil until the collector has finished its first cycle.
+            // The collector can publish a partial first cycle.
             lastUpdated = parseISO8601(payload.generatedAt)
-            if payload.generatedAt != nil { lastPayload = data }
             errorMessage = payload.collectorMessage.map(trCollectorMessage) ?? (payload.skippedProviderCount > 0
                 ? tr("Skipped %d provider(s) with incompatible data", payload.skippedProviderCount)
                 : nil)
-            evaluateQuotaNotifications()
-            evaluateResetAnnouncementNotifications()
+            if payload.isComplete {
+                lastPayload = data
+                evaluateQuotaNotifications()
+                evaluateResetAnnouncementNotifications()
+            }
         } catch {
+            // An optional progress check must not replace a good reading
+            // with a disconnection warning. The minute timer checks again.
+            if kind == .startupProgress { return }
             if collectionStopped || Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return
             }
@@ -1024,7 +1076,7 @@ final class UsageStore: ObservableObject {
     }
 
     private func evaluateResetAnnouncementNotifications() {
-        guard !collectionStopped, ResetFeed.shared.enabled else { return }
+        guard !collectorInitializing, !collectionStopped, ResetFeed.shared.enabled else { return }
         let now = Date()
         ResetAnnouncementAlertState.shared.deliverPendingNotifications(
             from: ResetFeed.shared.currentNotices(at: now),

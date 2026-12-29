@@ -13,8 +13,8 @@ import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { hostname } from "node:os";
-import { collectLocalProviders, shownLocalProviders } from "./providers/index.mjs";
-import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs";
+import { collectLocalProviders, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
+import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
@@ -122,7 +122,7 @@ let latest = {
 // last answered. A source that lands after its round is published with these.
 let desktop;
 let push = null;
-let remoteProviders = [];
+let firstRound = true;
 let refreshPromise = null;
 let refreshIsForced = false;
 // Why the last reading could not be stored, so that a database which stays
@@ -178,11 +178,8 @@ async function pushRemoteSnapshot(snapshot, { url, token }) {
 }
 
 const cloudPush = cloudChannel("Cloud sync", pushRemoteSnapshot);
-const cloudRead = cloudChannel("Reading the hosted dashboard", async () => {
-  const { providers, error } = await collectRemoteSnapshotProviders(process.env);
-  remoteProviders = networkPolicy().cloud ? providers : [];
-  if (latest.generatedAt) publish();
-  if (error) throw error;
+const cloudRead = createRemoteSnapshotReader({
+  onChange() { if (latest.generatedAt) publish(); },
 });
 
 function roundRate1(value) {
@@ -492,16 +489,20 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
   };
 }
 
+function currentCards(local, prefs) {
+  return accountCards(
+    local,
+    cloudRead.providers.filter(
+      (provider) => sourceConfiguration(splitAccountId(provider.id).base, prefs, process.env).mode !== "off",
+    ),
+    prefs,
+  );
+}
+
 function publish() {
   // A source that lands while the settings cannot be read is not shown.
   if (!desktop) return;
-  const collected = accountCards(
-    shownLocalProviders(),
-    remoteProviders.filter(
-      (provider) => sourceConfiguration(splitAccountId(provider.id).base, desktop, process.env).mode !== "off",
-    ),
-    desktop,
-  );
+  const collected = currentCards(shownLocalProviders(), desktop);
   const generatedAt = new Date();
   if (history) {
     try {
@@ -595,10 +596,10 @@ async function refresh({ forceLocal = false } = {}) {
       };
       return latest;
     }
-    if (networkPolicy().cloud && process.env.USAGE_HUB_CLOUD_URL?.trim()) void cloudRead.run({ force: forceLocal });
-    else remoteProviders = [];
+    await cloudRead.run(process.env, { force: forceLocal, background: true });
     let published = false;
     const round = collectLocalProviders(process.env, {
+      previewQuota: firstRound,
       passiveOnly: !networkPolicy().vendors,
       force: forceLocal,
       desktop,
@@ -613,6 +614,8 @@ async function refresh({ forceLocal = false } = {}) {
         return false;
       },
     );
+    // The three-second publication deadline does not end the first scan.
+    if (firstRound) void settled.then(() => { firstRound = false; });
     let waitTimer;
     const complete = await Promise.race([
       settled,
@@ -728,7 +731,22 @@ const LOCAL_PEERS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 // Project remote cards only at the local display boundary. Never save, price,
 // export or re-upload those observations as readings from this machine.
 async function displaySnapshot(prefs = desktop) {
-  const snapshot = latest;
+  let snapshot = latest;
+  if (prefs && (firstRound || cloudRead.initializing)) {
+    const card = firstRound && pendingCodexQuota(prefs);
+    // Keep a completed account visible between its log preview and the
+    // first publish, even when another adapter is still waiting for I/O.
+    // Project only into this response. No history, cost, alerts or uploads.
+    const local = firstRound && !latest.generatedAt ? shownLocalProviders() : [];
+    const pending = card ? [card, ...local] : local;
+    const preview = !latest.generatedAt ? currentCards(pending, prefs)
+      : accountCards(pending, [], prefs).filter(p => !latest.providers.some(q => q.id === p.id));
+    snapshot = {
+      ...latest,
+      collector: { ...latest.collector, initializing: true },
+      ...(preview.length ? { providers: [...withGauges(preview), ...latest.providers] } : {}),
+    };
+  }
   if (!prefs || !networkPolicy().cloud) return snapshot;
   const local = fleetStore.withAgentQuotas(snapshot.providers, Date.now(), prefs);
   const providers = await cloudSync.withRemoteQuotas(local, Date.now(), prefs);
@@ -1184,7 +1202,7 @@ function reconcilePolicy() {
   if (!policy.cloud) {
     snapshotUploads.abort();
     snapshotUploads = new AbortController();
-    remoteProviders = [];
+    cloudRead.clear();
     push = null;
     void cloudSync.pause().catch(() => console.warn("Could not persist sync preferences"));
   }

@@ -12,8 +12,12 @@ import {
   qwenCodeProjectsDir,
 } from '../cli-log-parsers.mjs';
 import { readDesktopPreferences, sourceConfiguration } from '../desktop-preferences.mjs';
+import desktopSources from '../desktop-sources.json' with { type: 'json' };
+import { withLocalCodexProfiles } from '../codex-profiles.mjs';
+import { clearBoardCodexCache } from '../codex-log-cache.mjs';
+import { displayRow, forgetReport, lastReport, recordPart } from './report-cache.mjs';
 import { unread } from './titles.mjs';
-import { day, merge, periods, sources } from './stats.mjs';
+import { day, merge, periods, boardSources as sources, sources as syncSources } from './stats.mjs';
 
 const directory = join(homedir(), '.usage-hub', 'league-history');
 const DAY = 86400000;
@@ -94,6 +98,9 @@ async function replace(path, body) {
 export async function clearHistory(source, env, dir = directory) {
   const paths = files(source, env, dir);
   return withPathLock(paths[0], async () => {
+    await forgetReport(dir);
+    if (source === 'codex' && dir === join(env.HOME || homedir(), '.usage-hub', 'league-history'))
+      await clearBoardCodexCache(env);
     for (const file of paths)
       await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
   });
@@ -167,6 +174,7 @@ export function sourceLogDirs(source, env = process.env) {
   if (source === 'antigravity') {
     return [join(home, '.gemini', 'antigravity-cli', 'conversations')];
   }
+  if (source === 'zcode') return [join(home, '.zcode', 'cli', 'db')];
   if (source === 'opencode') {
     return opencodeDataDirs(env);
   }
@@ -247,13 +255,116 @@ export function allowsLogSource(source, env) {
     (!selected.size || selected.has(source) || selected.has(configSource));
 }
 
-function* enabledHistorySources(env, desktop) {
-  for (const source of Object.keys(sources)) {
+export function* enabledHistorySources(env, desktop, selected = Object.keys(sources)) {
+  for (const source of selected) {
     if (!allowsLogSource(source, env)) continue;
     const configSource = source === 'opencode' ? 'opencode-local' : source;
     const settings = sourceConfiguration(configSource, desktop, env);
-    if (settings.mode !== 'off') yield { source, configSource, settings };
+    if (settings.mode !== 'off' && logReaderEnabled(source, settings.env)) yield { source, configSource, settings };
   }
+}
+
+export function* reportRoots(configSource, settings, desktop, env) {
+  yield settings.env;
+  const fields = desktopSources.find(entry => entry.id === configSource)?.fields ?? [];
+  for (const account of extraAccounts(configSource, desktop)) {
+    // A quota file or API key alone must not bring back an old default root.
+    const config = sourceConfiguration(configSource, accountSettings(configSource, account, desktop),
+      accountEnvironment(configSource, env, account));
+    if (config.mode !== 'off' && fields.some(field => field.kind === 'directory' && config.env[field.key]?.trim()))
+      yield config.env;
+  }
+}
+
+// A retained, valid checkpoint is evidence even after the vendor prunes
+// the original files. Never write or repair a checkpoint during discovery.
+export async function hasSavedCounters(source, env, now = Date.now()) {
+  const dir = join(env.HOME || homedir(), '.usage-hub', 'league-history');
+  for (const path of files(source, env, dir)) {
+    try {
+      const info = await lstat(path);
+      if (!info.isFile() || info.size > 32 * 1024 * 1024) continue;
+      const { report } = await readCheckpoint(path, source, now);
+      if (report.rows.length) return true;
+    } catch { /* A backup may still be valid. */ }
+  }
+  return false;
+}
+
+export function logReaderEnabled(source, env) {
+  const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
+  return !/^(0|off|no|false)$/i.test(env[flag]?.trim());
+}
+
+// Derive the same set of eligible local roots for the first frame and
+// the last part of a scan. Neither raw paths nor account labels leave here.
+function reportScope(selected, all, env, desktop, now) {
+  const ids = [...new Set(selected)].sort();
+  const dir = join(env.HOME || homedir(), '.usage-hub', 'league-history');
+  const since = all ? '' : periods(now)[2] + '-01';
+  const roots = new Map();
+  for (const { source, configSource, settings } of enabledHistorySources(env, desktop, ids)) {
+    const paths = new Map();
+    for (const root of reportRoots(configSource, settings, desktop, env)) {
+      const pair = files(source, root, dir);
+      paths.set(pair[0], pair);
+    }
+    roots.set(source, [...paths.values()]);
+  }
+  const scope = digest(JSON.stringify([ids, since, [...roots]]));
+  return { scope, since, roots, dir, sources: [...roots.keys()] };
+}
+
+export async function canSaveReport(env) {
+  return !await isLeagueRetainDisabled(env, join(env.HOME || homedir(), '.usage-hub', 'desktop-connections.json'));
+}
+
+export async function saveReportPart({ selected, all, desktop, batch, source, report, now, env = process.env }) {
+  await recordPart(reportScope(selected, all, env, desktop, now), batch, source, report, now);
+}
+
+// An opening view can use a recovery copy, but must neither repair it nor
+// wait behind a scan. Atomic replacements leave a complete file to read.
+export async function previewHistory(selected = [], all = false, env = process.env, now = Date.now()) {
+  const hub = join(env.HOME || homedir(), '.usage-hub');
+  const settingsPath = join(hub, 'desktop-connections.json');
+  const dir = join(hub, 'league-history');
+  const preview = { rows: [], partial: true };
+  if (await isLeagueRetainDisabled(env, settingsPath)) return preview;
+  let desktop;
+  try {
+    if (!(await lstat(dir)).isDirectory()) return preview;
+    desktop = await readDesktopPreferences(settingsPath);
+  } catch {
+    return preview;
+  }
+  if ([...selected].includes('codex')) desktop = await withLocalCodexProfiles(desktop, env);
+  const context = reportScope(selected, all, env, desktop, now);
+  const saved = await lastReport(context, now);
+  if (saved) return saved;
+  const { since } = context;
+  for (const source of new Set(selected)) {
+    const pairs = context.roots.get(source);
+    if (!pairs) continue;
+    const reports = [];
+    for (const paths of pairs) {
+      for (const path of paths) {
+        try {
+          if (!(await lstat(path)).isFile()) continue;
+          const { report } = await readCheckpoint(path, source, now);
+          if (since) report.rows = report.rows.filter(row => row.date >= since);
+          if (report.rows.length) reports.push(report);
+          break;
+        } catch {
+          // A missing or damaged pair leaves this account out of the preview.
+        }
+      }
+    }
+    // Merge mirrored sessions before discarding their fingerprints.
+    const rows = reports.length === 1 ? reports[0].rows : merge(reports, now).rows;
+    for (const row of rows) preview.rows.push(displayRow(row));
+  }
+  return preview;
 }
 
 // A checkpoint belongs to a particular log directory. Resolve the same file
@@ -266,7 +377,7 @@ export async function readPrimaryHistoryRows(env = process.env) {
   const desktop = await readDesktopPreferences(settingsPath);
   const dir = join(hub, 'league-history');
   const rows = [];
-  for (const { source, settings } of enabledHistorySources(env, desktop)) {
+  for (const { source, settings } of enabledHistorySources(env, desktop, Object.keys(syncSources))) {
     const [path] = files(source, settings.env, dir);
     try {
       if (!(await lstat(path)).isFile()) continue;
@@ -310,6 +421,7 @@ export async function runLeagueHistoryCheckpoint({
     return { skipped: 'invalid_settings', checkpointed: [], errors: [] };
   }
 
+  desktop = await withLocalCodexProfiles(desktop, env);
   const ts = typeof now === 'function' ? now() : now;
   const checkpointed = [];
   const errors = [];

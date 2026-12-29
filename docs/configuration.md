@@ -107,7 +107,7 @@ Local private state:
 | `~/.usage-hub/usage.db` | Quota and balance observations, detailed for 31 days and then compacted |
 | `~/.usage-hub/network-policy.json` | Mac mode and vendor permission, separate from any keys |
 | `~/.usage-hub/cloud-sync.json` | Private device session, cloud settings and cached results |
-| `~/.usage-hub/league-history/` | Optional daily counters and session fingerprints |
+| `~/.usage-hub/league-history/` | Optional daily counters, session fingerprints, the last local report and older Codex archive counts |
 | `~/.usage-hub/view-code` | Optional hosted viewer code; mode `0600` |
 | `~/.usage-hub/desktop-connections.json` | Written by the macOS app: which sources are on, how each is read, folders, keys entered in the app (in plain text), the widget's language; mode `0600` |
 
@@ -140,6 +140,49 @@ USAGE_HUB_CODEX_LOG_ESTIMATE=off npm run local
 ```
 
 Set `CODEX_HOME` if the CLI data directory is elsewhere.
+
+#### Local log caches
+
+The collector checks the current files and recalculates totals for each time
+window. It can reuse per-file counts across restarts under the data directory
+(default `~/.usage-hub`). Each source and profile has its own cache.
+
+| Directory under `cache/` | What is reused |
+| --- | --- |
+| `codex-v1/` | Weekly scan, quota events and fork ancestry |
+| `codex-month-v1/` | Older files needed by a requested local cost report, with public model buckets and no quota windows |
+| `claude-v1/` | Local counters with hashed message and session identifiers for supported model names |
+| `kimi-v1/` | Kimi Code usage records from `wire.jsonl` |
+| `antigravity-v1/` | Counts from stable conversation databases and one-way response fingerprints |
+
+Codex, Claude Code and Kimi Code can resume after an append to a complete
+JSONL file. An unsafe entry, unsupported label or missing cache may require
+rereading a file. Antigravity reopens a changed database. An active SQLite
+write-ahead log bypasses that cache. New rows may appear only after the CLI
+writes them back to the main database. BurnRings never forces a checkpoint.
+
+To rebuild, quit the collector and remove only the corresponding cache
+directories. Sign-ins, original logs and saved BurnBoard counters are separate.
+See [local history](league.md#local-history) for the behavior of wider scans.
+
+#### Incremental Codex scans
+
+The first scan builds a private cache under `~/.usage-hub/cache/codex-v1/`
+(or `cache/codex-v1/` inside a custom `USAGE_HUB_DATA_DIR`). Each Codex
+folder has its own entries. Later starts still check which files exist and
+their metadata. Unchanged files need no log-body reads. Growing JSONL files
+normally resume at the last confirmed newline after a short prefix check.
+
+A changed compressed file, a partial final line followed by more data, a
+failed prefix check or a damaged entry triggers a fresh read of the affected
+file. Valid entries outside the current scan and its fork ancestry are removed
+after successful scans. An unavailable cache falls back to normal collection.
+
+If you edit and extend a log at the same time, changes between the sampled
+blocks can be missed. Rebuild the affected Codex caches after such an edit.
+Disabling Codex log estimates stops use of these disk caches. BurnBoard
+can reuse existing entries. With daily retention enabled, its separate
+[archive cache](league.md#local-history) holds counts for older files.
 
 ### Claude Code
 
@@ -227,6 +270,14 @@ Gemini models and one for the other models, each with a weekly and a 5-hour
 limit. `agy usage` leaves out the plan's name; set `USAGE_HUB_ANTIGRAVITY_PLAN`
 to show it.
 
+For the default accounts in Auto or Hybrid, BurnRings tries the configured
+official CLI when a native Grok Bot or AGY reading reaches eight minutes.
+That leaves two one-minute polls before the ten-minute stale indicator.
+Existing per-account rate limits still apply. A failed query keeps the
+original reading and its time. Windows that have reset drop out independently.
+The early check skips additional accounts, explicit AGY imports and alternate
+Grok homes. Passive mode and Local Only never start a CLI for this check.
+
 #### Passive Grok Bot
 
 On macOS, set **Grok Build** to **On** and **Passive** in **Sources → Edit**.
@@ -240,7 +291,9 @@ or matches more than one account.
 
 Use the [official AGY status line](https://antigravity.google/docs/cli/statusline/)
 to capture Gemini quotas during interactive sessions. No other usage tracker
-is required.
+is required. An already-running session may have loaded its settings before
+the status line was installed. A new interactive session can pick up the hook.
+BurnRings never restarts existing sessions.
 
 1. In **Sources → Edit → Antigravity**, set **Collect** to **On** and **Quota**
    to **Passive**. Leave the snapshot path blank for the default location.
@@ -557,6 +610,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs, [listed above](#documented-api-adapters) |
 | `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
+| `USAGE_HUB_CODEX_DISCOVER_PROFILES` | local collector | Set to `off` to skip automatic discovery of additional Codex homes |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |
 | `KIMI_CODE_HOME` | local collector | Optional Kimi data directory |
 | `GROK_HOME` | local collector | Optional Grok data directory, which holds its sign-in |
@@ -643,10 +697,30 @@ the hosted database.
 
 ### Several accounts of one source
 
-A source can have more than one account on the same Mac. Each extra account is
-signed in through its own copy of the vendor's tool, or has its own key; the
-collector only points the tool at the right folder. There is no editor for
-this in the app yet, so quit the app and add the accounts to
+**Automatic Codex discovery.** With the default `~/.codex` home and local
+estimates enabled, BurnRings also checks these common layouts for independent
+homes on the same device.
+
+- `~/.codex-*` and `~/.codex_*`
+- One level under `~/.codex/profiles/`, `~/.codex/accounts/` and `~/.codex-homes/`
+
+A candidate needs a regular `auth.json` or `config.toml` and a local
+`sessions/` or `archived_sessions/` directory. The detector checks file
+metadata only. It skips symlinks and common backup names, checks up to
+32 candidates and adds up to eight extra homes. It does not edit settings.
+The overview shows a numbered card when a discovered home has usable log
+data. The primary and explicitly configured homes take priority for copied
+rollouts. These extra cards use passive log readings even with queries enabled.
+
+Switching logins within one home leaves shared logs. A named
+[Codex configuration profile](https://developers.openai.com/codex/config-advanced)
+alone does not provide a separate usage history. Use independent homes for
+separate totals. A nondefault primary `CODEX_HOME` or
+`USAGE_HUB_CODEX_DISCOVER_PROFILES=off` disables the search. Manually
+configured accounts still work.
+
+**Manual setup.** To name an account, use a different folder layout or set
+up another provider, quit the app and add the accounts to
 `~/.usage-hub/desktop-connections.json`:
 
 ```json

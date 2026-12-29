@@ -125,6 +125,121 @@ function grokData(now, { percentUsed = 35, isTeamSeat = false, readAtMs = now - 
 
 const keyed = (key, data) => JSON.stringify(key) + "\n" + data;
 
+for (const [id, method, bin] of [
+  ["grok", "default", "USAGE_HUB_GROK_BIN"],
+  ["antigravity", "hybrid", "USAGE_HUB_AGY_BIN"],
+]) {
+  test(`${id} refreshes before aging out and ignores a late local reading until reset`, async t => {
+    const home = await folder(t);
+    const minute = 60_000;
+    const now = Date.now();
+    const iso = at => new Date(at).toISOString();
+    const dir = join(home, id === "grok" ? "Library/Application Support/Grok Bot/sand-client-persistence" : ".usage-hub");
+    await mkdir(dir, { recursive: true });
+    const save = at => id === "grok"
+      ? writeFile(join(dir, grokFile), keyed(grokKey, grokData(now + 5 * minute, { readAtMs: at })))
+      : writeFile(join(dir, "antigravity-quota.json"), JSON.stringify({
+          version: 1, capturedAt: at, limits: { gemini_weekly: { remaining: 0.6, resetMs: now + 5 * minute } },
+        }));
+    const env = { HOME: home, [bin]: join(home, "mock"), USAGE_HUB_PROVIDERS: id };
+    const adapter = providerAdapters.find(a => a.id === id);
+    const active = t.mock.method(adapter, "collect", () => ({
+      id, state: "ready", sourceKind: "cli", updatedAt: iso(now),
+      windows: [{ id: "weekly", usedPercent: 50, resetsAt: iso(now + 2 * minute) }],
+    }));
+    const desktop = { sources: { [id]: { mode: "on", method } } };
+    const read = async (at, opts = {}) => (await collectLocalProviders(env, {
+      now: at, desktop, quiet: true, force: true, ...opts,
+    }))[0];
+    const original = now - 8 * minute;
+    await save(original);
+    assert.equal((await read(now - 1)).updatedAt, iso(original));
+    assert.equal((await read(now, { passiveOnly: true })).updatedAt, iso(original));
+    assert.equal(active.mock.callCount(), 0);
+    assert.equal((await read(now)).updatedAt, iso(now));
+    await save(now - minute);
+    assert.equal((await read(now + minute)).updatedAt, iso(now));
+    assert.equal((await read(now + 2 * minute)).updatedAt, iso(now - minute));
+    await save(now + 3 * minute);
+    assert.equal((await read(now + 3 * minute)).updatedAt, iso(now + 3 * minute));
+    assert.equal(active.mock.callCount(), 1);
+  });
+}
+
+test("an AGY five-hour reset leaves the newer weekly reading intact with or without a local file", async t => {
+  const home = await folder(t);
+  const now = Date.now();
+  const minute = 60_000;
+  const path = join(home, ".usage-hub/antigravity-quota.json");
+  await mkdir(join(home, ".usage-hub"));
+  await writeFile(path, JSON.stringify({ version: 1, capturedAt: now - 8 * minute, limits: {
+    gemini_5h: { remaining: 0.8, resetMs: now + 10 * minute },
+    gemini_weekly: { remaining: 0.9, resetMs: now + 10 * minute },
+  } }));
+  const fiveHour = { id: "gemini_5h", usedPercent: 50, resetsAt: new Date(now + minute).toISOString() };
+  const weekly = { id: "gemini_weekly", usedPercent: 35, resetsAt: new Date(now + 2 * minute).toISOString() };
+  const reply = { state: "ready", sourceKind: "cli", updatedAt: new Date(now).toISOString(), windows: [fiveHour, weekly] };
+  const active = () => [reply];
+  const adapter = providerAdapters.find(a => a.id === "antigravity");
+  const env = { HOME: home, USAGE_HUB_AGY_BIN: "mock" };
+  const read = (at, fn = active, cache = {}) => collectByMethod(adapter, "default", env, fn, at, false, cache);
+  const cache = {};
+  assert.deepEqual(await read(now, active, cache), [reply]);
+  const live = [{ ...reply, windows: [weekly] }];
+  assert.deepEqual(await read(now + minute, forbidden, cache), live);
+  assert.deepEqual(await read(now + minute), live);
+  await rm(path);
+  assert.deepEqual(await read(now + minute), live);
+  assert.deepEqual((await read(now + 2 * minute))[0].windows, []);
+  assert.deepEqual(reply.windows, [fiveHour, weekly]);
+});
+
+test("early AGY fallback preserves native timestamps and excludes file-only and passive sources", async t => {
+  const home = await folder(t);
+  const now = Date.now();
+  const capturedAt = now - 9 * 60_000;
+  const path = join(home, ".usage-hub/antigravity-quota.json");
+  await mkdir(join(home, ".usage-hub"));
+  await writeFile(path, JSON.stringify({ version: 1, capturedAt,
+    limits: { gemini_weekly: { remaining: 0.75, resetMs: now + 3600_000 } },
+  }));
+  const adapter = providerAdapters.find(a => a.id === "antigravity");
+  const env = { HOME: home, USAGE_HUB_AGY_BIN: "mock" };
+  const file = { ...env, USAGE_HUB_ANTIGRAVITY_QUOTA_FILE: path };
+  const [native] = await collectByMethod(adapter, "passive", env, forbidden, now);
+  const failed = t.mock.fn(() => [{ state: "error" }]);
+  assert.deepEqual(await collectByMethod(adapter, "default", env, failed, now), [native]);
+  assert.equal(failed.mock.callCount(), 1);
+  assert.equal(native.updatedAt, new Date(capturedAt).toISOString());
+  assert.deepEqual(await collectByMethod(adapter, "hybrid", { HOME: home }, forbidden, now), [native]);
+  assert.deepEqual(await collectByMethod(adapter, "default", file, forbidden, now), [native]);
+  assert.deepEqual(await collectByMethod(adapter, "hybrid", file, forbidden, now, true), [native]);
+});
+
+test("switching Grok homes or configured executables drops the previous profile's official reply", async t => {
+  const now = Date.now();
+  const adapter = providerAdapters.find(a => a.id === "grok");
+  const active = t.mock.method(adapter, "collect", () => ({
+    id: "grok", state: "ready", updatedAt: new Date(now).toISOString(),
+    windows: [{ id: "weekly", usedPercent: 50 }],
+  }));
+  const profile = async (home, age, binary = "/fake/grok") => {
+    const dir = join(home, "Library/Application Support/Grok Bot/sand-client-persistence");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, grokFile), keyed(grokKey, grokData(now, { readAtMs: now - age })));
+    const [card] = await collectLocalProviders({
+      HOME: home, USAGE_HUB_GROK_BIN: binary, USAGE_HUB_PROVIDERS: "grok",
+    }, { now, quiet: true });
+    return card.windows[0].usedPercent;
+  };
+  const other = await folder(t);
+  assert.equal(await profile(await folder(t), 8 * 60_000), 50);
+  assert.equal(await profile(other, 60_000), 35);
+  assert.equal(await profile(other, 8 * 60_000), 50);
+  assert.equal(await profile(other, 60_000, "/fake/other/grok"), 35);
+  assert.equal(active.mock.callCount(), 2);
+});
+
 test("Grok reads one unexpired personal cache and rejects ambiguous accounts", async t => {
   const dir = await folder(t);
   const now = Date.now();

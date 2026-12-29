@@ -786,6 +786,28 @@ input[type='checkbox'] {
 dialog input[type='checkbox'] {
   margin-top: 3px;
 }
+#localSources label,
+#otherSources label {
+  color: var(--ink);
+  margin: 0;
+  padding-block: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+#moreSources {
+  border-block-end: 1px solid var(--line);
+  margin-block: 3px 10px;
+  padding-block-end: 5px;
+}
+#moreSources summary {
+  color: var(--mint);
+  font-weight: 550;
+  min-height: 44px;
+  padding-block: 10px;
+}
+#otherSources {
+  padding-inline-start: 14px;
+}
 dialog .row {
   margin-top: 20px;
 }
@@ -1271,6 +1293,13 @@ body.exploring > :is(header, main) {
 #viewNotice {
   color: var(--view-notice);
   font-size: 13px;
+}
+/* Keep the report in place as the scan status changes length. */
+@media (max-width: 540px) {
+  #viewNotice {
+    flex-basis: 100%;
+    min-height: 1.5em;
+  }
 }
 #leagueView {
   flex: 1;

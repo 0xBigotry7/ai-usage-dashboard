@@ -1,23 +1,15 @@
-import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { antigravity, kimi } from "./league/local-logs.mjs";
+export { _clearLocalTokenLogCache } from "./league/local-logs.mjs";
 
 const DAY_MS = 86_400_000;
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const SCAN_WINDOW_MS = 8 * DAY_MS;
-const CACHE_TTL_MS = 60_000;
-const MAX_CACHE_ENTRIES = 16;
 
 // Control and bidi formatting characters that must never enter model labels.
 // eslint-disable-next-line no-control-regex -- intentionally stripping control/bidi characters
 const UNSAFE_LABEL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-
-const scanCache = new Map();
-
-export function _clearLocalTokenLogCache() {
-  scanCache.clear();
-}
 
 function isDisabled(env, key) {
   return /^(?:0|false|off|no)$/i.test(String(env?.[key] ?? "").trim());
@@ -102,91 +94,6 @@ function resolveWeeklyPeriod(windows, now) {
     sinceMs: startMs,
     periodSeconds: chosen.durationSeconds,
   };
-}
-
-async function fingerprintFlatDbDir(root) {
-  let rootInfo;
-  try {
-    rootInfo = await lstat(root);
-  } catch (error) {
-    if (error?.code === "ENOENT") return { status: "missing" };
-    return { status: "bypass" };
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    return { status: "bypass" };
-  }
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === "ENOENT") return { status: "missing" };
-    return { status: "bypass" };
-  }
-  const dbNames = [];
-  for (const entry of entries) {
-    if (!entry.name.endsWith(".db")) continue;
-    if (entry.isSymbolicLink()) return { status: "bypass" };
-    if (entry.isFile()) dbNames.push(entry.name);
-  }
-  if (!dbNames.length) return { status: "empty" };
-  dbNames.sort();
-  const parts = [];
-  for (const name of dbNames) {
-    try {
-      const info = await stat(join(root, name), { bigint: true });
-      parts.push(`${name}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`);
-    } catch {
-      return { status: "bypass" };
-    }
-  }
-  return { status: "ok", fingerprint: parts.join("\n") };
-}
-
-async function collectKimiFingerprintEntries(root, dir, depth, parts) {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === "ENOENT") return true;
-    return false;
-  }
-  for (const entry of entries) {
-    const path = join(dir, entry.name);
-    if (entry.isSymbolicLink()) return false;
-    if (entry.isDirectory()) {
-      if (depth >= 12) return false;
-      const ok = await collectKimiFingerprintEntries(root, path, depth + 1, parts);
-      if (!ok) return false;
-    } else if (entry.isFile() && entry.name === "wire.jsonl") {
-      try {
-        const info = await stat(path, { bigint: true });
-        const rel = relative(root, path).split("\\").join("/");
-        parts.push(`${rel}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`);
-      } catch {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-async function fingerprintKimiSessionsDir(root) {
-  let rootInfo;
-  try {
-    rootInfo = await lstat(root);
-  } catch (error) {
-    if (error?.code === "ENOENT") return { status: "missing" };
-    return { status: "bypass" };
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    return { status: "bypass" };
-  }
-  const parts = [];
-  const ok = await collectKimiFingerprintEntries(root, root, 0, parts);
-  if (!ok) return { status: "bypass" };
-  if (!parts.length) return { status: "empty" };
-  parts.sort();
-  return { status: "ok", fingerprint: parts.join("\n") };
 }
 
 function summarizeRecords(records, sinceMs, untilMs, { idPrefix, fallbackModel, normalizeSessionKey }) {
@@ -296,8 +203,6 @@ const PROVIDERS = {
     idPrefix: "kimi",
     fallbackModel: "Kimi Code",
     disableEnv: "USAGE_HUB_KIMI_LOG_ESTIMATE",
-    rootDir: kimiSessionsDir,
-    fingerprint: fingerprintKimiSessionsDir,
     scan: kimi,
     normalizeSessionKey: (key) => String(key ?? ""),
     coverageNote: "Some session log files or records could not be read, so this total is approximate.",
@@ -314,8 +219,6 @@ const PROVIDERS = {
     idPrefix: "antigravity",
     fallbackModel: "Antigravity",
     disableEnv: "USAGE_HUB_ANTIGRAVITY_LOG_ESTIMATE",
-    rootDir: antigravityConversationsDir,
-    fingerprint: fingerprintFlatDbDir,
     scan: antigravity,
     normalizeSessionKey: (key) => String(key ?? "").replace(/(\.db)\/\d+$/, "$1"),
     coverageNote: "Some conversation databases or records could not be read, so this total is approximate.",
@@ -342,33 +245,9 @@ function parseOptions(options) {
 async function scanProviderRecords(providerId, env, now) {
   const spec = PROVIDERS[providerId];
   const clean = normalizedEnv(env);
-  const root = spec.rootDir(clean);
-  const scanSince = Math.max(0, now - SCAN_WINDOW_MS);
-
-  const fp = await spec.fingerprint(root);
-  if (fp.status === "missing" || fp.status === "empty") {
-    return { records: [], partial: false };
-  }
-
-  const cacheKey = `${providerId}\0${root}`;
-  if (fp.status === "ok") {
-    const cached = scanCache.get(cacheKey);
-    if (
-      cached &&
-      !cached.partial &&
-      cached.fingerprint === fp.fingerprint &&
-      scanSince >= cached.since &&
-      now >= cached.until &&
-      now - cached.until <= CACHE_TTL_MS &&
-      Date.now() - cached.wallTime <= CACHE_TTL_MS
-    ) {
-      return { records: cached.records, partial: false };
-    }
-  }
-
   const records = [];
   const collector = {
-    since: scanSince,
+    since: Math.max(0, now - SCAN_WINDOW_MS),
     partial: false,
     add(key, ms, model, total, cache, output, _write, reasoning) {
       if (!Number.isSafeInteger(ms) || !Number.isSafeInteger(total) || total <= 0) return;
@@ -392,25 +271,7 @@ async function scanProviderRecords(providerId, env, now) {
     },
   };
 
-  await spec.scan(clean, now, collector);
-
-  if (!collector.partial && fp.status === "ok") {
-    scanCache.delete(cacheKey);
-    scanCache.set(cacheKey, {
-      records,
-      partial: false,
-      since: scanSince,
-      until: now,
-      wallTime: Date.now(),
-      fingerprint: fp.fingerprint,
-    });
-    while (scanCache.size > MAX_CACHE_ENTRIES) {
-      scanCache.delete(scanCache.keys().next().value);
-    }
-  } else {
-    scanCache.delete(cacheKey);
-  }
-
+  await spec.scan(clean, now, collector, { persist: true });
   return { records, partial: collector.partial };
 }
 

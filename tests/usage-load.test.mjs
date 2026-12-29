@@ -148,6 +148,65 @@ const snapshot = () => ({
   providers: [{ id: "sample", name: "Sample", windows: [] }],
 });
 
+test("the first local cards appear immediately and a background GET adds slower sources", async t => {
+  const p = page(t);
+  p.render();
+  p.advance(0);
+  const first = snapshot();
+  first.collector.initializing = true;
+  p.take("usage").reply(first);
+  p.take("history").reply({ points: [] });
+  await settle();
+  const partial = p.render();
+  assert.deepEqual(partial.data, first);
+  assert.equal(partial.refreshing, false);
+  assert.equal(partial.nextPollAt, Date.now() + 2_000);
+  p.advance(2_000);
+  const next = p.take("usage");
+  assert.equal(next.method, "GET");
+  const complete = snapshot();
+  complete.collector.initializing = false;
+  complete.providers.push({ id: "codex", name: "Codex", windows: [] });
+  next.reply(complete);
+  await settle();
+  const ready = p.render();
+  assert.deepEqual(ready.data, complete);
+  assert.equal(ready.nextPollAt, Date.now() + 60_000);
+  p.advance(2_000);
+  assert.equal(p.requests.length, 0);
+});
+
+test("partial local snapshots share the bounded startup retries even as timestamps advance", async t => {
+  const p = page(t);
+  const oldCollector = await p.ready();
+  assert.equal(oldCollector.nextPollAt, Date.now() + 60_000);
+  p.advance(60_000);
+  for (let n = 1; n <= 31; n++) {
+    const partial = snapshot();
+    partial.collector.initializing = true;
+    const next = p.take("usage");
+    assert.equal(next.method, "GET");
+    next.reply(partial);
+    await settle();
+    assert.equal(p.render().nextPollAt, Date.now() + (n <= 30 ? 2_000 : 60_000));
+    p.advance(2_000);
+  }
+  assert.equal(p.requests.length, 0);
+});
+
+test("a hosted snapshot never uses the local collector's initializing flag", async t => {
+  const p = page(t, { hosted: true });
+  await p.ready();
+  p.advance(60_000);
+  const data = snapshot();
+  data.collector.initializing = true;
+  p.take("usage").reply(data);
+  await settle();
+  assert.equal(p.render().nextPollAt, Date.now() + 60_000);
+  p.advance(2_000);
+  assert.equal(p.requests.length, 0);
+});
+
 test("a collector restart retains the last completed round and its actual age until a new round arrives", async t => {
   const p = page(t);
   const initial = await p.ready();

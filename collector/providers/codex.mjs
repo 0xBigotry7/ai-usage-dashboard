@@ -178,9 +178,16 @@ function withTokenEstimates(provider, logEstimates, env) {
   return provider;
 }
 
-export async function readCodexSessionQuota(env, now = Date.now()) {
+export async function readCodexSessionQuota(env, now = Date.now(), preview) {
   const quota = {};
+  if (preview) {
+    quota.onReading = latest => preview(sessionQuotaCard({ latest }, [], env, now));
+  }
   const estimates = await estimateCodexSessionLogTokenEstimates(env, now, quota);
+  return sessionQuotaCard(quota, estimates, env, now);
+}
+
+function sessionQuotaCard(quota, estimates, env, now) {
   const windows = (quota.latest?.windows ?? []).filter(w => w.resetsAtMs > now).map(w => ({
     used_percent: w.usedPercent, reset_at: w.resetsAtMs, limit_window_seconds: w.windowSeconds,
   }));

@@ -19,6 +19,184 @@ final class LeagueTests: XCTestCase {
         XCTAssertFalse(report.needsLocalRead(now: now.addingTimeInterval(120)))
     }
 
+    func testLogDiscoveryRequestOnlyTargetsTheLocalCollector() {
+        let request = LeagueReader.discoveryRequest
+        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4317/league/discover")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertNil(request.httpBody)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "http://127.0.0.1:4317")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Local"), "scan")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Retain"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Sources"))
+    }
+
+    @MainActor
+    func testSourcePickerOnlyShowsEvidenceAndManualAdditions() {
+        let found: Set<String> = ["codex", "antigravity", "zcode"]
+        let catalog = Set(LeagueReader.labels.keys)
+        let oldAll = catalog.subtracting(["zcode"]).sorted().joined(separator: ",")
+        for saved in ["*", oldAll] {
+            let choices = LeaguePage.LogChoices(saved: saved, added: nil, discovered: found.union(["unknown"]))
+            XCTAssertEqual(choices.visible, found)
+            XCTAssertEqual(choices.selected, found)
+            XCTAssertEqual(choices.other, catalog.subtracting(found))
+        }
+        let only = LeaguePage.LogChoices(saved: "*", added: nil, discovered: ["codex"])
+        XCTAssertTrue(only.removing("codex").isEmpty)
+        let oldSubset = LeaguePage.LogChoices(saved: "codex,qwen-code,command-code,opencode,gemini-cli", added: nil,
+                                              discovered: found)
+        XCTAssertEqual(oldSubset.visible, found)
+        XCTAssertEqual(oldSubset.selected, ["codex"])
+        let added = LeaguePage.LogChoices(saved: "codex,opencode", added: "opencode", discovered: found)
+        XCTAssertEqual(added.visible, found.union(["opencode"]))
+        XCTAssertEqual(added.selected, ["codex", "opencode"])
+        XCTAssertFalse(added.other.contains("opencode"))
+        let off = LeaguePage.LogChoices(saved: oldAll, added: "", discovered: found)
+        XCTAssertFalse(off.selected.contains("zcode"))
+        let cleared = LeaguePage.LogChoices(saved: "", added: "", discovered: found)
+        XCTAssertTrue(cleared.selected.isEmpty)
+        XCTAssertEqual(cleared.visible, found)
+        XCTAssertTrue(LeaguePage.LogChoices(saved: "*", added: nil, discovered: []).selected.isEmpty)
+    }
+
+    @MainActor
+    func testSourceSettingsRequireEvidenceAndRespectExplicitOff() {
+        let source = SourceSetup(id: "opencode-local", name: "OpenCode", method: "", help: "",
+                                 fields: [SourceField(key: "XDG_DATA_HOME", label: "", kind: "directory")])
+        let status = SourceStatus(id: source.id, mode: "auto",
+                                  fields: [.init(key: "XDG_DATA_HOME", set: true, from: "env", value: "/tmp")],
+                                  version: nil)
+        func visible(_ choice: ConnectionChoice? = nil, logs: Set<String> = [], reading: Bool = false) -> Bool {
+            SourcesPage.isInUse(source, choice: choice, status: status, logs: logs, hasReading: reading)
+        }
+        XCTAssertFalse(visible())
+        XCTAssertTrue(visible(logs: ["opencode"]))
+        XCTAssertTrue(visible(reading: true))
+        var manual = ConnectionChoice()
+        manual.mode = "on"
+        XCTAssertTrue(visible(manual))
+        manual.mode = "off"
+        XCTAssertFalse(visible(manual, logs: ["opencode"], reading: true))
+    }
+
+    func testPendingDiscoveryCannotPreviewTheWholeCatalog() {
+        let pending = LeagueReadStatus(phase: .opening, report: LeagueReport(), sources: [], retain: true, all: true,
+                                       card: nil, discovering: true)
+        XCTAssertTrue(pending.loading)
+        XCTAssertFalse(pending.allowsFirstRows)
+        XCTAssertTrue(pending.previewSources.isEmpty)
+    }
+
+    func testRetainedScanUsesOneBatchForAllSelectedTools() throws {
+        let sources: Set<String> = ["kimi", "unknown", "codex", "antigravity"]
+        let scans = LeagueReader.requests(sources, history: true, retain: true)
+        XCTAssertEqual(scans.map { $0.id }, ["antigravity", "codex", "kimi"])
+        let batch = try XCTUnwrap(scans.first?.request.value(forHTTPHeaderField: "X-League-Batch"))
+        XCTAssertNotNil(UUID(uuidString: batch))
+        for (id, request) in scans {
+            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4317/league/scan/" + id)
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertNil(request.httpBody)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Local"), "scan")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Retain"), "local")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-History"), "all")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Batch"), batch)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Sources"), "antigravity,codex,kimi")
+        }
+        let next = LeagueReader.requests(sources, history: true, retain: true)
+        XCTAssertNotEqual(next.first?.request.value(forHTTPHeaderField: "X-League-Batch"), batch)
+        XCTAssertTrue(LeagueReader.requests([], history: true, retain: true).isEmpty)
+    }
+
+    func testTransientReadAndEraseNeverPublishABatch() throws {
+        for erase in [false, true] {
+            let scans = LeagueReader.requests(["codex"], history: false, retain: erase, erase: erase)
+            let request = try XCTUnwrap(scans.first?.request)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Retain"), erase ? "erase" : nil)
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Batch"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Sources"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-League-History"))
+        }
+    }
+
+    func testOpeningUsesTheAutomaticReadDecisionBeforeWebKitIsReady() {
+        var report = LeagueReport()
+        func status(_ phase: LeagueReadStatus.Phase, sources: Set<String> = ["codex", "claude"],
+                    retain: Bool = true, all: Bool = true, card: String? = nil) -> LeagueReadStatus {
+            LeagueReadStatus(phase: phase, report: report, sources: sources, retain: retain, all: all, card: card)
+        }
+        let opening = status(.opening)
+        XCTAssertEqual(opening, status(.automatic))
+        XCTAssertTrue(opening.loading)
+        XCTAssertFalse(opening.scanned)
+        XCTAssertTrue(opening.allowsFirstRows)
+        XCTAssertEqual(opening.previewSources, ["claude", "codex"])
+        XCTAssertTrue(opening.previewAll)
+        XCTAssertFalse(status(.opening, all: false).previewAll)
+        XCTAssertTrue(status(.automatic, retain: false).previewSources.isEmpty)
+        XCTAssertTrue(status(.automatic, retain: false).allowsFirstRows)
+        XCTAssertFalse(status(.automatic, card: "month").allowsFirstRows)
+        XCTAssertFalse(status(.opening, sources: []).loading)
+        XCTAssertTrue(status(.opening, sources: []).previewSources.isEmpty)
+        XCTAssertTrue(status(.manual).loading)
+        XCTAssertFalse(status(.manual).allowsFirstRows)
+        XCTAssertTrue(status(.manual).previewSources.isEmpty)
+        // Failed first scan or a clear. The page stays idle until the next read.
+        XCTAssertFalse(status(.idle).loading)
+        XCTAssertFalse(status(.idle).scanned)
+        XCTAssertTrue(status(.idle).previewSources.isEmpty)
+
+        report.lastScan = Date()
+        XCTAssertTrue(status(.opening).scanned)
+        XCTAssertFalse(status(.opening).loading)
+        report.lastScan = .distantPast
+        report.rows = [LeagueRow(date: "2026-01-01", source: "codex", model: "other", total: 5, cache: nil)]
+        XCTAssertTrue(status(.opening).loading)
+        XCTAssertTrue(status(.opening).scanned)
+        XCTAssertFalse(status(.opening).allowsFirstRows)
+        XCTAssertTrue(status(.opening).previewSources.isEmpty)
+        report.imports = 1
+        XCTAssertFalse(status(.opening).loading)
+        XCTAssertTrue(status(.opening).previewSources.isEmpty)
+    }
+
+    @MainActor
+    func testWebKitKeepsPreviewSeparateFromFinishedRows() throws {
+        let row = LeagueRow(date: "2026-01-01", source: "codex", model: "other", total: 7, cache: nil, key: "local-only")
+        var report = LeagueReport()
+        func input(_ phase: LeagueReadStatus.Phase) -> [String: Any] {
+            let status = LeagueReadStatus(phase: phase, report: report, sources: ["codex", "kimi"],
+                                          retain: true, all: false, card: nil)
+            let page = LeagueExplorer(report: report, language: "en", revision: UUID(),
+                                      status: status, previewRows: [row])
+            return page.makeCoordinator().reportInput()
+        }
+        let preview = input(.automatic)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(preview))
+        XCTAssertEqual(preview["previewSources"] as? [String], ["codex", "kimi"])
+        XCTAssertEqual(preview["previewAll"] as? Bool, false)
+        XCTAssertEqual(preview["loading"] as? Bool, true)
+        XCTAssertEqual(preview["scanned"] as? Bool, false)
+        XCTAssertEqual(preview["partial"] as? Bool, true)
+        XCTAssertEqual((preview["rows"] as? [[String: Any]])?.count, 0)
+        let rows = try XCTUnwrap(preview["previewRows"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["total"] as? Int, 7)
+        XCTAssertNil(rows.first?["key"])
+        XCTAssertNil(report.lastScan)
+        XCTAssertTrue(report.rows.isEmpty)
+        XCTAssertEqual((input(.idle)["previewRows"] as? [[String: Any]])?.count, 0)
+
+        report.rows = [row]
+        report.lastScan = Date()
+        let finished = input(.idle)
+        XCTAssertEqual(finished["loading"] as? Bool, false)
+        XCTAssertEqual(finished["scanned"] as? Bool, true)
+        XCTAssertEqual(finished["partial"] as? Bool, false)
+        XCTAssertEqual(finished["previewSources"] as? [String], [])
+        XCTAssertEqual((finished["previewRows"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((finished["rows"] as? [[String: Any]])?.first?["total"] as? Int, 7)
+    }
+
     @MainActor
     func testChallengeSeasonTiesAndHistory() throws {
         let name = UUID().uuidString

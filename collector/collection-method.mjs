@@ -18,6 +18,11 @@ export function grokCacheDirectory(env) {
   return join(env.HOME || homedir(), "Library/Application Support/Grok Bot/sand-client-persistence");
 }
 
+function defaultGrokHome(env) {
+  const home = env.GROK_HOME?.trim();
+  return !home || resolve(home) === join(env.HOME || homedir(), ".grok");
+}
+
 async function snapshot(path, maxSize = 256 * 1024) {
   if (!path) return null;
   const info = await lstat(path);
@@ -27,15 +32,13 @@ async function snapshot(path, maxSize = 256 * 1024) {
 
 // A desktop cache or the default status line cannot identify an extra
 // account. Extra AGY accounts must supply their own snapshot path.
-async function localReading(id, env, now, extraAccount) {
+async function localReading(id, env, now, extraAccount, preview) {
   switch (id) {
-    case "codex": return readCodexSessionQuota(env, now);
+    case "codex": return readCodexSessionQuota(env, now, preview);
     case "claude": return readClaudeStatusLine(env, now);
-    case "grok": {
-      const home = env.GROK_HOME?.trim();
-      if (extraAccount || (home && resolve(home) !== join(env.HOME || homedir(), ".grok"))) return null;
+    case "grok":
+      if (extraAccount || !defaultGrokHome(env)) return null;
       return readGrokCache(grokCacheDirectory(env), now);
-    }
     case "antigravity":
     case "kimi": {
       const selected = env[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`]?.trim();
@@ -83,9 +86,25 @@ async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
   };
 }
 
+// Allow two one-minute ticks before the ten-minute stale indicator. Only
+// default native sources have a matching CLI. An imported file may not.
+const REFRESH_EARLY_AT_MS = 8 * 60_000;
+
+function canRefreshEarly(adapter, env, extraAccount) {
+  if (extraAccount) return false;
+  const native = adapter.id === "grok" ? defaultGrokHome(env)
+    : adapter.id === "antigravity" && !env.USAGE_HUB_ANTIGRAVITY_QUOTA_FILE?.trim();
+  return native && adapter.canQuery?.(env);
+}
+
+function liveWindows(card, now) {
+  return card?.windows?.filter(w => Number.isFinite(w.usedPercent) &&
+    (!w.resetsAt || Date.parse(w.resetsAt) > now)) ?? [];
+}
+
 // Only the supplied active callback can enter the refresh coordinator.
 // A forced refresh still observes the policy, including the freshness test.
-export async function collectByMethod(adapter, method, env, active, now = Date.now(), extraAccount = false) {
+export async function collectByMethod(adapter, method, env, active, now = Date.now(), extraAccount = false, cache = {}) {
   // Only the normal desktop path may attach local plan metadata. Passive
   // collection and file-only accounts must never inspect a sign-in profile.
   const includePlan = method === "default" && adapter.id === "claude" &&
@@ -99,9 +118,8 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const activeEnv = adapter.id === "claude" ? { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "" } : env;
   if (method === "active") return active(activeEnv);
 
-  const local = await localReading(adapter.id, env, now, extraAccount).catch(() => null);
-  const windows = local?.windows.filter(w => Number.isFinite(w.usedPercent) &&
-    (!w.resetsAt || Date.parse(w.resetsAt) > now)) ?? [];
+  const local = await localReading(adapter.id, env, now, extraAccount, cache.preview).catch(() => null);
+  const windows = liveWindows(local, now);
   let reading = windows.length ? { ...local, windows } : null;
   // A log can count tokens without reporting a quota. This alone must
   // never suppress a configured account lookup.
@@ -112,12 +130,30 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   if (includePlan && reading) reading = { ...reading, plan: await claudePlanName(env) };
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
-  if (reading && Number.isFinite(readAt) && readAt <= now && now - readAt <= ttl) return [reading];
+  const fresh = readAt <= now && now - readAt <= ttl;
+  const early = method === "hybrid" && canRefreshEarly(adapter, env, extraAccount);
+  if (fresh && early && cache.lastQuery) {
+    // A delayed local update can arrive after a newer account reply. Each
+    // window expires independently. Never fill gaps from another source.
+    const at = Date.parse(cache.lastQuery.updatedAt);
+    const remaining = liveWindows(cache.lastQuery, now);
+    if (at > readAt && at <= now && now - at < REFRESH_EARLY_AT_MS && remaining.length) {
+      return [{ ...cache.lastQuery, windows: remaining }];
+    }
+    cache.lastQuery = null;
+  }
+  if (fresh && (!early || now - readAt < REFRESH_EARLY_AT_MS)) return [reading];
 
   if (method === "hybrid") {
-    const result = await active(activeEnv);
-    if (!reading || (result[0]?.state === "ready" && result[0].windows?.length &&
-        Date.parse(result[0].updatedAt) >= Date.parse(reading.updatedAt))) return result;
+    let result = await active(activeEnv);
+    if (early && result[0]?.state === "ready") {
+      result = [{ ...result[0], windows: liveWindows(result[0], now) }];
+    }
+    const card = result[0];
+    const ready = card?.state === "ready" && card.windows?.length;
+    if (early) cache.lastQuery = ready ? card : null;
+    if (!reading || (ready && Date.parse(card.updatedAt) >= readAt)) return result;
+    if (fresh) return [reading];
     return [{ ...reading, message: "No newer account reading. Showing the last local snapshot." }];
   }
   return [reading ?? {

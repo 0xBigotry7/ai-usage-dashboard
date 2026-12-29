@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { Agent, request } from "node:http";
 import { connect, createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -333,7 +333,9 @@ test("a source that is slow to answer does not hold back the others", async (t) 
   // Stands in for a vendor's tool on a bad day: no answer until it is let go.
   const tool = join(folder, "agy");
   const go = join(folder, "go");
+  const attempts = join(folder, "attempts");
   await writeFile(tool, `#!/bin/sh
+echo run >> "${attempts}"
 while [ ! -f "${go}" ]; do sleep 0.1; done
 printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
 `, { mode: 0o755 });
@@ -350,8 +352,18 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
     }
   };
   assert.deepEqual(await shown(1), ["muse"]);
+  // First-round progress is visible *before* the three-second publication
+  // deadline. Reading it does not commit a partial sample to history.
+  const early = JSON.parse((await ask("/api/usage")).text);
+  assert.equal(early.generatedAt, null);
+  assert.deepEqual(JSON.parse((await ask("/api/history?provider=muse")).text).points, []);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(JSON.parse((await ask("/api/usage")).text).collector.initializing, true);
+  }
   await writeFile(go, "");
   assert.deepEqual(await shown(2), ["muse", "antigravity"]);
+  assert.ok(!JSON.parse((await ask("/api/usage")).text).collector.initializing);
+  assert.equal((await readFile(attempts, "utf8")).trim(), "run");
 });
 
 test("a source that cannot be read when the Mac wakes keeps its reading", async (t) => {
@@ -570,4 +582,43 @@ test("desktop collector gates first launch, provider discovery, feed reads and q
   await ask("/api/cloud-sync/providers");
   assert.equal(await readFile(requests, "utf8"), "/v1/auth/providers\n");
   assert.equal(await readFile(join(home, ".usage-hub", "desktop-connections.json"), "utf8"), settings);
+});
+
+test("Codex shows a recent quota while older logs load and later uses the newest event, not file time", async t => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-preview-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const logs = join(home, ".codex", "sessions");
+  await mkdir(logs, { recursive: true });
+  const paused = join(logs, "rollout-slow.jsonl");
+  const now = Date.now();
+  const event = (age, used) => JSON.stringify({
+    type: "event_msg", timestamp: new Date(now - age).toISOString(),
+    payload: { type: "token_count", rate_limits: { limit_id: "codex",
+      secondary: { used_percent: used, window_minutes: 10080, resets_at: Math.floor(now / 1000) + 3600 },
+    } },
+  }) + "\n";
+  await writeFile(paused, event(1000, 26));
+  await utimes(paused, new Date(now - 60_000), new Date(now - 60_000));
+  await writeFile(join(logs, "rollout-first.jsonl"), event(5000, 25) + event(-60_000, 99));
+  const { ask } = await startCollector(t, {
+    fixtureHome: home, desktop: { sources: { codex: { mode: "on", method: "passive" } } },
+    env: { TEST_PAUSED_ROLLOUT: paused, USAGE_HUB_PROVIDERS: "codex" },
+  });
+  const read = async expected => {
+    for (const deadline = Date.now() + 6000; Date.now() < deadline;) {
+      const data = JSON.parse((await ask("/api/usage")).text);
+      const codex = data.providers.find(p => p.id === "codex");
+      if (codex?.windows[0]?.usedPercent === expected) return { codex, data };
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail("Missing Codex reading " + expected);
+  };
+  const preview = await read(25);
+  assert.equal(preview.data.collector.initializing, true);
+  assert.equal(preview.codex.updatedAt, new Date(now - 5000).toISOString());
+  assert.deepEqual(JSON.parse((await ask("/api/history?provider=codex")).text).points, []);
+  await writeFile(paused + ".continue", "");
+  const final = await read(26);
+  assert.ok(!final.data.collector.initializing);
+  assert.equal(final.codex.updatedAt, new Date(now - 1000).toISOString());
 });

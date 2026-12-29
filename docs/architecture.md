@@ -124,6 +124,7 @@ a rolling seven-day total and the local calendar month are separate measures.
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
 | `GET /league/…` | BurnBoard | its web page, scripts and the offline model catalog |
+| `POST /league/preview` | BurnBoard | Local-only display rows from the last finished read matching the selected tools, current log roots and history range, with a per-source fallback |
 | `POST /league/scan/<source>` | BurnBoard | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
 | `POST /league/tokscale/<status\|on\|off\|refresh>` | BurnBoard | the downloaded public standings, and the switch that pauses the download |
 | `POST /league/tokscale/<world-on\|world-off\|me>` | BurnBoard | the same answer, after adding or removing Viberank and clawdboard for the [Global board](league.md#global-board), or marking the user's own public handle |
@@ -146,6 +147,41 @@ rather than falling back to defaults that might contact an account.
 Providers read back from the cloud are tagged `remote_snapshot` and excluded
 from the next outbound push, preventing loops.
 
+The separately configured hosted dashboard reader scopes its in-memory
+session, last successful cards and retry clock to the HTTPS origin, viewer
+file path and its contents. It checks the file before each round and before
+publishing a response. Changing the viewer or disabling cloud access discards
+old state, including late replies. Local collection continues during the
+network request. A failed read keeps the observation time on cached cards.
+
+A transport failure, HTTP 408 or 5xx, or a plain 403 on a previously working
+read waits 2, 4, then at most 5 minutes for the next eligible poll.
+A wake can shorten a transport wait. A server challenge, rejected login or
+cold 403 keeps the longer backoff of up to 30 minutes. Rate limits and explicit
+`Retry-After` deadlines also apply to manual refreshes. Only a 401 can renew
+a viewer session during a read. Provider sign-ins are independent.
+
+On failure, the local `collector.cloud.read` object includes `kind`, consecutive
+`failures` and `retryAt` (earliest scheduled retry). A successful read clears
+those fields. Compare `okAt` with each card's `updatedAt` to distinguish a
+connection problem from an upstream device that has stopped sampling.
+These timings apply to hosted dashboard reads. Hourly Cloud Sync, uploads
+and each provider's polling schedule have separate clocks.
+
+### First round
+
+The local collector can publish available cards after three seconds while
+other reads finish. A loopback snapshot with `collector.initializing: true`
+tells the Mac app and browser to keep those cards visible and check for
+arrivals with a bounded series of GETs. These requests never start another
+provider query. A missing flag keeps the behavior of older collectors.
+
+During the first local Codex scan the primary account can show a quota event
+from the last ten minutes. The scanner visits recently modified files first,
+selects by event time, and still processes older files and fork parents.
+This preview is added only to local display responses. The complete result
+supplies history, token totals, exports and uploads.
+
 ### Token estimators
 
 The normalized provider object can contain `tokenEstimates[]`.
@@ -166,7 +202,48 @@ record, which aligns with the weekly quota cycle embedded in log events. When
 the logs name no current cycle, the second record covers the trailing seven
 days and is named `rolling_7d`.
 
-Claude Code's logs are read the same way, from `projects/` under its config
+The Codex reader keeps per-file parse results in memory and checkpoints
+them locally between launches. The disk key covers the profile directory
+and session name. File identity, size and nanosecond change times guard
+unchanged hits. For append-only JSONL, the reader verifies samples of the
+old prefix at the beginning, middle and end, then starts at the saved byte
+offset with the previous model and fork state. This assumes normal Codex
+append behavior. Sampling cannot detect every edit to the middle of a file
+that also grew. An incomplete last line or a changed Zstandard stream
+requires reparsing that file.
+
+Reads stop at the size observed before scanning. A file that changed during
+the read does not replace its checkpoint. The parser still recalculates time
+windows, parent replay deductions and per-model totals across all records.
+Bump the disk cache version when changing how a record is parsed.
+
+`collector/log-cache.mjs` provides file metadata checks, prefix sampling,
+shared in-flight reads and private atomic storage. The source owns its
+serialization and validation rules. The local calendar month can also save
+older Codex counts under a separate key space. Entries derived from these
+reduced counts cannot seed the weekly quota reader. BurnBoard can read both
+caches. Its wider window never expands either cache on disk. With daily
+retention enabled it can keep older counts in a separate BurnBoard cache.
+
+The Mac and web clients send one random `X-League-Batch` per retained read
+and the same `X-League-Sources` on its requests. The collector groups its own
+scan results by batch, verifies the active roots and atomically replaces a
+single display copy when all eligible sources have returned. The preview
+can read this file without waiting on the scan queue. Client-supplied
+reports, imports and unfinished scans never populate it. Per-tool coverage
+warnings are independent of batch completion.
+
+Kimi and Antigravity share per-file results across dashboard and report
+reads. Each request filters time and deduplicates again. Antigravity stores
+a separate UTC fingerprint so old daily checkpoints still merge after an
+upgrade. A changed database or WAL invalidates the entry. For OpenCode,
+Gemini CLI, Qwen Code and Command Code, the memory cache holds at most
+4,096 files and 20,000 turns. A change reparses just that file.
+During startup the display projects completed cards and a possible Codex
+preview into local reads until the first publication. Polling that view
+does not write samples, trigger uploads or start a second collection.
+
+Claude Code's separate log estimator reads from `projects/` under its config
 folder, into `today` and `rolling_7d` records: its logs carry no quota cycle,
 so the second is always the trailing seven days.
 

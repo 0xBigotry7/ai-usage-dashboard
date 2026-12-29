@@ -1,5 +1,9 @@
+import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { networkPolicy } from '../network-policy.mjs';
-import { allowsLogSource, clearHistory, completeFrom, retainHistory } from './history.mjs';
+import {
+  allowsLogSource, canSaveReport, clearHistory, completeFrom, logReaderEnabled,
+  previewHistory, reportRoots, retainHistory, saveReportPart,
+} from './history.mjs';
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
@@ -10,29 +14,32 @@ import {
   readDesktopPreferences,
   sourceConfiguration,
 } from '../desktop-preferences.mjs';
-import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.mjs';
 import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mjs';
 import { EXTRA_CLI_SOURCE_IDS, scanExtraCliLogs } from '../cli-log-parsers.mjs';
 import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
 import { antigravity, kimi } from './local-logs.mjs';
-import { sources, modelBucket, day, periods, merge } from './stats.mjs';
+import { discoverLogSources } from './discover.mjs';
+import { zcode } from './zcode.mjs';
+import { boardSources as sources, reportModel, day, periods, merge } from './stats.mjs';
 
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
   calendar = day,
+  dashboardMonth = false, retainedBoard = false,
 } = {}) {
   const rows = new Map();
   const league = {
+    dashboardMonth, retainedBoard,
     since,
     partial: false,
-    add(session, ms, raw, total, cache, output, write, reasoning, last, reset) {
+    add(session, ms, raw, total, cache, output, write, reasoning, last, reset, utcKey) {
       if (ms < since || ms > now) return;
       const date = calendar(ms);
-      const modelId = String(raw ?? '')
-        .toLowerCase()
-        .replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, '');
-      const model = modelBucket(modelId);
-      const key = createHash('sha256')
+      const model = reportModel(raw);
+      // AGY stores only a digest of a response ID. Preserve the original
+      // UTC fingerprint so an upgrade still merges with saved daily counts.
+      const key = source === 'antigravity' && calendar === day && /^[a-f0-9]{32}$/.test(utcKey)
+        ? utcKey : createHash('sha256')
         .update([source, date, session].join('/'))
         .digest('hex')
         .slice(0, 32);
@@ -65,6 +72,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
     await estimateClaudeSessionLogTokenEstimates(env, now, league);
   else if (source === 'kimi') await kimi(env, now, league);
   else if (source === 'antigravity') await antigravity(env, now, league);
+  else if (source === 'zcode') await zcode(env, now, league);
   else if (EXTRA_CLI_SOURCE_IDS.includes(source))
     await scanExtraCliLogs(source, env, now, league);
   else throw Error('Unsupported source');
@@ -95,6 +103,7 @@ const assets = new Map([
   ['challenge.mjs','challenge.mjs'],
   ['tokscale-view.mjs', 'tokscale-view.mjs'],
   ['world-view.mjs', 'world-view.mjs'],
+  ['source-picker.mjs', 'source-picker.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
   ['pricing-core.mjs', 'pricing-core.mjs'],
@@ -103,6 +112,12 @@ const assets = new Map([
   ['share.mjs', 'share.mjs'],
   ['style.css', 'style.css'],
 ]);
+function selectionOf(header) {
+  if (typeof header !== 'string' || header.length > 256) return;
+  const ids = header.split(',').map(id => id.trim());
+  if (ids.every(id => Object.hasOwn(sources, id))) return new Set(ids);
+}
+
 // One scan at a time: each writes the kept history. The others wait their turn.
 let turn = Promise.resolve();
 const viewedNames=new Set();
@@ -253,7 +268,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
-  if (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (!tok && !page && !avatar && !profile && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
@@ -269,6 +284,23 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   )
     return fail(403);
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
+  if (path === 'discover') {
+    try {
+      const found = await discoverLogSources(process.env, await readDesktopPreferences());
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ sources: found }));
+    } catch { fail(500); }
+    return;
+  }
+  if (path === 'preview') {
+    if (req.headers['x-league-retain'] !== 'local') return fail(403);
+    const selected = selectionOf(req.headers['x-league-sources']);
+    if (!selected) return fail(400);
+    const preview = await previewHistory(selected, req.headers['x-league-history'] === 'all');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(preview));
+    return;
+  }
   if (avatar) {
     try {
       const state=await board.command('status');
@@ -449,35 +481,44 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   try {
     const source = path.split('/')[1];
     const configSource = source === 'opencode' ? 'opencode-local' : source;
-    const desktop = await readDesktopPreferences();
+    let desktop = await readDesktopPreferences();
+    if (source === 'codex') desktop = await withLocalCodexProfiles(desktop, process.env);
     const settings = sourceConfiguration(configSource, desktop, process.env);
     // Every account of the source on this machine has its own logs, and its
     // own saved history beside them.
-    const accounts = [settings.env, ...extraAccounts(configSource, desktop).map((account) =>
-      sourceConfiguration(configSource, accountSettings(configSource, account, desktop),
-        accountEnvironment(configSource, process.env, account)).env)];
     const retention = req.headers['x-league-retain'];
     if (retention === 'erase') {
-      for (const env of accounts) await clearHistory(source, env);
+      for (const env of reportRoots(configSource, settings, desktop, process.env)) await clearHistory(source, env);
       res.writeHead(204);
       res.end();
       return;
     }
-    if (settings.mode === 'off' || !allowsLogSource(source, process.env)) return fail(403);
+    if (settings.mode === 'off' || !allowsLogSource(source, process.env) ||
+        !logReaderEnabled(source, settings.env)) return fail(403);
     const now = Date.now(), all = req.headers['x-league-history'] === 'all';
+    const retainedBoard = retention === 'local' && await canSaveReport(process.env);
     const reports = [];
-    for (const env of accounts) {
-      const current = await scan(source, env, now, all);
-      reports.push(retention === 'local' ? await retainHistory(source, env, current, now, all)
+    for (const env of reportRoots(configSource, settings, desktop, process.env)) {
+      const current = await scan(source, env, now, all, { retainedBoard });
+      reports.push(retainedBoard ? await retainHistory(source, env, current, now, all)
         : { ...current, completeSince: current.partial ? unread : completeFrom(source, now, all) });
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    const report = {
       ...merge(reports, now),
-      retainedDates: [...new Set(reports.flatMap((report) => report.retainedDates ?? []))].sort(),
-      // From this day on every account of the source was read in full.
-      completeSince: reports.map((report) => report.completeSince).sort().at(-1),
-    }));
+      retainedDates: [...new Set(reports.flatMap(part => part.retainedDates ?? []))].sort(),
+      completeSince: reports.map(part => part.completeSince).sort().at(-1),
+    };
+    const batch = req.headers['x-league-batch'];
+    const selected = selectionOf(req.headers['x-league-sources']);
+    if (retainedBoard && selected?.has(source) && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(batch)) {
+      // Each part must have the same profile scope as the Codex scan.
+      if (source !== 'codex' && selected.has('codex')) desktop = await withLocalCodexProfiles(desktop, process.env);
+      // Only collector output may be cached. A cache error must not turn
+      // a successful reading into a source error.
+      await saveReportPart({ selected, all, desktop, batch, source, report, now }).catch(() => {});
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(report));
   } catch {
     fail(500);
   } finally {
