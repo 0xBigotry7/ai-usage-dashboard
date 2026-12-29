@@ -40,8 +40,8 @@ async function openAtlas(t, native = false) {
     const pending = Promise.withResolvers();
     previews.push({
       options,
-      async reply(rows, status = 200) {
-        pending.resolve(Response.json({ rows, partial: true }, { status }));
+      async reply(rows, status = 200, metadata = {}) {
+        pending.resolve(Response.json({ rows, partial: true, ...metadata }, { status }));
         await settle();
       },
     });
@@ -156,4 +156,22 @@ test('Unavailable or empty history leaves the first local scan results visible',
     assert.equal(current().previewSaved, false);
     receive({ loading: false, rows: [] });
   }
+});
+
+test('A fast source cannot flash over a pending whole report or remove its coverage warnings', async t => {
+  const { receive, previews, current } = await openAtlas(t, true);
+  receive(opening);
+  receive({ ...opening, previewRows: fresh });
+  assert.deepEqual(current().previewRows, []);
+  const full = [...saved, { ...saved[0], source: 'claude' }];
+  await previews[0].reply(full, 200, { savedPartial: true, retainedDates: ['2026-01-01'] });
+  assert.deepEqual(current().previewRows, full);
+  assert.deepEqual(current().previewDates, ['2026-01-01']);
+  assert.equal(current().previewPartial, true);
+  receive({ ...opening, previewRows: fresh });
+  assert.deepEqual(current().previewRows, full);
+  receive({ rows: fresh, loading: false });
+  assert.deepEqual(current().previewDates, []);
+  assert.equal(current().previewPartial, false);
+  assert.deepEqual(current().rows, fresh);
 });

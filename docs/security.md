@@ -160,7 +160,11 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
 - Hosted usage responses require a viewer session and disable caching.
 - Hosted dashboard history keeps 31 days. Local SQLite keeps 31 days of
   detailed samples and compacts older history by default. Optional BurnBoard
-  files persist until removed separately.
+  files persist until removed separately. With daily retention enabled,
+  the last finished local report has an owner-only display copy without
+  session fingerprints. Older Codex counts use a separate per-profile cache.
+  Neither is a sync source. See [local history](league.md#local-history)
+  for deletion and fallback behavior.
 
 The viewer code is suitable for a personal dashboard, not a multi-tenant
 service. There is no account system, RBAC, audit log, or built-in brute-force

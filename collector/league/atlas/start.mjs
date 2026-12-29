@@ -44,7 +44,10 @@ let current, saved, selection;
 function display(){
   const provisional = current.loading && !current.rows.length;
   const input = {...current,
-    previewRows:provisional ? (saved ?? current.previewRows ?? []) : [],
+    // Do not flash one fast source while the last complete report is in flight.
+    previewRows:provisional && !selection?.pending ? (saved?.rows ?? current.previewRows ?? []) : [],
+    previewDates:provisional ? (saved?.retainedDates ?? []) : [],
+    previewPartial:provisional && saved?.savedPartial === true,
     previewSaved:provisional && !!saved};
   if(redraw)return redraw(standings,input);
   redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);
@@ -55,11 +58,16 @@ async function preview(request){
       headers:{'X-League-Local':'scan','X-League-Retain':'local',
         'X-League-Sources':request.sources,...(request.all?{'X-League-History':'all'}:{})}});
     if(!response.ok)return;
-    const {rows}=await response.json();
+    const {rows,retainedDates,savedPartial}=await response.json();
     if(request!==selection || !Array.isArray(rows) || !rows.length)return;
-    saved=rows;
-    display();
+    saved={rows,retainedDates,savedPartial};
   } catch { /* The regular scan is already in progress. */ }
+  finally {
+    if(request===selection){
+      request.pending=false;
+      if(saved || current.previewRows?.length)display();
+    }
+  }
 }
 window.atlasReceive=input=>{
   current=input;
@@ -69,7 +77,7 @@ window.atlasReceive=input=>{
     selection=saved=undefined;
   }else if(selection?.sources!==sources || selection.all!==all){
     saved=undefined;
-    selection={sources,all};
+    selection={sources,all,pending:true};
     void preview(selection);
   }
   display();

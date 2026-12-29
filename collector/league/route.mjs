@@ -1,5 +1,8 @@
 import { networkPolicy } from '../network-policy.mjs';
-import { allowsLogSource, clearHistory, completeFrom, previewHistory, retainHistory } from './history.mjs';
+import {
+  allowsLogSource, canSaveReport, clearHistory, completeFrom, logReaderEnabled,
+  previewHistory, reportRoots, retainHistory, saveReportPart,
+} from './history.mjs';
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
@@ -10,7 +13,6 @@ import {
   readDesktopPreferences,
   sourceConfiguration,
 } from '../desktop-preferences.mjs';
-import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.mjs';
 import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mjs';
 import { EXTRA_CLI_SOURCE_IDS, scanExtraCliLogs } from '../cli-log-parsers.mjs';
 import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
@@ -20,11 +22,11 @@ import { sources, reportModel, day, periods, merge } from './stats.mjs';
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
   calendar = day,
-  dashboardMonth = false,
+  dashboardMonth = false, retainedBoard = false,
 } = {}) {
   const rows = new Map();
   const league = {
-    dashboardMonth,
+    dashboardMonth, retainedBoard,
     since,
     partial: false,
     add(session, ms, raw, total, cache, output, write, reasoning, last, reset, utcKey) {
@@ -105,6 +107,12 @@ const assets = new Map([
   ['share.mjs', 'share.mjs'],
   ['style.css', 'style.css'],
 ]);
+function selectionOf(header) {
+  if (typeof header !== 'string' || header.length > 256) return;
+  const ids = header.split(',').map(id => id.trim());
+  if (ids.every(id => Object.hasOwn(sources, id))) return new Set(ids);
+}
+
 // One scan at a time: each writes the kept history. The others wait their turn.
 let turn = Promise.resolve();
 const viewedNames=new Set();
@@ -273,11 +281,9 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
   if (path === 'preview') {
     if (req.headers['x-league-retain'] !== 'local') return fail(403);
-    const selection = req.headers['x-league-sources'];
-    if (typeof selection !== 'string') return fail(400);
-    const selected = selection.split(',').map(id => id.trim());
-    if (selected.some(id => !Object.hasOwn(sources, id))) return fail(400);
-    const preview = await previewHistory(new Set(selected), req.headers['x-league-history'] === 'all');
+    const selected = selectionOf(req.headers['x-league-sources']);
+    if (!selected) return fail(400);
+    const preview = await previewHistory(selected, req.headers['x-league-history'] === 'all');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(preview));
     return;
@@ -466,31 +472,37 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     const settings = sourceConfiguration(configSource, desktop, process.env);
     // Every account of the source on this machine has its own logs, and its
     // own saved history beside them.
-    const accounts = [settings.env, ...extraAccounts(configSource, desktop).map((account) =>
-      sourceConfiguration(configSource, accountSettings(configSource, account, desktop),
-        accountEnvironment(configSource, process.env, account)).env)];
     const retention = req.headers['x-league-retain'];
     if (retention === 'erase') {
-      for (const env of accounts) await clearHistory(source, env);
+      for (const env of reportRoots(configSource, settings, desktop, process.env)) await clearHistory(source, env);
       res.writeHead(204);
       res.end();
       return;
     }
-    if (settings.mode === 'off' || !allowsLogSource(source, process.env)) return fail(403);
+    if (settings.mode === 'off' || !allowsLogSource(source, process.env) ||
+        !logReaderEnabled(source, settings.env)) return fail(403);
     const now = Date.now(), all = req.headers['x-league-history'] === 'all';
+    const retainedBoard = retention === 'local' && await canSaveReport(process.env);
     const reports = [];
-    for (const env of accounts) {
-      const current = await scan(source, env, now, all);
-      reports.push(retention === 'local' ? await retainHistory(source, env, current, now, all)
+    for (const env of reportRoots(configSource, settings, desktop, process.env)) {
+      const current = await scan(source, env, now, all, { retainedBoard });
+      reports.push(retainedBoard ? await retainHistory(source, env, current, now, all)
         : { ...current, completeSince: current.partial ? unread : completeFrom(source, now, all) });
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    const report = {
       ...merge(reports, now),
-      retainedDates: [...new Set(reports.flatMap((report) => report.retainedDates ?? []))].sort(),
-      // From this day on every account of the source was read in full.
-      completeSince: reports.map((report) => report.completeSince).sort().at(-1),
-    }));
+      retainedDates: [...new Set(reports.flatMap(part => part.retainedDates ?? []))].sort(),
+      completeSince: reports.map(part => part.completeSince).sort().at(-1),
+    };
+    const batch = req.headers['x-league-batch'];
+    const selected = selectionOf(req.headers['x-league-sources']);
+    if (retainedBoard && selected?.has(source) && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(batch)) {
+      // Only collector output may be cached. A cache error must not turn
+      // a successful reading into a source error.
+      await saveReportPart({ selected, all, desktop, batch, source, report, now }).catch(() => {});
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(report));
   } catch {
     fail(500);
   } finally {

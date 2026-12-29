@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { codexLogCache } from "./codex-log-cache.mjs";
+import { boardCodexLogCache, codexLogCache } from "./codex-log-cache.mjs";
 import { canResume, checkpoint, rolloutMetadata, sharedFileReader, unchanged } from "./log-cache.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
@@ -825,6 +825,8 @@ export async function estimateCodexSessionLogTokenEstimates(
   const month = league ? codexLogCache(env, codexHome, pathsByRollout, {
     month: true, readOnly: !league.dashboardMonth,
   }) : null;
+  const board = league?.retainedBoard === true && !league.dashboardMonth && !quota && !skipEstimates
+    ? await boardCodexLogCache(env, codexHome, pathsByRollout) : null;
   const monthKeys = new Set();
   let prune = !fileCache.size;
   const readRollouts = new Set();
@@ -839,10 +841,11 @@ export async function estimateCodexSessionLogTokenEstimates(
       const name = sessionName(path);
       const recent = weekly && weekly.get(path);
       let cached = unchanged(recent, metadata) ? recent : fileCache.get(path);
-      if (!cached) cached = await disk?.load(name, rolloutId);
-      // The month cache deliberately omits quota readings. Only use it for
-      // files older than the dashboard week, never to resume an active log.
+      // Counts-only caches never resume an active log. If an archive becomes
+      // active again, recover the model name and quota events from the source.
       const older = month && metadata.mtimeMs < now - WEEK_SECONDS * 1000;
+      if (!cached && older && board) cached = await board.load(name, rolloutId);
+      if (!cached) cached = await disk?.load(name, rolloutId);
       if (!cached && older) {
         cached = await month.load(name, rolloutId);
         if (cached) {
@@ -875,6 +878,7 @@ export async function estimateCodexSessionLogTokenEstimates(
       }
       if (cached) {
         fileCache.set(path, cached);
+        if (older && board) await board.save(name, cached);
         if (older && league.dashboardMonth) {
           monthKeys.add(name);
           if (!savedMonthly.has(cached)) {
@@ -938,6 +942,12 @@ export async function estimateCodexSessionLogTokenEstimates(
   }
   if (prune && !league && !coverageIncomplete) await disk?.prune([...visitedPaths].map(sessionName));
   if (league?.dashboardMonth && !coverageIncomplete) await month.prune(monthKeys);
+  if (board && !coverageIncomplete) {
+    // A narrower scan still sees older files during enumeration. Preserve
+    // their checkpoints so switching back to all history stays incremental.
+    const keep = [...pathsByRollout.values()].filter(path => statByPath.get(path).mtimeMs < now - WEEK_SECONDS * 1000);
+    await board.prune(keep.map(sessionName));
+  }
   lastScanFiles = fileCache.size;
   if (skipEstimates) return [];
   const firstRecordByRollout = new Map();

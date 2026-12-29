@@ -59,6 +59,7 @@
     "collector/league/card.mjs",
     "collector/league/challenge.mjs",
     "collector/league/history.mjs",
+    "collector/league/report-cache.mjs",
     "collector/league/index.html",
     "collector/league/install-qr.png",
     "collector/league/local-logs.mjs",

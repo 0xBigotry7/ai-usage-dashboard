@@ -124,6 +124,7 @@ a rolling seven-day total and the local calendar month are separate measures.
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
 | `GET /league/…` | BurnBoard | its web page, scripts and the offline model catalog |
+| `POST /league/preview` | BurnBoard | Local-only display rows from the last finished read matching the selected tools, current log roots and history range, with a per-source fallback |
 | `POST /league/scan/<source>` | BurnBoard | token totals from that source's local logs. `X-League-History: all` reads further back than this month and the last; `X-League-Retain: local` keeps daily counters in `~/.usage-hub/league-history/`, and `erase` deletes them |
 | `POST /league/tokscale/<status\|on\|off\|refresh>` | BurnBoard | the downloaded public standings, and the switch that pauses the download |
 | `POST /league/tokscale/<world-on\|world-off\|me>` | BurnBoard | the same answer, after adding or removing Viberank and clawdboard for the [Global board](league.md#global-board), or marking the user's own public handle |
@@ -221,7 +222,16 @@ shared in-flight reads and private atomic storage. The source owns its
 serialization and validation rules. The local calendar month can also save
 older Codex counts under a separate key space. Entries derived from these
 reduced counts cannot seed the weekly quota reader. BurnBoard can read both
-caches. Its wider window never expands either cache on disk.
+caches. Its wider window never expands either cache on disk. With daily
+retention enabled it can keep older counts in a separate BurnBoard cache.
+
+The Mac and web clients send one random `X-League-Batch` per retained read
+and the same `X-League-Sources` on its requests. The collector groups its own
+scan results by batch, verifies the active roots and atomically replaces a
+single display copy when all eligible sources have returned. The preview
+can read this file without waiting on the scan queue. Client-supplied
+reports, imports and unfinished scans never populate it. Per-tool coverage
+warnings are independent of batch completion.
 
 Kimi and Antigravity share per-file results across dashboard and report
 reads. Each request filters time and deduplicates again. Antigravity stores

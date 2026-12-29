@@ -13,6 +13,8 @@ import {
 } from '../cli-log-parsers.mjs';
 import { readDesktopPreferences, sourceConfiguration } from '../desktop-preferences.mjs';
 import desktopSources from '../desktop-sources.json' with { type: 'json' };
+import { clearBoardCodexCache } from '../codex-log-cache.mjs';
+import { displayRow, forgetReport, lastReport, recordPart } from './report-cache.mjs';
 import { unread } from './titles.mjs';
 import { day, merge, periods, sources } from './stats.mjs';
 
@@ -95,6 +97,9 @@ async function replace(path, body) {
 export async function clearHistory(source, env, dir = directory) {
   const paths = files(source, env, dir);
   return withPathLock(paths[0], async () => {
+    await forgetReport(dir);
+    if (source === 'codex' && dir === join(env.HOME || homedir(), '.usage-hub', 'league-history'))
+      await clearBoardCodexCache(env);
     for (const file of paths)
       await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
   });
@@ -257,7 +262,7 @@ function* enabledHistorySources(env, desktop, selected = Object.keys(sources)) {
   }
 }
 
-function* previewRoots(configSource, settings, desktop, env) {
+export function* reportRoots(configSource, settings, desktop, env) {
   yield settings.env;
   const fields = desktopSources.find(entry => entry.id === configSource)?.fields ?? [];
   for (const account of extraAccounts(configSource, desktop)) {
@@ -267,6 +272,39 @@ function* previewRoots(configSource, settings, desktop, env) {
     if (config.mode !== 'off' && fields.some(field => field.kind === 'directory' && config.env[field.key]?.trim()))
       yield config.env;
   }
+}
+
+export function logReaderEnabled(source, env) {
+  const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
+  return !/^(0|off|no|false)$/i.test(env[flag]?.trim());
+}
+
+// Derive the same set of eligible local roots for the first frame and
+// the last part of a scan. Neither raw paths nor account labels leave here.
+function reportScope(selected, all, env, desktop, now) {
+  const ids = [...new Set(selected)].sort();
+  const dir = join(env.HOME || homedir(), '.usage-hub', 'league-history');
+  const since = all ? '' : periods(now)[2] + '-01';
+  const roots = new Map();
+  for (const { source, configSource, settings } of enabledHistorySources(env, desktop, ids)) {
+    if (!logReaderEnabled(source, settings.env)) continue;
+    const paths = new Map();
+    for (const root of reportRoots(configSource, settings, desktop, env)) {
+      const pair = files(source, root, dir);
+      paths.set(pair[0], pair);
+    }
+    roots.set(source, [...paths.values()]);
+  }
+  const scope = digest(JSON.stringify([ids, since, [...roots]]));
+  return { scope, since, roots, dir, sources: [...roots.keys()] };
+}
+
+export async function canSaveReport(env) {
+  return !await isLeagueRetainDisabled(env, join(env.HOME || homedir(), '.usage-hub', 'desktop-connections.json'));
+}
+
+export async function saveReportPart({ selected, all, desktop, batch, source, report, now, env = process.env }) {
+  await recordPart(reportScope(selected, all, env, desktop, now), batch, source, report, now);
 }
 
 // An opening view can use a recovery copy, but must neither repair it nor
@@ -284,15 +322,15 @@ export async function previewHistory(selected = [], all = false, env = process.e
   } catch {
     return preview;
   }
-  const since = all ? '' : periods(now)[2] + '-01';
-  for (const { source, configSource, settings } of enabledHistorySources(env, desktop, selected)) {
-    const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
-    if (/^(0|off|no|false)$/i.test(settings.env[flag]?.trim())) continue;
-    const reports = [], seen = new Set();
-    for (const root of previewRoots(configSource, settings, desktop, env)) {
-      const paths = files(source, root, dir);
-      if (seen.has(paths[0])) continue;
-      seen.add(paths[0]);
+  const context = reportScope(selected, all, env, desktop, now);
+  const saved = await lastReport(context, now);
+  if (saved) return saved;
+  const { since } = context;
+  for (const source of new Set(selected)) {
+    const pairs = context.roots.get(source);
+    if (!pairs) continue;
+    const reports = [];
+    for (const paths of pairs) {
       for (const path of paths) {
         try {
           if (!(await lstat(path)).isFile()) continue;
@@ -307,9 +345,7 @@ export async function previewHistory(selected = [], all = false, env = process.e
     }
     // Merge mirrored sessions before discarding their fingerprints.
     const rows = reports.length === 1 ? reports[0].rows : merge(reports, now).rows;
-    for (const { date, model, total, cache, output, write, reasoning, check } of rows) {
-      preview.rows.push({ date, source, model, total, cache, output, write, reasoning, check });
-    }
+    for (const row of rows) preview.rows.push(displayRow(row));
   }
   return preview;
 }

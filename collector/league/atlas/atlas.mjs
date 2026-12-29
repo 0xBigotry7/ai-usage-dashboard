@@ -2273,7 +2273,7 @@ export function mount(data,db,service) {
     if(tab==='library')return library(root,db,t);
     const ownTab=!person && (tab==='tracker'||tab==='history');
     const preview=ownTab && data.loading && !data.rows.length && data.previewRows?.length>0;
-    const visible=preview ? {...data,rows:data.previewRows,partial:true} : data;
+    const visible=preview ? {...data,rows:data.previewRows,retainedDates:data.previewDates,partial:true} : data;
     if(ownTab&&!visible.rows.length&&data.readLogs)return firstRead(root,data,t);
     const presets=[['today',t('Today','今天')],['yesterday',t('Yesterday','昨天')],['week',t('This week','本周')],['lastWeek',t('Last week','上周')],
       ['seven',t('Last 7 days','近 7 天')],['thirty',t('Last 30 days','近 30 天')],['month',t('This month','本月')],
@@ -2305,7 +2305,7 @@ export function mount(data,db,service) {
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
     // The names in quotation marks are controls of the report page, which is in English.
     if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
-    const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+coverage;
+    const note=(visible.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+((preview&&data.previewSaved?data.previewPartial:data.partial)?t('Partial logs · ','部分记录 · '):'')+coverage;
 
     const own={audit,self:true,preview,local:visible,switch:switchMode,note,race:races.get(r.key)};
     if(person){

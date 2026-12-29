@@ -94,7 +94,7 @@ let local = empty(),
   dated = false;
 let current = periods(Date.now());
 let pending = null, reading = false, submitting = false;
-let previewSources = [], previewRows = [];
+let previewSources = [], previewRows = [], previewAll = false;
 let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
 function restoreMode() {
@@ -523,23 +523,35 @@ $('read').onclick = () => readLogs();
 async function readLogs(automatic = false) {
   const sources = selectedSources();
   if (reading || !sources.length) return;
+  // Freeze the selection, history range and retention for this whole read.
+  // Only the collector's local scan results can enter the saved report.
+  const retain = $('keepHistory').checked, all = $('fullHistory').checked;
+  const selected = [...sources].sort();
+  const headers = { 'X-League-Local': 'scan' };
+  if (all) headers['X-League-History'] = 'all';
+  if (retain) {
+    headers['X-League-Retain'] = 'local';
+    headers['X-League-Batch'] = crypto.randomUUID();
+    headers['X-League-Sources'] = selected.join(',');
+  }
   reading = true;
   const opening = automatic && !local.rows.length && !imported.rows.length;
-  previewSources = opening && $('keepHistory').checked ? sources : [];
+  previewSources = opening && retain ? selected : [];
+  previewAll = all;
   $('clear').disabled = $('demo').disabled = $('submit').disabled = true;
   updateAtlas();
   $('sheet').close();
   $('scan').disabled = true;
   $('files').disabled = true;
   put('notice', t('Reading selected local logs…', '正在读取所选的本机日志…'));
-  const all = $('fullHistory').checked, failed = [];
+  const failed = [];
   try {
     const files = [], completeSince = {};
     for (const source of sources) {
       completeSince[source] = unread;
       const res = await fetch('./scan/' + source, {
         method: 'POST',
-        headers: { 'X-League-Local': 'scan', ...($('keepHistory').checked ? {'X-League-Retain':'local'} : {}), ...(all ? {'X-League-History':'all'} : {}) },
+        headers,
         credentials: 'omit',
         redirect: 'error',
       }).catch(() => null);
@@ -590,6 +602,7 @@ async function readLogs(automatic = false) {
     reading = false;
     previewSources = [];
     previewRows = [];
+    previewAll = false;
     $('clear').disabled = $('demo').disabled = false;
     $('scan').disabled = false;
     $('files').disabled = false;
@@ -950,7 +963,7 @@ function updateAtlas() {
     return {...displayRow(x),
       device:originals.get(id(x))===x.total?'local':imports.get(id(x))};
   });
-  target.atlasReceive({rows,loading:reading,previewSources,previewRows,previewAll:$('fullHistory').checked,
+  target.atlasReceive({rows,loading:reading,previewSources,previewRows,previewAll,
     retainedDates:local.retainedDates,partial:result.partial,since:local.since,
     completeSince:withImports(local.completeSince,imported),scanned,theme:currentTheme()});
 }

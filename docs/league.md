@@ -8,7 +8,7 @@ Open **BurnBoard** in the web dashboard or the Mac sidebar. BurnBoard reads sele
 
 ## Explore BurnBoard
 
-With daily counters saved, **Token usage** and **History** show the selected tools’ last totals while local logs refresh. Without saved counters, the first tool with results can appear before the others finish. The report updates in place and keeps the selected tab and date range. Previews stay on this device and cannot be shared or submitted. If you deselect every tool, BurnBoard waits for a new selection.
+With daily counters saved, **Token usage** and **History** show the last completed report for the same tools, profiles and history range while local logs refresh. Without saved counters, the first tool with results can appear before the others finish. The report updates in place and keeps the selected tab and date range. Previews stay on this device and cannot be shared or submitted. If you deselect every tool, BurnBoard waits for a new selection.
 
 - **Mac**. In **Settings → Sync & Privacy**, select **Live Feeds** or **Cloud Sync** to reveal **Show BurnBoard in sidebar**. Open **BurnBoard** to read the enabled sources. Use **Cards & settings** to change the selection. Returning within a minute reuses the last report. Importing device reports protects them from automatic replacement. **Local Only** hides the online features.
 - **Web**. Choose **Manage → Show BurnBoard**, then open **BurnBoard**. The embedded dashboard reads selected sources automatically. A direct link to the standalone local report page waits for **Read local logs**. Use a supported loopback address on port 3000 or the dashboard port you configured.
@@ -66,10 +66,24 @@ cost report and BurnBoard also share temporary results. Claude Code reports
 keep their original session keys in memory so they still match saved history.
 Files outside the dashboard caches can require a first read after a restart
 or after ten idle minutes. OpenCode, Gemini CLI, Qwen Code and Command Code
-use a smaller memory cache with a two-minute idle sweep. A wider BurnBoard
-read alone creates no additional disk cache.
+use a smaller memory cache with a two-minute idle sweep. Without daily retention, a wider
+BurnBoard read creates no additional disk cache. With retention enabled,
+Codex archives older than a week can reuse counts across restarts under
+`~/.usage-hub/league-history/cache/codex-board-v1/`. Changed or compressed
+files may still need a fresh parse.
 
 **Keep daily counters** starts off. Check it before **Read selected logs** to include and update saved counters for that scan. Your client remembers the checkbox. The collector keeps daily counts, model buckets, optional counter diagnostics and one-way session fingerprints in `~/.usage-hub/league-history/`. It excludes raw log text, imported reports and public profiles. Fingerprints can be linkable. Files persist until deleted and are shared by local clients of the same collector.
+
+The collector also keeps one display copy in `last-report-v1.cache` in
+the history folder. It replaces this file only after every eligible tool in
+a read has answered successfully. A completed read can still contain partial
+logs. The preview preserves those warnings, omits session fingerprints and
+never enters submissions or cloud sync. An interrupted refresh leaves the
+previous display copy intact. With a changed selection, no matching copy,
+a damaged file or a report above 100,000 rows or 32 MiB, BurnBoard falls
+back to the selected tools’ available daily counters. Deleting a source’s
+saved history clears the display copy and its pending refresh. Deleting
+Codex history also clears that profile’s BurnBoard archive cache.
 
 The manual checkbox does not schedule background reads. CLI operators can separately set `USAGE_HUB_LEAGUE_RETAIN=1` to enable periodic local checkpoints for supported, enabled sources. Background retention defaults to off. Unset this variable and restart the collector to stop future checkpoints. Neither local retention option enrolls you in rankings or enables cloud uploads. Review your cloud sync settings separately if you already sync saved history.
 

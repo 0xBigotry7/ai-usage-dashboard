@@ -19,6 +19,38 @@ final class LeagueTests: XCTestCase {
         XCTAssertFalse(report.needsLocalRead(now: now.addingTimeInterval(120)))
     }
 
+    func testRetainedScanUsesOneBatchForAllSelectedTools() throws {
+        let sources: Set<String> = ["kimi", "unknown", "codex", "antigravity"]
+        let scans = LeagueReader.requests(sources, history: true, retain: true)
+        XCTAssertEqual(scans.map { $0.id }, ["antigravity", "codex", "kimi"])
+        let batch = try XCTUnwrap(scans.first?.request.value(forHTTPHeaderField: "X-League-Batch"))
+        XCTAssertNotNil(UUID(uuidString: batch))
+        for (id, request) in scans {
+            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4317/league/scan/" + id)
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertNil(request.httpBody)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Local"), "scan")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Retain"), "local")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-History"), "all")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Batch"), batch)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Sources"), "antigravity,codex,kimi")
+        }
+        let next = LeagueReader.requests(sources, history: true, retain: true)
+        XCTAssertNotEqual(next.first?.request.value(forHTTPHeaderField: "X-League-Batch"), batch)
+        XCTAssertTrue(LeagueReader.requests([], history: true, retain: true).isEmpty)
+    }
+
+    func testTransientReadAndEraseNeverPublishABatch() throws {
+        for erase in [false, true] {
+            let scans = LeagueReader.requests(["codex"], history: false, retain: erase, erase: erase)
+            let request = try XCTUnwrap(scans.first?.request)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Retain"), erase ? "erase" : nil)
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Batch"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Sources"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-League-History"))
+        }
+    }
+
     func testOpeningUsesTheAutomaticReadDecisionBeforeWebKitIsReady() {
         var report = LeagueReport()
         func status(_ phase: LeagueReadStatus.Phase, sources: Set<String> = ["codex", "claude"],

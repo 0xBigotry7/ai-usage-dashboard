@@ -72,7 +72,7 @@ struct LeagueReadStatus: Equatable {
     }
 }
 
-private enum LeagueReader {
+enum LeagueReader {
     static let labels = [
         "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
         "opencode": "OpenCode", "gemini-cli": "Gemini CLI", "qwen-code": "Qwen Code", "command-code": "Command Code",
@@ -85,9 +85,31 @@ private enum LeagueReader {
         var skippedDisabled: [String]
     }
 
+    // One batch per retained scan. The collector builds the snapshot from
+    // its own results, so no displayed rows or device imports are sent back.
+    static func requests(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false)
+        -> [(id: String, request: URLRequest)] {
+        let origin = "http://127.0.0.1:4317"
+        let sources = selected.filter { labels[$0] != nil }.sorted()
+        var headers = ["Origin": origin, "X-League-Local": "scan"]
+        if history { headers["X-League-History"] = "all" }
+        if erase {
+            headers["X-League-Retain"] = "erase"
+        } else if retain {
+            headers["X-League-Retain"] = "local"
+            headers["X-League-Batch"] = UUID().uuidString.lowercased()
+            headers["X-League-Sources"] = sources.joined(separator: ",")
+        }
+        return sources.map { id in
+            var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
+            request.httpMethod = "POST"
+            request.allHTTPHeaderFields = headers
+            return (id, request)
+        }
+    }
+
     static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false,
                      firstRows: @MainActor @Sendable ([LeagueRow]) -> Void) async throws -> ReadResult {
-        let origin = "http://127.0.0.1:4317"
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -98,15 +120,9 @@ private enum LeagueReader {
         var report = LeagueReport()
         var skippedDisabled: [String] = []
         var succeeded = 0
-        let sources = selected.filter { labels[$0] != nil }.sorted()
-        for id in sources {
+        let scans = requests(selected, history: history, retain: retain, erase: erase)
+        for (id, request) in scans {
             try Task.checkCancellation()
-            var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
-            request.httpMethod = "POST"
-            if erase || retain { request.setValue(erase ? "erase" : "local",forHTTPHeaderField:"X-League-Retain") }
-            if history { request.setValue("all",forHTTPHeaderField:"X-League-History") }
-            request.setValue(origin, forHTTPHeaderField: "Origin")
-            request.setValue("scan", forHTTPHeaderField: "X-League-Local")
             let (data, response) = try await session.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if erase {
@@ -128,7 +144,7 @@ private enum LeagueReader {
                 continue
             }
             // Send at most one preview while the remaining tools are read.
-            if report.rows.isEmpty && !part.rows.isEmpty && id != sources.last {
+            if report.rows.isEmpty && !part.rows.isEmpty && id != scans.last?.id {
                 try Task.checkCancellation()
                 await firstRows(part.rows)
             }

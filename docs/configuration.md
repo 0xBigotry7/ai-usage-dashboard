@@ -107,7 +107,7 @@ Local private state:
 | `~/.usage-hub/usage.db` | Quota and balance observations, detailed for 31 days and then compacted |
 | `~/.usage-hub/network-policy.json` | Mac mode and vendor permission, separate from any keys |
 | `~/.usage-hub/cloud-sync.json` | Private device session, cloud settings and cached results |
-| `~/.usage-hub/league-history/` | Optional daily counters and session fingerprints |
+| `~/.usage-hub/league-history/` | Optional daily counters, session fingerprints, the last local report and older Codex archive counts |
 | `~/.usage-hub/view-code` | Optional hosted viewer code; mode `0600` |
 | `~/.usage-hub/desktop-connections.json` | Written by the macOS app: which sources are on, how each is read, folders, keys entered in the app (in plain text), the widget's language; mode `0600` |
 
@@ -179,9 +179,10 @@ file. Valid entries outside the current scan and its fork ancestry are removed
 after successful scans. An unavailable cache falls back to normal collection.
 
 If you edit and extend a log at the same time, changes between the sampled
-blocks can be missed. Rebuild both Codex caches after such an edit.
+blocks can be missed. Rebuild the affected Codex caches after such an edit.
 Disabling Codex log estimates stops use of these disk caches. BurnBoard
-can reuse existing entries, but its wider scan does not create any.
+can reuse existing entries. With daily retention enabled, its separate
+[archive cache](league.md#local-history) holds counts for older files.
 
 ### Claude Code
 

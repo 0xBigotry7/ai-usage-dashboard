@@ -1,4 +1,4 @@
-// Disposable, per-profile parse results. Only dashboard scans write.
+// Disposable, per-profile parse results. Retained BurnBoard scans use a separate namespace.
 // A missing, damaged or inaccessible cache must never lose a reading.
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
