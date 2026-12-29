@@ -141,6 +141,25 @@ USAGE_HUB_CODEX_LOG_ESTIMATE=off npm run local
 
 Set `CODEX_HOME` if the CLI data directory is elsewhere.
 
+#### Incremental Codex scans
+
+The first scan builds a private cache under `~/.usage-hub/cache/codex-v1/`
+(or `cache/codex-v1/` inside a custom `USAGE_HUB_DATA_DIR`). Each Codex
+folder has its own entries. Later starts still check which files exist and
+their metadata. Unchanged files need no log-body reads. Growing JSONL files
+normally resume at the last confirmed newline after a short prefix check.
+
+A changed compressed file, a partial final line followed by more data, a
+failed prefix check or a damaged entry triggers a fresh read of the affected
+file. Valid entries outside the current scan and its fork ancestry are removed
+after successful scans. An unavailable cache falls back to normal collection.
+
+To rebuild after editing a log by hand, quit the collector, remove only
+`cache/codex-v1/` from its data directory and restart. This leaves your
+Codex logs, sign-ins and BurnRings history intact. Disabling Codex log
+estimates also stops use of the disk cache. BurnBoard may reuse existing
+entries, but its wider scan does not create any.
+
 ### Claude Code
 
 No configuration is required. The adapter enables itself when

@@ -11,6 +11,12 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- Codex log scans now reuse local per-file results across restarts. A growing
+  JSONL file usually needs only a short prefix check and its new records.
+  Token totals and quota windows are still recalculated for the current time.
+
 ### Fixed
 
 - At startup a recent Codex quota can appear before the seven-day token scan

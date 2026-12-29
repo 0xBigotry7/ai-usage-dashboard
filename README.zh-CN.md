@@ -75,7 +75,7 @@ npx burnrings@latest menubar
 
 **首次使用**时，Mac 在你选定模式前只读取本机数据。默认选中「本地 + 实时动态」，两种联网模式都默认允许查询服务商额度。在「来源」查看已配置的账号。BurnRings 优先读取本地额度。AGY 和 Grok 默认账号的原生读数即将过期时，可通过已配置的官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。纯净本地、手动关闭查询或设为「仅被动」的选择仍然生效。等待本地读数不代表登录失效。
 
-启动时可以先看到近期的 Codex 额度，Token 总数和其他尚未读完的卡片会自动补齐。
+启动时可以先看到近期的 Codex 额度，Token 总数和其他尚未读完的卡片会自动补齐。此后重启会[复用本机缓存](docs/configuration.md#incremental-codex-scans)，通常只需解析新增的 Codex 日志。
 
 **两台 Mac** 分别选择云同步，登录同一 BurnRings 账号，开启「同步每小时的额度快照」。两台机器各点一次「立即同步」，再回第一台同步一次，在总览按设备标签查看。每台电脑升级后都要先读取一次本机额度。每个服务商仅同步本机主账号的额度。无需私有仪表盘、SSH 或复制服务商登录凭据。[版本要求与限制](docs/cloud-sync.md)
 

@@ -201,7 +201,22 @@ record, which aligns with the weekly quota cycle embedded in log events. When
 the logs name no current cycle, the second record covers the trailing seven
 days and is named `rolling_7d`.
 
-Claude Code's logs are read the same way, from `projects/` under its config
+The Codex reader keeps per-file parse results in memory and checkpoints
+them locally between launches. The disk key covers the profile directory
+and session name. File identity, size and nanosecond change times guard
+unchanged hits. For append-only JSONL, the reader verifies samples of the
+old prefix at the beginning, middle and end, then starts at the saved byte
+offset with the previous model and fork state. This assumes normal Codex
+append behavior. Sampling cannot detect every edit to the middle of a file
+that also grew. An incomplete last line or a changed Zstandard stream
+requires reparsing that file.
+
+Reads stop at the size observed before scanning. A file that changed during
+the read does not replace its checkpoint. The parser still recalculates time
+windows, parent replay deductions and per-model totals across all records.
+Bump the disk cache version when changing how a record is parsed.
+
+Claude Code's separate log estimator reads from `projects/` under its config
 folder, into `today` and `rolling_7d` records: its logs carry no quota cycle,
 so the second is always the trailing seven days.
 

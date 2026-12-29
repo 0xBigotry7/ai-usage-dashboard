@@ -72,6 +72,15 @@ back to the trailing seven days. `totalTokens` equals input plus output when
 those source counters exist. Cached input and reasoning output are exposed as
 subsets and are not added again.
 
+The [Codex parse cache](configuration.md#incremental-codex-scans) is local
+and disposable. It stores counters, timestamps, bounded model and plan
+labels, quota windows and credits, parser state, file metadata and digests.
+Profile and session names are hashed. Raw prompts, responses, unfinished
+lines and sign-in material are excluded. The collector uses private
+directories and atomically replaces owner-only files. Compression and
+checksums detect damaged entries. They do not encrypt this data. A program
+running as the same user can read it. The cache files are never uploaded.
+
 This is a data-minimization property, not a filesystem sandbox: the local
 process still has the permissions of the user who starts it. Disable the scan
 with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.

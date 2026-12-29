@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { canResume, checkpoint, codexLogCache, rolloutMetadata, unchanged } from "./codex-log-cache.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -32,13 +33,8 @@ function beyond(counters, limit) {
   return Object.values(counters ?? {}).some((count) => Number(count) > limit);
 }
 
-// Per-file parse cache. Rollout files are append-only, so a file whose size
-// and mtime both match the previous scan yields exactly the records it
-// yielded last time; re-reading it is pure waste. Entries for files the
-// latest scan did not visit (outside the mtime window and not referenced as
-// an ancestor, or deleted) are evicted so the cache stays bounded. One cache
-// per folder: accounts are scanned side by side, and in a shared one each would
-// evict the others' files as not visited.
+// A per-profile memory cache avoids disk lookups while the collector is
+// running. Keep the wider BurnBoard scan separate from the normal week.
 const fileCaches = new Map();
 let lastScanFiles = 0;
 let lastScanHits = 0;
@@ -143,11 +139,12 @@ function rolloutIdForPath(path) {
 // bounded line in memory. Lines longer than MAX_LINE_LENGTH are dropped as
 // they stream past and reported once each, by their start, through
 // onOversizedLine.
-async function* boundedJsonlLines(path, onOversizedLine) {
+async function* boundedJsonlLines(path, onOversizedLine, start, size) {
+  if (size === 0) return;
   const compressed = path.endsWith(".zst");
   if (compressed && !zlib.createZstdDecompress) throw Error("Zstandard unavailable");
   let decoded = 0;
-  const source = createReadStream(path, { highWaterMark: 256 * 1024 });
+  const source = createReadStream(path, { start, end: size - 1, highWaterMark: 256 * 1024 });
   const input = compressed ? source.compose(zlib.createZstdDecompress({ chunkSize: 256 * 1024 })) : source;
   input.setEncoding("utf8");
   let tail = "";
@@ -188,20 +185,23 @@ async function* boundedJsonlLines(path, onOversizedLine) {
   }
 }
 
-async function readTokenCountRecords(path) {
-  const records = [];
+async function readTokenCountRecords(path, size, previous) {
+  // A suffix can start halfway through a model's turn. Copy the arrays so
+  // an interrupted read cannot mutate the last committed checkpoint.
+  const prefix = previous?.result;
+  const records = prefix?.records.slice() ?? [];
   const rolloutId = rolloutIdForPath(path);
-  let model = "Codex";
-  let inheritedCounter = null;
-  let parentRolloutId = null;
+  let model = prefix?.model ?? "Codex";
+  let inheritedCounter = prefix?.inheritedCounter ?? null;
+  let parentRolloutId = prefix?.parentRolloutId ?? null;
   // Lines dropped for their length that may have carried usage, and events
   // dropped for an impossible count.
-  let lostRecords = 0;
-  const quotaReadings = [];
+  let lostRecords = prefix?.lostRecords ?? 0;
+  const quotaReadings = prefix?.quotaReadings.slice() ?? [];
 
   for await (const line of boundedJsonlLines(path, (start) => {
     if (mayCarryUsage(start)) lostRecords += 1;
-  })) {
+  }, previous?.size ?? 0, size)) {
     if (!TOKEN_EVENT_PATTERN.test(line)) continue;
     let event;
     try {
@@ -335,7 +335,7 @@ async function readTokenCountRecords(path) {
       model,
     });
   }
-  return { rolloutId, parentRolloutId, records, lostRecords, quotaReadings };
+  return { rolloutId, parentRolloutId, inheritedCounter, model, records, lostRecords, quotaReadings };
 }
 
 function cumulativeStateKey(record) {
@@ -783,8 +783,8 @@ export async function estimateCodexSessionLogTokenEstimates(
   const seenDirs = new Set();
   for (const folder of ["sessions", "archived_sessions"]) for await (const path of jsonlFiles(join(codexHome, folder), markUnreadableDir, seenDirs)) {
     try {
-      const metadata = await stat(path);
-      if (!metadata.isFile()) continue;
+      const metadata = await rolloutMetadata(path);
+      if (!metadata) continue;
       const id = rolloutIdForPath(path);
       const existing = pathsByRollout.get(id);
       if (existing) {
@@ -793,7 +793,7 @@ export async function estimateCodexSessionLogTokenEstimates(
             (!existing.endsWith(".zst") || path.endsWith(".zst")))) continue;
       }
       pathsByRollout.set(id, path);
-      statByPath.set(path, { size: metadata.size, mtimeMs: metadata.mtimeMs });
+      statByPath.set(path, metadata);
       if (metadata.mtimeMs >= fallbackSinceMs) recentPaths.push(path);
     } catch (error) {
       coverageIncomplete = true;
@@ -815,6 +815,10 @@ export async function estimateCodexSessionLogTokenEstimates(
   // pop() visits the newest file first. The original full scan still owns
   // token totals, fork accounting and the final quota, including archives.
   if (quota?.onReading) pendingPaths.sort((a, b) => statByPath.get(a).mtimeMs - statByPath.get(b).mtimeMs);
+  // An unchanged warm scan needs neither a directory listing nor hashes
+  // for the profiles it already holds in memory.
+  const disk = skipEstimates ? null : codexLogCache(env, codexHome, pathsByRollout, { readOnly: !!league });
+  let prune = !fileCache.size;
   const readRollouts = new Set();
   const visitedPaths = new Set();
   while (pendingPaths.length) {
@@ -824,24 +828,24 @@ export async function estimateCodexSessionLogTokenEstimates(
     readRollouts.add(rolloutId);
     try {
       const metadata = statByPath.get(path);
-      const cached = fileCache.get(path);
+      const cached = fileCache.get(path) ?? await disk?.load(sessionName(path), rolloutId);
       let result;
-      if (
-        cached &&
-        metadata &&
-        cached.size === metadata.size &&
-        cached.mtimeMs === metadata.mtimeMs
-      ) {
+      if (unchanged(cached, metadata)) {
         lastScanHits += 1;
+        fileCache.set(path, cached);
         result = cached.result;
       } else {
         lastScanMisses += 1;
-        result = await readTokenCountRecords(path);
-        // The size/mtime pair predates the read; if the file grew in
-        // between, the next scan's stat differs from it and re-parses. The
-        // stale direction (cache hit on changed content) cannot happen.
-        if (metadata) {
-          fileCache.set(path, { ...metadata, result });
+        const prefix = await canResume(path, metadata, cached) ? cached : null;
+        result = await readTokenCountRecords(path, metadata.size, prefix);
+        const next = await checkpoint(path, metadata, result);
+        if (next) {
+          fileCache.set(path, next);
+          if (!league) await disk?.save(sessionName(path), next);
+        } else {
+          // A growing file was read only as far as the initial stat. The
+          // next round will retry from the previous stable checkpoint.
+          fileCache.delete(path);
         }
       }
       visitedPaths.add(path);
@@ -887,8 +891,12 @@ export async function estimateCodexSessionLogTokenEstimates(
   // window without a fork child referencing them, or deleted) so cache
   // memory stays bounded by the reporting window.
   for (const path of fileCache.keys()) {
-    if (!visitedPaths.has(path)) fileCache.delete(path);
+    if (!visitedPaths.has(path)) {
+      prune = true;
+      fileCache.delete(path);
+    }
   }
+  if (prune && !league && !coverageIncomplete) await disk?.prune([...visitedPaths].map(sessionName));
   lastScanFiles = fileCache.size;
   if (skipEstimates) return [];
   const firstRecordByRollout = new Map();

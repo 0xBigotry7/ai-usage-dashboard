@@ -297,7 +297,7 @@ settings. With it off, BurnRings reads only local files for provider data.
 
 On startup the primary Codex account can show a recent local quota before
 the seven-day token totals are ready. The app checks for late cards using
-local reads only.
+local reads only. A [local cache](../../docs/configuration.md#incremental-codex-scans) keeps parsed Codex counters across updates.
 
 In Default or Hybrid mode the default AGY and Grok accounts can use a
 configured official CLI once a native reading is eight minutes old. This
