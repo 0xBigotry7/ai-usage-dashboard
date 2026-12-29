@@ -206,10 +206,11 @@ async function readProviders(session, config) {
       .map(cloneRemoteProvider);
     return { providers, error: null };
   } catch (error) {
+    const detail = redactCloudError(error);
     const providers = session.lastGood.map((provider) => ({
       ...provider,
       source: `${provider.source} · last good data`,
-      message: `Remote snapshot temporarily unavailable; showing last good data. ${redactCloudError(error)}`,
+      message: `Remote snapshot temporarily unavailable; showing last good data.${detail ? ` ${detail}` : ""}`,
     }));
     return { providers, error };
   }

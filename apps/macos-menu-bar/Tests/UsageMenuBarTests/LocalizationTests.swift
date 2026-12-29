@@ -218,6 +218,7 @@ final class LocalizationTests: XCTestCase {
             "cloud-sync.mjs", "codex-app-server.mjs",
             "burn-rate.mjs", "collector-lock.mjs", "exchange-rates.mjs",
             "exporter.mjs", "fleet-merge.mjs", "pricing.mjs", "subscriptions.mjs",
+            "log-cache.mjs", "codex-log-cache.mjs",
         ]
         // How a count was made (`assumption`), which the app does not show.
         let assumptions = ["Counts ", "Estimated as ", "Past-7-day "]
@@ -231,6 +232,7 @@ final class LocalizationTests: XCTestCase {
             // Replaced by the source's sign-in message, or kept in the collector.
             "Missing GITHUB_COPILOT_TOKEN or GITHUB_COPILOT_USERNAME", "Missing long-lived Kimi Code API key",
             "not a plain HTTPS address", "no reading", "Zstandard unavailable", "Rollout exceeds 2 GiB",
+            "Expected a regular log file", "Expected a regular WAL file", "Reading the hosted dashboard",
             "Unsupported extra CLI source: %@",
             // Answers to the Muse form on the web.
             "Free weekly remaining must be a percentage from 0 to 100.",
