@@ -162,6 +162,10 @@ beside it while the dashboard installed from npm is running.
 
 ## Several accounts of one source
 
+For Codex, the default setup also looks for separate local homes such as
+`~/.codex-work`. Each detected home with usable session counters gets a
+numbered card. Switching sign-ins inside one folder leaves one set of logs.
+
 A source's accounts share one place in the row. The card in front is read as
 usual, and the others show their top edge behind it. Point at an edge to see
 which account it is, and click to bring it to the front. A number on the

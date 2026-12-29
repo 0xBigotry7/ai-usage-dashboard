@@ -610,6 +610,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs, [listed above](#documented-api-adapters) |
 | `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
+| `USAGE_HUB_CODEX_DISCOVER_PROFILES` | local collector | Set to `off` to skip automatic discovery of additional Codex homes |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |
 | `KIMI_CODE_HOME` | local collector | Optional Kimi data directory |
 | `GROK_HOME` | local collector | Optional Grok data directory, which holds its sign-in |
@@ -696,10 +697,30 @@ the hosted database.
 
 ### Several accounts of one source
 
-A source can have more than one account on the same Mac. Each extra account is
-signed in through its own copy of the vendor's tool, or has its own key; the
-collector only points the tool at the right folder. There is no editor for
-this in the app yet, so quit the app and add the accounts to
+**Automatic Codex discovery.** With the default `~/.codex` home and local
+estimates enabled, BurnRings also checks these common layouts for independent
+homes on the same device.
+
+- `~/.codex-*` and `~/.codex_*`
+- One level under `~/.codex/profiles/`, `~/.codex/accounts/` and `~/.codex-homes/`
+
+A candidate needs a regular `auth.json` or `config.toml` and a local
+`sessions/` or `archived_sessions/` directory. The detector checks file
+metadata only. It skips symlinks and common backup names, checks up to
+32 candidates and adds up to eight extra homes. It does not edit settings.
+The overview shows a numbered card when a discovered home has usable log
+data. The primary and explicitly configured homes take priority for copied
+rollouts. These extra cards use passive log readings even with queries enabled.
+
+Switching logins within one home leaves shared logs. A named
+[Codex configuration profile](https://developers.openai.com/codex/config-advanced)
+alone does not provide a separate usage history. Use independent homes for
+separate totals. A nondefault primary `CODEX_HOME` or
+`USAGE_HUB_CODEX_DISCOVER_PROFILES=off` disables the search. Manually
+configured accounts still work.
+
+**Manual setup.** To name an account, use a different folder layout or set
+up another provider, quit the app and add the accounts to
 `~/.usage-hub/desktop-connections.json`:
 
 ```json

@@ -1,3 +1,4 @@
+import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { networkPolicy } from '../network-policy.mjs';
 import {
   allowsLogSource, canSaveReport, clearHistory, completeFrom, logReaderEnabled,
@@ -468,7 +469,8 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   try {
     const source = path.split('/')[1];
     const configSource = source === 'opencode' ? 'opencode-local' : source;
-    const desktop = await readDesktopPreferences();
+    let desktop = await readDesktopPreferences();
+    if (source === 'codex') desktop = await withLocalCodexProfiles(desktop, process.env);
     const settings = sourceConfiguration(configSource, desktop, process.env);
     // Every account of the source on this machine has its own logs, and its
     // own saved history beside them.
@@ -497,6 +499,8 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     const batch = req.headers['x-league-batch'];
     const selected = selectionOf(req.headers['x-league-sources']);
     if (retainedBoard && selected?.has(source) && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(batch)) {
+      // Each part must have the same profile scope as the Codex scan.
+      if (source !== 'codex' && selected.has('codex')) desktop = await withLocalCodexProfiles(desktop, process.env);
       // Only collector output may be cached. A cache error must not turn
       // a successful reading into a source error.
       await saveReportPart({ selected, all, desktop, batch, source, report, now }).catch(() => {});

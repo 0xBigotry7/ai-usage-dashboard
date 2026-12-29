@@ -13,6 +13,7 @@ import {
 } from '../cli-log-parsers.mjs';
 import { readDesktopPreferences, sourceConfiguration } from '../desktop-preferences.mjs';
 import desktopSources from '../desktop-sources.json' with { type: 'json' };
+import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { clearBoardCodexCache } from '../codex-log-cache.mjs';
 import { displayRow, forgetReport, lastReport, recordPart } from './report-cache.mjs';
 import { unread } from './titles.mjs';
@@ -322,6 +323,7 @@ export async function previewHistory(selected = [], all = false, env = process.e
   } catch {
     return preview;
   }
+  if ([...selected].includes('codex')) desktop = await withLocalCodexProfiles(desktop, env);
   const context = reportScope(selected, all, env, desktop, now);
   const saved = await lastReport(context, now);
   if (saved) return saved;
@@ -404,6 +406,7 @@ export async function runLeagueHistoryCheckpoint({
     return { skipped: 'invalid_settings', checkpointed: [], errors: [] };
   }
 
+  desktop = await withLocalCodexProfiles(desktop, env);
   const ts = typeof now === 'function' ? now() : now;
   const checkpointed = [];
   const errors = [];

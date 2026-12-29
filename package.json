@@ -33,6 +33,7 @@
     "collector/cloud-sync.mjs",
     "collector/codex-app-server.mjs",
     "collector/codex-log-cache.mjs",
+    "collector/codex-profiles.mjs",
     "collector/collection-method.mjs",
     "collector/collector-lock.mjs",
     "collector/desktop-preferences.mjs",

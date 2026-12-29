@@ -13,6 +13,7 @@ import {
   collectClaudeFableUsage,
   fableFromClaude,
 } from "./claude-code.mjs";
+import { createRolloutIndex, withLocalCodexProfiles } from "../codex-profiles.mjs";
 import { collectCodexUsage } from "./codex.mjs";
 import { collectDeepSeekBalance } from "./deepseek.mjs";
 import { collectGitHubCopilotUsage } from "./github-copilot.mjs";
@@ -39,7 +40,7 @@ import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
 import { NOT_ON_THIS_ACCOUNT } from "../shared.mjs";
 import {
-  accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, extraAccounts, withAccount,
+  accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, discoveredCodex, extraAccounts, withAccount,
 } from "../accounts.mjs";
 
 // One refresh clock per source and per extra account: when to ask next, how long
@@ -310,6 +311,7 @@ function settingsProblem(adapter, problem) {
 // source then still shows the reading it gave before.
 const shown = new Map();
 let order = [];
+let collectionRound = 0;
 
 export function shownLocalProviders() {
   return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
@@ -320,13 +322,14 @@ export function shownLocalProviders() {
 export function pendingCodexQuota(desktop) {
   const card = coordinators.get("codex")?.pendingQuota;
   if (!card || shown.has("codex")) return null;
-  return extraAccounts("codex", desktop).length
+  return extraAccounts("codex", desktop).length || order.some(id => id.startsWith("codex--"))
     ? withAccount(card, 1, defaultAlias("codex", desktop)) : card;
 }
 
 // Resolves once every source has answered. `onProgress` is called as each
 // one does, for a caller that will not wait that long.
 export async function collectLocalProviders(env = process.env, options = {}) {
+  const round = ++collectionRound;
   // Apply restrictions before discovery, extra accounts and refresh scheduling.
   // Passive mode is closed to new network adapters by default.
   const allow = Array.isArray(options.limitProviders) ? new Set(options.limitProviders) : null;
@@ -336,6 +339,14 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     !disabled?.has(adapter.id) && !disabled?.has(accountOwner(adapter.id)) &&
     (!options.quotaOnly || !adapter.logsOnly) &&
     (!options.passiveOnly || adapter.localOnly || adapter.canQuery));
+  const selected = parseProviderList(env, "USAGE_HUB_PROVIDERS");
+  if (!options.quotaOnly && (!selected || selected.has("codex")) && adapters.some(adapter => adapter.id === "codex")) {
+    options = { ...options, desktop: await withLocalCodexProfiles(options.desktop, env) };
+    // A newer round can disable a source while directories are being listed.
+    if (round !== collectionRound) return [];
+  }
+  const registerRollouts = extraAccounts("codex", options.desktop).some(account => account[discoveredCodex])
+    ? createRolloutIndex() : null;
   const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
   const runs = new Map();
   // Each run has its own refresh clock, so one account backing off never
@@ -387,12 +398,13 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     }
     // Only active attempts use the retry/backoff clock. A new local reading
     // must be visible on the next cycle, including during an outage.
+    const finish = adapter.id === "codex" && registerRollouts ? registerRollouts(sourceEnv, cache) : null;
     return collectByMethod(adapter, method, sourceEnv, (activeEnv) => {
       // The user may have switched the account off or replaced its profile
       // while a local file was being read. Never start the old query then.
-      if (coordinators.get(clockId) !== cache) return [];
+      if (round !== collectionRound || coordinators.get(clockId) !== cache) return [];
       return cache.coordinator.collect([adapter], activeEnv, options);
-    }, options.now ?? Date.now(), extra, cache);
+    }, options.now ?? Date.now(), extra, cache).finally(finish);
   }
   for (const adapter of adapters) {
     const source = sourceConfiguration(adapter.id, options.desktop, env);
@@ -417,7 +429,9 @@ export async function collectLocalProviders(env = process.env, options = {}) {
         coordinators.delete(clockId);
         runs.set(clockId, Promise.resolve([asAccountCard(settingsProblem(adapter, own.problem), account)]));
       } else if (own.mode !== "off") {
-        runs.set(clockId, run(adapter, clockId, own).then(cards => cards.map(card => asAccountCard(card, account))));
+        runs.set(clockId, run(adapter, clockId, own).then(cards => cards
+          .filter(card => !account[discoveredCodex] || card.state === "ready")
+          .map(card => asAccountCard(card, account))));
       }
     }
   }

@@ -1,8 +1,10 @@
 import * as zlib from "node:zlib";
 import { createReadStream } from "node:fs";
-import { opendir, realpath, stat } from "node:fs/promises";
+import { lstat, opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { discoveredCodex } from "./accounts.mjs";
+import { claimCodexRollouts } from "./codex-profiles.mjs";
 import { boardCodexLogCache, codexLogCache } from "./codex-log-cache.mjs";
 import { canResume, checkpoint, rolloutMetadata, sharedFileReader, unchanged } from "./log-cache.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
@@ -61,10 +63,15 @@ const INHERITED_COUNTER_RATIO = 3;
 
 // Session subfolders can be symlinks; resolve realpath so symlink cycles never
 // loop forever, and report unreadable directories instead of aborting the scan.
-async function* jsonlFiles(directory, onError, seen = new Set()) {
+async function* jsonlFiles(directory, onError, seen = new Set(), device) {
   let entries;
   try {
+    if (device !== undefined) {
+      const info = await lstat(directory);
+      if (!info.isDirectory() || info.dev !== device) return;
+    }
     const real = await realpath(directory);
+    if (device !== undefined && real !== directory) return;
     if (seen.has(real)) return;
     seen.add(real);
     entries = await opendir(directory);
@@ -75,13 +82,14 @@ async function* jsonlFiles(directory, onError, seen = new Set()) {
 
   for await (const entry of entries) {
     const path = join(directory, entry.name);
+    if (device !== undefined && entry.isSymbolicLink()) continue;
     const isRolloutName = /\.jsonl(?:\.zst)?$/.test(entry.name);
     const linkedFolder =
       entry.isSymbolicLink() &&
       !isRolloutName &&
       (await stat(path).catch(() => null))?.isDirectory();
     if (entry.isDirectory() || linkedFolder) {
-      yield* jsonlFiles(path, onError, seen);
+      yield* jsonlFiles(path, onError, seen, device);
     } else if ((entry.isFile() || entry.isSymbolicLink()) && isRolloutName) {
       yield path;
     }
@@ -785,7 +793,14 @@ export async function estimateCodexSessionLogTokenEstimates(
     coverageIncomplete = true;
   };
   const seenDirs = new Set();
-  for (const folder of ["sessions", "archived_sessions"]) for await (const path of jsonlFiles(join(codexHome, folder), markUnreadableDir, seenDirs)) {
+  // Only explicitly configured roots can opt into following linked logs.
+  let device;
+  if (env[discoveredCodex]) {
+    const root = await lstat(codexHome).catch(() => null);
+    if (!root?.isDirectory() || await realpath(codexHome).catch(() => null) !== codexHome) return [];
+    device = root.dev;
+  }
+  for (const folder of ["sessions", "archived_sessions"]) for await (const path of jsonlFiles(join(codexHome, folder), markUnreadableDir, seenDirs, device)) {
     try {
       const metadata = await rolloutMetadata(path);
       if (!metadata) continue;
@@ -808,6 +823,8 @@ export async function estimateCodexSessionLogTokenEstimates(
       }
     }
   }
+
+  if (!league && env[claimCodexRollouts]) await env[claimCodexRollouts](pathsByRollout);
 
   // Recent fork files can replay an ancestor's token history with rewritten
   // timestamps. Load referenced ancestors even when their file mtime is older

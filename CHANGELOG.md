@@ -13,6 +13,11 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- BurnRings can find additional Codex homes on one device. The overview
+  reads each discovered profile passively and gives existing accounts
+  priority for copied sessions. BurnBoard combines matching sessions once.
+  Set `USAGE_HUB_CODEX_DISCOVER_PROFILES=off` to use only configured homes.
+
 - With daily counters enabled, BurnBoard restores the last finished report
   while it refreshes the selected tools. Interrupting a read leaves that
   report intact. Older Codex archives reuse a separate counts-only cache

@@ -189,6 +189,16 @@ A provider's own words, such as an error message, are free text, so they are
 cleaned before they leave this machine: `collector/outbound-snapshot.mjs`
 replaces local paths with `[path]` and email addresses with `[account]`.
 
+### Additional Codex homes
+
+[Automatic discovery](configuration.md#several-accounts-of-one-source)
+checks a bounded set of local directory entries. For discovered profiles,
+the collector reads log counters without opening sign-in files, running a CLI
+or querying the provider. These profiles have no automatic quota publishing
+or managed history sync. Their totals can appear in local exports and a
+BurnBoard report you choose to share. Disable discovery with
+`USAGE_HUB_CODEX_DISCOVER_PROFILES=off` to restrict reads to configured homes.
+
 ## Provider endpoint risk
 
 Three adapters can call endpoints observed in official clients:

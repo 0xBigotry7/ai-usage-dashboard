@@ -8,6 +8,12 @@ Open **BurnBoard** in the web dashboard or the Mac sidebar. BurnBoard reads sele
 
 ## Explore BurnBoard
 
+Selecting Codex includes [separate local Codex homes](configuration.md#several-accounts-of-one-source).
+The overview shows qualifying profiles separately. BurnBoard groups their
+counts under Codex and merges matching daily session fingerprints. A change
+to the set of homes invalidates the previous combined preview. Shared logs
+from accounts used in the same folder cannot be separated reliably.
+
 With daily counters saved, **Token usage** and **History** show the last completed report for the same tools, profiles and history range while local logs refresh. Without saved counters, the first tool with results can appear before the others finish. The report updates in place and keeps the selected tab and date range. Previews stay on this device and cannot be shared or submitted. If you deselect every tool, BurnBoard waits for a new selection.
 
 - **Mac**. In **Settings → Sync & Privacy**, select **Live Feeds** or **Cloud Sync** to reveal **Show BurnBoard in sidebar**. Open **BurnBoard** to read the enabled sources. Use **Cards & settings** to change the selection. Returning within a minute reuses the last report. Importing device reports protects them from automatic replacement. **Local Only** hides the online features.
@@ -91,7 +97,7 @@ The manual checkbox does not schedule background reads. CLI operators can separa
 - League can stream Codex `.jsonl.zst` archives with [Node's native Zstandard reader](https://nodejs.org/api/zlib.html#zlibcreatezstddecompressoptions) on Node 22.15+, 23.8+ or newer major releases. No unpacked files are written. Unsupported or corrupt archives, decoded files over 2 GiB, records with an impossible token count and lines over 4 MB that may have carried usage make coverage partial. A line that long in a record that cannot hold usage, such as a pasted image or a tool's output, does not.
 - Each source and log root has a separate checkpoint. Repeated scans keep the larger reading per UTC day, source, session fingerprint and model. Missing or reduced readings show **Saved** in History and block submission of the incomplete scan. Changed session identities or model attribution can still skew totals. To accept a downward correction, first check that original records still exist, delete the saved history for that source and rescan.
 - Each write uses a temporary file, flush and atomic rename with a checksummed backup on the same disk. Two invalid copies fail closed. A checkpoint accepts up to 100,000 rows per source. Back up the directory privately for protection against disk failure.
-- Uncheck retention to bypass saved data for the scan. Use **Clear view** on the Mac or **Clear displayed reports** on the web to clear the report and deselect the sources. BurnBoard remembers an empty selection. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. This leaves original logs, downloaded boards, exports and previously shared scores alone.
+- Uncheck retention to bypass saved data for the scan. Use **Clear view** on the Mac or **Clear displayed reports** on the web to clear the report and deselect the sources. BurnBoard remembers an empty selection. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. To include an automatically discovered Codex home in a deletion, keep that home present and discovery enabled until the deletion finishes. This leaves original logs, downloaded boards, exports and previously shared scores alone.
 
 ## Local reconciliation
 

@@ -1,6 +1,7 @@
 // A local calendar month, unlike the UTC periods used on the public board.
 // Reuse the dashboard parse cache. No League history, CLI, vendor request or import.
 import { accountEnvironment, accountSettings, extraAccounts, splitAccountId } from '../accounts.mjs';
+import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
 import { merge, priceRow, sources } from './stats.mjs';
@@ -78,6 +79,9 @@ export function createMonthReader(scan) {
     const today = toLocalCalendarDate(now);
     const date = new Date(now);
     const since = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+    if (desktop && providers.some(card => card.id?.startsWith('codex--'))) {
+      desktop = await withLocalCodexProfiles(desktop, env);
+    }
     const groups = groupAccounts(providers, desktop, env);
     for (const source of cache.keys()) if (!groups.has(source)) cache.delete(source);
     const usageByProviderUsd = {}, incompleteProviders = [], historyPoints = [];
