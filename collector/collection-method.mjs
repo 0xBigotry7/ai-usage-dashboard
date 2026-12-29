@@ -32,9 +32,9 @@ async function snapshot(path, maxSize = 256 * 1024) {
 
 // A desktop cache or the default status line cannot identify an extra
 // account. Extra AGY accounts must supply their own snapshot path.
-async function localReading(id, env, now, extraAccount) {
+async function localReading(id, env, now, extraAccount, preview) {
   switch (id) {
-    case "codex": return readCodexSessionQuota(env, now);
+    case "codex": return readCodexSessionQuota(env, now, preview);
     case "claude": return readClaudeStatusLine(env, now);
     case "grok":
       if (extraAccount || !defaultGrokHome(env)) return null;
@@ -118,7 +118,7 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const activeEnv = adapter.id === "claude" ? { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "" } : env;
   if (method === "active") return active(activeEnv);
 
-  const local = await localReading(adapter.id, env, now, extraAccount).catch(() => null);
+  const local = await localReading(adapter.id, env, now, extraAccount, cache.preview).catch(() => null);
   const windows = liveWindows(local, now);
   let reading = windows.length ? { ...local, windows } : null;
   // A log can count tokens without reporting a quota. This alone must

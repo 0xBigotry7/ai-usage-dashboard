@@ -13,7 +13,7 @@ import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { hostname } from "node:os";
-import { collectLocalProviders, shownLocalProviders } from "./providers/index.mjs";
+import { collectLocalProviders, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
 import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
@@ -122,6 +122,7 @@ let latest = {
 // last answered. A source that lands after its round is published with these.
 let desktop;
 let push = null;
+let firstRound = true;
 let refreshPromise = null;
 let refreshIsForced = false;
 // Why the last reading could not be stored, so that a database which stays
@@ -594,6 +595,7 @@ async function refresh({ forceLocal = false } = {}) {
     await cloudRead.run(process.env, { force: forceLocal, background: true });
     let published = false;
     const round = collectLocalProviders(process.env, {
+      previewQuota: firstRound,
       passiveOnly: !networkPolicy().vendors,
       force: forceLocal,
       desktop,
@@ -608,6 +610,8 @@ async function refresh({ forceLocal = false } = {}) {
         return false;
       },
     );
+    // The three-second publication deadline does not end the first scan.
+    if (firstRound) void settled.then(() => { firstRound = false; });
     let waitTimer;
     const complete = await Promise.race([
       settled,
@@ -723,7 +727,17 @@ const LOCAL_PEERS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 // Project remote cards only at the local display boundary. Never save, price,
 // export or re-upload those observations as readings from this machine.
 async function displaySnapshot(prefs = desktop) {
-  const snapshot = latest;
+  let snapshot = latest;
+  if (prefs && (firstRound || cloudRead.initializing)) {
+    const card = firstRound && pendingCodexQuota(prefs);
+    const preview = card && accountCards([card], [], prefs)[0];
+    const include = preview && !latest.providers.some(p => p.id === preview.id);
+    snapshot = {
+      ...latest,
+      collector: { ...latest.collector, initializing: true },
+      ...(include ? { providers: [...withGauges([preview]), ...latest.providers] } : {}),
+    };
+  }
   if (!prefs || !networkPolicy().cloud) return snapshot;
   const local = fleetStore.withAgentQuotas(snapshot.providers, Date.now(), prefs);
   const providers = await cloudSync.withRemoteQuotas(local, Date.now(), prefs);

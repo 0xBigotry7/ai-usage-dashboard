@@ -100,6 +100,7 @@ export function cloudChannel(label, action, {
   let running = false;
   return {
     status,
+    get running() { return running; },
     async run({ force = false } = {}, ...details) {
       const start = now();
       if (running || start < notBefore) return;

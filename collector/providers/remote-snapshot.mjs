@@ -256,6 +256,7 @@ export function createRemoteSnapshotReader({ onChange, ...options } = {}) {
   return {
     clear,
     get providers() { return current?.result.providers ?? []; },
+    get initializing() { return Boolean(current?.channel.running && !current.channel.status.okAt && !current.channel.status.error); },
     get status() { return current?.channel.status ?? { okAt: null, error: null }; },
     async run(env = process.env, { force = false, background = false } = {}) {
       const check = ++revision;

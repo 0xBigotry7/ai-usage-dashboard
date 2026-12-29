@@ -13,6 +13,9 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- At startup a recent Codex quota can appear before the seven-day token scan
+  finishes. The Mac app and local web dashboard check for late cards without
+  waiting a full minute or asking providers a second time.
 - Hosted dashboard reads recover sooner from network outages and intermittent
   denials. Switching the viewer discards cached cards, cookies and late replies.
   Server retry deadlines survive manual refreshes.

@@ -812,6 +812,9 @@ export async function estimateCodexSessionLogTokenEstimates(
   lastScanHits = 0;
   lastScanMisses = 0;
   const pendingPaths = recentPaths.filter(path => pathsByRollout.get(rolloutIdForPath(path)) === path);
+  // pop() visits the newest file first. The original full scan still owns
+  // token totals, fork accounting and the final quota, including archives.
+  if (quota?.onReading) pendingPaths.sort((a, b) => statByPath.get(a).mtimeMs - statByPath.get(b).mtimeMs);
   const readRollouts = new Set();
   const visitedPaths = new Set();
   while (pendingPaths.length) {
@@ -852,6 +855,7 @@ export async function estimateCodexSessionLogTokenEstimates(
         }
         if (best && (!quota.latest || best.timestamp > quota.latest.timestamp)) {
           quota.latest = best;
+          if (best.timestamp >= now - 10 * 60_000) quota.onReading?.(best);
         }
       }
       for (const record of result.records) records.push(record);

@@ -59,10 +59,8 @@ const READ_TIMEOUT_MS = 15_000;
 const REFRESH_TIMEOUT_MS = 60_000;
 
 export const REFRESH_SECONDS = 60;
-// The collector may not be up yet when the page opens, and it answers before
-// its first round of reads is done, with an empty list. A hosted copy may be
-// open before the first upload. Look again soon rather than leave the page
-// blank until the next poll, but not for ever.
+// The collector may still be starting or have only some of its first
+// readings. A hosted copy may be open before the first upload.
 const STARTING_RETRY_MS = 2_000;
 const STARTING_RETRIES = 30;
 // A collector that stopped answering is usually back within seconds: it was
@@ -78,7 +76,7 @@ export function nextPollDelay({
 }: {
   /** No finished round of readings is held. */
   waiting: boolean;
-  /** Loads in a row that brought none. */
+  /** Consecutive loads without a completed round, including partial replies. */
   emptyLoads: number;
   failed: boolean;
   local: boolean;

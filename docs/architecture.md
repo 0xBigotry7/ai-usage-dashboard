@@ -167,6 +167,20 @@ connection problem from an upstream device that has stopped sampling.
 These timings apply to hosted dashboard reads. Hourly Cloud Sync, uploads
 and each provider's polling schedule have separate clocks.
 
+### First round
+
+The local collector can publish available cards after three seconds while
+other reads finish. A loopback snapshot with `collector.initializing: true`
+tells the Mac app and browser to keep those cards visible and check for
+arrivals with a bounded series of GETs. These requests never start another
+provider query. A missing flag keeps the behavior of older collectors.
+
+During the first local Codex scan the primary account can show a quota event
+from the last ten minutes. The scanner visits recently modified files first,
+selects by event time, and still processes older files and fork parents.
+This preview is added only to local display responses. The complete result
+supplies history, token totals, exports and uploads.
+
 ### Token estimators
 
 The normalized provider object can contain `tokenEstimates[]`.

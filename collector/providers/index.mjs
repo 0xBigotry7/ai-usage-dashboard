@@ -315,6 +315,15 @@ export function shownLocalProviders() {
   return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
 }
 
+// This view is only for loopback clients. History, exports and uploads use
+// shownLocalProviders(), which never contains a partially scanned result.
+export function pendingCodexQuota(desktop) {
+  const card = coordinators.get("codex")?.pendingQuota;
+  if (!card || shown.has("codex")) return null;
+  return extraAccounts("codex", desktop).length
+    ? withAccount(card, 1, defaultAlias("codex", desktop)) : card;
+}
+
 // Resolves once every source has answered. `onProgress` is called as each
 // one does, for a caller that will not wait that long.
 export async function collectLocalProviders(env = process.env, options = {}) {
@@ -373,6 +382,9 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       // Read with other settings, perhaps from another account.
       shown.delete(clockId);
     }
+    if (clockId === "codex" && !shown.has(clockId) && options.previewQuota) {
+      cache.preview = card => { cache.pendingQuota = card; };
+    }
     // Only active attempts use the retry/backoff clock. A new local reading
     // must be visible on the next cycle, including during an outage.
     return collectByMethod(adapter, method, sourceEnv, (activeEnv) => {
@@ -421,6 +433,10 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     const cards = await answer;
     // The settings changed while this was on its way: it answers the old ones.
     if (coordinators.get(clockId) !== clock) return;
+    if (clock?.preview) {
+      delete clock.preview;
+      delete clock.pendingQuota;
+    }
     shown.set(clockId, cards);
     options.onProgress?.();
   }));

@@ -134,13 +134,15 @@ export type ProviderReading = {
 
 export type UsagePayload = {
   desktopShortcuts?: { gemini?: boolean; muse?: boolean };
-  /** Null while the collector is still on its first round after starting. */
+  /** Null until the collector publishes its first snapshot. */
   generatedAt: string | null;
   collector: {
     host?: string;
     version: string;
     state: "online" | "attention" | "starting" | "error";
     startedAt: string | null;
+    /** Local collectors may publish some providers before all have answered. */
+    initializing?: boolean;
     /** With `error`: why the collector reads no source. */
     message?: string;
   };
