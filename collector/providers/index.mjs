@@ -363,9 +363,12 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       if (extra || method === "hybrid") return Promise.resolve([]);
     }
     revision = `${revision}:${method}`;
+    // The default AGY and Grok caches live under HOME even with no
+    // explicit profile path in the desktop settings.
+    const home = !extra && (adapter.id === "antigravity" || adapter.id === "grok") ? sourceEnv.HOME : undefined;
     let cache = coordinators.get(clockId);
-    if (cache?.revision !== revision) {
-      cache = { revision, coordinator: createProviderRefreshCoordinator({ sleptSince: sleepWatch.sleptSince }) };
+    if (cache?.revision !== revision || cache.home !== home) {
+      cache = { revision, home, coordinator: createProviderRefreshCoordinator({ sleptSince: sleepWatch.sleptSince }) };
       coordinators.set(clockId, cache);
       // Read with other settings, perhaps from another account.
       shown.delete(clockId);
@@ -377,7 +380,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       // while a local file was being read. Never start the old query then.
       if (coordinators.get(clockId) !== cache) return [];
       return cache.coordinator.collect([adapter], activeEnv, options);
-    }, options.now ?? Date.now(), extra);
+    }, options.now ?? Date.now(), extra, cache);
   }
   for (const adapter of adapters) {
     const source = sourceConfiguration(adapter.id, options.desktop, env);

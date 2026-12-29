@@ -1,20 +1,14 @@
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CLOUD_TIMEOUT_MS } from "../cloud-channel.mjs";
+import { cloudChannel, CLOUD_TIMEOUT_MS, redactCloudError, ViewerHttpError } from "../cloud-channel.mjs";
+import { networkPolicy } from "../network-policy.mjs";
 import { isSafeHeaderValue, readBoundedText } from "../provider-refresh.mjs";
 
 // Reads back what other machines pushed to the hosted dashboard, so this one can
 // show it next to its own sources. It signs in as a viewer, with the same code a
 // person would type, and never sees a provider credential.
-
-// Kept between cycles: signing in every minute would be wasteful, and the last
-// good answer bridges an outage. Both belong to the dashboard they came from:
-// when USAGE_HUB_CLOUD_URL changes, the session is not sent to the new address
-// and the old dashboard's cards do not stand in for the new one's.
-let sessionKey = null;
-let sessionCookie = null;
-let lastProviders = [];
 
 const MAX_VIEW_CODE_BYTES = 4_096;
 const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
@@ -23,14 +17,14 @@ const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
 // One limit for the whole exchange. A timer cleared as soon as the headers are
 // in would leave a stalled body holding up every other source's refresh.
 // Redirects are never followed so view codes and session cookies cannot leak.
-import { networkPolicy } from "../network-policy.mjs";
-function timedFetch(url, options) {
+function timedFetch(url, options, signal) {
+  signal.throwIfAborted();
   if (!networkPolicy().cloud) throw new Error("offline");
   return fetch(url, {
     ...options,
     redirect: "manual",
     cache: "no-store",
-    signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(CLOUD_TIMEOUT_MS)]),
   });
 }
 
@@ -70,9 +64,7 @@ async function readViewCode(viewCodePath) {
     if (error?.code === "ENOENT") {
       throw new Error("No dashboard view code found on this machine");
     }
-    if (error?.code === "EACCES" || error?.code === "EPERM" || error?.code === "EISDIR") {
-      throw new Error("Dashboard view code file could not be read");
-    }
+    if (error?.code) throw new Error("Dashboard view code file could not be read");
     throw error;
   }
 }
@@ -100,43 +92,39 @@ function extractSessionCookie(headers) {
   return pairs.length ? pairs.join("; ") : null;
 }
 
-async function login(origin, viewCodePath) {
-  const code = await readViewCode(viewCodePath);
+async function login(origin, code, signal) {
   const response = await timedFetch(`${origin}/api/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code }),
-  });
+  }, signal);
   await response.body?.cancel?.().catch(() => {});
-  if (response.status >= 300 && response.status < 400) {
-    throw new Error(`Cloud view-code verification returned HTTP ${response.status}`);
-  }
-  if (!response.ok) {
-    throw new Error(
-      `Cloud view-code verification returned HTTP ${response.status}`,
-    );
-  }
+  if (!response.ok) throw new ViewerHttpError(response, "login");
   const cookie = extractSessionCookie(response.headers);
   if (!cookie) throw new Error("Cloud did not return a viewer session");
-  sessionCookie = cookie;
+  return cookie;
 }
 
-async function fetchSnapshot(origin, viewCodePath) {
-  if (!sessionCookie) await login(origin, viewCodePath);
-  let response = await timedFetch(`${origin}/api/usage`, {
-    headers: { Cookie: sessionCookie },
-  });
-  if (response.status === 401) {
+async function fetchSnapshot(session, origin, code) {
+  const { signal } = session.controller;
+  const read = () => timedFetch(`${origin}/api/usage`, {
+    headers: { Cookie: session.cookie },
+  }, signal);
+  session.cookie ??= await login(origin, code, signal);
+  let response = await read();
+  // Only an explicit session expiry can trigger one viewer login. A 403
+  // must never invalidate a provider login or start a sign-in loop.
+  if (response.status === 401 && response.headers.get("cf-mitigated") !== "challenge") {
     await response.body?.cancel?.().catch(() => {});
-    sessionCookie = null;
-    await login(origin, viewCodePath);
-    response = await timedFetch(`${origin}/api/usage`, {
-      headers: { Cookie: sessionCookie },
-    });
+    session.cookie = null;
+    if (response.headers.has("retry-after")) throw new ViewerHttpError(response, "read");
+    session.cookie = await login(origin, code, signal);
+    response = await read();
   }
   if (!response.ok) {
     await response.body?.cancel?.().catch(() => {});
-    throw new Error(`Cloud snapshot returned HTTP ${response.status}`);
+    if (response.status === 401) session.cookie = null;
+    throw new ViewerHttpError(response, "read");
   }
   const text = await readBoundedText(response, MAX_SNAPSHOT_BYTES);
   let snapshot;
@@ -187,22 +175,26 @@ function cloneRemoteProvider(provider) {
   };
 }
 
-// The cards to show and, when the hosted dashboard could not be read, why.
-// The caller tells that failure apart from a dashboard with no other machine.
-export async function collectRemoteSnapshotProviders(env = process.env) {
-  if (!env.USAGE_HUB_CLOUD_URL?.trim()) return { providers: [], error: null };
+// The viewer session, its readings and its retry clock must change together.
+// Check even while backing off: the code can be replaced at the same path.
+async function viewerConfig(env) {
+  if (!networkPolicy().cloud || !env.USAGE_HUB_CLOUD_URL?.trim()) return null;
   try {
     const origin = safeOrigin(env.USAGE_HUB_CLOUD_URL.trim());
-    const viewCodePath =
-      env.USAGE_HUB_VIEW_CODE_FILE?.trim() ||
+    const path = env.USAGE_HUB_VIEW_CODE_FILE?.trim() ||
       join(homedir(), ".usage-hub", "view-code");
-    const nextKey = `${origin}\0${viewCodePath}`;
-    if (nextKey !== sessionKey) {
-      sessionKey = nextKey;
-      sessionCookie = null;
-      lastProviders = [];
-    }
-    const snapshot = await fetchSnapshot(origin, viewCodePath);
+    const code = await readViewCode(path);
+    const digest = createHash("sha256").update(code).digest("hex");
+    return { origin, code, key: `${origin}\0${path}\0${digest}` };
+  } catch (error) {
+    return { key: null, error };
+  }
+}
+
+async function readProviders(session, config) {
+  try {
+    if (config.error) throw config.error;
+    const snapshot = await fetchSnapshot(session, config.origin, config.code);
     const providers = snapshot.providers
       .filter(
         (provider) =>
@@ -212,18 +204,76 @@ export async function collectRemoteSnapshotProviders(env = process.env) {
           !FORBIDDEN_IDS.has(provider.id.trim()),
       )
       .map(cloneRemoteProvider);
-    lastProviders = providers;
     return { providers, error: null };
   } catch (error) {
-    return {
-      providers: lastProviders.map((provider) => ({
-        ...provider,
-        source: `${provider.source} · last good data`,
-        message: `Remote snapshot temporarily unavailable; showing last good data.${
-          error?.message ? ` ${error.message}` : ""
-        }`,
-      })),
-      error,
-    };
+    const providers = session.lastGood.map((provider) => ({
+      ...provider,
+      source: `${provider.source} · last good data`,
+      message: `Remote snapshot temporarily unavailable; showing last good data. ${redactCloudError(error)}`,
+    }));
+    return { providers, error };
   }
+}
+
+export function createRemoteSnapshotReader({ onChange, ...options } = {}) {
+  let current;
+  let revision = 0;
+  function clear() {
+    revision += 1;
+    current?.controller.abort();
+    current = null;
+  }
+  function start(key) {
+    const session = {
+      key, controller: new AbortController(), lastGood: [],
+      result: { providers: [], error: null },
+    };
+    session.channel = cloudChannel("Reading the hosted dashboard", async (env, config) => {
+      const result = await readProviders(session, config);
+      if (session !== current) return;
+      // The file may have changed during a slow request, before the next poll.
+      const latest = await viewerConfig(env);
+      if (session !== current) return;
+      if (!latest || latest.key !== session.key || !networkPolicy().cloud) {
+        clear();
+        return;
+      }
+      session.result = result;
+      if (result.error) throw result.error;
+      session.lastGood = result.providers;
+    }, { ...options, viewer: true });
+    return session;
+  }
+
+  async function read(session, env, config, force) {
+    const attempted = await session.channel.run({ force }, env, config);
+    if (attempted && (!current || session === current)) {
+      await onChange?.(current?.result.providers ?? []);
+    }
+    if (session === current) return session.result;
+  }
+
+  return {
+    clear,
+    get providers() { return current?.result.providers ?? []; },
+    get status() { return current?.channel.status ?? { okAt: null, error: null }; },
+    async run(env = process.env, { force = false, background = false } = {}) {
+      const check = ++revision;
+      const config = await viewerConfig(env);
+      if (check !== revision) return;
+      if (!config || !networkPolicy().cloud) {
+        clear();
+        return;
+      }
+      if (config.key !== current?.key) {
+        clear();
+        current = start(config.key);
+      }
+      // Complete the local identity check before publishing a round. Never
+      // make the local adapters wait for the network.
+      const work = read(current, env, config, force);
+      if (!background) return work;
+      void work.catch(() => console.warn("Could not publish hosted snapshot"));
+    },
+  };
 }

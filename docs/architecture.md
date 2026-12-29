@@ -146,6 +146,27 @@ rather than falling back to defaults that might contact an account.
 Providers read back from the cloud are tagged `remote_snapshot` and excluded
 from the next outbound push, preventing loops.
 
+The separately configured hosted dashboard reader scopes its in-memory
+session, last successful cards and retry clock to the HTTPS origin, viewer
+file path and its contents. It checks the file before each round and before
+publishing a response. Changing the viewer or disabling cloud access discards
+old state, including late replies. Local collection continues during the
+network request. A failed read keeps the observation time on cached cards.
+
+A transport failure, HTTP 408 or 5xx, or a plain 403 on a previously working
+read waits 2, 4, then at most 5 minutes for the next eligible poll.
+A wake can shorten a transport wait. A server challenge, rejected login or
+cold 403 keeps the longer backoff of up to 30 minutes. Rate limits and explicit
+`Retry-After` deadlines also apply to manual refreshes. Only a 401 can renew
+a viewer session during a read. Provider sign-ins are independent.
+
+On failure, the local `collector.cloud.read` object includes `kind`, consecutive
+`failures` and `retryAt` (earliest scheduled retry). A successful read clears
+those fields. Compare `okAt` with each card's `updatedAt` to distinguish a
+connection problem from an upstream device that has stopped sampling.
+These timings apply to hosted dashboard reads. Hourly Cloud Sync, uploads
+and each provider's polling schedule have separate clocks.
+
 ### Token estimators
 
 The normalized provider object can contain `tokenEstimates[]`.

@@ -227,6 +227,14 @@ Gemini models and one for the other models, each with a weekly and a 5-hour
 limit. `agy usage` leaves out the plan's name; set `USAGE_HUB_ANTIGRAVITY_PLAN`
 to show it.
 
+For the default accounts in Auto or Hybrid, BurnRings tries the configured
+official CLI when a native Grok Bot or AGY reading reaches eight minutes.
+That leaves two one-minute polls before the ten-minute stale indicator.
+Existing per-account rate limits still apply. A failed query keeps the
+original reading and its time. Windows that have reset drop out independently.
+The early check skips additional accounts, explicit AGY imports and alternate
+Grok homes. Passive mode and Local Only never start a CLI for this check.
+
 #### Passive Grok Bot
 
 On macOS, set **Grok Build** to **On** and **Passive** in **Sources → Edit**.
@@ -240,7 +248,9 @@ or matches more than one account.
 
 Use the [official AGY status line](https://antigravity.google/docs/cli/statusline/)
 to capture Gemini quotas during interactive sessions. No other usage tracker
-is required.
+is required. An already-running session may have loaded its settings before
+the status line was installed. A new interactive session can pick up the hook.
+BurnRings never restarts existing sessions.
 
 1. In **Sources → Edit → Antigravity**, set **Collect** to **On** and **Quota**
    to **Passive**. Leave the snapshot path blank for the default location.

@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { hostname } from "node:os";
 import { collectLocalProviders, shownLocalProviders } from "./providers/index.mjs";
-import { collectRemoteSnapshotProviders } from "./providers/remote-snapshot.mjs";
+import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
 import { cloudChannel, CLOUD_TIMEOUT_MS } from "./cloud-channel.mjs";
@@ -122,7 +122,6 @@ let latest = {
 // last answered. A source that lands after its round is published with these.
 let desktop;
 let push = null;
-let remoteProviders = [];
 let refreshPromise = null;
 let refreshIsForced = false;
 // Why the last reading could not be stored, so that a database which stays
@@ -178,11 +177,8 @@ async function pushRemoteSnapshot(snapshot, { url, token }) {
 }
 
 const cloudPush = cloudChannel("Cloud sync", pushRemoteSnapshot);
-const cloudRead = cloudChannel("Reading the hosted dashboard", async () => {
-  const { providers, error } = await collectRemoteSnapshotProviders(process.env);
-  remoteProviders = networkPolicy().cloud ? providers : [];
-  if (latest.generatedAt) publish();
-  if (error) throw error;
+const cloudRead = createRemoteSnapshotReader({
+  onChange() { if (latest.generatedAt) publish(); },
 });
 
 function roundRate1(value) {
@@ -497,7 +493,7 @@ function publish() {
   if (!desktop) return;
   const collected = accountCards(
     shownLocalProviders(),
-    remoteProviders.filter(
+    cloudRead.providers.filter(
       (provider) => sourceConfiguration(splitAccountId(provider.id).base, desktop, process.env).mode !== "off",
     ),
     desktop,
@@ -595,8 +591,7 @@ async function refresh({ forceLocal = false } = {}) {
       };
       return latest;
     }
-    if (networkPolicy().cloud && process.env.USAGE_HUB_CLOUD_URL?.trim()) void cloudRead.run({ force: forceLocal });
-    else remoteProviders = [];
+    await cloudRead.run(process.env, { force: forceLocal, background: true });
     let published = false;
     const round = collectLocalProviders(process.env, {
       passiveOnly: !networkPolicy().vendors,
@@ -1184,7 +1179,7 @@ function reconcilePolicy() {
   if (!policy.cloud) {
     snapshotUploads.abort();
     snapshotUploads = new AbortController();
-    remoteProviders = [];
+    cloudRead.clear();
     push = null;
     void cloudSync.pause().catch(() => console.warn("Could not persist sync preferences"));
   }

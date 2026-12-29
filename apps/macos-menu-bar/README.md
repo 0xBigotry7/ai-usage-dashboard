@@ -291,9 +291,15 @@ settings. With it off, BurnRings reads only local files for provider data.
 | --- | --- |
 | Default | For the five sources above, prefer recent local quota data as in Hybrid. Fall back to a configured reader if available. Other sources keep their existing behavior. |
 | Passive | Read local data only. Show the original timestamp or a waiting state. Never probe the provider executable, read sign-in credentials or query the provider for that source. |
-| Hybrid | Prefer a valid local reading up to 10 minutes old (45 for Claude). Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
+| Hybrid | Prefer valid local readings for 10 minutes (45 for Claude), with the early checks below. Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
 | Active | Use the existing account reader for quota. Local token totals remain independent. |
 | Collect → Off | Skip the source and hide its card. |
+
+In Default or Hybrid mode the default AGY and Grok accounts can use a
+configured official CLI once a native reading is eight minutes old. This
+leaves time to refresh before the stale indicator. A failed early query
+keeps the original time. Additional accounts, explicit AGY imports and
+alternate Grok homes skip the early check.
 
 Use **Passive** when contacting the provider is unacceptable. **Hybrid**
 can send a request immediately on save if no recent reading exists. Saving

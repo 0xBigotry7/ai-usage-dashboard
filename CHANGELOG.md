@@ -11,6 +11,15 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Hosted dashboard reads recover sooner from network outages and intermittent
+  denials. Switching the viewer discards cached cards, cookies and late replies.
+  Server retry deadlines survive manual refreshes.
+- Auto and Hybrid can refresh native AGY and Grok readings before they go stale
+  when the default account has an eligible CLI. A delayed local update no longer
+  replaces a newer CLI reply, and a five-hour reset leaves the weekly limit intact.
+
 ## [1.2.3] - Pending release
 
 ### Changed
