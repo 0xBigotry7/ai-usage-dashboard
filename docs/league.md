@@ -12,6 +12,19 @@ Open **BurnBoard** in the web dashboard or the Mac sidebar. BurnBoard reads sele
 - **Web**. Choose **Manage → Show BurnBoard**, then open **BurnBoard**. The embedded dashboard reads selected sources automatically. A direct link to the standalone local report page waits for **Read local logs**. Use a supported loopback address on port 3000 or the dashboard port you configured.
 - **Network access**. On a Mac-managed collector, **Live Feeds** allows public lookups. Uploading scores and using private circles require **Cloud Sync**. You still choose what to submit. Standalone CLI installations use their own settings. The report and PNG are generated on the device.
 
+<details>
+<summary>See the first local report on desktop and mobile</summary>
+
+<p>
+  <img src="images/burnboard-web.png" width="77%" alt="Desktop BurnBoard after the automatic local scan, showing the monthly total and contribution calendar">
+  <img src="images/burnboard-narrow.png" width="22%" alt="Narrow BurnBoard view with the same monthly total and the local scan result">
+</p>
+
+Both examples use synthetic local logs. The status above the report shows
+when the scan finished and whether anything was sent.
+
+</details>
+
 A regular scan covers the current and previous UTC months. **Include all retained logs** removes the cutoff for a manual read, subject to parser and report size limits. Imported files can contain older rows. The first observed date alone cannot establish full coverage. The embedded view receives token counts and splits, dates, source and model labels, device grouping and available diagnostics. Sample reports and session keys stay outside that view.
 
 - **Token usage and History** show the activity calendar, selected-day details, token mix, daily trends and sortable history. Select a colored date to inspect that day. The tracker uses UTC days with inclusive bounds. Calendar weeks start Monday. Rolling windows include today. All time means available history. Empty dates are not counted as zero. Hover over the chart for individual dates.
