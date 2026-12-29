@@ -3,7 +3,8 @@ import { createReadStream } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { canResume, checkpoint, codexLogCache, rolloutMetadata, unchanged } from "./codex-log-cache.mjs";
+import { codexLogCache } from "./codex-log-cache.mjs";
+import { canResume, checkpoint, rolloutMetadata, sharedFileReader, unchanged } from "./log-cache.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -36,6 +37,8 @@ function beyond(counters, limit) {
 // A per-profile memory cache avoids disk lookups while the collector is
 // running. Keep the wider BurnBoard scan separate from the normal week.
 const fileCaches = new Map();
+const readOnce = sharedFileReader();
+const savedMonthly = new WeakSet();
 let lastScanFiles = 0;
 let lastScanHits = 0;
 let lastScanMisses = 0;
@@ -768,8 +771,9 @@ export async function estimateCodexSessionLogTokenEstimates(
   let coverageIncomplete = false;
   let lostRecordCount = 0;
 
-  // Keep League's wider-history scan in its own cache namespace so it never
-  // collides with or gets evicted by the normal 7-day scan.
+  // Reports may reuse a quota parse, never the reverse. Older report
+  // entries have no quota data and expire independently of the weekly scan.
+  const weekly = league && fileCaches.get(codexHome);
   const cacheKey = league ? `${codexHome}\0league` : codexHome;
   const fileCache = fileCaches.get(cacheKey) ?? new Map();
   fileCaches.set(cacheKey, fileCache);
@@ -818,6 +822,10 @@ export async function estimateCodexSessionLogTokenEstimates(
   // An unchanged warm scan needs neither a directory listing nor hashes
   // for the profiles it already holds in memory.
   const disk = skipEstimates ? null : codexLogCache(env, codexHome, pathsByRollout, { readOnly: !!league });
+  const month = league ? codexLogCache(env, codexHome, pathsByRollout, {
+    month: true, readOnly: !league.dashboardMonth,
+  }) : null;
+  const monthKeys = new Set();
   let prune = !fileCache.size;
   const readRollouts = new Set();
   const visitedPaths = new Set();
@@ -828,25 +836,55 @@ export async function estimateCodexSessionLogTokenEstimates(
     readRollouts.add(rolloutId);
     try {
       const metadata = statByPath.get(path);
-      const cached = fileCache.get(path) ?? await disk?.load(sessionName(path), rolloutId);
+      const name = sessionName(path);
+      const recent = weekly && weekly.get(path);
+      let cached = unchanged(recent, metadata) ? recent : fileCache.get(path);
+      if (!cached) cached = await disk?.load(name, rolloutId);
+      // The month cache deliberately omits quota readings. Only use it for
+      // files older than the dashboard week, never to resume an active log.
+      const older = month && metadata.mtimeMs < now - WEEK_SECONDS * 1000;
+      if (!cached && older) {
+        cached = await month.load(name, rolloutId);
+        if (cached) {
+          cached.reportOnly = true;
+          savedMonthly.add(cached);
+        }
+      }
       let result;
       if (unchanged(cached, metadata)) {
         lastScanHits += 1;
-        fileCache.set(path, cached);
         result = cached.result;
       } else {
         lastScanMisses += 1;
-        const prefix = await canResume(path, metadata, cached) ? cached : null;
-        result = await readTokenCountRecords(path, metadata.size, prefix);
-        const next = await checkpoint(path, metadata, result);
-        if (next) {
-          fileCache.set(path, next);
-          if (!league) await disk?.save(sessionName(path), next);
-        } else {
-          // A growing file was read only as far as the initial stat. The
-          // next round will retry from the previous stable checkpoint.
-          fileCache.delete(path);
+        // A report may start while the dashboard is still reading the very
+        // same file. Only the parser is shared, not history or window logic.
+        const readKey = older ? path + "\0counts" : path;
+        const parsed = await readOnce(readKey, metadata, async () => {
+          const canUseCounts = older || !cached?.reportOnly;
+          const prefix = canUseCounts && await canResume(path, metadata, cached) ? cached : null;
+          const result = await readTokenCountRecords(path, metadata.size, prefix);
+          const entry = await checkpoint(path, metadata, result);
+          // Appends based on a month entry inherit its reduced model and
+          // missing quota history, even if this was a read-only Board scan.
+          if (entry && prefix?.reportOnly) entry.reportOnly = true;
+          return { result, entry };
+        });
+        result = parsed.result;
+        cached = parsed.entry;
+        if (cached && !league) await disk?.save(name, cached);
+      }
+      if (cached) {
+        fileCache.set(path, cached);
+        if (older && league.dashboardMonth) {
+          monthKeys.add(name);
+          if (!savedMonthly.has(cached)) {
+            await month.save(name, cached);
+            savedMonthly.add(cached);
+          }
         }
+      } else {
+        // The source changed during the read. Do not checkpoint this version.
+        fileCache.delete(path);
       }
       visitedPaths.add(path);
       if (quota && result.quotaReadings?.length) {
@@ -891,12 +929,15 @@ export async function estimateCodexSessionLogTokenEstimates(
   // window without a fork child referencing them, or deleted) so cache
   // memory stays bounded by the reporting window.
   for (const path of fileCache.keys()) {
-    if (!visitedPaths.has(path)) {
+    // A local month may follow a wider BurnBoard read. Retain those
+    // existing entries until idle, while still excluding them from totals.
+    if (!visitedPaths.has(path) && !(league && statByPath.has(path))) {
       prune = true;
       fileCache.delete(path);
     }
   }
   if (prune && !league && !coverageIncomplete) await disk?.prune([...visitedPaths].map(sessionName));
+  if (league?.dashboardMonth && !coverageIncomplete) await month.prune(monthKeys);
   lastScanFiles = fileCache.size;
   if (skipEstimates) return [];
   const firstRecordByRollout = new Map();

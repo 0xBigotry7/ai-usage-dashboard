@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { canResume, checkpoint, digest, logCache, rolloutMetadata, safeLabel, unchanged } from "./log-cache.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const DAY_MS = 86_400_000;
@@ -31,21 +32,15 @@ function mayCarryUsage(start) {
 // and one of them would otherwise be the whole total.
 const MAX_RECORD_TOKENS = 1e9;
 
-// Per-file parse cache. Session logs are append-only, so a file whose size
-// and mtime both match the previous scan yields exactly the entries it
-// yielded last time; re-reading it is pure waste. Entries for files the
-// latest scan did not visit (outside the mtime window, or deleted) are
-// evicted so the cache tracks the reporting window instead of growing
-// forever. One cache per folder: accounts are scanned side by side, and in a
-// shared one each would evict the others' files as not visited.
+// BurnBoard needs original session IDs and a longer window. Keep those reads
+// separate from the quota scan, where IDs are hashed before caching.
 const fileCaches = new Map();
-let lastScanFiles = 0;
-let lastScanHits = 0;
-let lastScanMisses = 0;
+const scans = new Map();
+let lastScan = { files: 0, hits: 0, misses: 0 };
 
 // Test hook: cache occupancy plus hit/miss counters for the most recent scan.
 export function _cacheStats() {
-  return { files: lastScanFiles, hits: lastScanHits, misses: lastScanMisses };
+  return { ...lastScan };
 }
 
 export function claudeProjectsDir(env = process.env) {
@@ -94,8 +89,11 @@ function finiteTokenCount(value) {
 // bounded line in memory. Lines longer than MAX_LINE_LENGTH are dropped as
 // they stream past and reported once each, by their start, through
 // onOversizedLine.
-async function* boundedJsonlLines(path, onOversizedLine) {
+async function* boundedJsonlLines(path, start, size, onOversizedLine) {
+  if (start >= size) return;
   const input = createReadStream(path, {
+    start,
+    end: size - 1,
     encoding: "utf8",
     highWaterMark: 256 * 1024,
   });
@@ -133,14 +131,16 @@ async function* boundedJsonlLines(path, onOversizedLine) {
   }
 }
 
-async function readAssistantUsageRecords(path) {
-  const entries = [];
+async function readAssistantUsageRecords(path, size, previous, league) {
+  // A read interrupted partway through an append cannot change the last
+  // stable checkpoint. The parser consumes no bytes beyond the initial stat.
+  const entries = previous?.result.entries.slice() ?? [];
   // Lines dropped for their length that may have carried usage, and records
   // dropped for an impossible count.
-  let lostRecords = 0;
-  let unkeyedLine = 0;
+  let lostRecords = previous?.result.lostRecords ?? 0;
+  let localTime = false;
 
-  for await (const line of boundedJsonlLines(path, (start) => {
+  for await (const line of boundedJsonlLines(path, previous?.size ?? 0, size, (start) => {
     if (mayCarryUsage(start)) lostRecords += 1;
   })) {
     // Cheap pre-filter before JSON.parse: only records that carry a
@@ -163,6 +163,12 @@ async function readAssistantUsageRecords(path) {
     if (!model || model === "<synthetic>") continue;
     const timestamp = new Date(record.timestamp).getTime();
     if (!Number.isFinite(timestamp)) continue;
+    // Offset-free date strings depend on the machine's time zone at parse
+    // time. Re-read such a file after a move instead of reusing a stale instant.
+    if (typeof record.timestamp !== "number" &&
+        !(typeof record.timestamp === "string" && /(?:Z|[+-]\d\d:?\d\d)$/i.test(record.timestamp))) {
+      localTime = true;
+    }
 
     const rawCounts = [
       usage.input_tokens,
@@ -199,9 +205,9 @@ async function readAssistantUsageRecords(path) {
       null;
     const requestKey =
       typeof record.requestId === "string" ? record.requestId : "";
-    const key = messageKey
-      ? `${requestKey}:${messageKey}`
-      : `${path}:${(unkeyedLine += 1)}`;
+    const key = messageKey ? digest(`${requestKey}:${messageKey}`) : null;
+    const sessionId = typeof record.sessionId === "string" && record.sessionId
+      ? record.sessionId : basename(path, ".jsonl");
     // Subagent (isSidechain) turns consume real tokens and are included.
     // Entries stay in file order so replaying them into the shared dedupe
     // map reproduces exactly what a direct scan produced.
@@ -210,10 +216,7 @@ async function readAssistantUsageRecords(path) {
       {
         timestamp,
         model,
-        sessionId:
-          typeof record.sessionId === "string" && record.sessionId
-            ? record.sessionId
-            : basename(path, ".jsonl"),
+        sessionId: league ? sessionId : digest(sessionId),
         inputTokens: inputTokens ?? 0,
         cacheCreationTokens: cacheCreationTokens ?? 0,
         cacheReadTokens: cacheReadTokens ?? 0,
@@ -221,7 +224,28 @@ async function readAssistantUsageRecords(path) {
       },
     ]);
   }
-  return { entries, lostRecords };
+  return { entries, lostRecords, localTime };
+}
+
+const isDigest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= MAX_RECORD_TOKENS;
+// The live parser also accepts private aliases. Only persist a published
+// Claude model name, optionally including a date suffix.
+const modelName = /^claude-(?:(?:opus|sonnet|haiku|fable)-\d{1,2}(?:-\d{1,2})?|\d{1,2}(?:-\d{1,2})?-(?:opus|sonnet|haiku))(?:-20\d{6})?$/i;
+
+function cacheable(result) {
+  return result?.localTime === false && Object.keys(result).length === 3 &&
+    Number.isSafeInteger(result.lostRecords) && result.lostRecords >= 0 &&
+    Array.isArray(result.entries) && result.entries.length > 0 &&
+    result.entries.every(pair => {
+      if (!Array.isArray(pair) || pair.length !== 2) return false;
+      const [key, row] = pair;
+      return (key === null || isDigest(key)) && isDigest(row?.sessionId) && Object.keys(row).length === 7 &&
+        Number.isSafeInteger(row.timestamp) && Math.abs(row.timestamp) <= 8.64e15 &&
+        typeof row.model === "string" && safeLabel(row.model) && modelName.test(row.model) &&
+        isCount(row.inputTokens) && isCount(row.cacheCreationTokens) &&
+        isCount(row.cacheReadTokens) && isCount(row.outputTokens);
+    });
 }
 
 export function summarizeClaudeUsageRecords(records, sinceMs, untilMs) {
@@ -325,6 +349,22 @@ export async function estimateClaudeSessionLogTokenEstimates(
     return [];
   }
 
+  // A manual refresh can overlap a scheduled scan. Serialize updates only
+  // within that profile and window so the older scan cannot prune newer work.
+  const folder = claudeProjectsDir(env);
+  const scope = env.USAGE_HUB_DATA_DIR?.trim() || env.HOME || "";
+  const cacheKey = `${folder}\0${scope}\0${league ? "league" : "quota"}`;
+  const prior = scans.get(cacheKey) ?? Promise.resolve();
+  const scan = prior.catch(() => {}).then(() => scanFolder(env, now, league, folder, cacheKey));
+  scans.set(cacheKey, scan);
+  try {
+    return await scan;
+  } finally {
+    if (scans.get(cacheKey) === scan) scans.delete(cacheKey);
+  }
+}
+
+async function scanFolder(env, now, league, folder, cacheKey) {
   const dedupedRecords = new Map();
   const recentFiles = [];
   let unreadableEntries = 0;
@@ -333,30 +373,29 @@ export async function estimateClaudeSessionLogTokenEstimates(
     unreadableEntries += 1;
   };
   const mtimeCutoffMs = league?.since ?? now - FILE_MTIME_WINDOW_MS;
-  const folder = claudeProjectsDir(env);
-  // Keep League's wider history window in its own cache namespace so it never
-  // bloats or gets evicted by the normal 7-day quota scan.
-  const cacheKey = league ? `${folder}\0league` : folder;
   const fileCache = fileCaches.get(cacheKey) ?? new Map();
   fileCaches.set(cacheKey, fileCache);
-  if (league) keepLeagueCacheWhileUsed(fileCaches, cacheKey);
+  keepLeagueCacheWhileUsed(fileCaches, cacheKey);
+  const disk = league || !env.HOME ? null : logCache(env, folder, "claude-v1");
+  let prune = !fileCache.size;
 
   const seenInodes = new Set();
+  const visitedPaths = new Set();
+  const discard = new Set();
   for await (const path of jsonlFiles(folder, countUnreadable)) {
     try {
-      const metadata = await stat(path);
-      if (!metadata.isFile()) continue;
-      if (metadata.ino > 0) {
-        const inodeKey = `${metadata.dev}:${metadata.ino}`;
-        if (seenInodes.has(inodeKey)) continue;
-        seenInodes.add(inodeKey);
+      const metadata = await rolloutMetadata(path);
+      if (!metadata) continue;
+      if (metadata.ino !== "0") {
+        if (seenInodes.has(metadata.identity)) continue;
+        seenInodes.add(metadata.identity);
       }
       if (metadata.mtimeMs >= mtimeCutoffMs) {
-        recentFiles.push({
-          path,
-          size: metadata.size,
-          mtimeMs: metadata.mtimeMs,
-        });
+        visitedPaths.add(path);
+        recentFiles.push({ path, metadata });
+      } else if (league && unchanged(fileCache.get(path), metadata)) {
+        // A month view should neither count nor evict older BurnBoard files.
+        visitedPaths.add(path);
       }
     } catch {
       unreadableEntries += 1;
@@ -366,53 +405,68 @@ export async function estimateClaudeSessionLogTokenEstimates(
   // Oldest first, and not in the order the folder lists them: a resumed
   // session repeats its earlier answers in a new file, and each answer belongs
   // to the session that logged it first.
-  recentFiles.sort((left, right) => left.mtimeMs - right.mtimeMs || (left.path < right.path ? -1 : 1));
+  recentFiles.sort((left, right) => left.metadata.mtimeMs - right.metadata.mtimeMs || (left.path < right.path ? -1 : 1));
 
-  lastScanHits = 0;
-  lastScanMisses = 0;
-  for (const { path, size, mtimeMs } of recentFiles) {
+  let hits = 0;
+  let misses = 0;
+  for (const { path, metadata } of recentFiles) {
     let cached = fileCache.get(path);
-    if (cached && cached.size === size && cached.mtimeMs === mtimeMs) {
-      lastScanHits += 1;
+    if (!cached && disk) {
+      const saved = await disk.load(path);
+      if (cacheable(saved?.result)) cached = saved;
+    }
+    let result;
+    if (unchanged(cached, metadata)) {
+      hits += 1;
+      fileCache.set(path, cached);
+      result = cached.result;
     } else {
-      lastScanMisses += 1;
+      misses += 1;
       try {
-        const parsed = await readAssistantUsageRecords(path);
-        // The size/mtime pair predates the read; if the file grew in
-        // between, the next scan's stat differs from it and re-parses. The
-        // stale direction (cache hit on changed content) cannot happen.
-        cached = { size, mtimeMs, ...parsed };
-        fileCache.set(path, cached);
+        const prefix = await canResume(path, metadata, cached) ? cached : null;
+        result = await readAssistantUsageRecords(path, metadata.size, prefix, league);
       } catch (error) {
-        // A single unreadable file must not abort the walk; count it and
-        // mark the resulting estimates as approximate.
         fileCache.delete(path);
         unreadableEntries += 1;
-        if (error?.code !== "ENOENT") {
-          console.warn(
-            `Skipping unreadable Claude Code session log: ${basename(path)}`,
-          );
-        }
+        if (error?.code !== "ENOENT") console.warn(`Skipping unreadable Claude Code session log: ${basename(path)}`);
         continue;
+      }
+      const next = result.localTime ? null : await checkpoint(path, metadata, result);
+      if (next) fileCache.set(path, next);
+      else fileCache.delete(path);
+      if (disk) {
+        if (next && cacheable(result)) await disk.save(path, next);
+        // A truncated or private replacement supersedes its old checkpoint.
+        // A growing file, however, can still reuse its last stable prefix.
+        else if (next || result.localTime) discard.add(path);
       }
     }
     // The last copy has the final numbers; the first has the session. League
     // history is saved per session, so an answer that moved to the session
     // resumed from it would be counted under both.
-    for (const [key, record] of cached.entries) {
-      const first = dedupedRecords.get(key);
-      dedupedRecords.set(key, first ? { ...record, sessionId: first.sessionId } : record);
+    for (const [key, record] of result.entries) {
+      // No message or UUID means there is no safe way to deduplicate. A
+      // fresh key per occurrence also avoids suffix ordinals starting over.
+      const id = key ?? record;
+      const first = dedupedRecords.get(id);
+      dedupedRecords.set(id, first ? { ...record, sessionId: first.sessionId } : record);
     }
-    lostRecordCount += cached.lostRecords;
+    lostRecordCount += result.lostRecords;
   }
 
   // Drop cache entries for files this scan did not visit (aged out of the
   // mtime window or deleted) so cache memory stays bounded by the window.
-  const visitedPaths = new Set(recentFiles.map((file) => file.path));
   for (const path of fileCache.keys()) {
-    if (!visitedPaths.has(path)) fileCache.delete(path);
+    if (!visitedPaths.has(path)) {
+      prune = true;
+      fileCache.delete(path);
+    }
   }
-  lastScanFiles = fileCache.size;
+  if (disk && (prune || discard.size) && !unreadableEntries) {
+    for (const path of discard) visitedPaths.delete(path);
+    await disk.prune(visitedPaths);
+  }
+  lastScan = { files: fileCache.size, hits, misses };
 
   const coverageNote =
     [

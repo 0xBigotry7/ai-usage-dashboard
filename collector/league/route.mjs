@@ -15,24 +15,26 @@ import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mj
 import { EXTRA_CLI_SOURCE_IDS, scanExtraCliLogs } from '../cli-log-parsers.mjs';
 import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
 import { antigravity, kimi } from './local-logs.mjs';
-import { sources, modelBucket, day, periods, merge } from './stats.mjs';
+import { sources, reportModel, day, periods, merge } from './stats.mjs';
 
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
   calendar = day,
+  dashboardMonth = false,
 } = {}) {
   const rows = new Map();
   const league = {
+    dashboardMonth,
     since,
     partial: false,
-    add(session, ms, raw, total, cache, output, write, reasoning, last, reset) {
+    add(session, ms, raw, total, cache, output, write, reasoning, last, reset, utcKey) {
       if (ms < since || ms > now) return;
       const date = calendar(ms);
-      const modelId = String(raw ?? '')
-        .toLowerCase()
-        .replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, '');
-      const model = modelBucket(modelId);
-      const key = createHash('sha256')
+      const model = reportModel(raw);
+      // AGY stores only a digest of a response ID. Preserve the original
+      // UTC fingerprint so an upgrade still merges with saved daily counts.
+      const key = source === 'antigravity' && calendar === day && /^[a-f0-9]{32}$/.test(utcKey)
+        ? utcKey : createHash('sha256')
         .update([source, date, session].join('/'))
         .digest('hex')
         .slice(0, 32);

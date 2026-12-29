@@ -352,6 +352,11 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
     }
   };
   assert.deepEqual(await shown(1), ["muse"]);
+  // First-round progress is visible *before* the three-second publication
+  // deadline. Reading it does not commit a partial sample to history.
+  const early = JSON.parse((await ask("/api/usage")).text);
+  assert.equal(early.generatedAt, null);
+  assert.deepEqual(JSON.parse((await ask("/api/history?provider=muse")).text).points, []);
   for (let i = 0; i < 3; i++) {
     assert.equal(JSON.parse((await ask("/api/usage")).text).collector.initializing, true);
   }

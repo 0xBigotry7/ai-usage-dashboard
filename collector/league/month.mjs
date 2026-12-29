@@ -1,5 +1,5 @@
 // A local calendar month, unlike the UTC periods used on the public board.
-// Reuse the read-only log parsers. No checkpoint, CLI, provider request or import.
+// Reuse the dashboard parse cache. No League history, CLI, vendor request or import.
 import { accountEnvironment, accountSettings, extraAccounts, splitAccountId } from '../accounts.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
@@ -40,7 +40,7 @@ async function readSource(source, accounts, scan, now, since, today) {
   const reports = [];
   for (const account of accounts) {
     try {
-      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate }));
+      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true }));
     } catch {
       reports.push({ version: 1, rows: [], partial: true });
     }

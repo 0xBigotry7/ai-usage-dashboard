@@ -13,6 +13,11 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- Ready accounts remain visible while slower sources finish the first round.
+  The dashboard reuses Claude Code and Kimi Code log counters and unchanged
+  Antigravity databases across launches. The local Codex cost report caches
+  older monthly counts separately. BurnBoard can reuse parsed files, including
+  short-lived results for OpenCode, Gemini CLI, Qwen Code and Command Code.
 - Codex log scans now reuse local per-file results across restarts. A growing
   JSONL file usually needs only a short prefix check and its new records.
   Token totals and quota windows are still recalculated for the current time.

@@ -489,16 +489,20 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
   };
 }
 
+function currentCards(local, prefs) {
+  return accountCards(
+    local,
+    cloudRead.providers.filter(
+      (provider) => sourceConfiguration(splitAccountId(provider.id).base, prefs, process.env).mode !== "off",
+    ),
+    prefs,
+  );
+}
+
 function publish() {
   // A source that lands while the settings cannot be read is not shown.
   if (!desktop) return;
-  const collected = accountCards(
-    shownLocalProviders(),
-    cloudRead.providers.filter(
-      (provider) => sourceConfiguration(splitAccountId(provider.id).base, desktop, process.env).mode !== "off",
-    ),
-    desktop,
-  );
+  const collected = currentCards(shownLocalProviders(), desktop);
   const generatedAt = new Date();
   if (history) {
     try {
@@ -730,12 +734,17 @@ async function displaySnapshot(prefs = desktop) {
   let snapshot = latest;
   if (prefs && (firstRound || cloudRead.initializing)) {
     const card = firstRound && pendingCodexQuota(prefs);
-    const preview = card && accountCards([card], [], prefs)[0];
-    const include = preview && !latest.providers.some(p => p.id === preview.id);
+    // Keep a completed account visible between its log preview and the
+    // first publish, even when another adapter is still waiting for I/O.
+    // Project only into this response. No history, cost, alerts or uploads.
+    const local = firstRound && !latest.generatedAt ? shownLocalProviders() : [];
+    const pending = card ? [card, ...local] : local;
+    const preview = !latest.generatedAt ? currentCards(pending, prefs)
+      : accountCards(pending, [], prefs).filter(p => !latest.providers.some(q => q.id === p.id));
     snapshot = {
       ...latest,
       collector: { ...latest.collector, initializing: true },
-      ...(include ? { providers: [...withGauges([preview]), ...latest.providers] } : {}),
+      ...(preview.length ? { providers: [...withGauges(preview), ...latest.providers] } : {}),
     };
   }
   if (!prefs || !networkPolicy().cloud) return snapshot;

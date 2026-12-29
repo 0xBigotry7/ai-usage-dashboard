@@ -295,9 +295,11 @@ settings. With it off, BurnRings reads only local files for provider data.
 | Active | Use the existing account reader for quota. Local token totals remain independent. |
 | Collect → Off | Skip the source and hide its card. |
 
-On startup the primary Codex account can show a recent local quota before
-the seven-day token totals are ready. The app checks for late cards using
-local reads only. A [local cache](../../docs/configuration.md#incremental-codex-scans) keeps parsed Codex counters across updates.
+At startup each ready account can appear while slower sources finish. The
+primary Codex account can also show a recent quota before its totals arrive.
+The app checks for late cards with local reads only. Codex, Claude Code,
+Kimi Code and Antigravity can [reuse local counters](../../docs/configuration.md#local-log-caches)
+across updates. BurnBoard can reuse parsed files without saving history.
 
 In Default or Hybrid mode the default AGY and Grok accounts can use a
 configured official CLI once a native reading is eight minutes old. This

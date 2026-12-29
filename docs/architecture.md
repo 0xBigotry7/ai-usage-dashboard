@@ -216,6 +216,23 @@ the read does not replace its checkpoint. The parser still recalculates time
 windows, parent replay deductions and per-model totals across all records.
 Bump the disk cache version when changing how a record is parsed.
 
+`collector/log-cache.mjs` provides file metadata checks, prefix sampling,
+shared in-flight reads and private atomic storage. The source owns its
+serialization and validation rules. The local calendar month can also save
+older Codex counts under a separate key space. Entries derived from these
+reduced counts cannot seed the weekly quota reader. BurnBoard can read both
+caches. Its wider window never expands either cache on disk.
+
+Kimi and Antigravity share per-file results across dashboard and report
+reads. Each request filters time and deduplicates again. Antigravity stores
+a separate UTC fingerprint so old daily checkpoints still merge after an
+upgrade. A changed database or WAL invalidates the entry. For OpenCode,
+Gemini CLI, Qwen Code and Command Code, the memory cache holds at most
+4,096 files and 20,000 turns. A change reparses just that file.
+During startup the display projects completed cards and a possible Codex
+preview into local reads until the first publication. Polling that view
+does not write samples, trigger uploads or start a second collection.
+
 Claude Code's separate log estimator reads from `projects/` under its config
 folder, into `today` and `rolling_7d` records: its logs carry no quota cycle,
 so the second is always the trailing seven days.

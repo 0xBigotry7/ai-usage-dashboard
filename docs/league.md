@@ -57,6 +57,16 @@ These optional pseudonymous boards use the reference service and a key per board
 
 ## Local history
 
+Repeated reads check file metadata and recalculate UTC dates and deduplication
+for the selected logs. BurnBoard can read existing Codex, Kimi Code and
+Antigravity [dashboard caches](configuration.md#local-log-caches). The local
+cost report and BurnBoard also share temporary results. Claude Code reports
+keep their original session keys in memory so they still match saved history.
+Files outside the dashboard caches can require a first read after a restart
+or after ten idle minutes. OpenCode, Gemini CLI, Qwen Code and Command Code
+use a smaller memory cache with a two-minute idle sweep. A wider BurnBoard
+read alone creates no additional disk cache.
+
 **Keep daily counters** starts off. Check it before **Read selected logs** to include and update saved counters for that scan. Your client remembers the checkbox. The collector keeps daily counts, model buckets, optional counter diagnostics and one-way session fingerprints in `~/.usage-hub/league-history/`. It excludes raw log text, imported reports and public profiles. Fingerprints can be linkable. Files persist until deleted and are shared by local clients of the same collector.
 
 The manual checkbox does not schedule background reads. CLI operators can separately set `USAGE_HUB_LEAGUE_RETAIN=1` to enable periodic local checkpoints for supported, enabled sources. Background retention defaults to off. Unset this variable and restart the collector to stop future checkpoints. Neither local retention option enrolls you in rankings or enables cloud uploads. Review your cloud sync settings separately if you already sync saved history.

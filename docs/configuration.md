@@ -141,6 +141,30 @@ USAGE_HUB_CODEX_LOG_ESTIMATE=off npm run local
 
 Set `CODEX_HOME` if the CLI data directory is elsewhere.
 
+#### Local log caches
+
+The collector checks the current files and recalculates totals for each time
+window. It can reuse per-file counts across restarts under the data directory
+(default `~/.usage-hub`). Each source and profile has its own cache.
+
+| Directory under `cache/` | What is reused |
+| --- | --- |
+| `codex-v1/` | Weekly scan, quota events and fork ancestry |
+| `codex-month-v1/` | Older files needed by a requested local cost report, with public model buckets and no quota windows |
+| `claude-v1/` | Local counters with hashed message and session identifiers for supported model names |
+| `kimi-v1/` | Kimi Code usage records from `wire.jsonl` |
+| `antigravity-v1/` | Counts from stable conversation databases and one-way response fingerprints |
+
+Codex, Claude Code and Kimi Code can resume after an append to a complete
+JSONL file. An unsafe entry, unsupported label or missing cache may require
+rereading a file. Antigravity reopens a changed database. An active SQLite
+write-ahead log bypasses that cache. New rows may appear only after the CLI
+writes them back to the main database. BurnRings never forces a checkpoint.
+
+To rebuild, quit the collector and remove only the corresponding cache
+directories. Sign-ins, original logs and saved BurnBoard counters are separate.
+See [local history](league.md#local-history) for the behavior of wider scans.
+
 #### Incremental Codex scans
 
 The first scan builds a private cache under `~/.usage-hub/cache/codex-v1/`
@@ -154,11 +178,10 @@ failed prefix check or a damaged entry triggers a fresh read of the affected
 file. Valid entries outside the current scan and its fork ancestry are removed
 after successful scans. An unavailable cache falls back to normal collection.
 
-To rebuild after editing a log by hand, quit the collector, remove only
-`cache/codex-v1/` from its data directory and restart. This leaves your
-Codex logs, sign-ins and BurnRings history intact. Disabling Codex log
-estimates also stops use of the disk cache. BurnBoard may reuse existing
-entries, but its wider scan does not create any.
+If you edit and extend a log at the same time, changes between the sampled
+blocks can be missed. Rebuild both Codex caches after such an edit.
+Disabling Codex log estimates stops use of these disk caches. BurnBoard
+can reuse existing entries, but its wider scan does not create any.
 
 ### Claude Code
 

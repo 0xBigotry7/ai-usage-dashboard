@@ -232,8 +232,10 @@ Grok Build 卡片涵盖整个 Grok 订阅，包括原先叫 Cursor 的桌面应�
 | 仅主动 | 用现有的账户读取方式取得额度。本地 token 统计不受影响 |
 | 采集 → 关 | 跳过该来源并隐藏卡片 |
 
-启动时，Codex 主账号可以先显示近期的本地额度，近七天的 Token 总数稍后补齐。
-应用会继续读取本机快照，不会为此重复请求服务商。重启和升级时会[复用本机缓存](../../docs/configuration.md#incremental-codex-scans)，无需重新解析未变化的 Codex 日志。
+启动时，各账号读完就能显示。Codex 主账号还可以提前显示近期的本地额度，稍后补齐 Token 总数。
+应用只向本机采集器检查进度，不会为此重复请求服务商。重启和升级后，Codex、Claude Code、
+Kimi Code 和 Antigravity 可以[复用本机缓存](../../docs/configuration.md#local-log-caches)。
+BurnBoard 也能复用解析结果，无需开启历史保存。
 
 在默认或混合模式下，AGY 和 Grok 默认账号的原生读数达到 8 分钟时，可用已经配置的
 官方 CLI 提前补查。补查失败会保留原始读数和时间。额外账号、指定文件的 AGY 和

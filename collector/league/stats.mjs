@@ -34,6 +34,10 @@ export function modelBucket(id) {
   const name = id.toLowerCase().replace(/^kimi-code\/k/, 'kimi-k');
   return published.some((form) => form.test(name)) ? name : 'other';
 }
+// Use the same model for a freshly scanned report and its local count cache.
+export function reportModel(raw) {
+  return modelBucket(String(raw ?? '').toLowerCase().replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, ''));
+}
 // Only exact public names and declared aliases can get a price on a report.
 // The catalog must never widen the set of names allowed onto the wire.
 const catalog = { ...ARCHIVED_MODEL_PRICING, ...BASELINE_MODEL_PRICING };

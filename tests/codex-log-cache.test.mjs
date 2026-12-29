@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -34,9 +34,14 @@ function scan(home, options = {}) {
     };
     syncBuiltinESMExports();
     const quota = {};
-    const board = process.env.BOARD ? { since: ${now} - 86400000, add() {} } : null;
+    const deltas = [];
+    const board = process.env.BOARD ? {
+      since: Number(process.env.SINCE ?? ${now} - 86400000),
+      dashboardMonth: !!process.env.MONTH,
+      add(_id, ms, _model, total) { deltas.push([ms, total]); },
+    } : null;
     const estimates = await estimateCodexSessionLogTokenEstimates(process.env, ${now}, board ? null : quota, board);
-    console.log(JSON.stringify({ quota: quota.latest, estimates,
+    console.log(JSON.stringify({ quota: quota.latest, estimates, deltas,
       reads: reads.map(file => [file.start ?? 0, file.bytesRead]) }));
   `;
   return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], {
@@ -178,4 +183,81 @@ test("a trailing fragment is never persisted as text or counted twice across a r
   const next = scan(home);
   assert.equal(next.estimates.at(-1).totalTokens, 20);
   assert.deepEqual(scan(home), { ...next, reads: [] });
+});
+
+test("local month reuses older counts across restarts without expanding BurnBoard retention", async t => {
+  const { home, file } = await fixture(t);
+  const cache = join(home, ".usage-hub", "cache");
+  const date = now - 12 * 86400000;
+  const old = new Date(date);
+  const board = { BOARD: "1", SINCE: String(date - 10000) };
+  const month = { ...board, MONTH: "1" };
+  await writeFile(file, '{"type":"turn_context","payload":{"model":"my private route"}}\n' + event(10, date));
+  await utimes(file, old, old);
+  const cold = scan(home, board);
+  assert.deepEqual(cold.deltas, [[date, 10]]);
+  await assert.rejects(stat(cache), { code: "ENOENT" });
+  assert.deepEqual(scan(home, month).deltas, cold.deltas);
+  const root = join(cache, "codex-month-v1");
+  const profile = join(root, (await readdir(root))[0]);
+  const checkpoint = join(profile, (await readdir(profile))[0]);
+  const saved = zlib.gunzipSync(await readFile(checkpoint)).toString();
+  assert.doesNotMatch(saved, /my private route|private-name|resetsAtMs|rateLimitWindow|usedPercent/);
+  for (const mode of [board, month]) {
+    const hit = scan(home, mode);
+    assert.deepEqual(hit.reads, []);
+    assert.deepEqual(hit.deltas, cold.deltas);
+  }
+  assert.deepEqual(scan(home).estimates, []);
+  const prefix = (await stat(file)).size;
+  const extra = event(20, date + 1000);
+  await appendFile(file, extra);
+  await utimes(file, new Date(date + 1000), new Date(date + 1000));
+  const appended = scan(home, month);
+  assert.deepEqual(appended.reads, [[prefix, Buffer.byteLength(extra)]]);
+  assert.deepEqual(appended.deltas, [[date, 10], [date + 1000, 10]]);
+  await appendFile(file, event(30));
+  assert.equal(scan(home).quota.windows[0].usedPercent, 30);
+  assert.equal(scan(home, month).deltas.length, 3);
+  await assert.rejects(stat(checkpoint), { code: "ENOENT" });
+});
+
+test("a resumed BurnBoard count checkpoint cannot replace the active Codex model in weekly scans", async t => {
+  const { estimateCodexSessionLogTokenEstimates: estimate } = await import(estimator);
+  const day = 86_400_000;
+  const old = now - 10 * day;
+  // The serial case checks the report parser itself even if the weekly
+  // scan happens to win the race in the concurrent case.
+  for (const concurrent of [false, true]) {
+    const { home, file } = await fixture(t);
+    const env = { HOME: home, CODEX_HOME: join(home, "profile") };
+    await writeFile(file, '{"type":"turn_context","payload":{"model":"project-test"}}\n' + event(10, old));
+    await utimes(file, new Date(old), new Date(old));
+    scan(home, { BOARD: "1", MONTH: "1", SINCE: "0" });
+
+    const models = [];
+    const board = () => estimate(env, now, null, {
+      since: 0, add(_id, _ms, model) { models.push(model); },
+    });
+    const later = new Date(old + 2 * day);
+    await appendFile(file, event(20, later.getTime()));
+    await utimes(file, later, later);
+    await board();
+    assert.deepEqual(models, ["other", "other"]);
+
+    // There is no new turn_context. The active read must recover the
+    // original model from the source before sharing the parse.
+    await appendFile(file, event(30));
+    const quota = {};
+    const report = board();
+    if (!concurrent) await report;
+    const [, estimates] = await Promise.all([report, estimate(env, now, quota)]);
+    assert.equal(models.at(-1), "project-test");
+    assert.equal(estimates.at(-1).models[0].label, "project-test");
+    assert.equal(estimates.at(-1).totalTokens, 10);
+    assert.equal(quota.latest.windows[0].usedPercent, 30);
+    const restart = scan(home);
+    assert.deepEqual(restart.reads, []);
+    assert.equal(restart.estimates.at(-1).models[0].label, "project-test");
+  }
 });

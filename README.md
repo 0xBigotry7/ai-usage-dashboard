@@ -75,7 +75,7 @@ This opens an existing copy in `/Applications`, or installs/updates BurnRings in
 
 **First launch.** Review the detected accounts in **Sources**. The Mac app stays offline until you choose a mode. **Local + Live Feeds** is preselected. Both online modes enable provider queries by default. BurnRings checks local quotas first. For the default AGY and Grok accounts, a configured official CLI can [refresh aging native readings](docs/configuration.md#grok-build-and-antigravity) shortly before they go stale. **Local Only**, a disabled query switch and per-source **Passive** settings still take precedence. A missing snapshot can mean the tool has no reading yet. It does not establish that your login expired.
 
-On startup a recent Codex quota can appear while token totals are still loading. Late cards fill in automatically. Later starts [reuse parsed Codex logs](docs/configuration.md#incremental-codex-scans) and read new records incrementally.
+At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.
 
 **Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Look for the device label on Overview. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
