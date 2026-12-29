@@ -217,6 +217,8 @@ test("the local month and daily checkpoints cover extra profiles, cloud history 
   assert.equal(checked.checkpointed.length, 3);
   const primary = await readPrimaryHistoryRows(local);
   assert.deepEqual(primary.map(row => row.total), [110]);
+  const disabled = { ...local, USAGE_HUB_CODEX_LOG_ESTIMATE: "off" };
+  assert.deepEqual(await readPrimaryHistoryRows(disabled), []);
 });
 
 test("a profile with only copies of earlier rollouts cannot impersonate another account", async () => {

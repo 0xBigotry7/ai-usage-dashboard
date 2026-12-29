@@ -12,7 +12,7 @@ import { scan, serveLeague } from '../collector/league/route.mjs';
 import {
   merge,
   modelBucket,
-  sources,
+  boardSources as sources,
   periods,
   submission,
   summarize,

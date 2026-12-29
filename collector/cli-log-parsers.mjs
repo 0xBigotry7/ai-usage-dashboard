@@ -287,7 +287,7 @@ async function readBoundedJsonFile(filePath, maxBytes, file) {
  * Opens a SQLite database strictly read-only without creating WAL/SHM sidecars.
  * Matches `collector/league/local-logs.mjs` including the Node 22.13 rollback-journal-only fallback.
  */
-async function openReadOnlyDb(dbPath) {
+export async function openReadOnlyDb(dbPath) {
   const options = { readOnly: true, enableDoubleQuotedStringLiterals: false };
   try {
     return new DatabaseSync(

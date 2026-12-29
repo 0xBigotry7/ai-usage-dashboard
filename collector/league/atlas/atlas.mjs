@@ -3,7 +3,7 @@ import { achievementWords, awards as computeAwards, CATEGORY_FILTERS, matchesFil
 import { cardWords, drawCard, formatTierLabel, tierOf, tiers, valueNote } from '../card.mjs';
 import { closeRace, medianLine, titlesOf, titleWords } from '../titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from '../share.mjs';
-import { compact as short, sources, summarize } from '../stats.mjs';
+import { compact as short, boardSources as sources, summarize } from '../stats.mjs';
 
 const day = ms=>new Date(ms).toISOString().slice(0,10);
 const unit=86400000;

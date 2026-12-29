@@ -1,5 +1,5 @@
 import { amountOf, modelName } from './card.mjs';
-import { sources } from './stats.mjs';
+import { boardSources as sources } from './stats.mjs';
 
 // In place of a first complete day: files were unreadable, so no day is sure to be whole.
 export const unread = '9999-01-01';

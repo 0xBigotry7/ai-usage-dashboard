@@ -282,15 +282,23 @@
           provider requests. Selection replaces the last local scan. Imported
           files stay in this tab.
         </p>
-        <label><input type="checkbox" id="codex" /> <span data-zh="Codex 会话">Codex sessions</span></label
-        ><label><input type="checkbox" id="claude" /> <span data-zh="Claude Code 会话">Claude Code sessions</span></label
-        ><label><input type="checkbox" id="kimi" /> <span data-zh="Kimi Code 会话">Kimi Code sessions</span></label
-        ><label><input type="checkbox" id="antigravity" /> <span data-zh="Antigravity CLI 会话">Antigravity CLI sessions</span></label
-        ><label><input type="checkbox" id="opencode" /> <span data-zh="OpenCode 会话">OpenCode sessions</span></label
-        ><label><input type="checkbox" id="gemini-cli" /> <span data-zh="Gemini CLI 会话">Gemini CLI sessions</span></label
-        ><label><input type="checkbox" id="qwen-code" /> <span data-zh="Qwen Code 会话">Qwen Code sessions</span></label
-        ><label><input type="checkbox" id="command-code" /> <span data-zh="Command Code 会话">Command Code sessions</span></label
-        ><label><input type="checkbox" id="fullHistory" /> <span data-zh="包括所有保留下来的日志">Include all retained logs</span></label
+        <div id="localSources"></div>
+        <p id="sourceStatus" role="status" hidden></p>
+        <details id="moreSources">
+          <summary data-zh="添加来源">Add sources</summary>
+          <div id="otherSources">
+            <label><input type="checkbox" id="codex" /> <span data-zh="Codex 会话">Codex sessions</span></label>
+            <label><input type="checkbox" id="claude" /> <span data-zh="Claude Code 会话">Claude Code sessions</span></label>
+            <label><input type="checkbox" id="kimi" /> <span data-zh="Kimi Code 会话">Kimi Code sessions</span></label>
+            <label><input type="checkbox" id="antigravity" /> <span data-zh="Antigravity CLI 会话">Antigravity CLI sessions</span></label>
+            <label><input type="checkbox" id="opencode" /> <span data-zh="OpenCode 会话">OpenCode sessions</span></label>
+            <label><input type="checkbox" id="gemini-cli" /> <span data-zh="Gemini CLI 会话">Gemini CLI sessions</span></label>
+            <label><input type="checkbox" id="qwen-code" /> <span data-zh="Qwen Code 会话">Qwen Code sessions</span></label>
+            <label><input type="checkbox" id="command-code" /> <span data-zh="Command Code 会话">Command Code sessions</span></label>
+            <label><input type="checkbox" id="zcode" /> <span data-zh="ZCode 会话">ZCode sessions</span></label>
+          </div>
+        </details>
+        <label><input type="checkbox" id="fullHistory" /> <span data-zh="包括所有保留下来的日志">Include all retained logs</span></label
         ><label><input type="checkbox" id="keepHistory" /> <span data-zh="在运行采集器的设备上保存每日统计和经哈希的会话标识">Keep daily counters and hashed session keys on the collector device</span></label>
         <div class="row">
           <button id="read" class="primary" data-zh="读取所选日志">Read selected logs</button

@@ -60,9 +60,10 @@ struct LeagueReadStatus: Equatable {
     let previewSources: [String]
     let previewAll: Bool
 
-    init(phase: Phase, report: LeagueReport, sources: Set<String>, retain: Bool, all: Bool, card: String?) {
+    init(phase: Phase, report: LeagueReport, sources: Set<String>, retain: Bool, all: Bool, card: String?,
+         discovering: Bool = false) {
         let automatic = phase == .automatic ||
-            (phase == .opening && !sources.isEmpty && report.needsLocalRead())
+            (phase == .opening && (discovering || !sources.isEmpty) && report.needsLocalRead())
         loading = automatic || phase == .manual
         scanned = report.lastScan != nil
         allowsFirstRows = automatic && card == nil && !sources.isEmpty &&
@@ -76,6 +77,7 @@ enum LeagueReader {
     static let labels = [
         "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
         "opencode": "OpenCode", "gemini-cli": "Gemini CLI", "qwen-code": "Qwen Code", "command-code": "Command Code",
+        "zcode": "ZCode",
     ]
     static let offset = 0
     static let zone = "UTC"
@@ -85,11 +87,50 @@ enum LeagueReader {
         var skippedDisabled: [String]
     }
 
+    private static let origin = "http://127.0.0.1:4317"
+
+    private final class LocalOnly: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
+    private static func localSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
+    }
+
+    static var discoveryRequest: URLRequest {
+        var request = URLRequest(url: URL(string: origin + "/league/discover")!, timeoutInterval: 5)
+        request.httpMethod = "POST"
+        request.allHTTPHeaderFields = ["Origin": origin, "X-League-Local": "scan"]
+        return request
+    }
+
+    static func discover() async throws -> Set<String> {
+        struct Result: Decodable { let sources: [String] }
+        let session = localSession()
+        defer { session.invalidateAndCancel() }
+        // The sidebar may open while the collector is still binding its
+        // loopback port. Retry only a missing listener, never a rejection.
+        for delay in [0, 150, 350, 750, 1_500] {
+            if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+            do {
+                let (data, response) = try await session.data(for: discoveryRequest)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                return Set(try JSONDecoder().decode(Result.self, from: data).sources).intersection(labels.keys)
+            } catch let error as URLError where error.code == .cannotConnectToHost { continue }
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+
     // One batch per retained scan. The collector builds the snapshot from
     // its own results, so no displayed rows or device imports are sent back.
     static func requests(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false)
         -> [(id: String, request: URLRequest)] {
-        let origin = "http://127.0.0.1:4317"
         let sources = selected.filter { labels[$0] != nil }.sorted()
         var headers = ["Origin": origin, "X-League-Local": "scan"]
         if history { headers["X-League-History"] = "all" }
@@ -110,12 +151,7 @@ enum LeagueReader {
 
     static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false,
                      firstRows: @MainActor @Sendable ([LeagueRow]) -> Void) async throws -> ReadResult {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        let session = URLSession(configuration: config)
+        let session = localSession()
         defer { session.invalidateAndCancel() }
         var report = LeagueReport()
         var skippedDisabled: [String] = []
@@ -978,6 +1014,8 @@ struct LeaguePage: View {
     @AppStorage("league.retain") private var retain = false
     @AppStorage("league.fullHistory") private var fullHistory = true
     @AppStorage("league.selectedSources") private var savedSources = "*"
+    @AppStorage("league.addedSources") private var addedSources: String?
+    @State private var discovered: Set<String>?
     @State private var confirmErase = false
     @Binding var report: LeagueReport
     var initialTab = "boards"
@@ -994,23 +1032,62 @@ struct LeaguePage: View {
     @State private var models = false
     @State private var date = Date()
 
-    // A missing preference means all enabled sources. An empty one is a
-    // deliberate opt-out, including Clear view in earlier app versions.
+    // Previous releases preselected the entire catalog. Keep explicit
+    // exclusions, but never treat a checked default as evidence of use.
     static func decodeSources(_ raw: String) -> Set<String> {
         if raw == "*" { return Set(LeagueReader.labels.keys) }
         return Set(raw.split(separator: ",").map(String.init).filter { LeagueReader.labels[$0] != nil })
     }
 
-    private var selected: Set<String> {
-        get { Self.decodeSources(savedSources) }
-        nonmutating set { savedSources = newValue.sorted().joined(separator: ",") }
+    @MainActor struct LogChoices {
+        let visible: Set<String>
+        let requested: Set<String>
+        var selected: Set<String> { requested.intersection(visible) }
+        var other: Set<String> { Set(LeagueReader.labels.keys).subtracting(visible) }
+
+        func removing(_ id: String) -> Set<String> {
+            let remaining = requested.subtracting([id])
+            return remaining.isDisjoint(with: visible) ? [] : remaining
+        }
+
+        init(saved: String, added: String?, discovered: Set<String>) {
+            let catalog = Set(LeagueReader.labels.keys)
+            let stored = LeaguePage.decodeSources(saved)
+            let pinned = LeaguePage.decodeSources(added ?? "")
+            visible = discovered.union(pinned).intersection(catalog)
+            // ZCode was added after the original eight defaults. A deliberate
+            // empty selection and partial selections stay exactly as chosen.
+            let oldDefaults = added == nil && stored == catalog.subtracting(["zcode"])
+            requested = oldDefaults ? catalog : stored
+        }
     }
 
-    private var busy: Bool { phase.busy }
+    private var choices: LogChoices {
+        LogChoices(saved: savedSources, added: addedSources, discovered: discovered ?? [])
+    }
+
+    private var selected: Set<String> { choices.selected }
+
+    private func select(_ id: String, on: Bool) {
+        var wanted = choices.requested
+        var pins = Self.decodeSources(addedSources ?? "")
+        if on {
+            wanted.insert(id)
+            if discovered?.contains(id) != true { pins.insert(id) }
+        } else {
+            wanted = choices.removing(id)
+            pins.remove(id)
+        }
+        addedSources = pins.sorted().joined(separator: ",")
+        savedSources = wanted == Set(LeagueReader.labels.keys) ? "*" : wanted.sorted().joined(separator: ",")
+    }
+
+    private var busy: Bool { phase.busy || (phase == .opening && discovered == nil) }
 
     private var readStatus: LeagueReadStatus {
-        LeagueReadStatus(phase: phase, report: report, sources: selected,
-                         retain: retain, all: fullHistory, card: card)
+        LeagueReadStatus(phase: phase, report: report, sources: discovered == nil ? [] : selected,
+                         retain: retain, all: fullHistory, card: card,
+                         discovering: discovered == nil && !Self.decodeSources(savedSources).isEmpty)
     }
 
     private var period: String {
@@ -1045,7 +1122,15 @@ struct LeaguePage: View {
         .disclosureGroupStyle(WholeLineDisclosure())
         .task {
             guard phase == .opening else { return }
-            if readStatus.loading {
+            let found = try? await LeagueReader.discover()
+            guard !Task.isCancelled else { return }
+            discovered = found ?? []
+            if found == nil {
+                // Never fall back to an automatic scan of the whole catalog.
+                message = tr("Read failed. Check source settings. Previous results retained.")
+                showSources = true
+                phase = .idle
+            } else if readStatus.loading {
                 startLoad(automatic: true)
             } else {
                 phase = .idle
@@ -1055,6 +1140,7 @@ struct LeaguePage: View {
             loadTask?.cancel()
             loadTask = nil
             previewRows = []
+            discovered = nil
             phase = .opening
         }
     }
@@ -1094,15 +1180,30 @@ struct LeaguePage: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(tr("Local scan · No automatic uploads"), systemImage: "lock.fill")
-                .font(.callout).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
-                ForEach(LeagueReader.labels.keys.sorted(), id: \.self) { id in
-                    Toggle(LeagueReader.labels[id]!, isOn: Binding(get: { selected.contains(id) }, set: { on in
-                        if on { selected.insert(id) } else { selected.remove(id) }
-                    })).toggleStyle(.checkbox)
+            HStack {
+                Label(tr("Local scan · No automatic uploads"), systemImage: "lock.fill")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if !choices.other.isEmpty {
+                    Menu {
+                        ForEach(choices.other.sorted(), id: \.self) { id in
+                            Button(LeagueReader.labels[id]!) { select(id, on: true) }
+                        }
+                    } label: {
+                        Label(tr("Add source"), systemImage: "plus")
+                    }
+                    .fixedSize().controlSize(.small).disabled(busy)
                 }
-            }.disabled(busy)
+            }
+            if !choices.visible.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), alignment: .leading)]) {
+                    ForEach(choices.visible.sorted(), id: \.self) { id in
+                        Toggle(LeagueReader.labels[id]!, isOn: Binding(get: { selected.contains(id) },
+                                                                      set: { select(id, on: $0) }))
+                            .toggleStyle(.checkbox)
+                    }
+                }.disabled(busy)
+            }
             Toggle(tr("Keep daily counters and hashed session keys on this Mac"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
             Button(tr("Delete saved history for selected tools…")) { confirmErase = true }
                 .disabled(selected.isEmpty || busy)
@@ -1116,7 +1217,7 @@ struct LeaguePage: View {
                 Button(tr("Import device…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
                 Button(tr("Clear view")) {
-                    report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
+                    report = LeagueReport(); revision = UUID(); savedSources = ""; addedSources = ""; message = ""
                 }.disabled(busy)
             }
         }

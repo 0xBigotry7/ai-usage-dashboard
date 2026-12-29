@@ -13,6 +13,11 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- BurnBoard lists tools with local sessions or saved counters and keeps
+  other supported readers under **Add source**. On Mac and web, upgrading
+  preserves explicit deselections. ZCode v2 can contribute local usage
+  from its read-only SQLite ledger.
+
 - BurnRings can find additional Codex homes on one device. The overview
   reads each discovered profile passively and gives existing accounts
   priority for copied sessions. BurnBoard combines matching sessions once.

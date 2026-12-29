@@ -260,8 +260,10 @@ is the app's own and isn't shared with the widget.
 Open **Sources** to set each source to **Automatic**, **On**, or **Off**.
 Automatic checks local folders, snapshots and configured keys. Codex, Claude
 Code, Kimi Code and Antigravity can report token counts from local sessions.
-OpenCode, Gemini CLI, Qwen Code and Command Code also report local token
-counts. A token log alone does not establish a quota. Grok Bot can supply a
+OpenCode, historical Gemini CLI sessions, Qwen Code and Command Code also report
+local token counts. BurnBoard shows tools with local session files or saved
+counts, including supported ZCode v2 databases. Use **Add source** to select
+other supported tools. An empty folder alone does not add a tool to the report. A token log alone does not establish a quota. Grok Bot can supply a
 personal weekly reading directly from its cache. On
 enables the selected adapter and displays its supported connection fields.
 Select a local CLI, a client profile or snapshot, or enter a provider API

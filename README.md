@@ -216,7 +216,7 @@ Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed
 
 **BurnBoard** is an optional token-reporting and ranking workspace (available in online modes under **Settings › Sync & Privacy** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
 
-- **Local reports.** Open BurnBoard to read the selected local logs automatically. If you save daily counters, the last completed report for that selection appears while new usage is counted in the background. Choose up to eight sources, compare UTC periods and choose whether to save daily counters. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
+- **Local reports.** Open BurnBoard to read the selected local logs automatically. If you save daily counters, the last completed report for that selection appears while new usage is counted in the background. The picker shows tools with local sessions or retained counts. Use **Add source** to include another supported tool. Compare periods in UTC. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Read-Only Global Benchmarks.** Opt in to download daily public standings from **Tokscale**, **Viberank**, and **clawdboard** to estimate your monthly percentile locally — zero usage data leaves your computer.
 - **Cloud and community.** Sign in to sync retained daily counters. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
@@ -244,7 +244,8 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **Z.AI / MiniMax** | Configured coding plan or API | Plan windows or account balance | Provider key |
 | **Volcengine Ark / Alibaba Bailian** | Configured account API or official CLI | Available plan quotas | Provider credentials or CLI |
 | **Relay** | Operator endpoint you select | Reported credit or balance | Relay credentials |
-| **OpenCode / Gemini CLI / Qwen Code / Command Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
+| **ZCode** | Local v2 usage ledger | Local BurnBoard token totals | No sign-in to BurnRings |
+| **OpenCode / Gemini CLI (legacy) / Qwen Code / Command Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
 | **Meta Muse** | Manual entry form at `/muse` | — | None |
 | **Custom Snapshot** | Any collector emitting the normalized schema | Any normalized method | Strict allowlist on hosted ingest |
 

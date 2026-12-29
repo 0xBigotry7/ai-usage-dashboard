@@ -18,7 +18,9 @@ import { estimateClaudeSessionLogTokenEstimates } from '../claude-session-log.mj
 import { EXTRA_CLI_SOURCE_IDS, scanExtraCliLogs } from '../cli-log-parsers.mjs';
 import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../session-log-estimate.mjs';
 import { antigravity, kimi } from './local-logs.mjs';
-import { sources, reportModel, day, periods, merge } from './stats.mjs';
+import { discoverLogSources } from './discover.mjs';
+import { zcode } from './zcode.mjs';
+import { boardSources as sources, reportModel, day, periods, merge } from './stats.mjs';
 
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
@@ -70,6 +72,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
     await estimateClaudeSessionLogTokenEstimates(env, now, league);
   else if (source === 'kimi') await kimi(env, now, league);
   else if (source === 'antigravity') await antigravity(env, now, league);
+  else if (source === 'zcode') await zcode(env, now, league);
   else if (EXTRA_CLI_SOURCE_IDS.includes(source))
     await scanExtraCliLogs(source, env, now, league);
   else throw Error('Unsupported source');
@@ -100,6 +103,7 @@ const assets = new Map([
   ['challenge.mjs','challenge.mjs'],
   ['tokscale-view.mjs', 'tokscale-view.mjs'],
   ['world-view.mjs', 'world-view.mjs'],
+  ['source-picker.mjs', 'source-picker.mjs'],
   ['ui.mjs', 'ui.mjs'],
   ['stats.mjs', 'stats.mjs'],
   ['pricing-core.mjs', 'pricing-core.mjs'],
@@ -264,7 +268,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
-  if (!tok && !page && !avatar && !profile && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (!tok && !page && !avatar && !profile && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
@@ -280,6 +284,14 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   )
     return fail(403);
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
+  if (path === 'discover') {
+    try {
+      const found = await discoverLogSources(process.env, await readDesktopPreferences());
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ sources: found }));
+    } catch { fail(500); }
+    return;
+  }
   if (path === 'preview') {
     if (req.headers['x-league-retain'] !== 'local') return fail(403);
     const selected = selectionOf(req.headers['x-league-sources']);

@@ -19,6 +19,74 @@ final class LeagueTests: XCTestCase {
         XCTAssertFalse(report.needsLocalRead(now: now.addingTimeInterval(120)))
     }
 
+    func testLogDiscoveryRequestOnlyTargetsTheLocalCollector() {
+        let request = LeagueReader.discoveryRequest
+        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4317/league/discover")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertNil(request.httpBody)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "http://127.0.0.1:4317")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-League-Local"), "scan")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Retain"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Sources"))
+    }
+
+    @MainActor
+    func testSourcePickerOnlyShowsEvidenceAndManualAdditions() {
+        let found: Set<String> = ["codex", "antigravity", "zcode"]
+        let catalog = Set(LeagueReader.labels.keys)
+        let oldAll = catalog.subtracting(["zcode"]).sorted().joined(separator: ",")
+        for saved in ["*", oldAll] {
+            let choices = LeaguePage.LogChoices(saved: saved, added: nil, discovered: found.union(["unknown"]))
+            XCTAssertEqual(choices.visible, found)
+            XCTAssertEqual(choices.selected, found)
+            XCTAssertEqual(choices.other, catalog.subtracting(found))
+        }
+        let only = LeaguePage.LogChoices(saved: "*", added: nil, discovered: ["codex"])
+        XCTAssertTrue(only.removing("codex").isEmpty)
+        let oldSubset = LeaguePage.LogChoices(saved: "codex,qwen-code,command-code,opencode,gemini-cli", added: nil,
+                                              discovered: found)
+        XCTAssertEqual(oldSubset.visible, found)
+        XCTAssertEqual(oldSubset.selected, ["codex"])
+        let added = LeaguePage.LogChoices(saved: "codex,opencode", added: "opencode", discovered: found)
+        XCTAssertEqual(added.visible, found.union(["opencode"]))
+        XCTAssertEqual(added.selected, ["codex", "opencode"])
+        XCTAssertFalse(added.other.contains("opencode"))
+        let off = LeaguePage.LogChoices(saved: oldAll, added: "", discovered: found)
+        XCTAssertFalse(off.selected.contains("zcode"))
+        let cleared = LeaguePage.LogChoices(saved: "", added: "", discovered: found)
+        XCTAssertTrue(cleared.selected.isEmpty)
+        XCTAssertEqual(cleared.visible, found)
+        XCTAssertTrue(LeaguePage.LogChoices(saved: "*", added: nil, discovered: []).selected.isEmpty)
+    }
+
+    @MainActor
+    func testSourceSettingsRequireEvidenceAndRespectExplicitOff() {
+        let source = SourceSetup(id: "opencode-local", name: "OpenCode", method: "", help: "",
+                                 fields: [SourceField(key: "XDG_DATA_HOME", label: "", kind: "directory")])
+        let status = SourceStatus(id: source.id, mode: "auto",
+                                  fields: [.init(key: "XDG_DATA_HOME", set: true, from: "env", value: "/tmp")],
+                                  version: nil)
+        func visible(_ choice: ConnectionChoice? = nil, logs: Set<String> = [], reading: Bool = false) -> Bool {
+            SourcesPage.isInUse(source, choice: choice, status: status, logs: logs, hasReading: reading)
+        }
+        XCTAssertFalse(visible())
+        XCTAssertTrue(visible(logs: ["opencode"]))
+        XCTAssertTrue(visible(reading: true))
+        var manual = ConnectionChoice()
+        manual.mode = "on"
+        XCTAssertTrue(visible(manual))
+        manual.mode = "off"
+        XCTAssertFalse(visible(manual, logs: ["opencode"], reading: true))
+    }
+
+    func testPendingDiscoveryCannotPreviewTheWholeCatalog() {
+        let pending = LeagueReadStatus(phase: .opening, report: LeagueReport(), sources: [], retain: true, all: true,
+                                       card: nil, discovering: true)
+        XCTAssertTrue(pending.loading)
+        XCTAssertFalse(pending.allowsFirstRows)
+        XCTAssertTrue(pending.previewSources.isEmpty)
+    }
+
     func testRetainedScanUsesOneBatchForAllSelectedTools() throws {
         let sources: Set<String> = ["kimi", "unknown", "codex", "antigravity"]
         let scans = LeagueReader.requests(sources, history: true, retain: true)

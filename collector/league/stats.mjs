@@ -13,6 +13,9 @@ export const sources = {
   'qwen-code': 'Qwen Code',
   'command-code': 'Command Code',
 };
+// The managed sync and headless agent protocols have their own fixed
+// allowlist above. Local log readers can evolve independently.
+export const boardSources = { ...sources, zcode: 'ZCode' };
 // Keep private aliases and custom route names out of exported counters: a name
 // passes only in the form its vendor publishes.
 const published = [
@@ -130,7 +133,7 @@ export function merge(files, now = Date.now()) {
         !Number.isFinite(parsedDate) ||
         date > today ||
         day(parsedDate) !== date ||
-        typeof source !== 'string' || !Object.hasOwn(sources, source) ||
+        typeof source !== 'string' || !Object.hasOwn(boardSources, source) ||
         typeof key !== 'string' ||
         !/^[0-9a-f]{32}$/.test(key) ||
         modelBucket(model) !== model ||
@@ -177,7 +180,7 @@ export function summarize(file, period) {
     netCacheSavingsUsd = 0,
     priced = 0;
   const active = new Set();
-  const bySource = Object.fromEntries(Object.keys(sources).map(id => [id, 0]));
+  const bySource = Object.fromEntries(Object.keys(boardSources).map(id => [id, 0]));
   const byModel = {};
   for (const r of file.rows) {
     const included = typeof period === 'string'

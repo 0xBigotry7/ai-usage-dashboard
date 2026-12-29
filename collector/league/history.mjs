@@ -17,7 +17,7 @@ import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { clearBoardCodexCache } from '../codex-log-cache.mjs';
 import { displayRow, forgetReport, lastReport, recordPart } from './report-cache.mjs';
 import { unread } from './titles.mjs';
-import { day, merge, periods, sources } from './stats.mjs';
+import { day, merge, periods, boardSources as sources, sources as syncSources } from './stats.mjs';
 
 const directory = join(homedir(), '.usage-hub', 'league-history');
 const DAY = 86400000;
@@ -174,6 +174,7 @@ export function sourceLogDirs(source, env = process.env) {
   if (source === 'antigravity') {
     return [join(home, '.gemini', 'antigravity-cli', 'conversations')];
   }
+  if (source === 'zcode') return [join(home, '.zcode', 'cli', 'db')];
   if (source === 'opencode') {
     return opencodeDataDirs(env);
   }
@@ -254,12 +255,12 @@ export function allowsLogSource(source, env) {
     (!selected.size || selected.has(source) || selected.has(configSource));
 }
 
-function* enabledHistorySources(env, desktop, selected = Object.keys(sources)) {
+export function* enabledHistorySources(env, desktop, selected = Object.keys(sources)) {
   for (const source of selected) {
     if (!allowsLogSource(source, env)) continue;
     const configSource = source === 'opencode' ? 'opencode-local' : source;
     const settings = sourceConfiguration(configSource, desktop, env);
-    if (settings.mode !== 'off') yield { source, configSource, settings };
+    if (settings.mode !== 'off' && logReaderEnabled(source, settings.env)) yield { source, configSource, settings };
   }
 }
 
@@ -275,6 +276,21 @@ export function* reportRoots(configSource, settings, desktop, env) {
   }
 }
 
+// A retained, valid checkpoint is evidence even after the vendor prunes
+// the original files. Never write or repair a checkpoint during discovery.
+export async function hasSavedCounters(source, env, now = Date.now()) {
+  const dir = join(env.HOME || homedir(), '.usage-hub', 'league-history');
+  for (const path of files(source, env, dir)) {
+    try {
+      const info = await lstat(path);
+      if (!info.isFile() || info.size > 32 * 1024 * 1024) continue;
+      const { report } = await readCheckpoint(path, source, now);
+      if (report.rows.length) return true;
+    } catch { /* A backup may still be valid. */ }
+  }
+  return false;
+}
+
 export function logReaderEnabled(source, env) {
   const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
   return !/^(0|off|no|false)$/i.test(env[flag]?.trim());
@@ -288,7 +304,6 @@ function reportScope(selected, all, env, desktop, now) {
   const since = all ? '' : periods(now)[2] + '-01';
   const roots = new Map();
   for (const { source, configSource, settings } of enabledHistorySources(env, desktop, ids)) {
-    if (!logReaderEnabled(source, settings.env)) continue;
     const paths = new Map();
     for (const root of reportRoots(configSource, settings, desktop, env)) {
       const pair = files(source, root, dir);
@@ -362,7 +377,7 @@ export async function readPrimaryHistoryRows(env = process.env) {
   const desktop = await readDesktopPreferences(settingsPath);
   const dir = join(hub, 'league-history');
   const rows = [];
-  for (const { source, settings } of enabledHistorySources(env, desktop)) {
+  for (const { source, settings } of enabledHistorySources(env, desktop, Object.keys(syncSources))) {
     const [path] = files(source, settings.env, dir);
     try {
       if (!(await lstat(path)).isFile()) continue;
