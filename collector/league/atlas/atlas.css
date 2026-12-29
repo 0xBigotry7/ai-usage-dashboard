@@ -1196,3 +1196,12 @@ article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;just
 .first{justify-items:center;text-align:center;padding:56px 24px;gap:12px}
 .first p{max-width:52ch}
 .first button{margin-top:8px;min-height:36px;padding:7px 18px;font-size:13.5px}
+
+.read-progress{min-height:28px;display:inline-flex;align-items:center;gap:7px;color:var(--blue);font-size:12px}
+.read-progress::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.report-pending{gap:24px;padding:22px}
+.pending-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.pending-metrics>div{display:grid;gap:10px}
+.pending-metrics .skeleton-big{width:min(78%,184px);height:28px}
+.pending-metrics .skeleton-bar{height:10px}
+@media(max-width:640px){.pending-metrics{gap:10px}.pending-metrics .skeleton-big{width:90%;height:20px}}

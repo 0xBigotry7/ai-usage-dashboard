@@ -300,6 +300,8 @@ primary Codex account can also show a recent quota before its totals arrive.
 The app checks for late cards with local reads only. Codex, Claude Code,
 Kimi Code and Antigravity can [reuse local counters](../../docs/configuration.md#local-log-caches)
 across updates. BurnBoard can reuse parsed files without saving history.
+If you save daily counters, BurnBoard shows the last totals for selected tools
+while it updates the report. The preview is for viewing only.
 
 In Default or Hybrid mode the default AGY and Grok accounts can use a
 configured official CLI once a native reading is eight minutes old. This

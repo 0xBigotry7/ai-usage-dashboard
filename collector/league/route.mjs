@@ -1,5 +1,5 @@
 import { networkPolicy } from '../network-policy.mjs';
-import { allowsLogSource, clearHistory, completeFrom, retainHistory } from './history.mjs';
+import { allowsLogSource, clearHistory, completeFrom, previewHistory, retainHistory } from './history.mjs';
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
@@ -255,7 +255,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
-  if (!tok && !page && !avatar && !profile && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (!tok && !page && !avatar && !profile && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
@@ -271,6 +271,17 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   )
     return fail(403);
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
+  if (path === 'preview') {
+    if (req.headers['x-league-retain'] !== 'local') return fail(403);
+    const selection = req.headers['x-league-sources'];
+    if (typeof selection !== 'string') return fail(400);
+    const selected = selection.split(',').map(id => id.trim());
+    if (selected.some(id => !Object.hasOwn(sources, id))) return fail(400);
+    const preview = await previewHistory(new Set(selected), req.headers['x-league-history'] === 'all');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(preview));
+    return;
+  }
   if (avatar) {
     try {
       const state=await board.command('status');

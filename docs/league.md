@@ -8,6 +8,8 @@ Open **BurnBoard** in the web dashboard or the Mac sidebar. BurnBoard reads sele
 
 ## Explore BurnBoard
 
+With daily counters saved, **Token usage** and **History** show the selected tools’ last totals while local logs refresh. Without saved counters, the first tool with results can appear before the others finish. The report updates in place and keeps the selected tab and date range. Previews stay on this device and cannot be shared or submitted. If you deselect every tool, BurnBoard waits for a new selection.
+
 - **Mac**. In **Settings → Sync & Privacy**, select **Live Feeds** or **Cloud Sync** to reveal **Show BurnBoard in sidebar**. Open **BurnBoard** to read the enabled sources. Use **Cards & settings** to change the selection. Returning within a minute reuses the last report. Importing device reports protects them from automatic replacement. **Local Only** hides the online features.
 - **Web**. Choose **Manage → Show BurnBoard**, then open **BurnBoard**. The embedded dashboard reads selected sources automatically. A direct link to the standalone local report page waits for **Read local logs**. Use a supported loopback address on port 3000 or the dashboard port you configured.
 - **Network access**. On a Mac-managed collector, **Live Feeds** allows public lookups. Uploading scores and using private circles require **Cloud Sync**. You still choose what to submit. Standalone CLI installations use their own settings. The report and PNG are generated on the device.

@@ -1272,6 +1272,13 @@ body.exploring > :is(header, main) {
   color: var(--view-notice);
   font-size: 13px;
 }
+/* Keep the report in place as the scan status changes length. */
+@media (max-width: 540px) {
+  #viewNotice {
+    flex-basis: 100%;
+    min-height: 1.5em;
+  }
+}
 #leagueView {
   flex: 1;
   width: 100%;

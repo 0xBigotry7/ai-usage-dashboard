@@ -13,6 +13,9 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- BurnBoard shows saved daily counts for the selected tools while local logs
+  refresh. Without a saved report, the first available counts appear as the
+  scan progresses. The current tab and date range stay open.
 - Ready accounts remain visible while slower sources finish the first round.
   The dashboard reuses Claude Code and Kimi Code log counters and unchanged
   Antigravity databases across launches. The local Codex cost report caches

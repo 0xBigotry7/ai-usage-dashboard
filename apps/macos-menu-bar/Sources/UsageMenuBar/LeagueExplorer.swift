@@ -9,32 +9,11 @@ struct LeagueExplorer: NSViewRepresentable {
     var tab = "tracker"
     /// The period whose share card opens with the page: today, month or previous.
     var card: String?
-    /// Whether logs were read, so that an empty page says it found none.
-    var scanned = false
     let revision: UUID
-    let loading: Bool
+    let status: LeagueReadStatus
+    let previewRows: [LeagueRow]
     /// Opens the choice of tools to read, from the button on an empty page.
     var openReading: () -> Void = {}
-
-    init(
-        report: LeagueReport,
-        language: String,
-        tab: String = "tracker",
-        card: String? = nil,
-        scanned: Bool = false,
-        revision: UUID,
-        loading: Bool,
-        openReading: @escaping () -> Void = {}
-    ) {
-        self.report = report
-        self.language = language
-        self.tab = tab
-        self.card = card
-        self.scanned = scanned
-        self.revision = revision
-        self.loading = loading
-        self.openReading = openReading
-    }
 
     private var themeName: String { Coordinator.themeName(for: colorScheme) }
 
@@ -65,7 +44,7 @@ struct LeagueExplorer: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         let previous = context.coordinator.page
         context.coordinator.page = self
-        if revision != previous.revision || (report.rows.isEmpty && loading != previous.loading) {
+        if revision != previous.revision || status != previous.status {
             context.coordinator.sendReport(to: view)
         }
         let desiredAppearance: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
@@ -167,15 +146,39 @@ struct LeagueExplorer: NSViewRepresentable {
             sendReport(to: view)
         }
 
+        // Use the same allowlist for previews and finished reports. Session
+        // keys stay on the native side for local import deduplication.
+        private static func rows(_ rows: [LeagueRow]) -> [[String: Any]] {
+            rows.map { [
+                "date": $0.date, "source": $0.source, "model": $0.model, "total": $0.total,
+                "device": $0.device ?? "local", "check": ($0.check as Any?) ?? NSNull(),
+                "observed": ($0.observed as Any?) ?? NSNull(), "reasoning": ($0.reasoning as Any?) ?? NSNull(),
+                "cache": ($0.cache as Any?) ?? NSNull(), "write": ($0.write as Any?) ?? NSNull(),
+                "output": ($0.output as Any?) ?? NSNull()
+            ] }
+        }
+
+        func reportInput() -> [String: Any] {
+            let report = page.report
+            let status = page.status
+            let preview = status.allowsFirstRows ? Self.rows(page.previewRows) : []
+            let activeTheme = Self.allowedThemes.contains(lastTheme) ? lastTheme : "dark"
+            var input: [String: Any] = [
+                "native": true, "pictures": true, "opensReading": true,
+                "scanned": status.scanned, "loading": status.loading, "initialTab": page.tab,
+                "previewSources": status.previewSources, "previewAll": status.previewAll,
+                "previewRows": preview, "rows": Self.rows(report.rows), "partial": report.partial || !preview.isEmpty,
+                "retainedDates": report.retainedDates ?? [], "completeSince": report.reach,
+                "language": page.language, "theme": activeTheme
+            ]
+            if let card = page.card { input["card"] = card }
+            return input
+        }
+
         // Keep the current web view, tab and period while local logs arrive.
         func sendReport(to view: WKWebView) {
             guard ready, Self.isAllowedURL(view.url) else { return }
-            let report = page.report
-            let rows: [[String: Any]] = report.rows.map { ["date": $0.date, "check": ($0.check as Any?) ?? NSNull(), "source": $0.source, "model": $0.model, "total": $0.total, "device": $0.device ?? "local", "observed": ($0.observed as Any?) ?? NSNull(), "reasoning": ($0.reasoning as Any?) ?? NSNull(), "cache": ($0.cache as Any?) ?? NSNull(), "write": ($0.write as Any?) ?? NSNull(), "output": ($0.output as Any?) ?? NSNull()] }
-            let activeTheme = Self.allowedThemes.contains(lastTheme) ? lastTheme : "dark"
-            var input: [String: Any] = ["native": true, "pictures": true, "opensReading": true, "scanned": page.scanned, "loading": page.loading, "initialTab": page.tab, "retainedDates": report.retainedDates ?? [], "completeSince": report.reach, "rows": rows, "partial": report.partial, "language": page.language, "theme": activeTheme]
-            if let card = page.card { input["card"] = card }
-            view.callAsyncJavaScript("window.atlasReceive(input)", arguments: ["input": input], in: nil, in: .page, completionHandler: nil)
+            view.callAsyncJavaScript("window.atlasReceive(input)", arguments: ["input": reportInput()], in: nil, in: .page, completionHandler: nil)
         }
     }
 }

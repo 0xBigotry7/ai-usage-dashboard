@@ -1033,7 +1033,12 @@ function identity(input,s,r,t,ctx){
   }
   pulse(line,input,r,t);
   const headerActions=div(line,'tools');
-  if((ctx.self||ctx.compare)&&s.total&&s.days.length)btn(headerActions,t('Share card','分享卡'),()=>shareCard(s,r,ctx,t)).id='share-card';
+  if(ctx.preview){
+    const status=el(headerActions,'small',input.previewSaved
+      ?t('Saved totals · Updating…','上次统计 · 正在更新…')
+      :t('Reading selected local logs…','正在读取所选的本机日志…'),'read-progress');
+    status.setAttribute('role','status');
+  }else if((ctx.self||ctx.compare)&&s.total&&s.days.length)btn(headerActions,t('Share card','分享卡'),()=>shareCard(s,r,ctx,t)).id='share-card';
   if(ctx.compare)btn(headerActions,ctx.comparing?t('Back to usage','返回用量'):t('Compare with me','与我对比'),ctx.compare,'primary');
   else if(ctx.self){
     const track=div(line,'milestone');
@@ -1994,14 +1999,28 @@ function auditPanel(root,input,r,t,state){
 
 // In place of a page of dashes: what fills it, and the button that does.
 function firstRead(root,data,t){
-  const panel=div(root,'block first');
   if(data.loading){
-    panel.setAttribute('role','status');
-    el(panel,'h2',t('Reading selected local logs…','正在读取所选的本机日志…'));
-    el(panel,'div',undefined,'skeleton skeleton-big');
-    el(panel,'div',undefined,'skeleton skeleton-bar');
+    const pending=div(root,'block report-pending');
+    pending.setAttribute('role','status');
+    el(pending,'small',t('Reading selected local logs…','正在读取所选的本机日志…'),'read-progress');
+    const metrics=div(pending,'pending-metrics');
+    metrics.setAttribute('aria-hidden','true');
+    for(let i=0;i<3;i++){
+      const metric=div(metrics);
+      div(metric,'skeleton skeleton-big');
+      div(metric,'skeleton skeleton-bar');
+    }
     return;
   }
+  if(data.native || window.parent!==window){
+    const empty=div(root,'block tools');
+    el(empty,'small',data.scanned
+      ?t('No matching counters found. Check source and log settings.','没有找到匹配的统计。请检查来源和日志设置。')
+      :t('No records','暂无记录'));
+    btn(empty,t('Check sources','查看来源'),data.readLogs);
+    return;
+  }
+  const panel=div(root,'block first');
   el(panel,'h2',t('Your own usage goes here','这里显示你自己的用量'));
   el(panel,'p',data.scanned?t('No matching counters found. Check source and log settings.','没有找到匹配的统计。请检查来源和日志设置。'):
     t('Choose the tools to read: daily totals, models, streaks and achievements come from their logs. Everything stays on this device.','选择要读取的工具：每日总量、模型、连续天数和成就都来自它们的日志。所有数据只留在本机。'));
@@ -2128,13 +2147,14 @@ export function mount(data,db,service) {
   const today=()=>day(Date.now());
   // The app opens the card of a period straight away; otherwise the month comes first.
   let preset=data.card??'month',start=today().slice(0,7)+'-01',end=today(),tab=data.initialTab??'tracker';
-  let board=data.downloads?.enabled?'local':'open',personal='local';
+  let board,personal='local';
   try{
     const choice=localStorage.getItem('league-human-board');
     if(['local','open'].includes(choice))board=choice;
   }catch{/* session only */}
   let kind='humans',revision=0,loading=false,message='';
-  const sourceFor=()=>kind==='groups'?'open':kind==='humans'?board:personal;
+  const humanBoard=()=>board??(data.downloads?.enabled||data.downloads?.pending?'local':'open');
+  const sourceFor=()=>kind==='groups'?'open':kind==='humans'?humanBoard():personal;
   const openBoard=publicBoards(key=>service.read(key),key=>{
     if(!person&&tab==='boards'&&sourceFor()==='open'&&key===rangeFor(preset,Date.now(),start,end)?.key)render();
   });
@@ -2251,7 +2271,10 @@ export function mount(data,db,service) {
       for(const [key,name] of tabs.slice(0,2))btn(nav,name,()=>{switchMode(key==="history"?"history":"usage");}).setAttribute('aria-pressed',(mode==='history')===(key==='history'));
     }else for(const [id,name] of tabs)btn(nav,name,()=>{tab=id;mode=id==='history'?'history':'usage';render();}).setAttribute('aria-pressed',tab===id);
     if(tab==='library')return library(root,db,t);
-    if(!person&&!data.rows.length&&data.readLogs&&['tracker','history'].includes(tab))return firstRead(root,data,t);
+    const ownTab=!person && (tab==='tracker'||tab==='history');
+    const preview=ownTab && data.loading && !data.rows.length && data.previewRows?.length>0;
+    const visible=preview ? {...data,rows:data.previewRows,partial:true} : data;
+    if(ownTab&&!visible.rows.length&&data.readLogs)return firstRead(root,data,t);
     const presets=[['today',t('Today','今天')],['yesterday',t('Yesterday','昨天')],['week',t('This week','本周')],['lastWeek',t('Last week','上周')],
       ['seven',t('Last 7 days','近 7 天')],['thirty',t('Last 30 days','近 30 天')],['month',t('This month','本月')],
       ['previous',t('Last month','上月')],['year',t('This year','今年')],['all',t('All time','全部历史')],['custom',t('Custom','自定义')]];
@@ -2276,7 +2299,7 @@ export function mount(data,db,service) {
     }
     const r=rangeFor(preset,Date.now(),start,end);
     if(!r){el(root,'p',t('Choose a valid date range ending today or earlier.','请检查起止日期，结束日期不能晚于今天。'));return;}
-    const stats=countRows(data,r);
+    const stats=countRows(visible,r);
     const {total,days}=stats;
     const coverage=days.length?t('Observed dates ','实际记录 ')+days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
     el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
@@ -2284,7 +2307,7 @@ export function mount(data,db,service) {
     if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
     const note=(data.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+(data.partial?t('Partial logs · ','部分记录 · '):'')+coverage;
 
-    const own={audit,self:true,local:data,switch:switchMode,note,race:races.get(r.key)};
+    const own={audit,self:true,preview,local:visible,switch:switchMode,note,race:races.get(r.key)};
     if(person){
       const p=person;
       if(!p.input){
@@ -2335,7 +2358,7 @@ export function mount(data,db,service) {
       return service.manage(api);
     }
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
-    if(tab==='tracker'||tab==='history')return profileView(root,data,r,t,mode,stats,own);
+    if(ownTab)return profileView(root,visible,r,t,mode,stats,own);
     const bar=div(root,'tools');
     const kinds={humans:t('Humans','用户'),models:t('Models','模型'),agents:t('Agents','工具'),groups:t('Groups','圈子')};
     for(const [k,title] of Object.entries(kinds)){

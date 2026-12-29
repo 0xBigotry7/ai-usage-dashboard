@@ -45,6 +45,33 @@ struct LeagueReport: Decodable {
     }
 }
 
+/// The web view can become ready before SwiftUI runs the page's task.
+/// Resolve the same read decision for both, then leave it settled on failure.
+struct LeagueReadStatus: Equatable {
+    enum Phase {
+        case opening, idle, automatic, manual
+
+        var busy: Bool { self == .automatic || self == .manual }
+    }
+
+    let loading: Bool
+    let scanned: Bool
+    let allowsFirstRows: Bool
+    let previewSources: [String]
+    let previewAll: Bool
+
+    init(phase: Phase, report: LeagueReport, sources: Set<String>, retain: Bool, all: Bool, card: String?) {
+        let automatic = phase == .automatic ||
+            (phase == .opening && !sources.isEmpty && report.needsLocalRead())
+        loading = automatic || phase == .manual
+        scanned = report.lastScan != nil
+        allowsFirstRows = automatic && card == nil && !sources.isEmpty &&
+            report.rows.isEmpty && (report.imports ?? 0) == 0
+        previewSources = allowsFirstRows && retain ? sources.sorted() : []
+        previewAll = !previewSources.isEmpty && all
+    }
+}
+
 private enum LeagueReader {
     static let labels = [
         "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
@@ -58,7 +85,8 @@ private enum LeagueReader {
         var skippedDisabled: [String]
     }
 
-    static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false) async throws -> ReadResult {
+    static func read(_ selected: Set<String>, history: Bool, retain: Bool, erase: Bool = false,
+                     firstRows: @MainActor @Sendable ([LeagueRow]) -> Void) async throws -> ReadResult {
         let origin = "http://127.0.0.1:4317"
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -70,7 +98,8 @@ private enum LeagueReader {
         var report = LeagueReport()
         var skippedDisabled: [String] = []
         var succeeded = 0
-        for id in selected.sorted() where labels[id] != nil {
+        let sources = selected.filter { labels[$0] != nil }.sorted()
+        for id in sources {
             try Task.checkCancellation()
             var request = URLRequest(url: URL(string: origin + "/league/scan/" + id)!, timeoutInterval: 180)
             request.httpMethod = "POST"
@@ -97,6 +126,11 @@ private enum LeagueReader {
                 // incomplete report is never eligible for a score submission.
                 report.partial = true
                 continue
+            }
+            // Send at most one preview while the remaining tools are read.
+            if report.rows.isEmpty && !part.rows.isEmpty && id != sources.last {
+                try Task.checkCancellation()
+                await firstRows(part.rows)
             }
             report.partial = report.partial || part.partial
             report.rows += part.rows
@@ -929,17 +963,16 @@ struct LeaguePage: View {
     @AppStorage("league.fullHistory") private var fullHistory = true
     @AppStorage("league.selectedSources") private var savedSources = "*"
     @State private var confirmErase = false
-    @State private var selected = Set<String>()
     @Binding var report: LeagueReport
     var initialTab = "boards"
     @State private var classic = false
     /// The period whose card the League view opens, once.
     @State private var card: String?
     @State private var revision = UUID()
-    @State private var busy = false
+    @State private var phase = LeagueReadStatus.Phase.opening
+    @State private var previewRows: [LeagueRow] = []
     @State private var loadTask: Task<Void, Never>?
     @State private var showSources = false
-    @State private var scanned = false
     @State private var message = ""
     @State private var range = 1
     @State private var models = false
@@ -952,8 +985,16 @@ struct LeaguePage: View {
         return Set(raw.split(separator: ",").map(String.init).filter { LeagueReader.labels[$0] != nil })
     }
 
-    private func persistSelection() {
-        savedSources = selected.sorted().joined(separator: ",")
+    private var selected: Set<String> {
+        get { Self.decodeSources(savedSources) }
+        nonmutating set { savedSources = newValue.sorted().joined(separator: ",") }
+    }
+
+    private var busy: Bool { phase.busy }
+
+    private var readStatus: LeagueReadStatus {
+        LeagueReadStatus(phase: phase, report: report, sources: selected,
+                         retain: retain, all: fullHistory, card: card)
     }
 
     private var period: String {
@@ -981,22 +1022,24 @@ struct LeaguePage: View {
                 ScrollView { reportBody.padding(14) }
             } else {
                 LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card,
-                               scanned:scanned,revision:revision,loading:busy,openReading:{ showSources=true })
+                               revision:revision,status:readStatus,previewRows:previewRows,openReading:{ showSources=true })
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
         .disclosureGroupStyle(WholeLineDisclosure())
         .task {
-            selected = Self.decodeSources(savedSources)
-            scanned = report.lastScan != nil
-            if report.needsLocalRead() && !busy && !selected.isEmpty {
+            guard phase == .opening else { return }
+            if readStatus.loading {
                 startLoad(automatic: true)
+            } else {
+                phase = .idle
             }
         }
         .onDisappear {
             loadTask?.cancel()
             loadTask = nil
-            busy = false
+            previewRows = []
+            phase = .opening
         }
     }
 
@@ -1041,7 +1084,6 @@ struct LeaguePage: View {
                 ForEach(LeagueReader.labels.keys.sorted(), id: \.self) { id in
                     Toggle(LeagueReader.labels[id]!, isOn: Binding(get: { selected.contains(id) }, set: { on in
                         if on { selected.insert(id) } else { selected.remove(id) }
-                        persistSelection()
                     })).toggleStyle(.checkbox)
                 }
             }.disabled(busy)
@@ -1058,7 +1100,7 @@ struct LeaguePage: View {
                 Button(tr("Import device…")) { importDevice() }.disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
                 Button(tr("Clear view")) {
-                    report = LeagueReport(); revision = UUID(); selected.removeAll(); persistSelection(); message = ""; scanned = false
+                    report = LeagueReport(); revision = UUID(); selected.removeAll(); message = ""
                 }.disabled(busy)
             }
         }
@@ -1114,19 +1156,26 @@ struct LeaguePage: View {
 
     private func startLoad(erase: Bool = false, automatic: Bool = false) {
         guard !busy else { return }
-        busy = true
+        phase = automatic ? .automatic : .manual
         loadTask = Task {
             await load(erase: erase, automatic: automatic)
-            if !Task.isCancelled { busy = false; loadTask = nil }
+            if !Task.isCancelled {
+                previewRows = []
+                phase = .idle
+                loadTask = nil
+            }
         }
     }
 
     private func load(erase: Bool = false, automatic: Bool = false) async {
         do {
-            let result = try await LeagueReader.read(selected, history: fullHistory, retain: retain, erase: erase)
+            let result = try await LeagueReader.read(selected, history: fullHistory, retain: retain, erase: erase) { rows in
+                guard !Task.isCancelled, readStatus.allowsFirstRows else { return }
+                previewRows = rows
+                revision = UUID()
+            }
             guard !Task.isCancelled else { return }
             report = result.report
-            scanned = !erase
             revision = UUID()
             if !automatic { showSources = false }
             date = Date()

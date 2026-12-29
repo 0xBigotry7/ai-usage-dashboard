@@ -3,6 +3,8 @@
 // joined to a number or a date keeps the space on that side.
 export const words = {
   'zh-Hant': {
+    'Saved totals · Updating…': '上次統計 · 正在更新…',
+    'Check sources': '檢視來源',
     'Daily tokens': '每日用量',
     'Peak ': '峰值 ',
     'No record': '無記錄',
@@ -857,6 +859,8 @@ export const words = {
     'All-time': '累計',
   },
   ja: {
+    'Saved totals · Updating…': '前回の集計 · 更新中…',
+    'Check sources': 'ソースを確認',
     'Daily tokens': '1日ごとのトークン',
     'Peak ': 'ピーク ',
     'No record': '記録なし',
@@ -1711,6 +1715,8 @@ export const words = {
     'All-time': '通算',
   },
   ko: {
+    'Saved totals · Updating…': '저장된 합계 · 업데이트 중…',
+    'Check sources': '소스 확인',
     'Daily tokens': '일별 토큰',
     'Peak ': '최고 ',
     'No record': '기록 없음',
@@ -2565,6 +2571,8 @@ export const words = {
     'All-time': '전체 기간',
   },
   ar: {
+    'Saved totals · Updating…': 'الإجماليات المحفوظة · جارٍ التحديث…',
+    'Check sources': 'مراجعة المصادر',
     'Daily tokens': 'الرموز اليومية',
     'Peak ': 'الذروة ',
     'No record': 'لا يوجد سجل',
@@ -3419,6 +3427,8 @@ export const words = {
     'All-time': 'الإجمالي',
   },
   es: {
+    'Saved totals · Updating…': 'Totales guardados · Actualizando…',
+    'Check sources': 'Revisar fuentes',
     'Daily tokens': 'Tokens por día',
     'Peak ': 'Máximo ',
     'No record': 'Sin registro',
@@ -4273,6 +4283,8 @@ export const words = {
     'All-time': 'Histórico',
   },
   fr: {
+    'Saved totals · Updating…': 'Totaux enregistrés · Actualisation…',
+    'Check sources': 'Vérifier les sources',
     'Daily tokens': 'Tokens par jour',
     'Peak ': 'Pic ',
     'No record': 'Aucun relevé',

@@ -19,6 +19,84 @@ final class LeagueTests: XCTestCase {
         XCTAssertFalse(report.needsLocalRead(now: now.addingTimeInterval(120)))
     }
 
+    func testOpeningUsesTheAutomaticReadDecisionBeforeWebKitIsReady() {
+        var report = LeagueReport()
+        func status(_ phase: LeagueReadStatus.Phase, sources: Set<String> = ["codex", "claude"],
+                    retain: Bool = true, all: Bool = true, card: String? = nil) -> LeagueReadStatus {
+            LeagueReadStatus(phase: phase, report: report, sources: sources, retain: retain, all: all, card: card)
+        }
+        let opening = status(.opening)
+        XCTAssertEqual(opening, status(.automatic))
+        XCTAssertTrue(opening.loading)
+        XCTAssertFalse(opening.scanned)
+        XCTAssertTrue(opening.allowsFirstRows)
+        XCTAssertEqual(opening.previewSources, ["claude", "codex"])
+        XCTAssertTrue(opening.previewAll)
+        XCTAssertFalse(status(.opening, all: false).previewAll)
+        XCTAssertTrue(status(.automatic, retain: false).previewSources.isEmpty)
+        XCTAssertTrue(status(.automatic, retain: false).allowsFirstRows)
+        XCTAssertFalse(status(.automatic, card: "month").allowsFirstRows)
+        XCTAssertFalse(status(.opening, sources: []).loading)
+        XCTAssertTrue(status(.opening, sources: []).previewSources.isEmpty)
+        XCTAssertTrue(status(.manual).loading)
+        XCTAssertFalse(status(.manual).allowsFirstRows)
+        XCTAssertTrue(status(.manual).previewSources.isEmpty)
+        // Failed first scan or a clear. The page stays idle until the next read.
+        XCTAssertFalse(status(.idle).loading)
+        XCTAssertFalse(status(.idle).scanned)
+        XCTAssertTrue(status(.idle).previewSources.isEmpty)
+
+        report.lastScan = Date()
+        XCTAssertTrue(status(.opening).scanned)
+        XCTAssertFalse(status(.opening).loading)
+        report.lastScan = .distantPast
+        report.rows = [LeagueRow(date: "2026-01-01", source: "codex", model: "other", total: 5, cache: nil)]
+        XCTAssertTrue(status(.opening).loading)
+        XCTAssertTrue(status(.opening).scanned)
+        XCTAssertFalse(status(.opening).allowsFirstRows)
+        XCTAssertTrue(status(.opening).previewSources.isEmpty)
+        report.imports = 1
+        XCTAssertFalse(status(.opening).loading)
+        XCTAssertTrue(status(.opening).previewSources.isEmpty)
+    }
+
+    @MainActor
+    func testWebKitKeepsPreviewSeparateFromFinishedRows() throws {
+        let row = LeagueRow(date: "2026-01-01", source: "codex", model: "other", total: 7, cache: nil, key: "local-only")
+        var report = LeagueReport()
+        func input(_ phase: LeagueReadStatus.Phase) -> [String: Any] {
+            let status = LeagueReadStatus(phase: phase, report: report, sources: ["codex", "kimi"],
+                                          retain: true, all: false, card: nil)
+            let page = LeagueExplorer(report: report, language: "en", revision: UUID(),
+                                      status: status, previewRows: [row])
+            return page.makeCoordinator().reportInput()
+        }
+        let preview = input(.automatic)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(preview))
+        XCTAssertEqual(preview["previewSources"] as? [String], ["codex", "kimi"])
+        XCTAssertEqual(preview["previewAll"] as? Bool, false)
+        XCTAssertEqual(preview["loading"] as? Bool, true)
+        XCTAssertEqual(preview["scanned"] as? Bool, false)
+        XCTAssertEqual(preview["partial"] as? Bool, true)
+        XCTAssertEqual((preview["rows"] as? [[String: Any]])?.count, 0)
+        let rows = try XCTUnwrap(preview["previewRows"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["total"] as? Int, 7)
+        XCTAssertNil(rows.first?["key"])
+        XCTAssertNil(report.lastScan)
+        XCTAssertTrue(report.rows.isEmpty)
+        XCTAssertEqual((input(.idle)["previewRows"] as? [[String: Any]])?.count, 0)
+
+        report.rows = [row]
+        report.lastScan = Date()
+        let finished = input(.idle)
+        XCTAssertEqual(finished["loading"] as? Bool, false)
+        XCTAssertEqual(finished["scanned"] as? Bool, true)
+        XCTAssertEqual(finished["partial"] as? Bool, false)
+        XCTAssertEqual(finished["previewSources"] as? [String], [])
+        XCTAssertEqual((finished["previewRows"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((finished["rows"] as? [[String: Any]])?.first?["total"] as? Int, 7)
+    }
+
     @MainActor
     func testChallengeSeasonTiesAndHistory() throws {
         let name = UUID().uuidString

@@ -94,6 +94,7 @@ let local = empty(),
   dated = false;
 let current = periods(Date.now());
 let pending = null, reading = false, submitting = false;
+let previewSources = [], previewRows = [];
 let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
 function restoreMode() {
@@ -523,6 +524,8 @@ async function readLogs(automatic = false) {
   const sources = selectedSources();
   if (reading || !sources.length) return;
   reading = true;
+  const opening = automatic && !local.rows.length && !imported.rows.length;
+  previewSources = opening && $('keepHistory').checked ? sources : [];
   $('clear').disabled = $('demo').disabled = $('submit').disabled = true;
   updateAtlas();
   $('sheet').close();
@@ -548,6 +551,10 @@ async function readLogs(automatic = false) {
         const file = await res.json();
         files.push(file);
         completeSince[source] = file.completeSince;
+        if (opening && !previewRows.length && file.rows?.length && source !== sources.at(-1)) {
+          previewRows = merge([file]).rows.map(displayRow);
+          updateAtlas();
+        }
       } else if (automatic && res.status === 403) {
         delete completeSince[source]; // Disabled in Sources, not a failed scan.
       } else failed.push(refusal(labels[source], res.status));
@@ -581,6 +588,8 @@ async function readLogs(automatic = false) {
     );
   } finally {
     reading = false;
+    previewSources = [];
+    previewRows = [];
     $('clear').disabled = $('demo').disabled = false;
     $('scan').disabled = false;
     $('files').disabled = false;
@@ -926,6 +935,9 @@ window.addEventListener('message', e=>{
   if (e.data==='league-read') { matchLanguage(); modal('choose'); return; }
   if (e.data==='league-ready') updateAtlas();
 });
+function displayRow({date,total,source,model,cache,write,output,reasoning,check}) {
+  return {date,total,source,model,cache,write,output,reasoning,check};
+}
 function updateAtlas() {
   const target = $('leagueView').contentWindow;
   if ($('explorer').hidden || typeof target?.atlasReceive !== 'function') return;
@@ -935,11 +947,11 @@ function updateAtlas() {
   const originals=new Map(local.rows.map(x=>[id(x),x.total]));
   const imports=new Map(imported.rows.map(x=>[id(x),originOf.get(x)]));
   const rows=result.rows.map(x=>{
-    const {date,total,source,model,cache,write,output,reasoning}=x;
-    return {date,total,source,model,cache,write,output,reasoning,check:x.check,
-      device:originals.get(id(x))===total?'local':imports.get(id(x))};
+    return {...displayRow(x),
+      device:originals.get(id(x))===x.total?'local':imports.get(id(x))};
   });
-  target.atlasReceive({rows,loading:reading,retainedDates:local.retainedDates,partial:result.partial,since:local.since,
+  target.atlasReceive({rows,loading:reading,previewSources,previewRows,previewAll:$('fullHistory').checked,
+    retainedDates:local.retainedDates,partial:result.partial,since:local.since,
     completeSince:withImports(local.completeSince,imported),scanned,theme:currentTheme()});
 }
 function speak() {

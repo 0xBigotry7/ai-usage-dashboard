@@ -12,6 +12,7 @@ import {
   qwenCodeProjectsDir,
 } from '../cli-log-parsers.mjs';
 import { readDesktopPreferences, sourceConfiguration } from '../desktop-preferences.mjs';
+import desktopSources from '../desktop-sources.json' with { type: 'json' };
 import { unread } from './titles.mjs';
 import { day, merge, periods, sources } from './stats.mjs';
 
@@ -247,13 +248,70 @@ export function allowsLogSource(source, env) {
     (!selected.size || selected.has(source) || selected.has(configSource));
 }
 
-function* enabledHistorySources(env, desktop) {
-  for (const source of Object.keys(sources)) {
+function* enabledHistorySources(env, desktop, selected = Object.keys(sources)) {
+  for (const source of selected) {
     if (!allowsLogSource(source, env)) continue;
     const configSource = source === 'opencode' ? 'opencode-local' : source;
     const settings = sourceConfiguration(configSource, desktop, env);
     if (settings.mode !== 'off') yield { source, configSource, settings };
   }
+}
+
+function* previewRoots(configSource, settings, desktop, env) {
+  yield settings.env;
+  const fields = desktopSources.find(entry => entry.id === configSource)?.fields ?? [];
+  for (const account of extraAccounts(configSource, desktop)) {
+    // A quota file or API key alone must not bring back an old default root.
+    const config = sourceConfiguration(configSource, accountSettings(configSource, account, desktop),
+      accountEnvironment(configSource, env, account));
+    if (config.mode !== 'off' && fields.some(field => field.kind === 'directory' && config.env[field.key]?.trim()))
+      yield config.env;
+  }
+}
+
+// An opening view can use a recovery copy, but must neither repair it nor
+// wait behind a scan. Atomic replacements leave a complete file to read.
+export async function previewHistory(selected = [], all = false, env = process.env, now = Date.now()) {
+  const hub = join(env.HOME || homedir(), '.usage-hub');
+  const settingsPath = join(hub, 'desktop-connections.json');
+  const dir = join(hub, 'league-history');
+  const preview = { rows: [], partial: true };
+  if (await isLeagueRetainDisabled(env, settingsPath)) return preview;
+  let desktop;
+  try {
+    if (!(await lstat(dir)).isDirectory()) return preview;
+    desktop = await readDesktopPreferences(settingsPath);
+  } catch {
+    return preview;
+  }
+  const since = all ? '' : periods(now)[2] + '-01';
+  for (const { source, configSource, settings } of enabledHistorySources(env, desktop, selected)) {
+    const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
+    if (/^(0|off|no|false)$/i.test(settings.env[flag]?.trim())) continue;
+    const reports = [], seen = new Set();
+    for (const root of previewRoots(configSource, settings, desktop, env)) {
+      const paths = files(source, root, dir);
+      if (seen.has(paths[0])) continue;
+      seen.add(paths[0]);
+      for (const path of paths) {
+        try {
+          if (!(await lstat(path)).isFile()) continue;
+          const { report } = await readCheckpoint(path, source, now);
+          if (since) report.rows = report.rows.filter(row => row.date >= since);
+          if (report.rows.length) reports.push(report);
+          break;
+        } catch {
+          // A missing or damaged pair leaves this account out of the preview.
+        }
+      }
+    }
+    // Merge mirrored sessions before discarding their fingerprints.
+    const rows = reports.length === 1 ? reports[0].rows : merge(reports, now).rows;
+    for (const { date, model, total, cache, output, write, reasoning, check } of rows) {
+      preview.rows.push({ date, source, model, total, cache, output, write, reasoning, check });
+    }
+  }
+  return preview;
 }
 
 // A checkpoint belongs to a particular log directory. Resolve the same file
