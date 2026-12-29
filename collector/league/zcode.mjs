@@ -48,16 +48,18 @@ function usageQuery(db, probe) {
     ${optional('cache_creation_input_tokens')} AS writes,
     ${optional('reasoning_tokens')} AS reasoning,
     ${optional('computed_total_tokens')} AS computed`;
+  // Node 22 treats a reused numbered parameter as a named argument.
+  // Bind both bounds by name, including the optional completion check.
   return db.prepare(`SELECT ${fields} FROM main.model_usage
     WHERE status COLLATE BINARY = 'completed'
-      AND typeof(started_at)='integer' AND started_at BETWEEN ? AND ?
+      AND typeof(started_at)='integer' AND started_at BETWEEN :since AND :until
       AND typeof(id) IN ('integer','text') AND length(id) <= 512 AND length(trim(id)) > 0
       AND typeof(session_id) IN ('integer','text') AND length(session_id) <= 512 AND length(trim(session_id)) > 0
       AND typeof(model_id)='text' AND length(model_id) <= 256 AND length(trim(model_id)) > 0
       AND typeof(input_tokens)='integer' AND input_tokens BETWEEN 0 AND ${maxTokens}
       AND typeof(output_tokens)='integer' AND output_tokens BETWEEN 0 AND ${maxTokens}
       AND input_tokens + output_tokens > 0
-      ${columns.has('completed_at') ? 'AND (completed_at IS NULL OR completed_at=0 OR completed_at BETWEEN started_at AND ?2)' : ''}
+      ${columns.has('completed_at') ? 'AND (completed_at IS NULL OR completed_at=0 OR completed_at BETWEEN started_at AND :until)' : ''}
       ${probe ? 'LIMIT 1' : ''}`);
 }
 
@@ -92,10 +94,11 @@ async function read(env, now, league) {
     if (!db) return false;
     const statement = usageQuery(db, !league);
     const since = Math.max(1e12, league?.since ?? 0);
-    if (!league) return Boolean(statement.get(since, now));
+    const bounds = { ':since': since, ':until': now };
+    if (!league) return Boolean(statement.get(bounds));
     const seen = new Set();
     let count = 0;
-    for (const row of statement.iterate(since, now)) {
+    for (const row of statement.iterate(bounds)) {
       if (++count % 200 === 0) await setImmediate();
       if (seen.has(row.id)) continue;
       seen.add(row.id);
