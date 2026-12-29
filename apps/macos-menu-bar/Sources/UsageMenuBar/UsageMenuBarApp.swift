@@ -1141,7 +1141,7 @@ private struct MenuBarPanel: View {
             || NotchMode.stored(notchModePlainRaw, notched: false, legacy: notchModeLegacy) != .off
     }
 
-    @AppStorage(NetworkConsent.vendorKey) private var vendorQueries = false
+    @AppStorage(NetworkConsent.vendorKey) private var vendorQueries = NetworkConsent.defaultVendorQueries
     @State private var policyIssue = false
 
     private func publishConsent(_ mode: PrivacyNetworkMode, vendors: Bool) -> Bool {
@@ -1158,7 +1158,6 @@ private struct MenuBarPanel: View {
 
     private func applyPrivacyMode(_ mode: PrivacyNetworkMode) {
         guard publishConsent(mode, vendors: vendorQueries) else { return }
-        if mode == .localOnly { vendorQueries = false }
         applyPrivacyNetworkMode(
             mode,
             setResetFeed: { ResetFeed.shared.setEnabled($0) },
@@ -1229,7 +1228,7 @@ private struct MenuBarPanel: View {
         let content = Group {
             if showingOnboarding {
                 OnboardingView(
-                    initialSelection: currentPrivacyMode,
+                    initialSelection: PrivacyNetworkMode(rawValue: onboardingModeRaw) ?? .localAndFeeds,
                     isDemo: isDemo,
                     isReopening: false,
                     onComplete: { chosen in
@@ -1980,7 +1979,7 @@ private struct MenuBarPanel: View {
                                 }
                             )).disabled(isDemo)
                         }
-                        Text(tr("Allows enabled sources to run their CLI or contact their provider for live quotas. Passive sources stay local."))
+                        Text(tr("Automatic sources prefer recent local readings. If needed, they can ask the provider or its CLI. Passive sources stay local."))
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         ResetFeedToggle(stopped: store.collectionStopped)
                         Divider().opacity(0.45).padding(.vertical, 2)
@@ -1993,7 +1992,7 @@ private struct MenuBarPanel: View {
                                     }
                                 }
                         }
-                        Text(tr("Compare your token usage with public standings. Nothing is submitted automatically."))
+                        Text(tr("Open BurnBoard to load the selected logs. Only accounts that join a ranking share scores."))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -3729,7 +3728,7 @@ struct ProviderRow: View {
         switch provider.state {
         case "waiting": return tr("Waiting for snapshot")
         case "ready": return provider.lastObservation ? tr("Last reading") : tr("Live")
-        case "needs_configuration": return tr("Needs setup")
+        case "needs_configuration": return tr(provider.sourceKind == "local_cache" ? "Waiting for snapshot" : "Needs setup")
         case "auth_error": return tr("Sign-in required")
         default: return tr("Connection error")
         }
@@ -4927,7 +4926,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             // Collecting switched off stays off: the collector isn't started.
             do {
                 try NetworkConsent(PrivacyNetworkMode.stored() ?? .localOnly,
-                                   vendors: UserDefaults.standard.bool(forKey: NetworkConsent.vendorKey)).save()
+                                   vendors: NetworkConsent.vendorQueries()).save()
                 if !store.collectionStopped { configureBundledCollector(reportingTo: store) }
             } catch {
                 DesktopPreferences.shared.issue = tr("Could not save the private connection settings.")

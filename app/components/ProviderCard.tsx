@@ -88,7 +88,7 @@ export const ProviderCard = memo(function ProviderCard({
   const tokenEstimates = getTokenEstimates(provider);
   const isNeedsConfig = provider.state === "needs_configuration";
   const configureCommand =
-    isNeedsConfig && !remote ? getConfigureCommand(provider.id) : null;
+    isNeedsConfig && provider.sourceKind !== "local_cache" && !remote ? getConfigureCommand(provider.id) : null;
   const [cmdCopyState, setCmdCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );

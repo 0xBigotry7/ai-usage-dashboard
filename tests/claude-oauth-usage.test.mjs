@@ -119,11 +119,11 @@ test("a status-line fallback keeps its own capture time and says why it is shown
   assert.equal(claude.updatedAt, capturedAt);
   assert.equal(claude.source, "Claude Code status line");
   assert.equal(claude.sourceKind, "status_line");
-  assert.match(claude.message, /sign-in has expired/);
+  assert.match(claude.message, /access token expired/);
   assert.match(claude.message, /last status-line reading/);
 
   const fable = await collectClaudeFableUsage(env);
-  assert.equal(fable.state, "auth_error");
+  assert.equal(fable.state, "needs_configuration");
   assert.equal(fable.retryable, false);
   assert.deepEqual(fable.windows, []);
 });
@@ -211,7 +211,7 @@ test("the Claude cards carry the usage endpoint's own refusal apart from a reque
   // this Mac: a stored token that has run out, a command line that won't start.
   const expired = await claudeProfile(Date.now() - HOUR);
   const lapsed = await collectClaudeFableUsage(expired.env);
-  assert.equal(lapsed.state, "auth_error");
+  assert.equal(lapsed.state, "needs_configuration");
   assert.equal(lapsed[SERVER_ANSWERED], false);
   resetClaudeCliUsageCache();
   const failed = await collectClaudeFableUsage({
@@ -308,6 +308,12 @@ test("a signed-out or unanswering Claude Code is reported as such, with the comm
   assert.deepEqual(claude.windows, []);
   assert.match(claude.message, /use \/login/);
 
+  // Incomplete replies must not suggest changing a working login.
+  for (const partial of [{}, { rate_limits: null }, { subscription_type: "max" }]) {
+    const result = normalizeClaudeCliUsage(partial);
+    assert.equal(result.reason, "no_plan_usage");
+    assert.doesNotMatch(result.message, /login|sign in/i);
+  }
   // A setup token signs in but carries no plan usage.
   assert.equal(normalizeClaudeCliUsage({ subscription_type: "max", rate_limits: null }).reason, "no_plan_usage");
 

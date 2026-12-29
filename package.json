@@ -1,6 +1,6 @@
 {
   "name": "burnrings",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "BurnRings — local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.",
   "license": "MIT",
   "bin": {
@@ -29,6 +29,7 @@
     "collector/claude-statusline.mjs",
     "collector/cli-log-parsers.mjs",
     "collector/cloud-channel.mjs",
+    "collector/cli-process.mjs",
     "collector/cloud-sync.mjs",
     "collector/codex-app-server.mjs",
     "collector/collection-method.mjs",

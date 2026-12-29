@@ -73,7 +73,7 @@ npx burnrings@latest menubar
 
 This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
 
-**First launch.** Start in Local Only to see available session logs and official local snapshots, including Grok Bot and the AGY status line. A tool folder alone cannot establish a subscription. For live account limits, choose Live Feeds or Cloud Sync in **Settings › Sync & Privacy**, then turn on **Allow provider queries**. Use **Sources** to select the account, CLI or API key. A source set to Passive stays local.
+**First launch.** Review the detected accounts in **Sources**. The Mac app stays offline until you choose a mode. **Local + Live Feeds** is preselected. Both online modes enable provider queries by default. BurnRings checks recent local quotas before asking a configured CLI or API for missing readings. **Local Only**, a disabled query switch and per-source **Passive** settings still take precedence. A missing snapshot can mean the tool has no reading yet. It does not establish that your login expired.
 
 **Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Look for the device label on Overview. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
@@ -134,11 +134,11 @@ BurnRings is **local-first by default**. On first launch you pick your network p
 
 | Mode | What it enables | What leaves your Mac |
 | --- | --- | --- |
-| **Local Only** (initial selection) | Local files, logs, history and reset times | No external requests from the managed collector or automatic update checks |
-| **Local + Live Feeds** | Public resets, updates and optional read-only comparisons | Public requests reveal your IP. No personal cloud sync or ranking submissions |
+| **Local Only** | Local files, logs, history and reset times | No external requests from the managed collector or automatic update checks |
+| **Local + Live Feeds** (initial selection) | Public resets, updates and optional read-only comparisons | Public requests reveal your IP. No personal cloud sync or ranking submissions |
 | **Cloud Sync & BurnBoard** | Sign-in, opt-in device sync, optional rankings and circles | Device label and selected usage data. Publishing has a separate control |
 
-Provider queries have a separate switch in both online modes. Leaving cloud mode stops automatic sync, quota sharing and ranking publication. It does not delete previous uploads. A standalone CLI with no Mac policy uses its own configured providers and can contact vendors. See [configuration](docs/configuration.md).
+In both online modes, configured providers may receive quota requests. Disable **Allow provider queries** in **Settings › Sync & Privacy** to stop these requests. Leaving cloud mode stops automatic sync, quota sharing and ranking publication. It does not delete previous uploads. A standalone CLI with no Mac policy uses its own configured providers and can contact vendors. See [configuration](docs/configuration.md).
 
 - **Outbound preview.** Use **Settings › Sync & Privacy › Inspect outbound data** or `npx burnrings inspect-outbound --json` to review the sync destination, payload sample and batch sizes. The inspector does not intercept other applications or every vendor request.
 - **Loopback-only collector.** Binds `127.0.0.1:4317`, rejects non-loopback `Host` headers, and enforces `Origin` / `Sec-Fetch-Site` checks (`collector/server.mjs`). No telemetry, no analytics. *(Note: the local HTTP API has no password; review [network boundaries](docs/security.md#network-boundaries) before running on a shared multi-user machine.)*
@@ -176,7 +176,7 @@ Rest your pointer on the MacBook notch to drop every card down smoothly — even
   <img src="docs/images/source-detail.png" alt="Claude Code detail page showing quota rings, reset countdowns, 7-day trend, and today's tokens" width="880">
 </p>
 
-The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-you-go**, **Token Usage**, **History**, **NextReset**, **BurnBoard**, and **Settings**.
+The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-you-go**, **History**, **NextReset**, **BurnBoard**, and **Settings**.
 
 <details>
 <summary>View the History page screenshot</summary>
@@ -214,9 +214,9 @@ Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed
 
 **BurnBoard** is an optional token-reporting and ranking workspace (available in online modes under **Settings › Sync & Privacy** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
 
-- **Local reports.** Read up to eight log sources, compare UTC periods and choose whether to save daily counters. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
+- **Local reports.** Open BurnBoard to read the selected local logs automatically. Choose up to eight sources, compare UTC periods and choose whether to save daily counters. Export three PNG shapes with [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Read-Only Global Benchmarks.** Opt in to download daily public standings from **Tokscale**, **Viberank**, and **clawdboard** to estimate your monthly percentile locally — zero usage data leaves your computer.
-- **Cloud and community.** Sign in to sync retained daily counters. Publishing rounded totals to [BurnBoard](https://league.sailinglabs.ai/) requires separate consent. If enabled, automatic publication can run on each sync.
+- **Cloud and community.** Sign in to sync retained daily counters. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
 
 Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.

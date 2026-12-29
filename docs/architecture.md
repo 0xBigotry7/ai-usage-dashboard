@@ -80,7 +80,11 @@ its plan's card and its own source is marked `mergedInto`.
 ### Permissions and data flow
 
 `NetworkConsent.swift` writes the effective Mac mode and vendor permission to a
-separate file before reflecting the change in settings. `network-policy.mjs`
+separate file before reflecting the change in settings. With no preference,
+online modes allow configured queries and Local Only blocks them. The default
+quota path checks fresh local readings first. `cli-process.mjs` coordinates
+in-flight reads per physical profile, shares identical invocations and hands
+off the profile after the child process exits. `network-policy.mjs`
 rechecks the file at dispatch and the server watches it to cancel background
 work. An invalid managed policy is offline. See [configuration](configuration.md)
 for standalone CLI behavior. A desktop collector and a headless agent cannot

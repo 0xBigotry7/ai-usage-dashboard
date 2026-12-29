@@ -1,15 +1,17 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { defaultAgyQuotaPath } from "../agy-statusline.mjs";
 import { antigravityConversationsDir, kimiSessionsDir } from "../local-token-logs.mjs";
 import { claudeProjectsDir } from "../claude-session-log.mjs";
+import { claudeSignInDir } from "../claude-cli-usage.mjs";
 import { collectAlibabaUsage, isAlibabaConfigured } from "./alibaba.mjs";
 import { collectAntigravityUsage } from "./antigravity.mjs";
 import {
   claudeAccountUsageEnabled,
   collectClaudeCodeUsage,
   collectClaudeFableUsage,
+  fableFromClaude,
 } from "./claude-code.mjs";
 import { collectCodexUsage } from "./codex.mjs";
 import { collectDeepSeekBalance } from "./deepseek.mjs";
@@ -85,7 +87,7 @@ export const providerAdapters = [
     id: "codex",
     name: "OpenAI Codex",
     configured: env => codexAccount(env) || ["sessions", "archived_sessions"].some(dir => existsSync(join(codexHome(env), dir))),
-    preferLocal: env => !codexAccount(env),
+    canQuery: codexAccount,
     collect: collectCodexUsage,
   },
   {
@@ -101,7 +103,7 @@ export const providerAdapters = [
     id: "claude",
     name: "Claude Code",
     shortName: "CL", accent: "#D97757",
-    supportsPassive: true,
+    canQuery: claudeAccountUsageEnabled,
     configured: (env) =>
       Boolean(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim()) ||
       claudeAccountUsageEnabled(env) ||
@@ -119,8 +121,9 @@ export const providerAdapters = [
     name: "Kimi Code",
     shortName: "KM", accent: "#b7c8ff",
     configured: env => Boolean(env.USAGE_HUB_KIMI_QUOTA_FILE?.trim()) || kimiAccount(env) || existsSync(kimiSessionsDir(env)),
-    preferLocal: env => !kimiAccount(env),
+    canQuery: kimiAccount,
     collect: collectKimiUsage,
+    collectExtra: env => collectKimiUsage(env, { extraAccount: true }),
   },
   {
     id: "openai-api",
@@ -160,7 +163,7 @@ export const providerAdapters = [
     id: "grok",
     name: "Grok Build",
     configured: env => Boolean(env.USAGE_HUB_GROK_BIN?.trim()) || existsSync(grokCacheDirectory(env)),
-    preferLocal: env => !env.USAGE_HUB_GROK_BIN?.trim(),
+    canQuery: env => Boolean(env.USAGE_HUB_GROK_BIN?.trim()),
     collect: collectGrokUsage,
   },
   {
@@ -169,7 +172,7 @@ export const providerAdapters = [
     shortName: "AG", accent: "#94b9ff",
     configured: env => Boolean(env.USAGE_HUB_AGY_BIN?.trim() || env.USAGE_HUB_ANTIGRAVITY_QUOTA_FILE?.trim()) ||
       existsSync(defaultAgyQuotaPath(env.HOME || homedir())) || existsSync(antigravityConversationsDir(env)),
-    preferLocal: env => !env.USAGE_HUB_AGY_BIN?.trim(),
+    canQuery: env => Boolean(env.USAGE_HUB_AGY_BIN?.trim()),
     collect: collectAntigravityUsage,
   },
   {
@@ -323,13 +326,42 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     (!allow || allow.has(adapter.id)) &&
     !disabled?.has(adapter.id) && !disabled?.has(accountOwner(adapter.id)) &&
     (!options.quotaOnly || !adapter.logsOnly) &&
-    (!options.passiveOnly || adapter.localOnly || adapter.preferLocal || adapter.supportsPassive));
+    (!options.passiveOnly || adapter.localOnly || adapter.canQuery));
   const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
+  const runs = new Map();
   // Each run has its own refresh clock, so one account backing off never
   // delays another.
   function run(adapter, clockId, { method, env: sourceEnv, revision }) {
     if (adapter.localOnly) method = "default";
-    else if (options.passiveOnly || (method === "default" && adapter.preferLocal?.(sourceEnv))) method = "passive";
+    else if (options.passiveOnly) method = "passive";
+    const extra = clockId !== adapter.id;
+    if (extra && adapter.collectExtra) adapter = { ...adapter, collect: adapter.collectExtra };
+    if (adapter.id === "claude-fable") {
+      const owner = clockId.replace("claude-fable", "claude");
+      if (method === "passive") return Promise.resolve([]);
+      // Fable is a view of this exact account's reply. Starting another
+      // query here would bypass both local-first reads and Claude's backoff.
+      if (runs.has(owner)) {
+        // Older settings let the main Fable row name its own sign-in.
+        // Never merge a different login into the Claude card.
+        const fable = options.desktop?.sources?.["claude-fable"];
+        const requested = fable?.values?.USAGE_HUB_CLAUDE_SIGNIN_DIR;
+        if (!extra && fable?.mode === "on" && typeof requested === "string" && requested.trim()) {
+          const profile = claudeSignInDir(sourceConfiguration("claude", options.desktop, env).env);
+          if (resolve(requested.trim()) !== resolve(profile || join(env.HOME || homedir(), ".claude"))) {
+            coordinators.delete(clockId);
+            shown.delete(clockId);
+            return Promise.resolve([]);
+          }
+        }
+        const clock = coordinators.get(owner);
+        if (coordinators.get(clockId) !== clock) shown.delete(clockId);
+        coordinators.set(clockId, clock);
+        return runs.get(owner).then(cards => cards.flatMap(fableFromClaude));
+      }
+      // Standalone Fable is possible only with its own configured route.
+      if (extra || method === "hybrid") return Promise.resolve([]);
+    }
     revision = `${revision}:${method}`;
     let cache = coordinators.get(clockId);
     if (cache?.revision !== revision) {
@@ -340,10 +372,13 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     }
     // Only active attempts use the retry/backoff clock. A new local reading
     // must be visible on the next cycle, including during an outage.
-    return collectByMethod(adapter, method, sourceEnv, (activeEnv) =>
-      cache.coordinator.collect([adapter], activeEnv, options), options.now ?? Date.now(), clockId !== adapter.id);
+    return collectByMethod(adapter, method, sourceEnv, (activeEnv) => {
+      // The user may have switched the account off or replaced its profile
+      // while a local file was being read. Never start the old query then.
+      if (coordinators.get(clockId) !== cache) return [];
+      return cache.coordinator.collect([adapter], activeEnv, options);
+    }, options.now ?? Date.now(), extra);
   }
-  const runs = new Map();
   for (const adapter of adapters) {
     const source = sourceConfiguration(adapter.id, options.desktop, env);
     const { mode } = source;
@@ -352,7 +387,8 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     if (source.problem) {
       coordinators.delete(adapter.id);
       runs.set(adapter.id, Promise.resolve([settingsProblem(adapter, source.problem)]));
-    } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id))) {
+    } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id) ||
+        (adapter.id === "claude-fable" && runs.has("claude")))) {
       const alias = defaultAlias(adapter.id, options.desktop);
       runs.set(adapter.id, run(adapter, adapter.id, source).then(cards =>
         extras.length ? cards.map(card => withAccount(card, 1, alias)) : cards));

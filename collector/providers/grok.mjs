@@ -33,6 +33,7 @@ function failure(message, said) {
 function getBilling(binary, env) {
   return runJsonRpcLineProcess(binary, ["agent", "stdio"], {
     // GROK_HOME picks the sign-in when a second account has its own.
+    provider: "grok",
     env: clientEnvironment(env, ["GROK_HOME"]),
     timeoutMs: 12_000,
     timeoutMessage: "Grok Build usage request timed out.",

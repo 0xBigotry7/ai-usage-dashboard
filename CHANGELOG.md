@@ -11,6 +11,21 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.2.3] - Pending release
+
+### Changed
+
+- Online Mac modes now allow provider queries by default. Local + Live Feeds is preselected on first run. Local Only, explicit opt-outs and Passive sources still block provider queries.
+- The default collection method checks recent local quota data for Codex, Claude Code, Grok, Antigravity and Kimi before using a configured account reader. An account without a local reading no longer gets a misleading CLI login prompt.
+- BurnBoard opens with local totals and remembers selected sources, including an empty selection. Joined community standings load automatically. The manual score action submits once, and enabling cloud ranking starts a sync immediately.
+- New accounts start with a pseudonymous handle. Signed-in users can choose or change their public display name.
+
+### Fixed
+
+- Preserve additional accounts and unrecognized settings when sharing the Mac language preference with widgets. Keep per-account logs, snapshots and Claude Fable readings separate.
+- Serialize quota reads for the same CLI profile, reuse identical requests and give the tool time to finish on refresh or upgrade. A cancelled Codex read no longer starts a fallback request. Expired cached tokens and incomplete CLI responses no longer imply a lost login.
+- Use a trailing seven-day cost window, account for partial pricing in payback estimates and handle Gemini tiered pricing.
+
 ## [1.2.2] - 2026-12-28
 
 ### Added
@@ -707,6 +722,7 @@ the version links below resolve once their tags are pushed.
   dated in the future.
 
 [Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.2...HEAD
+[1.2.3]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.3
 [1.2.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.2
 [1.2.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.1
 [1.2.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.0

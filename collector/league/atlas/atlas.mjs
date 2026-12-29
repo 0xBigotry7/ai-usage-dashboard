@@ -1995,6 +1995,13 @@ function auditPanel(root,input,r,t,state){
 // In place of a page of dashes: what fills it, and the button that does.
 function firstRead(root,data,t){
   const panel=div(root,'block first');
+  if(data.loading){
+    panel.setAttribute('role','status');
+    el(panel,'h2',t('Reading selected local logs…','正在读取所选的本机日志…'));
+    el(panel,'div',undefined,'skeleton skeleton-big');
+    el(panel,'div',undefined,'skeleton skeleton-bar');
+    return;
+  }
   el(panel,'h2',t('Your own usage goes here','这里显示你自己的用量'));
   el(panel,'p',data.scanned?t('No matching counters found. Check source and log settings.','没有找到匹配的统计。请检查来源和日志设置。'):
     t('Choose the tools to read: daily totals, models, streaks and achievements come from their logs. Everything stays on this device.','选择要读取的工具：每日总量、模型、连续天数和成就都来自它们的日志。所有数据只留在本机。'));
@@ -2088,6 +2095,29 @@ function profileView(root,input,r,t,mode,s,ctx){
 
 // Returns the function that redraws the page once the collector has other
 // public standings, or has begun or ended a download of them.
+// One read per UTC period across tab switches, re-renders and scan updates.
+// Keep the last successful result visible during a refresh. Failures wait for
+// a manual retry or a later visit, rather than starting a render/read loop.
+export function publicBoards(read, redraw, now = Date.now) {
+  const cache = new Map();
+  return (key, refresh = false) => {
+    const saved = cache.get(key);
+    if (saved && (saved.loading || (!refresh && now() - saved.updated < 60000))) return saved;
+    const entry = { loading: true, result: saved?.result };
+    if (cache.size >= 12 && !saved) cache.delete(cache.keys().next().value);
+    cache.set(key, entry);
+    Promise.resolve().then(() => read(key)).then(
+      result => { entry.result = result; },
+      () => { entry.failed = true; },
+    ).finally(() => {
+      entry.loading = false;
+      entry.updated = now();
+      if (cache.get(key) === entry) redraw(key);
+    });
+    return entry;
+  };
+}
+
 export function mount(data,db,service) {
   const scope=by('scope'),root=by('view'),nav=by('nav');
   // The app names the language. In a browser it is the one chosen here before, or
@@ -2097,8 +2127,17 @@ export function mount(data,db,service) {
   // The day is read whenever it is needed: a view left open over midnight UTC moves on with it.
   const today=()=>day(Date.now());
   // The app opens the card of a period straight away; otherwise the month comes first.
-  let preset=data.card??'month',start=today().slice(0,7)+'-01',end=today(),tab=data.initialTab??'tracker',board='local';
-  let kind='humans',remote,revision=0,loading=false,message='';
+  let preset=data.card??'month',start=today().slice(0,7)+'-01',end=today(),tab=data.initialTab??'tracker';
+  let board=data.downloads?.enabled?'local':'open',personal='local';
+  try{
+    const choice=localStorage.getItem('league-human-board');
+    if(['local','open'].includes(choice))board=choice;
+  }catch{/* session only */}
+  let kind='humans',revision=0,loading=false,message='';
+  const sourceFor=()=>kind==='groups'?'open':kind==='humans'?board:personal;
+  const openBoard=publicBoards(key=>service.read(key),key=>{
+    if(!person&&tab==='boards'&&sourceFor()==='open'&&key===rangeFor(preset,Date.now(),start,end)?.key)render();
+  });
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
   languageMenu(by('lang'),language,!data.language,code=>{language=code;render();});
@@ -2128,7 +2167,7 @@ export function mount(data,db,service) {
   const audit={filter:''};
   let saved={},savedRange;
   const portraitsUI=portraits(service),profiles=new Map(),races=new Map();
-  let person=null,mode=tab==='history'?'history':'usage',live=null;
+  let refreshCircle,person=null,mode=tab==='history'?'history':'usage',live=null;
   function switchMode(next){
     if(!person)tab=['history','audit'].includes(next)?'history':'tracker';
     mode=next;render();window.scrollTo(0,0);
@@ -2171,7 +2210,7 @@ export function mount(data,db,service) {
     });
   }
   function enter(next){
-    const prev=[preset,start,end,remote,window.scrollY];
+    const prev=[preset,start,end,window.scrollY];
     person={...next,previous:prev};
     if(!next.local&&!next.member)preset='all';
     mode='usage';
@@ -2182,8 +2221,8 @@ export function mount(data,db,service) {
   }
   function back(){
     const prev=person.previous,restore=person.restore,opened=person.name+'  ›';
-    [preset,start,end,remote]=prev;
-    person=null;mode="usage";render(restore);window.scrollTo(0,prev[4]);
+    [preset,start,end]=prev;
+    person=null;mode="usage";render(restore);window.scrollTo(0,prev[3]);
     // The keyboard returns to the row the profile was opened from, if it is drawn again.
     [...root.querySelectorAll('button.person')].find(row=>row.textContent===opened)?.focus({preventScroll:true});
   }
@@ -2218,7 +2257,7 @@ export function mount(data,db,service) {
       ['previous',t('Last month','上月')],['year',t('This year','今年')],['all',t('All time','全部历史')],['custom',t('Custom','自定义')]];
     // The page, sort and search of a list are kept for its own period only, so
     // a period chosen inside a profile leaves the list behind it as it was.
-    const change=()=>{remote=null;loading=false;message='';render();};
+    const change=()=>{loading=false;message='';render();};
     if(!person?.member && (!person||person.input))for(const id of ['today','week','seven','month','previous','thirty','all','custom']){
       const label=presets.find(x=>x[0]===id)[1];
       btn(scope,label,()=>{preset=id;change();},'quick').setAttribute('aria-pressed',preset===id);
@@ -2291,7 +2330,10 @@ export function mount(data,db,service) {
     const api={restore,member,root,btn,el,div,select,modal,close,t,single,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision,
       // A circle opened here tells the share card whether the next place is close.
       standing:(scores,score)=>{const race=closeRace(scores,score,days.length||1);if(race)races.set(r.key,race);else races.delete(r.key);}};
-    if(tab==='circles')return service.manage(api);
+    if(tab==='circles'){
+      refreshCircle=()=>api.updateLocal?.(countRows(data,r),data.partial);
+      return service.manage(api);
+    }
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
     if(tab==='tracker'||tab==='history')return profileView(root,data,r,t,mode,stats,own);
     const bar=div(root,'tools');
@@ -2300,10 +2342,16 @@ export function mount(data,db,service) {
       btn(bar,title,()=>{kind=k;render();}).setAttribute('aria-pressed',kind===k);
     }
     // Groups exist on Open League only. The board chosen for the other lists is kept for them.
-    const source=kind==='groups'?'open':board;
+    const source=sourceFor();
     const choices=[['open',t('Open League · voluntary','公开联赛 · 自愿参加')]];
     if(kind!=='groups')choices.unshift(['local',kind==='humans'?t('Tokscale · cached','Tokscale · 已缓存'):t('My usage','我的用量')]);
-    select(bar,choices,source,v=>{board=v;render();}).setAttribute('aria-label',t('Board','榜单'));
+    select(bar,choices,source,v=>{
+      if(kind==='humans'){
+        board=v;
+        try{localStorage.setItem('league-human-board',v);}catch{/* session only */}
+      }else personal=v;
+      render();
+    }).setAttribute('aria-label',t('Board','榜单'));
     if(kind==='groups')btn(bar,t('My circles','我的圈子'),()=>{tab='circles';render();});
     if(source==='local' && kind!=='humans'){
       const rows=rowsFor(kind);
@@ -2413,19 +2461,11 @@ export function mount(data,db,service) {
       }
       return;
     }
-    btn(bar,t('Read public standings','读取公开榜'),async()=>{
-      if(loading)return;
-      loading=true;message='';render();
-      const key=r.key;
-      try {
-        const result=await service.read(key);
-        if(key===rangeFor(preset,Date.now(),start,end)?.key)remote=result;
-      }catch{message=t('Board unavailable. Try later.','榜单暂不可用，请稍后再试。');}
-      finally{loading=false;render();}
-    }).disabled=loading;
+    const {loading:reading,result:remote,failed}=openBoard(r.key);
+    btn(bar,t('Refresh public standings','刷新公开榜单'),()=>{openBoard(r.key,true);render();}).disabled=reading;
     const entries=remote?.[kind]?.map(row=>({value:row.thousands*1000,users:row.users,name:kind==='agents'?(agents[row.name]??row.name):row.name,
       open:kind==='humans'?()=>member(row):null,note:kind==='groups'&&row.users?t('Per contributor ','人均 ')+short(row.thousands*1000/row.users):''}))??[];
-    const hint=loading?t('Reading…','正在读取…'):message||(!remote?t('Read by UTC period only. No score or ID is sent. The service sees your IP.','仅读取所选 UTC 区间，不发成绩或身份标识。服务可见 IP。'):
+    const hint=reading?t('Reading…','正在读取…'):failed?t('Board unavailable. Try later.','榜单暂不可用，请稍后再试。'):(!remote?t('Read by UTC period only. No score or ID is sent. The service sees your IP.','仅读取所选 UTC 区间，不发成绩或身份标识。服务可见 IP。'):
       entries.length?t('Self-reported · rounded to 1K. Models and agents include only volunteered breakdowns.','自愿申报，取整至千位。模型和工具只统计主动分享的明细。'):
       kind==='groups'?t('No listed circle has three scores in this period.','尚无公开圈子在本期达到 3 份成绩。'):
       remote.limited?t('Waiting for 20 entries for this exact period.','此区间不足 20 份公开成绩。'):t('No volunteered breakdowns.','尚无自愿公开的分类数据。'));
@@ -2440,10 +2480,12 @@ export function mount(data,db,service) {
   onThemeChange=()=>render();
   render();
   if(data.card)by('share-card')?.click();
-  return downloads=>{
+  return (downloads, input)=>{
+    if(input)Object.assign(data,input);
     data.downloads=downloads;data.boards=downloads.boards;
     // Models and Circles show no public standings: a redraw there would only
     // empty a search box, or ask the League service for the open board again.
-    if(person||!['library','circles'].includes(tab))render();
+    if(!person&&tab==='circles'&&input)refreshCircle?.();
+    else if(person||!['library','circles'].includes(tab))render();
   };
 }

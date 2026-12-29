@@ -129,6 +129,9 @@ export function accountSettings(id, account, desktop) {
 export function accountEnvironment(id, env, account) {
   const result = { ...env };
   const owner = accountOwner(id);
+  // A Kimi API key does not name a local CLI profile, including for the
+  // month view which selects accounts by their explicit log directory.
+  if (owner === "kimi") delete result.KIMI_CODE_HOME;
   for (const key of new Set([...ownFields(id), ...ownFields(owner)])) delete result[key];
   if (owner !== id) {
     for (const key of ownFields(owner)) {

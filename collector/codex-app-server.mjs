@@ -7,6 +7,7 @@ import { runJsonRpcLineProcess, sanitizeErrorText } from "./provider-refresh.mjs
 // auth.json has expired, and the collector never handles a token.
 export function readCodexRateLimits(binary, env = process.env, timeoutMs = 15_000) {
   return runJsonRpcLineProcess(binary, ["app-server"], {
+    provider: "codex",
     env: clientEnvironment(env, ["CODEX_HOME"]),
     timeoutMs,
     timeoutMessage: "Codex app-server timed out.",

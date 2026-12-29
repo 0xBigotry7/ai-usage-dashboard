@@ -18,7 +18,7 @@ These goals depend on keeping real values outside source-controlled files.
   Otherwise, or when it doesn't answer, credentials are read from the existing
   CLI file and never modified.
   The collector decodes the access token's JWT `exp` claim locally to report
-  a precise "login expired" message; it never calls the OAuth refresh
+  when the cached token expired. It leaves session renewal to the CLI and never calls the OAuth refresh
   endpoint. This is deliberate: the codex CLI's refresh tokens are single-use
   (rotating — the auth service rejects a replayed refresh token with
   `refresh_token_reused` and forces a fresh sign-in), and the CLI may keep
@@ -79,7 +79,14 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 ## Network boundaries
 
 The Mac collector starts with local reads only. **Sync & Privacy** controls
-public feeds, optional provider queries and the cloud service. Leaving cloud
+public feeds, provider queries and the cloud service. Online modes allow
+queries by default. **Local Only** and per-source **Passive** block active
+quota queries. BurnRings checks recent local readings before falling back
+to configured tools in the default mode. It serializes its own Claude,
+Codex and Grok requests per profile and sends EOF before escalating to
+signals for a tool that will not exit. A vendor CLI can renew its own
+credentials. BurnRings cannot coordinate writes made by unrelated processes
+or prevent a service from expiring a session. Leaving cloud
 mode pauses uploads and automatic publication and clears the quota opt-in.
 A server may already have received a request before consent changed. To
 remove previous uploads, use the account controls while connected. For

@@ -174,12 +174,12 @@ final class CollectorSupervisor {
     }
 
     // At quit nothing runs afterwards to kill a collector that hangs, so this
-    // waits for it, a second at most (using monotonic uptime so clock jumps
+    // waits for it, at most 2.5 seconds to let provider tools finish (using monotonic uptime so clock jumps
     // cannot extend shutdown), and then kills it.
     func stopBeforeQuit() {
         let process = child?.process
         stop()
-        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.5
         while process?.isRunning == true, ProcessInfo.processInfo.systemUptime < deadline { usleep(20_000) }
         if process?.isRunning == true { process?.kill() }
     }

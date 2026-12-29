@@ -112,6 +112,7 @@ export function providerStateLabel(provider: Provider, now = Date.now()) {
       if (isRelayed(provider)) return "Remote snapshot";
       return provider.sourceKind === "manual" ? "Manual snapshot" : "Live";
     case "needs_configuration":
+      if (provider.sourceKind === "local_cache") return "Waiting for snapshot";
       return provider.sourceKind === "manual" ? "Awaiting entry" : "Needs setup";
     case "auth_error":
       return "Sign-in required";

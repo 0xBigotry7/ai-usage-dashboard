@@ -26,9 +26,9 @@ async function freePort() {
   return port;
 }
 
-async function startCollector(t, { desktop, settings = desktop && JSON.stringify({ version: 1, ...desktop }), env = {} } = {}) {
-  const home = await mkdtemp(join(tmpdir(), "usage-hub-server-"));
-  await mkdir(join(home, ".usage-hub"));
+async function startCollector(t, { fixtureHome, desktop, settings = desktop && JSON.stringify({ version: 1, ...desktop }), env = {} } = {}) {
+  const home = fixtureHome ?? await mkdtemp(join(tmpdir(), "usage-hub-server-"));
+  await mkdir(join(home, ".usage-hub"), { recursive: true });
   if (settings) await writeFile(join(home, ".usage-hub", "desktop-connections.json"), settings);
   const port = await freePort();
   const child = spawn(process.execPath, ["--import", closedLid, serverPath], {
@@ -37,7 +37,7 @@ async function startCollector(t, { desktop, settings = desktop && JSON.stringify
   });
   t.after(async () => {
     child.kill("SIGKILL");
-    await rm(home, { recursive: true, force: true });
+    if (!fixtureHome) await rm(home, { recursive: true, force: true });
   });
   await new Promise((resolve, reject) => {
     child.once("message", resolve);
@@ -60,6 +60,48 @@ async function startCollector(t, { desktop, settings = desktop && JSON.stringify
   });
   return { ask, child, home, port, sleep };
 }
+
+test("an update drains the in-flight CLI before a replacement collector reuses its profile", { skip: process.platform === "win32" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-upgrade-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = join(home, ".usage-hub");
+  const bin = join(home, "test-codex");
+  const profile = join(home, "existing-login");
+  const settings = JSON.stringify({ version: 1, sources: {
+    codex: { mode: "on", values: { USAGE_HUB_CODEX_BIN: bin, CODEX_HOME: profile } },
+  } });
+  await mkdir(config);
+  await mkdir(profile);
+  await writeFile(join(profile, "marker"), "signed-in");
+  await writeFile(join(config, "desktop-connections.json"), settings);
+  await writeFile(join(config, "network-policy.json"), JSON.stringify({ version: 1, mode: "localAndFeeds", vendors: true }));
+  // No reply until shutdown. Simulate a tool finishing its own writes after EOF.
+  await writeFile(bin, [
+    "#!" + process.execPath,
+    'const fs = require("node:fs");',
+    "const root = process.env.CODEX_HOME;",
+    'if (fs.readFileSync(root + "/marker", "utf8") !== "signed-in") process.exit(1);',
+    'const log = value => fs.appendFileSync(root + "/events", value);',
+    'process.stdin.once("end", () => setTimeout(() => log("closed "), 150));',
+    'process.stdin.once("data", () => log("started "));',
+  ].join("\n"), { mode: 0o700 });
+  const events = () => readFile(join(profile, "events"), "utf8").catch(() => "");
+  for (let i = 0; i < 2; i++) {
+    const { child } = await startCollector(t, {
+      fixtureHome: home, env: { USAGE_HUB_PROVIDERS: "codex", USAGE_HUB_DESKTOP: "1" },
+    });
+    const prior = "started closed ".repeat(i);
+    const limit = Date.now() + 5_000;
+    while (await events() === prior && Date.now() < limit) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(await events(), prior + "started ");
+    const exited = once(child, "exit");
+    child.kill("SIGTERM");
+    assert.equal((await exited)[0], 0);
+    assert.equal(await events(), prior + "started closed ");
+    assert.equal(await readFile(join(profile, "marker"), "utf8"), "signed-in");
+    assert.equal(await readFile(join(config, "desktop-connections.json"), "utf8"), settings);
+  }
+});
 
 test("the collector does not start on a port another program answers on", async (t) => {
   // On every address, as an OpenTelemetry collector holds its port (4317 too).

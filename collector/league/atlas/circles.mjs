@@ -100,7 +100,13 @@ function drawInvite(canvas,code,title,period,rank,t){
 }
 
 export function manage(api){
-  const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,stats,partial,render,valid}=api;
+  const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,render,valid}=api;
+  let {stats,partial}=api;
+  let refreshScore;
+  api.updateLocal=(next,incomplete)=>{
+    stats=next;partial=incomplete;
+    refreshScore?.();
+  };
   let rooms;
   try{rooms=load();}catch{el(root,'p',t('Local storage required for membership keys.','成员密钥需要本机存储。'));return;}
   const roomEntries=Object.entries(rooms);
@@ -219,7 +225,7 @@ export function manage(api){
   btn(actions,t('Create circle','创建圈子'),openCreateModal,'primary');
   btn(actions,t('Join by invitation','通过邀请加入'),openJoinModal);
   if(!rooms.open)btn(actions,t('Join Open League','加入公开联赛'),openLeagueModal);
-  function score(id,room,info){
+  function score(id,room,info,stats){
     const p=modal(t('Review one score','预览单次投稿'));
     el(p,'b',titleOf(id,info.title)+' · '+info.alias);
     el(p,'p',id==='open'?t('Public alias and rounded total at 20 entries.','满 20 人公开化名与千位取整总量。'):
@@ -271,13 +277,17 @@ export function manage(api){
       if(id==='open')el(badges,'span',t('Public','公开'),'circle-badge listed');
       else el(badges,'span',info.listed?t('Listed totals','公开汇总'):t('Members only','仅成员可见'),info.listed?'circle-badge listed':'circle-badge');
       const row=div(head,'tools');
-      const publish=btn(row,t('Review my score','预览成绩'),()=>score(id,room,info),'primary');
-      publish.disabled=partial || stats.total<1000 || stats.total>1e13;
+      const publish=btn(row,t('Review my score','预览成绩'),()=>score(id,room,info,stats),'primary');
+      const requirement=el(body,'small',t('Read a complete report with at least 1,000 tokens first.','请先读取至少 1,000 Token 的完整报告。'));
+      refreshScore=()=>{
+        publish.disabled=partial || stats.total<1000 || stats.total>1e13;
+        requirement.hidden=!publish.disabled;
+      };
+      refreshScore();
       const act=(name,action,payload,remove=false)=>btn(row,name,()=>review(name,titleOf(id,info.title)+' · '+(payload.alias??payload.period??info.alias),async()=>{
         await request(id,action,room.key,payload);if(remove)remember(id,null);
       },true));
       act(t('Withdraw this score','撤回本期成绩'),'withdraw',{period:r.key});
-      if(publish.disabled)el(body,'small',t('Read a complete report with at least 1,000 tokens first.','请先读取至少 1,000 Token 的完整报告。'));
       if(info.limited){
         const prog=div(body,'circle-progress');
         const pline=div(prog,'line');

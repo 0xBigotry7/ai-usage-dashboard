@@ -19,6 +19,15 @@ struct LeagueReport: Decodable {
     var partial = false
     var version: Int?
     var imports: Int?
+    // In-memory only. Switching sidebar tabs should neither rescan immediately
+    // nor replace a report into which the user merged another device.
+    var lastScan: Date?
+    func needsLocalRead(now: Date = Date()) -> Bool {
+        guard (imports ?? 0) == 0 else { return false }
+        guard let lastScan else { return true }
+        return now.timeIntervalSince(lastScan) >= 60
+    }
+
     /// The first UTC day from which a scan of one source holds its logs in full.
     var completeSince: String?
     /// The same by source, for the titles on the share card.
@@ -83,15 +92,20 @@ private enum LeagueReader {
                 skippedDisabled.append(id)
                 continue
             }
-            guard code == 200 else { throw URLError(.badServerResponse) }
-            let part = try JSONDecoder().decode(LeagueReport.self, from: data)
+            guard code == 200, let part = try? JSONDecoder().decode(LeagueReport.self, from: data) else {
+                // Another source can still contribute local counters. An
+                // incomplete report is never eligible for a score submission.
+                report.partial = true
+                continue
+            }
             report.partial = report.partial || part.partial
             report.rows += part.rows
             report.reach[id] = part.completeSince
             report.retainedDates?.append(contentsOf: part.retainedDates ?? [])
             succeeded += 1
         }
-        guard succeeded > 0 else { throw URLError(.badServerResponse) }
+        guard succeeded > 0 || (!erase && !report.partial && !skippedDisabled.isEmpty) else { throw URLError(.badServerResponse) }
+        if !erase { report.lastScan = Date() }
         report.retainedDates = Array(Set(report.retainedDates ?? [])).sorted()
         return ReadResult(report: report, skippedDisabled: skippedDisabled)
     }
@@ -913,7 +927,7 @@ struct WholeLineDisclosure: DisclosureGroupStyle {
 struct LeaguePage: View {
     @AppStorage("league.retain") private var retain = false
     @AppStorage("league.fullHistory") private var fullHistory = true
-    @AppStorage("league.selectedSources") private var savedSources = ""
+    @AppStorage("league.selectedSources") private var savedSources = "*"
     @State private var confirmErase = false
     @State private var selected = Set<String>()
     @Binding var report: LeagueReport
@@ -931,8 +945,11 @@ struct LeaguePage: View {
     @State private var models = false
     @State private var date = Date()
 
-    private static func decodeSources(_ raw: String) -> Set<String> {
-        Set(raw.split(separator: ",").map(String.init).filter { LeagueReader.labels[$0] != nil })
+    // A missing preference means all enabled sources. An empty one is a
+    // deliberate opt-out, including Clear view in earlier app versions.
+    static func decodeSources(_ raw: String) -> Set<String> {
+        if raw == "*" { return Set(LeagueReader.labels.keys) }
+        return Set(raw.split(separator: ",").map(String.init).filter { LeagueReader.labels[$0] != nil })
     }
 
     private func persistSelection() {
@@ -957,29 +974,29 @@ struct LeaguePage: View {
                     }
                 }
                 Spacer()
+                if busy && !classic && !showSources { ProgressView().controlSize(.small) }
                 Button(classic ? tr("Back") : tr("Cards & settings")) { card = nil; classic.toggle() }
             }.padding(.horizontal,14)
             if classic {
                 ScrollView { reportBody.padding(14) }
             } else {
                 LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card,
-                               scanned:scanned,openReading:{ showSources=true })
-                    .id(revision).frame(maxWidth:.infinity,maxHeight:.infinity)
+                               scanned:scanned,revision:revision,loading:busy,openReading:{ showSources=true })
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
         .disclosureGroupStyle(WholeLineDisclosure())
         .task {
-            if selected.isEmpty {
-                let restored = Self.decodeSources(savedSources)
-                selected = restored.isEmpty ? Set(LeagueReader.labels.keys) : restored
-            }
-            if report.rows.isEmpty && !scanned && !busy && !selected.isEmpty {
+            selected = Self.decodeSources(savedSources)
+            scanned = report.lastScan != nil
+            if report.needsLocalRead() && !busy && !selected.isEmpty {
                 startLoad(automatic: true)
             }
         }
         .onDisappear {
             loadTask?.cancel()
             loadTask = nil
+            busy = false
         }
     }
 
@@ -1096,30 +1113,25 @@ struct LeaguePage: View {
     }
 
     private func startLoad(erase: Bool = false, automatic: Bool = false) {
-        loadTask?.cancel()
+        guard !busy else { return }
+        busy = true
         loadTask = Task {
             await load(erase: erase, automatic: automatic)
-            if !Task.isCancelled { loadTask = nil }
+            if !Task.isCancelled { busy = false; loadTask = nil }
         }
     }
 
     private func load(erase: Bool = false, automatic: Bool = false) async {
-        busy = true
-        defer { busy = false }
         do {
             let result = try await LeagueReader.read(selected, history: fullHistory, retain: retain, erase: erase)
             guard !Task.isCancelled else { return }
             report = result.report
             scanned = !erase
             revision = UUID()
-            showSources = false
+            if !automatic { showSources = false }
             date = Date()
-            if automatic && !result.skippedDisabled.isEmpty {
-                selected.subtract(result.skippedDisabled)
-                persistSelection()
-            } else if !erase {
-                persistSelection()
-            }
+            // A source disabled in Settings may later be switched back on.
+            // Its temporary 403 never changes this user's saved log choices.
             if erase {
                 message = tr("History deleted")
             } else if !automatic && !result.skippedDisabled.isEmpty {
@@ -1129,7 +1141,8 @@ struct LeaguePage: View {
                 message = tr("Last read %@", localDateTime(date))
             }
         } catch {
-            if !Task.isCancelled && !automatic {
+            if !Task.isCancelled {
+                showSources = true
                 message = tr("Read failed. Check source settings. Previous results retained.")
             }
         }

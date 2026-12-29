@@ -93,18 +93,24 @@ let local = empty(),
   titled = false,
   dated = false;
 let current = periods(Date.now());
-let pending = null;
+let pending = null, reading = false, submitting = false;
+let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
-$('mode').checked = false;
+function restoreMode() {
+  $('mode').checked = false;
+  try { $('mode').checked = localStorage.getItem('league/joined') === endpoint(); }
+  catch { /* Invalid server or private browsing. */ }
+}
 const community = new Set();
 function changeMode() {
   for (const c of community) c.abort();
   pending = null;
   $('remote').hidden = $('remote').disabled = false;
-  $('payload').hidden = $('submit').hidden = mode() !== 'join';
+  $('payload').hidden = $('scoreNote').hidden = $('submit').hidden = mode() !== 'join';
   offerWithdrawal();
   resetBoard();
   paint();
+  autoBrowse();
 }
 // Entries stay on a server until withdrawn, whatever the switch says now, so
 // Withdraw shows wherever this browser holds the credential that removes them.
@@ -115,14 +121,23 @@ function offerWithdrawal() {
   } catch {
     /* No valid server address, or no storage to hold a credential. */
   }
-  $('delete').hidden = mode() !== 'join' && !held;
+  $('delete').hidden = !held;
+  put('browse', mode() === 'join' ? t('Refresh public standings', '刷新公开榜单') : t('View board', '查看榜单'));
   put('joinNote', mode() === 'join'
-    ? t('Review and confirm each score. No automatic uploads. Withdraw before leaving to delete past entries.', '每份成绩都由你预览并确认，不会自动上传。离开之前请先撤回，以删除以前的成绩。')
+    ? t('Standings load automatically. Submit sends one score. Withdraw removes earlier entries.', '榜单自动加载。点击提交只发送本期成绩，撤回会删除以前的成绩。')
     : held
       ? t('Read only: viewing sends no score or credential. This browser has submitted to this server before; Withdraw deletes those entries.', '只读：查看不会发送成绩或凭据。这个浏览器以前向此服务器提交过成绩，撤回可以删除它们。')
       : t('Read only. View the distribution without sending a score or credential.', '只读。查看分布，不发送成绩或凭据。'));
 }
-$('mode').onchange = changeMode;
+$('mode').onchange = () => {
+  try {
+    if (mode() === 'join') {
+      localStorage.setItem('league/joined', endpoint());
+      localStorage.setItem('league/last', endpoint());
+    } else localStorage.removeItem('league/joined');
+  } catch { /* Apply only in this session. */ }
+  changeMode();
+};
 put('client', location.host);
 function example() {
   const rows = [];
@@ -241,14 +256,16 @@ function paint() {
 function resetBoard() {
   rank = '';
   revision++;
+  lastBrowse = 0;
+  results = [];
   $('board').replaceChildren();
   put('network', '');
 }
 function render() {
-  resetBoard();
   current = periods(Date.now());
   group('periods', index);
   const period = current[index];
+  if (sample || period !== report?.period) resetBoard();
   const file = sample ? example() : merge([local, imported]);
   report = summarize(file, period);
   report.awards = awards(file.rows, report.period);
@@ -385,11 +402,17 @@ function render() {
           ? t('Score to submit · # raw tokens · ', '待提交成绩 · # 个原始 Token · ').replace('#', format(Math.floor(total / 1000) * 1000)) + period
           : t('At least 1,000 recorded tokens required.', '至少需要记录到 1,000 个 Token。'),
   );
-  $('submit').disabled = sample || partial || total < 1000 || total > 1e13;
+  $('submit').disabled = submitting || reading || sample || partial || total < 1000 || total > 1e13;
   $('export').disabled = !local.rows.length;
   $('browse').disabled = sample;
   tok.update(report, sample);
+  if (results.length) {
+    rank = '';
+    $('board').replaceChildren();
+    for (const [data, group] of results) showBoard(data, group);
+  }
   paint();
+  autoBrowse();
 }
 function tab(i) {
   tabs.forEach((id, j) => ($(id).hidden = i !== j));
@@ -397,6 +420,7 @@ function tab(i) {
   // The Global board is about this month. A period that the reader chose stays.
   if (tabs[i] === 'tokscale' && !dated && index !== 1) { index = 1; render(); }
   tok.activate(tabs[i] === 'tokscale');
+  if (tabs[i] === 'standings') autoBrowse();
 }
 function buttons(id, fn) {
   $(id)
@@ -416,6 +440,7 @@ $('privacy').onclick = () => modal('policy');
 $('scan').onclick = () => modal('choose');
 $('files').onclick = () => modal('transfer');
 $('close').onclick = () => $('sheet').close();
+$('sheet').addEventListener('close', () => { pending = null; });
 for (const cancel of document.querySelectorAll('.cancel')) cancel.onclick = $('close').onclick;
 $('demo').onclick = () => {
   $('focus').value = 'raw';
@@ -426,6 +451,8 @@ $('demo').onclick = () => {
 $('clear').onclick = () => {
   imported = local = empty();deviceNumber=0;
   sample = scanned = false;
+  for (const input of sourceInputs) input.checked = false;
+  saveSources();
   $('fee').value = '';
   $('sheet').close();
   put(
@@ -447,7 +474,24 @@ const selectedSources = () => sourceInputs.filter((input) => input.checked).map(
 function offerSources() {
   $('read').disabled = $('eraseHistory').disabled = !selectedSources().length;
 }
-for (const input of sourceInputs) input.onchange = offerSources;
+// Only the dashboard iframe is opened by selecting BurnBoard. A direct
+// address or link from an external page must never initiate a local scan.
+const embedded = location.hash === '#dashboard' && window.parent !== window;
+let automaticRead = embedded;
+function saveSources() {
+  offerSources();
+  try {
+    localStorage.setItem('league-sources', JSON.stringify(selectedSources()));
+    localStorage.setItem('league-full-history', $('fullHistory').checked ? 'on' : 'off');
+  } catch { /* Session only. */ }
+}
+try {
+  const saved = JSON.parse(localStorage.getItem('league-sources'));
+  for (const input of sourceInputs)
+    input.checked = saved === null ? embedded : Array.isArray(saved) && saved.includes(input.id);
+  $('fullHistory').checked = localStorage.getItem('league-full-history') === 'on';
+} catch { /* Use the unchecked picker in a browser that disallows storage. */ }
+for (const input of [...sourceInputs, $('fullHistory')]) input.onchange = saveSources;
 offerSources();
 $('eraseHistory').onclick = async () => {
   const selected = selectedSources(), names = selected.map((id) => labels[id]).join(', ');
@@ -474,8 +518,13 @@ const refusal = (name, status) =>
     : status === 500
       ? t('# could not be read. Untick Keep daily counters and read again: if that works, its saved history is damaged and can be deleted in this dialog.', '# 读取失败。取消勾选“保存每日统计”后再读一次：如果成功，说明它保存的历史已损坏，可以在这个对话框里删除。')
       : t('# could not be read.', '# 读取失败。')).replace('#', name);
-$('read').onclick = async () => {
+$('read').onclick = () => readLogs();
+async function readLogs(automatic = false) {
   const sources = selectedSources();
+  if (reading || !sources.length) return;
+  reading = true;
+  $('clear').disabled = $('demo').disabled = $('submit').disabled = true;
+  updateAtlas();
   $('sheet').close();
   $('scan').disabled = true;
   $('files').disabled = true;
@@ -499,11 +548,14 @@ $('read').onclick = async () => {
         const file = await res.json();
         files.push(file);
         completeSince[source] = file.completeSince;
+      } else if (automatic && res.status === 403) {
+        delete completeSince[source]; // Disabled in Sources, not a failed scan.
       } else failed.push(refusal(labels[source], res.status));
     }
     // One source that fails does not cost the others their result.
     if (!files.length) throw Error();
     const next = merge(files);
+    if (failed.length) next.partial = true;
     merge([next, imported]);
     local = next;
     local.retainedDates = files.flatMap(x=>x.retainedDates??[]);
@@ -514,8 +566,6 @@ $('read').onclick = async () => {
     $('focus').value = 'raw';
     sample = false;
     scanned = true;
-    render();
-    if (!$('explorer').hidden) $('leagueView').contentWindow.location.reload();
     put(
       'notice',
       sentences(!local.rows.length
@@ -530,10 +580,14 @@ $('read').onclick = async () => {
       sentences(...(failed.length ? failed : [t('Scan unavailable.', '无法扫描。')]), t('Previous report retained.', '保留上一份报告。')),
     );
   } finally {
+    reading = false;
+    $('clear').disabled = $('demo').disabled = false;
     $('scan').disabled = false;
     $('files').disabled = false;
+    render();
+    updateAtlas();
   }
-};
+}
 function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -625,30 +679,32 @@ function credential(server, create = false) {
 }
 async function request(server, method, body, tier) {
   if (mode() !== 'join' && !['GET', 'DELETE'].includes(method)) throw Error();
-  const token = mode() === 'join' || method === 'DELETE' ? credential(server, method === 'PUT') : null;
-  if (method === 'DELETE' && !token) throw Error();
-  const headers = token ? { Authorization: 'Bearer ' + token } : {};
-  if (body) headers['Content-Type'] = 'application/json';
-  const query = tier
-    ? '?' + new URLSearchParams({ period: report.period, tier })
-    : '';
+  const useCredential = mode() === 'join' || method === 'DELETE';
+  const query = tier ? '?' + new URLSearchParams({ period: report.period, tier }) : '';
   const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
   community.add(controller);
   try {
-  const policy = await fetch('./network', {cache:'no-store', credentials:'omit'}).then(r => r.json());
-  if (!(method === 'GET' && !token ? policy.feeds : policy.cloud)) throw Error();
-  const res = await fetch(server + '/v1/league' + query, {
-    method,
-    headers,
-    body: body && JSON.stringify(body),
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    referrerPolicy: 'no-referrer',
-    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-  });
-  if (!res.ok) throw Object.assign(Error(), { status: res.status });
-  return await res.json();
+    const policy = await fetch('./network', {cache:'no-store', credentials:'omit', signal}).then(r => r.json());
+    // A feeds-only client may read public standings, even after leaving
+    // cloud mode. It must never mint a credential or attach an existing one.
+    if (signal.aborted || !(method === 'GET' ? policy.feeds : policy.cloud)) throw Error();
+    const token = policy.cloud && useCredential ? credential(server, method === 'PUT') : null;
+    if (method === 'DELETE' && !token) throw Error();
+    const headers = token ? { Authorization: 'Bearer ' + token } : {};
+    if (body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(server + '/v1/league' + query, {
+      method,
+      headers,
+      body: body && JSON.stringify(body),
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal,
+    });
+    if (!res.ok) throw Object.assign(Error(), { status: res.status });
+    return await res.json();
   } finally { community.delete(controller); }
 }
 // A flood is told apart from the other failures: waiting helps there.
@@ -722,8 +778,14 @@ function showBoard(result, tier) {
         .replace('#', Math.floor(100*lo/result.size) + '–' + Math.ceil(100*hi/result.size)));
   }
 }
+function autoBrowse() {
+  if (mode() !== 'join' || sample || $('standings').hidden || !$('explorer').hidden ||
+      submitting || pending?.remove || Date.now() - lastBrowse < 60000) return;
+  browse();
+}
 async function browse() {
   resetBoard();
+  lastBrowse = Date.now();
   paint();
   const seq = revision;
   put('network', t('Loading…', '加载中…'));
@@ -735,6 +797,7 @@ async function browse() {
       const data = await request(server, 'GET', undefined, group);
       if (seq !== revision) return;
       showBoard(data, group);
+      results.push([data, group]);
     }
     put(
       'network',
@@ -747,59 +810,41 @@ async function browse() {
   }
 }
 $('browse').onclick = browse;
-for (const id of ['server', 'tier'])
-  $(id).oninput = () => {
-    offerWithdrawal();
-    resetBoard();
-    paint();
-  };
-$('submit').onclick = () => {
-  try {
-    if (mode() !== 'join' || sample || periods(Date.now())[index] !== report.period) throw Error();
-    const server = endpoint(),
-      body = submission(report, $('tier').value);
-    pending = { server, body, revision };
-    put(
-      'review',
-      server +
-        ' · ' +
-        body.period +
-        ' UTC · ' +
-        t('# tokens', '# 个 Token').replace('#', format(body.thousands * 1000)) +
-        ' · ' +
-        (body.tier === 'Private' ? t('no budget group', '不分预算组') : body.tier),
-    );
-    modal('consent');
-  } catch {
-    put('network', t('Check the HTTPS server and refresh your reporting period.', '请检查 HTTPS 服务器地址，并刷新报告周期。'));
-  }
+$('server').oninput = () => {
+  // Never send a credential or restore participation on a partially typed host.
+  $('mode').checked = false;
+  changeMode();
 };
-$('send').onclick = async () => {
-  if (
-    mode() !== 'join' || !pending ||
-    pending.revision !== revision ||
-    sample ||
-    pending.body?.period !== periods(Date.now())[index]
-  ) {
-    $('sheet').close();
+$('server').onchange = () => { restoreMode(); changeMode(); };
+$('tier').onchange = () => { resetBoard(); paint(); autoBrowse(); };
+$('submit').onclick = async () => {
+  if (mode() !== 'join' || sample || submitting || reading) return;
+  if (report.period !== periods(Date.now())[index]) {
     render();
     put('network', t('Period changed. Rescan before submitting.', '周期已变。请重新扫描后再提交。'));
     return;
   }
-  const { server, body } = pending;
-  pending = null;
-  $('sheet').close();
-  $('submit').disabled = true;
+  let server, body;
+  try {
+    server = endpoint();
+    body = submission(report, $('tier').value);
+  } catch {
+    put('network', t('Check the HTTPS server and refresh your reporting period.', '请检查 HTTPS 服务器地址，并刷新报告周期。'));
+    return;
+  }
+  const seq = revision;
+  submitting = $('submit').disabled = true;
   put('network', t('Submitting…', '正在提交…'));
   try {
     const data = await request(server, 'PUT', body);
     if (!data.accepted) throw Error();
-    if (server === endpoint()) await browse();
+    if (seq === revision) { offerWithdrawal(); await browse(); }
   } catch (error) {
-    put('network', failure(error, t('Submission not confirmed. Check the board or retry.', '提交未得到确认。请查看榜单或重试。')));
+    if (seq === revision)
+      put('network', failure(error, t('Submission not confirmed. Check the board or retry.', '提交未得到确认。请查看榜单或重试。')));
   } finally {
-    $('submit').disabled =
-      sample || report.partial || report.total < 1000 || report.total > 1e13;
+    submitting = false;
+    $('submit').disabled = reading || sample || report.partial || report.total < 1000 || report.total > 1e13;
   }
 };
 $('delete').onclick = () => {
@@ -857,6 +902,10 @@ async function showView() {
   const atlasUrl = new URL('./atlas/index.html', location.href);
   atlasUrl.searchParams.set('theme', currentTheme());
   $('leagueView').contentWindow.location.replace(open ? atlasUrl : 'about:blank');
+  if (open && automaticRead) {
+    automaticRead = false;
+    if (!scanned && !sample && !imported.rows.length) readLogs(true);
+  }
 }
 // Opened from the report, the view goes back to it. Opened by its address,
 // it has nothing behind it.
@@ -875,7 +924,11 @@ window.addEventListener('message', e=>{
   if (e.origin!==location.origin || e.source!==$('leagueView').contentWindow ||
       $('explorer').hidden) return;
   if (e.data==='league-read') { matchLanguage(); modal('choose'); return; }
-  if (e.data!=='league-ready') return;
+  if (e.data==='league-ready') updateAtlas();
+});
+function updateAtlas() {
+  const target = $('leagueView').contentWindow;
+  if ($('explorer').hidden || typeof target?.atlasReceive !== 'function') return;
   const result=merge([local,imported]);
   // Exclude demo records and session keys from the embedded dashboard.
   const id=x=>[x.source,x.key,x.date,x.model].join('/');
@@ -886,9 +939,9 @@ window.addEventListener('message', e=>{
     return {date,total,source,model,cache,write,output,reasoning,check:x.check,
       device:originals.get(id(x))===total?'local':imports.get(id(x))};
   });
-  e.source.atlasReceive({rows,retainedDates:local.retainedDates,partial:result.partial,since:local.since,
+  target.atlasReceive({rows,loading:reading,retainedDates:local.retainedDates,partial:result.partial,since:local.since,
     completeSince:withImports(local.completeSince,imported),scanned,theme:currentTheme()});
-});
+}
 function speak() {
   const translate = translator(language);
   t = translate;
@@ -922,5 +975,6 @@ function matchLanguage() {
 speak();
 tab(0);
 render();
+restoreMode();
 changeMode();
 showView();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -275,4 +275,90 @@ test("account helpers reject prototype keys, malformed split ids, and missing ac
   assert.deepEqual(splitAccountId(null), { base: null, key: null });
   assert.equal(accountSettings("grok", {}, desktop).sources.grok.method, "passive");
   assert.equal(accountSettings(null, {}, desktop), desktop);
+});
+
+test("a dedicated Claude profile isolates inherited paths and keeps explicitly paired paths", () => {
+  const base = {
+    CLAUDE_CONFIG_DIR: "/main", USAGE_HUB_CLAUDE_SIGNIN_DIR: "/main-login",
+    USAGE_HUB_CLAUDE_QUOTA_FILE: "/main-status.json",
+  };
+  const resolve = values => sourceConfiguration("claude", { sources: { claude: { mode: "on", values } } }, base).env;
+  const work = resolve({ USAGE_HUB_CLAUDE_SIGNIN_DIR: "/work" });
+  assert.equal(work.CLAUDE_CONFIG_DIR, "/work");
+  assert.equal(work.USAGE_HUB_CLAUDE_QUOTA_FILE, undefined);
+  const side = resolve({ CLAUDE_CONFIG_DIR: "/side" });
+  assert.equal(side.USAGE_HUB_CLAUDE_SIGNIN_DIR, undefined);
+  assert.equal(side.USAGE_HUB_CLAUDE_QUOTA_FILE, undefined);
+  const paired = resolve({
+    USAGE_HUB_CLAUDE_SIGNIN_DIR: "/work", CLAUDE_CONFIG_DIR: "/work-logs",
+    USAGE_HUB_CLAUDE_QUOTA_FILE: "/work-status.json",
+  });
+  assert.equal(paired.CLAUDE_CONFIG_DIR, "/work-logs");
+  assert.equal(paired.USAGE_HUB_CLAUDE_QUOTA_FILE, "/work-status.json");
+  assert.equal(sourceConfiguration("claude", {}, { USAGE_HUB_CLAUDE_SIGNIN_DIR: "/work" }).env.CLAUDE_CONFIG_DIR, "/work");
+  const fable = sourceConfiguration("claude-fable", { sources: { "claude-fable": { mode: "on" } } }, {});
+  assert.equal(fable.env.USAGE_HUB_CLAUDE_OAUTH_USAGE, undefined);
+  assert.equal(accountEnvironment("kimi", { KIMI_CODE_HOME: "/main" }, {}).KIMI_CODE_HOME, undefined);
+});
+
+test("a local Claude reading suppresses only that login's query, including Fable", async t => {
+  const home = await folder(t);
+  const work = join(home, "work");
+  await mkdir(work);
+  const marker = join(home, "profiles");
+  const binary = await commandLine(home, "claude", `read -r request
+echo "$CLAUDE_CONFIG_DIR" >> "${marker}"
+echo '{"type":"control_response","response":{"request_id":"usage","subtype":"success","response":{"rate_limits":{"seven_day":{"utilization":40},"model_scoped":[{"display_name":"Other","utilization":99},{"display_name":"Fable","utilization":55}]}}}}'`);
+  const now = Date.now();
+  const quota = join(home, "personal.json");
+  await writeFile(quota, JSON.stringify({
+    capturedAt: new Date(now - 1000).toISOString(),
+    rateLimits: { seven_day: { used_percentage: 17, resets_at: Math.floor(now / 1000) + 600 } },
+  }));
+  const env = {
+    HOME: home, PATH: process.env.PATH, USAGE_HUB_CLAUDE_QUOTA_FILE: quota,
+    CLAUDE_CONFIG_DIR: join(home, "personal"),
+  };
+  const desktop = { sources: {
+    claude: {
+      mode: "on", values: { USAGE_HUB_CLAUDE_BIN: binary },
+      accounts: [{ key: "work", method: "hybrid", values: { USAGE_HUB_CLAUDE_SIGNIN_DIR: work } }],
+    },
+  } };
+  const read = () => collectLocalProviders(env, { now, desktop, force: true, quiet: true });
+  const cards = await read();
+  assert.deepEqual(cards.map(card => [card.id, card.windows[0].usedPercent]), [
+    ["claude", 17], ["claude--work", 40], ["claude-fable--work", 55],
+  ]);
+  assert.doesNotMatch(JSON.stringify(cards[1]), /Fable|Other/);
+  desktop.sources["claude-fable"] = { mode: "off" };
+  assert.deepEqual((await read()).map(card => card.id), ["claude", "claude--work"]);
+  assert.equal(await readFile(marker, "utf8"), work + "\n");
+});
+
+test("log discovery honors a usage-only sign-in folder before inspecting the default profile", async t => {
+  const home = await folder(t);
+  const folderFor = name => join(home, name, "projects", "test");
+  const now = Date.now();
+  async function record(profile, count) {
+    const path = folderFor(profile);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "chat.jsonl"), JSON.stringify({
+      type: "assistant", sessionId: "chat", uuid: "test", timestamp: new Date(now - 500).toISOString(),
+      message: { id: "msg", model: "claude-test-model", usage: { input_tokens: count, output_tokens: 1 } },
+    }) + "\n");
+  }
+  await record(".claude", 99);
+  const env = { HOME: home, USAGE_HUB_CLAUDE_SIGNIN_DIR: join(home, "work") };
+  const read = () => collectLocalProviders(env, { now, quiet: true });
+  assert.deepEqual(await read(), []);
+  await record("work", 49);
+  await writeFile(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { planDisplayName: "Personal" } }));
+  await writeFile(join(home, "work", ".claude.json"), JSON.stringify({ oauthAccount: { planDisplayName: "Team" } }));
+  const [card] = await read();
+  assert.equal(card.id, "claude");
+  assert.equal(card.plan, "Team");
+  const [passive] = await collectLocalProviders(env, { now, quiet: true, passiveOnly: true });
+  assert.equal(passive.plan, null);
+  assert.equal(card.tokenEstimates.find(e => e.periodId === "rolling_7d").totalTokens, 50);
 });

@@ -209,11 +209,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   ]);
   assert.deepEqual(viaCli.balance, { label: "Available credits", value: 120.5, unit: "credits" });
 
-  // An executable that cannot answer must not take the card down with it:
-  // the stored sign-in route still reports its own, accurate state.
+  // A missing executable and no auth.json do not prove a keychain logout.
   const fallback = await collectCodexUsage({ ...env, USAGE_HUB_CODEX_BIN: join(dir, "missing") });
   assert.equal(fallback.source, "Local Codex OAuth");
-  assert.equal(fallback.state, "auth_error");
+  assert.equal(fallback.state, "needs_configuration");
+  assert.doesNotMatch(fallback.message, /sign in again|codex login/i);
 });
 
 test("Codex leaves out what the CLI did not report instead of showing zero", () => {

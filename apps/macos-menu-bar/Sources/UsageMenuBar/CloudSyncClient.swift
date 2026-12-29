@@ -628,8 +628,18 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
+    // One explicit choice. A failed save must never trigger a publication.
+    func setRankingEnabled(_ enabled: Bool) async {
+        guard !isDemo, status.connected, !isMutating, !isSyncing,
+              enabled != status.autoPublishLeague, !enabled || status.displayHandle != nil else { return }
+        await updatePreferences(autoSync: status.autoSync, autoPublishLeague: enabled)
+        if enabled, errorMessage == nil, status.autoPublishLeague { await syncNow() }
+    }
+
     func updatePreferences(autoSync: Bool, autoPublishLeague: Bool, includeQuota: Bool? = nil) async {
-        guard !isDemo, status.connected else { return }
+        guard !isDemo, status.connected, !isMutating, !isSyncing else { return }
+        isMutating = true
+        defer { isMutating = false }
         let previous = status
         status = CloudSyncStatus(
             connected: previous.connected,
