@@ -258,7 +258,7 @@ function usageEndpoint(rawBase) {
   return new URL(`${base.origin}${path}${"/coding/v1/usages".slice(rest.length)}`);
 }
 
-export async function collectKimiUsage(env = process.env) {
+export async function collectKimiUsage(env = process.env, { extraAccount = false } = {}) {
   const updatedAt = new Date().toISOString();
   const apiKey = env.KIMI_CODE_API_KEY?.trim();
   if (apiKey && !isSafeHeaderValue(apiKey)) {
@@ -275,7 +275,9 @@ export async function collectKimiUsage(env = process.env) {
       tokenEstimates: [],
     };
   }
-  const cliToken = apiKey ? null : await readCliCredential(env);
+  // Additional keys have no CLI profile of their own. Never borrow the
+  // default profile's sign-in, device identifier or session totals.
+  const cliToken = apiKey || extraAccount ? null : await readCliCredential(env);
   const token = apiKey || cliToken;
   const source = apiKey ? "Kimi Code API Key" : "Kimi CLI temporary session";
   const sourceKind = apiKey ? "api_key" : "cli_session";
@@ -314,7 +316,7 @@ export async function collectKimiUsage(env = process.env) {
   }
 
   try {
-    const deviceId = await readDeviceId(env);
+    const deviceId = extraAccount ? null : await readDeviceId(env);
 
     const payload = await fetchProviderJson(endpoint, {
       headers: {
@@ -330,10 +332,10 @@ export async function collectKimiUsage(env = process.env) {
       source,
       sourceKind,
     });
-    const logEstimates = await readKimiLocalLogEstimates(env, provider.windows);
+    const logEstimates = extraAccount ? [] : await readKimiLocalLogEstimates(env, provider.windows);
     return withQuotaEstimate(provider, env, logEstimates);
   } catch (error) {
-    const logEstimates = await readKimiLocalLogEstimates(env);
+    const logEstimates = extraAccount ? [] : await readKimiLocalLogEstimates(env);
     return withRetryAfter({
       ...providerError(KIMI, error, source, updatedAt),
       tokenUsage: preferredLocalTokenUsage(logEstimates),

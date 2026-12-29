@@ -300,25 +300,22 @@ const CLIENT_ENV_KEYS = [
 
 export function clientEnvironment(env = process.env, extraKeys = []) {
   const source = env ?? {};
-  const result = { HOME: homedir(), PATH: source.PATH || "/usr/bin:/bin" };
+  const result = { HOME: source.HOME || homedir(), PATH: source.PATH || "/usr/bin:/bin" };
   for (const key of [...CLIENT_ENV_KEYS, ...extraKeys]) {
     if (typeof source[key] === "string" && source[key].trim()) result[key] = source[key];
   }
   return result;
 }
 
-// How a vendor's tool is started and stopped. It leads a process group of its
-// own, and the whole group is killed: a signal to the tool alone leaves
-// running whatever it started (behind a wrapper script, the real program),
-// and a polite signal can be ignored. Either way one more process would be
-// left behind on every round.
+// A vendor tool leads its own process group. A timeout must also stop any
+// workers started by a wrapper, without signalling an existing terminal.
 export const TOOL_PROCESS = { detached: process.platform !== "win32" };
 
-export function killTool(child) {
+export function killTool(child, signal = "SIGKILL") {
   if (!child) return;
-  if (Number.isInteger(child.pid) && child.pid > 0) {
+  if (TOOL_PROCESS.detached && Number.isInteger(child.pid) && child.pid > 0) {
     try {
-      process.kill(-child.pid, "SIGKILL");
+      process.kill(-child.pid, signal);
       return;
     } catch {
       // No such group: the tool never started or is gone, or this is Windows,
@@ -326,7 +323,7 @@ export function killTool(child) {
     }
   }
   try {
-    child.kill("SIGKILL");
+    child.kill(signal);
   } catch {
     // Already gone.
   }

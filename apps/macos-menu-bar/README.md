@@ -18,16 +18,17 @@
   [Demo and screenshots](#offline-demo-and-documentation-screenshots)
 
 Open the app from Applications. The window lists its pages down the side: the
-overview, each source, pay-as-you-go balances, token usage, history, reset
+overview, each source, pay-as-you-go balances, history, reset
 calendar, and four settings pages, **General**, **Display**, **Sync & Privacy** and **Sources**.
 Drag the sidebar's edge to change its width, down to a strip of icons, and
 double-click the edge to fit the names again. In the menu bar popover the
 settings groups are tabs.
 
-The first launch defaults to **Local Only**. Check **Sources** for detected logs
-and quota snapshots. For live account queries, choose **Local + Live Feeds** or
-**Cloud Sync** in **Settings › Sync & Privacy**, then turn on **Allow provider
-queries**. It starts off. A source set to **Passive** keeps using local files.
+On first launch, the Mac stays offline until you choose a mode. **Local + Live Feeds**
+is preselected. Both online modes enable **Allow provider queries** by default.
+Check **Sources** for detected logs and quota snapshots. **Local Only** blocks
+provider requests. A source set to **Passive** keeps using local files.
+Upgrades retain saved accounts and an explicit decision to turn queries off.
 
 **Display › Menu Bar & Notch** controls the optional menu bar icons and notch
 panel. **Display › Advanced › Desktop widget readings** controls what an
@@ -88,8 +89,8 @@ every mark still.
 <img src="../../docs/images/source-detail.png" alt="A source's page: rings, limits and reset times, a seven-day trend and today's tokens" width="880">
 
 A source's page adds the pace you are on, its trend over 24 hours, 7 days or
-30 days, and the tokens recorded on this Mac. **Token usage** and **History**
-in the sidebar put all sources side by side. The collector keeps detailed
+30 days, and the tokens recorded on this Mac. **Overview** shows token totals and **History**
+compares sources side by side. The collector keeps detailed
 readings for 31 days and compacts older readings into hourly buckets by
 default. Set `USAGE_HUB_HISTORY_DAYS` to a whole number of days (at least 31)
 to limit retention.
@@ -154,7 +155,7 @@ Any other `aiusage-dashboard://` link opens the dashboard.
 and the share left. `*` marks an old reading and `—` a plan with none. Beside
 a notch there is little room, and macOS hides an item that doesn't fit, so
 there it shows only the plan with the least left. Click it for the same cards,
-reset calendar, source pages and settings as in the window. Pay-as-you-go balances, token usage
+reset calendar, source pages and settings as in the window. Pay-as-you-go balances
 and history have pages of their own only in the window, which **Open
 Dashboard** at the foot of the panel brings forward. **Web dashboard** appears
 beside it while the dashboard installed from npm is running.
@@ -288,7 +289,7 @@ settings. With it off, BurnRings reads only local files for provider data.
 
 | Method | What happens on each collector cycle or manual refresh |
 | --- | --- |
-| Default | Retain the existing provider behavior, including configured fallbacks. Older settings use this mode. |
+| Default | For the five sources above, prefer recent local quota data as in Hybrid. Fall back to a configured reader if available. Other sources keep their existing behavior. |
 | Passive | Read local data only. Show the original timestamp or a waiting state. Never probe the provider executable, read sign-in credentials or query the provider for that source. |
 | Hybrid | Prefer a valid local reading up to 10 minutes old (45 for Claude). Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
 | Active | Use the existing account reader for quota. Local token totals remain independent. |

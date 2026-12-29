@@ -117,10 +117,16 @@
                 <option value="Unlimited" data-zh="Unlimited · $1,000 以上或由他人付费">Unlimited · over $1,000 or sponsored</option>
               </select></label
             >
+            <p id="scoreNote" data-zh="成绩会计入公开的汇总分布。运营方会收到你的 IP 和一个随机凭据。浏览器保存这个凭据，用于更新和撤回。不会在后台上传。再次提交会替换这个周期的成绩。">
+              Scores contribute to public aggregate distributions. The operator receives your IP and a
+              random credential. Your browser stores the credential for updates and
+              withdrawal. No background uploads. Submit again to replace this
+              period.
+            </p>
             <p id="payload"></p>
             <div class="row">
               <button id="browse" data-zh="查看榜单">View board</button
-              ><button id="submit" class="primary" data-zh="预览提交内容">Review submission</button
+              ><button id="submit" class="primary" data-zh="提交这份成绩">Submit this score</button
               ><button id="delete" data-zh="撤回">Withdraw</button>
             </div>
             <p id="network" role="status"></p>
@@ -319,8 +325,8 @@
           them. The handle you mark as yours stays on this computer.
           Pausing downloads clears cached scores and handles.
         </p>
-        <p data-zh="League 默认不参加。每次提交都要你确认。服务器收到的是一个随机的浏览器凭据、UTC 周期、向下取整到千位的 Token 数，以及可选的预算分组。不包含提示词、日志、账号名、价格、模型、主机名或位置。">
-          League participation starts off. Each submission requires confirmation.
+        <p data-zh="从仪表盘打开 BurnBoard 时会读取所选的本机日志。查看公开联赛时自动加载公开榜。社区排名默认不参加。点击提交只发送本期成绩。服务器收到的是一个随机的浏览器凭据、UTC 周期、向下取整到千位的 Token 数，以及可选的预算分组。不包含提示词、日志、账号名、价格、模型、主机名或位置。">
+          Opening BurnBoard in the dashboard reads selected local logs. Open League loads public standings when viewed. Community participation starts off. Submit sends one score.
           The server receives a random browser credential, UTC period, token
           count rounded down to thousands and optional budget group. No prompts, logs,
           account names, prices, models, hostnames or location are included.
@@ -331,20 +337,6 @@
           update or withdraw entries. Withdraw before clearing browser data. The
           reference server purges old entries after 62–93 days.
         </p>
-      </section>
-      <section id="consent">
-        <h3 data-zh="提交这一次？">Submit once?</h3>
-        <p id="review"></p>
-        <p data-zh="成绩会计入公开的汇总分布。运营方会收到你的 IP 和一个随机凭据。浏览器保存这个凭据，用于更新和撤回。不会在后台上传。再次提交会替换这个周期的成绩。">
-          Scores contribute to public aggregate distributions. The operator receives your IP and a
-          random credential. Your browser stores the credential for updates and
-          withdrawal. No background uploads. Submit again to replace this
-          period.
-        </p>
-        <div class="row">
-          <button id="send" class="primary" data-zh="提交这份成绩">Submit this score</button
-          ><button class="cancel" data-zh="取消">Cancel</button>
-        </div>
       </section>
       <section id="remove">
         <h3 data-zh="撤回全部成绩？">Withdraw all entries?</h3>

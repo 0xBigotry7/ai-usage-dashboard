@@ -93,10 +93,11 @@ test("an expired codex JWT yields a precise message without a network call", asy
       },
       (env) => collectCodexUsage(env),
     );
-    assert.equal(result.state, "auth_error");
+    assert.equal(result.state, "needs_configuration");
+    assert.equal(result.retryable, false);
     assert.equal(
       result.message,
-      "Codex sign-in expired 26 hours ago. Run codex on this machine to sign in again.",
+      "The cached Codex access token expired 26 hours ago. Open Codex in this profile and refresh usage.",
     );
     assert.equal(mock.calls.length, 0);
   } finally {

@@ -181,6 +181,12 @@ test("remote readings keep their own freshness and never claim to be live", () =
   assert.equal(healthSummary([remote], now + 7200000).text, "1 stale");
 });
 
+test("waiting for passive data is not a request to sign in or reconfigure", () => {
+  const card = provider("codex", { state: "needs_configuration", sourceKind: "local_cache", windows: [] });
+  assert.equal(providerStateLabel(card, now), "Waiting for snapshot");
+  assert.equal(providerStateLabel({ ...card, sourceKind: "cli" }, now), "Needs setup");
+});
+
 test("a source that is not ready is never counted or labelled as live", () => {
   const broken = provider("cursor", { state: "error", windows: [], updatedAt: minutesAgo(1) });
   const waiting = provider("claude-fable", { state: "auth_error", windows: [], updatedAt: minutesAgo(40 * 60) });

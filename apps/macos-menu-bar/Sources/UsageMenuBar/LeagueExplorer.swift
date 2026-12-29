@@ -11,6 +11,8 @@ struct LeagueExplorer: NSViewRepresentable {
     var card: String?
     /// Whether logs were read, so that an empty page says it found none.
     var scanned = false
+    let revision: UUID
+    let loading: Bool
     /// Opens the choice of tools to read, from the button on an empty page.
     var openReading: () -> Void = {}
 
@@ -20,6 +22,8 @@ struct LeagueExplorer: NSViewRepresentable {
         tab: String = "tracker",
         card: String? = nil,
         scanned: Bool = false,
+        revision: UUID,
+        loading: Bool,
         openReading: @escaping () -> Void = {}
     ) {
         self.report = report
@@ -27,6 +31,8 @@ struct LeagueExplorer: NSViewRepresentable {
         self.tab = tab
         self.card = card
         self.scanned = scanned
+        self.revision = revision
+        self.loading = loading
         self.openReading = openReading
     }
 
@@ -57,7 +63,11 @@ struct LeagueExplorer: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {
+        let previous = context.coordinator.page
         context.coordinator.page = self
+        if revision != previous.revision || (report.rows.isEmpty && loading != previous.loading) {
+            context.coordinator.sendReport(to: view)
+        }
         let desiredAppearance: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
         if view.appearance?.name != desiredAppearance {
             view.appearance = NSAppearance(named: desiredAppearance)
@@ -86,6 +96,7 @@ struct LeagueExplorer: NSViewRepresentable {
         static let home = URL(string: "http://127.0.0.1:4317/league/atlas/index.html")!
         static let allowedThemes: Set<String> = ["light", "dark"]
         var page: LeagueExplorer
+        private var ready = false
         var lastTheme: String = "dark"
 
         init(_ page: LeagueExplorer) { self.page = page }
@@ -152,10 +163,17 @@ struct LeagueExplorer: NSViewRepresentable {
             }
             if body == "read" { return page.openReading() }
             guard body == "ready" else { return }
+            ready = true
+            sendReport(to: view)
+        }
+
+        // Keep the current web view, tab and period while local logs arrive.
+        func sendReport(to view: WKWebView) {
+            guard ready, Self.isAllowedURL(view.url) else { return }
             let report = page.report
             let rows: [[String: Any]] = report.rows.map { ["date": $0.date, "check": ($0.check as Any?) ?? NSNull(), "source": $0.source, "model": $0.model, "total": $0.total, "device": $0.device ?? "local", "observed": ($0.observed as Any?) ?? NSNull(), "reasoning": ($0.reasoning as Any?) ?? NSNull(), "cache": ($0.cache as Any?) ?? NSNull(), "write": ($0.write as Any?) ?? NSNull(), "output": ($0.output as Any?) ?? NSNull()] }
             let activeTheme = Self.allowedThemes.contains(lastTheme) ? lastTheme : "dark"
-            var input: [String: Any] = ["native": true, "pictures": true, "opensReading": true, "scanned": page.scanned, "initialTab": page.tab, "retainedDates": report.retainedDates ?? [], "completeSince": report.reach, "rows": rows, "partial": report.partial, "language": page.language, "theme": activeTheme]
+            var input: [String: Any] = ["native": true, "pictures": true, "opensReading": true, "scanned": page.scanned, "loading": page.loading, "initialTab": page.tab, "retainedDates": report.retainedDates ?? [], "completeSince": report.reach, "rows": rows, "partial": report.partial, "language": page.language, "theme": activeTheme]
             if let card = page.card { input["card"] = card }
             view.callAsyncJavaScript("window.atlasReceive(input)", arguments: ["input": input], in: nil, in: .page, completionHandler: nil)
         }

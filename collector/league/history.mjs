@@ -238,14 +238,19 @@ export async function needsCheckpoint(
   return true;
 }
 
-function* enabledHistorySources(env, desktop) {
+export function allowsLogSource(source, env) {
   const providerSet = value => new Set((value || '').toLowerCase().split(/[,;\s]+/).filter(Boolean));
   const disabled = providerSet(env.USAGE_HUB_DISABLE_PROVIDERS);
   const selected = providerSet(env.USAGE_HUB_PROVIDERS);
+  const configSource = source === 'opencode' ? 'opencode-local' : source;
+  return !disabled.has(source) && !disabled.has(configSource) &&
+    (!selected.size || selected.has(source) || selected.has(configSource));
+}
+
+function* enabledHistorySources(env, desktop) {
   for (const source of Object.keys(sources)) {
+    if (!allowsLogSource(source, env)) continue;
     const configSource = source === 'opencode' ? 'opencode-local' : source;
-    if (disabled.has(source) || disabled.has(configSource)) continue;
-    if (selected.size && !selected.has(source) && !selected.has(configSource)) continue;
     const settings = sourceConfiguration(configSource, desktop, env);
     if (settings.mode !== 'off') yield { source, configSource, settings };
   }

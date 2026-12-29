@@ -26,6 +26,10 @@ const CLAUDE = {
   accent: "#D97757",
 };
 
+// Keep the matching account's optional Fable window through in-memory
+// refreshes and spreads, without adding any model detail to Claude's JSON.
+const FABLE_READING = Symbol("fable");
+
 const FABLE = {
   id: "claude-fable",
   name: "Claude Fable",
@@ -72,7 +76,7 @@ function accountSource(usage) {
 }
 
 // The plan name is recorded with the sign-in that the usage comes from.
-async function planName(env, oauth) {
+export async function claudePlanName(env, oauth) {
   const signInDir = claudeCliUsageEnabled(env) ? claudeSignInDir(env) : null;
   const accountEnv = signInDir ? { ...env, CLAUDE_CONFIG_DIR: signInDir } : env;
   return (await readClaudePlanName(accountEnv)) ?? planLabelFromSubscription(oauth?.subscriptionType);
@@ -82,8 +86,8 @@ async function planName(env, oauth) {
 // only network and server trouble is marked retryable. An HTTP status is the
 // endpoint's own answer, which the refresh clock never puts down to sleep.
 function oauthFailure(oauth) {
-  const signIn = ["expired", "http_401", "http_403", "signed_out"].includes(oauth.reason);
-  const unconfigured = ["no_credentials", "no_plan_usage", "not_a_program"].includes(oauth.reason);
+  const signIn = ["http_401", "http_403", "signed_out"].includes(oauth.reason);
+  const unconfigured = ["expired", "no_credentials", "no_plan_usage", "not_a_program"].includes(oauth.reason);
   return {
     state: unconfigured ? "needs_configuration" : signIn ? "auth_error" : "error",
     message: oauth.message,
@@ -146,7 +150,7 @@ export async function collectClaudeCodeUsage(env = process.env) {
   const hasQuota = quota.windows.length > 0;
   const hasLogs = existsSync(claudeProjectsDir(env));
   const provider = {
-    ...baseProvider(CLAUDE, await planName(env, oauth)),
+    ...baseProvider(CLAUDE, await claudePlanName(env, oauth)),
     source: !quota.source
       ? LOGS_SOURCE
       : hasLogs ? `${quota.source} and local logs` : quota.source,
@@ -154,6 +158,10 @@ export async function collectClaudeCodeUsage(env = process.env) {
     updatedAt: quota.readAt ?? new Date().toISOString(),
     windows: quota.windows,
   };
+  if (oauth?.ok) {
+    const fable = fableUsage(oauth, provider.plan);
+    if (fable.state === "ready") provider[FABLE_READING] = fable;
+  }
   const waiting = !hasQuota && quotaPath
     ? "Waiting for subscription quota from a signed-in Claude Code session with the Usage Dashboard status line."
     : null;
@@ -220,10 +228,18 @@ export async function collectClaudeCodeUsage(env = process.env) {
 
 // Fable has its own weekly allowance inside the plan; it is reported only by
 // the account's plan usage, never by the status line.
+export function fableFromClaude(card) {
+  return card[FABLE_READING] ? [card[FABLE_READING]] : [];
+}
+
 export async function collectClaudeFableUsage(env = process.env) {
   const oauth = await getAccountUsage(env);
+  return fableUsage(oauth, await claudePlanName(env, oauth));
+}
+
+function fableUsage(oauth, plan) {
   const base = {
-    ...baseProvider(FABLE, await planName(env, oauth)),
+    ...baseProvider(FABLE, plan),
     ...accountSource(oauth),
     updatedAt: oauth?.fetchedAt ?? new Date().toISOString(),
   };

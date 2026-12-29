@@ -197,7 +197,27 @@ final class DesktopPreferences: ObservableObject {
     // also asks it to redraw.
     func shareLanguageWithWidget() {
         let chosen = AppLanguage.chosen?.rawValue
-        if choices.language != chosen { save { $0.language = chosen } }
+        guard !unreadable, choices.language != chosen else { return }
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            save { $0.language = chosen }
+            return
+        }
+        // Launch-time widget updates must preserve account metadata from
+        // previous versions, private collectors and concurrent edits.
+        do {
+            let raw = try Data(contentsOf: file)
+            guard var document = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                  document["version"] as? Int == 1 else { throw CocoaError(.fileReadCorruptFile) }
+            document["language"] = chosen
+            let data = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+            let updated = try JSONDecoder().decode(DesktopChoices.self, from: data)
+            try writePrivateAtomically(data, to: file)
+            choices = updated
+            issue = nil
+            onSave()
+        } catch {
+            issue = tr("Could not save the private connection settings.")
+        }
     }
 
     // Writes a new file beside the old one and renames it into place, so the

@@ -1,5 +1,5 @@
 import { networkPolicy } from '../network-policy.mjs';
-import { clearHistory, completeFrom, retainHistory } from './history.mjs';
+import { allowsLogSource, clearHistory, completeFrom, retainHistory } from './history.mjs';
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
@@ -463,13 +463,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       res.end();
       return;
     }
-    if (
-      settings.mode === 'off' ||
-      (process.env.USAGE_HUB_DISABLE_PROVIDERS || '')
-        .split(',')
-        .some((id) => [source, configSource].includes(id.trim().toLowerCase()))
-    )
-      return fail(403);
+    if (settings.mode === 'off' || !allowsLogSource(source, process.env)) return fail(403);
     const now = Date.now(), all = req.headers['x-league-history'] === 'all';
     const reports = [];
     for (const env of accounts) {

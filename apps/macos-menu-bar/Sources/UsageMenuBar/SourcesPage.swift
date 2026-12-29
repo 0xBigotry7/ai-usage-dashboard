@@ -172,6 +172,19 @@ private func homeAbbreviated(_ path: String) -> String {
     return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
 }
 
+// A configured executable is not evidence about an account's login.
+enum SourceRecovery: Equatable {
+    case signIn, setUp, checkAgain
+
+    init(_ state: String, _ kind: String?, cli: Bool) {
+        switch state {
+        case "auth_error": self = cli ? .signIn : .setUp
+        case "needs_configuration": self = kind == "local_cache" ? .checkAgain : .setUp
+        default: self = .checkAgain
+        }
+    }
+}
+
 // The command that signs a command line in, and what to do once it runs.
 func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, then: String?)? {
     let binary = status?.executable?.value
@@ -181,9 +194,11 @@ func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, t
         let prefix = folder.map { "CLAUDE_CONFIG_DIR=\(shellPath($0)) " } ?? ""
         return (prefix + shellPath(binary ?? "claude"), tr("Then type /login and follow it."))
     case "codex":
-        return (shellPath(binary ?? "codex") + " login", nil)
+        let prefix = status?.value("CODEX_HOME").map { "CODEX_HOME=\(shellPath($0)) " } ?? ""
+        return (prefix + shellPath(binary ?? "codex") + " login", nil)
     case "grok":
-        return (shellPath(binary ?? "grok"), tr("Then follow its sign-in prompts."))
+        let prefix = status?.value("GROK_HOME").map { "GROK_HOME=\(shellPath($0)) " } ?? ""
+        return (prefix + shellPath(binary ?? "grok"), tr("Then follow its sign-in prompts."))
     case "antigravity":
         return (shellPath(binary ?? "agy"), tr("Then follow its sign-in prompts."))
     default:
@@ -407,7 +422,7 @@ struct SourcesPage: View {
         var freshness: String?
     }
 
-    private enum Fix { case signIn, setUp, checkAgain }
+    private typealias Fix = SourceRecovery
 
     // How the source is doing, going by all of its accounts on this Mac. An
     // extra account that needs attention is named; signing in from here would
@@ -450,10 +465,14 @@ struct SourcesPage: View {
             let what = provider.balance.map(namedBalance) ?? provider.plan
             return Condition(color: .green, text: ([tr("Working")] + [what].compactMap { $0 }).joined(separator: " · "), freshness: read)
         case "auth_error":
-            return Condition(color: .orange, text: message ?? tr("Sign-in required"), attention: true, fix: isCommandLine ? .signIn : .setUp)
+            return Condition(color: .orange, text: message ?? tr("Sign-in required"), attention: true,
+                             fix: SourceRecovery(provider.state, provider.sourceKind, cli: isCommandLine))
         case "needs_configuration":
-            let signedOut = isCommandLine && model.statuses[source.id]?.executable != nil
-            return Condition(color: .orange, text: message ?? tr("Needs setup"), attention: true, fix: signedOut ? .signIn : .setUp)
+            let fix = SourceRecovery(provider.state, provider.sourceKind, cli: isCommandLine)
+            let waiting = fix == .checkAgain
+            return Condition(color: waiting ? .secondary : .orange,
+                             text: message ?? tr(waiting ? "Waiting for snapshot" : "Needs setup"),
+                             attention: true, fix: fix)
         default:
             return Condition(color: .red, text: message ?? tr("Connection error"), attention: true, fix: .checkAgain)
         }

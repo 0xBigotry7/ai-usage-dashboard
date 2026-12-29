@@ -33,7 +33,10 @@ function readLogs(){
   else window.parent.postMessage('league-read',location.origin);
   return undefined;
 }
-window.atlasReceive=input=>{redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);};
+window.atlasReceive=input=>{
+  if(redraw)return redraw(standings,input);
+  redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);
+};
 if (window.parent!==window) {
   window.parent.postMessage('league-ready',location.origin);
 } else if (native) {

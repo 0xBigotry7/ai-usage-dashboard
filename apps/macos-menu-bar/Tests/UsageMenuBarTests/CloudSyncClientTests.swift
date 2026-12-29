@@ -178,7 +178,9 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertEqual(client.status.lastSyncedAt, "2026-12-27T07:45:00Z")
 
         // Failed preference update rolls back optimistic change and shows server error.
-        await client.updatePreferences(autoSync: false, autoPublishLeague: true)
+        let attempts = calls.values.count
+        await client.setRankingEnabled(true)
+        XCTAssertEqual(calls.values.count, attempts + 1)
         XCTAssertTrue(client.status.autoSync)
         XCTAssertFalse(client.status.autoPublishLeague)
         XCTAssertEqual(client.errorMessage, "Simulated rejection")
@@ -196,6 +198,31 @@ final class CloudSyncClientTests: XCTestCase {
         await client.deleteAccount()
         XCTAssertFalse(client.status.connected)
         XCTAssertTrue(calls.values.contains { $0.hasPrefix("POST /api/cloud-sync/disconnect") && $0.contains("deleteCloudAccount") })
+    }
+
+    func testRankingSelectionSavesThenPublishesOnceAndHonorsOptOut() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            let url = request.url!
+            calls.record(url.path)
+            let enabled = url.path.hasSuffix("/sync") ||
+                String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("\"autoPublishLeaderboard\":true")
+            let response = """
+            {"connected":true,"handle":"TestName","autoSync":false,"autoPublishLeaderboard":\(enabled)}
+            """
+            return (Data(response.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.refreshStatus()
+        XCTAssertFalse(client.status.autoPublishLeague)
+        await client.setRankingEnabled(true)
+        XCTAssertTrue(client.status.autoPublishLeague)
+        XCTAssertFalse(client.status.autoSync)
+        XCTAssertFalse(client.status.includeQuota)
+        await client.setRankingEnabled(true)
+        await client.setRankingEnabled(false)
+        XCTAssertFalse(client.status.autoPublishLeague)
+        XCTAssertEqual(calls.values, ["/api/cloud-sync/status", "/api/cloud-sync/settings",
+                                      "/api/cloud-sync/sync", "/api/cloud-sync/settings"])
     }
 
     func testProvidersDecodingAndTrustedURLFiltering() throws {

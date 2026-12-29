@@ -4,6 +4,22 @@ import XCTest
 
 final class LeagueTests: XCTestCase {
     @MainActor
+    func testLogPreferencesAndAutomaticRead() {
+        XCTAssertTrue(LeaguePage.decodeSources("*").isSuperset(of: ["codex", "claude"]))
+        XCTAssertTrue(LeaguePage.decodeSources("").isEmpty)
+        XCTAssertTrue(LeaguePage.decodeSources("unknown").isEmpty)
+        XCTAssertEqual(LeaguePage.decodeSources("codex,unknown"), ["codex"])
+        var report = LeagueReport()
+        let now = Date()
+        XCTAssertTrue(report.needsLocalRead(now: now))
+        report.lastScan = now
+        XCTAssertFalse(report.needsLocalRead(now: now.addingTimeInterval(10)))
+        XCTAssertTrue(report.needsLocalRead(now: now.addingTimeInterval(61)))
+        report.imports = 1
+        XCTAssertFalse(report.needsLocalRead(now: now.addingTimeInterval(120)))
+    }
+
+    @MainActor
     func testChallengeSeasonTiesAndHistory() throws {
         let name = UUID().uuidString
         let store = try XCTUnwrap(UserDefaults(suiteName:name))

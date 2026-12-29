@@ -314,8 +314,7 @@ export async function getClaudeOAuthUsage(
       reason: "expired",
       subscriptionType: credentials.subscriptionType,
       message:
-        "Claude sign-in has expired. It renews the next time Claude Code runs in a terminal on this Mac. " +
-        "Set USAGE_HUB_CLAUDE_BIN to let Claude Code read its own usage instead.",
+        "The cached Claude access token expired. Open Claude Code in this profile or set USAGE_HUB_CLAUDE_BIN to use the CLI.",
       fetchedAt,
     };
   }

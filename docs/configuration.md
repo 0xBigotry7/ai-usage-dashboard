@@ -27,9 +27,16 @@ app's values; one left on **Automatic** uses the environment.
 
 On a new Mac, the app reads local logs, snapshots and caches until you decide.
 In **Settings › Sync & Privacy**, the online modes allow public feeds and app
-updates. Enable **Allow provider queries** separately for approved CLI and API
-sources. **Passive** sources stay passive. Returning to **Local Only** clears
-the vendor switch. An API key alone cannot override this setting.
+updates. **Local + Live Feeds** is preselected. Both online modes now default
+to **Allow provider queries** for configured CLI and API sources. An explicit
+off choice persists across updates and mode changes. **Local Only** overrides
+the switch while selected. **Passive** sources stay local in every mode.
+
+On upgrade the app regenerates the collector policy from saved preferences.
+An old generated `vendors: false` by itself may reflect the v1.2.2 default.
+To keep queries off, use **Local Only** or turn off the switch in the app.
+A missing local quota is a waiting state. Check the selected profile and the
+last reading before changing a working CLI login.
 
 Only **Cloud Sync** permits the account service, private dashboard traffic
 and ranking submissions. Sign-in, background syncing, quota sharing and
@@ -106,7 +113,8 @@ Local private state:
 
 ### Codex
 
-Log in with the official Codex CLI. There are two ways to read the limits:
+BurnRings checks the current profile's session logs for a recent quota
+reading first. If it needs a newer reading, two account routes are available.
 
 - **Codex answers (recommended)**: set `USAGE_HUB_CODEX_BIN` to the `codex`
   executable. The collector asks `codex app-server` for the account's rate
@@ -139,8 +147,9 @@ No configuration is required. The adapter enables itself when
 `~/.claude/projects` exists and reads the local Claude Code session logs
 (`~/.claude/projects/**/*.jsonl`). Set `CLAUDE_CONFIG_DIR` if Claude Code
 stores its data elsewhere; the logs are then read from
-`$CLAUDE_CONFIG_DIR/projects`. In this default mode no credential is read or
-written.
+`$CLAUDE_CONFIG_DIR/projects`. Log collection needs no credentials. The
+default method can also read the plan name stored for that profile. A
+recent status-line quota avoids a separate account query.
 
 Only the numeric per-message `usage` fields, model IDs, timestamps, and the
 record IDs needed for retry deduplication are kept. A log line holds the whole
@@ -186,9 +195,9 @@ refreshed is marked stale instead of looking current.
    then `/login`. The default sign-in is shared by every Claude Code process
    on the machine, including the sessions the desktop app starts, and any of
    them rewriting it can leave a stale token behind and end the session. A
-   folder used only for usage has no other writers. The session logs are
-   still read from the default Claude Code folder. A second account is a
-   second folder.
+   dedicated folder keeps the two tools apart. Session logs follow the
+   selected sign-in folder unless you explicitly set `CLAUDE_CONFIG_DIR`
+   for logs. Use separate folders for separate accounts.
 
 3. **Stored token (older route)** — `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` without
    the executable reads the access token Claude Code keeps (macOS Keychain, or

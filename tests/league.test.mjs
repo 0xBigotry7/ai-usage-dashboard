@@ -1,5 +1,6 @@
 import { seasonResult, recordSeason } from '../collector/league/challenge.mjs';
 import { createTokscale, downloadBoard } from '../collector/league/tokscale.mjs';
+import { publicBoards } from '../collector/league/atlas/atlas.mjs';
 import { standings } from '../collector/league/tokscale-view.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -33,6 +34,35 @@ const fixture = {
   write: 0,
 };
 const snapshot = { version: 1, rows: [fixture] };
+
+test('Open League reuses in-flight reads, isolates periods and retries only when asked', async () => {
+  let time = 0;
+  const calls = [], renders = [];
+  const load = publicBoards((key) => {
+    calls.push(key);
+    if (calls.length === 2) throw Error('offline');
+    return { key, version: calls.length };
+  }, (key) => renders.push(key), () => time);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const first = load('2026-12');
+  assert.equal(load('2026-12', true), first);
+  assert.equal(first.loading, true);
+  const other = load('2026-11');
+  await settle();
+  assert.equal(first.result.key, '2026-12');
+  assert.equal(other.failed, true);
+  assert.equal(load('2026-11'), other);
+  assert.equal(load('2026-12'), first);
+  assert.deepEqual(calls, ['2026-12', '2026-11']);
+  const retry = load('2026-11', true);
+  time += 61000;
+  const fresh = load('2026-12');
+  assert.equal(fresh.result, first.result);
+  await settle();
+  assert.equal(retry.result.key, '2026-11');
+  assert.equal(fresh.result.version, 4);
+  assert.deepEqual(renders, calls);
+});
 
 test('League UTC rollover, mirrored devices and incomplete coverage', () => {
   assert.deepEqual(periods(Date.parse('2026-01-01T00:00Z')), [
@@ -306,7 +336,7 @@ test('BurnBoard offers every scan source exactly once, with no logs selected by 
 test('All BurnBoard scan routes read locally and respect the OpenCode provider switch', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'burnboard-scans-'));
   const keys = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'KIMI_CODE_HOME', 'XDG_DATA_HOME',
-    'GEMINI_CLI_HOME', 'QWEN_HOME', 'COMMANDCODE_HOME', 'USAGE_HUB_DISABLE_PROVIDERS'];
+    'GEMINI_CLI_HOME', 'QWEN_HOME', 'COMMANDCODE_HOME', 'USAGE_HUB_DISABLE_PROVIDERS', 'USAGE_HUB_PROVIDERS'];
   const before = new Map(keys.map((key) => [key, process.env[key]]));
   t.after(async () => {
     for (const [key, value] of before) {
@@ -327,6 +357,12 @@ test('All BurnBoard scan routes read locally and respect the OpenCode provider s
     process.env.USAGE_HUB_DISABLE_PROVIDERS = id;
     assert.equal((await local('opencode')).status, 403, id);
   }
+  process.env.USAGE_HUB_PROVIDERS = 'codex; opencode-local';
+  assert.equal((await local('opencode')).status, 403);
+  delete process.env.USAGE_HUB_DISABLE_PROVIDERS;
+  assert.equal((await local('claude')).status, 403);
+  assert.equal((await local('codex')).status, 200);
+  assert.equal((await local('opencode')).status, 200);
 });
 
 test('A League scan reads every account of the source and names no account', async (t) => {

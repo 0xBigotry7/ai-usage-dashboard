@@ -171,8 +171,8 @@ final class LocalizationTests: XCTestCase {
                            "连不上 Claude 用量接口：超时。显示的是上一次状态行读数。")
             XCTAssertEqual(trCollectorMessage("Subscription allowance reported by Grok Build. No usage reported yet in this period."),
                            tr("Subscription allowance reported by Grok Build.") + "本周期内尚未报告用量。")
-            XCTAssertEqual(trCollectorMessage("Codex sign-in expired 3 hours ago. Run codex on this machine to sign in again."),
-                           "Codex 登录已过期（3 小时前）。请在本机运行 codex 重新登录。")
+            XCTAssertEqual(trCollectorMessage("The cached Codex access token expired 3 hours ago. Open Codex in this profile and refresh usage."),
+                           "Codex 缓存的访问令牌已过期（3 小时前）。请用这个配置打开 Codex，再刷新用量。")
             XCTAssertEqual(trCollectorMessage("Credits by model: Demo model 12.5 · Other model 3 · +2 more"),
                            "各模型点数：Demo model 12.5 · Other model 3 · 另有 2 个")
             XCTAssertEqual(trCollectorMessage("Official usage API · 1,234 model requests in the past 7 days"),

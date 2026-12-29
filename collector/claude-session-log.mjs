@@ -49,7 +49,8 @@ export function _cacheStats() {
 }
 
 export function claudeProjectsDir(env = process.env) {
-  const configDir = env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude");
+  const configDir = env.CLAUDE_CONFIG_DIR?.trim() || env.USAGE_HUB_CLAUDE_SIGNIN_DIR?.trim() ||
+    join(env.HOME || homedir(), ".claude");
   return join(configDir, "projects");
 }
 

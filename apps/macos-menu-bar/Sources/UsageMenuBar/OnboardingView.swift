@@ -47,7 +47,7 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
         case .localAndFeeds:
             return tr("Everything local, plus public reset announcements and forecasts, and read-only Global Leaderboard comparison.")
         case .cloudSync:
-            return tr("Everything above, plus cloud history backup, automatic multi-device merging, and account-backed BurnBoard standings.")
+            return tr("Provider quota checks, public feeds, and optional cloud backup, device sync and ranking.")
         }
     }
 
@@ -56,7 +56,7 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
         case .localOnly:
             return tr("100% offline-first. Nothing is downloaded from or uploaded to external servers.")
         case .localAndFeeds:
-            return tr("Downloads public read-only feeds only — uploads zero personal usage.")
+            return tr("Checks provider quotas when local readings are missing or stale. No usage uploads.")
         case .cloudSync:
             return tr("Enters the dashboard immediately — connect an account anytime when you are ready.")
         }

@@ -1,6 +1,6 @@
 # BurnBoard
 
-Open **BurnBoard** in the web dashboard or the Mac sidebar. Select local tools and read their logs to see your token totals and make a share card. You can also try a watermarked sample on the [local report page](http://127.0.0.1:4317/league/). A hosted dashboard cannot read the remote machine’s logs.
+Open **BurnBoard** in the web dashboard or the Mac sidebar. BurnBoard reads selected local logs on open so you can see your token totals and make a share card. You can also try a watermarked sample on the [local report page](http://127.0.0.1:4317/league/). A hosted dashboard cannot read the remote machine’s logs.
 
 ![Sample BurnBoard cards for Ice, Aurora, Solar and Titan](images/league-cards.png)
 
@@ -8,9 +8,22 @@ Open **BurnBoard** in the web dashboard or the Mac sidebar. Select local tools a
 
 ## Explore BurnBoard
 
-- **Mac**. In **Settings → Sync & Privacy**, select **Live Feeds** or **Cloud Sync** to reveal **Show BurnBoard in sidebar**. Open **BurnBoard → Cards & settings**, choose your sources, then click **Read selected logs**. **Local Only** hides the online features.
-- **Web**. Choose **Manage → Show BurnBoard**, open **BurnBoard** and click **Read local logs**. You can also open the local report page directly. Use a supported loopback address on port 3000 or the dashboard port you configured.
+- **Mac**. In **Settings → Sync & Privacy**, select **Live Feeds** or **Cloud Sync** to reveal **Show BurnBoard in sidebar**. Open **BurnBoard** to read the enabled sources. Use **Cards & settings** to change the selection. Returning within a minute reuses the last report. Importing device reports protects them from automatic replacement. **Local Only** hides the online features.
+- **Web**. Choose **Manage → Show BurnBoard**, then open **BurnBoard**. The embedded dashboard reads selected sources automatically. A direct link to the standalone local report page waits for **Read local logs**. Use a supported loopback address on port 3000 or the dashboard port you configured.
 - **Network access**. On a Mac-managed collector, **Live Feeds** allows public lookups. Uploading scores and using private circles require **Cloud Sync**. You still choose what to submit. Standalone CLI installations use their own settings. The report and PNG are generated on the device.
+
+<details>
+<summary>See the first local report on desktop and mobile</summary>
+
+<p>
+  <img src="images/burnboard-web.png" width="77%" alt="Desktop BurnBoard after the automatic local scan, showing the monthly total and contribution calendar">
+  <img src="images/burnboard-narrow.png" width="22%" alt="Narrow BurnBoard view with the same monthly total and the local scan result">
+</p>
+
+Both examples use synthetic local logs. The status above the report shows
+when the scan finished and whether anything was sent.
+
+</details>
 
 A regular scan covers the current and previous UTC months. **Include all retained logs** removes the cutoff for a manual read, subject to parser and report size limits. Imported files can contain older rows. The first observed date alone cannot establish full coverage. The embedded view receives token counts and splits, dates, source and model labels, device grouping and available diagnostics. Sample reports and session keys stay outside that view.
 
@@ -35,7 +48,7 @@ A circle joined in one entrance is absent from the others. A score reviewed in a
 
 ### Circles and Open League
 
-These optional pseudonymous boards use the reference service and a key per board in local storage. They do not enroll users in the existing anonymous service. Avoid real names. Sharing a device or browser profile shares credentials. Keys cannot be recovered. Keep the same client and origin until leaving. Visiting the catalog does not query the service. An explicit public read sends only the period and normal connection metadata, including IP.
+These optional pseudonymous boards use the reference service and a key per board in local storage. They do not enroll users in the existing anonymous service. Avoid real names. Sharing a device or browser profile shares credentials. Keys cannot be recovered. Keep the same client and origin until leaving. Visiting the catalog does not query the service. Opening the public Open League standings loads the selected period and exposes normal connection metadata, including IP.
 
 1. Create a circle, choose a nickname and leave public listing off for a private board. A circle name or nickname has up to 24 characters: letters and digits of any script, spaces and `. _ - ' ·`. If enabled at creation, Groups shows the circle name and combined score at three contributors. The owner can list members, remove them, rotate or revoke invitations, or dissolve the circle. Invitations have a maximum lifetime of 30 days and a use limit. Links use fragments, which browsers do not send to the landing page. The code is a bearer secret. Only send it to invitees. Revoking a link does not remove existing members.
 2. Open an invite, install the app, and paste the code in **Circles → Join by invitation**. Preview the listing policy before joining. The service stores aliases and digests of keys. No token total is sent by joining. Open League membership is separate from every private circle.
@@ -52,7 +65,7 @@ The manual checkbox does not schedule background reads. CLI operators can separa
 - League can stream Codex `.jsonl.zst` archives with [Node's native Zstandard reader](https://nodejs.org/api/zlib.html#zlibcreatezstddecompressoptions) on Node 22.15+, 23.8+ or newer major releases. No unpacked files are written. Unsupported or corrupt archives, decoded files over 2 GiB, records with an impossible token count and lines over 4 MB that may have carried usage make coverage partial. A line that long in a record that cannot hold usage, such as a pasted image or a tool's output, does not.
 - Each source and log root has a separate checkpoint. Repeated scans keep the larger reading per UTC day, source, session fingerprint and model. Missing or reduced readings show **Saved** in History and block submission of the incomplete scan. Changed session identities or model attribution can still skew totals. To accept a downward correction, first check that original records still exist, delete the saved history for that source and rescan.
 - Each write uses a temporary file, flush and atomic rename with a checksummed backup on the same disk. Two invalid copies fail closed. A checkpoint accepts up to 100,000 rows per source. Back up the directory privately for protection against disk failure.
-- Uncheck retention to bypass saved data for the scan. **Clear view** on the Mac, **Clear displayed reports** on the web, clears the displayed report. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. This leaves original logs, downloaded boards, exports and previously shared scores alone.
+- Uncheck retention to bypass saved data for the scan. Use **Clear view** on the Mac or **Clear displayed reports** on the web to clear the report and deselect the sources. BurnBoard remembers an empty selection. Select sources and choose **Delete saved history** to remove their checkpoints and backups for the current roots. This leaves original logs, downloaded boards, exports and previously shared scores alone.
 
 ## Local reconciliation
 
@@ -173,11 +186,11 @@ Use the Global board or the Tokscale comparison with a positive local report, or
 
 ## Web controls
 
-1. Try a watermarked sample, or click **Read local logs**. Codex, Claude Code, Kimi Code, Antigravity CLI, OpenCode, Gemini CLI, Qwen Code and Command Code all start unchecked. A selected source combines counters from its local accounts and deduplicates matching sessions. The scan reads log files locally without launching a model CLI or querying providers. Dashboard refreshes use separate source settings.
+1. Open the dashboard report or try a watermarked sample. The first dashboard scan includes enabled sources among Codex, Claude Code, Kimi Code, Antigravity CLI, OpenCode, Gemini CLI, Qwen Code and Command Code. You can narrow this selection or deselect all sources. A selected source combines counters from its local accounts and deduplicates matching sessions. The scan reads log files locally without launching a model CLI or querying providers. Dashboard refreshes use separate source settings.
 2. Choose today, month to date or the last calendar month, in UTC. Re-scan to pick up new activity. A date without observations has no score. Tokens reflect the selected logs, which may not cover all activity.
 3. For multiple devices, export **Devices → Export this device** on each secondary device and import those files on one primary device. Only the local scan is exported. Imported reports stay in the current tab. Keep these private files off public channels.
 4. In **Card detail**, choose **Token mix**, **API equivalent** or **Industry reference**. Preview the result in portrait (1080 × 1440), square (1080 × 1080) or wide (1600 × 900). Copy, save or share the PNG. The Mac **Share card** dialog offers the same optional **API equivalent** toggle. Monetary values start hidden. An eligible card can show the estimated API cost in USD and the net cache savings or extra cache cost. The monthly fee and payback multiple stay off the card. Inspect the preview before sharing.
-5. Participation is optional. The default service is [BurnBoard](https://league-api.sailinglabs.ai/) at `https://league-api.sailinglabs.ai`. The manual report page only submits a score you confirm. On the web you can also choose a trusted operator’s HTTPS origin. Use **Community** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
+5. Participation is optional. The default service is [BurnBoard](https://league-api.sailinglabs.ai/) at `https://league-api.sailinglabs.ai`. The manual report page shows the score inline and sends it once when you press **Submit**. On the web you can also choose a trusted operator’s HTTPS origin. Use **Community** to view results or review a single submission. Daily and monthly entries are separate. Choose the budget group manually, independently of the exact local fee. Submit updates from the same browser profile and collector origin.
 
 ## What is counted
 
@@ -217,7 +230,7 @@ The main dashboard’s **Plan payback** uses a separate local calendar month. It
 **Join the community ranking** starts off. Opening the community panel makes no requests to the League service. On Mac-managed installations, check **Sync & Privacy** before using the board. Cloud account sync and optional automatic ranking have their own switches.
 
 - **Read only** requires an explicit lookup. Only the UTC period and group are queried, without a score, cookie or participation credential. The service returns cumulative counts at coarse 1/2/5 thresholds. Adjacent intervals are combined until each contains at least five entries. The client compares its rounded score locally and displays a range of entries strictly below it. Broad or suppressed ranges never become point estimates or global ranks.
-- **Join the community ranking** requires a separate preview and confirmation for every submission. A pseudonymous credential is stored per web origin or in local Mac preferences. Use only one client. Switching off cancels pending requests and returns to read-only lookups. Mac users can share a confirmed rank, period and board size via the system share sheet without sharing token totals. Use Withdraw first to remove existing submissions. The server cannot verify one person per credential or prove the reported usage. Groups and changing distributions can still reveal information.
+- **Join the community ranking** loads standings immediately and on subsequent visits. The submission control shows the selected period and rounded score inline. One click sends a score. Opening a report alone never submits it. Account-linked automatic publication is a separate setting in Cloud Sync. A pseudonymous credential is stored per web origin or in local Mac preferences. Use only one client. Switching off cancels pending requests and returns to read-only lookups. Mac users can share a confirmed rank, period and board size via the system share sheet without sharing token totals. Use Withdraw first to remove existing submissions. The server cannot verify one person per credential or prove the reported usage. Groups and changing distributions can still reveal information.
 
 ## Optional community service
 
@@ -234,7 +247,7 @@ npx wrangler deploy --config league/wrangler.local.jsonc
 
 Run the two `execute` lines again after an update: both files only add what is missing. The server field in the Community tab moves the community standings only. Circles and Open League always use the reference service, so a Worker of your own is never asked for them. Its database still needs `circles.sql`, because the daily cleanup goes through both sets of tables.
 
-Enter the deployed HTTPS origin without a path. The Worker accepts loopback browser origins. Each confirmed PUT carries only UTC period, total rounded down to thousands and an optional budget group (Private means overall only). The browser sends a random 256-bit bearer credential for updates and deletion. D1 stores a one-way digest, period, integer thousands and tier. Exact fees, individual models, component totals, geography, session fingerprints and account data are excluded. Use the same server to compare users. Operators should disable request logging, protect the database, publish a privacy notice and provide abuse reporting before inviting participants. Edge infrastructure processes IPs for rate limiting. Server operators and other observers could correlate distinctive scores. This is pseudonymous participation.
+Enter the deployed HTTPS origin without a path. The Worker accepts loopback browser origins. Each submission carries only UTC period, total rounded down to thousands and an optional budget group (Private means overall only). The browser sends a random 256-bit bearer credential for updates and deletion. D1 stores a one-way digest, period, integer thousands and tier. Exact fees, individual models, component totals, geography, session fingerprints and account data are excluded. Use the same server to compare users. Operators should disable request logging, protect the database, publish a privacy notice and provide abuse reporting before inviting participants. Edge infrastructure processes IPs for rate limiting. Server operators and other observers could correlate distinctive scores. This is pseudonymous participation.
 
 Names on Open League and in **Groups** are chosen by whoever joins, and nobody reviews them. The service refuses a new nickname or circle name that holds a word from the table `league_words`, also when it is written with separators, look-alike letters or digits. The table starts empty and its content is not published. Enter each spelling you want to stop, such as simplified and traditional Chinese. With `whole` set to 1 a Latin word counts only when it stands by itself, which keeps names that merely contain it. A change applies within five minutes, and names already in use stay:
 

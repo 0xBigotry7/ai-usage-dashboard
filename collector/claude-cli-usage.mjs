@@ -25,7 +25,7 @@ const ARGUMENTS = [
 // is shared with every other Claude Code process on the machine, and any of
 // them rewriting it can leave a stale token behind and end the session.
 export function claudeSignInDir(env = process.env) {
-  return env.USAGE_HUB_CLAUDE_SIGNIN_DIR?.trim() || null;
+  return env.USAGE_HUB_CLAUDE_SIGNIN_DIR?.trim() || env.CLAUDE_CONFIG_DIR?.trim() || null;
 }
 
 export function claudeCliUsageEnabled(env = process.env) {
@@ -35,12 +35,16 @@ export function claudeCliUsageEnabled(env = process.env) {
 
 function signInCommand(env) {
   const dir = claudeSignInDir(env);
-  return dir ? `CLAUDE_CONFIG_DIR="${dir}" claude` : "claude";
+  if (!dir) return "claude";
+  // Match shellPath in SourcesPage when an account folder contains shell syntax.
+  const quoted = dir.replace(/[\\"$`]/g, "\\$&").replaceAll("!", `"'!'"`);
+  return `CLAUDE_CONFIG_DIR="${quoted}" claude`;
 }
 
 export function requestClaudeUsage(binary, env = process.env, timeoutMs = 20_000) {
   const signInDir = claudeSignInDir(env);
   return runJsonRpcLineProcess(binary, ARGUMENTS, {
+    provider: "claude",
     env: { ...clientEnvironment(env), ...(signInDir ? { CLAUDE_CONFIG_DIR: signInDir } : {}) },
     timeoutMs,
     timeoutMessage: "Claude Code did not answer in time.",
@@ -89,12 +93,15 @@ export function normalizeClaudeCliUsage(response, env = process.env) {
   const limits = response?.rate_limits;
   const subscriptionType = typeof response?.subscription_type === "string" ? response.subscription_type : null;
   if (!limits) {
-    return subscriptionType
+    // An incomplete response from an older or newer CLI is inconclusive.
+    const signedOut = response?.subscription_type === null &&
+      response.rate_limits_available === false && limits === null;
+    return !signedOut
       ? {
           ok: false,
           reason: "no_plan_usage",
           subscriptionType,
-          message: "This Claude Code sign-in cannot read plan usage. Sign in again with /login rather than a setup token.",
+          message: "Claude Code did not return plan usage. Check /usage in this profile.",
         }
       : {
           ok: false,
@@ -140,7 +147,7 @@ export async function getClaudeCliUsage(
       fetchedAt,
     };
   }
-  const key = JSON.stringify([binary, claudeSignInDir(env)]);
+  const key = JSON.stringify([binary, clientEnvironment(env).HOME, claudeSignInDir(env)]);
   for (const [id, entry] of readings) {
     if (!entry.pending && entry.until <= now) readings.delete(id);
   }

@@ -81,11 +81,11 @@ struct LeagueCommunity: View {
     let period: String
     let tokens: Int?
     let partial: Bool
-    @State private var participating = false
+    @AppStorage("league.community.joined") private var participating = false
     @State private var board: LeagueDistribution?
     @State private var status = ""
     @State private var job: Task<Void,Never>?
-    @State private var prompt = 0
+    @State private var confirmWithdrawal = false
     private let endpoint = "https://league-api.sailinglabs.ai/v1/league"
 
     var body: some View {
@@ -106,7 +106,7 @@ struct LeagueCommunity: View {
                 if let board { comparison(board) }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                 HStack {
-                    Button(tr("Check standings")) { run() }.disabled(job != nil)
+                    Button(participating ? tr("Refresh") : tr("Check standings")) { run() }.disabled(job != nil)
                     if job != nil { ProgressView().controlSize(.small) }
                 }
                 if participating { participation }
@@ -116,10 +116,9 @@ struct LeagueCommunity: View {
         }
         .font(.callout).padding(13)
         .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
-        .onChange(of: participating) { reset() }
-        .onChange(of: period) { reset() }
-        .onChange(of: tokens) { reset() }
-        .onChange(of: partial) { reset() }
+        .onAppear { if participating { run() } }
+        .onChange(of: participating) { reload() }
+        .onChange(of: period) { reload() }
         .onDisappear { reset() }
     }
 
@@ -161,14 +160,18 @@ struct LeagueCommunity: View {
         job?.cancel()
         job = nil
         board = nil
-        prompt = 0
+        confirmWithdrawal = false
         status = ""
+    }
+
+    private func reload() {
+        reset()
+        if participating { run() }
     }
 
     private func run(_ action: Int = 0) {
         guard job == nil, action == 0 || participating else { return }
         status = ""
-        board = nil
         job = Task {
             defer { if !Task.isCancelled { job = nil } }
             do {
@@ -176,7 +179,7 @@ struct LeagueCommunity: View {
                 if action != 0 {
                     try await update(action)
                     status = action == 1 ? tr("Submitted once.") : tr("Entries withdrawn.")
-                    if action == 2 { return }
+                    if action == 2 { board = nil; return }
                 }
                 try Task.checkCancellation()
                 var components = URLComponents(string: endpoint)
@@ -187,7 +190,7 @@ struct LeagueCommunity: View {
                 guard let url = components?.url else { throw URLError(.badURL) }
                 var request = URLRequest(url: url)
                 request.setValue("http://127.0.0.1:4317",forHTTPHeaderField:"Origin")
-                if participating, let key = credential { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
+                if participating, PrivacyNetworkMode.stored() == .cloudSync, let key = credential { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
                 let data = try await LeagueTransport.send(request)
                 try Task.checkCancellation()
                 board = try JSONDecoder().decode(LeagueDistribution.self,from:data)
@@ -203,20 +206,22 @@ struct LeagueCommunity: View {
 
     private var participation: some View {
         VStack(alignment:.leading,spacing:7) {
-            Text(tr("One confirmation per submission. No background uploads. Withdraw before switching off to delete previous entries."))
-            if !eligible { Text(tr("Requires a complete scan of at least 1,000 tokens.")).foregroundStyle(.secondary) }
-            HStack {
-                Button(tr("Review score…")) { prompt = 1 }.disabled(!eligible || job != nil)
-                Button(tr("Withdraw all…")) { prompt = 2 }.disabled(credential == nil || job != nil)
+            if eligible {
+                Text("league-api.sailinglabs.ai · " + period + " UTC · " +
+                    tr("%@ tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client.", ((tokens ?? 0)/1000*1000).formatted(.number.locale(AppLanguage.current.locale))))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(tr("Requires a complete scan of at least 1,000 tokens.")).foregroundStyle(.secondary)
             }
-        }.alert(prompt == 2 ? tr("Withdraw all entries?") : tr("Submit once?"),
-                isPresented:Binding(get:{prompt != 0},set:{if !$0 { prompt = 0 }}),presenting:prompt) { choice in
-            Button(choice == 2 ? tr("Withdraw") : tr("Submit")) { run(choice) }
-            Button(tr("Cancel"),role:.cancel) {}
-        } message: { choice in
-            Text(choice == 2 ? tr("Deletes every period for this Mac credential.") :
-                 "league-api.sailinglabs.ai · " + period + " UTC · " +
-                 tr("%@ tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client.",((tokens ?? 0)/1000*1000).formatted(.number.locale(AppLanguage.current.locale))))
+            HStack {
+                Button(tr("Submit")) { run(1) }.disabled(!eligible || job != nil)
+                Button(tr("Withdraw all…")) { confirmWithdrawal = true }.disabled(credential == nil || job != nil)
+            }
+        }.alert(tr("Withdraw all entries?"), isPresented: $confirmWithdrawal) {
+            Button(tr("Withdraw"), role: .destructive) { run(2) }
+            Button(tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("Deletes every period for this Mac credential."))
         }
     }
 

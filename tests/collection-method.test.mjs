@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { collectByMethod, readGrokCache } from "../collector/collection-method.mjs";
 import { sourceConfiguration } from "../collector/desktop-preferences.mjs";
-import { collectLocalProviders } from "../collector/providers/index.mjs";
+import { collectLocalProviders, providerAdapters } from "../collector/providers/index.mjs";
 import { describeSources } from "../collector/source-inventory.mjs";
 
 async function folder(t) {
@@ -295,4 +295,104 @@ test("Grok Bot passive collection needs no CLI and never lends its reading to an
   assert.equal(other.id, "grok--work");
   assert.equal(other.state, "needs_configuration");
   assert.deepEqual(other.windows, []);
+});
+
+test("upgrading default sources prefers each native quota even on a forced refresh", async t => {
+  const home = await folder(t);
+  const now = Date.now();
+  const capturedAt = new Date(now - 1000).toISOString();
+  const reset = Math.floor(now / 1000) + 3600;
+  const binary = join(home, "must-not-run");
+  const marker = join(home, "unexpected-cli-run");
+  await writeFile(binary, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o700 });
+  const fetch = t.mock.method(globalThis, "fetch", forbidden);
+  const cache = join(home, "Library/Application Support/Grok Bot/sand-client-persistence");
+  const codex = join(home, ".codex/sessions");
+  const kimi = join(home, ".kimi-code/sessions/chat");
+  for (const path of [cache, codex, kimi]) await mkdir(path, { recursive: true });
+
+  await writeFile(join(cache, grokFile), keyed(grokKey, grokData(now)));
+  await writeFile(join(codex, "rollout-usage.jsonl"), JSON.stringify({
+    type: "event_msg", timestamp: capturedAt,
+    payload: { type: "token_count", rate_limits: { limit_id: "codex",
+      secondary: { used_percent: 25, window_minutes: 10080, resets_at: reset } } },
+  }) + "\n");
+  await writeFile(join(kimi, "wire.jsonl"), JSON.stringify({
+    type: "usage.record", time: now - 1000, model: "kimi-k2.5", usage: { inputOther: 88, output: 12 },
+  }) + "\n");
+  const env = {
+    HOME: home, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    USAGE_HUB_CODEX_BIN: binary, USAGE_HUB_CLAUDE_BIN: binary,
+    USAGE_HUB_GROK_BIN: binary, USAGE_HUB_AGY_BIN: binary, KIMI_CODE_API_KEY: "test-only",
+    USAGE_HUB_CLAUDE_QUOTA_FILE: join(home, "claude.json"),
+    USAGE_HUB_KIMI_QUOTA_FILE: join(home, "kimi.json"),
+    USAGE_HUB_ANTIGRAVITY_QUOTA_FILE: join(home, "agy.json"),
+  };
+  await writeFile(env.USAGE_HUB_CLAUDE_QUOTA_FILE, JSON.stringify({ capturedAt,
+    rateLimits: { seven_day: { used_percentage: 0, resets_at: reset } },
+  }));
+  await writeFile(env.USAGE_HUB_KIMI_QUOTA_FILE, JSON.stringify({ capturedAt,
+    report: { usage: { used: 20, limit: 100 } },
+  }));
+  await writeFile(env.USAGE_HUB_ANTIGRAVITY_QUOTA_FILE, JSON.stringify({ capturedAt,
+    report: "Gemini Models\tWeekly Limit Remaining\t94%\t",
+  }));
+  const cards = await collectLocalProviders(env, { now, force: true, quiet: true });
+  assert.deepEqual(cards.map(c => [c.id, c.windows[0]?.usedPercent]), [
+    ["codex", 25], ["claude", 0], ["kimi", 20], ["grok", 35], ["antigravity", 6],
+  ]);
+  assert.ok(cards.every(c => c.updatedAt === capturedAt));
+  assert.equal(cards.find(c => c.id === "kimi").tokenEstimates.find(e => e.periodId === "rolling_7d").totalTokens, 100);
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(readFile(marker), { code: "ENOENT" });
+});
+
+test("extra Kimi keys never inherit the main profile, and local changes bypass query backoff", async t => {
+  const home = await folder(t);
+  const now = Date.now();
+  const session = join(home, ".kimi-code/sessions/chat");
+  await mkdir(session, { recursive: true });
+  await writeFile(join(home, ".kimi-code/device_id"), "primary-device");
+  await writeFile(join(session, "wire.jsonl"), JSON.stringify({
+    type: "usage.record", time: now - 1000, model: "kimi-k2.5", usage: { inputOther: 88, output: 12 },
+  }) + "\n");
+  const env = { HOME: home, USAGE_HUB_PROVIDERS: "kimi", KIMI_CODE_API_KEY: "primary" };
+  const file = join(home, "extra.json");
+  const desktop = { sources: { kimi: { accounts: [
+    { key: "work", values: { KIMI_CODE_API_KEY: "secondary", USAGE_HUB_KIMI_QUOTA_FILE: file } },
+  ] } } };
+  const save = (age, used) => writeFile(file, JSON.stringify({
+    capturedAt: new Date(now - age).toISOString(), report: { usage: { used, limit: 100 } },
+  }));
+  await save(11 * 60_000, 20);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const headers = new Headers(options.headers);
+    const key = headers.get("authorization");
+    requests.push([key, headers.get("x-msh-device-id")]);
+    return key === "Bearer secondary" ? new Response("{}", { status: 429 })
+      : Response.json({ usage: { used: 10, limit: 100 } });
+  });
+  const collect = () => collectLocalProviders(env, { now, desktop, force: true, quiet: true });
+  const [primary, stale] = await collect();
+  assert.equal(primary.windows[0].usedPercent, 10);
+  assert.ok(primary.tokenEstimates.length);
+  assert.equal(stale.id, "kimi--work");
+  assert.equal(stale.windows[0].usedPercent, 20);
+  assert.deepEqual(stale.tokenEstimates, []);
+  assert.match(stale.message, /last local snapshot/);
+  await collect();
+  await save(5000, 35);
+  assert.equal((await collect())[1].windows[0].usedPercent, 35);
+  assert.deepEqual(requests.sort(), [["Bearer primary", "primary-device"], ["Bearer secondary", null]]);
+});
+
+test("turning a source off during the local read cancels its pending fallback", async t => {
+  const home = await folder(t);
+  const env = { HOME: home, USAGE_HUB_PROVIDERS: "kimi", KIMI_CODE_API_KEY: "synthetic" };
+  const active = t.mock.method(providerAdapters.find(a => a.id === "kimi"), "collect", forbidden);
+  const pending = collectLocalProviders(env, { force: true, quiet: true });
+  const disabled = collectLocalProviders(env, { desktop: { sources: { kimi: { mode: "off" } } }, quiet: true });
+  assert.deepEqual(await Promise.all([pending, disabled]), [[], []]);
+  assert.equal(active.mock.callCount(), 0);
 });

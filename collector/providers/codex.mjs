@@ -116,12 +116,17 @@ function signInProblem(message) {
 
 const NOT_SIGNED_IN = "Codex is not signed in on this machine. Run codex to sign in.";
 
-async function readStoredSignIn(authPath) {
+async function readStoredSignIn(authPath, cliUnavailable) {
   let auth;
   try {
     auth = await readJson(authPath);
   } catch (error) {
-    if (error.code === "ENOENT") throw signInProblem(NOT_SIGNED_IN);
+    if (error.code === "ENOENT") {
+      // A CLI can use a keychain without creating auth.json. Failure of
+      // both reading routes does not establish that its session ended.
+      if (cliUnavailable) throw Object.assign(new Error("Could not read the Codex sign-in file."), { needsSetup: true });
+      throw signInProblem(NOT_SIGNED_IN);
+    }
     // Never the parser's own message: it quotes the file around the fault,
     // and that can be part of a token.
     if (error instanceof SyntaxError) {
@@ -142,16 +147,16 @@ async function readStoredSignIn(authPath) {
   if (!isSafeHeaderValue(accessToken)) {
     throw signInProblem("The Codex sign-in file is damaged. Run codex on this machine to sign in again.");
   }
-  // The access token is a JWT; decode its exp locally so an expired login
+  // The access token is a JWT; decode its exp locally so an expired token
   // gets a precise, actionable message instead of a doomed network call.
   // Deliberately no auto-refresh: Codex refresh tokens are single-use
   // (rotating), so refreshing outside the CLI would invalidate the CLI's
   // stored session (see collector/jwt.mjs and docs/security.md).
   const expiresAtMs = jwtExpiresAtMs(accessToken);
   if (expiresAtMs !== null && expiresAtMs + EXPIRY_CLOCK_SKEW_MS < Date.now()) {
-    throw signInProblem(
-      `Codex sign-in expired ${describeDurationAgo(Date.now() - expiresAtMs)}. Run codex on this machine to sign in again.`,
-    );
+    throw Object.assign(new Error(
+      `The cached Codex access token expired ${describeDurationAgo(Date.now() - expiresAtMs)}. Open Codex in this profile and refresh usage.`,
+    ), { needsSetup: true });
   }
   const rawAccountId = typeof auth.tokens.account_id === "string" ? auth.tokens.account_id.trim() : "";
   const accountId = isSafeHeaderValue(rawAccountId, { maxLength: 256 }) ? rawAccountId : null;
@@ -228,12 +233,14 @@ export async function collectCodexUsage(env = process.env) {
         env,
       );
     } catch (error) {
+      // A cancelled CLI read must not turn into a second, direct network request.
+      if (error?.name === "AbortError") throw error;
       console.warn(`Codex CLI rate-limit request failed; using the stored sign-in: ${sanitizeErrorText(error?.message) || "unknown error"}`);
     }
   }
 
   try {
-    const { accessToken, accountId } = await readStoredSignIn(authPath);
+    const { accessToken, accountId } = await readStoredSignIn(authPath, Boolean(binary));
     const payload = await fetchProviderJson(USAGE_URL, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -250,6 +257,7 @@ export async function collectCodexUsage(env = process.env) {
         : CODEX;
     return withRetryAfter({
       ...providerError(descriptor, error, "Local Codex OAuth", updatedAt),
+      ...(error?.needsSetup ? { state: "needs_configuration", retryable: false } : {}),
       tokenUsage:
         logEstimates.find((estimate) => estimate.periodId === "today") ||
         logEstimates[0] ||

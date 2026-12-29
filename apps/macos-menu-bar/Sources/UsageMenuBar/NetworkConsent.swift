@@ -4,6 +4,15 @@ import Foundation
 // separate from connection secrets and user-maintained provider overrides.
 struct NetworkConsent: Encodable {
     static let vendorKey = "privacy.vendorQueries"
+    // v1.2.2 persisted a false policy even when this preference had never
+    // been set. Only the preference records the person's explicit choice.
+    static let defaultVendorQueries = true
+
+    static func vendorQueries(in defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: vendorKey) != nil else { return defaultVendorQueries }
+        return defaults.bool(forKey: vendorKey)
+    }
+
     static let file = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".usage-hub/network-policy.json")
 

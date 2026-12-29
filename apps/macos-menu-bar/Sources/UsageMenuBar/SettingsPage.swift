@@ -766,7 +766,6 @@ struct CloudSyncSettingsView: View {
     private enum HandleFocus: Hashable { case customHandle }
 
     @ObservedObject var client: CloudSyncClient
-    @State private var confirmPublish = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showConnectSheet = false
@@ -979,6 +978,7 @@ struct CloudSyncSettingsView: View {
                     set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
                 ))
             }
+            .disabled(client.isMutating || client.isSyncing)
             SettingsRow(tr("Sync hourly quota snapshots")) {
                 Toggle(tr("Sync hourly quota snapshots"), isOn: Binding(
                     get: { status.includeQuota },
@@ -989,25 +989,19 @@ struct CloudSyncSettingsView: View {
                     }
                 ))
             }
+            .disabled(client.isMutating || client.isSyncing)
             Text(tr("Enable on both devices. Recent remote readings appear separately on Overview after sync."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             SettingsRow(tr("Publish combined ranking to BurnBoard")) {
                 Toggle(tr("Publish combined ranking to BurnBoard"), isOn: Binding(
                     get: { status.autoPublishLeague },
-                    set: { value in
-                        if value { confirmPublish = true }
-                        else { Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: false) } }
-                    }
+                    set: { value in Task { await client.setRankingEnabled(value) } }
                 ))
-                .disabled(status.displayHandle == nil)
+                .disabled(status.displayHandle == nil || client.isMutating || client.isSyncing)
             }
-            .confirmationDialog(tr("Publish combined ranking to BurnBoard"), isPresented: $confirmPublish, titleVisibility: .visible) {
-                Button(tr("Publish combined ranking to BurnBoard")) {
-                    Task { await client.updatePreferences(autoSync: status.autoSync, autoPublishLeague: true) }
-                }
-                Button(tr("Cancel"), role: .cancel) {}
-            } message: {
-                Text(tr("Each sync will publish rounded token totals under %@ on the public board.", status.displayHandle ?? "—"))
+            if let handle = status.displayHandle {
+                Text(tr("Each sync will publish rounded token totals under %@ on the public board.", handle))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
             Divider().opacity(0.45)

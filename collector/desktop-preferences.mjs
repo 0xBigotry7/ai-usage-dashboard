@@ -109,14 +109,33 @@ function ownSourceRecord(desktop, id) {
   return isPlainObject(all) && Object.hasOwn(all, id) ? all[id] : undefined;
 }
 
-export function sourceConfiguration(id, desktop, base) {
+// An explicitly selected Claude profile must not inherit a different
+// account's status line, sign-in or log directory. Keep separate directories
+// when the user set both in the same configuration.
+function isolateClaudeProfile(env, base, overrides) {
+  const selected = overrides.USAGE_HUB_CLAUDE_SIGNIN_DIR || overrides.CLAUDE_CONFIG_DIR;
+  const previous = base.USAGE_HUB_CLAUDE_SIGNIN_DIR?.trim() || base.CLAUDE_CONFIG_DIR?.trim() ||
+    join(base.HOME || homedir(), ".claude");
+  if (selected && selected !== previous) {
+    if (!overrides.USAGE_HUB_CLAUDE_QUOTA_FILE) delete env.USAGE_HUB_CLAUDE_QUOTA_FILE;
+    if (!overrides.USAGE_HUB_CLAUDE_SIGNIN_DIR) delete env.USAGE_HUB_CLAUDE_SIGNIN_DIR;
+    if (!overrides.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = selected;
+  }
+  if (!env.CLAUDE_CONFIG_DIR?.trim() && env.USAGE_HUB_CLAUDE_SIGNIN_DIR?.trim()) {
+    env.CLAUDE_CONFIG_DIR = env.USAGE_HUB_CLAUDE_SIGNIN_DIR.trim();
+  }
+}
+
+export function sourceConfiguration(id, desktop, base = {}) {
   const record = ownSourceRecord(desktop, id);
   // A word this version does not know must never switch a source on or widen
   // what is asked of an account. That source is off and says why; the others
   // carry on.
   const problem = unknownSetting(record);
   const mode = problem ? "off" : record?.mode ?? "auto";
-  const method = problem ? "default" : record?.method ?? "default";
+  const parent = id === "claude-fable" ? ownSourceRecord(desktop, "claude") : null;
+  const fallback = parent?.method === "hybrid" ? "hybrid" : "default";
+  const method = problem ? "default" : record?.method ?? fallback;
   const overrides = {};
   if (mode === "on") {
     for (const {key, kind} of catalog.get(id)?.fields ?? []) {
@@ -125,18 +144,17 @@ export function sourceConfiguration(id, desktop, base) {
       else if (typeof value === "string" && value.trim()) overrides[key] = value.trim();
     }
     if (id === "relay") isolateRelayOverrides(overrides);
-    if (id === "claude-fable") overrides.USAGE_HUB_CLAUDE_OAUTH_USAGE = "1";
   }
   // Fable is read with Claude's own account query, so it follows Claude: not
   // asked while Claude is off, or is read without asking.
-  const parent = ownSourceRecord(desktop, "claude");
   const blocked = id === "claude-fable" && (parent?.mode === "off" || Boolean(unknownSetting(parent)) ||
-    !["default", "active"].includes(parent?.method ?? "default"));
+    parent?.method === "passive");
   // Hash only credential/configuration inputs. Never place these values in the public snapshot.
   // The token capacity is one of them: it is worked into a reading when the
   // reading is taken, so a new figure must not wait for the next one.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
+  if (id === "claude" || id === "claude-fable") isolateClaudeProfile(env, base, overrides);
   const capacity = env[`USAGE_HUB_${String(id).toUpperCase()}_WEEKLY_TOKEN_CAPACITY`];
   const extras = (Object.hasOwn(EXTRA_REVISION_KEYS, id) ? EXTRA_REVISION_KEYS[id] : []).map((key) => env[key]);
   const revision = createHash("sha256").update(JSON.stringify([mode, method, ...fields.map(f => env[f.key]), capacity, ...extras])).digest("hex");

@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | CLI startup, doctor, status, install | `bin/cli.mjs`, `bin/cli-args.mjs`, `bin/menubar-install.mjs` | npm files list, packaged CLI, Mac application version |
 | Provider setup | `bin/configure-lib.mjs`, `collector/private-env.mjs`, `collector/desktop-sources.json` | Write → restart → read → inventory → card. Recheck disabling and removing a field. |
-| Collection | `collector/providers/index.mjs`, `collection-method.mjs` and `provider-refresh.mjs` under `collector/` | Cached readings, local logs, explicitly enabled vendor calls, per-account isolation and backoff |
+| Collection | `collector/providers/index.mjs`, `collection-method.mjs` and `provider-refresh.mjs` under `collector/` | Cached readings, local logs, policy-controlled vendor calls, per-account isolation and backoff |
 | Rings and resets | `collector/gauge.mjs`, `lib/quota-pace.ts`, Mac `QuotaPace.swift` and `ResetPeriod.swift` | Mac overview, menu, notch, widget, browser, public feed in `worker/resets/` |
 | Settings and onboarding | `collector/network-policy.mjs`, Mac `NetworkConsent.swift`, `OnboardingView.swift`, `SettingsPage.swift`, `SourcesPage.swift` and `UsageMenuBarApp.swift` | Persisted collector settings, cold start, background timers, mode changes, outbound inspector |
 | Web | `app/usage-dashboard.tsx`, `app/hooks/`, `app/components/`, `app/globals.css` | `/`, `/display`, CSP, hosted and loopback mode |
@@ -25,7 +25,7 @@ Mac files above live in `apps/macos-menu-bar/Sources/UsageMenuBar/`. BurnBoard h
 
 ## Contracts worth testing
 
-- Prefer official local data and the provider’s own supported tools. Never add a required third-party monitor. Detect evidence without running a tool as a side effect. Separate local logs from the consent to query a vendor. Do not infer a subscription tier from a folder or quota from tokens.
+- Prefer official local data and the provider’s own supported tools. Never add a required third-party monitor. Detect evidence without running a tool as a side effect. Check local quotas before configured CLI fallbacks. Online modes default to allowing queries. Test Local Only, explicit opt-outs, upgrades and isolated profiles without real logins. Do not infer a subscription tier from a folder or quota from tokens.
 - Add a provider only with synthetic tests for a good reading, stale/partial windows, configuration and permission errors, account ambiguity and off mode. Validate CLI writer and collector loader together. Check aliases such as `opencode-local` and `opencode` across picker, history, export, sync and D1.
 - Check that a rejected option fails closed. Use a fake transport to observe requested destinations before and after switching network modes. Compare each serialized body with its preview. Never use live accounts for fixtures, scrape a credential store, or submit to public boards in tests.
 - Preserve explicit settings and user history on upgrades. A new `CREATE TABLE IF NOT EXISTS` definition alone cannot update an existing table. Exercise migration on a disposable database with old rows, then repeat the same sync twice.

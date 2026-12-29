@@ -1,5 +1,6 @@
 import { watchFile, unwatchFile } from "node:fs";
 import { acquireCollectorLock } from "./collector-lock.mjs";
+import { stopProviderTools } from "./provider-refresh.mjs";
 import { networkPolicy, policyFile } from "./network-policy.mjs";
 import { localResetEvents } from "./reset-events.mjs";
 import { withBillingCycles } from "./billing-cycle.mjs";
@@ -1292,7 +1293,10 @@ function shutdown(reason) {
   wakes.stop();
   clearInterval(interval);
   if (ownerInterval) clearInterval(ownerInterval);
-  server.close(exit);
+  // Keep ownership of this home while the CLIs we started flush and exit.
+  // A duplicate signal or the existing deadline can still force shutdown.
+  const stopped = stopProviderTools();
+  server.close(() => { void stopped.then(exit, exit); });
   // Drop idle keep-alive sockets immediately so normal shutdown does not wait
   // the full grace period while active requests finish.
   server.closeIdleConnections?.();

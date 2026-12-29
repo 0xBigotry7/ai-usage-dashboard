@@ -14,7 +14,7 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 ### What the cards mean
 
 - Quotas are hourly snapshots. The displayed time is the start of the sample's UTC hour. A reset that has passed, a sample at least 24 hours old, or a device absent from the last linked-device list suppresses the corresponding card or window. The collector keeps the most recent sample for each window.
-- Local and remote cards stay separate. BurnRings never adds percentages across machines. A subscription used on two computers can appear twice. In v1.2.2 only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
+- Local and remote cards stay separate. BurnRings never adds percentages across machines. A subscription used on two computers can appear twice. Only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
 - Only samples recorded as local by the upgraded collector are eligible. Pre-upgrade rows, manual readings, imported or hosted snapshots and remote agent cards are excluded. After upgrading, collect a new local reading before syncing.
 - Remote cards are added at display time. They do not feed local history, spend estimates or further uploads. A server running older software may only return one sample across all machines for a given provider, window and hour. Upgrade the Worker for separate cards.
 - Daily token totals come only from validated BurnBoard checkpoints for enabled, current primary log folders. Old roots, additional accounts and backup files are excluded. A computer with no retained scans can share quota snapshots without uploading any daily rows. Distinct sessions are added and mirrored sessions are deduplicated.
@@ -24,6 +24,11 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to cloud mode requires choosing these options again. The collector checks its policy before each request, including background jobs. Choosing a cloud provider can request available login methods before sign-in.
 
 On the command line, `npx burnrings inspect-outbound` previews the default next push. Use `--json` to inspect each batch's size and row counts. The preview shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
+
+Enabling automatic ranking publication on a connected Mac saves the choice
+and starts a sync immediately. It can publish the rounded account total on
+that sync and on subsequent syncs. No second confirmation is needed. Viewing
+a local BurnBoard report does not enable publication.
 
 Desktop sources set to **Off**, sources excluded via `USAGE_HUB_PROVIDERS`, and those disabled via `USAGE_HUB_DISABLE_PROVIDERS` are excluded from new uploads, even if their checkpoints remain on disk. Previous uploads and already published scores remain on the server. Signing out revokes the current session when the server is reachable and frees its device slot. History remains recoverable. Deleting the cloud account while connected removes its synced history, sessions and account-linked leaderboard data.
 

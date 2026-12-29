@@ -1,13 +1,13 @@
 import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { cardFromSnapshot, defaultAgyQuotaPath } from "./agy-statusline.mjs";
 import { estimateClaudeSessionLogTokenEstimates } from "./claude-session-log.mjs";
 import { estimateLocalCliTokenEstimates, preferredLocalTokenUsage } from "./local-token-logs.mjs";
 import { orcaAntigravity } from "./orca-antigravity.mjs";
 import { readGrokCache } from "./grok-cache.mjs";
 import { normalizeAntigravityUsage } from "./providers/antigravity.mjs";
-import { readClaudeStatusLine } from "./providers/claude-code.mjs";
+import { claudePlanName, readClaudeStatusLine } from "./providers/claude-code.mjs";
 import { readCodexSessionQuota } from "./providers/codex.mjs";
 import { normalizeKimiUsage, withQuotaEstimate } from "./providers/kimi.mjs";
 import { toIsoTime } from "./shared.mjs";
@@ -32,7 +32,8 @@ async function localReading(id, env, now, extraAccount) {
     case "codex": return readCodexSessionQuota(env, now);
     case "claude": return readClaudeStatusLine(env, now);
     case "grok": {
-      if (extraAccount) return null;
+      const home = env.GROK_HOME?.trim();
+      if (extraAccount || (home && resolve(home) !== join(env.HOME || homedir(), ".grok"))) return null;
       return readGrokCache(grokCacheDirectory(env), now);
     }
     case "antigravity":
@@ -85,7 +86,16 @@ async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
 // Only the supplied active callback can enter the refresh coordinator.
 // A forced refresh still observes the policy, including the freshness test.
 export async function collectByMethod(adapter, method, env, active, now = Date.now(), extraAccount = false) {
-  if (method === "default") return active(env);
+  // Only the normal desktop path may attach local plan metadata. Passive
+  // collection and file-only accounts must never inspect a sign-in profile.
+  const includePlan = method === "default" && adapter.id === "claude" &&
+    (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim());
+  // Auto uses the same local readers as passive. API-only adapters do not
+  // have local quotas and still go through the normal refresh coordinator.
+  if (method === "default") {
+    if (!adapter.canQuery) return active(env);
+    method = adapter.canQuery(env) ? "hybrid" : "passive";
+  }
   const activeEnv = adapter.id === "claude" ? { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "" } : env;
   if (method === "active") return active(activeEnv);
 
@@ -93,10 +103,13 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const windows = local?.windows.filter(w => Number.isFinite(w.usedPercent) &&
     (!w.resetsAt || Date.parse(w.resetsAt) > now)) ?? [];
   let reading = windows.length ? { ...local, windows } : null;
-  if (method === "passive") {
-    if (local?.sourceKind === "session_logs" && local.tokenEstimates?.length) reading ??= local;
+  // A log can count tokens without reporting a quota. This alone must
+  // never suppress a configured account lookup.
+  if (method === "passive" && local?.sourceKind === "session_logs" && local.tokenEstimates?.length) reading ??= local;
+  if (reading || method === "passive") {
     reading = await withPassiveLogs(adapter, reading, env, now, extraAccount).catch(() => reading);
   }
+  if (includePlan && reading) reading = { ...reading, plan: await claudePlanName(env) };
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   if (reading && Number.isFinite(readAt) && readAt <= now && now - readAt <= ttl) return [reading];

@@ -225,7 +225,7 @@ let collectorMessageFormats = [
     "no answer within %@ seconds",
     "ended by %@",
     "exit code %@",
-    "Codex sign-in expired %@. Run codex on this machine to sign in again.",
+    "The cached Codex access token expired %@. Open Codex in this profile and refresh usage.",
     "The account also holds %@.",
     "Credits by model: %@",
     "+%@ more",

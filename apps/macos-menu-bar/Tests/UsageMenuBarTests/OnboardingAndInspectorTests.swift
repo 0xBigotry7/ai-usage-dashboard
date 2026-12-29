@@ -75,6 +75,21 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertEqual(AppLink(URL(string: "aiusage-dashboard://settings/sync")!), .settingsSection(.sync))
     }
 
+    func testProviderAccessForUpgradesAndExplicitOptOut() {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(NetworkConsent.vendorQueries(in: defaults))
+        for mode in PrivacyNetworkMode.allCases {
+            let consent = NetworkConsent(mode, vendors: NetworkConsent.vendorQueries(in: defaults))
+            XCTAssertEqual(consent.vendors, mode != .localOnly)
+        }
+        defaults.set(false, forKey: NetworkConsent.vendorKey)
+        XCTAssertFalse(NetworkConsent.vendorQueries(in: defaults))
+        defaults.set(true, forKey: NetworkConsent.vendorKey)
+        XCTAssertTrue(NetworkConsent.vendorQueries(in: defaults))
+        XCTAssertFalse(NetworkConsent(.localOnly, vendors: true).vendors)
+    }
+
     func testPolicyIsSeparateFromPrivateConnections() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
