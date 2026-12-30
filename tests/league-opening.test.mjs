@@ -31,7 +31,6 @@ async function openAtlas(t, native = false) {
   t.mock.method(globalThis, 'setTimeout', () => 1);
   t.mock.method(globalThis, 'clearTimeout', () => {});
   t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (path === './catalog.json') return Response.json({});
     if (path === '../tokscale/status') return Response.json({ boards: [], busy: false });
     if (path !== '../preview') {
       unexpected.push(path);

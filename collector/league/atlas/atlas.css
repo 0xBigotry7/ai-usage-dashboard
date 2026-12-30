@@ -1219,7 +1219,7 @@ article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;just
   .pair{grid-template-columns:minmax(0,1fr)}
   .pair>.stack:nth-child(2){grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr))}
   #scope .quick,.native #mode{display:none}
-  #scope.circle-range .quick{display:block}
+  #scope.circle-range .quick,#scope.board-range .quick{display:block}
   .rangeMenu{width:auto;color:var(--ink)}
 }
 @media(max-width:940px){
@@ -1293,6 +1293,12 @@ article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;just
   #mode{display:none}
   nav{gap:0;justify-content:space-between}
   nav button,nav button[aria-pressed=true]{font-size:12px;padding-inline:8px}
+  #scope.board-range{justify-content:space-between;gap:2px}
+  #scope.board-range .quick{font-size:12px;padding-inline:7px;min-height:32px}
+  .subtabs{max-width:100%;gap:1px;justify-content:center}
+  .subtabs button{padding-inline:4px;min-height:34px;font-size:11.5px}
+  .weekly-pages button{min-width:32px;min-height:32px}
+  .weekly-pages small{flex:1;min-width:120px}
   #scope small{width:100%;margin:2px 0 0}
   #scope:has(input) select{width:100%}
   #scope input{flex:1;min-width:0;padding-inline:5px}
@@ -1351,3 +1357,30 @@ article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;just
 .pending-metrics .skeleton-big{width:min(78%,184px);height:28px}
 .pending-metrics .skeleton-bar{height:10px}
 @media(max-width:640px){.pending-metrics{gap:10px}.pending-metrics .skeleton-big{width:90%;height:20px}}
+
+/* Model details live beside their usage. Keep the current page and its scroll
+   position underneath the optional, wider comparison and benchmark browser. */
+.catalog-dialog{width:min(880px,96vw);grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.catalog-dialog>.line{align-items:center;position:sticky;top:-16px;z-index:4;background:var(--dialog-bg);padding-block:8px;margin-block:-8px}
+.catalog-dialog .item{gap:5px}
+.catalog-offers{width:100%;border-spacing:0;text-align:end;font-variant-numeric:tabular-nums;font-size:13px}
+.catalog-offers th,.catalog-offers td{padding:7px 4px;border-bottom:1px solid var(--edge)}
+.catalog-offers th:first-child{text-align:start}
+.catalog-offers thead th{color:var(--low);font-size:12px;font-weight:500}
+.catalog-scores summary{color:var(--mint);font-weight:560;padding-block:6px}
+.catalog-scores p{padding-block:5px}
+.catalog-dialog .tools:empty{display:none}
+.catalog-dialog .tools>*{min-width:0}
+.catalog-preview .stack{gap:6px}
+.model-rates{display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr));font-variant-numeric:tabular-nums}
+.model-rates>div{display:grid;align-content:start;gap:3px;overflow-wrap:anywhere}
+.model-rates small{font-size:12px}
+.client-model-top .person,.detail-kpis .person{min-height:20px;padding:0;line-height:1.4}
+.detail-kpis .person{font-size:15px;font-weight:640}
+@media(max-width:520px){
+  dialog:has(.catalog-preview) article>.strip{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:2px}
+  .model-rates{grid-template-columns:1fr 1fr}
+  .catalog-offers,.catalog-offers thead th{font-size:11px}
+  .catalog-offers th,.catalog-offers td{padding-inline:2px}
+  .catalog-dialog .tools input[type=search]{flex-basis:100%}
+}

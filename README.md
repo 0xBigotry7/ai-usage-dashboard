@@ -214,12 +214,20 @@ Try the simulated feed offline with `npm run menubar -- --demo --demo-reset-feed
 
 ## BurnBoard
 
-**BurnBoard** is an optional token-reporting and ranking workspace (available in online modes under **Settings › Sync & Privacy** or web **Manage**). It adapts automatically to both **Daylight Liquid Glass** and **Dark** themes.
+Open **BurnBoard** from the Mac sidebar or web dashboard. To show it, use **Settings › Sync & Privacy** in an online mode on Mac, or **Manage** on the web.
 
-- **Local reports.** Open BurnBoard to read the selected local logs automatically. If you save daily counters, the last completed report for that selection appears while new usage is counted in the background. The picker shows tools with local sessions or retained counts. Use **Add source** to include another supported tool. Compare periods in UTC. Select any of the 37 achievement badges to rotate its line art in 3D. Share cards use the same designs and support three PNG formats and [24 titles](docs/league.md#titles). For fully priced reports, optionally include API-equivalent value and net cache savings. Fees and payback multiples stay private.
-- **Read-Only Global Benchmarks.** Opt in to download daily public standings from **Tokscale**, **Viberank**, and **clawdboard** to estimate your monthly percentile locally — zero usage data leaves your computer.
+| Tab | What you can do |
+| --- | --- |
+| **My usage** | Compare UTC periods, review daily records and select a model to check its prices and capabilities in the bundled catalog. |
+| **Leaderboards** | Start with **This month**. With public downloads enabled, **Today**, **This month** and **Last month** use Tokscale snapshots. **This week** loads public standings from Monday UTC automatically. Select a handle to open its [public profile](docs/league.md#tokscale-public-standings). |
+| **My circles** | Create or join a circle to start automatic ranking. Two scores unlock the comparison. You can pause updates or withdraw a score. |
+
+BurnBoard reads selected local logs on open. With daily counters saved, the last completed report appears while usage updates in the background. The picker lists tools with local sessions or retained counts. Use **Add source** for other supported tools.
+
+- **Private rankings.** Each circle receives this device’s exact Overview token totals for today and this month in UTC, with no minimum usage. On Mac, keep the app running with **Cloud Sync** enabled. Existing memberships retain their settings. [Circle privacy and update timing](docs/league.md#circles-and-open-league)
+- **Achievements and cards.** Select any of the 37 badges to rotate its line art in 3D. Share cards use the same designs in three PNG formats and support [24 titles](docs/league.md#titles). Fully priced reports can include API-equivalent value and net cache savings. Fees and payback multiples stay private.
+- **Global board.** Opt in to download daily standings from **Tokscale**, **Viberank** and **clawdboard**. BurnBoard estimates your monthly percentile locally without sending these sites your usage.
 - **Cloud and community.** Sign in to sync retained daily counters. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
-- **Private circles.** Create or join a circle to start automatic ranking. BurnBoard shares this device’s exact Overview token totals for today and this month in UTC. There is no minimum usage. Two scores unlock the ranks. On Mac, keep the app running with **Cloud Sync** enabled. Enable automatic ranking separately for existing circles. You can pause updates or withdraw scores. [Circle privacy and update timing](docs/league.md#circles-and-open-league)
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
 
 Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.

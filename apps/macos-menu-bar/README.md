@@ -310,11 +310,18 @@ With daily counters enabled, BurnBoard opens the last completed report for
 the current selection while it refreshes in the background. A cancelled read
 leaves that preview intact. Sharing uses the finished report.
 
+Use **History** in the sidebar to review remaining quota and resets. For
+token counts, open **BurnBoard** from the sidebar. **My usage** includes
+trends, daily records and model details. **Leaderboards** opens on the
+current month. With public downloads enabled, select **This week** to load
+Tokscale standings from Monday UTC, or select a handle to open the
+[public profile](../../docs/league.md#tokscale-public-standings).
+
 In **Achievements**, select a badge to see its goal. Drag the line art to
 rotate it in 3D, or focus it and use the arrow keys. The native report and
 exported cards show the same design from the starting angle.
 
-In **Circles**, creating or joining a private circle starts automatic ranking.
+In **My circles**, creating or joining a private circle starts automatic ranking.
 Existing members can choose **Enable automatic ranking** per circle. BurnBoard
 reuses the local Overview totals for the UTC day and month without scanning
 logs again. Members see exact token counts with no minimum usage. If some

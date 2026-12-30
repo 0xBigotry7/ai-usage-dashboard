@@ -11,6 +11,17 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- BurnBoard now has three tabs. **My usage** brings trends and daily history
+  together and opens the bundled model catalog on demand. **Leaderboards**
+  opens individual public profiles directly. **My circles** keeps private
+  rankings separate from public circle totals. The standalone model trends
+  page and the duplicate BurnBoard shortcut in Mac History are gone.
+- Leaderboards now offers Today, This week, This month and Last month.
+  With public downloads enabled, **This week** loads the first Tokscale
+  page automatically. Only complete snapshots support a local trial rank.
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed

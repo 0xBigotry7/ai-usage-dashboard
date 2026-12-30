@@ -2109,29 +2109,8 @@ private struct MenuBarPanel: View {
         let alertLeft = 100 - Double(store.notificationThreshold)
         let end = Date()
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                if leagueEnabled && !isDemo {
-                    Button { page = .league } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "trophy")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(PageTint.league)
-                            Text(tr("Open BurnBoard"))
-                                .font(.system(size: 11, weight: .medium))
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.07)))
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer(minLength: 8)
-                HistoryRangeChooser(raw: $historyRange)
-            }
+            HistoryRangeChooser(raw: $historyRange)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
                 // A source with no limit, such as an API billed by use, has no trend.
                 ForEach(planProviders.filter { !historySeries(for: $0, history: history, dark: dark).isEmpty }) { provider in
