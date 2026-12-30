@@ -22,6 +22,15 @@ the version links below resolve once their tags are pushed.
   With public downloads enabled, **This week** loads the first Tokscale
   page automatically. Only complete snapshots support a local trial rank.
 
+### Fixed
+
+- Overview hides likely duplicate Cloud Sync quota cards when a current local
+  reading covers the same limits. Matching runs locally and leaves hourly
+  history and uploads unchanged.
+- Automatically detected tools with no readings, including empty Claude Code
+  and OpenCode folders, stay in Sources until usage appears. Explicit choices,
+  genuine zero readings and errors remain visible.
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed

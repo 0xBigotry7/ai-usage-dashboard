@@ -10,7 +10,7 @@ import {
   preferredCliTokenUsage,
 } from "../cli-log-parsers.mjs";
 import { sanitizeErrorText } from "../provider-refresh.mjs";
-import { NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
+import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
 
 const LOCAL_CLI_TOOLS = {
   "gemini-cli": {
@@ -102,6 +102,7 @@ async function collectLocalCliTool(id, env = process.env, options = {}) {
   if (!hasLogs) {
     return {
       ...base,
+      [EMPTY_LOCAL_READING]: true,
       state: "needs_configuration",
       message: `${spec.name} session logs not found on this machine. Run ${spec.name} once to create them, or set ${spec.envHint} if its data directory is elsewhere.`,
     };
@@ -113,6 +114,7 @@ async function collectLocalCliTool(id, env = process.env, options = {}) {
     const tokenUsage = preferredCliTokenUsage(estimates);
     return {
       ...base,
+      [EMPTY_LOCAL_READING]: !partial && estimates.length === 0,
       state: tokenUsage ? "ready" : "needs_configuration",
       message:
         estimates.length > 0

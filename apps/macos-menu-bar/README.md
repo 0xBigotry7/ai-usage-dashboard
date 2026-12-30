@@ -187,6 +187,11 @@ to the same BurnRings account and enable **Sync hourly quota snapshots** on
 both. Run a sync on the sending Mac, then sync the receiving Mac. For regular
 updates, enable **Auto-sync in background** on both. Each Mac reads its own
 sources. Keep each Mac's provider credentials and settings on that Mac.
+Overview can hide a [duplicate cloud card](../../docs/cloud-sync.md#what-the-cards-mean)
+when the local reading covers the same periods. Automatically detected local
+tools with empty logs stay in **Sources** until they have a reading. A measured
+zero, a read error or a source you explicitly enabled stays visible.
+
 Sharing with BurnBoard is a separate choice. For a machine without the
 desktop app, see the [headless agent](../../docs/headless-agent.md).
 

@@ -77,7 +77,7 @@ This opens an existing copy in `/Applications`, or installs/updates BurnRings in
 
 At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.
 
-**Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Look for the device label on Overview. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
+**Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Overview labels other devices and hides a likely duplicate when the local reading covers the same quota periods. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
 ### 2. Web Dashboard & CLI (macOS / Linux)
 

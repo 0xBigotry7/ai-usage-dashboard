@@ -580,26 +580,88 @@ function quotaWindowMetadata(provider, id) {
   return { label: id === 'monthly' ? 'Monthly' : id, durationSeconds: null };
 }
 
-// The Worker returns one sanitized sample per provider/window/hour and
-// machine. Project only the latest valid sample from *other* linked machines.
-// Do not infer an account match, add quotas together, or replace a local card.
-export function remoteQuotaProviders(state, allowed, now = Date.now()) {
+// The sync account links devices, not provider logins. Never use device names,
+// aliases or plan names as identity. These matches only suppress a redundant
+// display card for the current cycle. They never change stored counters.
+function quotaEchoesLocal(local, rows, sharedObservations, now) {
+  if (!local || local.state !== 'ready' || local.stale || local.isStale || local.historyOnly ||
+      local.accountKey || local.accountSlot || local.sourceKind === 'remote_snapshot' ||
+      local.sourceKind === 'manual' || !Array.isArray(local.windows)) return false;
+
+  const cycles = new Map();
+  let preciseWeek = false;
+  for (const row of rows) {
+    if (row.windowId === 'balance' || row.usedPercent === null) return false;
+    const window = local.windows.find(w => w.id === row.windowId);
+    if (!window || !Number.isFinite(window.usedPercent)) return false;
+    const reset = Date.parse(row.resetsAt);
+    if (!row.resetsAt && !window.resetsAt && !row.usedPercent && !window.usedPercent) continue;
+    if (!(reset > now) || reset !== Date.parse(window.resetsAt)) return false;
+
+    // A cloud sample's timestamp is the *start* of its hour. Do not hide a
+    // reading from a newer hour behind an older local cache.
+    const observed = Date.parse(window.updatedAt ?? local.updatedAt);
+    if (!Number.isFinite(observed) || observed > now || observed < row.hourBucket * HOUR_MS) return false;
+    const match = /^(?:(gemini|3p)_)?(weekly|5h|five_hour)$/.exec(row.windowId);
+    if (!match) continue;
+    const group = match[1] ?? '';
+    const week = match[2] === 'weekly';
+    if (reset - now > (week ? 168 : 5) * HOUR_MS) return false;
+    const pair = cycles.get(group) ?? {};
+    pair[week ? 'week' : 'session'] = reset;
+    cycles.set(group, pair);
+
+    // Codex often exposes only a weekly window. Require a non-round reset
+    // plus a matching, nontrivial observation in the same UTC hour. A
+    // shared counter from earlier this cycle still works when one Mac lags.
+    const sameHour = Math.floor(observed / HOUR_MS) === row.hourBucket;
+    const sameUsage = row.usedPercent > 0 && row.usedPercent < 100 && row.usedPercent === window.usedPercent;
+    if (week && reset % 60_000 !== 0 && ((sameHour && sameUsage) ||
+        sharedObservations?.get(row.windowId) === row.resetsAt)) preciseWeek = true;
+  }
+  return preciseWeek || [...cycles.values()].some(({ week, session }) =>
+    week && session && week !== session && (week % HOUR_MS !== 0 || session % HOUR_MS !== 0));
+}
+
+// Match only readings from the same provider, period, reset, hour and usage.
+// Window keys and percentages have already been validated and normalized.
+function observationKey(row) {
+  return [row.providerId, row.windowId, row.resetsAt, row.hourBucket, row.usedPercent].join('|');
+}
+
+export function remoteQuotaProviders(state, allowed, now = Date.now(), local = []) {
   const devices = new Map((state.devices || []).map(device => [device?.id, device]));
   const latest = new Map();
-  for (const row of sanitizeQuotaHourlyRows(state.cloudQuotaHourly, now, { byDevice: true })) {
+  const primary = new Map(local.map(card => [card.id, card]));
+  const samples = sanitizeQuotaHourlyRows(state.cloudQuotaHourly, now, { byDevice: true });
+  const own = new Set();
+  const shared = new Map();
+  for (const row of samples) {
+    if (!row.deviceId || row.deviceId !== state.deviceId || !primary.has(row.providerId) ||
+        !row.windowId.endsWith('weekly') || !(row.usedPercent > 0 && row.usedPercent < 100)) continue;
+    const reset = Date.parse(row.resetsAt);
+    if (reset > now && row.hourBucket >= Math.floor(reset / HOUR_MS) - 168 &&
+        row.hourBucket * HOUR_MS <= now) own.add(observationKey(row));
+  }
+  for (const row of samples) {
     const { providerId, deviceId, hourBucket, windowId } = row;
     if (!deviceId || deviceId === state.deviceId || !devices.has(deviceId) || !allowed.has(providerId)) continue;
+    const key = providerId + '|' + deviceId;
+    if (own.size && own.has(observationKey(row))) {
+      if (!shared.has(key)) shared.set(key, new Map());
+      shared.get(key).set(windowId, row.resetsAt);
+    }
     const age = now - hourBucket * HOUR_MS;
     if (age < 0 || age >= 24 * HOUR_MS) continue;
-    const key = `${providerId}|${deviceId}`;
     if (!latest.has(key)) latest.set(key, new Map());
     latest.get(key).set(windowId, row);
   }
   const providers = [];
-  for (const windows of latest.values()) {
+  for (const [key, windows] of latest) {
     const rows = [...windows.values()].filter(row => !row.resetsAt || Date.parse(row.resetsAt) > now);
     if (!rows.length) continue;
     const { providerId, deviceId } = rows[0];
+    if (quotaEchoesLocal(primary.get(providerId), rows, shared.get(key), now)) continue;
     const suffix = createHash('sha256').update(deviceId).digest('hex').slice(0, 12);
     const label = sanitizeDeviceLabel(devices.get(deviceId).label, 'Device') || 'Device';
     const alias = `${label} · ${suffix.slice(0, 4)}`;
@@ -1029,8 +1091,8 @@ export function createCloudSyncClient({
       try {
         const state = await readStateFile(filePath, env);
         if (!state.enabled || !state.sessionToken || !state.includeQuota || !state.deviceId) return providers;
-        const { allowed } = await enabledSources(env, desktop);
-        const remote = remoteQuotaProviders(state, allowed, timestamp);
+        const { allowed, quotas } = await enabledSources(env, desktop);
+        const remote = remoteQuotaProviders(state, allowed, timestamp, providers.filter(card => quotas.has(card.id)));
         return canUseCloud() === true ? [...providers, ...remote] : providers;
       } catch {
         // Unreadable settings must not suppress the local dashboard.
