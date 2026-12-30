@@ -50,6 +50,13 @@ jobs:
           node-version: "22.19.0"
           cache: npm
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/macos-menu-bar/.build
+          key: macos-26-swift-${{ hashFiles('apps/macos-menu-bar/Package.swift', 'apps/macos-menu-bar/Sources/**/*.swift', 'apps/macos-menu-bar/Tests/**/*.swift') }}
+          restore-keys: |
+            macos-26-swift-
+
       - run: npm ci
       - run: npm test
       - run: swift test --package-path apps/macos-menu-bar
