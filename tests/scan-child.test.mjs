@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { discoveredCodex } from "../collector/accounts.mjs";
-import { estimateClaudeSessionLogTokenEstimates } from "../collector/claude-session-log.mjs";
+import { _cacheStats, estimateClaudeSessionLogTokenEstimates } from "../collector/claude-session-log.mjs";
 import { claimCodexRollouts } from "../collector/codex-profiles.mjs";
 import { estimateLocalCliTokenEstimates } from "../collector/local-token-logs.mjs";
 import {
@@ -32,6 +32,11 @@ test.after(async () => {
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+// The collector reads a profile itself past 128 MB of logs that are in no
+// disk cache. The scan host all tests here share does so at 16 MB, whichever
+// test starts it.
+const LOWER_LIMIT = { keepHereBytes: 16 * 1024 * 1024 };
 
 const alive = (pid) => {
   try {
@@ -137,7 +142,7 @@ test("the scan process and the collector read the same logs to the same result",
   assert.equal(inside.previews.length > 0, true);
   assert.deepEqual(inside.claimed, [["rollout-main", "rollout-other"]]);
 
-  const host = runScansOutside();
+  const host = runScansOutside(LOWER_LIMIT);
   assert.equal(scansRunOutside(), true);
   const seen = new Set();
   const watch = setInterval(() => host.processes().forEach((pid) => seen.add(pid)), 5);
@@ -180,7 +185,7 @@ test("a discovered Codex profile is read under the same rules in the scan proces
   const { HOME } = await home("discovered");
   const env = { HOME, CODEX_HOME: join(HOME, ".codex"), USAGE_HUB_DATA_DIR: join(HOME, "data") };
   env[discoveredCodex] = true;
-  runScansOutside();
+  runScansOutside(LOWER_LIMIT);
   const outside = await estimateCodexSessionLogTokenEstimates(env, now);
   process.env.USAGE_HUB_SCAN_IN_PROCESS = "on";
   try {
@@ -226,26 +231,29 @@ test("a scan that never finishes is stopped, and the last counts stand in for it
   const path = await worker("hangs", `
     process.on("message", ({ id, payload }) => { if (!payload.hang) answer(id, estimate(41)); });
   `);
-  const host = createScanHost({ worker: path, timeoutMs: 300, lingerMs: 20 });
+  // The first scan has the usual five minutes, which also cover starting the
+  // process on a busy machine. Only the scans meant to hang get a short limit,
+  // and the first of them goes to the process that has already answered.
+  const host = createScanHost({ worker: path, lingerMs: 60_000 });
   t.after(() => host.close());
   const env = { HOME: scratch };
   assert.deepEqual((await host.scan("claude", env, {})).estimates, [
     { periodId: "today", totalTokens: 41, estimated: false, assumption: "Counted." },
   ]);
-  const started = Date.now();
-  const pending = host.scan("claude", env, { hang: true });
-  await delay(100);
   const [pid] = host.processes();
   assert.equal(alive(pid), true);
+  const started = Date.now();
+  const pending = host.scan("claude", env, { hang: true }, { timeoutMs: 300 });
+  assert.deepEqual(host.processes(), [pid], "the scan meant to hang started a process of its own");
   const { estimates } = await pending;
-  assert.equal(Date.now() - started < 3_000, true);
+  assert.equal(Date.now() - started >= 290, true);
   assert.equal(estimates[0].totalTokens, 41);
   assert.equal(estimates[0].estimated, true);
   assert.match(estimates[0].coverageNote, /log reader stopped before it finished/);
   assert.match(estimates[0].assumption, /^Counted\. The log reader stopped/);
   assert.equal(await gone(pid), true, "the stuck scan process was left running");
   // With nothing read before, the failure is the caller's to show.
-  await assert.rejects(host.scan("codex", env, { hang: true }), /did not finish within/);
+  await assert.rejects(host.scan("codex", env, { hang: true }, { timeoutMs: 300 }), /did not finish within/);
   for (const left of host.processes()) assert.equal(await gone(left), true);
 });
 
@@ -282,6 +290,217 @@ test("where no scan process can start, the logs are read in the collector", asyn
   // Not tried again on every round.
   assert.deepEqual(await host.scan("claude", { HOME: scratch }, {}, { here }), { estimates: [{ totalTokens: 2 }] });
   assert.deepEqual(host.processes(), []);
+});
+
+// Model names as Bedrock, Vertex and a gateway write them. None is a
+// published Claude name, so no result holding one is written to disk.
+const PRIVATE_MODELS = ["us.anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5@20250929", "glm-4.6"];
+
+async function claudeHome(name, model, { files = 12, rows = 20, pad = 0 } = {}) {
+  const HOME = join(scratch, name);
+  const folder = join(HOME, ".claude", "projects", "private-project");
+  await mkdir(folder, { recursive: true });
+  let bytes = 0;
+  for (let file = 0; file < files; file++) {
+    let text = "";
+    for (let row = 0; row < rows; row++) {
+      const turn = JSON.parse(claudeTurn(`${file}-${row}`, 10, model(file)));
+      turn.message.content += "x".repeat(pad);
+      text += JSON.stringify(turn) + "\n";
+    }
+    await writeFile(join(folder, `${file}.jsonl`), text);
+    bytes += Buffer.byteLength(text);
+  }
+  return { HOME, bytes, files, total: files * rows * 20 };
+}
+
+test("logs whose results may not be written to disk are parsed once, not by every scan process", async (t) => {
+  // 17 MB, over the 16 MB a scan process of this file may parse again on every round.
+  const { HOME, bytes, files, total } = await claudeHome("private-models", (file) => PRIVATE_MODELS[file % 3],
+    { rows: 25, pad: 60_000 });
+  assert.equal(bytes > 17 * 1024 * 1024, true);
+  const env = { HOME, USAGE_HUB_DATA_DIR: join(HOME, "data") };
+  const host = runScansOutside(LOWER_LIMIT);
+  assert.equal(scansRunOutside(), true);
+  const warned = t.mock.method(console, "warn", () => {});
+  const before = _cacheStats();
+
+  // Round one starts outside, as every scan the collector asks for does. The
+  // scan process stops at 16 MB and the collector reads the logs itself, once.
+  assert.notDeepEqual(before, { files, hits: 0, misses: files });
+  const first = await estimateClaudeSessionLogTokenEstimates(env, now);
+  const [pid] = host.processes();
+  assert.equal(first.at(-1).totalTokens, total);
+  assert.equal(alive(pid), true, "no scan process was tried first");
+  assert.deepEqual(_cacheStats(), { files, hits: 0, misses: files });
+  assert.equal(warned.mock.callCount(), 1);
+  assert.match(warned.mock.calls[0].arguments[0], /^Over 16 MB of claude logs cannot be kept in the disk cache/);
+  assert.equal(await gone(pid), true);
+
+  // Every later round is answered from the collector's memory, with no process.
+  for (let round = 0; round < 2; round++) {
+    assert.deepEqual(await estimateClaudeSessionLogTokenEstimates(env, now), first);
+    assert.deepEqual(host.processes(), []);
+    assert.deepEqual(_cacheStats(), { files, hits: files, misses: 0 }, "a later round parsed the logs again");
+  }
+  assert.equal(warned.mock.callCount(), 1);
+
+  // The same logs under a published name are left to the scan processes.
+  const plain = await claudeHome("published-models-large", () => "claude-sonnet-4-5-20250929", { rows: 25, pad: 60_000 });
+  const plainEnv = { HOME: plain.HOME, USAGE_HUB_DATA_DIR: join(plain.HOME, "data") };
+  for (let round = 0; round < 3; round++) {
+    assert.equal((await estimateClaudeSessionLogTokenEstimates(plainEnv, now)).at(-1).totalTokens, total);
+    const [reader] = host.processes();
+    assert.equal(alive(reader), true, "read in this process in round " + round);
+    assert.equal(await gone(reader), true);
+  }
+  assert.equal(warned.mock.callCount(), 1);
+});
+
+// The reader as the collector calls it when it reads in its own process.
+function reader(env) {
+  const here = async () => {
+    const report = {};
+    here.calls += 1;
+    process.env.USAGE_HUB_SCAN_IN_PROCESS = "1";
+    try {
+      return { estimates: await estimateClaudeSessionLogTokenEstimates(env, now, null, report), ...report };
+    } finally {
+      delete process.env.USAGE_HUB_SCAN_IN_PROCESS;
+    }
+  };
+  here.calls = 0;
+  return here;
+}
+
+test("a small private log stays outside, and an unusable cache folder brings any log inside", async (t) => {
+  const { HOME, bytes, total } = await claudeHome("published-models", () => "claude-sonnet-4-5-20250929");
+  const host = createScanHost({ keepHereBytes: 4096, lingerMs: 20 });
+  t.after(() => host.close());
+  t.mock.method(console, "warn", () => {});
+  const env = { HOME, USAGE_HUB_DATA_DIR: join(HOME, "data") };
+  const here = reader(env);
+  const pids = new Set();
+  for (let round = 0; round < 3; round++) {
+    const result = await host.scan("claude", env, { now }, { here });
+    assert.equal(result.estimates.at(-1).totalTokens, total);
+    assert.equal(result.unsavedBytes, 0);
+    const [pid] = host.processes();
+    pids.add(pid);
+    assert.equal(await gone(pid), true);
+  }
+  assert.deepEqual([here.calls, pids.size], [0, 3]);
+
+  // One private name in a small file is under the limit: still outside.
+  await writeFile(join(HOME, ".claude", "projects", "private-project", "alias.jsonl"), claudeTurn("alias", 10, "glm-4.6"));
+  for (let round = 0; round < 2; round++) {
+    const result = await host.scan("claude", env, { now }, { here });
+    assert.equal(result.unsavedBytes > 0 && result.unsavedBytes < 1000, true);
+    assert.equal(await gone(host.processes()[0]), true);
+  }
+  assert.equal(here.calls, 0);
+
+  // A cache folder others may write to is not used, so nothing is on disk.
+  const open = join(HOME, "open");
+  await mkdir(open);
+  await chmod(open, 0o777);
+  const exposed = { HOME, USAGE_HUB_DATA_DIR: open };
+  const inside = reader(exposed);
+  const whole = await host.scan("claude", exposed, { now }, { here: inside });
+  assert.equal(whole.unsavedBytes > bytes, true);
+  assert.equal(whole.estimates.at(-1).totalTokens, total + 20);
+  assert.equal(inside.calls, 1);
+  assert.equal(await gone(host.processes()[0]), true);
+  assert.equal((await host.scan("claude", exposed, { now }, { here: inside })).estimates.at(-1).totalTokens, total + 20);
+  assert.deepEqual([inside.calls, host.processes()], [2, []]);
+});
+
+test("each reader counts what is in no disk cache, and stops there when asked to", async (t) => {
+  process.env.USAGE_HUB_SCAN_IN_PROCESS = "1";
+  t.after(() => { delete process.env.USAGE_HUB_SCAN_IN_PROCESS; });
+  const read = {
+    claude: (env, report) => estimateClaudeSessionLogTokenEstimates(env, now, null, report),
+    codex: (env, report) => estimateCodexSessionLogTokenEstimates(env, now, null, null, report),
+    kimi: (env, report) => estimateLocalCliTokenEstimates("kimi", env, { now, report }),
+    antigravity: (env, report) => estimateLocalCliTokenEstimates("antigravity", env, { now, report }),
+  };
+  // A home of its own each time: the readers keep their memory by folder.
+  const exposed = async (name) => {
+    const { HOME } = await home(name);
+    const open = join(HOME, "open");
+    await mkdir(open);
+    // Others may write here, so the cache does not use it.
+    await chmod(open, 0o777);
+    return { HOME, USAGE_HUB_DATA_DIR: open };
+  };
+  for (const [source, scan] of Object.entries(read)) {
+    // A usable cache: twice, so that the second answer comes from memory.
+    const { HOME } = await home("unsaved-kept-" + source);
+    for (let round = 0; round < 2; round++) {
+      const report = {};
+      assert.equal((await scan({ HOME, USAGE_HUB_DATA_DIR: join(HOME, "data") }, report)).length > 0, true, source);
+      // Only the Claude file under a private model name is refused.
+      assert.equal(report.unsavedBytes > 0, source === "claude", `${source} round ${round}: ${report.unsavedBytes}`);
+      assert.equal(report.stopped, undefined);
+    }
+    // No cache on disk: everything read is in memory only, in every round.
+    const env = await exposed("unsaved-open-" + source);
+    const all = {};
+    const whole = await scan(env, all);
+    assert.equal(whole.length > 0 && all.unsavedBytes > 100, true, `${source}: ${all.unsavedBytes}`);
+    const again = {};
+    assert.deepEqual(await scan(env, again), whole);
+    assert.equal(again.unsavedBytes, all.unsavedBytes, source);
+    // Told to stop past one byte, a reader gives no counts and says so.
+    const stopped = { stopAbove: 1 };
+    assert.deepEqual(await scan(await exposed("unsaved-stop-" + source), stopped), [], source);
+    assert.equal(stopped.stopped, true, source);
+    assert.equal(stopped.unsavedBytes > 1, true, source);
+  }
+});
+
+test("a profile goes back to a scan process once its results fit on disk again", async (t) => {
+  const path = await worker("reports", `
+    process.on("message", ({ id, payload }) => process.send({ id, result: {
+      estimates: estimate(1), unsavedBytes: payload.unsaved, stopped: payload.unsaved > payload.stopAbove && payload.stop,
+    } }));
+  `);
+  const host = createScanHost({ worker: path, keepHereBytes: 1000, lingerMs: 60_000 });
+  t.after(() => host.close());
+  t.mock.method(console, "warn", () => {});
+  const env = { HOME: scratch };
+  let unsaved = 5000;
+  let inside = 0;
+  const here = async () => ({ estimates: estimate(++inside), unsavedBytes: unsaved });
+  const estimate = (n) => [{ totalTokens: n }];
+  const where = async (reported) => {
+    const before = inside;
+    await host.scan("kimi", env, { unsaved: reported }, { here });
+    return inside > before ? "inside" : "outside";
+  };
+  assert.equal(await where(1000), "outside");
+  assert.equal(await where(1001), "outside");
+  assert.equal(await where(0), "inside");
+  // Not back and forth around the limit: it returns below half of it.
+  unsaved = 800;
+  assert.equal(await where(0), "inside");
+  unsaved = 500;
+  assert.equal(await where(0), "inside");
+  assert.equal(await where(0), "outside");
+  // Another source of the same home was never moved.
+  assert.equal(inside, 3);
+  await host.scan("antigravity", env, { unsaved: 0 }, { here });
+  assert.equal(inside, 3);
+  // Nothing reported, as from a reader that has no such count: stays outside.
+  assert.equal(await where(undefined), "outside");
+  // A scan process that stopped at the limit is replaced in the same round,
+  // and its empty answer is never kept as the last good one.
+  unsaved = 5000;
+  const whole = await host.scan("kimi", env, { unsaved: 1001, stop: true }, { here });
+  assert.deepEqual(whole.estimates, [{ totalTokens: 4 }]);
+  assert.equal(await where(0), "inside");
+  // Without a reader here, nothing is told to stop.
+  assert.deepEqual((await host.scan("codex", env, { unsaved: 1001, stop: true })).estimates[0].totalTokens, 1);
 });
 
 test("one profile is scanned by one process at a time, and a round shares a process", async (t) => {
@@ -379,7 +598,7 @@ async function collector(HOME, extra = {}) {
   for (let attempt = 0; ; attempt++) {
     const read = await tokens().catch(() => ({}));
     if (["claude", "codex", "kimi", "antigravity"].every((id) => read[id]?.length)) break;
-    assert.equal(attempt < 200 && child.exitCode === null, true, "the collector showed no token counts: " + log);
+    assert.equal(attempt < 1200 && child.exitCode === null, true, "the collector showed no token counts: " + log);
     await delay(50);
   }
   return { child, port, tokens, log: () => log };

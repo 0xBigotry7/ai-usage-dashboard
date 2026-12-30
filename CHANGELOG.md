@@ -36,6 +36,9 @@ the version links below resolve once their tags are pushed.
   logs in a second process that exits after each round, so the memory a scan
   uses goes back to the system. Counts are unchanged. Set
   `USAGE_HUB_SCAN_IN_PROCESS=1` to read them inside the collector as before.
+  Logs whose results cannot be kept in the disk cache (Claude Code through
+  Bedrock, Vertex or a gateway, or an unusable cache folder) are still read
+  inside the collector once they pass 128 MB.
   The month view and BurnBoard still read inside the collector.
 - New Cloud Sync connections send daily Overview counters automatically.
   No BurnBoard scan or local history setting is needed. Previously confirmed

@@ -21,6 +21,15 @@ const DEFAULT_LINGER_MS = 250;
 // How long the last good answer stands in for a scan that failed.
 const KEEP_LAST_MS = 10 * 60_000;
 const KILL_AFTER_MS = 2_000;
+// A result that may not be written to disk (a model name that is not a
+// published one, a cache folder that cannot be used) is in memory only, and
+// every new process parses that file again in full. Past this much of it, a
+// scan process stops and the profile's logs are read inside the collector,
+// where the memory cache holds them from round to round. The profile goes
+// back outside below half of it. Parsing costs about 5 ms a megabyte, so
+// under this limit a round spends at most some 0.6 s more than it would with
+// the logs in memory, and the collector keeps its memory low.
+const KEEP_HERE_BYTES = 128 * 1024 * 1024;
 
 // All a scan reads from the environment it is handed, which can be one
 // account's and not the collector's own: where the logs and the cache are,
@@ -53,6 +62,7 @@ export function createScanHost({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   lingerMs = DEFAULT_LINGER_MS,
   keepLastMs = KEEP_LAST_MS,
+  keepHereBytes = KEEP_HERE_BYTES,
   now = Date.now,
 } = {}) {
   let current = null;
@@ -64,6 +74,19 @@ export function createScanHost({
   const all = new Set();
   const queues = new Map();
   const lastGood = new Map();
+  // Profiles whose logs are read inside the collector, by what they are.
+  const inside = new Set();
+
+  function place(key, kind, result) {
+    const unsaved = result?.unsavedBytes;
+    if (!Number.isFinite(unsaved)) return;
+    if (unsaved > keepHereBytes && !inside.has(key)) {
+      inside.add(key);
+      console.warn(`Over ${Math.round(keepHereBytes / 1048576)} MB of ${kind} logs cannot be kept in the disk cache. Reading them inside the collector.`);
+    } else if (unsaved <= keepHereBytes / 2) {
+      inside.delete(key);
+    }
+  }
 
   function start() {
     // The same Node, options and environment as the collector, so that the
@@ -139,7 +162,7 @@ export function createScanHost({
     host.lingering.unref();
   }
 
-  function ask(kind, env, payload, events) {
+  function ask(kind, env, payload, events, timeoutMs) {
     return new Promise((resolve, reject) => {
       const host = current && !current.retired ? current : (current = start());
       clearTimeout(host.lingering);
@@ -167,8 +190,9 @@ export function createScanHost({
   }
 
   // Answers { estimates, ... } as the scan process sent it. `here` reads the
-  // same logs in this process and is used only when no scan process can run.
-  async function scan(kind, env, payload, { events = {}, here } = {}) {
+  // same logs in this process. It is used when no scan process can run, and
+  // for a profile whose results cannot be kept on disk (KEEP_HERE_BYTES).
+  async function scan(kind, env, payload, { events = {}, here, timeoutMs: limit = timeoutMs } = {}) {
     if (closed) throw new Error("The collector is stopping.");
     if (unavailable && here) return here();
     const forwarded = pick(env, SCAN_ENV_KEYS);
@@ -182,7 +206,19 @@ export function createScanHost({
     await before;
     try {
       if (closed) throw new Error("The collector is stopping.");
-      const result = await ask(kind, forwarded, payload, events);
+      if (here && inside.has(key)) {
+        const result = await here();
+        place(key, kind, result);
+        return result;
+      }
+      // Only a scan that can be read here instead is told where to stop.
+      const result = await ask(kind, forwarded, here ? { ...payload, stopAbove: keepHereBytes } : payload, events, limit);
+      if (here) place(key, kind, result);
+      if (here && result.stopped) {
+        const whole = await here();
+        place(key, kind, whole);
+        return whole;
+      }
       lastGood.set(key, { at: now(), result });
       return result;
     } catch (error) {
@@ -235,8 +271,8 @@ export function createScanHost({
 // and the scan process itself, reads in its own process.
 let shared = null;
 
-export function runScansOutside() {
-  shared ??= createScanHost();
+export function runScansOutside(options) {
+  shared ??= createScanHost(options);
   return shared;
 }
 

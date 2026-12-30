@@ -17,12 +17,24 @@ const send = (message) => {
   if (process.connected) process.send(message, () => {});
 };
 
+// Each answer carries unsavedBytes: how much of what was read is in no disk
+// cache, and so would be parsed again by the process after this one. Past
+// stopAbove the scan gives up (stopped), and the collector reads the logs.
+const told = (estimates, { unsavedBytes, stopped }) => ({ estimates, unsavedBytes, ...(stopped ? { stopped } : {}) });
+
+async function local(providerId, env, { options, stopAbove }) {
+  const report = { stopAbove };
+  return told(await estimateLocalCliTokenEstimates(providerId, env, { ...options, report }), report);
+}
+
 const scans = {
-  claude: (env, { now }) => estimateClaudeSessionLogTokenEstimates(env, now).then((estimates) => ({ estimates })),
-  kimi: (env, { options }) => estimateLocalCliTokenEstimates("kimi", env, options).then((estimates) => ({ estimates })),
-  antigravity: (env, { options }) =>
-    estimateLocalCliTokenEstimates("antigravity", env, options).then((estimates) => ({ estimates })),
-  async codex(env, { now, quota: wanted, discovered, claims }, id) {
+  async claude(env, { now, stopAbove }) {
+    const report = { stopAbove };
+    return told(await estimateClaudeSessionLogTokenEstimates(env, now, null, report), report);
+  },
+  kimi: (env, payload) => local("kimi", env, payload),
+  antigravity: (env, payload) => local("antigravity", env, payload),
+  async codex(env, { now, quota: wanted, discovered, claims, stopAbove }, id) {
     if (discovered) env[discoveredCodex] = true;
     // Which sessions an earlier profile has counted is known to the
     // collector alone. It is told what was found here and names what is left.
@@ -37,8 +49,9 @@ const scans = {
     }
     const quota = wanted ? {} : null;
     if (wanted?.preview) quota.onReading = (reading) => send({ id, event: "reading", value: reading });
-    const estimates = await estimateCodexSessionLogTokenEstimates(env, now, quota);
-    return { estimates, latest: quota?.latest };
+    const report = { stopAbove };
+    const estimates = await estimateCodexSessionLogTokenEstimates(env, now, quota, null, report);
+    return { ...told(estimates, report), latest: quota?.latest };
   },
 };
 

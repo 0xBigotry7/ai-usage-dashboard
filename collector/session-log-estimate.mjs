@@ -42,6 +42,9 @@ function beyond(counters, limit) {
 const fileCaches = new Map();
 const readOnce = sharedFileReader();
 const savedMonthly = new WeakSet();
+// Weekly results that are also in the disk cache. One that is only in memory
+// is parsed again in full by every process that starts without it.
+const onDisk = new WeakSet();
 let lastScanFiles = 0;
 let lastScanHits = 0;
 let lastScanMisses = 0;
@@ -767,6 +770,10 @@ export async function estimateCodexSessionLogTokenEstimates(
   now = Date.now(),
   quota = null,
   league = null,
+  // Filled with unsavedBytes: the size of the logs read whose result is in
+  // memory only, which a new process would have to parse again. A scan given
+  // stopAbove ends without a result once it passes that much, and sets stopped.
+  report = null,
 ) {
   const skipEstimates = /^(?:0|false|off|no)$/i.test((env.USAGE_HUB_CODEX_LOG_ESTIMATE || "").trim());
   if (!quota && skipEstimates) return [];
@@ -774,7 +781,10 @@ export async function estimateCodexSessionLogTokenEstimates(
   // found on the way, and the sessions another profile has already counted,
   // pass between the two as the scan goes.
   if (!league && scansRunOutside()) {
-    const here = async () => ({ estimates: await scanProfile(env, now, quota, league, skipEstimates) });
+    const here = async () => {
+      const seen = {};
+      return { estimates: await scanProfile(env, now, quota, league, skipEstimates, seen), ...seen };
+    };
     const claim = env[claimCodexRollouts];
     const result = await scanOutside("codex", env, {
       now,
@@ -795,10 +805,10 @@ export async function estimateCodexSessionLogTokenEstimates(
     if (quota && result.latest) quota.latest = result.latest;
     return result.estimates;
   }
-  return scanProfile(env, now, quota, league, skipEstimates);
+  return scanProfile(env, now, quota, league, skipEstimates, report);
 }
 
-async function scanProfile(env, now, quota, league, skipEstimates) {
+async function scanProfile(env, now, quota, league, skipEstimates, report) {
   const fallbackSinceMs = league?.since ?? now - WEEK_SECONDS * 1000;
   const codexHome = env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
   const records = [];
@@ -875,6 +885,7 @@ async function scanProfile(env, now, quota, league, skipEstimates) {
     ? await boardCodexLogCache(env, codexHome, pathsByRollout) : null;
   const monthKeys = new Set();
   let prune = !fileCache.size;
+  let unsavedBytes = 0;
   const readRollouts = new Set();
   const visitedPaths = new Set();
   while (pendingPaths.length) {
@@ -891,7 +902,10 @@ async function scanProfile(env, now, quota, league, skipEstimates) {
       // active again, recover the model name and quota events from the source.
       const older = month && metadata.mtimeMs < now - WEEK_SECONDS * 1000;
       if (!cached && older && board) cached = await board.load(name, rolloutId);
-      if (!cached) cached = await disk?.load(name, rolloutId);
+      if (!cached) {
+        cached = await disk?.load(name, rolloutId);
+        if (cached) onDisk.add(cached);
+      }
       if (!cached && older) {
         cached = await month.load(name, rolloutId);
         if (cached) {
@@ -920,10 +934,16 @@ async function scanProfile(env, now, quota, league, skipEstimates) {
         });
         result = parsed.result;
         cached = parsed.entry;
-        if (cached && !league) await disk?.save(name, cached);
+        if (cached && !league && await disk?.save(name, cached)) onDisk.add(cached);
       }
       if (cached) {
         fileCache.set(path, cached);
+        if (!onDisk.has(cached)) unsavedBytes += metadata.size;
+        if (unsavedBytes > report?.stopAbove) {
+          report.unsavedBytes = unsavedBytes;
+          report.stopped = true;
+          return [];
+        }
         if (older && board) await board.save(name, cached);
         if (older && league.dashboardMonth) {
           monthKeys.add(name);
@@ -995,6 +1015,7 @@ async function scanProfile(env, now, quota, league, skipEstimates) {
     await board.prune(keep.map(sessionName));
   }
   lastScanFiles = fileCache.size;
+  if (report) report.unsavedBytes = unsavedBytes;
   if (skipEstimates) return [];
   const firstRecordByRollout = new Map();
   for (const record of records) {
