@@ -1,36 +1,25 @@
-import { boardSources, day } from '../stats.mjs';
+import { day } from '../stats.mjs';
 
-// Only a completed scan from the owning host is eligible. Never derive
-// automatic scores from the visible period, a profile or a combined import.
-export function localCounters(input,now=Date.now()) {
-  const {circleReady, circleScannedAt:at, rows} = input;
-  const date=day(now);
-  if(circleReady!==true || input.scanned!==true || input.loading || input.partial ||
-    input.sample || input.card || !Number.isFinite(at) || at>now+5000 || now-at>90000 ||
-    day(at)!==date || !Array.isArray(rows) || !rows.length) return;
-  let today=0,month=0;
-  const dates=new Set();
-  for(const row of rows){
-    if(!row || typeof row.source!=='string' || !Object.hasOwn(boardSources,row.source) || row.device!=='local' ||
-        !Number.isSafeInteger(row.total) || row.total<0 || typeof row.date!=='string' || !/^\d{4}-\d\d-\d\d$/.test(row.date) ||
-        row.date>date) return;
-    if(!dates.has(row.date)){
-      const time=Date.parse(row.date);
-      if(!Number.isFinite(time) || day(time)!==row.date)return;
-      dates.add(row.date);
-    }
-    if(row.date.startsWith(date.slice(0,7)))month+=row.total;
-    if(row.date===date)today+=row.total;
-  }
-  return {date,today,month};
-}
-
+// Only the collector can supply the two device totals. Historical reports,
+// imports, previews and individual rows never enter this path.
 export function liveScores(counts,now=Date.now()){
   if(!counts || counts.date!==day(now))return;
   const {date,today,month}=counts;
   if(![today,month].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e13) || today>month)return;
-  return [{period:date,thousands:Math.floor(today/1000)},
-    {period:date.slice(0,7),thousands:Math.floor(month/1000)}].filter(x=>x.thousands>0);
+  return [{period:date,tokens:today},{period:date.slice(0,7),tokens:month}];
+}
+
+export async function overview(){
+  const response=await fetch('../overview',{method:'POST',headers:{'X-League-Local':'scan'},
+    cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)});
+  if(response.status===204)return;
+  if(!response.ok)throw Object.assign(Error('Overview unavailable'),{policy:response.status===403});
+  const data=await response.json();
+  const now=Date.now();
+  if(!liveScores(data,now) || !Number.isSafeInteger(data.at) || data.at>now+5000 ||
+     now-data.at>90000 || day(data.at)!==data.date || typeof data.partial!=='boolean')return;
+  const {date,today,month,partial,at}=data;
+  return {date,today,month,partial,at};
 }
 
 export const isLive=(id,room)=>/^[a-f0-9]{32}$/.test(id) && room?.live===true &&
@@ -85,7 +74,7 @@ export function liveSender({rooms, send, changed=()=>{}, now=Date.now, allowed=(
   }
   async function drain(){
     while(queued && !stopped){
-      const {counts}=queued;
+      const {counts,reason}=queued;
       queued=undefined;
       const scores=liveScores(counts,now());
       const all=rooms();
@@ -94,7 +83,7 @@ export function liveSender({rooms, send, changed=()=>{}, now=Date.now, allowed=(
         if(stopped || queued || !allowed())break;
         if(!isLive(id,room))continue;
         if(!scores?.length){
-          mark(id,{phase:scores?'small':'waiting'});
+          mark(id,{phase:reason});
           continue;
         }
         try{
@@ -111,9 +100,9 @@ export function liveSender({rooms, send, changed=()=>{}, now=Date.now, allowed=(
     receipts.delete(id);
     states.delete(id);
   }
-  function update(counts){
+  function update(counts,reason='waiting'){
     if(stopped)return Promise.resolve();
-    queued={counts};
+    queued={counts,reason};
     if(!running)running=Promise.resolve().then(drain).finally(()=>{
       running=undefined;
       if(queued && !stopped)return update(queued.counts);

@@ -87,19 +87,30 @@ export function validEntry(body,now) {
 // accept arbitrary ranges, a history, model splits or a lower privacy minimum.
 function validLive(body,today,month) {
   if (!exact(body,'scores') || !Array.isArray(body.scores) || !between(body.scores.length,2)) return false;
+  // Each batch uses one scale. A completed local scan can legitimately
+  // contain no usage today, even if the member has used tokens this month.
+  const precise=exact(body.scores[0],'period,tokens');
   const totals=new Map();
   for(const score of body.scores){
-    if(!exact(score,'period,thousands') || !between(score.thousands,1e10) ||
+    if(!exact(score,precise?'period,tokens':'period,thousands') ||
        (score.period!==today && score.period!==month) || totals.has(score.period)) return false;
-    totals.set(score.period,score.thousands);
+    if(precise ? !Number.isSafeInteger(score.tokens) || score.tokens<0 || score.tokens>1e13
+               : !between(score.thousands,1e10)) return false;
+    totals.set(score.period,precise?score.tokens:score.thousands);
   }
   return totals.size===1 || totals.get(month)>=totals.get(today);
 }
 
+// Old scores are in whole thousands. The original D1 column requires a
+// positive integer, so it is only a storage placeholder below 1,000 tokens.
+// Compare in tokens throughout and never expose that placeholder.
+const storedTokens = prefix =>
+  `COALESCE(json_extract(${prefix}dimensions,'$.tokens'),${prefix}thousands*1000)`;
+const privateLive = {live:true,exactTotals:true};
+
 // One D1 transaction keeps retries, delayed reports and concurrent manual
 // submissions from clobbering one another. Never convert a reviewed score.
 async function saveLive(db,room,owner,scores,now,today,month) {
-  const dimensions=JSON.stringify({models:{},agents:{},minimum:circleMinimum,live:true});
   const statements=[
     db.prepare(`DELETE FROM league_results WHERE room=? AND member=?
       AND period<? AND period<>? AND json_extract(dimensions,'$.live')=1`).bind(room,owner,today,month)
@@ -109,25 +120,30 @@ async function saveLive(db,room,owner,scores,now,today,month) {
     const score=scores.find(item=>item.period===period);
     if(!score) continue;
     const monthly=period===month;
+    const tokens=score.tokens ?? score.thousands*1000;
+    const thousands=Math.max(1,Math.floor(tokens/1000));
+    const dimensions=JSON.stringify({models:{},agents:{},minimum:circleMinimum,live:true,tokens:score.tokens});
     statements.push(db.prepare(`INSERT INTO league_results(room,member,period,thousands,dimensions,updated)
       SELECT ?1,?2,?3,?4,?5,?6
       WHERE (SELECT COUNT(*) FROM league_results WHERE room=?1 AND member=?2 AND period<>?3)<${windows}
         AND NOT EXISTS (SELECT 1 FROM league_results WHERE room=?1 AND member=?2
-          AND period=?7 AND json_extract(dimensions,'$.live')=1 AND thousands ${monthly?'>':'<'} ?4)
+          AND period=?7 AND json_extract(dimensions,'$.live')=1 AND ${storedTokens('')} ${monthly?'>':'<'} ?8)
       ON CONFLICT(room,member,period) DO UPDATE
-      SET thousands=excluded.thousands, updated=excluded.updated
+      SET thousands=excluded.thousands, dimensions=excluded.dimensions, updated=excluded.updated
       WHERE json_extract(league_results.dimensions,'$.live')=1
-        AND excluded.thousands>league_results.thousands`)
-      .bind(room,owner,period,score.thousands,dimensions,now,monthly?today:month));
+        AND (?8>${storedTokens('league_results.')} OR
+          (?8=${storedTokens('league_results.')} AND json_extract(league_results.dimensions,'$.tokens') IS NULL
+            AND json_extract(excluded.dimensions,'$.tokens') IS NOT NULL))`)
+      .bind(room,owner,period,thousands,dimensions,now,monthly?today:month,tokens));
   }
-  statements.push(db.prepare(`SELECT period,thousands,json_extract(dimensions,'$.live') AS live
+  statements.push(db.prepare(`SELECT period,${storedTokens('')} AS tokens,json_extract(dimensions,'$.live') AS live
     FROM league_results WHERE room=? AND member=? AND period IN (?,?)`).bind(room,owner,today,month));
   const rows=(await db.batch(statements)).at(-1).results;
   const accepted=[],skipped=[],manual=[];
   for(const score of scores){
     const row=rows.find(item=>item.period===score.period);
     if(row && !row.live) manual.push(score.period);
-    (row?.live && row.thousands===score.thousands ? accepted : skipped).push(score.period);
+    (row?.live && row.tokens===(score.tokens ?? score.thousands*1000) ? accepted : skipped).push(score.period);
   }
   return {ok:true,accepted,skipped,manual};
 }
@@ -170,10 +186,20 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     // Automatic counters must never turn into a queryable series of old days.
     // Hide expired rows immediately, even for clients that never report again.
     const visible=period===today || period===month ? '' : " AND json_extract(s.dimensions,'$.live') IS NOT 1";
-    if(pub) info.groups=(await q('SELECT r.title AS name,COUNT(*) AS users,SUM(s.thousands) AS thousands FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=?'+visible+' GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100',period).all()).results;
+    // Public listings only sum whole thousands per participant. Small
+    // private remainders must never be combined into an extra thousand.
+    if(pub) info.groups=(await q(`SELECT r.title AS name,COUNT(*) AS users,
+        SUM(CAST(${storedTokens('s.')}/1000 AS INTEGER)) AS thousands
+      FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=?${visible}
+      GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100`,period).all()).results;
     const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?'+(pub?'':visible);
-    const parsed=row=>({...row,dimensions:JSON.parse(row.dimensions)});
-    const ranked=async()=> (await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
+    const parsed=row=>{
+      const dimensions=JSON.parse(row.dimensions);
+      const tokens=!pub && dimensions.live ? dimensions.tokens : undefined;
+      return {...row,dimensions,...(tokens!==undefined ? {tokens,thousands:Math.floor(tokens/1000)} : {})};
+    };
+    const order=pub?'s.thousands':storedTokens('s.');
+    const ranked=async()=> (await q(scores+' ORDER BY '+order+' DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
     let size,rows;
     if(pub){
       info.minimum=publicMinimum;
@@ -184,7 +210,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       // exactly the rows we will return, even if someone withdraws mid-read.
       rows=await ranked();
       size=rows.length;
-      info.live=true;
+      Object.assign(info,privateLive);
       info.scoreMinimum=circleMinimum;
       // Old submissions promised a three-score audience threshold. Only a
       // replacement reviewed under the new rule can lower it for that score.
@@ -193,9 +219,11 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     if(rows.length<info.minimum){
       const own=pub && me ? await q(scores+' AND s.member=?',room,period,owner).first()
         : rows.find(row=>row.alias===me?.alias);
-      return reply({...info,limited:true,size,...(me ? {thousands:own?.thousands??null} : {})});
+      return reply({...info,limited:true,size,...(me ? {thousands:own?.thousands??null} : {}),
+        ...(own?.tokens!==undefined ? {tokens:own.tokens} : {})});
     }
-    const entry=({alias,thousands,dimensions:{history}})=>({name:alias,thousands,...(history ? {history} : {})});
+    const entry=({alias,thousands,tokens,dimensions:{history}})=>({name:alias,thousands,
+      ...(tokens!==undefined ? {tokens} : {}),...(history ? {history} : {})});
     const humans=rows.map(entry);
     // A longer board shows its top, and a member below it still finds the own row.
     if(me && size>page && !rows.some(x=>x.alias===me.alias)) {
@@ -222,7 +250,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       q('INSERT INTO league_rooms(id,title,owner,listed,created) VALUES(?,?,?,?,?)',room,body.title,owner,Number(body.listed),now),
       q('INSERT INTO league_members VALUES(?,?,?,?)',room,owner,body.alias,now)
     ]);
-    return reply({ok:true,live:true});
+    return reply({ok:true,...privateLive});
   }
   if(action==='preview') {
     if(pub || !exact(body,'code') || !token(body.code)) return answer('Invalid invitation');
@@ -231,7 +259,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   }
   if(action==='join') {
     if(!named(body.alias) || !exact(body,pub?'alias':'alias,code') || !(pub || token(body.code))) return answer('Invalid nickname or invitation');
-    const joinedReply=pub ? {ok:true} : {ok:true,live:true};
+    const joinedReply=pub ? {ok:true} : {ok:true,...privateLive};
     if(await member()) return reply(joinedReply);
     if(!await allowed(body.alias)) return answer('Name not allowed',422);
     const args=[owner,body.alias,now,room];

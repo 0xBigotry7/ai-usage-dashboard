@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  isLive, liveScores, liveSender, localCounters, serialize,
+  isLive, liveScores, liveSender, overview, serialize,
 } from '../collector/league/atlas/circle-live.mjs';
 
 const date='2026-03-13',month='2026-03',now=Date.parse(date+'T12:00:00Z');
 const id='a'.repeat(32),second='b'.repeat(32),key='c'.repeat(64);
 const member={live:true,key};
-const row={source:'codex',device:'local',date,total:1999};
-const scan={circleReady:true,scanned:true,circleScannedAt:now,rows:[row]};
 const counts=(today=1000)=>({date,today,month:today+5000});
 const ack=({scores})=>({ok:true,accepted:scores.map(x=>x.period),skipped:[],manual:[]});
 
@@ -36,36 +34,34 @@ function client(t,options={}){
   return {...sender,rooms,requests,advance:ms=>{clock+=ms;},allow:value=>{enabled=value;}};
 }
 
-test('Only current, complete local rows contribute, rounded after summing a UTC period',()=>{
-  const input={...scan,previewRows:[{...row,total:900000}],rows:[
-    {...row,key:'session',model:'private-name',cache:999,output:12},
-    {...row,source:'grok',total:2},
-    {...row,source:'zcode',date:'2026-03-01',total:1001},
-    {...row,source:'kimi',date:'2026-02-28',total:600000},
-  ]};
-  const result=localCounters(input,now);
-  assert.deepEqual(result,{date,today:2001,month:3002});
-  assert.deepEqual(liveScores(result,now),[{period:date,thousands:2},{period:month,thousands:3}]);
+test('Overview accepts only fresh UTC device totals, with partial coverage and no detail',async t=>{
+  t.mock.method(Date,'now',()=>now);
+  const sample={date,today:91,month:1703,partial:true,at:now};
+  let result=Response.json({...sample,rows:[{model:'ignored'}]});
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'../overview');
+    assert.equal(options.method,'POST');
+    assert.equal(options.body,undefined);
+    assert.equal(options.headers['X-League-Local'],'scan');
+    return result;
+  });
+  assert.deepEqual(await overview(),sample);
   for(const change of [
-    {circleReady:false},{circleReady:1},{scanned:false},{loading:true},{sample:true},
-    {card:{}},{partial:true},{rows:[]},{rows:null},{circleScannedAt:undefined},
-    {circleScannedAt:now-90001},{circleScannedAt:now+5001}
-  ])assert.equal(localCounters({...input,...change},now),undefined,JSON.stringify(change));
-  const midnight=Date.parse(date+'T00:00:00Z');
-  assert.equal(localCounters({...scan,circleScannedAt:midnight-1},midnight),undefined);
-  for(const invalid of [
-    {source:'custom'},{source:'constructor'},{source:['codex']},{device:'Import 1'},
-    {device:''},{device:undefined},{date:'2026-03-14'},{date:'2026-03-00'},
-    {date:[date]},{total:-1},{total:NaN},{total:1.2},{total:'1000'},{total:2**53}
+    {date:'2026-03-12'},{today:9999},{month:-1},{today:'1'},{partial:undefined},
+    {at:now-90001},{at:now+5001},{at:null},{at:NaN}
   ]){
-    const rows=[row,{...row,...invalid}];
-    assert.equal(localCounters({...scan,rows},now),undefined,JSON.stringify(invalid));
+    result=Response.json({...sample,...change});
+    assert.equal(await overview(),undefined);
   }
+  result=new Response(null,{status:204});
+  assert.equal(await overview(),undefined);
+  result=new Response(null,{status:403});
+  await assert.rejects(overview(),{policy:true});
 });
 
-test('Live reports omit sub-thousand periods and reject stale or inconsistent totals',()=>{
-  assert.deepEqual(liveScores(counts(999),now),[{period:month,thousands:5}]);
-  assert.deepEqual(liveScores({date,today:0,month:999},now),[]);
+test('Exact live reports include sub-thousand and zero totals and reject inconsistent readings',()=>{
+  assert.deepEqual(liveScores(counts(999),now),[{period:date,tokens:999},{period:month,tokens:5999}]);
+  assert.deepEqual(liveScores({date,today:0,month:0},now),[{period:date,tokens:0},{period:month,tokens:0}]);
   for(const change of [
     {date:'2026-03-12'},{month:999},{today:-1},{month:1e13+1},{today:'1000'},{month:1.5}
   ])assert.equal(liveScores({...counts(),...change},now),undefined);
@@ -74,21 +70,19 @@ test('Live reports omit sub-thousand periods and reject stale or inconsistent to
   for(const invalid of ['open','',id+'1',id.toUpperCase()])assert.equal(isLive(invalid,member),false);
 });
 
-test('Only enabled private memberships send totals, once per rounded value and credential',async t=>{
+test('Only enabled private memberships send totals, once per exact value and credential',async t=>{
   const c=client(t);
   Object.assign(c.rooms,{open:member,[second]:{key},['f'.repeat(32)]:{...member,pending:true}});
   await c.update();
   assert.equal(c.status(id).phase,'waiting');
-  await c.update({date,today:0,month:0});
-  assert.equal(c.status(id).phase,'small');
   c.allow(false);
   await c.update(counts());
   assert.equal(c.requests.length,0);
   c.allow(true);
   await c.update({...counts(),history:{[date]:1},models:{other:6},agents:{codex:6}});
-  await c.update(counts(1999));
+  await c.update(counts(1000));
   assert.equal(c.requests.length,1);
-  assert.deepEqual(c.requests[0].body,{scores:[{period:date,thousands:1},{period:month,thousands:6}]});
+  assert.deepEqual(c.requests[0].body,{scores:[{period:date,tokens:1000},{period:month,tokens:6000}]});
   assert.equal(c.requests[0].room,id);
   assert.equal(c.requests[0].credential,key);
   assert.equal(c.status(id).phase,'synced');
@@ -116,7 +110,7 @@ test('While one update is in flight only the newest completed scan is retained',
   assert.equal(c.requests.length,1);
   release.resolve();
   await Promise.all([pending,middle,last]);
-  assert.deepEqual(c.requests.map(x=>x.body.scores[0].thousands),[1,3]);
+  assert.deepEqual(c.requests.map(x=>x.body.scores[0].tokens),[1000,3000]);
   await c.update(counts(3000));
   assert.equal(c.requests.length,2);
 });
@@ -134,7 +128,7 @@ test('A fresh scan supersedes a writer waiting for the shared lock',async t=>{
   const latest=c.update(counts(3000));
   release.resolve();
   await Promise.all([pending,latest]);
-  assert.deepEqual(c.requests.map(x=>x.body.scores[0].thousands),[3]);
+  assert.deepEqual(c.requests.map(x=>x.body.scores[0].tokens),[3000]);
   assert.equal(await serialize(id,()=>42),42);
   assert.ok(held.length>=2 && held.every(name=>name==='burnboard/live/'+id));
 });
@@ -240,7 +234,7 @@ test('One rate limit cools down all circles without dropping their next update',
   c.advance(1);
   await c.update(counts(5000));
   assert.deepEqual(c.requests.map(r=>r.room),[id,id,second]);
-  assert.deepEqual(c.requests.map(r=>r.body.scores[0].thousands),[1,5,5]);
+  assert.deepEqual(c.requests.map(r=>r.body.scores[0].tokens),[1000,5000,5000]);
 });
 
 test('A denied cross-window lock never falls back to an uncoordinated write',async t=>{

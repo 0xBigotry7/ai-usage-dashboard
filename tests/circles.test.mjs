@@ -363,9 +363,15 @@ async function circlesPage(t,{rooms={},range='month'}={}){
   const el=(parent,tag,text,cls)=>{const piece=new Piece(tag,text);piece.className=cls;parent.append(piece);return piece;};
   const page={root:new Piece('main'),boards:[],sent:[],saved:()=>JSON.parse(store.get('league/circles/v1'))};
   page.policy = { feeds: true, cloud: true };
+  const date=new Date().toISOString().slice(0,10);
+  page.overview={date,at:Date.now(),today:1501280,month:1501280,partial:true};
   page.answer = answer => {
     globalThis.fetch = async (url, options) => {
       if (url === '../network') return Response.json(page.policy);
+      if (url === '../overview') {
+        if(!page.policy.cloud)return new Response(null,{status:403});
+        return page.overview?Response.json(page.overview):new Response(null,{status:204});
+      }
       page.sent.push({url, ...options});
       return answer();
     };
@@ -391,8 +397,8 @@ async function livePage(t,rooms={}){
   doc.querySelector=()=>null;
   Object.assign(globalThis,{window:win,document:doc});
   const now=Date.now(), date=new Date(now).toISOString().slice(0,10);
-  const input={scanned:true,circleReady:true,circleScannedAt:now,rows:[
-    {date,device:'local',source:'codex',model:'never-sent',total:1501280}
+  const input={scanned:false,partial:true,circleEnabled:true,rows:[
+    {date,device:'local',source:'codex',model:'never-sent',total:3456000000}
   ]};
   const messages=[];
   const circles=watchCircles(input,{native:{postMessage:v=>messages.push(v)}},()=>{});
@@ -425,11 +431,39 @@ test('Creating or accepting a private invitation ranks immediately, with no seco
       assert.equal(room.live,true);
       assert.equal(room.pending,undefined);
       assert.deepEqual(page.sent.slice(-2).map(x=>x.url.split('/').at(-1)),[action,'live']);
-      assert.deepEqual(JSON.parse(page.sent.at(-1).body),{scores:periods.map(period=>({period,thousands:1501}))});
+      assert.deepEqual(JSON.parse(page.sent.at(-1).body),{scores:periods.map(period=>({period,tokens:1501280}))});
       assert.equal(page.circles.status(id).phase,'synced');
       assert.deepEqual(page.messages,['circles-off','circles-on']);
     });
   }
+});
+
+test('A cold overview retries, reuses existing totals and never reads logs or imported rows',async t=>{
+  const id='e'.repeat(32),key='c'.repeat(64);
+  const page=await livePage(t,{[id]:{title:'Test',key}});
+  const sample=page.overview;
+  page.overview=null;
+  page.answer(()=>{
+    const {url}=page.sent.at(-1);
+    if(url.endsWith('/live'))return Response.json({ok:true,accepted:[page.date,page.date.slice(0,7)],skipped:[]});
+    return Response.json({title:'Test',alias:'Ada',members:2,minimum:2,live:true,limited:true,size:1,tokens:0,thousands:0});
+  });
+  await page.open();
+  await page.press('Enable automatic ranking');
+  await page.circles.receive();
+  assert.equal(page.circles.status(id).phase,'waiting');
+  assert.ok(page.root.find('Waiting for their device'));
+  page.overview={...sample,today:0,month:12};
+  page.input.loading=true;
+  page.input.rows.push({total:3456000000,device:'Imported'});
+  await page.circles.receive();
+  const puts=()=>page.sent.filter(x=>x.method==='PUT');
+  assert.deepEqual(puts().map(x=>JSON.parse(x.body)),[{scores:[{period:page.date,tokens:0},{period:page.date.slice(0,7),tokens:12}]}]);
+  assert.ok(page.sent.every(x=>x.url.includes('/board?')||x.url.endsWith('/live')));
+  page.input.circleEnabled=false;
+  page.overview.month=13;
+  await page.circles.receive();
+  assert.equal(puts().length,1);
 });
 
 test('Older memberships can opt in, follow a peer, pause, resume and withdraw without a repost',async t=>{
@@ -458,7 +492,7 @@ test('Older memberships can opt in, follow a peer, pause, resume and withdraw wi
   assert.equal(page.root.find('Review my score'),undefined);
   await page.press('Pause updates');
   assert.equal(page.saved()[id].live,false);
-  page.input.rows=[{...page.input.rows[0],total:2111000}];
+  page.overview.today=page.overview.month=2111000;
   await page.circles.receive();
   assert.equal(page.sent.filter(x=>x.method==='PUT').length,1);
   await page.press('Resume updates');
@@ -491,6 +525,41 @@ test('Revoking cloud permission keeps the last visible standings, with no key se
   assert.equal(page.sent.length,prior);
 });
 
+test('A private circle adapts to both membership and active scores without breaking ties',async t=>{
+  const id='a'.repeat(32);
+  const page=await circlesPage(t,{rooms:{[id]:{title:'Alpha',key:'b'.repeat(64),live:true}}});
+  async function view(members,totals,alias='Ada'){
+    const humans=totals.map((thousands,i)=>({thousands,name:['Kai','Mo','Ada','Lou','Tao'][i]}));
+    page.answer(json({title:'Alpha',members,alias,humans,live:true,minimum:2,size:humans.length}));
+    page.root.replaceChildren();
+    page.boards=[];
+    await page.open();
+    return cls=>page.root.all().find(el=>el.className===cls);
+  }
+  const duo=await view(2,[50,40],'Mo');
+  assert.ok(duo('circle-duel'));
+  assert.equal(page.boards.length,0);
+  const incomplete=await view(5,[50,40],'Mo');
+  assert.ok(!incomplete('circle-duel')&&!incomplete('circle-podium'));
+  assert.equal(page.boards[0].length,2);
+  const three=await view(3,[50,40,30]);
+  assert.equal(three('circle-podium').children.length,3);
+  assert.ok(three('circle-position').find('#3 / 3'));
+  assert.equal(page.boards.length,0);
+  const five=await view(5,[50,40,30,20,10],'Tao');
+  assert.ok(five('circle-podium'));
+  assert.ok(five('circle-position').find('#5 / 5'));
+  assert.equal(page.boards[0].length,5);
+  for(const totals of [[50,50,30,20],[50,40,40,20],[50,40,30,30]]){
+    const tie=await view(4,totals);
+    assert.equal(tie('circle-podium'),undefined);
+    assert.equal(page.boards[0].length,4);
+  }
+  const observing=await view(4,[50,40,30],'Lou');
+  assert.ok(observing('circle-podium'));
+  assert.equal(observing('circle-position'),undefined);
+});
+
 test('A recovered join requires the live capability and never promotes a legacy pending key',async t=>{
   const id='e'.repeat(32),key='c'.repeat(64);
   for(const [pending,capable,expected] of [[true,true,true],[true,false,false],[false,true,false]]){
@@ -511,14 +580,14 @@ test('The Mac background page yields to the foreground and rechecks privacy befo
   page.answer(json({ok:true,accepted:[date,date.slice(0,7)],skipped:[]}));
   localStorage.setItem('league/circles/foreground',String(Date.now()));
   assert.equal(await writer.enabled(),false);
-  await writer.update(date,3000,4000);
+  await writer.update();
   localStorage.setItem('league/circles/foreground','0');
   assert.equal(await writer.enabled(),true);
-  await writer.update(date,3000,4000);
-  await writer.update(date,3001,4001);
+  await writer.update();
+  await writer.update();
   page.policy.cloud=false;
   assert.equal(await writer.enabled(),false);
-  await writer.update(date,6000,7000);
+  await writer.update();
   assert.equal(page.sent.length,1);
   assert.ok(page.sent[0].url.endsWith('/live'));
   writer.stop();
@@ -529,12 +598,11 @@ test('A background update stops after a membership refusal, preserving the local
   const id='e'.repeat(32),key='c'.repeat(64);
   const page=await circlesPage(t,{rooms:{[id]:{key,live:true}}});
   const writer=backgroundCircles();
-  const date=new Date().toISOString().slice(0,10);
   page.answer(json({error:'Members only'},403));
-  await writer.update(date,3000,4000);
+  await writer.update();
   assert.equal(await writer.enabled(),false);
   assert.deepEqual(page.saved()[id],{key,live:false});
-  await writer.update(date,4000,5000);
+  await writer.update();
   assert.equal(page.sent.length,1);
   writer.stop();
 });

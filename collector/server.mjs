@@ -11,6 +11,7 @@ import { scheduleLeagueHistoryCheckpoint } from "./league/history.mjs";
 import { accountCards } from "./account-cards.mjs";
 import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { connect } from "node:net";
 import { hostname } from "node:os";
 import { collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
@@ -590,12 +591,15 @@ async function refresh({ forceLocal = false } = {}) {
     const destination = await loadPrivateEnvironment();
     push = networkPolicy().cloud ? destination : null;
     try {
-      desktop = await readDesktopPreferences();
+      const next = await readDesktopPreferences();
+      if (!isDeepStrictEqual(desktop?.sources, next.sources)) readMonth.clearOverview();
+      desktop = next;
     } catch (error) {
       // Nothing is read without the settings. The cards stay as they were,
       // and the snapshot says what has happened: every client reads it, and
       // none reads the log.
       desktop = null;
+      readMonth.clearOverview();
       if (latest.collector.message !== error.message) console.warn(error.message);
       latest = {
         ...latest,
@@ -624,6 +628,14 @@ async function refresh({ forceLocal = false } = {}) {
     );
     // The three-second publication deadline does not end the first scan.
     if (firstRound) void settled.then(() => { firstRound = false; });
+    // A menu-bar-only session may have no cost tile polling. Use the same
+    // per-source promises after a normal round, only while circles are active.
+    const settings = desktop;
+    void settled.then((ok) => {
+      if (ok && desktop === settings && readMonth.requested() && networkPolicy().cloud) {
+        void readLocalMonth(Date.now()).catch(() => {});
+      }
+    });
     let waitTimer;
     const complete = await Promise.race([
       settled,
@@ -820,7 +832,7 @@ const server = createServer(async (request, response) => {
   const method = request.method === "HEAD" ? "GET" : request.method;
   try {
     if (url.pathname === "/league" || url.pathname.startsWith("/league/")) {
-      await serveLeague(request, response, url);
+      await serveLeague(request, response, url, { overview: readMonth.overview });
       return;
     }
     if (url.pathname === "/muse" && (method === "GET" || method === "POST")) {
@@ -1210,6 +1222,7 @@ function reconcilePolicy() {
   if (policy.feeds) tokScale.start();
   else tokScale.stop();
   if (!policy.cloud) {
+    readMonth.clearOverview();
     snapshotUploads.abort();
     snapshotUploads = new AbortController();
     cloudRead.clear();
