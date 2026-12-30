@@ -2220,7 +2220,7 @@ export function mount(data,db,service) {
   }
   function member(x,restore){
     const utc=Object.fromEntries(Object.entries(x.history??{}).map(([d,v])=>[d,v*1000]));
-    enter({name:x.name,score:x.thousands*1000,input:{rows:[],utc,mix:[]},member:true,restore});
+    enter({name:x.name,score:x.tokens??x.thousands*1000,input:{rows:[],utc,mix:[]},member:true,restore});
   }
   function render(restore){
     const refocus=holdFocus(nav,scope,root);

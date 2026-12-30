@@ -14,8 +14,9 @@ struct LeagueExplorer: NSViewRepresentable {
     let previewRows: [LeagueRow]
     /// Opens the choice of tools to read, from the button on an empty page.
     var openReading: () -> Void = {}
-    /// Requests a local reread only. Circle keys and publication stay in Atlas.
-    var refreshCircle: () -> Void = {}
+    // The overview endpoint supplies scores. Report rows, previews and
+    // imported data remain independent of this network permission.
+    var circleEnabled = false
 
     private var themeName: String { Coordinator.themeName(for: colorScheme) }
 
@@ -46,7 +47,8 @@ struct LeagueExplorer: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         let previous = context.coordinator.page
         context.coordinator.page = self
-        if revision != previous.revision || status != previous.status {
+        if revision != previous.revision || status != previous.status ||
+            circleEnabled != previous.circleEnabled || card != previous.card {
             context.coordinator.sendReport(to: view)
         }
         let desiredAppearance: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
@@ -143,18 +145,11 @@ struct LeagueExplorer: NSViewRepresentable {
                 return
             }
             if body == "read" { return page.openReading() }
-            if ready, Self.isAllowedURL(message.frameInfo.request.url) {
-                switch body {
-                case "circles-on", "circles-off":
-                    LeagueReader.setLiveCircles(body == "circles-on")
-                    return
-                case "circle-refresh":
-                    guard let window = view.window, window.isVisible, !window.isMiniaturized,
-                          !view.isHiddenOrHasHiddenAncestor, UserDefaults.standard.bool(forKey: LeagueReader.liveCirclesKey)
-                    else { return }
-                    return page.refreshCircle()
-                default: break
-                }
+            if ready, Self.isAllowedURL(message.frameInfo.request.url),
+               body == "circles-on" || body == "circles-off" {
+                guard body == "circles-off" || (page.circleEnabled && page.card == nil) else { return }
+                LeagueReader.setLiveCircles(body == "circles-on")
+                return
             }
             guard body == "ready" else { return }
             ready = true
@@ -173,24 +168,20 @@ struct LeagueExplorer: NSViewRepresentable {
             ] }
         }
 
-        func reportInput(now: Date = Date()) -> [String: Any] {
+        func reportInput() -> [String: Any] {
             let report = page.report
             let status = page.status
             let preview = status.allowsFirstRows ? Self.rows(page.previewRows) : []
-            let circleReady = status.circleReady && page.previewRows.isEmpty && !report.needsLocalRead(now: now)
             let activeTheme = Self.allowedThemes.contains(lastTheme) ? lastTheme : "dark"
             var input: [String: Any] = [
                 "native": true, "pictures": true, "opensReading": true,
                 "scanned": status.scanned, "loading": status.loading, "initialTab": page.tab,
-                "circleReady": circleReady,
+                "circleEnabled": page.circleEnabled && page.card == nil,
                 "previewSources": status.previewSources, "previewAll": status.previewAll,
                 "previewRows": preview, "rows": Self.rows(report.rows), "partial": report.partial || !preview.isEmpty,
                 "retainedDates": report.retainedDates ?? [], "completeSince": report.reach,
                 "language": page.language, "theme": activeTheme
             ]
-            if circleReady, let lastScan = report.lastScan {
-                input["circleScannedAt"] = lastScan.timeIntervalSince1970 * 1_000
-            }
             if let card = page.card { input["card"] = card }
             return input
         }

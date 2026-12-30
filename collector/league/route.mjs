@@ -24,20 +24,24 @@ import { boardSources as sources, reportModel, day, periods, merge } from './sta
 
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
-  calendar = day,
+  calendar = day, onUsage,
   dashboardMonth = false, retainedBoard = false, only = null,
 } = {}) {
   const rows = new Map();
   const league = {
     dashboardMonth, retainedBoard,
-    since,
+    // The local month and the UTC month can start on different dates.
+    // One pass covers their union. Only the local range is priced below.
+    since: onUsage ? Math.min(since, Date.parse(day(now).slice(0, 7) + '-01')) : since,
     partial: false,
     add(session, ms, raw, total, cache, output, write, reasoning, last, reset, utcKey) {
-      if (ms < since || ms > now) return;
+      if (ms > now) return;
       // The readers of cli-log-parsers.mjs describe each reply here.
       if (only && !only(last)) return;
-      const date = calendar(ms);
       const model = reportModel(raw);
+      onUsage?.(session, ms, model, total);
+      if (ms < since) return;
+      const date = calendar(ms);
       // AGY stores only a digest of a response ID. Preserve the original
       // UTC fingerprint so an upgrade still merges with saved daily counts.
       const key = source === 'antigravity' && calendar === day && /^[a-f0-9]{32}$/.test(utcKey)
@@ -224,7 +228,7 @@ async function handle(req) {
     return undefined;
   }
 }
-export async function serveLeague(req, res, url, { board = tokScale, get = fetch } = {}) {
+export async function serveLeague(req, res, url, { board = tokScale, get = fetch, overview } = {}) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -281,7 +285,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
-  if (!tok && !page && !avatar && !profile && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (!tok && !page && !avatar && !profile && path !== 'overview' && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
@@ -297,6 +301,18 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   )
     return fail(403);
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
+  if (path === 'overview') {
+    if (!cloud) return fail(403);
+    // No paths, scans, provider requests, saved history or imported rows.
+    const snapshot = overview?.();
+    if (!snapshot) {
+      res.writeHead(204);
+      return res.end();
+    }
+    const { date, today, month, partial, at } = snapshot;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ date, today, month, partial, at }));
+  }
   if (path === 'discover') {
     try {
       const found = await discoverLogSources(process.env, await readDesktopPreferences());

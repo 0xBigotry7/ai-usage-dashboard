@@ -1,7 +1,7 @@
 import { writeOn } from './language.mjs';
 import qr from './qr.vendor';
 import { day, label } from '../stats.mjs';
-import { isLive, liveSender, localCounters, serialize } from './circle-live.mjs';
+import { isLive, liveSender, overview, serialize } from './circle-live.mjs';
 const base='https://league-api.sailinglabs.ai';
 const storageKey='league/circles/v1';
 const random=bytes=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -105,7 +105,11 @@ export function backgroundCircles(){
       const policy=await network();
       return policy.cloud===true && active();
     },
-    update(date,today,month){return writer.update({date,today,month});},
+    async update(){
+      if(!active())return;
+      const counts=await overview().catch(()=>undefined);
+      if(active() && counts)await writer.update(counts);
+    },
     stop:writer.stop
   };
 }
@@ -113,9 +117,9 @@ export function backgroundCircles(){
 // One controller per Atlas, not per render. The selected room follows peers
 // independently of the local scan, even when this device has no new usage.
 export function watchCircles(input,host,modeChanged){
-  let active=false,timer,refreshAt=0,nativeFlag,cached;
-  const visible=()=>!document.hidden && !input.card;
-  const writer=liveSender({rooms:savedRooms,send,allowed:visible,changed(id,state){
+  let active=false,timer,nativeFlag,reading,cached;
+  const visible=()=>!document.hidden && !input.card && !input.sample && input.circleEnabled!==false;
+  const writer=liveSender({rooms:savedRooms,send,allowed:()=>active && visible(),changed(id,state){
     controller.onStatus?.(id);
     if(state.phase==='synced')controller.onPoll?.(id);
   }});
@@ -133,23 +137,12 @@ export function watchCircles(input,host,modeChanged){
       }catch{ /* If storage is full the origin lock still serializes writes. */ }
     }
   }
-  function readIfDue(){
-    if(input.loading || Date.now()<refreshAt || document.querySelector('dialog[open]'))return;
-    refreshAt=Date.now()+60000;
-    // The native host checks the current mode itself. A browser also asks
-    // the collector before initiating another scan after privacy changes.
-    if(host.native)host.refresh?.();
-    else void network().then(policy=>{
-      if(policy.cloud===true && active && visible())host.refresh?.();
-    }).catch(()=>{});
-  }
   function tick(){
     if(!visible())return;
     if(active && !enrolled())reconcile();
     if(active){
       beat();
-      readIfDue();
-      if(!input.loading)void receive();
+      void receive();
     }
     controller.onPoll?.();
   }
@@ -157,19 +150,17 @@ export function watchCircles(input,host,modeChanged){
     if(visible() && active)timer??=setInterval(tick,15000);
     else{clearInterval(timer);timer=undefined;}
   }
-  function receive(){
-    if(!active || !visible() || input.loading)return;
-    const at=input.circleScannedAt;
-    // The host replaces rows when it supplies a new report. Polling a peer
-    // must not keep walking a whole retained history on every timer tick.
-    if(!cached || cached.rows!==input.rows || cached.at!==at || !input.circleReady ||
-        input.partial || !input.scanned || input.sample || !cached.counts ||
-        cached.counts.date!==day(Date.now()) || at>Date.now()+5000 || Date.now()-at>90000){
-      cached={rows:input.rows,at,counts:localCounters(input)};
-    }
-    if(cached.counts)refreshAt=Math.max(refreshAt,at+60000);
-    else readIfDue();
-    return writer.update(cached.counts);
+  // Reading this snapshot never starts a log scan. A cold overview becomes
+  // available on the next regular collector round. Share an in-flight read.
+  async function receive(){
+    if(!active || !visible())return;
+    reading??=overview().then(counts=>({counts}),error=>({reason:error.policy?'offline':'error'}))
+      .finally(()=>{reading=undefined;});
+    const {counts,reason}=await reading;
+    if(!active || !visible())return;
+    cached=counts;
+    schedule();
+    return writer.update(counts,reason);
   }
   function reconcile(){
     const next=enrolled();
@@ -182,6 +173,7 @@ export function watchCircles(input,host,modeChanged){
   }
   const controller={
     get active(){return active;},
+    get totals(){return cached;},
     status:writer.status,forget:writer.forget,
     receive,reconcile,
     listen(onPoll,onStatus){
@@ -192,7 +184,6 @@ export function watchCircles(input,host,modeChanged){
   };
   function resume(){
     if(document.hidden){beat();schedule();return;}
-    refreshAt=0;
     reconcile();
     controller.onPoll?.();
   }
@@ -278,7 +269,7 @@ export function manage(api){
   const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,render,valid,circles}=api;
   const today=day(Date.now());
   const livePeriod=r.key===today || r.key===today.slice(0,7);
-  const autoHint=t('When you create or join, members see your alias and your local totals for today and this month in UTC, rounded down to thousands. No daily history or breakdowns are shared automatically.','创建或加入后，圈内成员能看到你的化名、今天和本月的本机总用量（按 UTC 计算，向下取整至千位）。不会自动分享每日历史或分类明细。');
+  const autoHint=t('Joining shares your alias and exact Token totals from this device’s Overview for today and this month (UTC). No daily history or breakdowns are shared automatically.','创建或加入后，圈内成员能看到你的化名，以及本机总览中今天和本月的 Token 总数（UTC）。不会自动分享每日历史或分类明细。');
   let {stats,partial}=api;
   let refreshScore;
   api.updateLocal=(next,incomplete)=>{
@@ -486,7 +477,7 @@ export function manage(api){
     const bar=div(duel,'duel-meter');
     for(const person of [own,next]){
       const track=el(bar,'span');
-      if(track.style)track.style.flexGrow=String(person.value/(own.value+next.value));
+      if(track.style)track.style.flexGrow=String(own.value+next.value ? person.value/(own.value+next.value) : .5);
     }
   }
 
@@ -538,14 +529,13 @@ export function manage(api){
       :state.phase==='error'?t('Could not update. Retrying automatically.','更新失败，正在自动重试。')
       :!livePeriod?t('Today and this month update automatically. Other periods are manual.','今天和本月自动更新，其他时段可手动提交。')
       :state.phase==='sending'?t('Updating…','更新中…')
-      :state.phase==='small'?t('Ranking starts at 1,000 tokens.','用量达到 1,000 Token 即可上榜。')
-      :state.phase!=='synced'?t('Waiting for a complete local report','正在等待本机完整统计')
+      :state.phase!=='synced'?t('Waiting for the next Overview update','等待总览自动更新')
       :state.manual.includes(r.key)?t('Withdraw the previous score to use automatic ranking for this period.','撤回之前手动提交的成绩后，即可恢复本期自动排名。')
       :state.skipped.includes(r.key)?t('Your previous total is higher. It stays on the board.','上次的总量更高，榜单会保留上次的数值。')
-      :!state.accepted.includes(r.key)?t('Ranking starts at 1,000 tokens.','用量达到 1,000 Token 即可上榜。')
       :null);
     statusLine.dataset.live=String(!message);
-    statusLine.textContent=message || t('Live','实时')+' · '+t('Last update','上次更新')+' '+lastRead.toTimeString().slice(0,8);
+    const basis=circles?.totals?.partial?t('Counted so far','已统计'):t('Live','实时');
+    statusLine.textContent=message || basis+' · '+t('Last update','上次更新')+' '+lastRead.toTimeString().slice(0,8);
   }
   function setLive(id,value){
     const latest=load(false)[id];
@@ -564,7 +554,8 @@ export function manage(api){
     if(busy){repeat=true;return;}
     return open(selectedId,true);
   }
-  circles?.listen(poll,id=>{if(valid() && id===selectedId)displayStatus();});
+  let pendingUpdate;
+  circles?.listen(poll,id=>{if(valid() && id===selectedId){displayStatus();pendingUpdate?.();}});
 
   async function open(id,quiet=false){
     const seq=++serial;
@@ -649,16 +640,46 @@ export function manage(api){
         circles?.reconcile();
       },true,automatic&&!remove?t('Withdrawing pauses automatic updates in this circle.','撤回后，这个圈子的自动更新会暂停。'):undefined),'danger');
       act(t('Withdraw this score','撤回本期成绩'),'withdraw',{period:r.key});
-      if(info.limited){
+      pendingUpdate=undefined;
+      const ownTotal=info.tokens??(info.thousands==null?null:info.thousands*1000);
+      if(info.limited && live && info.members===2 && info.minimum===2){
+        const pair=div(board,'circle-duel circle-pending');
+        const left=div(pair,'duel-side');
+        el(left,'b',info.alias);
+        const value=el(left,'strong');
+        const note=el(left,'small');
+        const center=div(pair,'duel-center');
+        if(api.ribbon){
+          const canvas=el(center,'canvas');
+          canvas.setAttribute('aria-hidden','true');
+          api.ribbon(canvas,3);
+        }
+        el(div(center,'duel-gap'),'span',info.size+' / 2');
+        const right=div(pair,'duel-side rival');
+        el(right,'b',info.roster?.find(name=>name!==info.alias)??t('Other member','另一位成员'));
+        el(right,'strong','—');
+        const peerReady=ownTotal===null && info.size===1;
+        el(right,'small',peerReady?t('Synced','已同步'):t('Waiting for their device','等待对方设备同步'));
+        el(board,'small',t('Both devices need the updated app. The comparison appears automatically.','两台设备都需运行支持自动排名的版本。同步后会自动显示对比。'),'duel-help');
+        const drawOwn=()=>{
+          const local=circles?.totals;
+          const n=ownTotal??(r.key===today?local?.today:local?.month);
+          value.textContent=n==null?'—':(api.short??num)(n);
+          note.textContent=n==null?t('Waiting for the next Overview update','等待总览自动更新'):
+            num(n)+' Tokens · '+(ownTotal==null?t('Overview','总览'):t('Synced','已同步'));
+        };
+        pendingUpdate=drawOwn;
+        drawOwn();
+      }else if(info.limited){
         const prog=div(board,'circle-progress');
         const pline=div(prog,'line');
-        el(pline,'strong',live && info.minimum===2?(info.members===1?t('Invite a friend to start comparing.','邀请一位好友，就能开始比较用量。'):!info.thousands?t('Waiting for your usage','等待你的本机用量'):t('Waiting for another member’s usage','等待其他成员的用量')):t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
+        el(pline,'strong',live && info.minimum===2?(info.members===1?t('Invite a friend to start comparing.','邀请一位好友，就能开始比较用量。'):ownTotal===null?t('Waiting for your usage','等待你的本机用量'):t('Waiting for another member’s usage','等待其他成员的用量')):t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
         // A service that has not been updated yet does not say how many scores it holds.
         if(info.size!==undefined){
           el(pline,'small',info.size+' / '+info.minimum);
           const m=el(prog,'meter');m.max=info.minimum;m.value=info.size;
           if(live){
-            if(info.thousands)el(prog,'small',t('Your local total','你的本机总量')+' · '+num(info.thousands*1000)+' Tokens');
+            if(ownTotal!==null)el(prog,'small',t('Your local total','你的本机总量')+' · '+num(ownTotal)+' Tokens');
           }else el(prog,'small',info.thousands?t('Your score has arrived · ','你的成绩已收到 · ')+num(info.thousands*1000):t('No score from you for this period yet.','你还没有提交本期成绩。'));
         }
         if(id!=='open' && info.scoreMinimum===2 && info.minimum===3){
@@ -671,7 +692,7 @@ export function manage(api){
       }else{
         // The member's own entry is a real row of the board: `self` marks it, and
         // it keeps its place and its share. `mine` is for a trial row beside a board.
-        const ranked=(Array.isArray(info.humans)?info.humans:[]).map(x=>({...x,value:x.thousands*1000,self:x.name===info.alias,open:()=>api.member(x,id)}));
+        const ranked=(Array.isArray(info.humans)?info.humans:[]).map(x=>({...x,value:x.tokens??x.thousands*1000,self:x.name===info.alias,open:()=>api.member(x,id)}));
         const own=ranked.find(x=>x.self);
         const pair=supported && info.members===2 && ranked.length===2 && !!own;
         const place=own && (own.place??1+ranked.filter(x=>x.value>own.value).length);

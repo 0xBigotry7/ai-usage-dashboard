@@ -456,7 +456,6 @@ $('demo').onclick = () => {
   render();
 };
 $('clear').onclick = () => {
-  circleScannedAt=0;
   imported = local = empty();deviceNumber=0;
   sample = scanned = false;
   picker.clear();
@@ -486,8 +485,6 @@ function offerSources() {
 // address or link from an external page must never initiate a local scan.
 const embedded = location.hash === '#dashboard' && window.parent !== window;
 let automaticRead = embedded;
-let circleScannedAt=0, circleSelection='', circleRefreshAt=0;
-const selectionKey=()=>JSON.stringify([selectedSources().sort(),$('keepHistory').checked,$('fullHistory').checked]);
 let sourceStorage;
 try { sourceStorage = localStorage; } catch { /* Session only. */ }
 const picker = sourcePicker(sourceInputs.map(input => input.id), sourceStorage);
@@ -542,8 +539,7 @@ $('eraseHistory').onclick = async () => {
       if (res.status !== 204) throw Error();
     }
     // What was read from these tools goes with their history. Imports and the fee stay.
-    circleScannedAt=0;
-    local = { ...local, rows: local.rows.filter((row) => !selected.includes(row.source)) };
+      local = { ...local, rows: local.rows.filter((row) => !selected.includes(row.source)) };
     render();
     put('notice', t('Saved history deleted for #. Read its logs again to rebuild.', '# 已保存的历史已删除。重新读取日志即可重建。').replace('#', names));
   } catch { put('notice', t('Could not delete all selected history.', '未能删除所选的全部历史。')); }
@@ -570,8 +566,6 @@ async function readLogs(automatic = false) {
     headers['X-League-Batch'] = crypto.randomUUID();
     headers['X-League-Sources'] = selected.join(',');
   }
-  circleScannedAt=0;
-  const selection=selectionKey();
   reading = true;
   const opening = automatic && !local.rows.length && !imported.rows.length;
   previewSources = opening && retain ? selected : [];
@@ -623,11 +617,6 @@ async function readLogs(automatic = false) {
     $('focus').value = 'raw';
     sample = false;
     scanned = true;
-    if(!local.partial && !local.retainedDates.length && files.length===Object.keys(completeSince).length &&
-        !Object.values(completeSince).includes(unread) && selection===selectionKey()){
-      circleScannedAt=Date.now();
-      circleSelection=selection;
-    }
     put(
       'notice',
       sentences(!local.rows.length
@@ -994,19 +983,7 @@ window.addEventListener('message', e=>{
       $('explorer').hidden) return;
   if (e.data==='league-read') { matchLanguage(); modal('choose'); return; }
   if (e.data==='league-ready') updateAtlas();
-  if (e.data==='league-circle-refresh') void refreshCircleLogs();
 });
-async function refreshCircleLogs(){
-  // An externally opened address alone cannot start a scan. Discovery may
-  // retry after a failed dashboard launch or a deliberate Open BurnBoard.
-  const allowed=()=>!reading && !automaticRead && !sample && !imported.rows.length &&
-    !document.hidden && !$('explorer').hidden && !$('sheet').open && picker.wantsScan &&
-    (scanned || embedded || history.state?.report);
-  if(!allowed() || checkingSources || Date.now()-circleRefreshAt<60000)return;
-  circleRefreshAt=Date.now();
-  if(!scanned && !await checkSources())return;
-  if(allowed() && selectedSources().length)await readLogs(true);
-}
 function displayRow({date,total,source,model,cache,write,output,reasoning,check}) {
   return {date,total,source,model,cache,write,output,reasoning,check};
 }
@@ -1022,9 +999,7 @@ function updateAtlas() {
     return {...displayRow(x),
       device:originals.get(id(x))===x.total?'local':imports.get(id(x))};
   });
-  const circleReady=!!circleScannedAt && selectionKey()===circleSelection &&
-    !sample && !imported.rows.length && !reading && !automaticRead && !result.partial;
-  target.atlasReceive({rows,circleReady,circleScannedAt,loading:reading || automaticRead,previewSources,previewRows,previewAll,
+  target.atlasReceive({rows,circleEnabled:!sample,loading:reading || automaticRead,previewSources,previewRows,previewAll,
     retainedDates:local.retainedDates,partial:result.partial,since:local.since,
     completeSince:withImports(local.completeSince,imported),scanned,theme:currentTheme()});
 }

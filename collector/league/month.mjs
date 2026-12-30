@@ -6,7 +6,7 @@ import { paidByOpenCodeGo } from '../cli-log-parsers.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { OPENCODE_GO_TOKENS } from '../shared.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
-import { boardSources as sources, merge, priceRow } from './stats.mjs';
+import { boardSources as sources, day, merge, priceRow } from './stats.mjs';
 
 function groupAccounts(providers, desktop, env) {
   const groups = new Map();
@@ -48,9 +48,30 @@ function groupAccounts(providers, desktop, env) {
 // contribute token counts to an export, but cannot justify a payback multiple.
 async function readSource({ id: providerId, source, accounts, only }, scan, now, since, today) {
   const reports = [];
+  const utcStart = Date.parse(day(now).slice(0, 7) + '-01');
+  const midnight = Date.parse(day(now));
+  const seen = new Map();
+  let monthTokens = 0, todayTokens = 0;
   for (const account of accounts) {
+    // Mirror merge() on the UTC day, not the local billing day. A copied
+    // session in another profile contributes only the larger daily count.
+    const counters = new Map();
+    const onUsage = (session, ms, model, total) => {
+      if (ms < utcStart || ms > now) return;
+      const key = Math.floor(ms / 86400000) + '/' + model + '/' + session;
+      const counter = counters.get(key) ?? { today: ms >= midnight, tokens: 0 };
+      counter.tokens += total;
+      counters.set(key, counter);
+    };
     try {
-      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true, only }));
+      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true, onUsage, only }));
+      for (const [key, { tokens, today }] of counters) {
+        const prior = seen.get(key) ?? 0;
+        if (tokens <= prior) continue;
+        seen.set(key, tokens);
+        monthTokens += tokens - prior;
+        if (today) todayTokens += tokens - prior;
+      }
     } catch {
       reports.push({ version: 1, rows: [], partial: true });
     }
@@ -77,14 +98,31 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
     }
     points.set(id, point);
   }
-  return { points: [...points.values()], cost, incomplete };
+  return { points: [...points.values()], cost, incomplete, todayTokens, monthTokens, partial: report.partial };
 }
 
 // Polling the value tile and exporting simultaneously share a scan. A new day,
 // changed settings or new token counts invalidate the corresponding source.
 export function createMonthReader(scan) {
   const cache = new Map();
-  return async function readMonth(providers, desktop, env, now) {
+  let snapshot, demandAt, generation = 0;
+  // The overview is renewed only after the dashboard has checked the source
+  // stamps. A circle poll never refreshes its timestamp or opens a log.
+  readMonth.overview = (now = Date.now()) => {
+    demandAt = now;
+    if (snapshot && snapshot.at <= now && now - snapshot.at <= 90_000 &&
+        snapshot.date === day(now)) return snapshot;
+  };
+  readMonth.requested = (now = Date.now()) => demandAt <= now && now - demandAt < 120_000;
+  readMonth.clearOverview = () => {
+    generation++;
+    snapshot = demandAt = undefined;
+  };
+  return readMonth;
+
+  async function readMonth(providers, desktop, env, now) {
+    const attempt = ++generation;
+    const utc = { date: day(now), today: 0, month: 0, partial: false, at: now };
     const today = toLocalCalendarDate(now);
     const date = new Date(now);
     const since = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
@@ -102,7 +140,7 @@ export function createMonthReader(scan) {
     const usageByProviderUsd = {}, incompleteProviders = [], historyPoints = [];
     for (const value of values) {
       const { id, accounts, only } = value;
-      const stamp = JSON.stringify([today, since, Boolean(only), ...accounts.map(a => a.stamp)]);
+      const stamp = JSON.stringify([today, utc.date, since, Boolean(only), ...accounts.map(a => a.stamp)]);
       let entry = cache.get(id);
       if (entry?.stamp !== stamp || now < entry.at || now - entry.at >= 5 * 60_000) {
         const result = readSource(value, scan, now, since, today);
@@ -110,6 +148,9 @@ export function createMonthReader(scan) {
         cache.set(id, entry);
       }
       const report = await entry.result;
+      utc.today += report.todayTokens;
+      utc.month += report.monthTokens;
+      utc.partial ||= report.partial;
       if (report.incomplete) incompleteProviders.push(id);
       // Include positive priced spend as a conservative lower bound even when a
       // scan had skipped lines or unpriced legacy rows, while still flagging
@@ -117,6 +158,10 @@ export function createMonthReader(scan) {
       if (report.cost > 0) usageByProviderUsd[id] = report.cost;
       for (const point of report.points) historyPoints.push(point);
     }
+    if (attempt === generation) {
+      snapshot = Number.isSafeInteger(utc.today) && Number.isSafeInteger(utc.month) &&
+        utc.month > 0 && utc.today >= 0 && utc.today <= utc.month && utc.month <= 1e13 ? utc : undefined;
+    }
     return { usageByProviderUsd, incompleteProviders, historyPoints };
-  };
+  }
 }

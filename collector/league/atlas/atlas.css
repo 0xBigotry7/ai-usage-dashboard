@@ -976,6 +976,10 @@ h2,.item b,.metric b,.series,.record,.versus,.modelRow,.tools button{overflow-wr
 }
 .circle-duel{display:grid;grid-template-columns:1fr minmax(120px,28%) 1fr;align-items:center;padding:12px clamp(8px,3vw,48px) 18px;font-variant-numeric:tabular-nums;gap:16px}
 .duel-side{min-width:0;display:grid;justify-items:start;gap:4px;color:var(--mint)}
+.circle-pending .duel-side b{color:var(--ink);font-weight:600;font-size:clamp(15px,1.65vw,21px);max-width:100%;overflow-wrap:anywhere}
+.circle-pending .duel-side.rival strong{color:var(--low);font-weight:400}
+.circle-pending .duel-center{grid-row:auto}
+.duel-help{display:block;text-align:center;color:var(--low);padding:0 10px 12px;text-wrap:balance}
 .duel-side.rival{justify-items:end;text-align:end;color:var(--blue)}
 .duel-name{display:flex;gap:10px;align-items:center;max-width:100%}
 .duel-name .circle-badge{font-size:11px;white-space:nowrap}
@@ -999,6 +1003,7 @@ h2,.item b,.metric b,.series,.record,.versus,.modelRow,.tools button{overflow-wr
   .duel-name{gap:5px}
   .duel-name .circle-badge{padding:1px 5px}
   .duel-center{grid-column:1/-1;grid-row:3;min-height:106px}
+  .circle-pending .duel-center{grid-row:2}
   .duel-meter{grid-row:2}
   .duel-meter span{height:5px}
   .circle-sharing small{font-size:12px}
