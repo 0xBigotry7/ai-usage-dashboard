@@ -242,6 +242,25 @@ enum SourceRecovery: Equatable {
     }
 }
 
+// The same for the account a card shows. An extra one keeps its sign-in in a
+// folder of its own; without that folder the command would sign in the default
+// account instead, so there is none.
+func signInCommand(card id: String, status: SourceStatus?, choices: DesktopChoices) -> (command: String, then: String?)? {
+    let source = accountBaseID(id)
+    let key = String(id.dropFirst(source.count + 2))
+    // Fable is read through Claude's sign-in. "local" is the default account
+    // while the source is also read from another computer.
+    if source == "claude-fable" || key == "remote" { return nil }
+    if key.isEmpty || key == "local" { return signInCommand(source, status) }
+    guard let account = choices.sources[source]?.accounts.first(where: { $0.key == key }) else { return nil }
+    let folders = ["USAGE_HUB_CLAUDE_SIGNIN_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"].compactMap { name in
+        account.values[name].flatMap { $0.isEmpty ? nil : SourceStatus.Field(key: name, set: true, from: "app", value: $0) }
+    }
+    guard !folders.isEmpty else { return nil }
+    let own = SourceStatus(id: source, mode: "on", fields: folders + [status?.executable].compactMap { $0 }, version: nil)
+    return signInCommand(source, own)
+}
+
 // The command that signs a command line in, and what to do once it runs.
 func signInCommand(_ id: String, _ status: SourceStatus?) -> (command: String, then: String?)? {
     let binary = status?.executable?.value
@@ -277,6 +296,7 @@ struct SourcesPage: View {
     @ObservedObject private var preferences = DesktopPreferences.shared
     @State private var expanded: String?
     @State private var editing: SourceSetup?
+    // The card of the account whose sign-in steps are open.
     @State private var signingIn: String?
     @State private var width: CGFloat = 0
     private var narrow: Bool { width > 0 && width < 560 }
@@ -373,6 +393,23 @@ struct SourcesPage: View {
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .task { await model.check() }
+        .onChange(of: store.requestedSignIn, initial: true) {
+            guard let card = store.requestedSignIn else { return }
+            store.requestedSignIn = nil
+            // The page has to be in place for the steps to point at its line,
+            // and an app started by the click has no readings yet. Which folder
+            // and program the command names comes with the statuses; an older
+            // collector has none to wait for.
+            Task {
+                for _ in 0..<150 where store.providers.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+                for _ in 0..<40 where model.statuses.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+                try? await Task.sleep(for: .milliseconds(400))
+                // Signed in again since, there is nothing to point at.
+                guard store.providers.first(where: { $0.id == card })?.state == "auth_error" else { return }
+                expanded = nil
+                signingIn = card
+            }
+        }
         .sheet(item: $editing) { source in
             SourceEditor(source: source, choices: keyed.contains(where: { $0.id == source.id })
                          ? keyed.filter { !inUse($0) || $0.id == source.id } : [source],
@@ -504,6 +541,8 @@ struct SourcesPage: View {
         var text: String
         var attention = false
         var fix: Fix?
+        // The card `fix` is for, when it is not the default account's.
+        var card: String?
         // How long ago it was read, for a source that is working.
         var freshness: String?
     }
@@ -511,19 +550,25 @@ struct SourcesPage: View {
     private typealias Fix = SourceRecovery
 
     // How the source is doing, going by all of its accounts on this Mac. An
-    // extra account that needs attention is named; signing in from here would
-    // sign in the default one, so it only offers to check again.
+    // extra account that needs attention is named, and signed in with its own
+    // command; one without a folder of its own can only be checked again.
     private func condition(_ source: SourceSetup) -> Condition {
         let own = condition(source, provider(source))
-        guard !own.attention, mode(source.id) != "off" else { return own }
-        for account in store.providers where account.accountNumber != nil && accountBaseID(account.id) == source.id {
-            var state = condition(source, account)
-            guard state.attention else { continue }
-            state.text = (account.accountAlias ?? "#\(account.accountNumber ?? 0)") + ": " + state.text
-            state.fix = .checkAgain
-            return state
-        }
-        return own
+        guard mode(source.id) != "off" else { return own }
+        let extra = store.providers.filter { $0.accountNumber != nil && $0.id != source.id && accountBaseID($0.id) == source.id }
+        // The account whose sign-in is asked for comes before the default one.
+        if let asked = extra.first(where: { $0.id == signingIn }), let state = trouble(source, asked) { return state }
+        return own.attention ? own : extra.lazy.compactMap { trouble(source, $0) }.first ?? own
+    }
+
+    private func trouble(_ source: SourceSetup, _ account: UsageProvider) -> Condition? {
+        var state = condition(source, account)
+        guard state.attention else { return nil }
+        state.text = (account.accountAlias ?? "#\(account.accountNumber ?? 0)") + ": " + state.text
+        let canSignIn = signInCommand(card: account.id, status: model.statuses[source.id], choices: preferences.choices) != nil
+        state.fix = state.fix == .signIn && canSignIn ? .signIn : .checkAgain
+        state.card = account.id
+        return state
     }
 
     private func provider(_ source: SourceSetup) -> UsageProvider? {
@@ -558,7 +603,7 @@ struct SourcesPage: View {
             let what = provider.balance.map(namedBalance) ?? provider.plan
             return Condition(color: .green, text: ([tr("Working")] + [what].compactMap { $0 }).joined(separator: " · "), freshness: read)
         case "auth_error":
-            return Condition(color: .orange, text: message ?? tr("Sign-in required"), attention: true,
+            return Condition(color: .red, text: message ?? tr("Sign-in required"), attention: true,
                              fix: SourceRecovery(provider.state, provider.sourceKind, cli: isCommandLine))
         case "needs_configuration":
             let fix = SourceRecovery(provider.state, provider.sourceKind, cli: isCommandLine)
@@ -625,7 +670,7 @@ struct SourcesPage: View {
                 }
                 Spacer(minLength: 6)
                 if let update, !narrow { UpdateButton(update: update) }
-                fixButton(state.fix, source: source, status: status)
+                fixButton(state, source: source, status: status)
                 if !source.fields.isEmpty, state.fix != .setUp {
                     Button(tr("Edit…")) { editing = source }.controlSize(.small)
                 }
@@ -650,10 +695,10 @@ struct SourcesPage: View {
         }
     }
 
-    @ViewBuilder private func fixButton(_ fix: Fix?, source: SourceSetup, status: SourceStatus?) -> some View {
-        switch fix {
+    @ViewBuilder private func fixButton(_ state: Condition, source: SourceSetup, status: SourceStatus?) -> some View {
+        switch state.fix {
         case .signIn:
-            signInButton(source, status: status, title: tr("Sign in…"))
+            signInButton(source, card: state.card, status: status, title: tr("Sign in…"))
         case .setUp:
             Button(tr("Set up…")) { editing = source }.controlSize(.small)
         case .checkAgain:
@@ -664,12 +709,17 @@ struct SourcesPage: View {
         }
     }
 
-    private func signInButton(_ source: SourceSetup, status: SourceStatus?, title: String) -> some View {
-        Button(title) { signingIn = source.id }
+    // The steps are those of the account asked for: a notification can be about
+    // another one than the button is.
+    private func signInButton(_ source: SourceSetup, card: String? = nil, status: SourceStatus?, title: String) -> some View {
+        Button(title) { signingIn = card ?? source.id }
             .controlSize(.small)
-            .popover(isPresented: Binding(get: { signingIn == source.id }, set: { if !$0 { signingIn = nil } }), arrowEdge: .bottom) {
-                if let steps = signInCommand(source.id, status) {
-                    SignInSteps(name: source.title, command: steps.command, then: steps.then) {
+            .popover(isPresented: Binding(get: { signingIn.map(accountBaseID) == source.id }, set: { if !$0 { signingIn = nil } }), arrowEdge: .bottom) {
+                let account = store.providers.first { $0.id == signingIn }
+                if let steps = signingIn == source.id ? signInCommand(source.id, status)
+                    : signingIn.flatMap({ signInCommand(card: $0, status: status, choices: preferences.choices) }) {
+                    SignInSteps(name: source.title, account: account?.accountNumber == nil ? nil : account?.name,
+                                command: steps.command, then: steps.then) {
                         signingIn = nil
                         Task { await store.refresh(collect: true); await model.check() }
                     }
@@ -742,7 +792,8 @@ struct SourcesPage: View {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text(event.date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(AppLanguage.current.locale)))
                         .monospacedDigit().foregroundStyle(.secondary)
-                    Circle().fill(event.state == "ready" ? Color.green : event.state == "error" ? Color.red : Color.orange)
+                    Circle().fill(event.state == "ready" ? Color.green
+                        : event.state == "error" || event.state == "auth_error" ? Color.red : Color.orange)
                         .frame(width: 6, height: 6)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(eventSummary(event))
@@ -814,13 +865,15 @@ struct SourcesPage: View {
 // How to sign a command line in, for the user to run in Terminal.
 struct SignInSteps: View {
     let name: String
+    // The account's name, when `name` is one of several of this tool.
+    var account: String?
     let command: String
     let then: String?
     let checkAgain: () -> Void
 
     var body: some View {
         TerminalSteps(
-            title: tr("Sign in to %@ in Terminal", name),
+            title: tr("Sign in to %@ in Terminal", account ?? name),
             explanation: tr("%@ signs itself in; this app never handles the sign-in. Run this, then come back and choose Check Again.", name),
             command: command, then: then, checkAgain: checkAgain
         )

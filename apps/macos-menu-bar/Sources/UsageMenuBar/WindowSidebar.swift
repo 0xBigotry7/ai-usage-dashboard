@@ -204,9 +204,9 @@ struct WindowSidebar: View {
     }
 
     // What is left of a plan's first limit, as on its card; red once any of
-    // its limits reaches the alert line.
+    // its limits reaches the alert line, and while it can't be read.
     private func left(_ provider: UsageProvider) -> (String, Color) {
-        guard provider.state == "ready" else { return ("—", .orange) }
+        guard provider.state == "ready" else { return ("—", alertText) }
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
         let alert = rows.contains { $0.ring.usedPercent >= Double(store.notificationThreshold) }
         return (formatPercent(headlineRemaining(provider)), alert ? alertText : provider.isStale ? warningText : .secondary)

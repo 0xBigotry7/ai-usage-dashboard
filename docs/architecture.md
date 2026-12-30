@@ -314,6 +314,7 @@ in `apps/macos-menu-bar/Sources/UsageMenuBar`:
 | `MarkMotion.swift`, `AppIcon.swift` | The moving marks and the app icon, drawn in code |
 | `Updater.swift` | Checking for a release and installing it |
 | `ToolUpdate.swift` | The mark for a newer version of a command line, and its command |
+| `SignInNotices.swift` | The notification when a sign-in runs out |
 | `DemoData.swift` | The synthetic data behind `--demo` |
 
 `--demo` picks synthetic data before the collector supervisor exists. It can

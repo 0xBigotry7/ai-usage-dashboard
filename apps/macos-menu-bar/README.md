@@ -177,7 +177,7 @@ for how to add one.
 
 | Page | What it sets |
 | --- | --- |
-| General | Language, launch at login, quota alerts (5% to 50% remaining), reset notifications, updates, version, user guide and issue reporting |
+| General | Language, launch at login, quota alerts (5% to 50% remaining), sign-in and reset notifications, updates, version, user guide and issue reporting |
 | Display | Theme, time markers, menu bar icons, notch panel and card order. Expand **Advanced** for card tint, reset bar rotation and widget readings |
 | Sync & Privacy | Network mode, outbound data preview, provider queries, reset news, [BurnBoard](../../docs/league.md) visibility and cloud sync |
 | Sources | What each source reads, how, and whether it is working |
