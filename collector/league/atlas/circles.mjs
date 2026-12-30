@@ -228,9 +228,16 @@ export function manage(api){
   function score(id,room,info,stats){
     const p=modal(t('Review one score','预览单次投稿'));
     el(p,'b',titleOf(id,info.title)+' · '+info.alias);
-    el(p,'p',id==='open'?t('Public alias and rounded total at 20 entries.','满 20 人公开化名与千位取整总量。'):
-      t('Members see your alias and rounded score at 3 entries.','满 3 人后成员可见你的化名和千位取整用量。')+
-      (info.listed?t(' Circle totals will be public.',' 本圈汇总将公开。'):''));
+    // Servers predating two-person boards only accept the original payload.
+    const pair=id!=='open' && info.scoreMinimum===2;
+    if(id==='open'){
+      el(p,'p',t('Public alias and rounded total at 20 entries.','满 20 人公开化名与千位取整总量。'));
+    }else{
+      el(p,'p',pair
+        ?t('Members can see your alias and rounded total once two members submit for the same period.','有 2 人提交本期成绩后，圈内成员可见你的化名和用量（向下取整至千位）。')
+        :t('Members see your alias and rounded score at 3 entries.','满 3 人后成员可见你的化名和千位取整用量。'));
+      if(info.listed)el(p,'p',t('Circle totals are public at three scores.','满三人后公开圈名和总量。'));
+    }
     const daily=field(p,id==='open'
       ?t('Publish daily totals with my alias (last 31 recorded days, rounded down to 1K)','公开化名下最近 31 个记录日的每日用量（向下取整到千）')
       :t('Show members my daily totals under my alias (last 31 recorded days, rounded down to 1K)','向成员分享化名下最近 31 个记录日的每日用量（向下取整到千）'),'', 'checkbox');
@@ -239,6 +246,7 @@ export function manage(api){
     const preview=el(p,'pre');
     const breakdown=rows=>Object.fromEntries(rows.filter(x=>x.value>=1000).map(x=>[x.name,Math.floor(x.value/1000)]));
     const payload=()=>({
+      ...(pair?{minimum:2}:{}),
       ...(daily.checked?{history:Object.fromEntries(stats.days.slice(-31).filter(([,v])=>v>=1000).map(([d,v])=>[d,Math.floor(v/1000)]))}:{}),
       period:r.key,thousands:Math.floor(stats.total/1000),models:detail.checked?breakdown(stats.models):{},agents:detail.checked?breakdown(stats.agents):{}});
     daily.onchange=detail.onchange=()=>preview.textContent=JSON.stringify(payload(),null,2);
@@ -298,6 +306,9 @@ export function manage(api){
           const m=el(prog,'meter');m.max=info.minimum;m.value=info.size;
           el(prog,'small',info.thousands?t('Your score has arrived · ','你的成绩已收到 · ')+num(info.thousands*1000):t('No score from you for this period yet.','你还没有提交本期成绩。'));
         }
+        if(id!=='open' && info.scoreMinimum===2 && info.minimum===3){
+          el(prog,'small',t('Older scores need three entries. Resubmit them with the latest app to rank with two.','旧版提交的成绩仍需满 3 人才展示。用新版重新提交这些成绩，2 人就能看排名。'));
+        }
         if(info.admin&&info.roster?.length){
           const chips=div(prog,'chips');
           for(const name of info.roster)el(chips,'span',name,'chip');
@@ -321,7 +332,12 @@ export function manage(api){
           [...sub.children].forEach((b,i)=>b.setAttribute('aria-pressed',modes[i][0]===k));
           list.replaceChildren();
           const entries=k==='humans'?ranked:(Array.isArray(info[k])?info[k]:[]).map(x=>({...x,value:x.thousands*1000}));
-          if(!entries.length){el(list,'p',t('No optional breakdowns yet.','尚无分类汇总。'));return;}
+          if(!entries.length){
+            el(list,'p',id!=='open' && k!=='humans' && info.size<3
+              ?t('Each model or tool needs three contributors.','同一模型或工具需至少 3 人提交后才显示汇总。')
+              :t('No optional breakdowns yet.','尚无分类汇总。'));
+            return;
+          }
           if(standings)standings(list,entries,t,k,{},entries);
           else table(list,entries,t);
         };
@@ -399,7 +415,7 @@ export function manage(api){
   const c1=div(launch,'circle-launch-card');
   const c1Top=div(c1);
   el(c1Top,'h3',t('Create a private circle','创建私人圈子'));
-  el(c1Top,'p',t('Start an invite-only leaderboard for your team or friends. Individual scores unlock at 3 entries.','为团队或好友建立邀请制榜单，满 3 份成绩后解锁排名。'));
+  el(c1Top,'p',t('Invite a friend. Submit scores for the same period to see both ranks.','邀请一位好友，两人提交同一周期的成绩后就能看排名。'));
   btn(c1,t('Create circle','创建圈子'),openCreateModal,'primary');
   const c2=div(launch,'circle-launch-card');
   const c2Top=div(c2);

@@ -1,3 +1,5 @@
+import { medalIcon } from '../medals.mjs';
+import { inspectMedal } from './medal-viewer.mjs';
 import { chosenLanguage, languageMenu, pickLanguage, single, translator, writeOn, written } from './language.mjs';
 import { achievementWords, awards as computeAwards, CATEGORY_FILTERS, matchesFilter } from '../awards.mjs';
 import { cardWords, drawCard, formatTierLabel, tierOf, tiers, valueNote } from '../card.mjs';
@@ -40,14 +42,6 @@ export function themePalette(theme=resolveTheme()) {
       mix:['#2563EB','#059669','#7C3AED','#D97706','#475569'],
       clients:['#EA580C','#4F46E5','#0284C7','#0D9488','#DB2777','#7C3AED','#CA8A04'],
       hues:['#2563EB','#0284C7','#0D9488','#D97706','#7C3AED','#4F46E5','#475569'],
-      sealEarned:['#0D9488','#2563EB','#6366F1','#1D4ED8','#0891B2'],
-      sealRarity:{
-        common:['#0284C7','#2563EB','#6366F1','#1D4ED8','#0891B2'],
-        rare:['#0D9488','#059669','#0284C7','#1D4ED8','#14B8A6'],
-        epic:['#9333EA','#7C3AED','#DB2777','#4F46E5','#C026D3'],
-        mythic:['#D97706','#EA580C','#B45309','#9333EA','#F59E0B'],
-      },
-      sealLocked:['#94A3B8','#64748B','#CBD5E1','#475569','#94A3B8'],
       pulseCurrent:'#0D9488',
       pulsePrevious:'#94A3B8',
       terrainEmpty:'#DCE4F0',
@@ -72,14 +66,6 @@ export function themePalette(theme=resolveTheme()) {
     mix:['#3b82f6','#10b981','#a78bfa','#f59e0b','#e2e8f0'],
     clients:['#fb923c','#818cf8','#38bdf8','#34d399','#f472b6','#a78bfa','#facc15'],
     hues:['#96a3ff','#58c5e5','#84dfbe','#e9b880','#c4a2f5','#7594c9','#a0a8bb'],
-    sealEarned:['#b6fffa','#7199ff','#efe6ff','#7964da','#83f5f1'],
-    sealRarity:{
-      common:['#b6fffa','#7199ff','#efe6ff','#7964da','#83f5f1'],
-      rare:['#a8fff0','#3df5b0','#70d6ff','#2563eb','#6effec'],
-      epic:['#ffe0f7','#d872c6','#a855f7','#6d28d9','#f472b6'],
-      mythic:['#fff8dc','#ffd166','#ff8c42','#e040fb','#ffe5a0'],
-    },
-    sealLocked:['#838a9c','#63697b','#babfcb','#464b5a','#838a9c'],
     pulseCurrent:'#9de8da',
     pulsePrevious:'#878fb6',
     terrainEmpty:'#272c3b',
@@ -768,36 +754,6 @@ const sourceName=s=>Object.hasOwn(agents,s)?agents[s]:s;
 const stamp=d=>d&&Number.isFinite(+new Date(d))?new Date(d).toISOString().slice(0,16).replace('T',' ')+' UTC':'—';
 const amount=(n,metric)=>metric==='cost'?'$'+short(n):short(n);
 const messageWord=(count,t)=>single(count)?t(' message',' 条消息'):t(' messages',' 条消息');
-function seal(parent,index,earned=true,rarity='common'){
-  const canvas=el(parent,'canvas',undefined,'seal');
-  canvas.width=canvas.height=300;
-  canvas.setAttribute('aria-hidden','true');
-  const c=canvas.getContext('2d'),palette=themePalette();
-  c.translate(150,150);
-  const gradient=c.createLinearGradient(-105,-123,111,114);
-  const colors=earned?(palette.sealRarity?.[rarity]??palette.sealEarned):palette.sealLocked;
-  colors.forEach((v,i)=>gradient.addColorStop(i/4,v));
-  c.strokeStyle=gradient;
-  const sides=[5,3,8,4,6,10,7,9,12][Math.abs(index)%9];
-  for(let j=0;j<48;j++){
-    const u=j/47;
-    c.beginPath();
-    for(let k=0;k<=240;k++){
-      const a=k/120*Math.PI;
-      const radius=87+23*Math.cos(sides*a+u*2.4)+16*Math.sin(u*6.28+a*2);
-      const angle=a+u*(index%6===5?.55:.87);
-      c.lineTo(radius*Math.cos(angle),radius*Math.sin(angle));
-    }
-    c.lineWidth=j%12===0?3:1.35;c.globalAlpha=.32+.56*Math.pow(Math.cos(u*7),2);c.stroke();
-  }
-  c.globalAlpha=.9;
-  for(const r of [36,132,138]){
-    c.setLineDash(r===138?[1,6]:[]);c.lineWidth=r===138?4:1;c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.stroke();
-  }
-  c.setLineDash([]);c.fillStyle=gradient;c.beginPath();
-  for(let k=0;k<8;k++){const a=k*Math.PI/4,r=k%2?6:29;c.lineTo(Math.cos(a)*r,Math.sin(a)*r);}
-  c.fill();
-}
 export function achievements(s){
   let best=0,run=0,last=-Infinity,peak=0;
   for(const [d,n] of s.days){
@@ -838,21 +794,32 @@ function medals(root,s,t,full,input,r){
       return;
     }
     const visible=expanded?filtered:filtered.slice(0,12);
-    visible.forEach((item,idx)=>{
+    visible.forEach(item=>{
       const info=text.badges[item.id]??{title:item.title,goal:item.goal};
       const pct=Math.floor(item.progress*100);
       const b=btn(group,'',()=>{
         const panel=modal(info.title);
-        seal(panel,idx,item.earned,item.rarity);
-        el(panel,'h2',(item.earned?t('Unlocked','已解锁'):t('In progress','尚未解锁'))+' · '+text.rarities[item.rarity]);
-        el(panel,'p',info.goal+(item.earnedDate?' · '+item.earnedDate:''));
-        const meter=el(panel,'meter');meter.max=100;meter.value=Math.round(item.progress*100);
+        const detail=div(panel,'medal-detail');
+        detail.dataset.rarity=item.rarity;
+        const stage=div(detail,'medal-stage');
+        stage.append(medalIcon(item.id,item.earned,384));
+        const hint=el(stage,'small',t('Drag or use arrow keys to rotate','拖动或按方向键旋转'));
+        hint.hidden=true;
+        void inspectMedal(stage,item.id,hint);
+        el(detail,'h2',(item.earned?t('Unlocked','已解锁'):t('In progress','尚未解锁'))+' · '+text.rarities[item.rarity]);
+        el(detail,'p',info.goal+(item.earnedDate?' · '+item.earnedDate:''));
+        const meter=el(detail,'meter');meter.max=100;meter.value=Math.round(item.progress*100);
+        meter.setAttribute('aria-label',info.title);
         if(!item.earned&&item.target>0&&item.current<item.target){
           const rem=Math.max(0,item.target-item.current);
-          el(panel,'strong',t('Remaining ','还差 ')+(item.target>=1e6?num(Math.round(rem)):num(Math.ceil(rem))));
+          el(detail,'strong',t('Remaining ','还差 ')+(item.target>=1e6?num(Math.round(rem)):num(Math.ceil(rem))));
         }
       },item.earned?'medal':'medal locked');
-      seal(b,idx,item.earned,item.rarity);
+      b.dataset.rarity=item.rarity;
+      b.dataset.id=item.id;
+      b.setAttribute('aria-label',written([info.title,text.rarities[item.rarity],item.earned?t('Unlocked','已解锁'):pct+'%',info.goal].join(' · ')));
+      const art=div(b,'medal-art');
+      art.append(medalIcon(item.id,item.earned));
       el(b,'b',info.title);
       el(b,'small',item.earned?(item.earnedDate||info.goal):pct+'%');
       b.title=written(info.goal+' · '+text.rarities[item.rarity]+' · '+pct+'%');
@@ -1009,7 +976,7 @@ function identity(input,s,r,t,ctx){
     ctx.autoAvatar(art);
   }else{
     const tierIdx=s.total?tiers.indexOf(tierOf(s.total)):0;
-    seal(art,tierIdx,!!s.total,tierIdx>=6?'mythic':tierIdx>=4?'epic':tierIdx>=2?'rare':'common');
+    art.append(medalIcon('tier_'+(tierIdx+1),!!s.total,180));
   }
   const title=div(who);
   el(title,'h2',input.name||ctx.name||t('My usage','我的用量'));
@@ -1701,7 +1668,7 @@ function compare(root,input,s,r,t,ctx){
   const observed=local.rows.reduce((n,x)=>x.date>=r.start&&x.date<=r.end?Math.max(n,x.observed||0):n,0);
   pair.forEach((x,i)=>{
     const side=div(arena,'side');
-    seal(side,i?2:5,!!x.total);
+    side.append(medalIcon('tier_'+(i?3:6),!!x.total));
     const info=div(side);
     const rank=i?ctx.place:trial;
     el(info,'strong',labels[i]+(rank?'  ·  '+(i?'Tokscale ':t('Trial ','试排 '))+'#'+rank:''));

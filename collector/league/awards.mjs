@@ -1,3 +1,4 @@
+import { foundational, medalIcon } from './medals.mjs';
 import { cardWords, formatTierLabel, singularityMultiplier, tierOf, tiers } from './card.mjs';
 import { compact, priceRow } from './stats.mjs';
 
@@ -5,7 +6,6 @@ const DAY = 86400000;
 const clamp = (v) => Math.min(1, Math.max(0, v));
 
 const RARITY_RANK = { mythic: 4, epic: 3, rare: 2, common: 1 };
-const FOUNDATIONAL_IDS = ['ignition', 'polyglot', 'orbit', 'surge', 'momentum', 'titan'];
 
 export const CATEGORY_FILTERS = ['all', 'unlocked', 'daily', 'weekly', 'streaks', 'milestones', 'efficiency'];
 
@@ -100,7 +100,7 @@ export function pickShowcase(list) {
       }
     }
   }
-  for (const id of FOUNDATIONAL_IDS) {
+  for (const id of foundational) {
     if (picked.length >= 6) break;
     const item = byId.get(id);
     if (item && !usedIds.has(id)) {
@@ -610,11 +610,11 @@ export function showAwards(el, a, total, t) {
       row.className = 'award-title-row';
       const label = document.createElement('span');
       label.className = 'award-name';
-      label.textContent = (item.earned ? item.symbol : '○') + ' ' + info.title;
+      label.textContent = info.title;
       const dot = document.createElement('span');
       dot.className = 'award-rarity-dot';
       dot.title = text.rarities[item.rarity];
-      row.append(label, dot);
+      row.append(medalIcon(item.id, item.earned, 120), label, dot);
 
       const detail = document.createElement('small');
       detail.textContent = info.goal;
