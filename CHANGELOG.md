@@ -23,6 +23,12 @@ the version links below resolve once their tags are pushed.
 - The Mac app looks for Node.js in `~/.usage-hub/node` after every other
   place. When it runs the collector on that copy, the tools the collector
   starts keep the Node.js they would find without the app.
+- `burnrings doctor` reports when a [Magpie](https://github.com/yetone/magpie)
+  gateway keeps a usage log on this computer: one line with the number of
+  log lines and the file size. This is detection only. No line is parsed,
+  kept or shown, no card appears, and nothing is uploaded. The files with
+  keys and sign-ins in that folder are never opened. Nothing is printed
+  when Magpie is absent.
 
 ### Changed
 

@@ -460,6 +460,28 @@ Muse has no usage API, so its card is kept by hand. Set `USAGE_HUB_MUSE_FILE` to
 a JSON file that need not exist yet, then open <http://127.0.0.1:4317/muse> and
 fill in the form. The card is marked as entered by you.
 
+### Magpie (detection only)
+
+BurnRings does not read [Magpie](https://github.com/yetone/magpie) usage yet.
+`burnrings doctor` only reports that a Magpie usage log exists:
+
+```text
+[INFO] Magpie: detected at ~/.config/magpie: 1234 usage log lines (412 KB; counted only, not read yet; support planned)
+```
+
+The line is absent when there is no Magpie folder. The folder is
+`$XDG_CONFIG_HOME/magpie` when that variable holds an absolute path, otherwise
+`~/.config/magpie`. For a portable copy, set `USAGE_HUB_MAGPIE_DIR` to its
+`data` folder in the environment `doctor` is run with.
+
+The check runs only when you run `doctor`. The collector, the dashboard and the
+Mac app do not look at Magpie. It checks that the folder exists, counts the
+line endings in `usage.jsonl` and counts the file names in `usage-archive`. No
+line is parsed, kept or printed, and a link in place of the log is not
+followed. It opens no other file in that folder, such as `providers.json` or
+the sign-in files. It does not call Magpie's port or run `magpie`. Nothing is
+shown as a card and nothing is uploaded.
+
 ### macOS app
 
 The app shows what the collector at `http://127.0.0.1:4317` reads. The packaged
@@ -660,6 +682,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_KIMI_QUOTA_FILE` | local collector | Optional saved Kimi reading, for the passive and hybrid methods |
 | `USAGE_HUB_ANTIGRAVITY_QUOTA_FILE` | local collector | Optional [Antigravity quota file](#passive-antigravity) for Passive and Hybrid. The default account uses `~/.usage-hub/antigravity-quota.json` if unset. |
 | `USAGE_HUB_MUSE_FILE` | local collector | JSON file behind the hand-kept Muse card; enables it |
+| `USAGE_HUB_MAGPIE_DIR` | `burnrings doctor` | Optional Magpie data folder for the [detection line](#magpie-detection-only); read from the process environment only |
 | `USAGE_HUB_HISTORY_DAYS` | process environment | Optional retention cap of at least 31 days |
 | `USAGE_HUB_LEAGUE_RETAIN` | local collector | Set to `1` before launch for automatic background log checkpoints. Default off. Set to `0` to suppress the daily rows in cloud sync as well. |
 | `USAGE_HUB_FLEET_SECRET` | local collector | Optional [headless agent](headless-agent.md) secret for the loopback hub |
