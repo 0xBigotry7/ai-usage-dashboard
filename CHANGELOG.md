@@ -44,6 +44,9 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- Quitting the Mac app, or installing an update, while the collector is asking
+  a provider's tool no longer freezes the app for up to 2.5 seconds. The windows
+  close at once and the app waits for the collector in the background.
 - At startup a recent Codex quota can appear before the seven-day token scan
   finishes. The Mac app and local web dashboard check for late cards without
   waiting a full minute or asking providers a second time.

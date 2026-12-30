@@ -318,6 +318,76 @@ final class CollectorSupervisorTests: XCTestCase {
         supervisor.stop()
     }
 
+    func testQuittingWaitsForACollectorThatIsFinishingAndKillsOneThatIsNot() async {
+        let harness = CollectorHarness(healthResults: [false])
+        harness.ignoresTerminate = true
+        let sleeper = HeldSleep()
+        var now: TimeInterval = 100
+        let supervisor = makeSupervisor(harness: harness, restartSleep: { _ in await sleeper.wait() }, uptime: { now })
+
+        await supervisor.start()
+        let collector = harness.launches[0].process
+        XCTAssertTrue(supervisor.beginQuit())
+        XCTAssertEqual(collector.terminateCount, 1)
+
+        now += 2
+        XCTAssertFalse(supervisor.hasQuit())
+        // Asked to quit again, it neither asks the collector twice nor starts
+        // the wait over.
+        XCTAssertTrue(supervisor.beginQuit())
+        XCTAssertEqual(collector.terminateCount, 1)
+        XCTAssertEqual(collector.killCount, 0)
+
+        now += 0.5
+        XCTAssertTrue(supervisor.hasQuit())
+        XCTAssertEqual(collector.killCount, 1)
+        await sleeper.release()
+    }
+
+    func testQuittingAgainWhileWaitingLeavesTheCollectorOnlyAMoment() async {
+        let harness = CollectorHarness(healthResults: [false])
+        harness.ignoresTerminate = true
+        let sleeper = HeldSleep()
+        let supervisor = makeSupervisor(harness: harness, restartSleep: { _ in await sleeper.wait() })
+
+        await supervisor.start()
+        XCTAssertTrue(supervisor.beginQuit())
+        let start = ProcessInfo.processInfo.systemUptime
+        supervisor.stopBeforeQuit()
+
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1)
+        XCTAssertEqual(harness.launches[0].process.terminateCount, 2)
+        XCTAssertEqual(harness.launches[0].process.killCount, 1)
+        await sleeper.release()
+    }
+
+    func testQuittingEndsAsSoonAsTheCollectorIsGone() async {
+        let harness = CollectorHarness(healthResults: [false])
+        harness.ignoresTerminate = true
+        let sleeper = HeldSleep()
+        let supervisor = makeSupervisor(harness: harness, restartSleep: { _ in await sleeper.wait() }, uptime: { 100 })
+
+        await supervisor.start()
+        XCTAssertTrue(supervisor.beginQuit())
+        harness.exitLaunch(at: 0, status: 0)
+
+        XCTAssertTrue(supervisor.hasQuit())
+        XCTAssertEqual(harness.launches[0].process.killCount, 0)
+        await drainTasks()
+        XCTAssertEqual(harness.launches.count, 1)
+        await sleeper.release()
+    }
+
+    func testQuittingWithoutACollectorOfItsOwnWaitsForNothing() async {
+        let harness = CollectorHarness(healthResults: [true])
+        let supervisor = makeSupervisor(harness: harness)
+
+        await supervisor.start()
+
+        XCTAssertFalse(supervisor.beginQuit())
+        XCTAssertTrue(supervisor.hasQuit())
+    }
+
     func testUnlaunchedProcessKillIsASafeNoOp() {
         let unlaunched = Process()
         XCTAssertFalse(unlaunched.isRunning)
@@ -330,6 +400,7 @@ final class CollectorSupervisorTests: XCTestCase {
         restartDelays: [TimeInterval] = [0],
         restartSleep: CollectorRestartSleep? = nil,
         prepare: @escaping @MainActor () async -> Void = {},
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onFailure: @escaping (CollectorFailure) -> Void = { _ in }
     ) -> CollectorSupervisor {
         let healthCheck = { await harness.nextHealthResult() }
@@ -348,6 +419,7 @@ final class CollectorSupervisorTests: XCTestCase {
                 restartSleep: restartSleep,
                 healthFailureThreshold: 3,
                 killGrace: 0,
+                uptime: uptime,
                 onFailure: onFailure
             )
         }
@@ -357,6 +429,7 @@ final class CollectorSupervisorTests: XCTestCase {
             restartDelays: restartDelays,
             healthFailureThreshold: 3,
             killGrace: 0,
+            uptime: uptime,
             onFailure: onFailure
         )
     }

@@ -4920,6 +4920,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private var collectorHealthTimer: Timer?
     private var collectorStart: Task<Void, Never>?
     private var collectorStoppedAt: Date?
+    private var quitTimer: Timer?
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var statusUpdateCancellable: AnyCancellable?
@@ -5327,7 +5328,38 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         return true
     }
 
+    // The collector may be in the middle of asking a command-line tool, which it
+    // gets a moment to finish. The app waits for that with its windows gone and
+    // its main thread free, so quitting, or updating, never looks like a freeze.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard quitTimer == nil, let collectorSupervisor, collectorSupervisor.beginQuit() else { return .terminateNow }
+        shutDown()
+        // Still in the menu bar, but with nothing left to open.
+        statusItem?.button?.isEnabled = false
+        for window in sender.windows where window.isVisible && window !== statusItem?.button?.window {
+            window.orderOut(nil)
+        }
+        // A timer and not a task: an update quits from a task, and the main
+        // queue stands still until `terminate` returns.
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard collectorSupervisor.hasQuit() else { return }
+                self?.quitTimer?.invalidate()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        quitTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        shutDown()
+        collectorSupervisor?.stopBeforeQuit()
+    }
+
+    // Everything but the collector. Harmless to do twice.
+    private func shutDown() {
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
             self.defaultsObserver = nil
@@ -5350,7 +5382,6 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         ResetFeed.shared.setPaused(true)
         store.shutdown()
         notchPanel?.stop()
-        collectorSupervisor?.stopBeforeQuit()
     }
 
     // Stopping drops the supervisor along with the collector it started; a

@@ -55,6 +55,12 @@ final class CollectorSupervisor {
         let process: any CollectorProcessHandle
     }
 
+    // The child the app waits for before it quits, and until when.
+    private struct Quit {
+        let process: any CollectorProcessHandle
+        let deadline: TimeInterval
+    }
+
     // The check under way. Whoever else asks meanwhile waits for its answer
     // instead of sending another.
     private struct HealthProbe {
@@ -68,6 +74,7 @@ final class CollectorSupervisor {
     private let restartSleep: CollectorRestartSleep
     private let healthFailureThreshold: Int
     private let killGrace: TimeInterval
+    private let uptime: () -> TimeInterval
     private let onFailure: (CollectorFailure) -> Void
     private let onRecovery: () -> Void
 
@@ -76,6 +83,7 @@ final class CollectorSupervisor {
     private var child: Child?
     // The child being ended because it stopped answering.
     private var endingChild: UUID?
+    private var quitting: Quit?
     private var activeHealthProbe: HealthProbe?
     private var pendingRestartTask: Task<Void, Never>?
     private var consecutiveHealthFailures = 0
@@ -96,6 +104,7 @@ final class CollectorSupervisor {
         },
         healthFailureThreshold: Int = 3,
         killGrace: TimeInterval = 3,
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onFailure: @escaping (CollectorFailure) -> Void = { _ in },
         onRecovery: @escaping () -> Void = {}
     ) {
@@ -105,6 +114,7 @@ final class CollectorSupervisor {
         self.restartSleep = restartSleep
         self.healthFailureThreshold = max(1, healthFailureThreshold)
         self.killGrace = killGrace
+        self.uptime = uptime
         self.onFailure = onFailure
         self.onRecovery = onRecovery
     }
@@ -173,15 +183,37 @@ final class CollectorSupervisor {
         child = nil
     }
 
-    // At quit nothing runs afterwards to kill a collector that hangs, so this
-    // waits for it, at most 2.5 seconds to let provider tools finish (using monotonic uptime so clock jumps
-    // cannot extend shutdown), and then kills it.
-    func stopBeforeQuit() {
-        let process = child?.process
+    // At quit nothing runs afterwards to kill a collector that hangs, so the app
+    // stays until it is gone: at most 2.5 seconds, to let provider tools finish
+    // (monotonic uptime, so clock jumps cannot extend it), and then it is killed.
+    // False when there is nothing to wait for.
+    func beginQuit() -> Bool {
+        if quitting == nil, let process = child?.process {
+            quitting = Quit(process: process, deadline: uptime() + 2.5)
+        }
         stop()
-        let deadline = ProcessInfo.processInfo.systemUptime + 2.5
-        while process?.isRunning == true, ProcessInfo.processInfo.systemUptime < deadline { usleep(20_000) }
-        if process?.isRunning == true { process?.kill() }
+        return !hasQuit()
+    }
+
+    // Asked over and over once quitting has begun, so the app can go on drawing
+    // and answering meanwhile.
+    func hasQuit() -> Bool {
+        guard let quitting, quitting.process.isRunning else { return true }
+        guard uptime() >= quitting.deadline else { return false }
+        quitting.process.kill()
+        return true
+    }
+
+    // For a quit that can't wait any other way. When the app was already waiting
+    // and is told to quit again, macOS ends it without asking: the collector,
+    // which stops at once when told twice, then gets only a moment.
+    func stopBeforeQuit() {
+        if let waiting = quitting, waiting.process.isRunning {
+            waiting.process.terminate()
+            quitting = Quit(process: waiting.process, deadline: min(waiting.deadline, uptime() + 0.25))
+        }
+        guard beginQuit() else { return }
+        while !hasQuit() { usleep(20_000) }
     }
 
     // The collector handles the request to stop in JavaScript, so one whose
