@@ -1,6 +1,13 @@
 import {mount} from './atlas.mjs';
 import * as service from './circles.mjs';
-const db=await fetch('./catalog.json',{cache:'no-store'}).then(r=>r.json());
+async function loadCatalog(){
+  const response=await fetch('./catalog.json',{cache:'no-store',credentials:'omit',redirect:'error'});
+  if(!response.ok)throw Error('Unavailable model catalog');
+  const db=await response.json();
+  if(!Array.isArray(db.models)||!Array.isArray(db.benchmarks)||!db.benchmarks.length||
+    typeof db.pricesAt!=='string'||typeof db.credits!=='string'||typeof db.rev!=='string')throw Error('Invalid model catalog');
+  return db;
+}
 // The public standings as the collector has them now. It downloads them once a day
 // after its user has agreed to that, which may end while this page is open: ask
 // again, often while it is busy, and redraw on a change.
@@ -50,7 +57,7 @@ function display(){
     previewPartial:provisional && saved?.savedPartial === true,
     previewSaved:provisional && !!saved};
   if(redraw)return redraw(standings,input);
-  redraw=mount({...input,circleHost:{native},readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);
+  redraw=mount({...input,circleHost:{native},readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},loadCatalog,service);
 }
 async function preview(request){
   try {

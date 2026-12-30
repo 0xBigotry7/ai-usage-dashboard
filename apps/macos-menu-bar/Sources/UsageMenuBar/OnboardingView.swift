@@ -385,7 +385,7 @@ struct OnboardingView: View {
                 symbol: "checkmark.circle.fill",
                 tint: PageTint.payAsYouGo,
                 label: tr("Only uploaded (Cloud Sync only)"),
-                items: tr("UTC date · Tool & model · Token totals · Hourly quota % · One-way dedup fingerprint")
+                items: tr("UTC date · Tool & model · Token totals · One-way dedup fingerprint · Optional hourly quota %")
             )
         }
         .padding(.horizontal, 16)
@@ -513,7 +513,7 @@ struct CloudSyncWelcomeBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Cloud Sync & Community is ready whenever you are"))
                     .font(.system(size: 12.5, weight: .semibold))
-                Text(tr("You can keep using BurnRings locally, or connect an account anytime to merge devices and sync your BurnBoard rank."))
+                Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

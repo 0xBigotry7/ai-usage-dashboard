@@ -11,7 +11,7 @@ import { normalizeAntigravityUsage } from "./providers/antigravity.mjs";
 import { claudePlanName, readClaudeStatusLine } from "./providers/claude-code.mjs";
 import { readCodexSessionQuota } from "./providers/codex.mjs";
 import { normalizeKimiUsage, withQuotaEstimate } from "./providers/kimi.mjs";
-import { toIsoTime } from "./shared.mjs";
+import { EMPTY_LOCAL_READING, toIsoTime } from "./shared.mjs";
 
 export { readGrokCache };
 
@@ -160,6 +160,7 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
     return [{ ...reading, message: "No newer account reading. Showing the last local snapshot." }];
   }
   return [reading ?? {
+    [EMPTY_LOCAL_READING]: true,
     id: adapter.id, name: adapter.name, shortName: adapter.id.slice(0, 2).toUpperCase(),
     accent: "#888888", updatedAt: null, state: "needs_configuration", windows: [],
     source: "Local data only", sourceKind: "local_cache", balance: null, plan: null,

@@ -4,12 +4,49 @@ import SwiftUI
 // of the source's mark, wherever the mark is shown. The collector gives the
 // numbers, starting with the default account.
 
+// Local names are keyed by the complete card ID, including its cloud or
+// account suffix. Only a copy used by the Mac UI receives the name. Never
+// write it back to a collector snapshot, sharing payload or account profile.
+struct CardNames {
+    static let key = "cards.names"
+    static let limit = 36
+    private var values: [String: String]
+    private let defaults: UserDefaults?
+
+    init(defaults: UserDefaults? = .standard) {
+        self.defaults = defaults
+        values = defaults?.dictionary(forKey: Self.key) as? [String: String] ?? [:]
+    }
+
+    static func cleaned(_ name: String) -> String {
+        let text = name.replacingOccurrences(of: #"[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]+"#,
+                                             with: " ", options: .regularExpression)
+        return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    mutating func set(_ name: String, for id: String) {
+        let clean = Self.cleaned(name)
+        values[id] = clean.isEmpty ? nil : clean
+        defaults?.set(values, forKey: Self.key)
+    }
+
+    func presenting(_ provider: UsageProvider) -> UsageProvider {
+        var copy = provider
+        copy.localCardName = values[provider.id]
+        return copy
+    }
+}
+
 extension UsageProvider {
+    var cardTitle: String { localCardName ?? name }
+
     // The source's name, whichever of its accounts this is.
     var plainName: String { sourceName ?? name }
 
     // The name to print beside a mark that carries the account's number.
     var nameBesideMark: String {
+        if let localCardName { return localCardName }
         guard accountNumber != nil else { return name }
         if let alias = accountAlias, !alias.isEmpty { return plainName + " · " + alias }
         return plainName

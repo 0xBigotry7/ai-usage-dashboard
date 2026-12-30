@@ -102,7 +102,9 @@ mode pauses uploads and automatic publication and clears the quota opt-in.
 A server may already have received a request before consent changed. To
 remove previous uploads, use the account controls while connected. For
 [quota sharing](cloud-sync.md), review device labels, hourly readings and
-retained source counters. Use an anonymous label. The operator can see the
+daily Overview counters. A new cloud login starts background token sync
+even if BurnBoard history is off. The sync path reuses the primary local
+session counters. Local-only mode blocks uploads. Use an anonymous label. The operator can see the
 submitted counters and connection metadata. A standalone CLI without a Mac
 policy can use configured vendor endpoints. See [configuration](configuration.md).
 
@@ -156,19 +158,25 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
   whether to download public standings from `tokscale.ai` once a day, the
   Global board asks the same for `viberank.app` and `clawdboard.ai`, and
   nothing is fetched before a yes. After that the collector goes on until the
-  downloads are paused under **Download settings**; hiding the League in the
-  Mac app doesn't stop them. The requests carry no usage and no handle, but
-  each site sees the IP address. A handle marked with **This is me** stays in
+  downloads are paused under **Download settings**. Hiding BurnBoard on
+  Mac leaves that preference unchanged. Each site sees the IP address.
+  Selecting **This week** on the Tokscale board requests the current UTC
+  week by date, automatically fetching all pages. Trial ranking uses the
+  completed list locally. Selecting a public handle requests that profile
+  and its device list by handle. Neither request sends your local usage
+  or credentials. A handle marked with **This is me** stays in
   `~/.usage-hub/league-tokscale.json` on this computer. Manual submissions and
   account sync with automatic publication send scores to `league-api.sailinglabs.ai`.
 - Creating or joining a private circle also enables automatic ranking with
   that service. Existing memberships require a separate choice. The service
   sees your IP, alias and a random key per circle. Automatic updates send only
-  the current UTC day and month with local token totals rounded down to
-  thousands. Each period requires at least 1,000 tokens. The service receives
+  the current UTC day and month with exact token totals including
+  eligible synced sessions after deduplication. No minimum
+  usage is required. Older clients round down to thousands. The service receives
   no raw logs, model splits or daily history through these updates. Two
   scores can reveal both members’ totals, and changes can reveal work hours.
-  A listed circle also contributes to public group totals at three scores.
+  At three scores, a listed circle also shows its public total, with each
+  contribution rounded down to thousands.
   With Cloud Sync enabled, the running Mac app can update in the background.
   Pausing keeps existing scores. Use the same client to withdraw them before
   clearing its storage. See [circle visibility](league.md#circles-and-open-league).

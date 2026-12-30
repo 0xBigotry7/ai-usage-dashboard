@@ -189,6 +189,10 @@ export const ASKED_TO_WAIT = Symbol("askedToWait");
 // no card is made of it: nothing is wrong and the user has nothing to set up.
 export const NOT_ON_THIS_ACCOUNT = Symbol("notOnThisAccount");
 
+// A local tool was detected but has no usage to show. Keep this distinct
+// from a failed read or a real zero, and out of serialized snapshots.
+export const EMPTY_LOCAL_READING = Symbol("emptyLocalReading");
+
 // On the OpenCode card, how to total the tokens its Go plan paid for; on the
 // OpenCode Go card, that it shows them. One reading serves both cards.
 export const OPENCODE_GO_TOKENS = Symbol("openCodeGoTokens");

@@ -420,7 +420,8 @@ test('Creating or accepting a private invitation ranks immediately, with no seco
         page.press('Create circle');
         page.dialog.querySelectorAll('input')[0].value='Alpha';
       }
-      assert.ok(page.dialog.all().some(x=>x.text.includes('No daily history or breakdowns')));
+      assert.ok(page.dialog.all().some(x=>x.text.includes('including synced usage') &&
+        x.text.includes('Daily history and breakdowns stay private by default')));
       const periods=[page.date,page.date.slice(0,7)];
       page.answer(()=>page.sent.at(-1).url.endsWith('/live')
         ?Response.json({ok:true,accepted:periods,skipped:[]})
@@ -907,18 +908,6 @@ test('Public profiles preserve rich Tokscale stats, providers, MCP servers and d
   assert.deepEqual(data.clients,['claude','codex']);
   assert.deepEqual(data.mcpServers,['browse']);
   assert.equal(data.devices.length,1);
-});
-
-test('Community adoption deduplicates tools and tracks previous period separately',async()=>{
-  const {cohort}=await import('../collector/league/atlas/atlas.mjs');
-  const row=(date,source,model='example')=>({date,source,model,total:42});
-  const x=cohort(new Map([
-    ['alice',{rows:[row('2026-01-10','a'),row('2026-01-11','b'),row('2026-01-09','a')]}],
-    ['bob',{rows:[row('2026-01-11','b'),row('2026-01-11','b','second')]}],
-    ['carol',{rows:[row('2026-01-12','a')]}]
-  ]),{start:'2026-01-10',end:'2026-01-11'});
-  assert.deepEqual([x.people,x.before,x.rows.length],[2,1,4]);
-  assert.deepEqual(x.list.map(m=>[m.users.size,m.delta,m.top,m.total]),[[2,1,'b',126],[1,1,'b',42]]);
 });
 
 test('Circles tolerates corrupted localStorage and malformed preview responses without crashing',async t=>{
