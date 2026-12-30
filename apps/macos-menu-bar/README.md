@@ -319,7 +319,8 @@ Use **History** in the sidebar to review remaining quota and resets. For
 token counts, open **BurnBoard** from the sidebar. **My usage** includes
 trends, daily records and model details. **Leaderboards** opens on the
 current month. With public downloads enabled, select **This week** to load
-Tokscale standings from Monday UTC, or select a handle to open the
+all Tokscale pages from Monday UTC. The same local trial rank, **Near me**
+and search controls work across all four periods. Select a handle to open the
 [public profile](../../docs/league.md#tokscale-public-standings).
 
 In **Achievements**, select a badge to see its goal. Drag the line art to

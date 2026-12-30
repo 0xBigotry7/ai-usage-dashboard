@@ -1297,8 +1297,6 @@ article canvas.card,article canvas[width="1200"]{max-height:57vh;width:auto;just
   #scope.board-range .quick{font-size:12px;padding-inline:7px;min-height:32px}
   .subtabs{max-width:100%;gap:1px;justify-content:center}
   .subtabs button{padding-inline:4px;min-height:34px;font-size:11.5px}
-  .weekly-pages button{min-width:32px;min-height:32px}
-  .weekly-pages small{flex:1;min-width:120px}
   #scope small{width:100%;margin:2px 0 0}
   #scope:has(input) select{width:100%}
   #scope input{flex:1;min-width:0;padding-inline:5px}

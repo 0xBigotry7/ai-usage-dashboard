@@ -134,6 +134,14 @@ function selectionOf(header) {
 let turn = Promise.resolve();
 const viewedNames=new Set();
 const viewedAvatars=new Set();
+// Allow profile and avatar clicks across one complete board, including its
+// first page. Only keep references returned by the public feed.
+function rememberViewed(set, value) {
+  if (!value) return;
+  set.delete(value);
+  if (set.size >= 20000) set.delete(set.values().next().value);
+  set.add(value);
+}
 const githubAvatarId=url=>typeof url==='string'?(/^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(url)?.[1]??null):null;
 // Tokscale's answers are another party's data. The page gets a field only in
 // the type it draws: anything else is left out as null, which it shows as absent.
@@ -378,12 +386,14 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       const list=[];
       for(const u of users){
         if(!u||typeof u!=='object'||!validName(u.username)||count(u.totalTokens)===null)return fail(502);
-        list.push({username:u.username,totalTokens:u.totalTokens,
+        const avatarId=githubAvatarId(u.avatarUrl);
+        list.push({username:u.username,totalTokens:u.totalTokens,...(avatarId ? {avatarId} : {}),
           ...(amount(u.totalCost)!==null ? {totalCost:u.totalCost} : {})});
       }
-      for(const {username} of list){
-        if(viewedNames.size>=1000)viewedNames.delete(viewedNames.values().next().value);
-        viewedNames.add(username);
+      if (!(await board.command('status')).enabled) return fail(403);
+      for(const {username,avatarId} of list){
+        rememberViewed(viewedNames, username);
+        rememberViewed(viewedAvatars, avatarId);
       }
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify({users:list,pagination:{page:at,limit,totalUsers,totalPages},period,sortBy}));
@@ -419,10 +429,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       }
       const cleanContributions = contributions.slice(0, 5000).map(cleanContribution).filter(Boolean);
       const avatarId = githubAvatarId(user?.avatarUrl);
-      if (avatarId) {
-        if (viewedAvatars.size >= 1000) viewedAvatars.delete(viewedAvatars.values().next().value);
-        viewedAvatars.add(avatarId);
-      }
+      rememberViewed(viewedAvatars, avatarId);
       let devices = [];
       if (devicesResp?.ok) {
         try {
@@ -498,6 +505,10 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
         words.push(name);
       }
       const state = await board.command(...words);
+      if (tok[1] === 'off') {
+        viewedNames.clear();
+        viewedAvatars.clear();
+      }
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify(state));
     } catch { fail(500); }

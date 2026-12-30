@@ -159,7 +159,8 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
   downloads are paused under **Download settings**. Hiding BurnBoard on
   Mac leaves that preference unchanged. Each site sees the IP address.
   Selecting **This week** on the Tokscale board requests the current UTC
-  week by date and page. Selecting a public handle requests that profile
+  week by date, automatically fetching all pages. Trial ranking uses the
+  completed list locally. Selecting a public handle requests that profile
   and its device list by handle. Neither request sends your local usage
   or credentials. A handle marked with **This is me** stays in
   `~/.usage-hub/league-tokscale.json` on this computer. Manual submissions and

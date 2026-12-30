@@ -19,8 +19,9 @@ the version links below resolve once their tags are pushed.
   rankings separate from public circle totals. The standalone model trends
   page and the duplicate BurnBoard shortcut in Mac History are gone.
 - Leaderboards now offers Today, This week, This month and Last month.
-  With public downloads enabled, **This week** loads the first Tokscale
-  page automatically. Only complete snapshots support a local trial rank.
+  With public downloads enabled, **This week** loads and verifies every
+  Tokscale page automatically. All four periods support a local trial rank,
+  **Near me**, search and sorting across the complete snapshot.
 
 ### Fixed
 

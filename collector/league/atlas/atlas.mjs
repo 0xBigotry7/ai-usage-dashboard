@@ -343,7 +343,7 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
   const extra=hasUsers?'users':hasCost?'cost':'';
 
   const block=div(parent,'standings'+(extra?' extended':''));
-  const limit=state.remote?items.length:20;
+  const limit=20;
   function draw(scroll=false){
     const refocus=holdFocus(block);
     block.replaceChildren();
@@ -386,8 +386,7 @@ function standingsGrid(parent,items,t,kind,state={},universe=items){
     if(extra)btn(foot,sort==='value'?(hasUsers?t('Sort by people','按人数'):t('Sort by cost','按费用')):t('Tokens','Tokens'),()=>{
       state.sort=sort==='value'?extra:'value';state.page=0;draw(true);
     },'mobileSort');
-    if(state.remote)state.remote(foot);
-    else if(pages>1){
+    if(pages>1){
       const go=n=>{state.page=n;draw(true);};
       btn(foot,'‹',()=>go(page-1)).disabled=page===0;
       select(foot,Array.from({length:pages},(_,i)=>[String(i),(i+1)+' / '+pages]),String(page),v=>go(+v))
@@ -2148,26 +2147,66 @@ export function publicBoards(read, redraw, now = Date.now) {
   };
 }
 
-// A week is the current UTC Monday through today. Tokscale supplies one page
-// at a time for this range, so it never participates in local trial ranking.
 export const boardPeriods=['today','week','month','previous'];
 
-export function weeklyPages(read,redraw,now=Date.now){
-  let active;
-  const cached=publicBoards(async key=>{
-    const [range,number]=key.split('/');
-    const page=await read(range,Number(number));
-    const {pagination:p,users}=page;
-    if(page.period!=='custom'||page.sortBy!=='tokens'||p?.page!==Number(number)||p.limit!==100||
-      !Number.isSafeInteger(p.totalPages)||p.totalPages<0||!Number.isSafeInteger(p.totalUsers)||p.totalUsers<0||
-      !Array.isArray(users)||users.length>p.limit||!users.every((u,i)=>
-        typeof u?.username==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(u.username)&&
-        Number.isSafeInteger(u.totalTokens)&&u.totalTokens>=0&&(!i||u.totalTokens<=users[i-1].totalTokens)))throw Error();
-    return {...page,fetched:now()};
-  },key=>{if(key===active)redraw();},now);
-  return (range,page,refresh=false)=>{
-    active=range?range.start+'_'+range.end+'/'+page:null;
-    return active?cached(active,refresh):null;
+// Use the same snapshot shape and integrity bounds as the collector's daily
+// boards. A custom week spans several live pages. Do not rank a partial or
+// inconsistent response, even if the missing page appears below our score.
+export function weeklyBoard(read,redraw,now=Date.now){
+  let current;
+  async function collect(entry,range,retry=true){
+    const scores=[],names=[],costs=Object.create(null),avatars=Object.create(null),seen=new Set();
+    const dates=range.start+'_'+range.end;
+    const limit=100;
+    let count,pages=1;
+    for(let n=1;n<=pages;n++){
+      if(entry!==current||day(now())!==range.end)throw Error('Expired week');
+      const {period,sortBy,pagination:p,users}=await read(dates,n);
+      if(n===1){
+        count=p.totalUsers;
+        if(!Number.isSafeInteger(count)||count<0||count>20000)throw Error('Invalid board size');
+        pages=Math.ceil(count/limit);
+      }
+      if(period!=='custom'||sortBy!=='tokens'||p.page!==n||p.limit!==limit||!Array.isArray(users))throw Error('Invalid page');
+      // A live board can change between pages. Restart once from the top
+      // rather than mix counts, handles or scores from different revisions.
+      if(p.totalUsers!==count||p.totalPages!==pages||users.length!==Math.min(limit,count-scores.length)){
+        if(n>1&&retry)return collect(entry,range,false);
+        throw Error('Inconsistent pages');
+      }
+      for(const {username,totalTokens,totalCost,avatarId} of users){
+        if(typeof username!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(username)||
+          !Number.isSafeInteger(totalTokens)||totalTokens<0)throw Error('Invalid ranking');
+        if(seen.has(username.toLowerCase())||totalTokens>(scores.at(-1)??Infinity)){
+          if(n>1&&retry)return collect(entry,range,false);
+          throw Error('Inconsistent ranking');
+        }
+        seen.add(username.toLowerCase());
+        names.push(username);
+        scores.push(totalTokens);
+        if(Number.isFinite(totalCost)&&totalCost>=0)costs[username]=totalCost;
+        if(typeof avatarId==='string'&&/^\d{1,16}$/.test(avatarId))avatars[username]=avatarId;
+      }
+    }
+    const fetched=now();
+    if(entry===current&&day(fetched)===range.end)entry.result={period:range.key,names,scores,costs,avatars,fetched};
+  }
+  // Retain one complete week in memory. Scan updates, profile navigation and
+  // tab changes share the pending read. A pause also stops subsequent pages.
+  return {
+    get(range,refresh=false){
+      const prior=current?.key===range.key?current:null;
+      if(prior&&(prior.loading||(!refresh&&now()-prior.updated<15*60000)))return prior;
+      const entry=current={key:range.key,loading:true,result:prior?.result};
+      collect(entry,range).catch(()=>{entry.failed=true;}).finally(()=>{
+        entry.loading=false;
+        entry.updated=now();
+        if(current===entry)redraw();
+      });
+      return entry;
+    },
+    get snapshot(){return current?.result;},
+    clear(){current=null;},
   };
 }
 
@@ -2211,46 +2250,9 @@ export function mount(data,db,service) {
   const openBoard=publicBoards(key=>service.read(key),key=>{
     if(!person&&tab==='boards'&&sourceFor()==='open'&&key===rangeFor(preset,Date.now(),start,end)?.key)render();
   });
-  let weekPage=1,weekStart,weekly;
-  const weekGrid={};
-  function weekStandings(bar,r){
-    if(weekStart!==r.start){weekPage=1;weekStart=r.start;}
-    weekly??=weeklyPages(service.page,render);
-    const {result,failed,loading}=weekly(r,weekPage);
-    const retry=()=>{weekly(r,weekPage,true);render();};
-    const hint=failed?t('Check public downloads or try later.','请检查榜单下载设置或稍后重试。'):
-      loading?t('Reading…','读取中…'):t('Shares and sorting apply to this page. Trial ranks need a full snapshot.','占比和排序限当前页，试排需完整快照。');
-    hero('Tokscale  /  '+t('Live','实时榜'),result?num(result.pagination.totalUsers)+' '+t('accounts','个账号'):'—',hint);
-    by('hero').querySelector('p').setAttribute('role','status');
-    if(failed)btn(bar,t('Refresh public standings','刷新公开榜单'),retry);
-    const go=n=>{weekPage=n;render();window.scrollTo(0,0);};
-    if(!result){
-      if(weekPage>1)btn(root,t('‹ Back','‹ 返回'),()=>go(weekPage-1));
-      return;
-    }
-    const {page,limit,totalPages}=result.pagination;
-    const pager=parent=>{
-      if(totalPages<=1&&page===1)return;
-      const prev=btn(parent,'‹',()=>go(page-1));
-      prev.disabled=page===1;
-      prev.setAttribute('aria-label',t('Page','页码')+' '+Math.max(1,page-1));
-      el(parent,'span',page+' / '+Math.max(1,totalPages));
-      const next=btn(parent,'›',()=>go(page+1));
-      next.disabled=page>=totalPages||page>=999;
-      next.setAttribute('aria-label',t('Page','页码')+' '+(page+1));
-    };
-    const controls=div(root,'tools weekly-pages');
-    pager(controls);
-    el(controls,'small',t('Tokscale sees the selected handle and IP.','查看公开资料时，Tokscale 可见所选昵称与 IP。'));
-    if(!result.users.length)el(root,'p',t('No accounts on this page.','这一页没有账号。'));
-    const rows=result.users.map(({username,totalTokens,totalCost},i)=>{
-      const place=limit*(page-1)+i+1,name='@'+username;
-      return {name,place,value:totalTokens,cost:totalCost,
-        open:()=>enter({name,score:totalTokens,live:true,fetched:result.fetched,place,key:r.key})};
-    });
-    weekGrid.remote=pager;
-    standingsGrid(root,rows,t,'humans',weekGrid);
-  }
+  const weekly=weeklyBoard(service.page,()=>{
+    if(!person&&tab==='boards'&&kind==='humans'&&sourceFor()==='local'&&preset==='week')render();
+  });
   const close=()=>document.querySelector('dialog').close();
   by('dismiss').onclick=close;
   languageMenu(by('lang'),language,!data.language,code=>{language=code;render();});
@@ -2363,7 +2365,6 @@ export function mount(data,db,service) {
   }
   function paint(restore){
     const version=++revision;
-    weekly?.(null); // Ignore late responses after leaving the weekly board.
     lastPaintedTheme=resolveTheme();
     document.documentElement.lang=language;
     document.documentElement.dir=language==='ar'?'rtl':'ltr';
@@ -2417,7 +2418,8 @@ export function mount(data,db,service) {
     if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
     const note=(visible.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+((preview&&data.previewSaved?data.previewPartial:data.partial)?t('Partial logs · ','部分记录 · '):'')+coverage;
 
-    const own={audit,readCatalog,self:true,preview,local:visible,switch:switchMode,note,race:races.get(r.key)};
+    const local=weekly.snapshot?.period===r.key?{...visible,boards:[weekly.snapshot,...(visible.boards??[])]}:visible;
+    const own={audit,readCatalog,self:true,preview,local,switch:switchMode,note,race:races.get(r.key)};
     if(person){
       const p=person;
       if(!p.input){
@@ -2434,7 +2436,7 @@ export function mount(data,db,service) {
           btn(root,t('Read public history','读取公开历史'),()=>{p.error=false;loadPublicProfile(p);render();},'primary');
         }
         const snaps=div(root,'grid');
-        for(const b of data.boards??[]){
+        for(const b of local.boards??[]){
           const i=b.names.indexOf(p.name.slice(1));
           if(i!==-1){
             const item=div(snaps,'item');
@@ -2447,12 +2449,12 @@ export function mount(data,db,service) {
       }
       const personal=countRows(p.input,r);
       if(p.member)personal.total=p.score;
-      const snapshot=!p.member&&p.key===r.key?(p.live?t('Live board ','实时榜 '):t('Board snapshot ','榜单快照 '))+short(p.score)+' · '+stamp(p.fetched):'';
+      const snapshot=!p.member&&p.key===r.key?t('Board snapshot ','榜单快照 ')+short(p.score)+' · '+stamp(p.fetched):'';
       const avatarId=p.avatar||p.input.avatarId;
       const context=p.local?own:{
         autoAvatar:parent=>renderProfileAvatar(parent,p.input.name||p.name,avatarId),
         member:!!p.member,
-        snapshot,name:p.name,local:data,switch:switchMode,place:p.key===r.key?p.place:(r.id==='all'?p.input.lifetimeRank:undefined),
+        snapshot,name:p.name,local,switch:switchMode,place:p.key===r.key?p.place:(r.id==='all'?p.input.lifetimeRank:undefined),
         compare:p.member?null:()=>switchMode(mode==='compare'?'usage':'compare'),
         note:p.member?(personal.days.length?t('Shared daily totals · up to 31 dates, rounded down to 1K','自愿分享的每日用量 · 最多 31 天，向下取整到千'):t('Daily history not shared','成员未分享每日明细')):
           snapshot||t('Public profile','公开资料')
@@ -2504,13 +2506,16 @@ export function mount(data,db,service) {
     }
     if(source==='local'){
       const downloads=data.downloads;
-      if(r.id==='week'&&downloads?.enabled)return weekStandings(bar,r);
-      const b=data.boards?.find(b=>b.period===r.key);
+      // On Monday the UTC day snapshot already covers this week.
+      const daily=data.boards?.find(b=>b.period===r.key);
+      const week=r.id==='week'&&downloads?.enabled&&!daily?weekly.get(r):null;
+      const b=daily??week?.result;
       const size=b?.scores.length;
       const rank=total && size ? 1+b.scores.filter(v=>v>total).length:null;
-      // The collector keeps a board for today, this month and last month.
       hero('Tokscale  /  '+t('local estimate','本地试排'),rank?'#'+rank+' / '+(size+1):'—',
-        size?note:downloads?.busy?t('Downloading public standings…','正在下载公开榜单…'):
+        week?.failed?t('Check public downloads or try later.','请检查榜单下载设置或稍后重试。'):
+        size?note:week?.loading||downloads?.busy?t('Downloading public standings…','正在下载公开榜单…'):
+        week?t('No records','暂无记录'):
         downloads?.undecided?t('Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.','要每天从 tokscale.ai 下载一次公开榜单，在本机对比吗？不会发送你的任何数据，Tokscale 能看到你的 IP 地址。'):
         downloads?.enabled===false?t('Public downloads are paused, so there is no snapshot.','公开榜单下载已暂停，因此没有快照。'):
         t('No snapshot for this period yet. Public standings are downloaded once a day.','该周期暂无快照。公开榜单每天下载一次。'),
@@ -2520,7 +2525,12 @@ export function mount(data,db,service) {
         btn(answer,downloads.undecided?t('Download daily','每天下载'):t('Resume daily downloads','恢复每日下载'),()=>data.download('on'),'primary');
         if(downloads.undecided)btn(answer,t('Not now','暂不'),()=>data.download('off'));
       }
-      if(!size&&downloads?.enabled&&!downloads.busy){
+      if(week){
+        by('hero').querySelector('p').setAttribute('role','status');
+        if(week.failed||(!size&&!week.loading))btn(root,t('Refresh public standings','刷新公开榜单'),()=>{
+          weekly.get(r,true);render();
+        },'primary');
+      }else if(!size&&downloads?.enabled&&!downloads.busy){
         // The collector does not carry out a refresh within two minutes of the last one.
         const rest=downloads.last+120000-Date.now();
         btn(root,t('Refresh public standings','刷新公开榜单'),()=>data.download('refresh'),'primary').disabled=rest>0;
@@ -2594,8 +2604,7 @@ export function mount(data,db,service) {
       circles?.receive();
     }
     if(downloads.enabled===false){
-      weekly?.(null);
-      weekly=null;weekPage=1;
+      weekly.clear();
       profiles.clear();
     }
     data.downloads=downloads;data.boards=downloads.boards;
