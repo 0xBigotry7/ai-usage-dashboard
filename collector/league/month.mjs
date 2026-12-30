@@ -1,12 +1,60 @@
 // A local calendar month, unlike the UTC periods used on the public board.
 // Reuse the dashboard parse cache. No League history, CLI, vendor request or import.
+import { createHash } from 'node:crypto';
 import { accountEnvironment, accountSettings, extraAccounts, splitAccountId } from '../accounts.mjs';
 import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { paidByOpenCodeGo } from '../cli-log-parsers.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { OPENCODE_GO_TOKENS } from '../shared.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
-import { boardSources as sources, day, merge, priceRow } from './stats.mjs';
+import { dailySessionKey } from './combined.mjs';
+import { allowsLogSource, logReaderEnabled } from './history.mjs';
+import { boardSources as sources, sources as syncSources, day, merge, priceRow } from './stats.mjs';
+
+const maxAge = 5 * 60_000;
+const rolloverAge = maxAge + 15 * 60_000;
+const localKinds = new Set(['session_logs', 'session_log', 'status_line', 'cli', 'cli_session',
+  'api_key', 'oauth', 'oauth_usage', 'local_cache']);
+
+function primaryCard(card) {
+  const kind = card.sourceKind ?? card.source_kind;
+  return typeof card.id === 'string' && !card.id.includes('--') &&
+    !card.accountKey && !card.accountSlot && !card.accountPublish && (card.accountNumber == null || card.accountNumber === 1) &&
+    !card.deviceId && !card.device_id && (!card.device || card.device === 'local') &&
+    !card.hosted && !card.imported && !card.historyOnly && (kind == null || localKinds.has(kind));
+}
+
+// Re-evaluate the primary root when handing rows to sync. The ordinary
+// revision includes per-tool profile settings, but not the default HOME.
+function primaryScope(source, desktop, env, scannedSettings) {
+  if (!desktop || !Object.hasOwn(syncSources, source) || !allowsLogSource(source, env)) return;
+  const id = source === 'opencode' ? 'opencode-local' : source;
+  const config = scannedSettings ?? sourceConfiguration(id, desktop, env);
+  if (desktop.sources?.[id]?.separateAccounts || config.mode === 'off' || !logReaderEnabled(source, config.env)) return;
+  return createHash('sha256').update(JSON.stringify([
+    config.revision, config.env.HOME, config.env.USAGE_HUB_DATA_DIR,
+  ])).digest('hex');
+}
+
+// The local billing calendar and UTC day can group the same turns
+// differently. Both must preserve the same unknown counters and splits.
+export function addCounts(row, total, cache, output, write = 0, reasoning) {
+  row.total += total;
+  row.cache = cache == null || row.cache === null ? null : row.cache + cache;
+  row.output = output == null || row.output === null ? null : row.output + output;
+  row.write += write;
+  if (output != null && Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output) {
+    row.reasoning = (row.reasoning ?? 0) + reasoning;
+  }
+}
+
+export function finishCounts(row) {
+  if ((row.cache ?? 0) + (row.output ?? 0) + row.write > row.total) {
+    row.cache = row.output = null;
+    row.write = 0;
+  }
+  if (row.output === null) delete row.reasoning;
+}
 
 function groupAccounts(providers, desktop, env) {
   const groups = new Map();
@@ -30,48 +78,54 @@ function groupAccounts(providers, desktop, env) {
         mcode: 'MINIMAX_DATA_DIR' }[source];
       if (!folder || !config.env[folder]?.trim() || config.mode === 'off') continue;
     }
-    const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
-    if (/^(0|off|no|false)$/i.test(config.env[flag]?.trim())) continue;
+    if (!logReaderEnabled(source, config.env)) continue;
     const accounts = groups.get(source) ?? [];
     const counts = (card.tokenEstimates ?? []).filter(e => e.basis === 'session_logs').map(e => e.totalTokens);
-    const stamp = [card.id, config.revision, ...counts];
+    const scope = !key && primaryCard(card) ? primaryScope(source, desktop, env, config) : undefined;
+    const stamp = [card.id, config.revision, scope, ...counts];
     // One set of records behind two cards is read once.
     const known = accounts.find(account => account.id === base && !key);
-    if (known) known.stamp.push(...stamp);
-    else accounts.push({ id: key ? card.id : base, env: config.env, stamp });
+    if (known) {
+      known.stamp.push(...stamp);
+      known.scope ??= scope;
+    } else accounts.push({ id: key ? card.id : base, env: config.env, stamp, scope });
     groups.set(source, accounts);
   }
   return groups;
 }
 
-// Discard per-session identifiers before caching. An incomplete read can still
-// contribute token counts to an export, but cannot justify a payback multiple.
+// Cache daily digests, never raw session identifiers. An incomplete read can
+// still contribute counts to an export, but cannot justify a payback multiple.
 async function readSource({ id: providerId, source, accounts, only }, scan, now, since, today) {
   const reports = [];
   const utcStart = Date.parse(day(now).slice(0, 7) + '-01');
-  const midnight = Date.parse(day(now));
   const seen = new Map();
-  let monthTokens = 0, todayTokens = 0;
+  let primary;
   for (const account of accounts) {
     // Mirror merge() on the UTC day, not the local billing day. A copied
     // session in another profile contributes only the larger daily count.
     const counters = new Map();
-    const onUsage = (session, ms, model, total) => {
-      if (ms < utcStart || ms > now) return;
-      const key = Math.floor(ms / 86400000) + '/' + model + '/' + session;
-      const counter = counters.get(key) ?? { today: ms >= midnight, tokens: 0 };
-      counter.tokens += total;
-      counters.set(key, counter);
+    const onUsage = (session, ms, model, total, utcKey, cache, output, write, reasoning) => {
+      if (ms < utcStart || ms > now || !Number.isSafeInteger(total) || total <= 0) return;
+      const id = Math.floor(ms / 86400000) + '/' + model + '/' + session;
+      let row = counters.get(id);
+      if (!row) {
+        const date = day(ms);
+        row = { date, source, model, key: dailySessionKey(source, date, session, utcKey),
+          total: 0, cache: 0, output: 0, write: 0 };
+        counters.set(id, row);
+      }
+      addCounts(row, total, cache, output, write, reasoning);
     };
     try {
       reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true, onUsage, only }));
-      for (const [key, { tokens, today }] of counters) {
-        const prior = seen.get(key) ?? 0;
-        if (tokens <= prior) continue;
-        seen.set(key, tokens);
-        monthTokens += tokens - prior;
-        if (today) todayTokens += tokens - prior;
+      for (const [key, row] of counters) {
+        finishCounts(row);
+        if (row.total > (seen.get(key)?.total ?? 0)) seen.set(key, row);
       }
+      // Capture the primary rows *before* another local profile can win a
+      // mirrored session. Valid observed counters survive a partial report.
+      if (account.scope) primary = { scope: account.scope, rows: [...counters.values()] };
     } catch {
       reports.push({ version: 1, rows: [], partial: true });
     }
@@ -98,31 +152,105 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
     }
     points.set(id, point);
   }
-  return { points: [...points.values()], cost, incomplete, todayTokens, monthTokens, partial: report.partial };
+  return { points: [...points.values()], cost, incomplete, utcRows: [...seen.values()], primary, partial: report.partial };
+}
+
+// Two mutually exclusive OpenCode billing subsets can share a session.
+// Reassemble it before either hashing for upload or comparing cloud rows.
+function appendRows(target, rows, split) {
+  for (const row of rows) {
+    if (!split) { target.push(row); continue; }
+    const key = row.key + row.model;
+    const previous = split.get(key);
+    if (previous) {
+      addCounts(previous, row.total, row.cache, row.output, row.write, row.reasoning);
+      finishCounts(previous);
+    } else {
+      const copy = { ...row };
+      split.set(key, copy);
+      target.push(copy);
+    }
+  }
+}
+
+function overviewTotals(rows, date, partial, at) {
+  let month = 0, today = 0;
+  for (const row of rows) {
+    if (row.date > date || !row.date.startsWith(date.slice(0, 7))) continue;
+    month += row.total;
+    if (row.date === date) today += row.total;
+  }
+  if (Number.isSafeInteger(today) && Number.isSafeInteger(month) &&
+      month > 0 && today >= 0 && today <= month && month <= 1e13) return { date, today, month, partial, at };
+}
+
+// A periodic sync can straddle UTC month end. Keep only the last observed
+// day for one interval, while the same primary card is still present.
+function monthTail(previous, current) {
+  const tail = new Map();
+  if (!previous || current.at < previous.at) return tail;
+  const changed = previous.date.slice(0, 7) !== current.date.slice(0, 7);
+  for (const [source, part] of changed ? previous.primary : previous.tail) {
+    if (current.at - part.at > rolloverAge || current.primary.get(source)?.scope !== part.scope) continue;
+    tail.set(source, changed ? { ...part, rows: part.rows.filter(row => row.date === previous.date) } : part);
+  }
+  return tail;
 }
 
 // Polling the value tile and exporting simultaneously share a scan. A new day,
 // changed settings or new token counts invalidate the corresponding source.
 export function createMonthReader(scan) {
-  const cache = new Map();
+  let cache = new Map();
   let snapshot, demandAt, generation = 0;
   // The overview is renewed only after the dashboard has checked the source
   // stamps. A circle poll never refreshes its timestamp or opens a log.
-  readMonth.overview = (now = Date.now()) => {
+  function fresh(now) {
     demandAt = now;
     if (snapshot && snapshot.at <= now && now - snapshot.at <= 90_000 &&
         snapshot.date === day(now)) return snapshot;
+  }
+  readMonth.overview = (now = Date.now()) => fresh(now)?.local;
+  readMonth.combinedOverview = async (combined, now = Date.now()) => {
+    const current = fresh(now);
+    if (!current) return;
+    const report = await combined({ rows: current.rows, currentMonth: true });
+    if (current !== snapshot) return;
+    return report ? overviewTotals(report.rows, current.date, current.partial, current.at) : current.local;
+  };
+  // Only in-memory, locally observed primary counters. Never fetch a log,
+  // touch retained history, or return a pulled/imported display projection.
+  readMonth.syncRows = (desktop, env, now = Date.now()) => {
+    if (!desktop || !env || !snapshot || snapshot.at > now || now - snapshot.at > rolloverAge) return [];
+    const date = day(now);
+    const result = [];
+    for (const [source, part] of snapshot.primary) {
+      if (part.scope !== primaryScope(source, desktop, env)) continue;
+      const tail = snapshot.tail.get(source);
+      if (tail && now - tail.at <= rolloverAge) {
+        for (const row of tail.rows) result.push({ ...row });
+      }
+      if (snapshot.date === date && now - part.at < maxAge) {
+        for (const row of part.rows) result.push({ ...row });
+      } else if (snapshot.date.slice(0, 7) !== date.slice(0, 7) && now - part.at <= rolloverAge) {
+        // The first sync may run before the first dashboard read of a month.
+        for (const row of part.rows) if (row.date === snapshot.date) result.push({ ...row });
+      }
+    }
+    return result;
   };
   readMonth.requested = (now = Date.now()) => demandAt <= now && now - demandAt < 120_000;
   readMonth.clearOverview = () => {
     generation++;
+    cache = new Map();
     snapshot = demandAt = undefined;
   };
   return readMonth;
 
   async function readMonth(providers, desktop, env, now) {
+    const entries = cache;
     const attempt = ++generation;
-    const utc = { date: day(now), today: 0, month: 0, partial: false, at: now };
+    const utc = { date: day(now), rows: [], partial: false, at: now, primary: new Map() };
+    const split = new Map(), primarySplit = new Map();
     const today = toLocalCalendarDate(now);
     const date = new Date(now);
     const since = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
@@ -136,20 +264,25 @@ export function createMonthReader(scan) {
       { id: 'opencode-go', source, accounts, only: paidByOpenCodeGo },
       { id: source, source, accounts, only: reply => !paidByOpenCodeGo(reply) },
     ] : [{ id: source, source, accounts, only: null }]);
-    for (const id of cache.keys()) if (!values.some(value => value.id === id)) cache.delete(id);
+    for (const id of entries.keys()) if (!values.some(value => value.id === id)) entries.delete(id);
     const usageByProviderUsd = {}, incompleteProviders = [], historyPoints = [];
     for (const value of values) {
       const { id, accounts, only } = value;
       const stamp = JSON.stringify([today, utc.date, since, Boolean(only), ...accounts.map(a => a.stamp)]);
-      let entry = cache.get(id);
-      if (entry?.stamp !== stamp || now < entry.at || now - entry.at >= 5 * 60_000) {
+      let entry = entries.get(id);
+      if (entry?.stamp !== stamp || now < entry.at || now - entry.at >= maxAge) {
         const result = readSource(value, scan, now, since, today);
         entry = { stamp, at: now, result };
-        cache.set(id, entry);
+        entries.set(id, entry);
       }
       const report = await entry.result;
-      utc.today += report.todayTokens;
-      utc.month += report.monthTokens;
+      appendRows(utc.rows, report.utcRows, only && split);
+      if (report.primary) {
+        const part = utc.primary.get(value.source) ?? { scope: report.primary.scope, at: entry.at, rows: [] };
+        part.at = Math.min(part.at, entry.at);
+        appendRows(part.rows, report.primary.rows, only && primarySplit);
+        utc.primary.set(value.source, part);
+      }
       utc.partial ||= report.partial;
       if (report.incomplete) incompleteProviders.push(id);
       // Include positive priced spend as a conservative lower bound even when a
@@ -159,8 +292,9 @@ export function createMonthReader(scan) {
       for (const point of report.points) historyPoints.push(point);
     }
     if (attempt === generation) {
-      snapshot = Number.isSafeInteger(utc.today) && Number.isSafeInteger(utc.month) &&
-        utc.month > 0 && utc.today >= 0 && utc.today <= utc.month && utc.month <= 1e13 ? utc : undefined;
+      utc.local = overviewTotals(utc.rows, utc.date, utc.partial, utc.at);
+      utc.tail = monthTail(snapshot, utc);
+      snapshot = desktop && (utc.local || !utc.rows.length) ? utc : undefined;
     }
     return { usageByProviderUsd, incompleteProviders, historyPoints };
   }

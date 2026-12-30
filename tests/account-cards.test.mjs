@@ -77,3 +77,25 @@ test("accountCards honors mode off for extra and follower accounts and canPublis
   assert.equal(canPublish({ id: "grok--k3f9", sourceKind: "cli" }), false);
   assert.equal(canPublish({ id: "grok--k3f9", accountKey: "k3f9", accountPublish: true, sourceKind: "cli" }), true);
 });
+
+test("a fully expired hosted quota cannot replace an absent automatic source", () => {
+  const expired = {
+    id: "claude", state: "ready", sourceKind: "remote_snapshot",
+    updatedAt: new Date(now - 35 * 86400000).toISOString(),
+    windows: ["five_hour", "weekly"].map(id => ({ id, resetsAt: new Date(now - 30 * 86400000).toISOString() })),
+    tokenUsage: { periodId: "today", totalTokens: 42 },
+  };
+  assert.deepEqual(accountCards([], [expired], {}, now), []);
+  for (const config of [{ mode: "on" }, { alias: "Work" }]) {
+    assert.deepEqual(accountCards([], [expired], { sources: { claude: config } }, now), [expired]);
+  }
+  for (const change of [{ balance: { value: 0 } }, { state: "error" }, { windows: [] },
+    { updatedAt: new Date(now - 1000).toISOString() },
+    { windows: [...expired.windows, { id: "other", resetsAt: new Date(now + 1000).toISOString() }] },
+    { windows: [{ id: "unknown" }] }]) {
+    const keep = { ...expired, ...change };
+    assert.deepEqual(accountCards([], [keep], {}, now), [keep]);
+  }
+  const split = { sources: { codex: { separateAccounts: true } } };
+  assert.equal(accountCards([], [{ ...expired, id: "codex" }], split, now)[0].id, "codex--remote");
+});

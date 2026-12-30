@@ -11,6 +11,10 @@ struct CloudSyncDevice: Identifiable, Equatable, Sendable {
     let platform: String?
     let lastSeenAt: String?
     let isCurrent: Bool
+    // A device can be active through quota uploads alone. A missing summary
+    // from an older collector is different from a confirmed empty history.
+    var activeDays: Int? = nil
+    var lastTokenDay: String? = nil
 
     var lastSeenDate: Date? { UsageTimestamp.parse(lastSeenAt) }
 }
@@ -46,6 +50,7 @@ extension CloudSyncDevice: Decodable {
         case platform, os
         case lastSeenAt, last_seen_at, lastSyncedAt, last_synced_at
         case isCurrent, is_current, current
+        case activeDays, active_days, lastDate, last_date
     }
 
     init(from decoder: Decoder) throws {
@@ -55,6 +60,13 @@ extension CloudSyncDevice: Decodable {
         self.platform = try container.decodeFirst(String.self, forKeys: [.platform, .os])
         self.lastSeenAt = container.decodeFirstTimestamp(forKeys: [.lastSeenAt, .last_seen_at, .lastSyncedAt, .last_synced_at])
         self.isCurrent = try container.decodeFirst(Bool.self, forKeys: [.isCurrent, .is_current, .current]) ?? false
+        if let days = try? container.decodeFirst(Int.self, forKeys: [.activeDays, .active_days]), days >= 0 {
+            activeDays = days
+            if days > 0, let date = try? container.decodeFirst(String.self, forKeys: [.lastDate, .last_date]),
+               date.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil {
+                lastTokenDay = date
+            }
+        }
     }
 }
 
@@ -157,7 +169,8 @@ extension CloudSyncStatus: Decodable {
         self.devices = rawDevices.map { device in
             let current = device.isCurrent || (decodedDeviceId != nil && device.id == decodedDeviceId)
             return CloudSyncDevice(id: device.id, name: device.name, platform: device.platform,
-                                   lastSeenAt: device.lastSeenAt, isCurrent: current)
+                                   lastSeenAt: device.lastSeenAt, isCurrent: current,
+                                   activeDays: device.activeDays, lastTokenDay: device.lastTokenDay)
         }
         self.includeQuota = try container.decodeIfPresent(Bool.self, forKey: .includeQuota) ?? false
         self.autoSync = try container.decodeFirst(Bool.self, forKeys: [.autoSync, .auto_sync]) ?? false

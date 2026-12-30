@@ -46,6 +46,7 @@ struct WindowSidebar: View {
     }
 
     private static func planName(_ provider: UsageProvider) -> String {
+        if let name = provider.localCardName { return name }
         if let number = provider.accountNumber, provider.accountAlias?.isEmpty != false {
             return provider.plainName + " #" + String(number)
         }
@@ -64,7 +65,7 @@ struct WindowSidebar: View {
                     heading(tr("Usage"))
                     item(.overview, tr("Overview")) { SidebarSymbol(symbol: "square.grid.2x2", tint: PageTint.overview, lit: $0) }
                     ForEach(plans) { provider in
-                        item(.detail(provider.id), Self.planName(provider), full: provider.name, trailing: left(provider)) {
+                        item(.detail(provider.id), Self.planName(provider), full: provider.cardTitle, trailing: left(provider)) {
                             SidebarMark(provider: provider, lit: $0)
                         }
                     }
@@ -557,12 +558,12 @@ struct OverviewStatusStrip: View {
                 : time.map { sources == 1 ? tr("1 source · round done at %@", $0) : tr("%d sources · round done at %@", sources, $0) } ?? health.long,
              dot: health.color)
         if let (limit, date) = next {
-            cell(tr("Next weekly reset"), value: limit.provider.name,
+            cell(tr("Next weekly reset"), value: limit.provider.cardTitle,
                  caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)), ringResetWhen(limit.ring) ?? "—"))
         } else {
             cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
         }
-        let alertLines = alerts.map { tr("%@ at %d%% used", "\($0.provider.name) \($0.caption)", Int($0.ring.usedPercent.rounded())) }
+        let alertLines = alerts.map { tr("%@ at %d%% used", "\($0.provider.cardTitle) \($0.caption)", Int($0.ring.usedPercent.rounded())) }
         cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
              caption: alerts.isEmpty ? tr("Every plan has room") : nil, lines: alertLines)
             .help(alertLines.joined(separator: "\n"))

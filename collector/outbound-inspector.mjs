@@ -534,6 +534,7 @@ export async function buildOutboundInspection({
   env = process.env,
   stateFile = null,
   readLocalLeagueRows = null,
+  readOverviewRows = null,
   readLocalQuotaHourly = null,
   cloudSyncStatus = null,
   includeQuota,
@@ -561,7 +562,7 @@ export async function buildOutboundInspection({
     env, accountId: fileMeta.accountId,
     deviceLabel: resolvedStatus?.deviceLabel ?? fileMeta.deviceLabel,
     includeQuota: includeQuota ?? resolvedStatus?.includeQuota ?? fileMeta.includeQuota,
-    readLocalLeagueRows, readLocalQuotaHourly, now: safeNow,
+    readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: safeNow, acknowledged: fileMeta.acknowledged,
   });
   const audit = auditOutboundPayload(undefined);
   const batchSizes = batches.map(({ body, serialized }) => {
@@ -725,6 +726,7 @@ export async function handleOutboundInspectorRequest(req, res, ctx = {}) {
       env: ctx.env ?? process.env,
       stateFile: ctx.stateFile ?? null,
       readLocalLeagueRows: ctx.readLocalLeagueRows ?? null,
+      readOverviewRows: ctx.readOverviewRows ?? null,
       readLocalQuotaHourly: ctx.readLocalQuotaHourly ?? null,
       includeQuota: url.searchParams.has('includeQuota')
         ? url.searchParams.get('includeQuota') === '1' : ctx.includeQuota,

@@ -166,7 +166,11 @@ For Codex, the default setup also looks for separate local homes such as
 `~/.codex-work`. Each detected home with usable session counters gets a
 numbered card. Switching sign-ins inside one folder leaves one set of logs.
 
-A source's accounts share one place in the row. The card in front is read as
+In **Display → Card order**, drag each account separately. Click the pencil
+to set a name for this Mac, or clear it to restore the default. Local names
+stay out of sync payloads and shared cards. Adjacent accounts of the same
+source stack by default. Drag another source between them to separate them.
+ The card in front is read as
 usual, and the others show their top edge behind it. Point at an edge to see
 which account it is, and click to bring it to the front. A number on the
 source's mark tells the accounts apart. See
@@ -182,11 +186,17 @@ for how to add one.
 | Sync & Privacy | Network mode, outbound data preview, provider queries, reset news, [BurnBoard](../../docs/league.md) visibility and cloud sync |
 | Sources | What each source reads, how, and whether it is working |
 
-To see quotas from another Mac, select **Cloud Sync** on both Macs, sign in
-to the same BurnRings account and enable **Sync hourly quota snapshots** on
-both. Run a sync on the sending Mac, then sync the receiving Mac. For regular
-updates, enable **Auto-sync in background** on both. Each Mac reads its own
+Select **Cloud Sync** and sign into the same BurnRings account on both Macs.
+New connections sync daily token totals automatically from Overview, including
+when the window is closed. There is no need to open BurnBoard or keep extra
+history. Previous manual-only settings are preserved. For remaining quotas,
+enable **Sync hourly quota snapshots** on both Macs. Each Mac reads its own
 sources. Keep each Mac's provider credentials and settings on that Mac.
+Overview can hide a [duplicate cloud card](../../docs/cloud-sync.md#what-the-cards-mean)
+when the local reading covers the same periods. Automatically detected local
+tools with empty logs stay in **Sources** until they have a reading. A measured
+zero, a read error or a source you explicitly enabled stays visible.
+
 Sharing with BurnBoard is a separate choice. For a machine without the
 desktop app, see the [headless agent](../../docs/headless-agent.md).
 
@@ -310,19 +320,29 @@ With daily counters enabled, BurnBoard opens the last completed report for
 the current selection while it refreshes in the background. A cancelled read
 leaves that preview intact. Sharing uses the finished report.
 
+Use **History** in the sidebar to review remaining quota and resets. For
+token counts, open **BurnBoard** from the sidebar. **My usage** includes
+trends, daily records and model details. **Leaderboards** opens on the
+current month. With public downloads enabled, select **This week** to load
+all Tokscale pages from Monday UTC. The same local trial rank, **Near me**
+and search controls work across all four periods. Select a handle to open the
+[public profile](../../docs/league.md#tokscale-public-standings).
+
 In **Achievements**, select a badge to see its goal. Drag the line art to
 rotate it in 3D, or focus it and use the arrow keys. The native report and
 exported cards show the same design from the starting angle.
 
-In **Circles**, creating or joining a private circle starts automatic ranking.
+In **My circles**, creating or joining a private circle starts automatic ranking.
 Existing members can choose **Enable automatic ranking** per circle. BurnBoard
-reuses the local Overview totals for the UTC day and month without scanning
-logs again. Members see exact token counts with no minimum usage. If some
+combines local Overview counters with eligible synced usage for the UTC day
+and month without scanning logs again. **My usage** and trial ranks also
+include synced sessions. [Cloud Sync](../../docs/cloud-sync.md#what-the-cards-mean)
+explains what happens when only quota readings are available. Members see exact token counts with no minimum usage. If some
 logs are incomplete, the comparison uses the tokens counted so far. Two scores
 unlock the comparison. Larger circles show the leading members and your position.
 
 Keep **Cloud Sync**, BurnBoard and collection enabled. While the Mac app
-runs, it checks local usage about once a minute, even with the window closed.
+runs, it checks combined usage about once a minute, even with the window closed.
 A visible circle checks the standings about every 15 seconds. You can pause
 updates without deleting scores. Withdrawing a score also pauses updates in
 that circle. Automatic updates preserve manual scores. See

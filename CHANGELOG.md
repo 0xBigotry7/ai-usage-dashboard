@@ -11,6 +11,39 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- New Cloud Sync connections send daily Overview counters automatically.
+  No BurnBoard scan or local history setting is needed. Previously confirmed
+  counters are skipped. Manual-only devices keep their existing setting.
+- Quota cards remain separate when matching resets lack supporting usage
+  readings or the observations conflict.
+- My usage, trial ranks and automatic private circle scores include eligible
+  synced sessions. Mirrored daily sessions count once. Circle updates still
+  send just the two UTC totals with the member alias and circle identifier.
+- On Mac, sort and rename individual accounts under Display. Synced cards
+  show available hourly trends and priced usage. Set a monthly fee on the
+  card to see payback when pricing is complete.
+- BurnBoard now has three tabs. **My usage** brings trends and daily history
+  together and opens the bundled model catalog on demand. **Leaderboards**
+  opens individual public profiles directly. **My circles** keeps private
+  rankings separate from public circle totals. The standalone model trends
+  page and the duplicate BurnBoard shortcut in Mac History are gone.
+- Leaderboards now offers Today, This week, This month and Last month.
+  With public downloads enabled, **This week** loads and verifies every
+  Tokscale page automatically. All four periods support a local trial rank,
+  **Near me**, search and sorting across the complete snapshot.
+
+### Fixed
+
+- Overview hides likely duplicate Cloud Sync quota cards when a current local
+  reading covers the same limits. Matching runs locally and leaves hourly
+  history and uploads unchanged.
+- Automatically detected tools with no readings, including empty Claude Code
+  and OpenCode folders, stay in Sources until usage appears. Explicit choices,
+  genuine zero readings and errors remain visible. An old hosted snapshot
+  with every limit expired no longer fills the empty card.
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed

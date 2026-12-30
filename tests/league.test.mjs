@@ -1023,3 +1023,31 @@ test('League merge, challenge history, route and local logs harden against hosti
   const resLinked = await scan('kimi', { HOME: home }, now);
   assert.equal(resLinked.partial, true);
 });
+
+test('Weekly paged boards retain early profiles and only numeric GitHub avatar references until pause', async () => {
+  const path = 'page/2026-09-21_2026-09-24/';
+  for (let n = 1; n <= 11; n++) {
+    const { json } = await leagueRoute(path + n, async () => Response.json({
+      period: 'custom', sortBy: 'tokens',
+      pagination: { page: n, limit: 100, totalUsers: 1100, totalPages: 11 },
+      users: Array.from({ length: 100 }, (_, i) => ({
+        username: 'Weekly' + n + '_' + i, totalTokens: 2000 - (n * 100 + i),
+        avatarUrl: i ? 'https://example.org/u/7' : 'https://avatars.githubusercontent.com/u/123?v=4',
+      })),
+    }));
+    assert.equal(json.users[0].avatarId, '123');
+    assert.equal(json.users[1].avatarId, undefined);
+    assert.ok(json.users.every(u => !('avatarUrl' in u)));
+  }
+  const profile = 'profile/Weekly1_0';
+  const user = await leagueRoute(profile, async address => address.endsWith('/devices')
+    ? Response.json({ devices: [] }) : Response.json({ contributions: [], user: { username: 'Weekly1_0' } }));
+  assert.equal(user.status, 200);
+  const never = () => assert.fail('Unexpected outbound request');
+  assert.equal((await leagueRoute('avatar/7', never)).status, 403);
+  const avatar = await leagueRoute('avatar/123', async () => new Response('image', {headers:{'content-type':'image/png'}}));
+  assert.equal(avatar.status, 200);
+  await leagueRoute('tokscale/off', never);
+  assert.equal((await leagueRoute(profile, never)).status, 403);
+  assert.equal((await leagueRoute('avatar/123', never)).status, 403);
+});

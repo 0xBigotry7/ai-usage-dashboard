@@ -82,7 +82,8 @@ struct NotchIsland: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
-    private var plans: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
+    private var planStacks: [CardStackGroup] { cardStacks(store.cardProviders, order: cardOrder) }
+    private var plans: [UsageProvider] { planStacks.flatMap(\.cards) }
     private var tickerPlans: [UsageProvider] {
         plans.filter { $0.state == "ready" && $0.gauge?.value != nil }
     }
@@ -217,14 +218,15 @@ struct NotchIsland: View {
         .transition(turnTransition)
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([provider.name, tr("%@ remaining", formatPercent(ring?.remainingPercent))]
+        .accessibilityLabel(([provider.cardTitle, tr("%@ remaining", formatPercent(ring?.remainingPercent))]
             + (stale ? [tr("Stale data")] : [])).joined(separator: ", "))
     }
 
     // The source's short name, whose mark carries the account's number; for a
     // local or remote slot the source's initials and the slot's name.
     private func earName(_ provider: UsageProvider) -> String {
-        accountBaseID(provider.id) == provider.id || provider.accountNumber != nil ? gaugeShortName(provider.plainName)
+        if let name = provider.localCardName { return name }
+        return accountBaseID(provider.id) == provider.id || provider.accountNumber != nil ? gaugeShortName(provider.plainName)
             : provider.shortName + "·" + (provider.name.components(separatedBy: " · ").last ?? "")
     }
 
@@ -257,7 +259,7 @@ struct NotchIsland: View {
                 .frame(maxWidth: .infinity).frame(height: gaugeCardHeight * state.scale)
                 .padding(.top, 8)
         } else {
-            let stacks = cardStacks(plans)
+            let stacks = planStacks
             CardRail(count: stacks.count, scale: state.scale, headroom: StackFront.headroom * state.scale,
                      offset: $railOffset, maxOffset: $railMax) {
                 ForEach(stacks) { group in
