@@ -249,6 +249,31 @@ function drawInvite(canvas,code,title,period,rank,t){
   for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(q.isDark(i,j))ctx.fillRect(1125-length+(j+4)*step,1425-length+(i+4)*step,step,step);
 }
 
+// Small, static guilloché seals. The number is real text and remains
+// readable with a disabled canvas, high contrast or a reduced color gamut.
+function drawCrest(canvas,rank){
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  canvas.width=canvas.height=300;
+  ctx.translate(150,150);
+  ctx.strokeStyle=getComputedStyle(canvas).color;
+  const petals=[0,9,7,6][rank];
+  for(let i=0;i<32;i++){
+    const f=i/31;
+    ctx.beginPath();
+    for(let j=0;j<=300;j++){
+      const angle=j*Math.PI/150;
+      const r=103+24*Math.cos(petals*angle+f*3.5)+10*Math.cos(3*angle-5*f);
+      const a=angle+.76*f;
+      ctx.lineTo(r*Math.cos(a),r*Math.sin(a));
+    }
+    ctx.closePath();
+    ctx.lineWidth=i%8===0?2.6:1.6;
+    ctx.globalAlpha=.42+.48*Math.pow(Math.cos(5*f),2);
+    ctx.stroke();
+  }
+}
+
 export function manage(api){
   const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,render,valid,circles}=api;
   const today=day(Date.now());
@@ -437,7 +462,6 @@ export function manage(api){
     const tied=place===1 && ranked.some(x=>!x.self && x.value===own.value);
     const gap=next?Math.abs(own.value-next.value):0;
     const caption=tied?t('Tied','并列'):place===1?t('Lead','领先'):t('Gap to next rank','距上一名');
-    const pair=ranked.length===2;
     function side(person,other){
       const box=div(duel,other?'duel-side rival':'duel-side');
       const heading=div(box,'duel-name');
@@ -458,20 +482,52 @@ export function manage(api){
     const diff=div(center,'duel-gap');
     el(diff,'span',caption);
     if(!tied && next)el(diff,'b',compact(gap)).title=num(gap);
-    if(pair){
-      side(next,true);
-      const bar=div(duel,'duel-meter');
-      for(const person of [own,next]){
-        const track=el(bar,'span');
-        if(track.style)track.style.flexGrow=String(person.value/(own.value+next.value));
-      }
-    }else{
-      const right=div(duel,'duel-side rival');
-      el(right,'small',t('Your rank','你的名次'));
-      el(right,'strong','#'+place);
+    side(next,true);
+    const bar=div(duel,'duel-meter');
+    for(const person of [own,next]){
+      const track=el(bar,'span');
+      if(track.style)track.style.flexGrow=String(person.value/(own.value+next.value));
     }
   }
 
+  // A pair is a property of the circle, not of today's participation.
+  // If a tie crosses the podium, use the shared ranking table: placing one
+  // tied member above (or instead of) another would invent a tie-break.
+  function groupSummary(parent,ranked,own,place){
+    const compact=api.short??num;
+    const podium=ranked.length>=3 && ranked.slice(1,4).every((p,i)=>p.value<ranked[i].value);
+    if(podium){
+      const stage=div(parent,'circle-podium');
+      for(const [i,person] of ranked.slice(0,3).entries()){
+        const step=div(stage,'circle-step step-'+(i+1)+(person.self?' self':''));
+        const crest=div(step,'step-crest');
+        const canvas=el(crest,'canvas');
+        canvas.setAttribute('aria-hidden','true');
+        if(canvas.getContext)drawCrest(canvas,i+1);
+        el(crest,'em','#'+(i+1));
+        const label=btn(step,person.name,person.open,'step-name');
+        label.title=person.self?person.name+' · '+t('Me','我'):person.name;
+        el(step,'strong',compact(person.value));
+        el(step,'small',num(person.value)+' Tokens');
+      }
+    }
+    if(own){
+      const line=div(parent,'circle-position');
+      el(line,'span',t('Your rank','你的名次'));
+      el(line,'b','#'+place+' / '+ranked.length);
+      if(ranked.some(x=>!x.self && x.value===own.value))el(line,'span',t('Tied','并列'));
+      const ahead=place===1;
+      const neighbor=ahead?ranked[1]:ranked[place-2];
+      if(neighbor && neighbor.value!==own.value){
+        const distance=Math.abs(own.value-neighbor.value);
+        el(line,'span',ahead?t('Lead','领先'):t('Gap to next rank','距上一名'),'circle-distance');
+        el(line,'strong',compact(distance)).title=num(distance)+' Tokens';
+      }
+    }
+    return podium;
+  }
+
+  let memberList={};
   let busy=false, repeat=false, previous, lastRead, statusLine, retryAt=0, problem, manager, listMode='humans';
   function displayStatus(){
     if(!statusLine)return;
@@ -513,7 +569,7 @@ export function manage(api){
   async function open(id,quiet=false){
     const seq=++serial;
     if(!quiet){
-      if(id!==selectedId)listMode='humans';
+      if(id!==selectedId){listMode='humans';memberList={};}
       selectedId=id;
       api.selectRoom?.(id);
       updatePills();
@@ -617,19 +673,26 @@ export function manage(api){
         // it keeps its place and its share. `mine` is for a trial row beside a board.
         const ranked=(Array.isArray(info.humans)?info.humans:[]).map(x=>({...x,value:x.thousands*1000,self:x.name===info.alias,open:()=>api.member(x,id)}));
         const own=ranked.find(x=>x.self);
+        const pair=supported && info.members===2 && ranked.length===2 && !!own;
+        const place=own && (own.place??1+ranked.filter(x=>x.value>own.value).length);
         if(own){
           // A board longer than one answer sends the place of a row below its top.
-          const place=own.place??1+ranked.filter(x=>x.value>own.value).length;
           if(place<=ranked.length)api.standing?.(ranked.map(x=>x.value),own.value);
           // A service that has not been updated yet sends no size.
-          if(supported)comparison(board,ranked,own,place);
+          if(pair)comparison(board,ranked,own,place);
           btn(tools,t('Challenge card','挑战卡'),()=>card(id==='open'?'Open League':t('Private circle','私人圈子'),null,place+'/'+(info.size??ranked.length)));
         }
-        if(!(supported && own && ranked.length===2)){
-          drawStandings(board,ranked);
+        if(!pair){
+          const podium=supported && groupSummary(board,ranked,own,place);
+          const splits=!supported || info.models?.length || info.agents?.length;
+          if(!podium || ranked.length>3 || splits)drawStandings(board,ranked,splits);
         }
       }
-      function drawStandings(parent,ranked){
+      function drawStandings(parent,ranked,splits){
+        if(!splits && standings){
+          standings(parent,ranked,t,'humans',memberList,ranked);
+          return;
+        }
         const sub=div(parent,'tools subtabs');
         const list=div(parent);
         const modes=[['humans',t('Members','成员')],['models',t('Models','模型')],['agents',t('Agents','工具')]];
@@ -644,7 +707,7 @@ export function manage(api){
               :t('No optional breakdowns yet.','尚无分类汇总。'));
             return;
           }
-          if(standings)standings(list,entries,t,k,{},entries);
+          if(standings)standings(list,entries,t,k,k==='humans'?memberList:{},entries);
           else table(list,entries,t);
         };
         for(const [k,label] of modes)btn(sub,label,()=>drawList(k));

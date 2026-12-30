@@ -491,6 +491,41 @@ test('Revoking cloud permission keeps the last visible standings, with no key se
   assert.equal(page.sent.length,prior);
 });
 
+test('A private circle adapts to both membership and active scores without breaking ties',async t=>{
+  const id='a'.repeat(32);
+  const page=await circlesPage(t,{rooms:{[id]:{title:'Alpha',key:'b'.repeat(64),live:true}}});
+  async function view(members,totals,alias='Ada'){
+    const humans=totals.map((thousands,i)=>({thousands,name:['Kai','Mo','Ada','Lou','Tao'][i]}));
+    page.answer(json({title:'Alpha',members,alias,humans,live:true,minimum:2,size:humans.length}));
+    page.root.replaceChildren();
+    page.boards=[];
+    await page.open();
+    return cls=>page.root.all().find(el=>el.className===cls);
+  }
+  const duo=await view(2,[50,40],'Mo');
+  assert.ok(duo('circle-duel'));
+  assert.equal(page.boards.length,0);
+  const incomplete=await view(5,[50,40],'Mo');
+  assert.ok(!incomplete('circle-duel')&&!incomplete('circle-podium'));
+  assert.equal(page.boards[0].length,2);
+  const three=await view(3,[50,40,30]);
+  assert.equal(three('circle-podium').children.length,3);
+  assert.ok(three('circle-position').find('#3 / 3'));
+  assert.equal(page.boards.length,0);
+  const five=await view(5,[50,40,30,20,10],'Tao');
+  assert.ok(five('circle-podium'));
+  assert.ok(five('circle-position').find('#5 / 5'));
+  assert.equal(page.boards[0].length,5);
+  for(const totals of [[50,50,30,20],[50,40,40,20],[50,40,30,30]]){
+    const tie=await view(4,totals);
+    assert.equal(tie('circle-podium'),undefined);
+    assert.equal(page.boards[0].length,4);
+  }
+  const observing=await view(4,[50,40,30],'Lou');
+  assert.ok(observing('circle-podium'));
+  assert.equal(observing('circle-position'),undefined);
+});
+
 test('A recovered join requires the live capability and never promotes a legacy pending key',async t=>{
   const id='e'.repeat(32),key='c'.repeat(64);
   for(const [pending,capable,expected] of [[true,true,true],[true,false,false],[false,true,false]]){
