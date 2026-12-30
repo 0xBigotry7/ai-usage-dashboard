@@ -152,6 +152,24 @@ final class WindowPagesTests: XCTestCase {
         }
     }
 
+    // The OpenCode card is away, not unconfigured, while its Go plan has all the tokens.
+    func testOpenCodeWithoutACardIsExplainedOnlyByTheGoCardsTokens() throws {
+        func go(_ tokens: Int, note: String? = nil) throws -> UsageProvider {
+            let partial = note.map { ##", "coverageNote": "\##($0)""## } ?? ""
+            let json = ##"{"id": "opencode-go", "name": "OpenCode Go", "shortName": "OC", "accent": "#d2d2d2", "state": "ready", "windows": [], "tokenEstimates": [{"basis": "session_logs", "periodId": "rolling_7d", "totalTokens": \##(tokens)\##(partial)}]}"##
+            return try JSONDecoder().decode(UsageProvider.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(openCodeTokensAllOnGo([try go(800)])?.totalTokens, 800)
+        XCTAssertNil(openCodeTokensAllOnGo([try go(800)])?.coverageNote)
+        XCTAssertEqual(openCodeTokensAllOnGo([try go(800, note: "Some files")])?.coverageNote, "Some files")
+        XCTAssertNil(openCodeTokensAllOnGo([try go(0)]))
+        XCTAssertNil(openCodeTokensAllOnGo([try withoutTokens("opencode-go", name: "OpenCode Go", sourceKind: "api_key")]))
+        XCTAssertNil(openCodeTokensAllOnGo([try go(800), try withoutTokens("opencode-local", name: "OpenCode", sourceKind: "session_logs")]))
+        // Another folder's card says nothing about this one.
+        XCTAssertNotNil(openCodeTokensAllOnGo([try go(800), try withoutTokens("opencode-local--b2", name: "OpenCode", sourceKind: "session_logs")]))
+        XCTAssertNil(openCodeTokensAllOnGo([]))
+    }
+
     func testTheNoteUnderTheTokenTableKeepsTheTwoReasonsApart() throws {
         let second = try withoutTokens("claude--ab12", name: "Claude Code #2", sourceKind: "cli")
         let zai = try withoutTokens("zai", name: "Z.ai", sourceKind: "cli")

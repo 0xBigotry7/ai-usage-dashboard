@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { _clearCliLogParserCache } from "../collector/cli-log-parsers.mjs";
+import { createMonthReader } from "../collector/league/month.mjs";
+import { scan } from "../collector/league/route.mjs";
+import { collectLocalProviders, shownLocalProviders } from "../collector/providers/index.mjs";
+import { computePaybackSummary, toLocalCalendarDate } from "../collector/subscriptions.mjs";
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const KEY = { OPENCODE_GO_API_KEY: "synthetic-key" };
+const LIMITS = {
+  weekly: { status: "ok", percent: 35, resetsAt: new Date(Date.now() + 2 * DAY).toISOString() },
+  monthly: { status: "ok", percent: 60, resetsAt: new Date(Date.now() + 20 * DAY).toISOString() },
+};
+
+// `replies` are [providerID, input tokens, age in ms, model].
+async function fixture(t, replies, answer = () => Response.json({ usage: LIMITS })) {
+  _clearCliLogParserCache();
+  const HOME = await mkdtemp(join(tmpdir(), "burnrings-go-"));
+  t.after(() => rm(HOME, { recursive: true, force: true }));
+  const dir = join(HOME, ".local", "share", "opencode");
+  await mkdir(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, "opencode.db"));
+  t.after(() => db.close());
+  db.exec("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT)");
+  let count = 0;
+  function reply(providerID, input, age = MINUTE, id = "kimi-k3.1-pro") {
+    const created = Date.now() - age;
+    db.prepare("INSERT INTO session_message VALUES (?, ?, 'assistant', ?)").run(`m${++count}`, "s1", JSON.stringify({
+      model: { id, providerID }, tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created, completed: created + 1000 }, cost: 0,
+    }));
+  }
+  for (const entry of replies) reply(...entry);
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let asked = 0;
+  globalThis.fetch = async () => { asked += 1; return answer(); };
+  // A round with every source off forgets the previous test's readings.
+  await collectLocalProviders({ PATH: process.env.PATH, USAGE_HUB_PROVIDERS: "relay" }, { quiet: true });
+  const env = { HOME, PATH: process.env.PATH, USAGE_HUB_DISABLE_PROVIDERS: "codex,claude,kimi,antigravity,grok", ...KEY };
+  const read = async (desktop = {}, options = {}) => {
+    const cards = await collectLocalProviders(env, { quiet: true, desktop, ...options });
+    return Object.assign(Object.fromEntries(cards.map((card) => [card.id, card])), { all: cards });
+  };
+  return { env, read, reply, asked: () => asked };
+}
+
+const total = (card, period = "rolling_7d") =>
+  card?.tokenEstimates?.find(({ periodId }) => periodId === period)?.totalTokens ?? 0;
+const setting = (id, value) => ({ sources: { [id]: value } });
+const mixed = [["opencode-go", 800], ["zai-coding-plan", 150], ["openrouter", 50], ["opencode-go", 4000, 6 * DAY]];
+
+test("tokens the Go plan paid for are on its card, beside its limits, and the rest on OpenCode's", async (t) => {
+  const { env, read } = await fixture(t, mixed);
+  const cards = await read();
+  assert.deepEqual(cards["opencode-go"].windows.map(({ id }) => id), ["weekly", "monthly"]);
+  assert.equal(total(cards["opencode-go"]), 4800);
+  assert.equal(total(cards["opencode-local"]), 200);
+  // The plan's week began five days ago; OpenCode has no week of its own.
+  assert.equal(total(cards["opencode-go"], "weekly_cycle"), 800);
+  assert.equal(cards["opencode-local"].tokenEstimates.some(({ periodId }) => periodId === "weekly_cycle"), false);
+  assert.match(cards["opencode-go"].tokenEstimates[0].assumption, /Go plan paid for/);
+  // BurnBoard compares tools, so OpenCode keeps all of it there.
+  const board = await scan("opencode", env, Date.now(), true);
+  assert.equal(board.rows.reduce((sum, row) => sum + row.total, 0), 5000);
+});
+
+test("an OpenCode card with nothing left on it is not shown until there is something", async (t) => {
+  const { read, reply } = await fixture(t, [["opencode-go", 800]]);
+  const cards = await read();
+  assert.deepEqual(cards.all.map(({ id }) => id), ["opencode-go"]);
+  assert.equal(total(cards["opencode-go"]), 800);
+  reply("openrouter", 50);
+  // Another setting reads it again before the refresh clock would.
+  const later = await read(setting("opencode-local", { mode: "on" }));
+  assert.equal(total(later["opencode-local"]), 50);
+  assert.equal(total(later["opencode-go"]), 800);
+});
+
+test("no token is lost or counted twice when either source is switched", async (t) => {
+  const { read, asked } = await fixture(t, mixed);
+  const sum = (cards) => cards.all.reduce((tokens, card) => tokens + total(card), 0);
+  assert.equal(sum(await read()), 5000);
+  // Each change shows at once, not after the refresh interval.
+  const goOff = await read(setting("opencode-go", { mode: "off" }));
+  assert.deepEqual([goOff["opencode-go"], total(goOff["opencode-local"])], [undefined, 5000]);
+  assert.equal(sum(await read()), 5000);
+  // With account queries off, there is no Go card to put them on.
+  const passive = await read({}, { passiveOnly: true });
+  assert.deepEqual([passive["opencode-go"], total(passive["opencode-local"])], [undefined, 5000]);
+  const unasked = await read(setting("opencode-go", { mode: "on", method: "passive" }));
+  assert.equal(total(unasked["opencode-local"]), 5000);
+  // A source that is off is not read for another card either.
+  const openCodeOff = await read(setting("opencode-local", { mode: "off" }));
+  assert.deepEqual([total(openCodeOff["opencode-go"]), openCodeOff["opencode-local"]], [0, undefined]);
+  assert.equal(openCodeOff["opencode-go"].windows.length, 2);
+  // Going back and forth costs no more than one query for each time the card returns.
+  assert.ok(asked() <= 4, String(asked()));
+});
+
+test("a round still waiting for the limits can't bring back an older setting", async (t) => {
+  for (const change of [
+    setting("opencode-local", { mode: "off" }),
+    { sources: { "opencode-go": { accounts: [{ key: "b2", values: { OPENCODE_GO_API_KEY: "another-key" } }] } } },
+  ]) {
+    let release;
+    const limits = new Promise((resolve) => { release = resolve; });
+    const { read } = await fixture(t, mixed, async () => { await limits; return Response.json({ usage: LIMITS }); });
+    const rounds = [read(), read(change)];
+    setTimeout(release, 50);
+    await Promise.all(rounds);
+    const tokens = (id) => total(shownLocalProviders().find((card) => card.id === id));
+    assert.equal(tokens("opencode-go"), 0);
+    assert.equal(tokens("opencode-local"), change.sources["opencode-local"] ? 0 : 5000);
+  }
+});
+
+test("tokens leave the Go card at once, not when its limits have been read again", async (t) => {
+  const twoKeys = { sources: { "opencode-go": { accounts: [{ key: "b2", values: { OPENCODE_GO_API_KEY: "another-key" } }] } } };
+  for (const [change, all] of [[twoKeys, 5000], [setting("opencode-local", { mode: "off" }), 0]]) {
+    let limits = null;
+    const { read } = await fixture(t, mixed, async () => {
+      if (!limits) return new Response(null, { status: 401 });
+      await limits;
+      return Response.json({ usage: LIMITS });
+    });
+    assert.equal(total((await read())["opencode-go"]), 4800);
+    // A refresh asks a rejected key again.
+    let release;
+    limits = new Promise((resolve) => { release = resolve; });
+    const seen = [];
+    const look = () => seen.push(shownLocalProviders().reduce((tokens, card) => tokens + total(card), 0));
+    const round = read(change, { force: true, onProgress: look });
+    // Something else is published while the plan's query is still out.
+    setTimeout(() => { look(); release(); }, 50);
+    await round;
+    assert.deepEqual([...new Set(seen)], [all]);
+    assert.equal(shownLocalProviders().find(({ id }) => id === "opencode-go").windows.length, 2);
+  }
+});
+
+test("with two Go keys the records don't say which one paid, so nothing is moved", async (t) => {
+  const { read } = await fixture(t, mixed);
+  const cards = await read(setting("opencode-go", { accounts: [{ key: "two", values: { OPENCODE_GO_API_KEY: "second-key" } }] }));
+  assert.deepEqual(cards.all.map((card) => [card.id, total(card)]),
+    [["opencode-go", 0], ["opencode-go--two", 0], ["opencode-local", 5000]]);
+});
+
+test("a rejected Go key takes away the limits, not the tokens", async (t) => {
+  const { read } = await fixture(t, mixed, () => new Response(null, { status: 401 }));
+  const cards = await read();
+  assert.equal(cards["opencode-go"].state, "auth_error");
+  assert.equal(total(cards["opencode-go"]), 4800);
+  assert.equal(total(cards["opencode-local"]), 200);
+});
+
+test("what the Go plan paid for counts towards the plan's price", async (t) => {
+  const million = 1_000_000;
+  const { env, read } = await fixture(t, [["opencode-go", 2 * million, MINUTE]]);
+  const now = Date.now();
+  const cards = (await read()).all;
+  assert.deepEqual(cards.map(({ id }) => id), ["opencode-go"]);
+  const calls = [];
+  const readMonth = createMonthReader(async (source, sourceEnv, at, history, options) => {
+    calls.push(source);
+    return scan(source, sourceEnv, at, history, options);
+  });
+  const month = await readMonth(cards, {}, env, now);
+  assert.deepEqual(Object.keys(month.usageByProviderUsd), ["opencode-go"]);
+  assert.deepEqual(month.historyPoints.map(({ providerId, tokens }) => [providerId, tokens]), [["opencode-go", 2 * million]]);
+  assert.deepEqual(calls, ["opencode", "opencode"]);
+  await readMonth(cards, {}, env, now + 1000);
+  assert.equal(calls.length, 2);
+  const { byProvider } = computePaybackSummary({
+    now, usageByProviderUsd: month.usageByProviderUsd,
+    subscriptions: { version: 1, entries: [{
+      id: "go", provider: "opencode-go", kind: "subscription", currency: "USD",
+      periods: [{ startDate: toLocalCalendarDate(now).slice(0, 8) + "01", endDate: null, amountMinor: 1000, interval: "month", intervalCount: 1 }],
+    }] },
+  });
+  assert.equal(byProvider["opencode-go"].paidUsd, 10);
+  assert.ok(byProvider["opencode-go"].valueMultiple > 0);
+});
+
+test("other OpenCode use earlier in the month keeps its value while its card is away", async () => {
+  const now = new Date(2026, 10, 18, 12).getTime();
+  const row = (key, total) => ({ source: "opencode", date: "2026-11-02", key: key.repeat(32), model: "kimi-k3.1-pro", total, cache: 0, output: 0, write: 0 });
+  const readMonth = createMonthReader(async (source, env, at, history, { only }) => ({
+    version: 1, partial: false,
+    rows: [["opencode-go", row("a", 1_000_000)], ["openrouter", row("b", 3_000_000)]]
+      .filter(([providerHint]) => !only || only({ providerHint })).map(([, entry]) => entry),
+  }));
+  const { OPENCODE_GO_TOKENS } = await import("../collector/shared.mjs");
+  const go = { id: "opencode-go", [OPENCODE_GO_TOKENS]: true, tokenEstimates: [] };
+  const apart = (await readMonth([go], {}, {}, now)).usageByProviderUsd;
+  assert.equal(apart.opencode, 3 * apart["opencode-go"]);
+  // Without the Go card's share, all of it is OpenCode's, as before.
+  const together = (await readMonth([{ id: "opencode-go" }, { id: "opencode-local" }], {}, {}, now)).usageByProviderUsd;
+  assert.deepEqual(together, { opencode: apart.opencode + apart["opencode-go"] });
+  assert.deepEqual((await readMonth([go], setting("opencode-local", { mode: "off" }), {}, now)).usageByProviderUsd, {});
+});

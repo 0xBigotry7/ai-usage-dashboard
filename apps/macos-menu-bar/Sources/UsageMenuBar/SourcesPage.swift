@@ -169,6 +169,14 @@ func shellPath(_ path: String) -> String {
     return "\"" + (inHome ? "$HOME" : "") + quoted + "\""
 }
 
+// The OpenCode card is left out while its Go plan paid for every recent reply.
+// Its source is still being read: these are the tokens on the plan's card.
+func openCodeTokensAllOnGo(_ providers: [UsageProvider]) -> TokenEstimate? {
+    guard !providers.contains(where: { $0.id == "opencode-local" }),
+          let plan = providers.first(where: { $0.id == "opencode-go" }) else { return nil }
+    return tokenLayers(plan).first { $0.basis == "session_logs" && ($0.totalTokens ?? 0) > 0 }
+}
+
 // A path as it is shown: home as ~.
 private func homeAbbreviated(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -480,6 +488,13 @@ struct SourcesPage: View {
         guard let provider else {
             if store.lastUpdated == nil {
                 return Condition(color: .secondary, text: tr(store.collectionStopped ? "Collection stopped" : "Waiting for the collector"))
+            }
+            if source.id == "opencode-local", let moved = openCodeTokensAllOnGo(store.providers) {
+                // What could not be read may be other use.
+                if let note = moved.coverageNote {
+                    return Condition(color: .orange, text: trCollectorMessage(note), attention: true, fix: .checkAgain)
+                }
+                return Condition(color: .green, text: tr("Recent tokens are all on the OpenCode Go card"))
             }
             return Condition(color: Color.secondary.opacity(0.4), text: tr("Not set up"), fix: .setUp)
         }

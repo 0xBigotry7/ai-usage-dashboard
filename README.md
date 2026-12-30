@@ -236,7 +236,7 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **Grok Build** | `grok` CLI or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | Local session records | Grok CLI or Grok Bot |
 | **Antigravity** | `agy usage` or the [AGY status line](docs/configuration.md#passive-antigravity) for Gemini | Local session logs | Antigravity CLI |
 | **Kimi Code** | API key or active CLI session | Local logs; optional quota conversion | Your key (`0600` file) |
-| **OpenCode Go** | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | — | Your key (`0600` file) |
+| **OpenCode Go** | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | [Go plan use in local OpenCode logs](docs/configuration.md#opencode-local-logs) | Your key (`0600` file) |
 | **GitHub Copilot** | Documented AI Credits billing endpoint | Monthly credits vs configured cap | Fine-grained token (`Plan: read`) |
 | **OpenRouter** | Documented current-key endpoint | Spend, limit, and reset period | Your key (`0600` file) |
 | **DeepSeek API** | Documented balance endpoint | Balance only (no invented window) | Your key (`0600` file) |

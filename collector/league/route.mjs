@@ -25,7 +25,7 @@ import { boardSources as sources, reportModel, day, periods, merge } from './sta
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
   calendar = day,
-  dashboardMonth = false, retainedBoard = false,
+  dashboardMonth = false, retainedBoard = false, only = null,
 } = {}) {
   const rows = new Map();
   const league = {
@@ -34,6 +34,8 @@ export async function scan(source, env, now = Date.now(), history = false, {
     partial: false,
     add(session, ms, raw, total, cache, output, write, reasoning, last, reset, utcKey) {
       if (ms < since || ms > now) return;
+      // The readers of cli-log-parsers.mjs describe each reply here.
+      if (only && !only(last)) return;
       const date = calendar(ms);
       const model = reportModel(raw);
       // AGY stores only a digest of a response ID. Preserve the original

@@ -3,12 +3,14 @@ import {
   estimateCommandCodeTokenEstimates,
   estimateGeminiCliTokenEstimates,
   estimateMcodeTokenEstimates,
+  estimateOpenCodeByPlan,
   estimateOpenCodeTokenEstimates,
   estimateQwenCodeTokenEstimates,
   hasLocalCliSourceLogs,
   preferredCliTokenUsage,
 } from "../cli-log-parsers.mjs";
 import { sanitizeErrorText } from "../provider-refresh.mjs";
+import { NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
 
 const LOCAL_CLI_TOOLS = {
   "gemini-cli": {
@@ -107,7 +109,7 @@ async function collectLocalCliTool(id, env = process.env, options = {}) {
 
   try {
     let partial = false;
-    const estimates = await spec.estimate(env, { now, onPartial: () => { partial = true; } });
+    const estimates = await (options.estimate ?? spec.estimate)(env, { now, onPartial: () => { partial = true; } });
     const tokenUsage = preferredCliTokenUsage(estimates);
     return {
       ...base,
@@ -152,6 +154,35 @@ export function collectMcodeUsage(env = process.env, options = {}) {
 
 export function collectOpenCodeLocalUsage(env = process.env, options = {}) {
   return collectLocalCliTool("opencode", env, options);
+}
+
+// The same reading for two cards, once OpenCode Go has one of its own.
+export async function collectOpenCodeBesideGo(env = process.env, options = {}) {
+  let go = null;
+  const card = await collectLocalCliTool("opencode", env, {
+    ...options,
+    estimate: async (...args) => {
+      const totals = await estimateOpenCodeByPlan(...args);
+      go = totals.go;
+      return totals.rest;
+    },
+  });
+  if (!go) return card;
+  // With every recent reply on the plan, an empty card would only ask to be set up.
+  const allOnGo = !card.tokenEstimates.length && go([]).length > 0;
+  return { ...card, [OPENCODE_GO_TOKENS]: go, ...(allOnGo ? { [NOT_ON_THIS_ACCOUNT]: true } : {}) };
+}
+
+// The limits card with the tokens from that reading. The limits cover the
+// account wherever it is used, so a failed query keeps the tokens.
+export function withOpenCodeGoTokens(card, openCode) {
+  const estimates = openCode?.[OPENCODE_GO_TOKENS]?.(card.windows) ?? [];
+  return {
+    ...card,
+    [OPENCODE_GO_TOKENS]: true,
+    tokenUsage: preferredCliTokenUsage(estimates),
+    tokenEstimates: estimates,
+  };
 }
 
 export const localCliProviderAdapters = Object.freeze([

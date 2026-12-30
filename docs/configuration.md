@@ -383,6 +383,15 @@ XDG_DATA_HOME=/path/to/profile/data burnrings collector
 This selects a single log directory. OpenCode Go subscription quotas have
 their own API configuration below.
 
+Each reply in these logs names the provider that served it. With **OpenCode**
+and **OpenCode Go** both on, replies the Go plan paid for are counted on the
+OpenCode Go card, next to its limits, and towards that plan's monthly value.
+The OpenCode card counts everything else, and is left out while there is
+nothing else in the last seven days. All of it stays on the OpenCode card when
+OpenCode Go is off or its queries are, or when it has more than one key, since
+the logs do not say which key was used. BurnBoard compares tools and always
+lists it under OpenCode.
+
 ### Documented API adapters
 
 Each optional adapter is enabled automatically only after its required
@@ -414,7 +423,8 @@ what is saved, and `none` removes it.
   not return a subscription quota window.
 - **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits
   through its documented usage endpoint. The key comes from the OpenCode
-  console.
+  console. Its tokens come from the [OpenCode logs](#opencode-local-logs) on
+  this machine.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
   token needs only `Plan: read`. User-level billing covers a personally billed
   Copilot plan; organization-managed seats require an organization endpoint
