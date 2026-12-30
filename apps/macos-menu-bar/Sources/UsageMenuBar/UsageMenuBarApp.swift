@@ -393,6 +393,7 @@ final class UsageStore: ObservableObject {
     var collectorSwitch: ((Bool) -> Void)?
 
     private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
+    fileprivate let circleBackground = CircleBackground()
     private var refreshTimer: Timer?
     private var firstRound: Task<Void, Never>?
     private var collectorInitializing = false
@@ -500,7 +501,7 @@ final class UsageStore: ObservableObject {
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                await self?.refresh()
+                await self?.timedRefresh()
             }
         }
         // Room for macOS to fire it together with other timers.
@@ -513,6 +514,14 @@ final class UsageStore: ObservableObject {
         resetNoticeCancellable = ResetFeed.shared.$notices.sink { [weak self] _ in
             Task { @MainActor in self?.evaluateResetAnnouncementNotifications() }
         }
+    }
+
+    private func timedRefresh() async {
+        await refresh()
+        guard refreshTimer != nil else { return }
+        circleBackground.tick(collectorReady: !collectionStopped && !awaitingCollector &&
+            !collectorInitializing && lastUpdated != nil && !collectorIsStalled &&
+            !collectorUnreachable && collectorFailure == nil)
     }
 
     // The collector asks its sources again as soon as the Mac wakes. Read it
@@ -534,6 +543,7 @@ final class UsageStore: ObservableObject {
     }
 
     func shutdown() {
+        circleBackground.stop()
         refreshTimer?.invalidate()
         refreshTimer = nil
         firstRound?.cancel()
@@ -620,6 +630,7 @@ final class UsageStore: ObservableObject {
             firstRound = nil
             readsAfterWake?.cancel()
             readsAfterWake = nil
+            circleBackground.stop()
             collectionStopped = true
             awaitingCollector = false
             defaults.set(true, forKey: CollectorSwitch.stoppedKey)
@@ -1383,7 +1394,9 @@ private struct MenuBarPanel: View {
                         case .prepaid:
                             if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
                         case .league:
-                            if leagueEnabled && !isDemo { LeaguePage(report: $leagueReport, initialTab: "tracker") } else { overview }
+                            if leagueEnabled && !isDemo {
+                                LeaguePage(report: $leagueReport, initialTab: "tracker", background: store.circleBackground)
+                            } else { overview }
                         case .resets:
                             // Measure the viewport, not the minimum width of the two-column
                             // content. Otherwise a narrow resize can lock in the wide layout.
@@ -5024,6 +5037,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             if NetworkConsent.allowsFeeds { Updater.shared.start() }
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
+                    self?.store.circleBackground.stopIfChanged()
                     AppAppearance.applyStored()
                     self?.updateMenuVisibility()
                     // The order of the cards is one of the settings.

@@ -97,7 +97,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
 }
 
 const assets = new Map([
-  ...['index.html','start.mjs','atlas.mjs','circles.mjs','language.mjs','words.mjs','atlas.css','qr.vendor','catalog.json','DATA-NOTICES.txt','QR-NOTICE.txt']
+  ...['index.html','start.mjs','atlas.mjs','circles.mjs','circle-live.mjs','circle-background.mjs','circle-background.html','language.mjs','words.mjs','atlas.css','qr.vendor','catalog.json','DATA-NOTICES.txt','QR-NOTICE.txt']
     .map(file=>['atlas/'+file,'atlas/'+file]),
   ['', 'index.html'],
   ['awards.mjs', 'awards.mjs'],
@@ -239,9 +239,13 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     res.end(JSON.stringify({ feeds, cloud }));
     return;
   }
+  const background = url.pathname === '/league/atlas/circle-background.html';
+  const atlasPage = background || url.pathname === '/league/atlas/index.html';
   res.setHeader(
     'Content-Security-Policy',
-    url.pathname === '/league/atlas/index.html'
+    background
+      ? `default-src 'none'; script-src 'self'; connect-src 'self'${cloud ? ' https://league-api.sailinglabs.ai' : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+      : atlasPage
       ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'${feeds ? ' https://league-api.sailinglabs.ai' : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
       : `frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self'${feeds ? ' https:' : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`,
   );
@@ -262,7 +266,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     const type =
       path.endsWith('.json') ? 'application/json' :
       path.endsWith('.txt') ? 'text/plain' :
-      path === '' || path === 'atlas/index.html'
+      path === '' || atlasPage
         ? 'text/html'
         : path.endsWith('.css')
           ? 'text/css'

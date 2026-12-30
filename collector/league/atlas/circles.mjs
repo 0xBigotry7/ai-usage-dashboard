@@ -1,6 +1,7 @@
 import { writeOn } from './language.mjs';
 import qr from './qr.vendor';
-import { label } from '../stats.mjs';
+import { day, label } from '../stats.mjs';
+import { isLive, liveSender, localCounters, serialize } from './circle-live.mjs';
 const base='https://league-api.sailinglabs.ai';
 const storageKey='league/circles/v1';
 const random=bytes=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -11,21 +12,25 @@ const invitation=/^([a-f0-9]{32})\.([a-f0-9]{64})$/;
 class Failure extends Error{
   constructor(action,status){super();this.action=action;this.status=status;}
 }
-async function request(room,action,key,body,period){
+async function request(room,action,key,body,period,signal,current){
   if(!/^(open|[a-f0-9]{32})$/.test(room))throw Error('Invalid room');
   const headers=key?{Authorization:'Bearer '+key}:{};
   if(body)headers['Content-Type']='application/json';
   const url=base+'/v1/circles/'+room+'/'+action+(period?'?'+new URLSearchParams({period}):'');
-  const policy=await fetch('../network',{cache:'no-store',credentials:'omit'}).then(r=>r.json());
-  if(!(room==='open'&&!body&&!key?policy.feeds:policy.cloud))throw new Failure(action,403);
+  const policy=await network().catch(()=>{throw new Failure(action);});
+  if((room==='open'&&!body&&!key?policy.feeds:policy.cloud)!==true)
+    throw Object.assign(new Failure(action,403),{policy:true});
+  if(current && !current())throw new Failure(action);
+  const timeout=AbortSignal.timeout(15000);
   const res=await fetch(url,{method:body?'PUT':'GET',headers,body:body?JSON.stringify(body):undefined,
-    mode:'cors',referrerPolicy:'no-referrer',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
+    mode:'cors',referrerPolicy:'no-referrer',cache:'no-store',credentials:'omit',redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout})
     .catch(()=>{throw new Failure(action);});
   if(!res.ok)throw new Failure(action,res.status);
   return res.json().catch(()=>{throw new Failure(action);});
 }
 function explain(e,t){
   if(!(e instanceof Failure))return e.message;
+  if(e.policy)return t('Updates require Cloud Sync.','请在「同步与隐私」中开启云端同步。');
   const {action,status}=e;
   if(!status)return t('No answer from the League service. Check the connection and try again.','联赛服务没有回应。请检查网络后重试。');
   if(status===429)return t('Too many requests. Wait a minute and try again.','请求过于频繁，请一分钟后再试。');
@@ -38,9 +43,9 @@ function explain(e,t){
   return t('The service refused this request.','服务拒绝了这次请求。');
 }
 // The service no longer knows this key, so trying again cannot help.
-const lost=e=>e instanceof Failure&&[401,403,404].includes(e.status);
+const lost=e=>e instanceof Failure&&!e.policy&&[401,403,404].includes(e.status);
 export function read(period){return request('open','board',null,null,period);}
-function load(){
+function load(clean=true){
   let parsed={};
   try{
     const raw=JSON.parse(localStorage.getItem(storageKey)??'{}');
@@ -54,7 +59,7 @@ function load(){
       state[id]=room;
     }
   }
-  localStorage.setItem(storageKey,JSON.stringify(state));
+  if(clean)localStorage.setItem(storageKey,JSON.stringify(state));
   return state;
 }
 function remember(id,value){
@@ -63,6 +68,151 @@ function remember(id,value){
   else delete rooms[id];
   localStorage.setItem(storageKey,JSON.stringify(rooms));
 }
+const heartbeat='league/circles/foreground';
+const savedRooms=()=>load(false);
+const enrolled=()=>Object.entries(savedRooms()).some(([id,room])=>isLive(id,room));
+async function network(){
+  const res=await fetch('../network',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)});
+  if(!res.ok)throw new Error();
+  return res.json();
+}
+async function send(id,key,payload,signal,current){
+  try{
+    return await request(id,'live',key,payload,null,signal,current);
+  }catch(e){
+    // A removed member must stop updating even without a visible board.
+    // Keep the key available to the owner. A local policy refusal is not
+    // evidence that a membership ended.
+    const room=savedRooms()[id];
+    if(lost(e) && e.status!==404 && isLive(id,room) && room.key===key){
+      remember(id,{...room,live:false});
+    }
+    throw e;
+  }
+}
+
+// The menu bar and the visible Atlas use the same WebKit origin. Membership
+// keys never cross the native bridge or move into collector preferences.
+export function backgroundCircles(){
+  const active=()=>{
+    const time=Number(localStorage.getItem(heartbeat));
+    return (!time || Date.now()-time>80000 || time>Date.now()) && enrolled();
+  };
+  const writer=liveSender({rooms:savedRooms,send,allowed:active});
+  return {
+    async enabled(){
+      if(!active())return false;
+      const policy=await network();
+      return policy.cloud===true && active();
+    },
+    update(date,today,month){return writer.update({date,today,month});},
+    stop:writer.stop
+  };
+}
+
+// One controller per Atlas, not per render. The selected room follows peers
+// independently of the local scan, even when this device has no new usage.
+export function watchCircles(input,host,modeChanged){
+  let active=false,timer,refreshAt=0,nativeFlag,cached;
+  const visible=()=>!document.hidden && !input.card;
+  const writer=liveSender({rooms:savedRooms,send,allowed:visible,changed(id,state){
+    controller.onStatus?.(id);
+    if(state.phase==='synced')controller.onPoll?.(id);
+  }});
+  function announce(value){
+    if(host.native && value!==nativeFlag){
+      host.native.postMessage(value?'circles-on':'circles-off');
+      nativeFlag=value;
+    }
+  }
+  function beat(){
+    if(host.native && active){
+      try{
+        if(visible())localStorage.setItem(heartbeat,String(Date.now()));
+        else localStorage.removeItem(heartbeat);
+      }catch{ /* If storage is full the origin lock still serializes writes. */ }
+    }
+  }
+  function readIfDue(){
+    if(input.loading || Date.now()<refreshAt || document.querySelector('dialog[open]'))return;
+    refreshAt=Date.now()+60000;
+    // The native host checks the current mode itself. A browser also asks
+    // the collector before initiating another scan after privacy changes.
+    if(host.native)host.refresh?.();
+    else void network().then(policy=>{
+      if(policy.cloud===true && active && visible())host.refresh?.();
+    }).catch(()=>{});
+  }
+  function tick(){
+    if(!visible())return;
+    if(active && !enrolled())reconcile();
+    if(active){
+      beat();
+      readIfDue();
+      if(!input.loading)void receive();
+    }
+    controller.onPoll?.();
+  }
+  function schedule(){
+    if(visible() && active)timer??=setInterval(tick,15000);
+    else{clearInterval(timer);timer=undefined;}
+  }
+  function receive(){
+    if(!active || !visible() || input.loading)return;
+    const at=input.circleScannedAt;
+    // The host replaces rows when it supplies a new report. Polling a peer
+    // must not keep walking a whole retained history on every timer tick.
+    if(!cached || cached.rows!==input.rows || cached.at!==at || !input.circleReady ||
+        input.partial || !input.scanned || input.sample || !cached.counts ||
+        cached.counts.date!==day(Date.now()) || at>Date.now()+5000 || Date.now()-at>90000){
+      cached={rows:input.rows,at,counts:localCounters(input)};
+    }
+    if(cached.counts)refreshAt=Math.max(refreshAt,at+60000);
+    else readIfDue();
+    return writer.update(cached.counts);
+  }
+  function reconcile(){
+    const next=enrolled();
+    if(next!==active)modeChanged(next);
+    active=next;
+    announce(active);
+    beat();
+    schedule();
+    return receive();
+  }
+  const controller={
+    get active(){return active;},
+    status:writer.status,forget:writer.forget,
+    receive,reconcile,
+    listen(onPoll,onStatus){
+      controller.onPoll=onPoll;
+      controller.onStatus=onStatus;
+      schedule();
+    },
+  };
+  function resume(){
+    if(document.hidden){beat();schedule();return;}
+    refreshAt=0;
+    reconcile();
+    controller.onPoll?.();
+  }
+  window.addEventListener('storage',e=>{
+    if(e.key!==storageKey && e.key!==null)return;
+    reconcile();
+    controller.onPoll?.();
+  });
+  document.addEventListener('visibilitychange',resume);
+  window.addEventListener('online',resume);
+  window.addEventListener('pagehide',event=>{
+    clearInterval(timer);timer=undefined;
+    if(!event.persisted)writer.stop();
+    if(host.native && active)localStorage.removeItem(heartbeat);
+  });
+  window.addEventListener('pageshow',event=>{if(event.persisted)resume();});
+  reconcile();
+  return controller;
+}
+
 function drawInvite(canvas,code,title,period,rank,t){
   const ctx=canvas.getContext('2d');
   canvas.width=1200;canvas.height=1500;
@@ -100,7 +250,10 @@ function drawInvite(canvas,code,title,period,rank,t){
 }
 
 export function manage(api){
-  const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,render,valid}=api;
+  const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,render,valid,circles}=api;
+  const today=day(Date.now());
+  const livePeriod=r.key===today || r.key===today.slice(0,7);
+  const autoHint=t('When you create or join, members see your alias and your local totals for today and this month in UTC, rounded down to thousands. No daily history or breakdowns are shared automatically.','创建或加入后，圈内成员能看到你的化名、今天和本月的本机总用量（按 UTC 计算，向下取整至千位）。不会自动分享每日历史或分类明细。');
   let {stats,partial}=api;
   let refreshScore;
   api.updateLocal=(next,incomplete)=>{
@@ -111,14 +264,15 @@ export function manage(api){
   try{rooms=load();}catch{el(root,'p',t('Local storage required for membership keys.','成员密钥需要本机存储。'));return;}
   const roomEntries=Object.entries(rooms);
   const privateCount=roomEntries.filter(([k])=>k!=='open').length;
-  hero(t('Circles   /   invitation only','圈子   /   邀请制'),t('Your circles','我的圈子'),
-    t('Every board has its own key. Joining does not share a score.','每个榜使用独立随机凭据。加入不会发送成绩。'),
+  if(!roomEntries.length)hero(t('Circles   /   invitation only','圈子   /   邀请制'),t('Your circles','我的圈子'),
+    t('Join a private circle to compare usage automatically.','加入私人圈子，自动比较用量。'),
     [[t('Private circles','私人圈子'),privateCount],[t('Joined boards','已加入榜单'),roomEntries.length],[t('UTC period','UTC 周期'),r.key]]);
   // The service keeps one board per exact period, and these four end today.
   if(['week','seven','thirty','year'].includes(r.id)&&r.start!==r.end)
     el(root,'small',t('This period moves with the date, so it is a new, empty board every UTC day. Today, a month, All time or a custom range keep their scores.','此周期随日期变动，每个 UTC 日都是一个新的空榜。今天、月份、全部历史或自定义区间的榜单会保留成绩。'));
-  const actions=div(root,'tools');
-  const switcher=div(root,'circle-pills');
+  const toolbar=div(root,'circle-toolbar');
+  const switcher=div(toolbar,'circle-pills');
+  const actions=div(toolbar,'tools');
   const body=div(root,'block');
   let serial=0,selectedId=null;
   function field(p,title,value='',type='text'){
@@ -166,6 +320,7 @@ export function manage(api){
     return alias;
   }
   function enroll(p,id,code,title,listed,create){
+    if(id!=='open')el(p,'p',autoHint,'circle-disclosure');
     const alias=identity(p);
     const join=btn(p,create?t('Create circle','确认创建'):t('Confirm membership','确认加入'),null,'primary');
     run(join,p,async()=>{
@@ -178,16 +333,22 @@ export function manage(api){
       // The key is kept before it is sent. If the answer is lost, the next
       // attempt repeats the request with the same key and the service agrees.
       const key=saved?.key??random(32);
-      remember(id,{title:roomTitle,key,pending:true});
-      try{await request(id,create?'create':'join',key,payload);}
+      const privateBoard=id!=='open';
+      remember(id,{title:roomTitle,key,pending:true,...(privateBoard?{live:true}:{})});
+      let result;
+      try{result=await request(id,create?'create':'join',key,payload);}
       catch(e){
         // A refusal is final and leaves nothing to keep. "Too many requests" refuses
         // only this attempt: an earlier one may have been carried out.
         if(e.status>=400&&e.status<500&&e.status!==429)remember(id,null);
         throw e;
       }
-      remember(id,{title:roomTitle,key});
-      close();render(id);
+      remember(id,{title:roomTitle,key,...(privateBoard && result.live===true?{live:true}:{})});
+      circles?.reconcile();
+      close();
+      api.selectRoom?.(id);
+      if(privateBoard && !livePeriod && api.showPeriod)api.showPeriod('month');
+      else render(id);
     });
   }
   function openCreateModal(){
@@ -222,9 +383,11 @@ export function manage(api){
     el(p,'p',t('At 20 entries, anyone can see your alias and rounded total. Separate from anonymous Community.','满 20 份成绩后所有人可看到化名和取整用量，独立于匿名社区榜。'));
     enroll(p,'open',null,'Open League',false,false);
   }
-  btn(actions,t('Create circle','创建圈子'),openCreateModal,'primary');
-  btn(actions,t('Join by invitation','通过邀请加入'),openJoinModal);
-  if(!rooms.open)btn(actions,t('Join Open League','加入公开联赛'),openLeagueModal);
+  if(roomEntries.length){
+    btn(actions,t('New circle','新建圈子'),openCreateModal);
+    btn(actions,t('Join circle','加入圈子'),openJoinModal);
+    if(!rooms.open)btn(actions,t('Join Open League','加入公开联赛'),openLeagueModal);
+  }else toolbar.hidden=true;
   function score(id,room,info,stats){
     const p=modal(t('Review one score','预览单次投稿'));
     el(p,'b',titleOf(id,info.title)+' · '+info.alias);
@@ -238,6 +401,7 @@ export function manage(api){
         :t('Members see your alias and rounded score at 3 entries.','满 3 人后成员可见你的化名和千位取整用量。'));
       if(info.listed)el(p,'p',t('Circle totals are public at three scores.','满三人后公开圈名和总量。'));
     }
+    if(room.live && livePeriod)el(p,'small',t('Sharing details replaces your live total for this period. Withdraw that score to resume automatic ranking.','分享明细会用这份成绩替换本期自动统计。恢复自动排名前，需要先撤回这份成绩。'));
     const daily=field(p,id==='open'
       ?t('Publish daily totals with my alias (last 31 recorded days, rounded down to 1K)','公开化名下最近 31 个记录日的每日用量（向下取整到千）')
       :t('Show members my daily totals under my alias (last 31 recorded days, rounded down to 1K)','向成员分享化名下最近 31 个记录日的每日用量（向下取整到千）'),'', 'checkbox');
@@ -254,7 +418,9 @@ export function manage(api){
     const confirm=btn(p,t('Submit only to this board','仅向本榜提交一次'),null,'primary');
     run(confirm,p,async()=>{
       if(!valid())return;
-      await request(id,'score',room.key,payload());close();await open(id);
+      await serialize(id,()=>request(id,'score',room.key,payload()));
+      if(room.live){circles?.forget(id);circles?.receive();}
+      close();await open(id);
     });
   }
   function updatePills(){
@@ -262,19 +428,123 @@ export function manage(api){
       pill.setAttribute('aria-pressed',pill.dataset.room===selectedId);
     }
   }
-  async function open(id){
+  // The member's side stays put when the lead changes. Keep both full
+  // numbers readable in close races even when the abbreviated labels match.
+  function comparison(parent,ranked,own,place){
+    const compact=api.short??num;
+    const duel=div(parent,'circle-duel');
+    const next=place===1?ranked.find(x=>!x.self):ranked.filter(x=>x.value>own.value).at(-1);
+    const tied=place===1 && ranked.some(x=>!x.self && x.value===own.value);
+    const gap=next?Math.abs(own.value-next.value):0;
+    const caption=tied?t('Tied','并列'):place===1?t('Lead','领先'):t('Gap to next rank','距上一名');
+    const pair=ranked.length===2;
+    function side(person,other){
+      const box=div(duel,other?'duel-side rival':'duel-side');
+      const heading=div(box,'duel-name');
+      const rank=other?(tied?1:place===1?2:1):place;
+      el(heading,'em','#'+rank);
+      btn(heading,person.name,person.open);
+      if(!other)el(heading,'small',t('Me','我'),'circle-badge');
+      el(box,'strong',compact(person.value)).title=num(person.value);
+      el(box,'small',num(person.value)+' Tokens');
+    }
+    side(own,false);
+    const center=div(duel,'duel-center');
+    if(api.ribbon){
+      const canvas=el(center,'canvas');
+      canvas.setAttribute('aria-hidden','true');
+      api.ribbon(canvas,3);
+    }
+    const diff=div(center,'duel-gap');
+    el(diff,'span',caption);
+    if(!tied && next)el(diff,'b',compact(gap)).title=num(gap);
+    if(pair){
+      side(next,true);
+      const bar=div(duel,'duel-meter');
+      for(const person of [own,next]){
+        const track=el(bar,'span');
+        if(track.style)track.style.flexGrow=String(person.value/(own.value+next.value));
+      }
+    }else{
+      const right=div(duel,'duel-side rival');
+      el(right,'small',t('Your rank','你的名次'));
+      el(right,'strong','#'+place);
+    }
+  }
+
+  let busy=false, repeat=false, previous, lastRead, statusLine, retryAt=0, problem, manager, listMode='humans';
+  function displayStatus(){
+    if(!statusLine)return;
+    const state=circles?.status(selectedId)??{};
+    const paused=rooms[selectedId]?.live!==true;
+    const message=problem || (paused?t('Updates paused','已暂停更新')
+      :state.phase==='offline'?t('Updates require Cloud Sync.','请在「同步与隐私」中开启云端同步。')
+      :state.phase==='error'?t('Could not update. Retrying automatically.','更新失败，正在自动重试。')
+      :!livePeriod?t('Today and this month update automatically. Other periods are manual.','今天和本月自动更新，其他时段可手动提交。')
+      :state.phase==='sending'?t('Updating…','更新中…')
+      :state.phase==='small'?t('Ranking starts at 1,000 tokens.','用量达到 1,000 Token 即可上榜。')
+      :state.phase!=='synced'?t('Waiting for a complete local report','正在等待本机完整统计')
+      :state.manual.includes(r.key)?t('Withdraw the previous score to use automatic ranking for this period.','撤回之前手动提交的成绩后，即可恢复本期自动排名。')
+      :state.skipped.includes(r.key)?t('Your previous total is higher. It stays on the board.','上次的总量更高，榜单会保留上次的数值。')
+      :!state.accepted.includes(r.key)?t('Ranking starts at 1,000 tokens.','用量达到 1,000 Token 即可上榜。')
+      :null);
+    statusLine.dataset.live=String(!message);
+    statusLine.textContent=message || t('Live','实时')+' · '+t('Last update','上次更新')+' '+lastRead.toTimeString().slice(0,8);
+  }
+  function setLive(id,value){
+    const latest=load(false)[id];
+    if(!latest || latest.key!==rooms[id].key || latest.pending || id==='open')return;
+    rooms[id]={...latest,live:value};
+    remember(id,rooms[id]);
+    circles?.forget(id);
+    circles?.reconcile();
+  }
+  function poll(id){
+    if(!valid() || (id && id!==selectedId) || !selectedId || selectedId==='open')return;
+    const latest=load(false)[selectedId];
+    if(latest?.key!==rooms[selectedId].key || latest?.live!==rooms[selectedId].live)return render();
+    if(!latest?.live || Date.now()<retryAt || globalThis.document?.querySelector('dialog[open]'))return;
+    if(api.currentPeriod && (api.currentPeriod()!==r.key || today!==day(Date.now())))return render();
+    if(busy){repeat=true;return;}
+    return open(selectedId,true);
+  }
+  circles?.listen(poll,id=>{if(valid() && id===selectedId)displayStatus();});
+
+  async function open(id,quiet=false){
     const seq=++serial;
-    selectedId=id;
-    updatePills();
+    if(!quiet){
+      if(id!==selectedId)listMode='humans';
+      selectedId=id;
+      api.selectRoom?.(id);
+      updatePills();
+      previous=statusLine=problem=manager=refreshScore=undefined;
+      retryAt=0;
+      repeat=false;
+      body.replaceChildren();el(body,'p',t('Reading…','读取中…'));
+    }
+    busy=true;
     const room=rooms[id];
-    body.replaceChildren();el(body,'p',t('Reading…','读取中…'));
     try{
       const info=await request(id,'board',room.key,null,r.key);
+      if(!valid()||seq!==serial || load(false)[id]?.key!==room.key)return;
       // Open League answers every reader, and names the alias only of a member.
       if(info.alias===undefined)throw new Failure('board',403);
-      if(room.pending){delete room.pending;remember(id,room);}
-      if(!valid()||seq!==serial)return;
+      if(room.pending){
+        delete room.pending;
+        if(info.live!==true || id==='open')delete room.live;
+        remember(id,room);
+        circles?.reconcile();
+      }
+      const snapshot=JSON.stringify(info);
+      problem=undefined;
+      lastRead=new Date();
+      if(quiet && snapshot===previous){displayStatus();return;}
+      if(quiet && (manager?.open || globalThis.document?.querySelector('dialog[open]')))return;
+      previous=snapshot;
       body.replaceChildren();
+      const supported=id!=='open' && info.live===true;
+      const automatic=supported && room.live===true;
+      const live=automatic && livePeriod;
       const head=div(body,'circle-head'),headLeft=div(head);
       el(headLeft,'h2',titleOf(id,info.title));
       const badges=div(headLeft,'circle-badges');
@@ -285,26 +555,55 @@ export function manage(api){
       if(id==='open')el(badges,'span',t('Public','公开'),'circle-badge listed');
       else el(badges,'span',info.listed?t('Listed totals','公开汇总'):t('Members only','仅成员可见'),info.listed?'circle-badge listed':'circle-badge');
       const row=div(head,'tools');
-      const publish=btn(row,t('Review my score','预览成绩'),()=>score(id,room,info,stats),'primary');
-      const requirement=el(body,'small',t('Read a complete report with at least 1,000 tokens first.','请先读取至少 1,000 Token 的完整报告。'));
+      if(supported){
+        statusLine=el(row,'small','','circle-status');
+        displayStatus();
+        const action=automatic?t('Pause updates','暂停更新'):room.live===false?t('Resume updates','恢复更新'):t('Enable automatic ranking','开启自动排名');
+        btn(row,action,()=>{
+          setLive(id,!automatic);
+          if(!automatic && !livePeriod && api.showPeriod)return api.showPeriod('month');
+          return open(id);
+        },automatic?'':'primary').title=t('Automatic ranking','自动排名');
+        if(room.live===undefined)el(body,'small',autoHint);
+      }
+      const board=div(body,'circle-results');
+      board.setAttribute('aria-live','polite');
+      const tools=div(body,'tools circle-sharing');
+      let control=body;
+      if(supported){
+        manager=el(body,'details',undefined,'circle-manage');
+        el(manager,'summary',t('Manage circle','管理圈子'));
+        control=div(manager,'circle-controls');
+        el(control,'small',autoHint);
+      }
+      const edit=div(control,'tools');
+      const publish=btn(supported?edit:row,live?t('Share details','分享明细'):t('Review my score','预览成绩'),()=>score(id,room,info,stats),live?'':'primary');
+      const requirement=el(control,'small',t('Read a complete report with at least 1,000 tokens first.','请先读取至少 1,000 Token 的完整报告。'));
       refreshScore=()=>{
         publish.disabled=partial || stats.total<1000 || stats.total>1e13;
         requirement.hidden=!publish.disabled;
       };
       refreshScore();
-      const act=(name,action,payload,remove=false)=>btn(row,name,()=>review(name,titleOf(id,info.title)+' · '+(payload.alias??payload.period??info.alias),async()=>{
-        await request(id,action,room.key,payload);if(remove)remember(id,null);
-      },true));
+      const act=(name,action,payload,remove=false)=>btn(edit,name,()=>review(name,titleOf(id,info.title)+' · '+(payload.alias??payload.period??info.alias),async()=>{
+        if(load(false)[id]?.live)setLive(id,false);
+        await serialize(id,async()=>{
+          await request(id,action,room.key,payload);
+          if(remove && load(false)[id]?.key===room.key)remember(id,null);
+        });
+        circles?.reconcile();
+      },true,automatic&&!remove?t('Withdrawing pauses automatic updates in this circle.','撤回后，这个圈子的自动更新会暂停。'):undefined),'danger');
       act(t('Withdraw this score','撤回本期成绩'),'withdraw',{period:r.key});
       if(info.limited){
-        const prog=div(body,'circle-progress');
+        const prog=div(board,'circle-progress');
         const pline=div(prog,'line');
-        el(pline,'strong',t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
+        el(pline,'strong',live && info.minimum===2?(info.members===1?t('Invite a friend to start comparing.','邀请一位好友，就能开始比较用量。'):!info.thousands?t('Waiting for your usage','等待你的本机用量'):t('Waiting for another member’s usage','等待其他成员的用量')):t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
         // A service that has not been updated yet does not say how many scores it holds.
         if(info.size!==undefined){
           el(pline,'small',info.size+' / '+info.minimum);
           const m=el(prog,'meter');m.max=info.minimum;m.value=info.size;
-          el(prog,'small',info.thousands?t('Your score has arrived · ','你的成绩已收到 · ')+num(info.thousands*1000):t('No score from you for this period yet.','你还没有提交本期成绩。'));
+          if(live){
+            if(info.thousands)el(prog,'small',t('Your local total','你的本机总量')+' · '+num(info.thousands*1000)+' Tokens');
+          }else el(prog,'small',info.thousands?t('Your score has arrived · ','你的成绩已收到 · ')+num(info.thousands*1000):t('No score from you for this period yet.','你还没有提交本期成绩。'));
         }
         if(id!=='open' && info.scoreMinimum===2 && info.minimum===3){
           el(prog,'small',t('Older scores need three entries. Resubmit them with the latest app to rank with two.','旧版提交的成绩仍需满 3 人才展示。用新版重新提交这些成绩，2 人就能看排名。'));
@@ -323,12 +622,19 @@ export function manage(api){
           const place=own.place??1+ranked.filter(x=>x.value>own.value).length;
           if(place<=ranked.length)api.standing?.(ranked.map(x=>x.value),own.value);
           // A service that has not been updated yet sends no size.
-          btn(row,t('Challenge card','挑战卡'),()=>card(id==='open'?'Open League':t('Private circle','私人圈子'),null,place+'/'+(info.size??ranked.length)));
+          if(supported)comparison(board,ranked,own,place);
+          btn(tools,t('Challenge card','挑战卡'),()=>card(id==='open'?'Open League':t('Private circle','私人圈子'),null,place+'/'+(info.size??ranked.length)));
         }
-        const sub=div(body,'tools subtabs');
-        const list=div(body);
+        if(!(supported && own && ranked.length===2)){
+          drawStandings(board,ranked);
+        }
+      }
+      function drawStandings(parent,ranked){
+        const sub=div(parent,'tools subtabs');
+        const list=div(parent);
         const modes=[['humans',t('Members','成员')],['models',t('Models','模型')],['agents',t('Agents','工具')]];
         const drawList=k=>{
+          listMode=k;
           [...sub.children].forEach((b,i)=>b.setAttribute('aria-pressed',modes[i][0]===k));
           list.replaceChildren();
           const entries=k==='humans'?ranked:(Array.isArray(info[k])?info[k]:[]).map(x=>({...x,value:x.thousands*1000}));
@@ -342,8 +648,9 @@ export function manage(api){
           else table(list,entries,t);
         };
         for(const [k,label] of modes)btn(sub,label,()=>drawList(k));
-        drawList('humans');
+        drawList(listMode);
       }
+      if(supported)el(tools,'small',t('Only members can see these rankings.','排名仅圈内成员可见。'));
       if(info.admin){
         const activeInvite=info.expires>Date.now()?info.remaining:0;
         const forgetInvitation=()=>{
@@ -351,15 +658,15 @@ export function manage(api){
           if(latest){delete latest.inviteUrl;remember(id,latest);}
         };
         if(room.inviteUrl&&activeInvite>0){
-          const bar=div(body,'circle-invite-bar');
+          const bar=div(control,'circle-invite-bar');
           el(bar,'code',room.inviteUrl);
           const copyBtn=btn(bar,t('Copy link','复制链接'));
-          run(copyBtn,body,async()=>{await navigator.clipboard.writeText(room.inviteUrl);copyBtn.textContent=t('Copied','已复制');});
+          run(copyBtn,control,async()=>{await navigator.clipboard.writeText(room.inviteUrl);copyBtn.textContent=t('Copied','已复制');});
           btn(bar,t('Invite QR card','邀请二维码卡'),()=>card(info.title,room.inviteUrl));
         }
-        const line=div(body,'tools');
-        el(body,'small',t('Active invitation uses left · ','邀请剩余次数 · ')+activeInvite);
-        btn(line,t('New invitation','创建新邀请'),()=>{
+        const line=div(control,'tools');
+        el(control,'small',t('Active invitation uses left · ','邀请剩余次数 · ')+activeInvite);
+        btn(tools,t('New invitation','创建新邀请'),()=>{
           const p=modal(t('Replace previous link','替换原有链接'));
           const days=field(p,t('Days (1–30)','有效天数（1–30）'),'7','number');
           const uses=field(p,t('Uses (1–500)','次数（1–500）'),'10','number');
@@ -391,14 +698,33 @@ export function manage(api){
         act(t('Dissolve circle & delete scores','解散圈子并删除成绩'),'dissolve',{},true);
       }else act(t('Leave & delete my scores','退出并删除我的成绩'),'leave',{},true);
     }catch(e){
-      if(seq!==serial)return;
+      if(!valid()||seq!==serial)return;
+      if(e.status===429)retryAt=Date.now()+60000;
+      if(quiet && previous && !lost(e)){
+        problem=explain(e,t);
+        displayStatus();
+        return;
+      }
+      if(lost(e) && room.live && !room.pending)setLive(id,false);
       // The join this key was saved for never reached the service.
       if(room.pending&&lost(e)){remember(id,null);render();return;}
       body.replaceChildren();error(body,e);
       // The key is the only way back to this board and to the scores on it.
       // Giving it up is offered only once the service has said it is no use.
       if(lost(e))btn(body,t('Forget local key','忘记本地密钥'),()=>review(t('Lose access? This does not delete remote scores.','确认放弃访问？不会删除远端成绩。'),titleOf(id,room.title),()=>remember(id,null),true),'danger');
-      else btn(body,t('Try again','重试'),()=>open(id),'primary');
+      else{
+        const actions=div(body,'tools');
+        btn(actions,t('Try again','重试'),()=>open(id),'primary');
+        if(isLive(id,room))btn(actions,t('Pause updates','暂停更新'),()=>{
+          setLive(id,false);
+          render(id);
+        });
+      }
+    }finally{
+      if(seq===serial){
+        busy=false;
+        if(repeat){repeat=false;void poll(id);}
+      }
     }
   }
   for(const [id,room] of roomEntries){
@@ -407,15 +733,17 @@ export function manage(api){
     el(pill,'span',titleOf(id,room.title));
     el(pill,'small',id==='open'?t('Public','公开'):t('Private','私密'));
   }
-  if(!roomEntries.length)switcher.hidden=true;
+  if(roomEntries.length<=1)switcher.hidden=true;
   if(api.restore && Object.hasOwn(rooms,api.restore))return open(api.restore);
+  const firstLive=roomEntries.find(([id,room])=>isLive(id,room));
+  if(firstLive)return open(firstLive[0]);
   if(roomEntries.length)return open(roomEntries[0][0]);
   body.replaceChildren();
   const launch=div(body,'circle-launch-grid');
   const c1=div(launch,'circle-launch-card');
   const c1Top=div(c1);
   el(c1Top,'h3',t('Create a private circle','创建私人圈子'));
-  el(c1Top,'p',t('Invite a friend. Submit scores for the same period to see both ranks.','邀请一位好友，两人提交同一周期的成绩后就能看排名。'));
+  el(c1Top,'p',t('Compare with a friend as you work. Rankings update automatically.','邀请一位好友，边用边比，排名自动更新。'));
   btn(c1,t('Create circle','创建圈子'),openCreateModal,'primary');
   const c2=div(launch,'circle-launch-card');
   const c2Top=div(c2);

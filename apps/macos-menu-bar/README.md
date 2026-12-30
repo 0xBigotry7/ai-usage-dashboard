@@ -314,9 +314,18 @@ In **Achievements**, select a badge to see its goal. Drag the line art to
 rotate it in 3D, or focus it and use the arrow keys. The native report and
 exported cards show the same design from the starting angle.
 
-In **Circles**, two members can compare scores for the same UTC period.
-Older scores still need three submissions unless replaced in the latest app.
-Public circle totals and per-model or per-tool totals still need three contributors.
+In **Circles**, creating or joining a private circle starts automatic ranking.
+Existing members can choose **Enable automatic ranking** per circle. BurnBoard
+shares the current UTC day and month totals from your selected local logs.
+Each period starts at 1,000 tokens and rounds down to thousands. Members see
+ranks once two people have a score for that period.
+
+Keep **Cloud Sync**, BurnBoard and collection enabled. While the Mac app
+runs, it checks local usage about once a minute, even with the window closed.
+A visible circle checks the standings about every 15 seconds. You can pause
+updates without deleting scores. Withdrawing a score also pauses updates in
+that circle. Automatic updates preserve manual scores. See
+[circle privacy and older scores](../../docs/league.md#circles-and-open-league).
 
 In Default or Hybrid mode the default AGY and Grok accounts can use a
 configured official CLI once a native reading is eight minutes old. This

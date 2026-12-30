@@ -159,8 +159,19 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
   downloads are paused under **Download settings**; hiding the League in the
   Mac app doesn't stop them. The requests carry no usage and no handle, but
   each site sees the IP address. A handle marked with **This is me** stays in
-  `~/.usage-hub/league-tokscale.json` on this computer. The community service at `league-api.sailinglabs.ai` receives
-  a score after a manual submission or an opt-in sync with automatic publication. See [BurnBoard](league.md).
+  `~/.usage-hub/league-tokscale.json` on this computer. Manual submissions and
+  account sync with automatic publication send scores to `league-api.sailinglabs.ai`.
+- Creating or joining a private circle also enables automatic ranking with
+  that service. Existing memberships require a separate choice. The service
+  sees your IP, alias and a random key per circle. Automatic updates send only
+  the current UTC day and month with local token totals rounded down to
+  thousands. Each period requires at least 1,000 tokens. The service receives
+  no raw logs, model splits or daily history through these updates. Two
+  scores can reveal both members’ totals, and changes can reveal work hours.
+  A listed circle also contributes to public group totals at three scores.
+  With Cloud Sync enabled, the running Mac app can update in the background.
+  Pausing keeps existing scores. Use the same client to withdraw them before
+  clearing its storage. See [circle visibility](league.md#circles-and-open-league).
 - An update is downloaded from that GitHub release. Its checksum comes from
   the same place, so it shows that the download is whole, not who made it. A
   copy signed with a Developer ID also refuses an update that its own team did

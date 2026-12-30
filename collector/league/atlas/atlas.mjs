@@ -2114,6 +2114,11 @@ export function mount(data,db,service) {
   const today=()=>day(Date.now());
   // The app opens the card of a period straight away; otherwise the month comes first.
   let preset=data.card??'month',start=today().slice(0,7)+'-01',end=today(),tab=data.initialTab??'tracker';
+  const showMode=running=>{
+    by('mode').textContent=running?t('Live circles','圈子自动更新'):t('No automatic submissions','不自动投稿');
+  };
+  const circles=service.watchCircles?.(data,data.circleHost??{},showMode);
+  let selectedCircle;
   let board,personal='local';
   try{
     const choice=localStorage.getItem('league-human-board');
@@ -2229,15 +2234,19 @@ export function mount(data,db,service) {
     document.documentElement.dir=language==='ar'?'rtl':'ltr';
     by('lang').setAttribute('aria-label',t('Language','语言'));
     by('dismiss').setAttribute('aria-label',t('Close','关闭'));
-    by('mode').textContent=t('No automatic submissions','不自动投稿');
+    circles?.listen();
+    showMode(circles?.active);
     by('credits').textContent=t('Open source & data','开源与数据来源')+' · '+db.rev.slice(0,8);
     nav.replaceChildren();scope.replaceChildren();root.replaceChildren();by('hero').replaceChildren();by('hero').className='';
     const tabs=[['tracker',t('Token usage','用量趋势')],['history',t('History','历史')],['boards',t('Leaderboards','排行榜')],['community',t('Model trends','社区趋势')],['library',t('Models','模型库')],['circles',t('Circles','我的圈子')]];
     if(person){
       btn(nav,t('‹ Back','‹ 返回'),back);
       for(const [key,name] of tabs.slice(0,2))btn(nav,name,()=>{switchMode(key==="history"?"history":"usage");}).setAttribute('aria-pressed',(mode==='history')===(key==='history'));
-    }else for(const [id,name] of tabs)btn(nav,name,()=>{tab=id;mode=id==='history'?'history':'usage';render();}).setAttribute('aria-pressed',tab===id);
+    }else for(const [id,name] of tabs)btn(nav,name,()=>{
+      if(id==='circles' && tab!==id && !['today','month'].includes(preset))preset='month';
+      tab=id;mode=id==='history'?'history':'usage';render();}).setAttribute('aria-pressed',tab===id);
     if(tab==='library')return library(root,db,t);
+    scope.className=tab==='circles'&&!person?'circle-range':'';
     const ownTab=!person && (tab==='tracker'||tab==='history');
     const preview=ownTab && data.loading && !data.rows.length && data.previewRows?.length>0;
     const visible=preview ? {...data,rows:data.previewRows,retainedDates:data.previewDates,partial:true} : data;
@@ -2248,13 +2257,13 @@ export function mount(data,db,service) {
     // The page, sort and search of a list are kept for its own period only, so
     // a period chosen inside a profile leaves the list behind it as it was.
     const change=()=>{loading=false;message='';render();};
-    if(!person?.member && (!person||person.input))for(const id of ['today','week','seven','month','previous','thirty','all','custom']){
+    if(!person?.member && (!person||person.input))for(const id of tab==='circles'?['today','month']:['today','week','seven','month','previous','thirty','all','custom']){
       const label=presets.find(x=>x[0]===id)[1];
       btn(scope,label,()=>{preset=id;change();},'quick').setAttribute('aria-pressed',preset===id);
     }
     if(!person?.member && (!person||person.input)){
       const dropdown=div(scope,'rangeBox');
-      el(dropdown,'span',scope.querySelector('.quick[aria-pressed=true]')?t('More ▾','更多 ▾'):presets.find(([id])=>id===preset)[1]+' ▾');
+      el(dropdown,'span',scope.querySelector('.quick[aria-pressed=true]')?(tab==='circles'?t('Other periods','其他时段')+' ▾':t('More ▾','更多 ▾')):presets.find(([id])=>id===preset)[1]+' ▾');
       const menu=select(dropdown,presets,preset,id=>{preset=id;change();});
       menu.setAttribute('aria-label',t('Period','周期'));
       menu.className='rangeMenu';
@@ -2317,11 +2326,14 @@ export function mount(data,db,service) {
       return profileView(root,p.input,r,t,mode,personal,{...context,comparing:mode==='compare'});
     }
     if(tab==='community')return communityTrends(root,profiles,r,t,()=>{tab='boards';kind='humans';board='local';render();},data.boards,service,()=>render());
-    const api={restore,member,root,btn,el,div,select,modal,close,t,single,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision,
+    const api={restore:restore??selectedCircle,circles,selectRoom:id=>{selectedCircle=id;},member,root,btn,el,div,select,modal,close,t,single,hero,table,standings:standingsGrid,short,num,r,stats,partial:data.partial,render,valid:()=>version===revision,
       // A circle opened here tells the share card whether the next place is close.
       standing:(scores,score)=>{const race=closeRace(scores,score,days.length||1);if(race)races.set(r.key,race);else races.delete(r.key);}};
     if(tab==='circles'){
-      refreshCircle=()=>api.updateLocal?.(countRows(data,r),data.partial);
+      api.currentPeriod=()=>rangeFor(preset,Date.now(),start,end)?.key;
+      api.showPeriod=id=>{preset=id;render();};
+      api.ribbon=ribbon;
+      refreshCircle=()=>api.updateLocal?.(countRows(data,r),data.partial||data.loading);
       return service.manage(api);
     }
     const rowsFor=k=>stats[k].map(x=>({...x,name:k==='agents'?(agents[x.name]??x.name):x.name}));
@@ -2471,7 +2483,10 @@ export function mount(data,db,service) {
   render();
   if(data.card)by('share-card')?.click();
   return (downloads, input)=>{
-    if(input)Object.assign(data,input);
+    if(input){
+      Object.assign(data,input);
+      circles?.receive();
+    }
     data.downloads=downloads;data.boards=downloads.boards;
     // Models and Circles show no public standings: a redraw there would only
     // empty a search box, or ask the League service for the open board again.

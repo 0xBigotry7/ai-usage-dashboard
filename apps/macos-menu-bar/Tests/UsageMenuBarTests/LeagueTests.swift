@@ -30,6 +30,118 @@ final class LeagueTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Sources"))
     }
 
+    func testCircleReadsRequireSelectedLogsAndThrottleEvenFailedAttempts() {
+        let now = Date()
+        var report = LeagueReport()
+        func allowed(_ seconds: TimeInterval, _ sources: Set<String> = ["codex"]) -> Bool {
+            report.canRefreshCircle(sources: sources, lastAttempt: now, now: now.addingTimeInterval(seconds))
+        }
+        XCTAssertFalse(allowed(65, []))
+        XCTAssertFalse(allowed(59))
+        XCTAssertTrue(allowed(60))
+        report.lastScan = now.addingTimeInterval(10)
+        XCTAssertFalse(allowed(65))
+        XCTAssertTrue(allowed(70))
+        report.imports = 1
+        XCTAssertFalse(allowed(600))
+    }
+
+    func testCircleScanCanSkipDisabledToolsButNeverFailedReads() {
+        let selection = LeagueReport.Selection(sources: ["codex", "kimi", "grok"], retain: false, all: false)
+        func complete(_ succeeded: Int, _ disabled: Int, eligible: Bool = true) -> LeagueReport.Selection? {
+            LeagueReader.completeSelection(selection, succeeded: succeeded, disabled: disabled, eligible: eligible)
+        }
+        XCTAssertEqual(complete(3, 0), selection)
+        XCTAssertEqual(complete(2, 1), selection)
+        XCTAssertNil(complete(0, 3))
+        XCTAssertNil(complete(1, 1))
+        XCTAssertNil(complete(2, 1, eligible: false))
+    }
+
+    func testCirclePartsExcludeMirrorsAndImportsEvenWhenMarkedComplete() throws {
+        let data = Data(#"{"version":1,"partial":false,"rows":[],"lastScan":1,"completeRead":{"sources":["kimi"],"retain":true,"all":false}}"#.utf8)
+        var part = try JSONDecoder().decode(LeagueReport.self, from: data)
+        XCTAssertNil(part.completeRead)
+        XCTAssertNil(part.lastScan)
+        XCTAssertTrue(LeagueReader.eligibleCirclePart(part, source: "kimi"))
+        part.rows = [LeagueRow(date: "2026-11-01", source: "kimi", model: "other", total: 12, cache: nil)]
+        XCTAssertTrue(LeagueReader.eligibleCirclePart(part, source: "kimi"))
+        XCTAssertFalse(LeagueReader.eligibleCirclePart(part, source: "codex"))
+        part.rows[0].device = "mirror"
+        XCTAssertFalse(LeagueReader.eligibleCirclePart(part, source: "kimi"))
+        part.rows[0].device = "local"
+        part.imports = 1
+        XCTAssertFalse(LeagueReader.eligibleCirclePart(part, source: "kimi"))
+        part.imports = nil
+        part.partial = true
+        XCTAssertFalse(LeagueReader.eligibleCirclePart(part, source: "kimi"))
+        part.partial = false
+        part.retainedDates = ["2026-11-01"]
+        XCTAssertFalse(LeagueReader.eligibleCirclePart(part, source: "kimi"))
+    }
+
+    func testLiveCirclesFlagRequiresCloudButCanAlwaysBeCleared() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let key = LeagueReader.liveCirclesKey
+        for mode in [PrivacyNetworkMode.localOnly, .localAndFeeds] {
+            defaults.set(mode.rawValue, forKey: PrivacyNetworkMode.storageKey)
+            LeagueReader.setLiveCircles(true, in: defaults)
+            XCTAssertNil(defaults.object(forKey: key))
+        }
+        defaults.set(PrivacyNetworkMode.cloudSync.rawValue, forKey: PrivacyNetworkMode.storageKey)
+        LeagueReader.setLiveCircles(true, in: defaults)
+        XCTAssertTrue(defaults.bool(forKey: key))
+        defaults.set(PrivacyNetworkMode.localOnly.rawValue, forKey: PrivacyNetworkMode.storageKey)
+        LeagueReader.setLiveCircles(false, in: defaults)
+        XCTAssertFalse(defaults.bool(forKey: key))
+    }
+
+    @MainActor
+    func testCircleEligibilityIsStricterThanScannedAndExpiresInWebKit() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var report = LeagueReport()
+        report.lastScan = now
+        report.completeRead = .init(sources: ["codex"], retain: true, all: false)
+        func status(_ phase: LeagueReadStatus.Phase = .idle, sources: Set<String> = ["codex"],
+                    retain: Bool = true, all: Bool = false, card: String? = nil, cloud: Bool = true) -> LeagueReadStatus {
+            LeagueReadStatus(phase: phase, report: report, sources: sources, retain: retain, all: all,
+                             card: card, cloud: cloud, now: now)
+        }
+        // A just-finished read with zero counters is still complete.
+        let page = LeagueExplorer(report: report, language: "en", revision: UUID(), status: status(), previewRows: [])
+        let bridge = page.makeCoordinator()
+        let input = bridge.reportInput(now: now)
+        XCTAssertEqual(input["circleReady"] as? Bool, true)
+        XCTAssertEqual(input["circleScannedAt"] as? Double, 1_800_000_000_000)
+        let stale = bridge.reportInput(now: now.addingTimeInterval(60))
+        XCTAssertEqual(stale["scanned"] as? Bool, true)
+        XCTAssertEqual(stale["circleReady"] as? Bool, false)
+        XCTAssertNil(stale["circleScannedAt"])
+        XCTAssertFalse(status(.opening).circleReady)
+        XCTAssertFalse(status(.manual).circleReady)
+        XCTAssertFalse(status(.automatic).circleReady)
+        XCTAssertTrue(status(.circle).loading)
+        XCTAssertFalse(status(.circle).allowsFirstRows)
+        XCTAssertFalse(status(.circle).circleReady)
+        XCTAssertFalse(status(card: "month").circleReady)
+        XCTAssertFalse(status(cloud: false).circleReady)
+        XCTAssertFalse(status(sources: []).circleReady)
+        XCTAssertFalse(status(sources: ["kimi"]).circleReady)
+        XCTAssertFalse(status(retain: false).circleReady)
+        XCTAssertFalse(status(all: true).circleReady)
+        report.imports = 1
+        XCTAssertFalse(status().circleReady)
+        report.imports = nil
+        report.partial = true
+        XCTAssertFalse(status().circleReady)
+        report.partial = false
+        report.completeRead = nil // A failed reread keeps the old report on screen.
+        XCTAssertTrue(status().scanned)
+        XCTAssertFalse(status().circleReady)
+    }
+
     func testGrokAndMiniMaxRowsHaveTheirListPrice() throws {
         func cost(_ model: String, write: Int = 0) throws -> Double {
             let row = LeagueRow(date: "2026-11-18", source: "grok", model: model, total: 1_100_000,
