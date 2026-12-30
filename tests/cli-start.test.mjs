@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
+import { stopProcessesNaming } from "./stray-processes.mjs";
 
 // `burnrings start` as a user gets it: the tarball `npm pack` makes from
 // this tree, unpacked into an empty folder with nothing installed beside it.
@@ -19,7 +20,41 @@ import { SECURITY_HEADERS } from "../bin/security-headers.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const run = promisify(execFile);
 const scratch = await mkdtemp(path.join(tmpdir(), "usage-hub-start-"));
-test.after(() => rm(scratch, { recursive: true, force: true }));
+
+// Nothing started here may outlive this file. Every command and collector
+// below runs from the scratch folder, so its command line names it.
+//
+// After each test: what the test started itself is killed, the collectors
+// those commands started get a moment to stop as they should, and one that is
+// still there is killed and fails the test. A collector's own shutdown allows
+// 2.25 seconds for a request under way.
+const ours = [];
+async function nothingLeftRunning(graceMs) {
+  for (const child of ours.splice(0)) {
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    child.kill("SIGKILL");
+    await once(child, "exit");
+  }
+  const left = await stopProcessesNaming(scratch, { graceMs });
+  assert.deepEqual(left, [], "left running, and killed now");
+}
+test.afterEach(() => nothingLeftRunning(5_000));
+test.after(async () => {
+  try {
+    await nothingLeftRunning(0);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+// Killed outright, this file runs none of the above. A process that waits for
+// it to end does the same then.
+const watch = spawn(process.execPath, [fileURLToPath(new URL("stray-processes.mjs", import.meta.url))], {
+  env: { ...process.env, STRAY_PROCESS_MARKER: scratch },
+  stdio: ["pipe", "ignore", "ignore"],
+  detached: true,
+});
+watch.unref();
+watch.stdin.unref();
 
 // The prepack guard wants the macOS app's zip, which CI does not build and
 // `start` does not use.
@@ -104,7 +139,7 @@ async function start(t, { port, collectorPort, PATH = scratch, from = installed,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  t.after(() => child.kill("SIGKILL"));
+  ours.push(child);
   const output = { stdout: "", stderr: "" };
   for (const name of ["stdout", "stderr"]) {
     child[name].setEncoding("utf8").on("data", (chunk) => { output[name] += chunk; });
@@ -497,7 +532,7 @@ test("a collector that is already running is used, and outlives this command", {
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  t.after(() => first.kill("SIGKILL"));
+  ours.push(first);
   await once(first.stdout, "data");
 
   const started = await start(t, { port, collectorPort });
