@@ -126,7 +126,7 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 ```
 
 > **为什么构建产物文件名仍叫 `AI Usage Dashboard Menu Bar.app`？**
-> 系统里（程序坞、访达、聚焦搜索、菜单栏）均显示为 **BurnRings**（`CFBundleDisplayName = BurnRings`）；保留底层 `.app` 路径与 Bundle ID 是为了让老版本 `v1.0.0` 用户无缝一键覆盖升级，不会丢失系统权限和开机自启设置。
+> 系统里（程序坞、访达、聚焦搜索、菜单栏）均显示为 **BurnRings**（本地化的 `CFBundleDisplayName`）；保留底层 `.app` 路径与 Bundle ID 是为了让老版本 `v1.0.0` 用户无缝一键覆盖升级，不会丢失系统权限和开机自启设置。
 
 ---
 

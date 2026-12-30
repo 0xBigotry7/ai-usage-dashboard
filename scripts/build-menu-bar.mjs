@@ -141,14 +141,29 @@ execFileSync(
   { stdio: "inherit" },
 );
 
+// Finder and Spotlight show a file's own name unless the app has a localized
+// one, and trust that only while CFBundleDisplayName below matches the file.
+// English alone is enough: every other system language falls back to it, and
+// more .lproj folders would change the language of the system's own controls.
+await mkdir(join(contentsPath, "Resources", "en.lproj"), { recursive: true });
+await writeFile(
+  join(contentsPath, "Resources", "en.lproj", "InfoPlist.strings"),
+  'CFBundleDisplayName = "BurnRings";\n',
+  "utf8",
+);
+
 await writeFile(
   join(contentsPath, "Info.plist"),
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>BurnRings</string>
+  <string>AI Usage Dashboard Menu Bar</string>
+  <key>LSHasLocalizedDisplayName</key>
+  <true/>
   <key>CFBundleExecutable</key>
   <string>UsageMenuBar</string>
   <key>CFBundleIconFile</key>

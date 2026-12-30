@@ -81,6 +81,16 @@ test("a release ships the app under the names installed copies look for", async 
   }
 });
 
+test("Finder can show BurnRings although the app keeps its first file name", async () => {
+  const script = await read("scripts/build-menu-bar.mjs");
+  const [, file] = script.match(/"dist",\s+"([^"]+)\.app"/);
+  const [, name] = script.match(/<key>CFBundleDisplayName<\/key>\s+<string>([^<]+)<\/string>/);
+  // macOS ignores the localized name when this one is not the file's.
+  assert.equal(name, file);
+  assert.match(script, /<key>LSHasLocalizedDisplayName<\/key>\s+<true\/>/);
+  assert.match(script, /"en\.lproj", "InfoPlist\.strings"\),\s+'CFBundleDisplayName = "BurnRings";/);
+});
+
 test("the release workflow has the name that makes its app a released build", async () => {
   const [, name] = (await read(".github/workflows/release.yml")).match(/^name: (.+)$/m);
   const [, released] = (await read("scripts/build-menu-bar.mjs")).match(/GITHUB_WORKFLOW === "([^"]+)"/);
