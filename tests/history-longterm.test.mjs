@@ -22,6 +22,7 @@ import {
   sourceLogDirs,
 } from "../collector/league/history.mjs";
 import { scan } from "../collector/league/route.mjs";
+import { collectorCommand } from "./collector-under-test.mjs";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -446,7 +447,7 @@ test("GET /api/history serves extended ranges, provider filters, retention metad
   seed.close();
 
   const port = await freePort();
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(...collectorCommand(), {
     env: {
       HOME: home,
       PATH: process.env.PATH,
@@ -493,7 +494,7 @@ test("GET /api/history serves extended ranges, provider filters, retention metad
   boundedSeed.close();
 
   const boundedPort = await freePort();
-  const boundedChild = spawn(process.execPath, [serverPath], {
+  const boundedChild = spawn(...collectorCommand(), {
     env: {
       HOME: boundedHome,
       PATH: process.env.PATH,

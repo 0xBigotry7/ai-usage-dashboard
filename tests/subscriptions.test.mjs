@@ -15,6 +15,8 @@ import {
   inferSubscriptionsFromProviders,
 } from "../collector/subscriptions.mjs";
 
+import { collectorCommand, unlessCollectorHas } from "./collector-under-test.mjs";
+
 const serverPath = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
 
 async function freePort() {
@@ -30,7 +32,7 @@ async function startCollector(t, { env = {}, setupHome = null } = {}) {
   await mkdir(join(home, ".usage-hub"), { recursive: true });
   if (setupHome) await setupHome(home);
   const port = await freePort();
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(...collectorCommand(), {
     env: {
       HOME: home,
       PATH: process.env.PATH,
@@ -304,7 +306,7 @@ describe("OFFICIAL_PLAN_PRESETS & catalog plan inference", () => {
     }
   });
 
-  it("serves catalogPresets on both GET and POST /api/subscriptions and auto-prices Codex Pro Lite", async (t) => {
+  it("serves catalogPresets on both GET and POST /api/subscriptions and auto-prices Codex Pro Lite", { skip: unlessCollectorHas("subscriptions", "codex") }, async (t) => {
     const now = Date.now();
     const { ask } = await startCollector(t, {
       env: {

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { createPolicyReader, policyFile } from "../collector/network-policy.mjs";
 import { escapeHtml, localInputDate } from "../collector/muse-form.mjs";
+import { collectorCommand, unlessCollectorHas } from "./collector-under-test.mjs";
 
 // The collector as it really runs: its own process, with a home directory that
 // has no sign-in, no key and no log in it, so nothing is asked of any vendor.
@@ -33,7 +34,7 @@ async function startCollector(t, { fixtureHome, desktop, settings = desktop && J
   await mkdir(join(home, ".usage-hub"), { recursive: true });
   if (settings) await writeFile(join(home, ".usage-hub", "desktop-connections.json"), settings);
   const port = await freePort();
-  const child = spawn(process.execPath, ["--import", closedLid, serverPath], {
+  const child = spawn(...collectorCommand(["--import", closedLid]), {
     env: { HOME: home, PATH: process.env.PATH, TEST_FETCH_LOG: join(home, "requests.log"), USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse", ...env },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
@@ -63,7 +64,7 @@ async function startCollector(t, { fixtureHome, desktop, settings = desktop && J
   return { ask, child, home, port, sleep };
 }
 
-test("an update drains the in-flight CLI before a replacement collector reuses its profile", { skip: process.platform === "win32" }, async t => {
+test("an update drains the in-flight CLI before a replacement collector reuses its profile", { skip: process.platform === "win32" || unlessCollectorHas("codex") }, async t => {
   const home = await mkdtemp(join(tmpdir(), "usage-hub-upgrade-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = join(home, ".usage-hub");
@@ -116,7 +117,7 @@ test("the collector does not start on a port another program answers on", async 
     other.close();
     return rm(home, { recursive: true, force: true });
   });
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(...collectorCommand(), {
     env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(other.address().port), USAGE_HUB_PROVIDERS: "none" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -203,7 +204,7 @@ test("a known address asked the wrong way says which ways it answers", async (t)
 
 test("a port that cannot be one stops the collector with a sentence, not a stack trace", async () => {
   // Node 22 would put its own warning about node:sqlite before the sentence.
-  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", serverPath], {
+  const child = spawn(...collectorCommand(["--disable-warning=ExperimentalWarning"]), {
     env: { HOME: tmpdir(), PATH: process.env.PATH, USAGE_HUB_PORT: "abc" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -228,7 +229,7 @@ test("another computer is refused, whatever Host it sends", async (t) => {
   assert.equal(status, 403);
 });
 
-test("tokens moving between the OpenCode cards are not taken for new use", async (t) => {
+test("tokens moving between the OpenCode cards are not taken for new use", { skip: unlessCollectorHas("opencode-go", "opencode-local") }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), "usage-hub-go-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(join(home, ".local", "share", "opencode"), { recursive: true });
@@ -261,7 +262,7 @@ test("tokens moving between the OpenCode cards are not taken for new use", async
   }
 });
 
-test("a settings file that cannot be read is reported to every client until it is mended", async (t) => {
+test("a settings file that cannot be read is reported to every client until it is mended", { skip: unlessCollectorHas("muse") }, async (t) => {
   const file = join(await mkdtemp(join(tmpdir(), "usage-hub-muse-")), "muse.json");
   t.after(() => rm(join(file, ".."), { recursive: true, force: true }));
   await writeFile(file, JSON.stringify({
@@ -295,7 +296,7 @@ test("a settings file that cannot be read is reported to every client until it i
   assert.equal((await read("/api/usage")).collector.state, "error");
 });
 
-test("the manual Muse form is taken only from its own page", async (t) => {
+test("the manual Muse form is taken only from its own page", { skip: unlessCollectorHas("muse") }, async (t) => {
   const file = join(await mkdtemp(join(tmpdir(), "usage-hub-muse-")), "not-there-yet", "muse.json");
   t.after(() => rm(join(file, "..", ".."), { recursive: true, force: true }));
   const { ask, port } = await startCollector(t, {
@@ -358,7 +359,7 @@ test("the manual Muse form is taken only from its own page", async (t) => {
   assert.match((await ask("/muse")).text, /name="weeklyRemaining"[^>]* value="80"/);
 });
 
-test("a source that is slow to answer does not hold back the others", async (t) => {
+test("a source that is slow to answer does not hold back the others", { skip: unlessCollectorHas("muse", "antigravity") }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "usage-hub-slow-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, "muse.json");
@@ -401,7 +402,7 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
   assert.equal((await readFile(attempts, "utf8")).trim(), "run");
 });
 
-test("a source that cannot be read when the Mac wakes keeps its reading", async (t) => {
+test("a source that cannot be read when the Mac wakes keeps its reading", { skip: unlessCollectorHas("muse", "node-hooks") }, async (t) => {
   const file = join(await mkdtemp(join(tmpdir(), "usage-hub-muse-")), "muse.json");
   t.after(() => rm(join(file, ".."), { recursive: true, force: true }));
   await writeFile(file, JSON.stringify({
@@ -492,7 +493,7 @@ test("server hardens concurrency, malformed framing, CSRF metadata, oversized PO
   // A second collector started on an occupied port must fail before touching usage.db.
   const secondHome = await mkdtemp(join(tmpdir(), "usage-hub-second-"));
   t.after(() => rm(secondHome, { recursive: true, force: true }));
-  const second = spawn(process.execPath, [serverPath], {
+  const second = spawn(...collectorCommand(), {
     env: { HOME: secondHome, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse" },
     stdio: ["ignore", "ignore", "ignore"],
   });
@@ -522,7 +523,7 @@ test("collector exits cleanly and immediately on IPC disconnect even when stdout
   const home = await mkdtemp(join(tmpdir(), "usage-hub-ipc-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const port = await freePort();
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(...collectorCommand(), {
     env: { HOME: home, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "muse" },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
@@ -569,7 +570,7 @@ test("standalone settings remain available, managed policies never widen on file
   assert.deepEqual(read(), offline);
 });
 
-test("desktop collector gates first launch, provider discovery, feed reads and queued cloud settings", async t => {
+test("desktop collector gates first launch, provider discovery, feed reads and queued cloud settings", { skip: unlessCollectorHas("kimi", "deepseek", "node-hooks") }, async t => {
   const settings = JSON.stringify({ version: 1, sources: { kimi: { mode: "on", method: "active" } }, custom: "untouched" });
   const { home, ask, port } = await startCollector(t, { settings, env: {
     USAGE_HUB_DESKTOP: "1", USAGE_HUB_PROVIDERS: "kimi,deepseek",
@@ -619,7 +620,7 @@ test("desktop collector gates first launch, provider discovery, feed reads and q
   assert.equal(await readFile(join(home, ".usage-hub", "desktop-connections.json"), "utf8"), settings);
 });
 
-test("Codex shows a recent quota while older logs load and later uses the newest event, not file time", async t => {
+test("Codex shows a recent quota while older logs load and later uses the newest event, not file time", { skip: unlessCollectorHas("codex", "node-hooks") }, async t => {
   const home = await mkdtemp(join(tmpdir(), "usage-hub-preview-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const logs = join(home, ".codex", "sessions");

@@ -26,6 +26,8 @@ import { createHistoryStore } from '../collector/history.mjs';
 import { retainHistory } from '../collector/league/history.mjs';
 
 const execFileAsync = promisify(execFile);
+import { collectorCommand, unlessCollectorHas } from './collector-under-test.mjs';
+
 const serverPath = fileURLToPath(new URL('../collector/server.mjs', import.meta.url));
 const cliPath = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
 
@@ -558,7 +560,7 @@ test('handleOutboundInspectorRequest enforces loopback-only, Origin, method, and
   assert.equal(rebound.status, 403);
 });
 
-test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live and offline', async (t) => {
+test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live and offline', { skip: unlessCollectorHas('outbound-inspector') }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'inspector-e2e-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const leagueDir = join(home, '.usage-hub', 'league-history');
@@ -571,7 +573,7 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   await writeFile(join(home, '.usage-hub', 'network-policy.json'), JSON.stringify({ version: 1, mode: 'localOnly' }));
 
   const port = await freePort();
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(...collectorCommand(), {
     env: {
       HOME: home,
       PATH: process.env.PATH,

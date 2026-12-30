@@ -20,6 +20,8 @@ import { providerAdapters, providerCatalog } from "../collector/providers/index.
 import { describeSources } from "../collector/source-inventory.mjs";
 
 const cliPath = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
+import { collectorCommand, unlessCollectorHas } from "./collector-under-test.mjs";
+
 const serverPath = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
 
 async function freePort() {
@@ -53,7 +55,7 @@ async function startCollector(t, { env = {}, setupHome = null } = {}) {
   await mkdir(join(home, ".usage-hub"), { recursive: true });
   if (setupHome) await setupHome(home);
   const port = await freePort();
-  const child = spawn(process.execPath, [serverPath], {
+  const child = spawn(...collectorCommand(), {
     env: {
       HOME: home,
       PATH: process.env.PATH,
@@ -413,7 +415,7 @@ test("private provider settings keep command and relay credentials scoped across
   assert.deepEqual(env, launch);
 });
 
-test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and /api/fleet/*", async (t) => {
+test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and /api/fleet/*", { skip: unlessCollectorHas("cost", "subscriptions", "export", "fleet") }, async (t) => {
   const fleetSecret = "synthetic-fleet-bearer-token-wave2";
   const nowIso = new Date().toISOString();
   const { ask, home } = await startCollector(t, {
@@ -640,7 +642,7 @@ test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and 
   assert.ok(Array.isArray(summary.limits));
 });
 
-test("two isolated homes relay passive quotas to a real collector without a private adapter or cloud login", async t => {
+test("two isolated homes relay passive quotas to a real collector without a private adapter or cloud login", { skip: unlessCollectorHas("fleet") }, async t => {
   const secret = "synthetic-fleet-token";
   const capturedAt = Date.now() - 1000;
   const quota = remaining => JSON.stringify({
@@ -694,7 +696,7 @@ test("two isolated homes relay passive quotas to a real collector without a priv
   assert.doesNotMatch((await ask("/api/export?format=json")).text, /--agent|studio/);
 });
 
-test("collector /api/cost and /api/subscriptions auto-infer payback with zero manual entries and honor manual overrides", async (t) => {
+test("collector /api/cost and /api/subscriptions auto-infer payback with zero manual entries and honor manual overrides", { skip: unlessCollectorHas("cost", "subscriptions") }, async (t) => {
   const nowIso = new Date().toISOString();
   const { ask } = await startCollector(t, {
     env: {
