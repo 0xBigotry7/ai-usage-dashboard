@@ -271,6 +271,7 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **Relay** | Operator endpoint you select | Reported credit or balance | Relay credentials |
 | **ZCode** | Local v2 usage ledger | Local BurnBoard token totals | No sign-in to BurnRings |
 | **OpenCode / Gemini CLI (legacy) / Qwen Code / Command Code / MiniMax Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
+| **Magpie** (detection only) | — | Not read yet: `burnrings doctor` reports that a Magpie usage log exists and how many lines it has | No sign-in; key and login files are never opened |
 | **Meta Muse** | Manual entry form at `/muse` | — | None |
 | **Custom Snapshot** | Any collector emitting the normalized schema | Any normalized method | Strict allowlist on hosted ingest |
 

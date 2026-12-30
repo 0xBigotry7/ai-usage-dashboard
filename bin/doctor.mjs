@@ -5,7 +5,7 @@
  * and never prints or returns credential values.
  */
 import { constants as fsConstants } from "node:fs";
-import { access, lstat, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -385,6 +385,116 @@ async function checkHistoryDatabase(dbPath, home) {
   };
 }
 
+const MAGPIE_ARCHIVE_PART = /^usage-(\d+)\.jsonl(?:\.gz)?$/;
+
+function formatByteSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1_048_576) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+/**
+ * Detection-only probe for a Magpie gateway (github.com/yetone/magpie).
+ *
+ * Magpie keeps one usage log line per request beside files that hold keys
+ * and sign-ins. This probe touches three paths and nothing else in that
+ * folder: the folder itself (stat), `usage.jsonl` (lstat, then newline bytes
+ * are counted without decoding or keeping any of them) and `usage-archive`
+ * (file names only). It never lists the main folder, follows no link at the
+ * log, calls no port and runs no program. Returns null when Magpie is absent.
+ */
+export async function detectMagpie({
+  env = process.env,
+  homeDir = homedir(),
+  fsImpl = { lstat, open, readdir, stat },
+} = {}) {
+  const xdg = env.XDG_CONFIG_HOME?.trim();
+  const dir = resolveEnvTarget(
+    env.USAGE_HUB_MAGPIE_DIR,
+    homeDir,
+    path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(homeDir, ".config"), "magpie"),
+  );
+  try {
+    if (!(await fsImpl.stat(dir)).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+
+  const result = {
+    dir,
+    log: "missing",
+    lines: null,
+    bytes: null,
+    archivedParts: 0,
+    error: null,
+  };
+
+  try {
+    const names = await fsImpl.readdir(path.join(dir, "usage-archive"));
+    // A rotated part exists as plain text and gzip for a while: one part.
+    result.archivedParts = new Set(
+      names.map((name) => MAGPIE_ARCHIVE_PART.exec(name)?.[1]).filter(Boolean),
+    ).size;
+  } catch {
+    // No archive yet, or not listable.
+  }
+
+  const logPath = path.join(dir, "usage.jsonl");
+  let handle;
+  try {
+    const info = await fsImpl.lstat(logPath);
+    if (!info.isFile()) {
+      // A link or special file could lead anywhere, so it is never opened.
+      result.log = "unreadable";
+      result.error = "not a regular file";
+      return result;
+    }
+    handle = await fsImpl.open(logPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    const buffer = Buffer.allocUnsafe(65_536);
+    let lines = 0;
+    let position = 0;
+    while (position < info.size) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        0,
+        Math.min(buffer.length, info.size - position),
+        position,
+      );
+      if (bytesRead === 0) break;
+      for (let index = 0; index < bytesRead; index += 1) {
+        if (buffer[index] === 0x0a) lines += 1;
+      }
+      position += bytesRead;
+    }
+    buffer.fill(0);
+    result.log = "counted";
+    result.lines = lines;
+    result.bytes = info.size;
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      result.log = "unreadable";
+      result.error = error?.code || "read error";
+    }
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+  return result;
+}
+
+function magpieCheck(found, home) {
+  const where = homeRelative(found.dir, home);
+  const archived = found.archivedParts
+    ? `, ${found.archivedParts} archived part${found.archivedParts === 1 ? "" : "s"}`
+    : "";
+  const summary =
+    found.log === "counted"
+      ? `detected at ${where}: ${found.lines} usage log line${found.lines === 1 ? "" : "s"} (${formatByteSize(found.bytes)}${archived}; counted only, not read yet; support planned)`
+      : found.log === "unreadable"
+        ? `detected at ${where}: usage log cannot be counted (${found.error}${archived}; support planned)`
+        : `detected at ${where}: no usage log yet (${archived ? `${archived.slice(2)}; ` : ""}support planned)`;
+  return { id: "magpie", label: "Magpie", status: "info", summary, fix: null };
+}
+
 /**
  * Runs read-only diagnostics on the local installation and environment.
  */
@@ -657,7 +767,11 @@ export async function runDoctor({
     });
   }
 
-  // 8. macOS menu bar app status
+  // 8. Magpie gateway: detection only, one line, nothing when absent.
+  const magpie = await detectMagpie({ env, homeDir });
+  if (magpie) checks.push(magpieCheck(magpie, homeDir));
+
+  // 9. macOS menu bar app status
   if (platform === "darwin") {
     const appName = "AI Usage Dashboard Menu Bar.app";
     const systemApp = path.join("/Applications", appName);
