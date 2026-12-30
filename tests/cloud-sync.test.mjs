@@ -510,6 +510,14 @@ test('Multi-device cloud sync lifecycle via loopback HTTP handler + real Worker 
   assert.equal(sync2.pull.totals.totalTokens, 30_000);
   assert.equal(sync2.publish.published.find((p) => p.period === month).thousands, 30);
 
+  // BurnBoard sees the same winner set using just the completed local scan
+  // and the pull cache. Only the other device's unique Claude row is added.
+  const beforeProjection = harness.requests.length;
+  const projected = await client2.readCombinedLeague({ rows: device2LocalRows });
+  assert.equal(summarize(projected, month).total, 30_000);
+  assert.deepEqual(projected.rows.filter(row => row.device === 'cloud').map(row => row.source), ['claude']);
+  assert.equal(harness.requests.length, beforeProjection);
+
   // GET /api/cloud-sync/merged returns League-compatible rows ready for summarize()!
   const mergedResp = await fetch(`${srv2.baseUrl}/api/cloud-sync/merged`);
   assert.equal(mergedResp.status, 200);

@@ -103,6 +103,8 @@ private struct CollectorRefusal: Decodable, Error {
 
 // One source, or one account of a source, with its latest reading.
 struct UsageProvider: Decodable, Identifiable {
+    // Set only on a display copy. The collector name remains authoritative.
+    var localCardName: String?
     let id: String
     let name: String
     let shortName: String
@@ -135,6 +137,15 @@ struct UsageProvider: Decodable, Identifiable {
     let accountAlias: String?
     let attentionAfterSeconds: Double?
     let historyOnly: Bool?
+    let syncedCost: LossyDecodable<SyncedCost>?
+
+    // A local card name is never part of the wire format.
+    private enum CodingKeys: String, CodingKey {
+        case id, name, shortName, accent, state, billing, plan, sourceKind, source, updatedAt
+        case windows, balance, spend, usageDetails, readings, message, tokenUsage, tokenEstimates
+        case gauge, mergedInto, sourceName, accountNumber, accountAlias, attentionAfterSeconds
+        case historyOnly, syncedCost
+    }
 
     var lastObservation: Bool { isStale || olderReading }
 
@@ -365,6 +376,8 @@ enum CollectorRead {
 @MainActor
 final class UsageStore: ObservableObject {
     @Published var providers: [UsageProvider] = []
+    @Published var cardNames = CardNames(defaults: ProcessInfo.processInfo.arguments.contains("--demo") ? nil : .standard)
+    var presentedProviders: [UsageProvider] { providers.map(cardNames.presenting) }
     @Published var branding: UsageBranding?
     @Published var lastUpdated: Date?
     @Published var errorMessage: String?
@@ -450,7 +463,7 @@ final class UsageStore: ObservableObject {
     // drawn as a ring on another source's card.
     var cardProviders: [UsageProvider] {
         let present = Set(providers.map(\.id))
-        return providers.filter { provider in
+        return presentedProviders.filter { provider in
             !provider.isPrepaid && !(provider.mergedInto.map(present.contains) ?? false)
         }
     }
@@ -1200,7 +1213,8 @@ private struct MenuBarPanel: View {
         _settingsSection = State(initialValue: section)
     }
 
-    private var planProviders: [UsageProvider] { inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true) }
+    private var planStacks: [CardStackGroup] { cardStacks(store.cardProviders, order: cardOrder) }
+    private var planProviders: [UsageProvider] { planStacks.flatMap(\.cards) }
     private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
     private var currentPrivacyMode: PrivacyNetworkMode {
@@ -1504,7 +1518,7 @@ private struct MenuBarPanel: View {
     private var title: String {
         switch page {
         case .overview, .tokens: return store.displayMark
-        case .detail: return detailProvider?.name ?? store.displayMark
+        case .detail: return detailProvider?.cardTitle ?? store.displayMark
         case .prepaid: return tr("Pay-as-you-go")
         case .league: return "BurnBoard"
         case .resets: return "NextReset"
@@ -1674,7 +1688,7 @@ private struct MenuBarPanel: View {
         } else if style == .popover {
             VStack(spacing: 14) {
                 if !planProviders.isEmpty {
-                    CardRail(count: cardStacks(planProviders).count, headroom: StackFront.headroom,
+                    CardRail(count: planStacks.count, headroom: StackFront.headroom,
                              offset: $railOffset, maxOffset: $railMax) { cards(scale: 1) }
                 }
                 if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
@@ -1687,7 +1701,7 @@ private struct MenuBarPanel: View {
             // In the window the cards slide sideways and the page scrolls up
             // and down, each by the way the fingers move.
             GeometryReader { viewport in
-                let count = cardStacks(planProviders).count
+                let count = planStacks.count
                 let scale = fittedRailScale(cards: count, available: viewport.size.width - 28)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -1757,9 +1771,9 @@ private struct MenuBarPanel: View {
         }
     }
 
-    // The plan cards, draggable, one stack per source.
+    // Each visible stack can be dragged as a unit.
     private func cards(scale: CGFloat) -> some View {
-        let stacks = cardStacks(planProviders)
+        let stacks = planStacks
         return ForEach(stacks) { group in
             CardStack(group: group, motion: style == .window ? .draw : .pocket, scale: scale, moving: $movingStack) { provider in
                 GaugeCard(
@@ -2001,8 +2015,8 @@ private struct MenuBarPanel: View {
             }
             if !store.cardProviders.isEmpty {
                 SettingsGroup(tr("Card order")) {
-                    CardOrderList(providers: store.cardProviders)
-                    Text(tr("Drag a line to change the order. The notch panel, the menu bar and this window keep the same order; you can also hold a card itself, then drag it."))
+                    CardOrderList(store: store)
+                    Text(tr("Drag accounts apart to show separate cards. Keep them together to stack them. Names stay on this Mac."))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2259,8 +2273,10 @@ struct OverviewValueStrip: View {
             }
 
             if !excluded.isEmpty {
-                let names = excluded.map(\.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
-                let note = tr("Quota-only sources excluded from token spend: %@", names)
+                let names = excluded.map(\.cardTitle).formatted(.list(type: .and).locale(AppLanguage.current.locale))
+                let note = excluded.contains(where: \.isCloudCard)
+                    ? tr("Excluded from this Mac’s cost total: %@", names)
+                    : tr("Quota-only sources excluded from token spend: %@", names)
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
                         .font(.system(size: 10.5))
@@ -2631,7 +2647,10 @@ private struct PlanDetail: View {
         self.openSources = openSources
         _storedArrangement = AppStorage(wrappedValue: "", "gauge.arrangement.\(provider.id)")
         _storedOrder = AppStorage(wrappedValue: "", KeptOrder.ringsKey(provider.id))
+        _syncedMonthlyUSD = AppStorage(wrappedValue: 0.0, "cards.monthlyUSD.\(provider.id)")
     }
+
+    @AppStorage private var syncedMonthlyUSD: Double
 
     private var hasOwnTokenLogs: Bool {
         ([provider] + merged).contains { source in
@@ -2669,9 +2688,15 @@ private struct PlanDetail: View {
             }
         }
         .sheet(isPresented: $showPlanCosts) {
-            PlanCostsSheet(costModel: costModel, initialProvider: provider.id)
-                .environment(\.locale, AppLanguage.current.locale)
-                .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
+            Group {
+                if provider.isCloudCard {
+                    SyncedPlanPrice(provider: provider, price: $syncedMonthlyUSD)
+                } else {
+                    PlanCostsSheet(costModel: costModel, initialProvider: provider.id)
+                }
+            }
+            .environment(\.locale, AppLanguage.current.locale)
+            .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         }
     }
 
@@ -2715,7 +2740,11 @@ private struct PlanDetail: View {
             .help(tr("Plan costs"))
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                if let snapshot = costModel.cost,
+                if provider.isCloudCard {
+                    if let cost = provider.syncedCost?.value {
+                        syncedCostStrip(cost, dark: dark)
+                    }
+                } else if let snapshot = costModel.cost,
                    let costRow = snapshot.providerCost(for: provider.id, allowNormalizedFallback: hasOwnTokenLogs),
                    costRow.todayUsd > 0 || costRow.weeklyUsd > 0 {
                     providerCostPillStrip(snapshot: snapshot, row: costRow, dark: dark)
@@ -2735,6 +2764,41 @@ private struct PlanDetail: View {
                 .font(.system(size: 11))
         }
         .padding(.horizontal, 4)
+    }
+
+    private func syncedCostStrip(_ cost: SyncedCost, dark: Bool) -> some View {
+        let snapshot = costModel.cost
+        func money(_ usd: Double) -> String {
+            CostFormatting.formatCurrency(usd * (snapshot?.rate ?? 1), currency: snapshot?.currency ?? "USD", symbol: snapshot?.currencySymbol)
+        }
+        return VStack(alignment: .leading, spacing: 7) {
+            if cost.monthlyUsageUsd != nil || cost.todayUsd != nil || cost.weeklyUsd != nil || syncedMonthlyUSD > 0 {
+                Text(tr("API equivalent") + " · UTC").font(.caption).foregroundStyle(.secondary)
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    if let daily = cost.todayUsd {
+                        costPill(symbol: "dollarsign.circle.fill", tint: PageTint.tokens, text: tr("Today %@", money(daily)), dark: dark)
+                    }
+                    if let weekly = cost.weeklyUsd {
+                        costPill(symbol: "calendar", tint: PageTint.history, text: tr("7d %@", money(weekly)), dark: dark)
+                    }
+                    if let value = cost.monthlyUsageUsd {
+                        costPill(symbol: "calendar.circle", tint: PageTint.history, text: tr("This month") + " " + money(value), dark: dark)
+                    }
+                    if syncedMonthlyUSD > 0 {
+                        costPill(symbol: "creditcard", tint: PageTint.payAsYouGo, text: tr("%@/mo", money(syncedMonthlyUSD)), dark: dark)
+                    }
+                    if let ratio = CostFormatting.formatPaybackMultiple(cost.payback(monthlyUSD: syncedMonthlyUSD)) {
+                        costPill(symbol: "arrow.uturn.backward.circle", tint: PageTint.tokens, text: tr("Plan payback") + " " + ratio, dark: dark)
+                    }
+                }
+            }
+            if cost.partial || cost.monthlyPartial {
+                Text(tr("Only priced usage is included.")).font(.caption).foregroundStyle(.secondary)
+            }
+            if let date = parseISO8601(cost.asOf) {
+                Text(tr("Last synced %@", localDateTime(date))).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func providerCostPillStrip(snapshot: CostSummarySnapshot, row: ProviderCostEntry, dark: Bool) -> some View {
@@ -3108,7 +3172,7 @@ struct GaugeCard: View {
             if !reading.comparing { await cycle() }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([provider.name, spokenSummary(reading), update?.summary].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([provider.cardTitle, spokenSummary(reading), update?.summary].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(tr("Open quota and token details"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openDetails() }
@@ -3124,7 +3188,7 @@ struct GaugeCard: View {
         HStack(spacing: 8) {
             GlassLogo(provider: provider)
             VStack(alignment: .leading, spacing: 1) {
-                Text(provider.plainName).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(provider.localCardName ?? provider.plainName).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -3138,6 +3202,9 @@ struct GaugeCard: View {
     // it has room.
     private var subtitle: String {
         let plan = provider.plan ?? tr("Usage")
+        if provider.localCardName != nil {
+            return provider.sourceKind == "remote_snapshot" ? tr("Cloud Sync") : provider.plan ?? tr("This Mac")
+        }
         if let alias = provider.accountAlias, !alias.isEmpty { return plan + " · " + alias }
         return plan
     }
@@ -3479,11 +3546,10 @@ extension View {
     }
 }
 
-// The cards in the order the user keeps them. With `accountsTogether`, a
-// source's accounts follow one another, where the first of them stands.
+// Lists use the visual stack order, including any deliberately split stacks.
 func inKeptOrder(_ providers: [UsageProvider], _ stored: String, accountsTogether: Bool = false) -> [UsageProvider] {
-    let kept = arranged(providers.map(\.id), by: KeptOrder.decode(stored)).compactMap { id in providers.first { $0.id == id } }
-    return accountsTogether ? cardStacks(kept).flatMap(\.cards) : kept
+    if accountsTogether { return cardStacks(providers, order: stored).flatMap(\.cards) }
+    return orderedCards(providers, by: KeptOrder.decode(stored))
 }
 
 // Pay-as-you-go sources, under the plan cards. No ring: a balance has no
@@ -3611,18 +3677,17 @@ struct ProviderRow: View {
             return tokenUsage
         }
         let estimates = provider.effectiveTokenEstimates
-        return estimates.first(where: {
-            $0.basis == "session_logs" && $0.periodId == "today"
-        })
-            ?? estimates.first(where: {
-                $0.basis == "api_usage" && $0.periodId == "today"
-            })
-            ?? estimates.first(where: { $0.basis == "api_usage" })
-            ?? estimates.first(where: {
-                $0.basis == "session_logs" && $0.periodId == "weekly_cycle"
-            })
-            ?? estimates.first(where: { $0.basis == "session_logs" })
-            ?? estimates.first(where: { $0.basis == "quota_percentage" })
+        let priorities: [(String, String?)] = [
+            ("session_logs", "today"), ("api_usage", "today"), ("api_usage", nil),
+            ("session_logs", "weekly_cycle"), ("session_logs", nil),
+            ("synced_logs", nil), ("quota_percentage", nil)
+        ]
+        for (basis, period) in priorities {
+            if let match = estimates.first(where: { $0.basis == basis && (period == nil || $0.periodId == period) }) {
+                return match
+            }
+        }
+        return nil
     }
 
     private var modelTokens: [ModelTokenDisplay] {
@@ -3755,7 +3820,7 @@ struct ProviderRow: View {
             ProviderLogo(provider: provider)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(provider.name)
+                Text(provider.cardTitle)
                     .font(.system(size: 12, weight: .semibold))
                 Text(
                     provider.state == "ready"
@@ -4358,6 +4423,7 @@ private func basisLabel(_ basis: String) -> String {
     switch basis {
     case "api_usage": return tr("API · account")
     case "session_logs": return tr("Logs · local")
+    case "synced_logs": return tr("Cloud Sync") + " · UTC"
     case "quota_percentage": return tr("Quota · calibrated")
     default: return tr("Other")
     }
@@ -4366,7 +4432,7 @@ private func basisLabel(_ basis: String) -> String {
 private func basisColor(_ basis: String) -> Color {
     switch basis {
     case "api_usage": return .green
-    case "session_logs": return .blue
+    case "session_logs", "synced_logs": return .blue
     case "quota_percentage": return .orange
     default: return .secondary
     }
@@ -5528,7 +5594,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         }
         button.attributedTitle = NSAttributedString(string: "")
         button.imagePosition = .imageOnly
-        button.toolTip = menuBarSummary(store.cardProviders)
+        let order = UserDefaults.standard.string(forKey: KeptOrder.cardsKey) ?? ""
+        button.toolTip = menuBarSummary(inKeptOrder(store.cardProviders, order, accountsTogether: true))
         button.setAccessibilityLabel(button.toolTip ?? store.displayName)
         statusItem?.length = NSStatusItem.variableLength
     }

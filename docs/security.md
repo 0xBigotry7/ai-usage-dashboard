@@ -168,7 +168,8 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
 - Creating or joining a private circle also enables automatic ranking with
   that service. Existing memberships require a separate choice. The service
   sees your IP, alias and a random key per circle. Automatic updates send only
-  the current UTC day and month with exact local token totals. No minimum
+  the current UTC day and month with exact token totals including
+  eligible synced sessions after deduplication. No minimum
   usage is required. Older clients round down to thousands. The service receives
   no raw logs, model splits or daily history through these updates. Two
   scores can reveal both members’ totals, and changes can reveal work hours.

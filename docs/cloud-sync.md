@@ -19,8 +19,20 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 - Only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
 - Only samples recorded as local by the upgraded collector are eligible. Pre-upgrade rows, manual readings, imported or hosted snapshots and remote agent cards are excluded. After upgrading, collect a new local reading before syncing.
 - If an older hosted dashboard is also configured, its default quota card can fill an absent local slot. An automatic hosted card with every reset in the past and a reading at least 24 hours old no longer does so. Explicitly enabled or split accounts and balances are preserved.
-- Remote cards are added at display time. They do not feed local history, spend estimates or further uploads. A server running older software may only return one sample across all machines for a given provider, window and hour. Upgrade the Worker for separate cards.
-- Daily token totals come only from validated BurnBoard checkpoints for enabled, current primary log folders. Old roots, additional accounts and backup files are excluded. A computer with no retained scans can share quota snapshots without uploading any daily rows. Distinct sessions are added and mirrored sessions are deduplicated.
+- On Mac, remote cards show available hourly history. The collector joins daily rows to the device that supplied the winning count. Priced rows can show an API cost estimate for UTC dates. Set a monthly price on this Mac for that specific card to estimate payback. Missing counters or incomplete pricing cannot establish a payback ratio. The app keeps these views separate from local billing, stored history and outbound sync. A server running older software may only return one sample across all machines for a given provider, window and hour. Upgrade the Worker for separate cards.
+- Daily token totals come only from validated BurnBoard checkpoints for enabled, current primary log folders. Old roots, additional accounts and backup files are excluded. A computer with no retained scans can share quota snapshots without uploading any daily rows. **My usage**, trial ranks and automatic circle scores combine local counters with eligible synced rows. After an upgrade, the next pull identifies the device for each winning row. The report labels periods with remote contributions. A daily session digest is scoped to your sync account. For a matching UTC date, source, model bucket and digest, the larger count wins. Different sessions add up even under one provider login. Renaming a copied session can prevent matching. Local imports are separate. A missing or expired cloud session falls back to the local report.
+
+### A linked device shows quota but no tokens
+
+On Mac, check **Sync & Privacy → Linked devices**. The last active time
+also changes on a quota-only sync. The token date comes from the uploaded
+daily counters before cross-device deduplication. If there are none, open
+**BurnBoard → Local logs** on the contributing Mac. Choose the tools, enable
+**Keep daily counters and hashed session keys on this Mac** and click
+**Read selected logs**. Sync that Mac and then the receiving Mac. The setting
+saves the reports you read and does not schedule additional scans. Check
+the [supported sources](#what-the-cards-mean) and use the primary log directory.
+Changing the monthly price on a remote card cannot supply missing counters.
 
 ## Privacy controls
 

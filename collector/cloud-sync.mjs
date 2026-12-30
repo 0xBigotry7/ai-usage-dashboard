@@ -7,7 +7,9 @@ import { accountOwner, splitAccountId } from './accounts.mjs';
 import { readDesktopPreferences, sourceConfiguration } from './desktop-preferences.mjs';
 import desktopSources from './desktop-sources.json' with { type: 'json' };
 import { withGauges } from './gauge.mjs';
-import { readPrimaryHistoryRows } from './league/history.mjs';
+import { attachCloudUsage, cloudUsageRange } from './cloud-usage.mjs';
+import { combineReportRows } from './league/combined.mjs';
+import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.mjs';
 import { day, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
@@ -173,7 +175,7 @@ export function deriveSessionHash(accountId, source, utcDate, keyOrSession) {
  * Accepts local League rows ({ date, source, key, model, total, cache, output, write, reasoning })
  * or normalized sync rows, and strips all prompts, paths, keys, hostnames, and raw session IDs.
  */
-export function sanitizeDailyUsageRow(row, accountId, now = Date.now()) {
+export function sanitizeDailyUsageRow(row, accountId, now = Date.now(), { requireSplit = false } = {}) {
   if (!isPlainObject(row)) return null;
   const maxDate = day(now);
   const utcDate = typeof row.utcDate === 'string' ? row.utcDate : row.date;
@@ -202,8 +204,9 @@ export function sanitizeDailyUsageRow(row, accountId, now = Date.now()) {
   const totalTokens = row.totalTokens ?? row.total;
   if (!validTokenInt(totalTokens, 1)) return null;
 
-  const hasKnownSplit =
-    row.totalTokens !== undefined
+  const hasKnownSplit = requireSplit
+    ? [row.inputTokens, row.cachedTokens, row.cacheWriteTokens, row.outputTokens].every(value => validTokenInt(value))
+    : row.totalTokens !== undefined
       ? true
       : row.cache !== null && row.cache !== undefined && row.output !== null && row.output !== undefined;
 
@@ -254,12 +257,16 @@ export function sanitizeDailyUsageRow(row, accountId, now = Date.now()) {
   };
 }
 
-export function sanitizeDailyUsageRows(rows, accountId, now = Date.now()) {
+export function sanitizeDailyUsageRows(rows, accountId, now = Date.now(), { retainDevice = false } = {}) {
   if (!Array.isArray(rows)) return [];
   const deduped = new Map();
   for (const raw of rows) {
-    const clean = sanitizeDailyUsageRow(raw, accountId, now);
+    const clean = sanitizeDailyUsageRow(raw, accountId, now, { requireSplit: retainDevice });
     if (!clean) continue;
+    // Only pull responses and their local card projection keep the winning
+    // device. Never partition the session key by device or emit it on push.
+    if (retainDevice && typeof raw.deviceId === 'string' && /^[a-f0-9]{32}$/.test(raw.deviceId) &&
+        raw.sessionHash === clean.sessionHash) clean.deviceId = raw.deviceId;
     const dedupKey = `${clean.utcDate}|${clean.source}|${clean.model}|${clean.sessionHash}`;
     const existing = deduped.get(dedupKey);
     if (!existing || isBetterDailyRow(clean, existing)) {
@@ -541,7 +548,9 @@ export async function buildSyncPushPlan({
     ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
     : [];
   const { allowed, quotas } = await enabledSources(env);
-  const dailyUsage = sanitizeDailyUsageRows(rawDaily, accountId, now).filter(row => allowed.has(row.source));
+  const localDaily = Array.isArray(rawDaily) ? rawDaily.filter(row =>
+    (!row?.device || row.device === 'local') && !row?.deviceId && !row?.device_id && row?.sourceKind !== 'remote_snapshot') : [];
+  const dailyUsage = sanitizeDailyUsageRows(localDaily, accountId, now).filter(row => allowed.has(row.source));
   const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now).filter(row => quotas.has(row.providerId));
   const label = sanitizeDeviceLabel(deviceLabel) || defaultDeviceLabel();
   const batches = [];
@@ -629,7 +638,7 @@ function observationKey(row) {
   return [row.providerId, row.windowId, row.resetsAt, row.hourBucket, row.usedPercent].join('|');
 }
 
-export function remoteQuotaProviders(state, allowed, now = Date.now(), local = []) {
+function remoteProjection(state, allowed, now, local, history) {
   const devices = new Map((state.devices || []).map(device => [device?.id, device]));
   const latest = new Map();
   const primary = new Map(local.map(card => [card.id, card]));
@@ -656,7 +665,7 @@ export function remoteQuotaProviders(state, allowed, now = Date.now(), local = [
     if (!latest.has(key)) latest.set(key, new Map());
     latest.get(key).set(windowId, row);
   }
-  const providers = [];
+  const visible = new Map();
   for (const [key, windows] of latest) {
     const rows = [...windows.values()].filter(row => !row.resetsAt || Date.parse(row.resetsAt) > now);
     if (!rows.length) continue;
@@ -688,9 +697,35 @@ export function remoteQuotaProviders(state, allowed, now = Date.now(), local = [
         balance: { label: 'Balance', value: balance.remainingValue, unit: balance.unit },
       } : {}),
     };
-    providers.push(snapshot);
+    visible.set(key, snapshot);
   }
-  return withGauges(providers);
+  if (!visible.size) return [];
+  if (history) {
+    const points = [];
+    for (const row of samples) {
+      const card = visible.get(row.providerId + '|' + row.deviceId);
+      if (!card || row.usedPercent === null || !card.windows.some(w => w.id === row.windowId)) continue;
+      const at = row.hourBucket * HOUR_MS;
+      if (at > now || at < now - QUOTA_HISTORY_HOURS * HOUR_MS) continue;
+      // Historical cycles are useful even after their reset. A sample that
+      // was already expired when it was taken is not a live measurement.
+      if (row.resetsAt && Date.parse(row.resetsAt) <= at) continue;
+      points.push({ providerId: card.id, windowId: row.windowId, usedPercent: row.usedPercent,
+        capturedAt: new Date(at).toISOString() });
+    }
+    return points;
+  }
+  if (Array.isArray(state.cloudRows) && state.cloudRows.length) {
+    const range = cloudUsageRange(now);
+    const recent = state.cloudRows.filter(row => typeof row?.utcDate === 'string' && row.utcDate >= range.from);
+    const rows = sanitizeDailyUsageRows(recent, state.accountId, now, { retainDevice: true });
+    attachCloudUsage(visible, rows, range, state.lastSyncAt);
+  }
+  return withGauges([...visible.values()]);
+}
+
+export function remoteQuotaProviders(state, allowed, now = Date.now(), local = []) {
+  return remoteProjection(state, allowed, now, local, false);
 }
 
 function resolveStatePath(env = process.env, explicitPath = null) {
@@ -880,6 +915,30 @@ export function createCloudSyncClient({
     }
   }
 
+  // Check the session at the time of disclosure, never against a chart's
+  // historical timestamp. A pause also invalidates in-flight disk reads,
+  // even if the user turns cloud access back on before they settle.
+  function canReadPull(state, signal) {
+    return !signal.aborted && Boolean(state?.enabled && state.sessionToken && state.accountId && state.deviceId) &&
+      (state.expiresAt === null || state.expiresAt > now()) && canUseCloud() === true;
+  }
+
+  async function remoteDisplay(providers, timestamp, desktop, history) {
+    if (canUseCloud() !== true) return [];
+    const { signal } = permission;
+    try {
+      const state = await readStateFile(filePath, env);
+      if (!state.includeQuota || !canReadPull(state, signal)) return [];
+      const { allowed, quotas } = await enabledSources(env, desktop);
+      const local = providers.filter(card => quotas.has(card.id));
+      const result = remoteProjection(state, allowed, timestamp, local, history);
+      return canReadPull(state, signal) ? result : [];
+    } catch {
+      // Unreadable settings must not suppress the local dashboard.
+      return [];
+    }
+  }
+
   function serialize(fn) {
     const { signal } = permission;
     const next = queue.then(() => {
@@ -962,7 +1021,7 @@ export function createCloudSyncClient({
       token: state.sessionToken,
     });
     const currentNow = now();
-    const cleanRows = sanitizeDailyUsageRows(pulled.mergedRows ?? [], state.accountId, currentNow);
+    const cleanRows = sanitizeDailyUsageRows(pulled.mergedRows ?? [], state.accountId, currentNow, { retainDevice: true });
     const cleanQuota = includeQuota
       ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], currentNow, { byDevice: true })
       : [];
@@ -1087,34 +1146,64 @@ export function createCloudSyncClient({
     },
 
     async withRemoteQuotas(providers, timestamp = now(), desktop) {
-      if (canUseCloud() !== true) return providers;
+      const remote = await remoteDisplay(providers, timestamp, desktop, false);
+      return remote.length ? [...providers, ...remote] : providers;
+    },
+
+    async remoteHistoryPoints(providers, timestamp = now(), desktop) {
+      return remoteDisplay(providers, timestamp, desktop, true);
+    },
+
+    // Project an existing scan against *other* linked devices. This is not
+    // the retained-history API: neither it nor the circle poll reads logs,
+    // persists rows, triggers a network request or replays our own uploads.
+    async readCombinedLeague({ rows, all = false, sources: selected, currentMonth = false }) {
+      if (canUseCloud() !== true) return;
+      const { signal } = permission;
       try {
         const state = await readStateFile(filePath, env);
-        if (!state.enabled || !state.sessionToken || !state.includeQuota || !state.deviceId) return providers;
-        const { allowed, quotas } = await enabledSources(env, desktop);
-        const remote = remoteQuotaProviders(state, allowed, timestamp, providers.filter(card => quotas.has(card.id)));
-        return canUseCloud() === true ? [...providers, ...remote] : providers;
+        if (!canReadPull(state, signal)) return;
+        const at = now();
+        const linked = new Set(state.devices.map(device => device?.id)
+          .filter(id => typeof id === 'string' && id !== state.deviceId && /^[a-f0-9]{32}$/.test(id)));
+        if (!linked.size) return;
+        const desktop = await readDesktopPreferences(join(env.HOME || homedir(), '.usage-hub', 'desktop-connections.json'));
+        const allowed = new Set(Array.from(enabledHistorySources(env, desktop, selected), entry => entry.source));
+        const since = currentMonth ? day(at).slice(0, 7) + '-01' : all ? '' : leaguePeriods(at)[2] + '-01';
+        // Old caches lack provenance. Wait for a normal pull instead of
+        // guessing whether their pre-merged winner is local or remote.
+        const remote = sanitizeDailyUsageRows(state.cloudRows.filter(row =>
+          linked.has(row?.deviceId) && allowed.has(row.source) && row.utcDate >= since &&
+          typeof row.sessionHash === 'string' && /^[a-f0-9]{16,64}$/.test(row.sessionHash)), state.accountId, at);
+        if (!remote.length) return;
+        const result = combineReportRows(rows, remote,
+          (source, date, key) => deriveSessionHash(state.accountId, source, date, key));
+        if (result && canReadPull(state, signal)) return {
+          version: 1, rows: result, combined: true, partial: false,
+          lastSyncAt: ISO_UTC_RE.test(state.lastSyncAt) ? state.lastSyncAt : null,
+        };
       } catch {
-        // Unreadable settings must not suppress the local dashboard.
-        return providers;
+        // Invalid cloud or source settings leave the local report intact.
+        return undefined;
       }
     },
 
     async readMergedLeagueRows(localRows = null, { includeQuota = false } = {}) {
-      const state = await readStateFile(filePath, env);
+      const { signal } = permission;
+      const state = canUseCloud() === true ? await readStateFile(filePath, env) : null;
       const local = Array.isArray(localRows) ? localRows : await readLocalRetainedLeagueRows(env);
+      const connected = canReadPull(state, signal);
       const merged = mergeCloudAndLocalRows({
         localRows: local,
-        cloudRows: state.enabled ? state.cloudRows : [],
-        accountId: state.accountId,
+        cloudRows: connected ? state.cloudRows : [],
+        accountId: connected ? state.accountId : null,
         now: now(),
       });
       return {
         ...merged,
-        connected: Boolean(state.enabled && state.sessionToken && state.accountId),
-        devices: state.enabled ? state.devices : [],
-        ...(includeQuota ? { quotaHourly: state.enabled && state.includeQuota && canUseCloud() === true
-          ? state.cloudQuotaHourly : [] } : {}),
+        connected,
+        devices: connected ? state.devices : [],
+        ...(includeQuota ? { quotaHourly: connected && state.includeQuota ? state.cloudQuotaHourly : [] } : {}),
       };
     },
 

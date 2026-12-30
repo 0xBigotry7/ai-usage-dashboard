@@ -2,6 +2,7 @@ import SwiftUI
 
 extension UsageProvider {
     var resetAccountName: String {
+        if let localCardName { return localCardName }
         if let number = accountNumber, accountAlias?.isEmpty != false {
             return plainName + " · " + tr("Account %d", number)
         }
@@ -252,7 +253,7 @@ struct ResetTimeline: View {
     private func lane(_ item: ResetPoint, active: Bool) -> some View {
         let color = item.isPublic ? gold : personal
         let fraction = min(1, max(0, item.date.timeIntervalSince(now) / period.span))
-        let name = !wide && item.provider.accountNumber != nil && item.provider.accountAlias == nil
+        let name = !wide && item.provider.localCardName == nil && item.provider.accountNumber != nil && item.provider.accountAlias == nil
             ? item.provider.plainName + " #" + String(item.provider.accountNumber ?? 1) : item.title
         let label = item.isPublic ? item.title + " · " + tr("Public estimate") : name
         let style = Date.FormatStyle.dateTime.locale(AppLanguage.current.locale)

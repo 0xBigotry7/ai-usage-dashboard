@@ -166,7 +166,11 @@ For Codex, the default setup also looks for separate local homes such as
 `~/.codex-work`. Each detected home with usable session counters gets a
 numbered card. Switching sign-ins inside one folder leaves one set of logs.
 
-A source's accounts share one place in the row. The card in front is read as
+In **Display → Card order**, drag each account separately. Click the pencil
+to set a name for this Mac, or clear it to restore the default. Local names
+stay out of sync payloads and shared cards. Adjacent accounts of the same
+source stack by default. Drag another source between them to separate them.
+ The card in front is read as
 usual, and the others show their top edge behind it. Point at an edge to see
 which account it is, and click to bring it to the front. A number on the
 source's mark tells the accounts apart. See
@@ -329,13 +333,15 @@ exported cards show the same design from the starting angle.
 
 In **My circles**, creating or joining a private circle starts automatic ranking.
 Existing members can choose **Enable automatic ranking** per circle. BurnBoard
-reuses the local Overview totals for the UTC day and month without scanning
-logs again. Members see exact token counts with no minimum usage. If some
+combines local Overview counters with eligible synced usage for the UTC day
+and month without scanning logs again. **My usage** and trial ranks also
+include synced sessions. [Cloud Sync](../../docs/cloud-sync.md#what-the-cards-mean)
+explains what happens when only quota readings are available. Members see exact token counts with no minimum usage. If some
 logs are incomplete, the comparison uses the tokens counted so far. Two scores
 unlock the comparison. Larger circles show the leading members and your position.
 
 Keep **Cloud Sync**, BurnBoard and collection enabled. While the Mac app
-runs, it checks local usage about once a minute, even with the window closed.
+runs, it checks combined usage about once a minute, even with the window closed.
 A visible circle checks the standings about every 15 seconds. You can pause
 updates without deleting scores. Withdrawing a score also pauses updates in
 that circle. Automatic updates preserve manual scores. See

@@ -7,7 +7,7 @@ import {
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
-import { createHash } from 'node:crypto';
+import { dailySessionKey, readCombinedInput } from './combined.mjs';
 import { readFile } from 'node:fs/promises';
 import { STATUS_CODES } from 'node:http';
 import {
@@ -39,16 +39,10 @@ export async function scan(source, env, now = Date.now(), history = false, {
       // The readers of cli-log-parsers.mjs describe each reply here.
       if (only && !only(last)) return;
       const model = reportModel(raw);
-      onUsage?.(session, ms, model, total);
+      onUsage?.(session, ms, model, total, utcKey);
       if (ms < since) return;
       const date = calendar(ms);
-      // AGY stores only a digest of a response ID. Preserve the original
-      // UTC fingerprint so an upgrade still merges with saved daily counts.
-      const key = source === 'antigravity' && calendar === day && /^[a-f0-9]{32}$/.test(utcKey)
-        ? utcKey : createHash('sha256')
-        .update([source, date, session].join('/'))
-        .digest('hex')
-        .slice(0, 32);
+      const key = dailySessionKey(source, date, session, calendar === day ? utcKey : undefined);
       const id = key + model;
       const row = rows.get(id) ?? {
         date,
@@ -236,7 +230,7 @@ async function handle(req) {
     return undefined;
   }
 }
-export async function serveLeague(req, res, url, { board = tokScale, get = fetch, overview } = {}) {
+export async function serveLeague(req, res, url, { board = tokScale, get = fetch, overview, combined } = {}) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -293,7 +287,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
-  if (!tok && !page && !avatar && !profile && path !== 'overview' && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (!tok && !page && !avatar && !profile && path !== 'overview' && path !== 'combined' && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
@@ -309,10 +303,25 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   )
     return fail(403);
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
+  if (path === 'combined') {
+    if (!cloud || !combined) return fail(403);
+    const input = await readCombinedInput(req).catch(() => undefined);
+    if (!input) return fail(400);
+    const result = await combined(input);
+    if (!networkPolicy().cloud) return fail(403);
+    if (!result) {
+      res.writeHead(204);
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(result));
+  }
   if (path === 'overview') {
     if (!cloud) return fail(403);
-    // No paths, scans, provider requests, saved history or imported rows.
-    const snapshot = overview?.();
+    // The collector supplies this snapshot. No user-provided or imported
+    // rows from the display endpoint may enter live scores.
+    const snapshot = await overview?.();
+    if (!networkPolicy().cloud) return fail(403);
     if (!snapshot) {
       res.writeHead(204);
       return res.end();

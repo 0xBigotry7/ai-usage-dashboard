@@ -43,6 +43,70 @@ final class CardStackTests: XCTestCase {
         XCTAssertEqual(KeptOrder.decode(moved), ["codex", "grok--local", "kimi", "grok--remote"])
     }
 
+    func testSavedCardOrderCanSeparateCloudAccountsWithoutSplittingByDefault() throws {
+        let pro = try card("antigravity")
+        let ultra = try card("antigravity--cloudaabbccddeeff", alias: "Device")
+        let codex = try card("codex")
+        let cards = [pro, codex, ultra]
+        let ids = cards.map(\.id)
+        XCTAssertEqual(cardStacks(cards).map { $0.cards.map(\.id) }, [[pro.id, ultra.id], [codex.id]])
+        let separate = KeptOrder.encode(ids)
+        let groups = cardStacks(cards, order: separate)
+        XCTAssertEqual(groups.map { $0.cards.map(\.id) }, [[pro.id], [codex.id], [ultra.id]])
+        XCTAssertEqual(Set(groups.map(\.id)).count, 3)
+        XCTAssertEqual(inKeptOrder(cards, separate, accountsTogether: true).map(\.id), ids)
+        // Reversing a split order must not duplicate the default source ID.
+        let reverse = cardStacks(cards, order: KeptOrder.encode([ultra.id, codex.id, pro.id]))
+        XCTAssertEqual(Set(reverse.map(\.id)).count, 3)
+        XCTAssertEqual(reverse.flatMap(\.cards).map(\.id), [ultra.id, codex.id, pro.id])
+        // An offline neighbour does not collapse two deliberately separated cards.
+        XCTAssertEqual(cardStacks([pro, ultra], order: separate).count, 2)
+        let newDevice = try card("antigravity--cloud112233445566")
+        let extended = cardStacks(cards + [newDevice], order: separate)
+        XCTAssertEqual(extended.map { $0.cards.map(\.id) }, [[pro.id, newDevice.id], [codex.id], [ultra.id]])
+    }
+
+    func testChangingAccountOrderChangesTheFrontWithoutForgettingOtherChoices() throws {
+        let suite = "CardStackTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = try card("grok"), b = try card("grok--cloudabcdef012345"), c = try card("codex")
+        let cards = [a, b, c]
+        defaults.set(a.id, forKey: StackFront.key("grok"))
+        let saved = keptCardOrder([b.id, a.id, c.id], providers: cards, stored: "", defaults: defaults)
+        let first = try XCTUnwrap(cardStacks(cards, order: saved).first)
+        XCTAssertEqual(StackFront.card(in: first, defaults: defaults)?.id, b.id)
+        defaults.set(a.id, forKey: StackFront.key("grok"))
+        let moved = keptCardOrder([c.id, b.id, a.id], providers: cards, stored: saved, defaults: defaults)
+        let last = try XCTUnwrap(cardStacks(cards, order: moved).last)
+        XCTAssertEqual(StackFront.card(in: last, defaults: defaults)?.id, a.id)
+    }
+
+    func testCardNamesAreLocalAndFollowFullIDsWithoutChangingTheUnderlyingReading() throws {
+        let suite = "CardNamesTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = try card("grok", number: 1), b = try card("grok--cloudabcdef012345", alias: "Device")
+        var names = CardNames(defaults: defaults)
+        names.set(" Home ", for: a.id)
+        names.set(" Work\n\u{202e}  ☀️ ", for: b.id)
+        let local = names.presenting(a), remote = CardNames(defaults: defaults).presenting(b)
+        XCTAssertEqual(local.nameBesideMark, "Home")
+        XCTAssertEqual(local.resetAccountName, "Home")
+        XCTAssertEqual(remote.cardTitle, "Work ☀️")
+        XCTAssertEqual(remote.id, b.id)
+        XCTAssertEqual(remote.name, b.name)
+        XCTAssertEqual(remote.accountAlias, "Device")
+        XCTAssertNil(b.localCardName)
+        let wire = ##"{"id":"grok","name":"Grok","localCardName":"ignored","shortName":"G","accent":"#fff","state":"ready","windows":[]}"##
+        XCTAssertNil(try JSONDecoder().decode(UsageProvider.self, from: Data(wire.utf8)).localCardName)
+        XCTAssertNil(CardNames(defaults: nil).presenting(b).localCardName)
+        names.set("  ", for: b.id)
+        XCTAssertEqual(names.presenting(b).cardTitle, b.name)
+        XCTAssertEqual(names.presenting(a).cardTitle, "Home")
+        XCTAssertEqual(CardNames.cleaned(String(repeating: "🥝", count: 80)).count, CardNames.limit)
+    }
+
     func testTheCardInFrontFallsBackWhenItsAccountIsGone() throws {
         let group = CardStackGroup(id: "grok", cards: try [card("grok"), card("grok--k3f9", alias: "Work")])
         XCTAssertEqual(StackFront.card(in: group, chosen: "grok--k3f9")?.id, "grok--k3f9")

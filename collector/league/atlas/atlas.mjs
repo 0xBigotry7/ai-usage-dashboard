@@ -1027,7 +1027,7 @@ function identity(input,s,r,t,ctx){
   }
   if(ctx.self){
     const tierNames=cardWords(t).tiers;
-    el(sub,'small',(s.total?formatTierLabel(tierNames[tiers.indexOf(tierOf(s.total))],s.total):'—')+t(' · Local only · includes cache',' · 仅本机 · 含缓存'));
+    el(sub,'small',(s.total?formatTierLabel(tierNames[tiers.indexOf(tierOf(s.total))],s.total):'—')+(hasCloud(input,r)?' · '+t('Synced usage','同步用量')+t(' · includes cache',' · 含缓存'):t(' · Local only · includes cache',' · 仅本机 · 含缓存')));
   }else{
     if(input.joined)el(sub,'small',t('Joined ','加入 ')+stamp(input.joined).slice(0,7));
     if(input.updated)el(sub,'small',t('Updated ','更新 ')+stamp(input.updated));
@@ -1379,7 +1379,7 @@ function dayDetails(box,input,d,t,readCatalog){
       if(m)parts.push(...shortLabels.map((lbl,i)=>(i===4&&!m.known)?'':(m.parts[i]>0?lbl+' '+short(m.parts[i]):'')).filter(Boolean));
       if(messages>0)parts.push(num(messages)+messageWord(messages,t));
       if(x.rows.length>1)parts.push(x.rows.length+' '+t('sessions','个会话'));
-      if(x.device)parts.push(x.device==='local'?t('Local','本机'):x.device);
+      if(x.device)parts.push(deviceLabel(x.device,t));
       el(mRow,'small',parts.join(' · '));
     }
   }
@@ -1808,6 +1808,13 @@ function compare(root,input,s,r,t,ctx){
     el(box,'h3',t('Tools','工具'));table(box,stats.agents.map(x=>({...x,name:sourceName(x.name)})),t);
   });
 }
+function hasCloud(input,r){
+  return input.rows.some(x=>x.device==='cloud'&&x.date>=r.start&&x.date<=r.end);
+}
+function deviceLabel(id,t){
+  if(id==='cloud')return t('Synced devices','同步设备');
+  return !id||id==='local'?t('Local','本机'):id;
+}
 function devices(root,rows,r,t){
   const ids=[...new Set(rows.map(x=>x.device??'local'))];
   const total=rows.reduce((s,x)=>s+x.total,0);
@@ -1816,7 +1823,7 @@ function devices(root,rows,r,t){
     const records=rows.filter(x=>(x.device??'local')===id);
     const s=countRows({rows:records},r),panel=div(grid,'block');
     const top=div(panel,'line');
-    el(top,'h2',id==='local'?t('This device','本机'):id);el(top,'strong',rate(s.total,total),'mint');
+    el(top,'h2',id==='local'?t('This device','本机'):deviceLabel(id,t));el(top,'strong',rate(s.total,total),'mint');
     const seen=records.reduce((n,x)=>Math.max(n,x.observed??0),0);
     statsLine(panel,[[t('Tokens','Tokens'),short(s.total)],[t('Active days','活跃天数'),s.days.length],[t('Models','模型'),s.models.length]]);
     el(panel,'small',t('Last activity ','最近活跃 ')+s.days.at(-1)[0]+(seen?' · '+stamp(seen):''));
@@ -1826,8 +1833,8 @@ function devices(root,rows,r,t){
       table(item,countRows({rows:records.filter(x=>x.source===a.name)},r).models,t);
     }
   }
-  if(rows.length)trend(root,rows.map(x=>({...x,model:x.device==='local'?t('Local','本机'):x.device??t('Local','本机')})),t);
-  if(ids.length<=1)el(root,'p',t('One observed device. Use a League export per additional device where import is available.','本期识别到一台设备。支持导入时，每台设备使用一份 League 报告。'));
+  if(rows.length)trend(root,rows.map(x=>({...x,model:deviceLabel(x.device,t)})),t);
+  if(ids.length===1&&ids[0]==='local')el(root,'p',t('Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.','本期仅有本机用量。要合并其他设备，请在对应设备上留存并同步每日统计，或导入它的报告。'));
 }
 // Tokscale graph v4 uses five disjoint counters. Keep only date, client and
 // total. Never add imported counters to Dashboard rows or pass them to ranks.
@@ -2519,7 +2526,7 @@ export function mount(data,db,service) {
         downloads?.undecided?t('Download the public standings from tokscale.ai once a day to compare with them here? Nothing of yours is sent. Tokscale sees your IP address.','要每天从 tokscale.ai 下载一次公开榜单，在本机对比吗？不会发送你的任何数据，Tokscale 能看到你的 IP 地址。'):
         downloads?.enabled===false?t('Public downloads are paused, so there is no snapshot.','公开榜单下载已暂停，因此没有快照。'):
         t('No snapshot for this period yet. Public standings are downloaded once a day.','该周期暂无快照。公开榜单每天下载一次。'),
-        [[t('Local tokens','本机用量'),total?short(total):'—'],[t('Public accounts','公开账号'),size??'—'],[t('Board tokens','全榜用量'),size?short(b.scores.reduce((sum,n)=>sum+n,0)):'—']]);
+        [[hasCloud(visible,r)?t('Synced usage','同步用量'):t('Local tokens','本机用量'),total?short(total):'—'],[t('Public accounts','公开账号'),size??'—'],[t('Board tokens','全榜用量'),size?short(b.scores.reduce((sum,n)=>sum+n,0)):'—']]);
       if(downloads?.enabled===false){
         const answer=div(root,'tools');
         btn(answer,downloads.undecided?t('Download daily','每天下载'):t('Resume daily downloads','恢复每日下载'),()=>data.download('on'),'primary');

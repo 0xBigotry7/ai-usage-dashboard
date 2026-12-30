@@ -420,7 +420,8 @@ test('Creating or accepting a private invitation ranks immediately, with no seco
         page.press('Create circle');
         page.dialog.querySelectorAll('input')[0].value='Alpha';
       }
-      assert.ok(page.dialog.all().some(x=>x.text.includes('No daily history or breakdowns')));
+      assert.ok(page.dialog.all().some(x=>x.text.includes('including synced usage') &&
+        x.text.includes('Daily history and breakdowns stay private by default')));
       const periods=[page.date,page.date.slice(0,7)];
       page.answer(()=>page.sent.at(-1).url.endsWith('/live')
         ?Response.json({ok:true,accepted:periods,skipped:[]})

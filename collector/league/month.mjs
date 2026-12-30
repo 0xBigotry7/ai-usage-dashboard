@@ -6,6 +6,7 @@ import { paidByOpenCodeGo } from '../cli-log-parsers.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { OPENCODE_GO_TOKENS } from '../shared.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
+import { dailySessionKey } from './combined.mjs';
 import { boardSources as sources, day, merge, priceRow } from './stats.mjs';
 
 function groupAccounts(providers, desktop, env) {
@@ -44,33 +45,31 @@ function groupAccounts(providers, desktop, env) {
   return groups;
 }
 
-// Discard per-session identifiers before caching. An incomplete read can still
-// contribute token counts to an export, but cannot justify a payback multiple.
+// Cache daily digests, never raw session identifiers. An incomplete read can
+// still contribute counts to an export, but cannot justify a payback multiple.
 async function readSource({ id: providerId, source, accounts, only }, scan, now, since, today) {
   const reports = [];
   const utcStart = Date.parse(day(now).slice(0, 7) + '-01');
-  const midnight = Date.parse(day(now));
   const seen = new Map();
-  let monthTokens = 0, todayTokens = 0;
   for (const account of accounts) {
     // Mirror merge() on the UTC day, not the local billing day. A copied
     // session in another profile contributes only the larger daily count.
     const counters = new Map();
-    const onUsage = (session, ms, model, total) => {
+    const onUsage = (session, ms, model, total, utcKey) => {
       if (ms < utcStart || ms > now) return;
-      const key = Math.floor(ms / 86400000) + '/' + model + '/' + session;
-      const counter = counters.get(key) ?? { today: ms >= midnight, tokens: 0 };
-      counter.tokens += total;
-      counters.set(key, counter);
+      const id = Math.floor(ms / 86400000) + '/' + model + '/' + session;
+      let row = counters.get(id);
+      if (!row) {
+        const date = day(ms);
+        row = { date, source, model, key: dailySessionKey(source, date, session, utcKey), total: 0 };
+        counters.set(id, row);
+      }
+      row.total += total;
     };
     try {
       reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true, onUsage, only }));
-      for (const [key, { tokens, today }] of counters) {
-        const prior = seen.get(key) ?? 0;
-        if (tokens <= prior) continue;
-        seen.set(key, tokens);
-        monthTokens += tokens - prior;
-        if (today) todayTokens += tokens - prior;
+      for (const [key, row] of counters) {
+        if (row.total > (seen.get(key)?.total ?? 0)) seen.set(key, row);
       }
     } catch {
       reports.push({ version: 1, rows: [], partial: true });
@@ -98,7 +97,18 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
     }
     points.set(id, point);
   }
-  return { points: [...points.values()], cost, incomplete, todayTokens, monthTokens, partial: report.partial };
+  return { points: [...points.values()], cost, incomplete, utcRows: [...seen.values()], partial: report.partial };
+}
+
+function overviewTotals(rows, date, partial, at) {
+  let month = 0, today = 0;
+  for (const row of rows) {
+    if (row.date > date || !row.date.startsWith(date.slice(0, 7))) continue;
+    month += row.total;
+    if (row.date === date) today += row.total;
+  }
+  if (Number.isSafeInteger(today) && Number.isSafeInteger(month) &&
+      month > 0 && today >= 0 && today <= month && month <= 1e13) return { date, today, month, partial, at };
 }
 
 // Polling the value tile and exporting simultaneously share a scan. A new day,
@@ -108,10 +118,18 @@ export function createMonthReader(scan) {
   let snapshot, demandAt, generation = 0;
   // The overview is renewed only after the dashboard has checked the source
   // stamps. A circle poll never refreshes its timestamp or opens a log.
-  readMonth.overview = (now = Date.now()) => {
+  function fresh(now) {
     demandAt = now;
     if (snapshot && snapshot.at <= now && now - snapshot.at <= 90_000 &&
         snapshot.date === day(now)) return snapshot;
+  }
+  readMonth.overview = (now = Date.now()) => fresh(now)?.local;
+  readMonth.combinedOverview = async (combined, now = Date.now()) => {
+    const current = fresh(now);
+    if (!current) return;
+    const report = await combined({ rows: current.rows, currentMonth: true });
+    if (current !== snapshot) return;
+    return report ? overviewTotals(report.rows, current.date, current.partial, current.at) : current.local;
   };
   readMonth.requested = (now = Date.now()) => demandAt <= now && now - demandAt < 120_000;
   readMonth.clearOverview = () => {
@@ -122,7 +140,8 @@ export function createMonthReader(scan) {
 
   async function readMonth(providers, desktop, env, now) {
     const attempt = ++generation;
-    const utc = { date: day(now), today: 0, month: 0, partial: false, at: now };
+    const utc = { date: day(now), rows: [], partial: false, at: now };
+    const split = new Map();
     const today = toLocalCalendarDate(now);
     const date = new Date(now);
     const since = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
@@ -148,8 +167,18 @@ export function createMonthReader(scan) {
         cache.set(id, entry);
       }
       const report = await entry.result;
-      utc.today += report.todayTokens;
-      utc.month += report.monthTokens;
+      for (const row of report.utcRows) {
+        // Two mutually exclusive billing subsets can share one OpenCode
+        // session. Reassemble it before comparing with an unsplit cloud row.
+        if (only) {
+          const key = row.key + row.model;
+          const previous = split.get(key);
+          if (previous) { previous.total += row.total; continue; }
+          const copy = { ...row };
+          split.set(key, copy);
+          utc.rows.push(copy);
+        } else utc.rows.push(row);
+      }
       utc.partial ||= report.partial;
       if (report.incomplete) incompleteProviders.push(id);
       // Include positive priced spend as a conservative lower bound even when a
@@ -159,8 +188,8 @@ export function createMonthReader(scan) {
       for (const point of report.points) historyPoints.push(point);
     }
     if (attempt === generation) {
-      snapshot = Number.isSafeInteger(utc.today) && Number.isSafeInteger(utc.month) &&
-        utc.month > 0 && utc.today >= 0 && utc.today <= utc.month && utc.month <= 1e13 ? utc : undefined;
+      utc.local = overviewTotals(utc.rows, utc.date, utc.partial, utc.at);
+      snapshot = desktop && (utc.local || !utc.rows.length) ? utc : undefined;
     }
     return { usageByProviderUsd, incompleteProviders, historyPoints };
   }

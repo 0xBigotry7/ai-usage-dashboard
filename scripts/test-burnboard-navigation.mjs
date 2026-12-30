@@ -77,7 +77,13 @@ try {
     await open();
     await publish();
     assert.deepEqual(await page.locator('nav button').allTextContents(),['My usage','Leaderboards','My circles']);
+    assert.match(await page.locator('#hero').innerText(), /Local only/i);
+    const combined = rows.map((x, i) => i === 1 ? { ...x, device: 'cloud' } : x);
+    await page.evaluate(rows=>window.atlasReceive({rows,scanned:true,language:'en',native:false}),combined);
+    assert.match(await page.locator('#hero').innerText(), /Synced usage/i);
     await snap('usage');
+    await by('.subtabs','Devices').click();
+    assert.match(await page.locator('#view').innerText(), /Synced devices/i);
     for (const label of ['History','Achievements','Devices','Overview']) await by('.subtabs',label).click();
     await page.locator('#scope select').selectOption('thirty');
     await tab('Leaderboards');
@@ -87,6 +93,7 @@ try {
       await page.locator('button.person').first().waitFor();
     }
     assert.equal(count('/page/'),0);
+    assert.match(await page.locator('#hero').innerText(), /Synced usage/i);
     await snap('month');
     const firstPage = page.waitForRequest('**/page/**');
     await by('#scope','This week').click();

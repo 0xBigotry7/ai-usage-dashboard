@@ -24,7 +24,7 @@ const overlap = [
   { ...sample, hourBucket: hour - 1, usedPercent: 19 },
 ];
 function state(cloudQuotaHourly) {
-  return { enabled: true, includeQuota: true, sessionToken: 'fixture',
+  return { enabled: true, includeQuota: true, sessionToken: 'fixture', accountId: 'fixture-account',
     deviceId: here, devices: [here, other, third].map(id => ({ id, label: 'Laptop' })), cloudQuotaHourly };
 }
 const remote = (samples, card = local) => remoteQuotaProviders(state(samples), allowed, now, card ? [card] : []);

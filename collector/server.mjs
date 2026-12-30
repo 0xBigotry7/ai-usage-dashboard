@@ -836,7 +836,10 @@ const server = createServer(async (request, response) => {
   const method = request.method === "HEAD" ? "GET" : request.method;
   try {
     if (url.pathname === "/league" || url.pathname.startsWith("/league/")) {
-      await serveLeague(request, response, url, { overview: readMonth.overview });
+      await serveLeague(request, response, url, {
+        combined: cloudSync.readCombinedLeague,
+        overview: () => readMonth.combinedOverview(cloudSync.readCombinedLeague),
+      });
       return;
     }
     if (url.pathname === "/muse" && (method === "GET" || method === "POST")) {
@@ -933,12 +936,20 @@ const server = createServer(async (request, response) => {
     }
     if (method === "GET" && url.pathname === "/api/history") {
       const now = new Date();
+      const includeCloud = url.searchParams.get("includeCloud") === "1";
+      if (includeCloud && isDesktopOnlyViolation(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const displayPoints = includeCloud && desktop && networkPolicy().cloud
+        ? await cloudSync.remoteHistoryPoints(latest.providers, now.getTime(), desktop) : [];
       const result = history
         ? history.queryHistory({
             hours: url.searchParams.get("hours"),
             range: url.searchParams.get("range"),
             since: url.searchParams.get("since"),
             provider: url.searchParams.get("provider"),
+            displayPoints: displayPoints.length && networkPolicy().cloud ? displayPoints : [],
             now,
           })
         : {

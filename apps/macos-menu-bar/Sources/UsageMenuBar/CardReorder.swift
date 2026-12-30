@@ -339,7 +339,9 @@ struct LineMove: ViewModifier {
             .background(NoWindowDrag())
             .background(shape.fill(.thickMaterial).opacity(shift == nil ? 0 : 1))
             .overlay(shape.strokeBorder(Color.primary.opacity(shift == nil ? 0 : 0.4), lineWidth: 1.5).allowsHitTesting(false))
-            .overlay {
+            // Leave the name field and its buttons clickable. Moving the
+            // grip still lifts the whole row, including its trailing tools.
+            .overlay(alignment: .leading) {
                 LineDragHandle(
                     onChanged: { dy in
                         shift = dy
@@ -364,6 +366,7 @@ struct LineMove: ViewModifier {
                         if landing?.id == id { landing = nil }
                     }
                 )
+                .frame(width: 42)
             }
             .scaleEffect(shift == nil || reduceMotion ? 1 : 1.02)
             .shadow(color: .black.opacity(shift == nil ? 0 : 0.35), radius: 10, y: 5)

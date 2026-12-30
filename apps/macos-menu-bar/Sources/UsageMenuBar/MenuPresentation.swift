@@ -2,6 +2,7 @@ import Foundation
 
 // `say` puts the words into the language in use; plain English without it.
 func menuTokenCaption(basis: String, period: String?, say: (String) -> String = { $0 }) -> String {
+    if basis == "synced_logs" { return say(period == "today" ? "Today" : "Last 7 days") + " · UTC · " }
     if basis == "quota_percentage" { return say("Cycle estimate") + " ≈" }
     return say(period == "today" ? "Today" : "Cycle") + " · "
 }

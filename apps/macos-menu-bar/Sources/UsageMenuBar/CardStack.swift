@@ -19,22 +19,59 @@ enum StackMotion {
 
 // The cards that share one place in the row; a single account is a stack of one.
 struct CardStackGroup: Identifiable {
-    // The source's id. It is also the default account's card id, so a card
-    // order kept from before there were stacks still applies.
+    // Keep the first stack's source ID for existing front-card preferences.
+    // Additional groups of the same source use their first saved slot.
     let id: String
     let cards: [UsageProvider]
 }
 
-// Groups the cards by source. Each group stands where its first card did.
-func cardStacks(_ providers: [UsageProvider]) -> [CardStackGroup] {
+// Resolve full card IDs first. A stack may contain more than one account
+// but its members keep their individual places in the saved preference.
+func orderedCards(_ providers: [UsageProvider], by stored: [String]) -> [UsageProvider] {
+    let byID = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return arranged(providers.map(\.id), by: stored).compactMap { byID[$0] }
+}
+
+// Default to one stack per source. A user who puts a different provider
+// between two accounts gets separate stacks. Walk the *saved* slots so
+// disappearing cards don't change which neighbours belong together.
+func cardStacks(_ providers: [UsageProvider], order stored: String = "") -> [CardStackGroup] {
+    var slot: [String: String] = [:]
+    var seen = Set<String>()
+    var previous: String?
+    var group = ""
+    let saved = KeptOrder.decode(stored)
+    for id in saved where slot[id] == nil {
+        let source = accountBaseID(id)
+        if source != previous {
+            group = seen.insert(source).inserted ? source : "split/\(id)"
+            previous = source
+        }
+        slot[id] = group
+    }
     var order: [String] = []
     var members: [String: [UsageProvider]] = [:]
-    for provider in providers {
-        let source = accountBaseID(provider.id)
-        if members[source] == nil { order.append(source) }
-        members[source, default: []].append(provider)
+    for provider in orderedCards(providers, by: saved) {
+        let key = slot[provider.id] ?? accountBaseID(provider.id)
+        if members[key] == nil { order.append(key) }
+        members[key, default: []].append(provider)
     }
-    return order.compactMap { source in members[source].map { CardStackGroup(id: source, cards: $0) } }
+    return order.compactMap { key in members[key].map { CardStackGroup(id: key, cards: $0) } }
+}
+
+// A deliberate change of account order selects the first card in that
+// group. Moving a stack as a whole preserves the last card brought forward.
+func keptCardOrder(_ ids: [String], providers: [UsageProvider], stored: String,
+                   defaults: UserDefaults = .standard) -> String {
+    let result = KeptOrder.encode(KeptOrder.merging(ids, into: KeptOrder.decode(stored)))
+    let before = cardStacks(providers, order: stored)
+    for stack in cardStacks(providers, order: result) where stack.cards.count > 1 {
+        let earlier = before.first { $0.id == stack.id }
+        if earlier?.cards.map(\.id) != stack.cards.map(\.id) {
+            defaults.set(stack.cards.first?.id, forKey: StackFront.key(stack.id))
+        }
+    }
+    return result
 }
 
 // The kept card order once the stacks have been put in this one. It names
@@ -295,7 +332,7 @@ struct CardStack<Card: View>: View {
             case .pocket: bottom = -StackFront.reveal * scale
             }
         }
-        let label = tr("Bring %@ to the front", provider.name)
+        let label = tr("Bring %@ to the front", provider.cardTitle)
         return Color.clear
             .frame(width: width * 0.96, height: max(0, top - bottom))
             .contentShape(Rectangle())

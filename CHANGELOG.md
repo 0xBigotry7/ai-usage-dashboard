@@ -13,6 +13,12 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- My usage, trial ranks and automatic private circle scores include eligible
+  synced sessions. Mirrored daily sessions count once. Circle updates still
+  send just the two UTC totals with the member alias and circle identifier.
+- On Mac, sort and rename individual accounts under Display. Synced cards
+  show available hourly trends and priced usage. Set a monthly fee on the
+  card to see payback when pricing is complete.
 - BurnBoard now has three tabs. **My usage** brings trends and daily history
   together and opens the bundled model catalog on demand. **Leaderboards**
   opens individual public profiles directly. **My circles** keeps private
