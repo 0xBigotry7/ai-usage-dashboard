@@ -82,6 +82,8 @@ signature and the limits of automatic updates.
 **Removing.** Stop the terminal command. For an app, turn off **Launch at
 login**, quit it and move its installed copy to the Trash. Running via `npx`
 needs no global npm uninstall. The private files in `~/.usage-hub/` remain.
+`install.sh --uninstall` removes the app and the Node.js it fetched into
+`~/.usage-hub/node`; with `--purge` it removes `~/.usage-hub/` as well.
 Keep them if you plan to reuse your settings and history. If you choose to
 remove that data too, review the contents first. A configured Muse file,
 provider sign-ins, hosted data and scores submitted to a community service

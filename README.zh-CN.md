@@ -89,6 +89,14 @@ npx burnrings@latest menubar
 
 若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，首次启动前请参阅[签名说明](docs/macos-release.md)。
 
+**这台 Mac 没装 Node.js？** 用一行命令安装同一个应用：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
+```
+
+[`install.sh`](install.sh) 下载最新发布版，校验 SHA-256，把应用放进 `/Applications`（或 `~/Applications`）。如果这台 Mac 没有 Node.js 22.13+，它还会从 nodejs.org 下载官方 Node.js 24，校验 SHA-256，放在 `~/.usage-hub/node`，只给 BurnRings 用：不需要 `sudo`，不改 `PATH`，不改 shell 配置。1.3.1 之后的版本才会使用这份 Node.js。卸载两者：`curl -fsSL …/install.sh | sh -s -- --uninstall`（加 `--purge` 会同时删除设置和历史）。
+
 **首次使用**时，Mac 在你选定模式前只读取本机数据。默认选中「本地 + 实时动态」，两种联网模式都默认允许查询服务商额度。在「来源」查看已配置的账号。BurnRings 优先读取本地额度。AGY 和 Grok 默认账号的原生读数即将过期时，可通过已配置的官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。纯净本地、手动关闭查询或设为「仅被动」的选择仍然生效。等待本地读数不代表登录失效。
 
 启动时，各账号读完就能显示，慢一些的来源会自动补齐。重启后，Codex、Claude Code、Kimi Code 和 Antigravity 可以[复用本机缓存](docs/configuration.md#local-log-caches)。BurnBoard 也能复用解析结果，无需开启历史保存。

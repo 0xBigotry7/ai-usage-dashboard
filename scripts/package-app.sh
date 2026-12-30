@@ -10,6 +10,7 @@
 # Installed copies find an update by these names: a release asset that starts
 # with "AI-Usage-Dashboard-Menu-Bar-" and ends in ".zip", and the same name
 # plus ".sha256" (Updater.swift). Change them and no install updates again.
+# install.sh downloads the same two files by their full names.
 set -euo pipefail
 
 out="$1"

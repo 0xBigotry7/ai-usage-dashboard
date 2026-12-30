@@ -54,6 +54,23 @@ from source requires Node.js 22.19+.
 
 `npx burnrings menubar` installs and opens the same app without that step.
 
+So does this line, which needs no Node.js on the Mac:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
+```
+
+A file downloaded by `curl` or `npm` carries no quarantine mark, and macOS
+asks only about files that carry it. [`install.sh`](../../install.sh) checks the
+release's SHA-256 and puts the app in `/Applications`, or in `~/Applications`
+when it cannot write there; a copy that is already installed keeps its place.
+When the Mac has no Node.js 22.13 or newer it downloads the official Node.js 24
+from nodejs.org, checks it against `SHASUMS256.txt` and the sum written in the
+script, and unpacks the `node` program into `~/.usage-hub/node`. It asks for no
+password and changes no `PATH` or shell profile. `--no-open` leaves the app
+closed. `--uninstall` removes the app and that Node.js, and `--uninstall
+--purge` also removes `~/.usage-hub`, the logs and the app's preferences.
+
 ## Cards
 
 A card draws every limit that can stop your work as a ring, filled by what is
@@ -406,8 +423,12 @@ collector and SVG provider logos, and applies an ad-hoc signature so native
 login-item registration can work for local builds. The packaged app bundles the
 collector's JavaScript but not a Node.js runtime: it starts the collector with
 your installed Node.js 22.13 or newer, searched in `USAGE_HUB_NODE` (if set),
-the Homebrew and `/usr/local` paths, nvm, mise, asdf, and fnm installs, and
-finally the login shell's `PATH`. A login shell reads `~/.zshenv`,
+the Homebrew and `/usr/local` paths, nvm, mise, asdf, and fnm installs, the
+login shell's `PATH`, and last `~/.usage-hub/node/bin/node`, the private copy
+`install.sh` fetches for a Mac without Node.js. That copy runs the collector
+only: its folder goes last in the `PATH` of the tools the collector starts, so
+`codex` or `gemini` keep the Node.js they would find without this app. A login
+shell reads `~/.zshenv`,
 `~/.zprofile` and `~/.zlogin` but not `~/.zshrc`: if Node is added to `PATH`
 only there, set `USAGE_HUB_NODE` or move the line to `~/.zprofile`. If none
 qualifies, the window and the popover explain what to install, and the menu bar

@@ -4540,9 +4540,16 @@ func findNodeRuntime(
     }
 }
 
+// Where install.sh puts a Node.js for this app alone when the Mac has none
+// that will do. Nothing else is told about it: it is in no PATH and no profile.
+func privateNodePath(home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> String {
+    "\(home)/.usage-hub/node/bin/node"
+}
+
 /// Locates a Node.js runtime able to run the bundled collector. Probes, in
 /// order: the USAGE_HUB_NODE override, Homebrew and system paths, nvm,
-/// mise, asdf, and fnm installs (newest first), then the login shell's PATH.
+/// mise, asdf, and fnm installs (newest first), then the login shell's PATH,
+/// and last the private copy install.sh may have fetched.
 /// The first candidate whose `--version` meets the floor wins; the best
 /// rejected version is kept for the failure message.
 private func discoverNodeRuntime(
@@ -4575,6 +4582,8 @@ private func discoverNodeRuntime(
             }
         },
         { askingLoginShell ? loginShellNodePath().map { [$0] } ?? [] : [] },
+        // Last: a Node.js the user installed is always preferred.
+        { [privateNodePath(home: home)] },
     ]
 
     var bestRejected: NodeVersion?
@@ -4834,10 +4843,19 @@ private func bundledCollectorIsHealthy() async -> Bool {
 // has launchd's PATH, with no Node.js on it, and the tools npm installs (codex,
 // claude) begin with `#!/usr/bin/env node`. So the folder of the Node.js in use
 // goes first, then the two folders Homebrew and npm put commands in.
-func collectorEnvironment(_ inherited: [String: String], nodeURL: URL, ownerPID: Int32) -> [String: String] {
-    var folders: [String] = []
-    for folder in [nodeURL.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin"]
+//
+// The app's private Node.js is the exception. It runs the collector, and its
+// folder goes last: a tool the collector starts keeps whatever Node.js it
+// would find without this app, and gets this one only when there is no other.
+func collectorEnvironment(
+    _ inherited: [String: String], nodeURL: URL, ownerPID: Int32,
+    privateNode: String = privateNodePath()
+) -> [String: String] {
+    let nodeFolder = nodeURL.deletingLastPathComponent().path
+    let usual = ["/opt/homebrew/bin", "/usr/local/bin"]
         + (inherited["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+    var folders: [String] = []
+    for folder in nodeURL.path == privateNode ? usual + [nodeFolder] : [nodeFolder] + usual
     where !folders.contains(folder) {
         folders.append(folder)
     }
