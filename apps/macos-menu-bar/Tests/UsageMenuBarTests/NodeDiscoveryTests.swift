@@ -78,6 +78,27 @@ final class NodeDiscoveryTests: XCTestCase {
         XCTAssertEqual(terminal["USAGE_HUB_PORT"], "4317")
     }
 
+    // install.sh fetches one for a Mac without Node.js. It runs the collector
+    // and must not become the Node.js of the user's own tools.
+    func testThePrivateNodeIsNotPutAheadOfTheUsersTools() {
+        let privateNode = privateNodePath(home: "/Users/me")
+        XCTAssertEqual(privateNode, "/Users/me/.usage-hub/node/bin/node")
+        let environment = collectorEnvironment(
+            ["PATH": "/Users/me/.local/bin:/usr/bin:/bin"],
+            nodeURL: URL(fileURLWithPath: privateNode), ownerPID: 42, privateNode: privateNode
+        )
+        XCTAssertEqual(
+            environment["PATH"],
+            "/opt/homebrew/bin:/usr/local/bin:/Users/me/.local/bin:/usr/bin:/bin:/Users/me/.usage-hub/node/bin"
+        )
+        // Any other Node.js still leads, as before.
+        let own = collectorEnvironment(
+            ["PATH": "/usr/bin:/bin"],
+            nodeURL: URL(fileURLWithPath: "/opt/homebrew/bin/node"), ownerPID: 42, privateNode: privateNode
+        )
+        XCTAssertEqual(own["PATH"], "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+    }
+
     func testAPortSomethingListensOnIsTaken() {
         // On port 0 the system picks a free one.
         func boundSocket() -> (descriptor: Int32, port: UInt16) {

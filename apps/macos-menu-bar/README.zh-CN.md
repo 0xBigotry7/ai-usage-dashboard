@@ -43,6 +43,20 @@
 
 用 `npx burnrings menubar` 安装和打开的是同一个应用，不需要这一步。
 
+下面这一行也一样，而且不需要 Mac 上先装 Node.js：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
+```
+
+`curl` 和 `npm` 下载的文件不带隔离标记，macOS 只拦带这个标记的文件。[`install.sh`](../../install.sh)
+校验发布包的 SHA-256，把应用放进 `/Applications`，写不进去时放进 `~/Applications`；已经装好的那份留在原位。
+这台 Mac 没有 Node.js 22.13 或更新版本时，它从 nodejs.org 下载官方 Node.js 24，对照 `SHASUMS256.txt`
+和脚本里写明的校验值，把 `node` 程序解到 `~/.usage-hub/node`。应用最后才找这份 Node.js，只用它运行采集器；
+采集器启动的 `codex`、`gemini` 等工具仍然用它们原本会找到的 Node.js。脚本不要密码，不改 `PATH`，不改 shell 配置。
+`--no-open` 装完不打开。`--uninstall` 删除应用和这份 Node.js，`--uninstall --purge` 还会删除
+`~/.usage-hub`、日志和应用的偏好设置。
+
 ## 卡片
 
 卡片把每一道会让你停工的限额画成一个环，填满的部分是还剩多少。同一份额度的几道

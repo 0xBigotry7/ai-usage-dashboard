@@ -89,6 +89,14 @@ npx burnrings@latest menubar
 
 This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
 
+**No Node.js on this Mac?** Install the same app with one line:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
+```
+
+[`install.sh`](install.sh) downloads the latest release, checks its SHA-256 and puts the app in `/Applications` (or `~/Applications`). If the Mac has no Node.js 22.13+, it also downloads the official Node.js 24 from nodejs.org, checks its SHA-256 and keeps it in `~/.usage-hub/node` for BurnRings alone: no `sudo`, no change to your `PATH` or shell profile. The app uses that copy from the release after 1.3.1. To remove both: `curl -fsSL …/install.sh | sh -s -- --uninstall` (add `--purge` to delete settings and history too).
+
 **First launch.** Review the detected accounts in **Sources**. The Mac app stays offline until you choose a mode. **Local + Live Feeds** is preselected. Both online modes enable provider queries by default. BurnRings checks local quotas first. For the default AGY and Grok accounts, a configured official CLI can [refresh aging native readings](docs/configuration.md#grok-build-and-antigravity) shortly before they go stale. **Local Only**, a disabled query switch and per-source **Passive** settings still take precedence. A missing snapshot can mean the tool has no reading yet. It does not establish that your login expired.
 
 At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.

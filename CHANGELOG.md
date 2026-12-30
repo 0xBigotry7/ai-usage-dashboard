@@ -11,6 +11,19 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- `install.sh` installs the Mac app with one line and no Node.js on the Mac:
+  `curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh`.
+  It checks the release's SHA-256 and installs without a Gatekeeper step. When
+  the Mac has no Node.js 22.13 or newer, it downloads the official Node.js 24
+  from nodejs.org, checks its SHA-256 and keeps it in `~/.usage-hub/node`. It
+  asks for no password and changes no `PATH` or shell profile. `--uninstall`
+  removes the app and that Node.js.
+- The Mac app looks for Node.js in `~/.usage-hub/node` after every other
+  place. When it runs the collector on that copy, the tools the collector
+  starts keep the Node.js they would find without the app.
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed
