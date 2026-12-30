@@ -80,7 +80,8 @@ Commands:
                Read Antigravity CLI status line JSON from stdin and save
                Gemini quota readings locally without printing anything.
   doctor       Check Node.js, collector port 4317, ~/.usage-hub/env permissions,
-               and detected local tools (read-only, prints no secrets).
+               detected local tools, and whether a Magpie usage log exists
+               (read-only, prints no secrets).
   inspect-outbound
                Inspect and privacy-audit the exact JSON payload Cloud Sync
                would upload (live dry-run preview + recent uploads; works

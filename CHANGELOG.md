@@ -11,6 +11,15 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- `burnrings doctor` reports when a [Magpie](https://github.com/yetone/magpie)
+  gateway keeps a usage log on this computer: one line with the number of
+  log lines and the file size. This is detection only. No line is parsed,
+  kept or shown, no card appears, and nothing is uploaded. The files with
+  keys and sign-ins in that folder are never opened. Nothing is printed
+  when Magpie is absent.
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed
