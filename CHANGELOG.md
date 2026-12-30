@@ -13,10 +13,12 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
-- Two members can see their private circle rankings after both submit
-  scores for the same UTC period. Scores submitted under the previous
-  three-person rule keep that limit until replaced. Public and category
-  thresholds are unchanged.
+- Creating or joining a private BurnBoard circle now starts automatic
+  ranking for the current UTC day and month. Each local total enters at
+  1,000 tokens and rounds down to thousands. Two scores unlock the ranks.
+  Existing memberships require activation. You can pause updates or
+  withdraw a score. Manual scores, older three-person limits and public
+  board rules are preserved.
 - BurnBoard draws all 37 achievement badges with fine curves. Select a
   badge to rotate it in 3D. Filters, reports and exported cards keep the
   same artwork for each achievement.

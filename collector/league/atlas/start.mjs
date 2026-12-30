@@ -30,6 +30,10 @@ void follow('status');
 // Reading logs belongs to whatever holds the choice of tools: the report page,
 // or the Mac app, which says so when it can open its own from here.
 const native=window.webkit?.messageHandlers?.atlas;
+function refreshLocal(){
+  if(native)native.postMessage('circle-refresh');
+  else if(window.parent!==window)window.parent.postMessage('league-circle-refresh',location.origin);
+}
 function readLogs(){
   if(native)native.postMessage('read');
   else if(window.parent===window)window.open('../','_self');
@@ -50,7 +54,7 @@ function display(){
     previewPartial:provisional && saved?.savedPartial === true,
     previewSaved:provisional && !!saved};
   if(redraw)return redraw(standings,input);
-  redraw=mount({...input,readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);
+  redraw=mount({...input,circleHost:{native,refresh:refreshLocal},readLogs:!input.native||input.opensReading?readLogs:undefined,boards:standings.boards,downloads:standings,download:follow},db,service);
 }
 async function preview(request){
   try {

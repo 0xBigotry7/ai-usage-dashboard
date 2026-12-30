@@ -14,6 +14,8 @@ struct LeagueExplorer: NSViewRepresentable {
     let previewRows: [LeagueRow]
     /// Opens the choice of tools to read, from the button on an empty page.
     var openReading: () -> Void = {}
+    /// Requests a local reread only. Circle keys and publication stay in Atlas.
+    var refreshCircle: () -> Void = {}
 
     private var themeName: String { Coordinator.themeName(for: colorScheme) }
 
@@ -141,6 +143,19 @@ struct LeagueExplorer: NSViewRepresentable {
                 return
             }
             if body == "read" { return page.openReading() }
+            if ready, Self.isAllowedURL(message.frameInfo.request.url) {
+                switch body {
+                case "circles-on", "circles-off":
+                    LeagueReader.setLiveCircles(body == "circles-on")
+                    return
+                case "circle-refresh":
+                    guard let window = view.window, window.isVisible, !window.isMiniaturized,
+                          !view.isHiddenOrHasHiddenAncestor, UserDefaults.standard.bool(forKey: LeagueReader.liveCirclesKey)
+                    else { return }
+                    return page.refreshCircle()
+                default: break
+                }
+            }
             guard body == "ready" else { return }
             ready = true
             sendReport(to: view)
@@ -158,19 +173,24 @@ struct LeagueExplorer: NSViewRepresentable {
             ] }
         }
 
-        func reportInput() -> [String: Any] {
+        func reportInput(now: Date = Date()) -> [String: Any] {
             let report = page.report
             let status = page.status
             let preview = status.allowsFirstRows ? Self.rows(page.previewRows) : []
+            let circleReady = status.circleReady && page.previewRows.isEmpty && !report.needsLocalRead(now: now)
             let activeTheme = Self.allowedThemes.contains(lastTheme) ? lastTheme : "dark"
             var input: [String: Any] = [
                 "native": true, "pictures": true, "opensReading": true,
                 "scanned": status.scanned, "loading": status.loading, "initialTab": page.tab,
+                "circleReady": circleReady,
                 "previewSources": status.previewSources, "previewAll": status.previewAll,
                 "previewRows": preview, "rows": Self.rows(report.rows), "partial": report.partial || !preview.isEmpty,
                 "retainedDates": report.retainedDates ?? [], "completeSince": report.reach,
                 "language": page.language, "theme": activeTheme
             ]
+            if circleReady, let lastScan = report.lastScan {
+                input["circleScannedAt"] = lastScan.timeIntervalSince1970 * 1_000
+            }
             if let card = page.card { input["card"] = card }
             return input
         }

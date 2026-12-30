@@ -256,7 +256,8 @@ test('The League route answers HEAD for its files and names a wrong method or pa
   for (const method of ['GET', 'HEAD']) assert.equal((await ask('style.css', method)).status, 200);
   for (const [path, type] of [
     ['medals.webp','image/webp'], ['medals.json','application/json'],
-    ...['medals','atlas/medal-geometry','atlas/medal-viewer','atlas/medal-renderer']
+    ['atlas/circle-background.html','text/html'],
+    ...['atlas/circle-background','atlas/circle-live','medals','atlas/medal-geometry','atlas/medal-viewer','atlas/medal-renderer']
       .map(name => [name+'.mjs','text/javascript']),
   ]) {
     const file = await ask(path, 'HEAD');

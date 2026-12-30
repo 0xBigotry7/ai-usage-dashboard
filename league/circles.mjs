@@ -82,6 +82,56 @@ export function validEntry(body,now) {
     between(body.thousands,1e10) && split(body.models,body.thousands,k=>k.length<60 && modelBucket(k)===k) &&
     split(body.agents,body.thousands,k=>Object.hasOwn(sources,k));
 }
+
+// Only today's and this month's counters use this route. In particular, never
+// accept arbitrary ranges, a history, model splits or a lower privacy minimum.
+function validLive(body,today,month) {
+  if (!exact(body,'scores') || !Array.isArray(body.scores) || !between(body.scores.length,2)) return false;
+  const totals=new Map();
+  for(const score of body.scores){
+    if(!exact(score,'period,thousands') || !between(score.thousands,1e10) ||
+       (score.period!==today && score.period!==month) || totals.has(score.period)) return false;
+    totals.set(score.period,score.thousands);
+  }
+  return totals.size===1 || totals.get(month)>=totals.get(today);
+}
+
+// One D1 transaction keeps retries, delayed reports and concurrent manual
+// submissions from clobbering one another. Never convert a reviewed score.
+async function saveLive(db,room,owner,scores,now,today,month) {
+  const dimensions=JSON.stringify({models:{},agents:{},minimum:circleMinimum,live:true});
+  const statements=[
+    db.prepare(`DELETE FROM league_results WHERE room=? AND member=?
+      AND period<? AND period<>? AND json_extract(dimensions,'$.live')=1`).bind(room,owner,today,month)
+  ];
+  // Write the month first so a growing day may pass the previous month total.
+  for(const period of [month,today]){
+    const score=scores.find(item=>item.period===period);
+    if(!score) continue;
+    const monthly=period===month;
+    statements.push(db.prepare(`INSERT INTO league_results(room,member,period,thousands,dimensions,updated)
+      SELECT ?1,?2,?3,?4,?5,?6
+      WHERE (SELECT COUNT(*) FROM league_results WHERE room=?1 AND member=?2 AND period<>?3)<${windows}
+        AND NOT EXISTS (SELECT 1 FROM league_results WHERE room=?1 AND member=?2
+          AND period=?7 AND json_extract(dimensions,'$.live')=1 AND thousands ${monthly?'>':'<'} ?4)
+      ON CONFLICT(room,member,period) DO UPDATE
+      SET thousands=excluded.thousands, updated=excluded.updated
+      WHERE json_extract(league_results.dimensions,'$.live')=1
+        AND excluded.thousands>league_results.thousands`)
+      .bind(room,owner,period,score.thousands,dimensions,now,monthly?today:month));
+  }
+  statements.push(db.prepare(`SELECT period,thousands,json_extract(dimensions,'$.live') AS live
+    FROM league_results WHERE room=? AND member=? AND period IN (?,?)`).bind(room,owner,today,month));
+  const rows=(await db.batch(statements)).at(-1).results;
+  const accepted=[],skipped=[],manual=[];
+  for(const score of scores){
+    const row=rows.find(item=>item.period===score.period);
+    if(row && !row.live) manual.push(score.period);
+    (row?.live && row.thousands===score.thousands ? accepted : skipped).push(score.period);
+  }
+  return {ok:true,accepted,skipped,manual};
+}
+
 // A cell with fewer contributors would be one member's own split.
 function aggregate(rows,key,least) {
   const map = new Map();
@@ -99,6 +149,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   const [, , ,room,action,extra] = url.pathname.split('/');
   if (extra!==undefined || !/^(open|[a-f0-9]{32})$/.test(room ?? '')) return reply({error:'Not found'},404);
   const pub=room==='open';
+  const today=day(now),month=today.slice(0,7);
   const q=(sql,...args)=>db.prepare(sql).bind(...args);
   const answer=(error,status=400)=>reply({error},status);
   const allowed=async(...names)=>{const words=await blockedWords(db,now);return !names.some(name=>refuses(name,words));};
@@ -116,8 +167,11 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       info.expires=me.expires;
       info.roster=(await q('SELECT alias FROM league_members WHERE room=? ORDER BY joined',room).all()).results.map(x=>x.alias);
     }
-    if(pub) info.groups=(await q('SELECT r.title AS name,COUNT(*) AS users,SUM(s.thousands) AS thousands FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=? GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100',period).all()).results;
-    const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?';
+    // Automatic counters must never turn into a queryable series of old days.
+    // Hide expired rows immediately, even for clients that never report again.
+    const visible=period===today || period===month ? '' : " AND json_extract(s.dimensions,'$.live') IS NOT 1";
+    if(pub) info.groups=(await q('SELECT r.title AS name,COUNT(*) AS users,SUM(s.thousands) AS thousands FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=?'+visible+' GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100',period).all()).results;
+    const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?'+(pub?'':visible);
     const parsed=row=>({...row,dimensions:JSON.parse(row.dimensions)});
     const ranked=async()=> (await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
     let size,rows;
@@ -130,6 +184,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       // exactly the rows we will return, even if someone withdraws mid-read.
       rows=await ranked();
       size=rows.length;
+      info.live=true;
       info.scoreMinimum=circleMinimum;
       // Old submissions promised a three-score audience threshold. Only a
       // replacement reviewed under the new rule can lower it for that score.
@@ -167,7 +222,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       q('INSERT INTO league_rooms(id,title,owner,listed,created) VALUES(?,?,?,?,?)',room,body.title,owner,Number(body.listed),now),
       q('INSERT INTO league_members VALUES(?,?,?,?)',room,owner,body.alias,now)
     ]);
-    return reply({ok:true});
+    return reply({ok:true,live:true});
   }
   if(action==='preview') {
     if(pub || !exact(body,'code') || !token(body.code)) return answer('Invalid invitation');
@@ -176,7 +231,8 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   }
   if(action==='join') {
     if(!named(body.alias) || !exact(body,pub?'alias':'alias,code') || !(pub || token(body.code))) return answer('Invalid nickname or invitation');
-    if(await member()) return reply({ok:true});
+    const joinedReply=pub ? {ok:true} : {ok:true,live:true};
+    if(await member()) return reply(joinedReply);
     if(!await allowed(body.alias)) return answer('Name not allowed',422);
     const args=[owner,body.alias,now,room];
     if(!pub) args.push(await hash(body.code),now);
@@ -184,10 +240,15 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     const joined=await q('INSERT INTO league_members(room,member,alias,joined) SELECT id,?,?,? FROM league_rooms WHERE id=?'+
       (pub?'':' AND invite=? AND remaining>0 AND expires>? AND (SELECT COUNT(*) FROM league_members WHERE room=id)<500')+
       ' RETURNING 1 AS ok',...args).first();
-    return joined?reply({ok:true}):answer('Expired or full',409);
+    return joined?reply(joinedReply):answer('Expired or full',409);
   }
   const me=await member();
   if(!me) return answer('Members only',403);
+  if(action==='live'){
+    if(pub) return answer('Private circles only',403);
+    if(!validLive(body,today,month)) return answer('Invalid live totals',400);
+    return reply(await saveLive(db,room,owner,body.scores,now,today,month));
+  }
   if(action==='score') {
     // Keep the shared score validator strict for Open League and cloud sync.
     const {minimum,...entry}=body;

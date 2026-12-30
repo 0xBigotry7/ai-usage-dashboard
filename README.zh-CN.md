@@ -219,7 +219,7 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 - **本地报告**在打开 BurnBoard 时自动读取已选日志，开启每日统计后，先显示相同来源上一次读完的整份报告，后台增量更新。默认只列出有本机会话或已保存统计的工具。可在「添加来源」中手动选择其他支持的工具。按 UTC 时间段比较。[37 枚成就徽章](docs/images/zh-Hans/burnboard-achievements.png)各有独立的数学曲线图案。点开任意一枚，拖动即可从不同角度查看线条的穿插。分享卡沿用同一套图案，支持三种画幅及 [24 种称号](docs/league.md#titles)。计价完整时可主动展示 API 等价金额与缓存净节省。月费和回本倍数不出现在卡上。
 - **只读国际对比榜。** 经你同意后每天从 **Tokscale**、**Viberank**、**clawdboard** 下载公开排名分布，在**本机离线估算**你本月的百分位 —— 个人用量绝不离开电脑。
 - **云同步和社区榜**可以分别开启。登录后可同步已保留的每日统计。选择加入社区榜后会自动加载榜单。开启自动上榜会立即同步，此次和后续同步都可能向 [BurnBoard](https://league.sailinglabs.ai/) 提交取整的 Token 总量。
-- **私人圈子**里，两位成员提交同一 UTC 周期的成绩后即可[查看排名](docs/images/zh-Hans/burnboard-circle.png)。旧版成绩仍受三人门槛保护，用新版重新提交后即可参与双人排名。[圈子隐私说明](docs/league.md#circles-and-open-league)
+- **私人圈子**创建或加入后自动参赛。BurnBoard 根据选定的本机日志，分别分享 UTC 当天和当月的 Token 总量。每期满 1,000 才计分，向下取整到千位。同一期有两人成绩即可[查看排名](docs/images/zh-Hans/burnboard-circle.png)。Mac 端需开启「云端同步」并保持应用运行。旧圈子需手动开启自动排名。可随时暂停更新或撤回成绩。[圈子隐私与更新频率](docs/league.md#circles-and-open-league)
 - **赛季与挑战卡。** 日/月赛季保留你的本地排位记录与前 1% / 5% / 10% 徽章；挑战卡附带安装二维码，朋友可在本地直接对比。
 
 详见 [docs/league.md](docs/league.md) 与 [docs/cloud-sync.md](docs/cloud-sync.md)。

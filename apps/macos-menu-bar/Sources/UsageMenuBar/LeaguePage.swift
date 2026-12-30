@@ -23,10 +23,24 @@ struct LeagueReport: Decodable {
     // In-memory only. Switching sidebar tabs should neither rescan immediately
     // nor replace a report into which the user merged another device.
     var lastScan: Date?
+    struct Selection: Equatable {
+        let sources: Set<String>
+        let retain, all: Bool
+    }
+    // A displayable report can outlive the selection or a failed reread.
+    // Only a successful, local, complete batch earns this in-memory marker.
+    var completeRead: Selection?
+    static let freshFor: TimeInterval = 60
     func needsLocalRead(now: Date = Date()) -> Bool {
         guard (imports ?? 0) == 0 else { return false }
         guard let lastScan else { return true }
-        return now.timeIntervalSince(lastScan) >= 60
+        return lastScan > now || now.timeIntervalSince(lastScan) >= Self.freshFor
+    }
+
+    func canRefreshCircle(sources: Set<String>, lastAttempt: Date?, now: Date = Date()) -> Bool {
+        guard !sources.isEmpty, needsLocalRead(now: now) else { return false }
+        guard let lastAttempt else { return true }
+        return now.timeIntervalSince(lastAttempt) >= Self.freshFor
     }
 
     /// The first UTC day from which a scan of one source holds its logs in full.
@@ -50,23 +64,27 @@ struct LeagueReport: Decodable {
 /// Resolve the same read decision for both, then leave it settled on failure.
 struct LeagueReadStatus: Equatable {
     enum Phase {
-        case opening, idle, automatic, manual
+        case opening, idle, automatic, manual, circle
 
-        var busy: Bool { self == .automatic || self == .manual }
+        var busy: Bool { self == .automatic || self == .manual || self == .circle }
     }
 
     let loading: Bool
     let scanned: Bool
+    let circleReady: Bool
     let allowsFirstRows: Bool
     let previewSources: [String]
     let previewAll: Bool
 
     init(phase: Phase, report: LeagueReport, sources: Set<String>, retain: Bool, all: Bool, card: String?,
-         discovering: Bool = false) {
+         discovering: Bool = false, cloud: Bool = false, now: Date = Date()) {
         let automatic = phase == .automatic ||
-            (phase == .opening && (discovering || !sources.isEmpty) && report.needsLocalRead())
-        loading = automatic || phase == .manual
+            (phase == .opening && (discovering || !sources.isEmpty) && report.needsLocalRead(now: now))
+        loading = automatic || phase.busy
         scanned = report.lastScan != nil
+        circleReady = cloud && phase == .idle && !discovering && card == nil && !sources.isEmpty &&
+            !report.partial && (report.imports ?? 0) == 0 && !report.needsLocalRead(now: now) &&
+            report.completeRead == LeagueReport.Selection(sources: sources, retain: retain, all: all)
         allowsFirstRows = automatic && card == nil && !sources.isEmpty &&
             report.rows.isEmpty && (report.imports ?? 0) == 0
         previewSources = allowsFirstRows && retain ? sources.sorted() : []
@@ -75,6 +93,14 @@ struct LeagueReadStatus: Equatable {
 }
 
 enum LeagueReader {
+    static let liveCirclesKey = "League.liveCircles"
+
+    static func setLiveCircles(_ enabled: Bool, in defaults: UserDefaults = .standard) {
+        guard !enabled || PrivacyNetworkMode.stored(in: defaults) == .cloudSync,
+              defaults.bool(forKey: liveCirclesKey) != enabled else { return }
+        defaults.set(enabled, forKey: liveCirclesKey)
+    }
+
     static let labels = [
         "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
         "opencode": "OpenCode", "gemini-cli": "Gemini CLI", "qwen-code": "Qwen Code", "command-code": "Command Code",
@@ -86,6 +112,22 @@ enum LeagueReader {
     struct ReadResult {
         var report: LeagueReport
         var skippedDisabled: [String]
+    }
+
+    static func eligibleCirclePart(_ part: LeagueReport, source: String) -> Bool {
+        guard part.version == 1, !part.partial, (part.imports ?? 0) == 0,
+              part.retainedDates?.isEmpty != false, part.completeSince != "9999-01-01" else { return false }
+        return part.rows.allSatisfy {
+            $0.source == source && ($0.device == nil || $0.device == "local")
+        }
+    }
+
+    // Disabled tools return 403 and contribute no rows. A zero-success batch
+    // or a failed read of any enabled tool must never publish a reduced score.
+    static func completeSelection(_ selection: LeagueReport.Selection, succeeded: Int, disabled: Int,
+                                  eligible: Bool) -> LeagueReport.Selection? {
+        guard eligible, succeeded > 0, succeeded + disabled == selection.sources.count else { return nil }
+        return selection
     }
 
     private static let origin = "http://127.0.0.1:4317"
@@ -157,6 +199,7 @@ enum LeagueReader {
         var report = LeagueReport()
         var skippedDisabled: [String] = []
         var succeeded = 0
+        var eligible = true
         let scans = requests(selected, history: history, retain: retain, erase: erase)
         for (id, request) in scans {
             try Task.checkCancellation()
@@ -185,6 +228,7 @@ enum LeagueReader {
                 try Task.checkCancellation()
                 await firstRows(part.rows)
             }
+            eligible = eligible && eligibleCirclePart(part, source: id)
             report.partial = report.partial || part.partial
             report.rows += part.rows
             report.reach[id] = part.completeSince
@@ -192,7 +236,11 @@ enum LeagueReader {
             succeeded += 1
         }
         guard succeeded > 0 || (!erase && !report.partial && !skippedDisabled.isEmpty) else { throw URLError(.badServerResponse) }
-        if !erase { report.lastScan = Date() }
+        if !erase {
+            report.lastScan = Date()
+            report.completeRead = completeSelection(.init(sources: selected, retain: retain, all: history),
+                succeeded: succeeded, disabled: skippedDisabled.count, eligible: eligible && !report.partial)
+        }
         report.retainedDates = Array(Set(report.retainedDates ?? [])).sorted()
         return ReadResult(report: report, skippedDisabled: skippedDisabled)
     }
@@ -1095,14 +1143,20 @@ struct WholeLineDisclosure: DisclosureGroupStyle {
 }
 
 struct LeaguePage: View {
+    @AppStorage(PrivacyNetworkMode.storageKey) private var privacyMode = ""
+    @AppStorage(CollectorSwitch.stoppedKey) private var stopped = false
     @AppStorage("league.retain") private var retain = false
     @AppStorage("league.fullHistory") private var fullHistory = true
     @AppStorage("league.selectedSources") private var savedSources = "*"
     @AppStorage("league.addedSources") private var addedSources: String?
     @State private var discovered: Set<String>?
     @State private var confirmErase = false
+    @State private var importing = false
+    @State private var readerID = UUID()
+    @State private var appliedSelection: LeagueReport.Selection?
     @Binding var report: LeagueReport
     var initialTab = "boards"
+    var background: CircleBackground?
     @State private var classic = false
     /// The period whose card the League view opens, once.
     @State private var card: String?
@@ -1110,6 +1164,7 @@ struct LeaguePage: View {
     @State private var phase = LeagueReadStatus.Phase.opening
     @State private var previewRows: [LeagueRow] = []
     @State private var loadTask: Task<Void, Never>?
+    @State private var lastCircleAttempt: Date?
     @State private var showSources = false
     @State private var message = ""
     @State private var range = 1
@@ -1152,6 +1207,13 @@ struct LeaguePage: View {
     }
 
     private var selected: Set<String> { choices.selected }
+    private var selection: LeagueReport.Selection {
+        .init(sources: selected, retain: retain, all: fullHistory)
+    }
+
+    private var editing: Bool {
+        importing || confirmErase || selection != appliedSelection
+    }
 
     private func select(_ id: String, on: Bool) {
         var wanted = choices.requested
@@ -1172,7 +1234,8 @@ struct LeaguePage: View {
     private var readStatus: LeagueReadStatus {
         LeagueReadStatus(phase: phase, report: report, sources: discovered == nil ? [] : selected,
                          retain: retain, all: fullHistory, card: card,
-                         discovering: discovered == nil && !Self.decodeSources(savedSources).isEmpty)
+                         discovering: discovered == nil && !Self.decodeSources(savedSources).isEmpty,
+                         cloud: !stopped && privacyMode == PrivacyNetworkMode.cloudSync.rawValue)
     }
 
     private var period: String {
@@ -1193,35 +1256,43 @@ struct LeaguePage: View {
                     }
                 }
                 Spacer()
-                if busy && !classic && !showSources { ProgressView().controlSize(.small) }
+                if busy && phase != .circle && !classic && !showSources { ProgressView().controlSize(.small) }
                 Button(classic ? tr("Back") : tr("Cards & settings")) { card = nil; classic.toggle() }
             }.padding(.horizontal,14)
             if classic {
                 ScrollView { reportBody.padding(14) }
             } else {
                 LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card,
-                               revision:revision,status:readStatus,previewRows:previewRows,openReading:{ showSources=true })
+                               revision:revision,status:readStatus,previewRows:previewRows,openReading:{ showSources=true },
+                               refreshCircle: refreshCircle)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
         .disclosureGroupStyle(WholeLineDisclosure())
+        .onChange(of: editing) { _, blocked in
+            if phase == .idle { background?.foreground(readerID, busy: blocked) }
+        }
         .task {
             guard phase == .opening else { return }
+            background?.foreground(readerID, busy: true)
             let found = try? await LeagueReader.discover()
             guard !Task.isCancelled else { return }
-            discovered = found ?? []
+            discovered = found
+            appliedSelection = selection
             if found == nil {
                 // Never fall back to an automatic scan of the whole catalog.
                 message = tr("Read failed. Check source settings. Previous results retained.")
                 showSources = true
                 phase = .idle
             } else if readStatus.loading {
-                startLoad(automatic: true)
+                startLoad(phase: .automatic)
             } else {
                 phase = .idle
             }
+            if phase == .idle { background?.foreground(readerID, busy: editing) }
         }
         .onDisappear {
+            background?.foreground(readerID, busy: false)
             loadTask?.cancel()
             loadTask = nil
             previewRows = []
@@ -1266,7 +1337,7 @@ struct LeaguePage: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(tr("Local scan · No automatic uploads"), systemImage: "lock.fill")
+                Label(tr("Sources on this Mac"), systemImage: "desktopcomputer")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if !choices.other.isEmpty {
@@ -1300,7 +1371,7 @@ struct LeaguePage: View {
                 Button(tr("Read selected logs")) { startLoad() }
                     .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
                 Button(tr("Import device…")) { importDevice() }.disabled(busy)
-                if busy { ProgressView().controlSize(.small) }
+                if busy && phase != .circle { ProgressView().controlSize(.small) }
                 Button(tr("Clear view")) {
                     report = LeagueReport(); revision = UUID(); savedSources = ""; addedSources = ""; message = ""
                 }.disabled(busy)
@@ -1309,6 +1380,8 @@ struct LeaguePage: View {
     }
 
     private func importDevice() {
+        importing = true
+        defer { importing = false }
         let panel=NSOpenPanel()
         panel.allowedContentTypes=[.json]
         guard panel.runModal() == .OK, let url=panel.url else {return}
@@ -1356,21 +1429,43 @@ struct LeaguePage: View {
         } catch {message=tr("Invalid BurnBoard export")}
     }
 
-    private func startLoad(erase: Bool = false, automatic: Bool = false) {
+    private func refreshCircle() {
+        let now = Date()
+        let candidates = discovered == nil ? choices.requested : selected
+        guard phase == .idle, previewRows.isEmpty, !classic, card == nil, !editing, !stopped,
+              PrivacyNetworkMode.stored() == .cloudSync,
+              report.canRefreshCircle(sources: candidates, lastAttempt: lastCircleAttempt, now: now) else { return }
+        lastCircleAttempt = now
+        startLoad(phase: .circle)
+    }
+
+    private func startLoad(erase: Bool = false, phase reason: LeagueReadStatus.Phase = .manual) {
         guard !busy else { return }
-        phase = automatic ? .automatic : .manual
+        phase = reason
+        appliedSelection = selection
+        background?.foreground(readerID, busy: true)
+        report.completeRead = nil
         loadTask = Task {
-            await load(erase: erase, automatic: automatic)
+            await load(erase: erase, reason: reason)
             if !Task.isCancelled {
                 previewRows = []
                 phase = .idle
                 loadTask = nil
+                background?.foreground(readerID, busy: editing)
             }
         }
     }
 
-    private func load(erase: Bool = false, automatic: Bool = false) async {
+    private func load(erase: Bool, reason: LeagueReadStatus.Phase) async {
         do {
+            if reason == .circle && discovered == nil {
+                // A failed discovery must not turn pinned tools into the entire report.
+                let found = try await LeagueReader.discover()
+                guard !Task.isCancelled, !stopped, PrivacyNetworkMode.stored() == .cloudSync else { return }
+                discovered = found
+                appliedSelection = selection
+                guard !selected.isEmpty else { return }
+            }
             let result = try await LeagueReader.read(selected, history: fullHistory, retain: retain, erase: erase) { rows in
                 guard !Task.isCancelled, readStatus.allowsFirstRows else { return }
                 previewRows = rows
@@ -1379,13 +1474,13 @@ struct LeaguePage: View {
             guard !Task.isCancelled else { return }
             report = result.report
             revision = UUID()
-            if !automatic { showSources = false }
+            if reason == .manual { showSources = false }
             date = Date()
             // A source disabled in Settings may later be switched back on.
             // Its temporary 403 never changes this user's saved log choices.
             if erase {
                 message = tr("History deleted")
-            } else if !automatic && !result.skippedDisabled.isEmpty {
+            } else if reason == .manual && !result.skippedDisabled.isEmpty {
                 let names = result.skippedDisabled.compactMap { LeagueReader.labels[$0] }.joined(separator: ", ")
                 message = tr("Skipped tools turned off in Settings: %@", names)
             } else {
@@ -1393,7 +1488,7 @@ struct LeaguePage: View {
             }
         } catch {
             if !Task.isCancelled {
-                showSources = true
+                if reason != .circle { showSources = true }
                 message = tr("Read failed. Check source settings. Previous results retained.")
             }
         }

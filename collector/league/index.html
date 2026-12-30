@@ -117,11 +117,10 @@
                 <option value="Unlimited" data-zh="Unlimited · $1,000 以上或由他人付费">Unlimited · over $1,000 or sponsored</option>
               </select></label
             >
-            <p id="scoreNote" data-zh="成绩会计入公开的汇总分布。运营方会收到你的 IP 和一个随机凭据。浏览器保存这个凭据，用于更新和撤回。不会在后台上传。再次提交会替换这个周期的成绩。">
+            <p id="scoreNote" data-zh="成绩会计入公开的汇总分布。运营方会收到你的 IP 和一个随机凭据。浏览器保存这个凭据，用于更新和撤回。社区成绩只在你点击提交时发送。再次提交会替换这个周期的成绩。">
               Scores contribute to public aggregate distributions. The operator receives your IP and a
               random credential. Your browser stores the credential for updates and
-              withdrawal. No background uploads. Submit again to replace this
-              period.
+              withdrawal. Community submissions are manual. Each submission replaces your score for this period.
             </p>
             <p id="payload"></p>
             <div class="row">
@@ -134,7 +133,7 @@
           </section>
           <section id="tokscale" hidden>
             <h3 data-zh="国际总榜">Global board</h3>
-            <p data-zh="把 Tokscale、Viberank 和 clawdboard 三个公开排行榜合在一起，并不包括所有 AI 用户。你的用量只留在本机。">Combines three public leaderboards: Tokscale, Viberank and clawdboard. It is not every AI user. Your usage stays on this device.</p>
+            <p data-zh="这里只对比参与 Tokscale、Viberank 和 clawdboard 公开排名的用户。BurnBoard 不向这三个网站发送你的用量。">This comparison combines public rankings from Tokscale, Viberank and clawdboard. It covers only their participants. BurnBoard sends no usage data to these sites.</p>
             <p id="publicStatus" role="status"></p>
             <div id="worldAsk" class="row" hidden><button id="worldYes" class="primary"></button><button id="worldNo"></button></div>
             <p id="worldOff" hidden data-zh="这里只有 Tokscale。要看国际总榜，请在“下载设置”里加入 Viberank 和 clawdboard。">This is Tokscale only. For the Global board, add Viberank and clawdboard in Download settings.</p>
@@ -334,6 +333,12 @@
           cache shared by the local clients. No usage and no handle is sent to
           them. The handle you mark as yours stays on this computer.
           Pausing downloads clears cached scores and handles.
+        </p>
+        <p data-zh="创建或加入私人圈子后会自动参与圈内排名。成员可看到你的化名和本机今日和本月的总用量（按 UTC 计算，向下取整到千位）。每日历史和分类明细仅在你主动分享时发送。每个圈子都可单独暂停更新。公开联赛和匿名社区排名需另行选择参加。">
+          Creating or joining a private circle enables automatic ranking.
+          Members can see your alias and local totals for today and this month in UTC, rounded down to thousands.
+          Daily history and breakdowns stay private unless you share them. You can pause updates in each circle.
+          Open League and the anonymous community ranking are separate choices.
         </p>
         <p data-zh="从仪表盘打开 BurnBoard 时会读取所选的本机日志。查看公开联赛时自动加载公开榜。社区排名默认不参加。点击提交只发送本期成绩。服务器收到的是一个随机的浏览器凭据、UTC 周期、向下取整到千位的 Token 数，以及可选的预算分组。不包含提示词、日志、账号名、价格、模型、主机名或位置。">
           Opening BurnBoard in the dashboard reads selected local logs. Open League loads public standings when viewed. Community participation starts off. Submit sends one score.
