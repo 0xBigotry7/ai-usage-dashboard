@@ -46,7 +46,7 @@ function applySqlFile(db, name) {
 function createMemoryD1() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
-  for (const name of ['schema', 'circles', 'sync', 'sync']) {
+  for (const name of ['schema', 'circles', 'sync', 'sync', 'migrations/0003_sync_partitions', 'migrations/0003_sync_partitions']) {
     sqlite.exec(readFileSync(new URL(`../league/${name}.sql`, import.meta.url), 'utf8'));
   }
   const wrap = (sql, values = []) => ({
@@ -124,7 +124,8 @@ async function localSyncD1(t, { legacy = false } = {}) {
   });
   const db = proxy.env.LEAGUE;
   // Apply migrations twice to guarantee idempotency across upgrades.
-  for (const name of ['schema', 'circles', 'sync', 'sync']) {
+  for (const name of ['schema', 'circles', 'sync', 'sync', 'migrations/0003_sync_partitions', 'migrations/0003_sync_partitions']) {
+    if (legacy && name.startsWith('migrations/')) continue;
     for (const statement of applySqlFile(db, name)) {
       const schema = legacy ? statement.replace(
         /CHECK\(source IN \([^)]+\)\)/,
@@ -1351,6 +1352,7 @@ for (const legacy of [false, true]) {
       const migration = readFileSync(new URL('../league/migrations/0001_sync_daily_sources.sql', import.meta.url), 'utf8');
       const statements = migration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => db.prepare(sql));
       await db.batch(statements);
+      for (const stmt of applySqlFile(db, 'migrations/0003_sync_partitions')) await db.prepare(stmt).run();
       assert.deepEqual(await db.prepare('SELECT * FROM sync_daily_usage').first(), before);
       assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     }
@@ -1612,4 +1614,99 @@ test('Worker D1 migration 0002_handle_preferences upgrades pre-migration sync_ac
     { id: 'acc2', handle: 'Ringer-f2605f9efa82', provider_handle: null, handle_custom: 0 },
   ]);
   assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+});
+
+test('D1 keeps idle checks small and replaces late days without scanning unrelated history', needsWrangler, async t => {
+  const db = await localSyncD1(t);
+  const env = { LEAGUE: db, LIMIT: allow };
+  const { json: a } = await reqJson(env, 'POST', '/v1/auth/register', { body: { handle: 'ColdHistory' } });
+  const token = a.sessionToken;
+  const today = new Date().toISOString().slice(0, 10);
+  const hour = Math.floor(Date.now() / 3600000);
+  const base = '/v1/sync/pull?changes=1&includeQuota=1&quotaByDevice=1';
+  const pull = async (cursor = '') => {
+    const reply = await reqJson(env, 'GET', base + cursor, { token });
+    assert.equal(reply.status, 200);
+    return reply.json;
+  };
+  const cursor = ({ changes: c }) => '&dayCursor=' + c.dayRevision + '&hourCursor=' + c.hourRevision;
+  const empty = await pull();
+  const seed = await db.prepare(`
+    WITH RECURSIVE rows(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM rows WHERE i<3499)
+    INSERT INTO sync_daily_usage(account_id,device_id,utc_date,source,model,session_hash,total_tokens,updated_at)
+      SELECT ?,?,date(?, '-' || (i / 50) || ' days'),'codex','other',printf('%032x', i),1000,0 FROM rows`)
+    .bind(a.account.id, a.deviceId, today).run();
+  assert.ok(seed.success);
+  const first = await pull(cursor(empty));
+  assert.equal(first.changes.days, null, 'a backlog of more than 64 days resets just that stream');
+  assert.deepEqual(first.changes.hours, []);
+  assert.equal(first.mergedRows.length, 3500);
+  assert.equal(first.devices[0].activeDays, 70);
+  const warm = await pull(cursor(first));
+  assert.deepEqual(warm.changes.days, []);
+  assert.deepEqual(warm.mergedRows, []);
+  assert.ok(JSON.stringify(warm).length < 1500);
+  const backfill = first.mergedRows[0];
+  const body = {
+    dailyUsage: [{ source: 'codex', model: 'other', utcDate: backfill.utcDate,
+      sessionHash: backfill.sessionHash, totalTokens: 9000 }],
+    quotaHourly: [{ providerId: 'codex', windowId: 'weekly', hourBucket: hour, usedPercent: 0 }],
+  };
+  const push = () => reqJson(env, 'POST', '/v1/sync/push', { token, body });
+  assert.equal((await push()).status, 200);
+  const late = await pull(cursor(warm));
+  assert.deepEqual(late.changes.days, [backfill.utcDate]);
+  assert.deepEqual(late.changes.hours, [hour]);
+  assert.equal(late.mergedRows.length, 50);
+  assert.equal(late.devices[0].totalTokens, 3508000);
+  assert.equal((await push()).status, 200);
+  const replay = await pull(cursor(late));
+  assert.deepEqual(replay.changes.days, []);
+  assert.deepEqual(replay.changes.hours, []);
+  const periods = [backfill.utcDate, backfill.utcDate + '..' + today, 'all'];
+  const published = await reqJson(env, 'POST', '/v1/sync/leaderboard/publish', { token, body: { periods } });
+  assert.deepEqual(published.json.published.map(p => p.totalTokens), [58000, 3508000, 3508000]);
+  const reset = await pull('&dayCursor=999999&hourCursor=999999');
+  assert.equal(reset.changes.days, null);
+  assert.equal(reset.changes.hours, null);
+  assert.equal(reset.mergedRows.length, first.mergedRows.length);
+  assert.equal((await reqJson(env, 'DELETE', '/v1/auth/account', { token })).status, 200);
+  for (const table of ['sync_daily_usage', 'sync_quota_hourly', 'sync_partitions']) {
+    assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM ' + table).first('n'), 0);
+  }
+});
+
+test('An older publish cannot replace newer totals and a revoked device cannot reinsert a purged batch', async t => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  const env = { LEAGUE: db, LIMIT: allow };
+  const { json: a } = await reqJson(env, 'POST', '/v1/auth/register', { body: { handle: 'RacingDevices' } });
+  const token = a.sessionToken;
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const dailyUsage = [{ utcDate: today, source: 'codex', model: 'other', sessionHash: '1'.repeat(32), totalTokens: 5000 }];
+  assert.equal((await reqJson(env, 'POST', '/v1/sync/push', { token, body: { dailyUsage } })).status, 200);
+  const publish = () => reqJson(env, 'POST', '/v1/sync/leaderboard/publish', { token, body: { periods: [today] } });
+  assert.equal((await publish()).json.published[0].totalTokens, 5000);
+  const prepare = db.prepare;
+  let racing = true;
+  db.prepare = sql => {
+    if (racing && /INSERT INTO league_results/.test(sql)) {
+      racing = false;
+      db.sqlite.exec('UPDATE sync_daily_usage SET total_tokens=9000; UPDATE league_results SET thousands=9');
+    }
+    return prepare(sql);
+  };
+  assert.equal((await publish()).status, 409);
+  assert.equal(db.sqlite.prepare('SELECT thousands FROM league_results').get().thousands, 9);
+  assert.equal((await publish()).json.published[0].totalTokens, 9000);
+  db.sqlite.exec('DELETE FROM sync_devices; DELETE FROM sync_daily_usage');
+  assert.throws(() => db.sqlite.prepare(`INSERT INTO sync_daily_usage
+    (account_id,device_id,utc_date,source,model,session_hash,total_tokens,updated_at)
+    VALUES (?,?,?,'codex','other',?,1000,?)`).run(a.account.id, a.deviceId, today, '1'.repeat(32), now),
+  /sync device revoked/);
+  assert.throws(() => db.sqlite.prepare(`INSERT INTO sync_quota_hourly
+    (account_id,device_id,provider_id,window_id,hour_bucket,used_percent,updated_at)
+    VALUES (?,?,'codex','weekly',?,40,?)`).run(a.account.id, a.deviceId, Math.floor(now / 3600000), now),
+  /sync device revoked/);
 });

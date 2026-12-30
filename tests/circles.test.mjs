@@ -92,7 +92,18 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   // Two memberships do not count as two submissions. Replacing a score
   // and posting for another period must each leave this window locked.
   const pair={...entry,minimum:2};
+  // A private standings read authenticates the viewer, lists members and
+  // computes visibility from one consistent D1 query, even for the owner.
+  let statements=0;
+  env.LEAGUE={prepare(sql){statements++;return db.prepare(sql);}};
   const initial=await call(1,'board');
+  assert.equal(statements,1);
+  assert.deepEqual(initial.roster.sort(),['Earth','Sun']);
+  const memberBoard=await call(2,'board');
+  assert.equal(statements,2);
+  assert.equal(memberBoard.roster,undefined);
+  assert.equal(memberBoard.remaining,undefined);
+  env.LEAGUE=db;
   assert.deepEqual([initial.members,initial.minimum,initial.scoreMinimum,initial.size],[2,2,2,0]);
   await call(1,'score',{...pair,minimum:1},400);
   await call(1,'score',{...pair,minimum:'2'},400);
@@ -109,6 +120,14 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
     {name:'Earth',thousands:41}
   ]);
   assert.deepEqual([duo.size,duo.minimum,duo.models,duo.agents],[2,2,[],[]]);
+  // Tie order still follows the alias index. A ranked
+  // response never spills private roster or invitation fields.
+  await call(2,'score',{...pair,thousands:50});
+  const tied=await call(2,'board');
+  assert.deepEqual(tied.humans.map(x=>x.name),['Earth','Sun']);
+  assert.equal(tied.roster,undefined);
+  assert.equal(tied.expires,undefined);
+  await call(2,'score',pair);
   await call(4,'board',null,403);
   assert.deepEqual((await call(0,'board',null,200,'open')).groups,[]);
   // A client that only describes three-person visibility restores the
@@ -504,6 +523,63 @@ test('Older memberships can opt in, follow a peer, pause, resume and withdraw wi
   assert.equal(page.saved()[id].live,false);
   await page.circles.receive();
   assert.deepEqual(page.sent.filter(x=>x.method==='PUT').map(x=>x.url.split('/').at(-1)),['live','live','withdraw']);
+});
+
+test('Quiet circles back off, local receipts and refocus refresh immediately, hidden tabs stay offline',async t=>{
+  const id='e'.repeat(32),key='c'.repeat(64);
+  let clock=Date.parse(new Date().toISOString().slice(0,10)+'T12:00:00Z'),tick;
+  t.mock.method(Date,'now',()=>clock);
+  t.mock.method(globalThis,'setInterval',(callback,ms)=>{
+    assert.equal(ms,15000);
+    tick=callback;
+    return 12345;
+  });
+  const page=await livePage(t,{[id]:{title:'Alpha',key}});
+  let rival=1300;
+  page.answer(()=>{
+    if(page.sent.at(-1).method==='PUT')return Response.json({ok:true,accepted:[page.date,page.date.slice(0,7)],skipped:[]});
+    return Response.json({title:'Alpha',alias:'Ada',members:2,live:true,size:2,minimum:2,
+      humans:[{name:'Ada',thousands:1501},{name:'Sam',thousands:rival}].sort((a,b)=>b.thousands-a.thousands)});
+  });
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const advance=async n=>{
+    for(let i=0;i<n;i++){
+      clock+=15000;
+      page.overview.at=clock;
+      await tick();
+      await settle();
+    }
+  };
+  await page.open();
+  await page.press('Enable automatic ranking');
+  await page.circles.receive();
+  await settle();
+  page.sent.length=0;
+  await advance(12);
+  assert.ok(page.sent.length<=6 && page.sent.length>=5);
+  assert.ok(page.sent.every(x=>x.method==='GET'));
+  assert.ok(page.root.find('Lead'));
+  rival=1620;
+  await advance(4);
+  assert.ok(page.root.find('Gap to next rank'));
+  page.sent.length=0;
+  await advance(1);
+  assert.deepEqual(page.sent.map(x=>x.method),['GET']);
+  await advance(10);
+  page.sent.length=0;
+  page.overview.month++;
+  await advance(1);
+  assert.deepEqual(page.sent.map(x=>x.method),['PUT','GET']);
+  page.doc.hidden=true;
+  page.doc.dispatchEvent(new Event('visibilitychange'));
+  page.win.dispatchEvent(Object.assign(new Event('storage'),{key:'league/circles/v1'}));
+  page.sent.length=0;
+  await advance(4);
+  assert.equal(page.sent.length,0);
+  page.doc.hidden=false;
+  page.doc.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  assert.deepEqual(page.sent.map(x=>x.method),['GET']);
 });
 
 test('Revoking cloud permission keeps the last visible standings, with no key sent and no removal',async t=>{

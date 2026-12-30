@@ -35,6 +35,13 @@ the version links below resolve once their tags are pushed.
 - New Cloud Sync connections send daily Overview counters automatically.
   No BurnBoard scan or local history setting is needed. Previously confirmed
   counters are skipped. Manual-only devices keep their existing setting.
+- Cloud Sync skips confirmed hourly readings and downloads only changed
+  days and hours on compatible servers. Open League reuses deduplicated
+  daily totals. Self-hosters should apply the additive
+  [0003 migration](docs/cloud-sync.md#worker-rollout-for-operators) before
+  updating the Worker. Operators can [monitor costs](docs/cloud-costs.md).
+- Linked devices have separate sync budgets on shared networks. Visible
+  private circles slow checks from 15 to 60 seconds when scores stay quiet.
 - Large first syncs now wait for the server's retry interval and resume
   interrupted uploads from confirmed counters. The Mac allows a longer
   manual sync, and larger account histories fit in a single bounded pull.

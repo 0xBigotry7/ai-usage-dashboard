@@ -562,7 +562,9 @@ export async function buildOutboundInspection({
     env, accountId: fileMeta.accountId,
     deviceLabel: resolvedStatus?.deviceLabel ?? fileMeta.deviceLabel,
     includeQuota: includeQuota ?? resolvedStatus?.includeQuota ?? fileMeta.includeQuota,
-    readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: safeNow, acknowledged: fileMeta.acknowledged,
+    readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: safeNow,
+    acknowledged: fileMeta.acknowledged, acknowledgedQuota: fileMeta.acknowledgedQuota,
+    confirmedLabel: fileMeta.confirmedLabel,
   });
   const audit = auditOutboundPayload(undefined);
   const batchSizes = batches.map(({ body, serialized }) => {
@@ -579,7 +581,9 @@ export async function buildOutboundInspection({
     };
   });
   const fullBytes = audit.checkedBytes;
-  const preview = buildPreviewBody(batches[0].body, batchSizes[0].bytes);
+  const preview = batches.length
+    ? buildPreviewBody(batches[0].body, batchSizes[0].bytes)
+    : { body: { dailyUsage: [], quotaHourly: [] }, truncated: false };
   const truncated = preview.truncated || batches.length > 1;
   const truncationNote = [
     ...(batches.length > 1 ? [`Showing batch 1 of ${batches.length}. All ${fullBytes} bytes were audited.`] : []),

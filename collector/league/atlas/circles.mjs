@@ -69,6 +69,7 @@ function remember(id,value){
   localStorage.setItem(storageKey,JSON.stringify(rooms));
 }
 const heartbeat='league/circles/foreground';
+const tickMs=15000;
 const savedRooms=()=>load(false);
 const enrolled=()=>Object.entries(savedRooms()).some(([id,room])=>isLive(id,room));
 async function network(){
@@ -137,17 +138,19 @@ export function watchCircles(input,host,modeChanged){
       }catch{ /* If storage is full the origin lock still serializes writes. */ }
     }
   }
-  function tick(){
+  async function tick(){
     if(!visible())return;
     if(active && !enrolled())reconcile();
     if(active){
       beat();
-      void receive();
+      // A changed total triggers its own read on acknowledgement. Wait
+      // for that decision before starting a second, scheduled board read.
+      await receive();
     }
-    controller.onPoll?.();
+    if(visible())return controller.onPoll?.(undefined,true);
   }
   function schedule(){
-    if(visible() && active)timer??=setInterval(tick,15000);
+    if(visible() && active)timer??=setInterval(tick,tickMs);
     else{clearInterval(timer);timer=undefined;}
   }
   // Reading this snapshot never starts a log scan. A cold overview becomes
@@ -190,7 +193,7 @@ export function watchCircles(input,host,modeChanged){
   window.addEventListener('storage',e=>{
     if(e.key!==storageKey && e.key!==null)return;
     reconcile();
-    controller.onPoll?.();
+    if(visible())controller.onPoll?.();
   });
   document.addEventListener('visibilitychange',resume);
   window.addEventListener('online',resume);
@@ -545,13 +548,15 @@ export function manage(api){
     circles?.forget(id);
     circles?.reconcile();
   }
-  function poll(id){
-    if(!valid() || (id && id!==selectedId) || !selectedId || selectedId==='open')return;
+  let unchanged=0,nextCheck=0;
+  function poll(id,scheduled=false){
+    if(!valid() || globalThis.document?.hidden || (id && id!==selectedId) || !selectedId || selectedId==='open')return;
     const latest=load(false)[selectedId];
     if(latest?.key!==rooms[selectedId].key || latest?.live!==rooms[selectedId].live)return render();
     if(!latest?.live || Date.now()<retryAt || globalThis.document?.querySelector('dialog[open]'))return;
     if(api.currentPeriod && (api.currentPeriod()!==r.key || today!==day(Date.now())))return render();
-    if(busy){repeat=true;return;}
+    if(scheduled && Date.now()<nextCheck)return;
+    if(busy){if(!scheduled)repeat=true;return;}
     return open(selectedId,true);
   }
   let pendingUpdate;
@@ -565,11 +570,12 @@ export function manage(api){
       api.selectRoom?.(id);
       updatePills();
       previous=statusLine=problem=manager=refreshScore=undefined;
-      retryAt=0;
+      retryAt=unchanged=nextCheck=0;
       repeat=false;
       body.replaceChildren();el(body,'p',t('Reading…','读取中…'));
     }
     busy=true;
+    const started=Date.now();
     const room=rooms[id];
     try{
       const info=await request(id,'board',room.key,null,r.key);
@@ -585,7 +591,13 @@ export function manage(api){
       const snapshot=JSON.stringify(info);
       problem=undefined;
       lastRead=new Date();
-      if(quiet && snapshot===previous){displayStatus();return;}
+      // Keep watching active peers every 15s. After a quiet minute, wait
+      // 30s then 60s. Local writes, refocus and membership changes bypass
+      // this delay. Allow for short scheduling jitter on the host timer.
+      const same=quiet && snapshot===previous;
+      unchanged=same?unchanged+1:0;
+      nextCheck=started+tickMs*(unchanged<4?1:unchanged===4?2:4)-1000;
+      if(same){displayStatus();return;}
       if(quiet && (manager?.open || globalThis.document?.querySelector('dialog[open]')))return;
       previous=snapshot;
       body.replaceChildren();

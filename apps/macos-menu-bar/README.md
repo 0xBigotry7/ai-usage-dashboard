@@ -206,7 +206,8 @@ for how to add one.
 Select **Cloud Sync** and sign into the same BurnRings account on both Macs.
 New connections sync daily token totals automatically from Overview, including
 when the window is closed. There is no need to open BurnBoard or keep extra
-history. Previous manual-only settings are preserved. For remaining quotas,
+history. After the first download, the Mac refreshes just the days and
+hours that changed when the service supports it. Previous manual-only settings are preserved. For remaining quotas,
 enable **Sync hourly quota snapshots** on both Macs. Each Mac reads its own
 sources. Keep each Mac's provider credentials and settings on that Mac.
 Overview can hide a [duplicate cloud card](../../docs/cloud-sync.md#what-the-cards-mean)
@@ -360,7 +361,8 @@ unlock the comparison. Larger circles show the leading members and your position
 
 Keep **Cloud Sync**, BurnBoard and collection enabled. While the Mac app
 runs, it checks combined usage about once a minute, even with the window closed.
-A visible circle checks the standings about every 15 seconds. You can pause
+A visible circle checks standings about every 15 seconds while scores change.
+Checks slow to once a minute when the standings stay the same. You can pause
 updates without deleting scores. Withdrawing a score also pauses updates in
 that circle. Automatic updates preserve manual scores. See
 [circle privacy and older scores](../../docs/league.md#circles-and-open-league).
