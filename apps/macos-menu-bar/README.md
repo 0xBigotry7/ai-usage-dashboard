@@ -316,9 +316,10 @@ exported cards show the same design from the starting angle.
 
 In **Circles**, creating or joining a private circle starts automatic ranking.
 Existing members can choose **Enable automatic ranking** per circle. BurnBoard
-shares the current UTC day and month totals from your selected local logs.
-Each period starts at 1,000 tokens and rounds down to thousands. Members see
-ranks once two people have a score for that period.
+reuses the local Overview totals for the UTC day and month without scanning
+logs again. Members see exact token counts with no minimum usage. If some
+logs are incomplete, the comparison uses the tokens counted so far. Two scores
+unlock the comparison. Larger circles show the leading members and your position.
 
 Keep **Cloud Sync**, BurnBoard and collection enabled. While the Mac app
 runs, it checks local usage about once a minute, even with the window closed.

@@ -13,10 +13,13 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
-- Creating or joining a private BurnBoard circle now starts automatic
-  ranking for the current UTC day and month. Each local total enters at
-  1,000 tokens and rounds down to thousands. Two scores unlock the ranks.
-  Existing memberships require activation. You can pause updates or
+- Creating or joining a private BurnBoard circle starts automatic ranking.
+  Circles reuse this device’s Overview totals for the current UTC day and
+  month without a separate log scan. Recorded usage counts even when some
+  logs are incomplete. Members see exact token totals with no minimum usage.
+  Two scores unlock the comparison. Larger circles highlight the top three
+  and show your position. Ties that affect the podium share a rank in the list.
+  Existing manual memberships keep their settings. You can pause updates or
   withdraw a score. Manual scores, older three-person limits and public
   board rules are preserved.
 - BurnBoard draws all 37 achievement badges with fine curves. Select a
