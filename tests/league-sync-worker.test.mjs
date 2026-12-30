@@ -1688,6 +1688,9 @@ test('An older publish cannot replace newer totals and a revoked device cannot r
   assert.equal((await reqJson(env, 'POST', '/v1/sync/push', { token, body: { dailyUsage } })).status, 200);
   const publish = () => reqJson(env, 'POST', '/v1/sync/leaderboard/publish', { token, body: { periods: [today] } });
   assert.equal((await publish()).json.published[0].totalTokens, 5000);
+  const cached = JSON.parse(db.sqlite.prepare("SELECT rollup FROM sync_partitions WHERE kind = 'day'").get().rollup);
+  assert.deepEqual(cached.scores, [['codex', 'other', 5000]]);
+  assert.deepEqual(cached.devices, [[a.deviceId, 5000]]);
   const prepare = db.prepare;
   let racing = true;
   db.prepare = sql => {

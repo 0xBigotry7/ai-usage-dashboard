@@ -36,10 +36,12 @@ export async function readChanges(db, account, params, quota) {
 // Recompute a dirty day once, atomically with the read, even when two devices
 // publish at once. An old client, a correction or a purge dirties the same day.
 export async function dayRollups(db, account) {
+  // Re-tag subquery results with json(). SQLite can otherwise quote
+  // aggregated arrays as strings at a subquery boundary.
   const [, days] = await db.batch([
     db.prepare(`
       UPDATE sync_partitions AS p INDEXED BY sync_dirty_days SET rollup = json_object(
-        'scores', (
+        'scores', json((
           SELECT json_group_array(json_array(source, model, total)) FROM (
             SELECT source, model, SUM(winner) AS total FROM (
               SELECT source, model, MAX(total_tokens) AS winner
@@ -48,15 +50,15 @@ export async function dayRollups(db, account) {
               GROUP BY source, model, session_hash
             ) GROUP BY source, model ORDER BY source, model
           )
-        ),
-        'devices', (
+        )),
+        'devices', json((
           SELECT json_group_array(json_array(device_id, total)) FROM (
             SELECT device_id, SUM(total_tokens) AS total
             FROM sync_daily_usage INDEXED BY sync_daily_usage_account_date
             WHERE account_id = p.account_id AND utc_date = p.bucket
             GROUP BY device_id
           )
-        )
+        ))
       )
       WHERE account_id = ? AND kind = 'day' AND rollup IS NULL`).bind(account),
     db.prepare(`SELECT bucket, revision, rollup FROM sync_partitions
