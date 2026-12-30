@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-30
+
 ### Changed
 
 - Creating or joining a private BurnBoard circle starts automatic ranking.
@@ -793,7 +795,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.1
 [1.3.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.0
 [1.2.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.2
 [1.2.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.1
