@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
 ### Added
 
 - `install.sh` installs the Mac app with one line and no Node.js on the Mac:
@@ -871,7 +873,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.0
 [1.3.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.1
 [1.3.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.0
 [1.2.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.2
