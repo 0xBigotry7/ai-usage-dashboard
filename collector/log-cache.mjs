@@ -171,19 +171,22 @@ export function logCache(env, root, namespace, {
         return null;
       }
     },
+    // Answers whether the entry is now on disk, where another process finds it.
     async save(id, entry) {
-      if (readOnly) return;
+      if (readOnly) return false;
       const dir = await directory(true);
-      if (!dir) return;
+      if (!dir) return false;
       const key = name(id);
       const temp = join(dir, randomUUID() + ".tmp");
       try {
         const bytes = encode(key, entry, serialize);
-        if (!bytes) return;
+        if (!bytes) return false;
         await writeFile(temp, bytes, { mode: 0o600, flag: "wx" });
         await rename(temp, join(dir, key));
+        return true;
       } catch {
         await unlink(temp).catch(() => {});
+        return false;
       }
     },
     async prune(ids) {

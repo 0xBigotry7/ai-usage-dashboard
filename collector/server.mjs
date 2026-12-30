@@ -1,6 +1,7 @@
 import { watchFile, unwatchFile } from "node:fs";
 import { acquireCollectorLock } from "./collector-lock.mjs";
 import { stopProviderTools } from "./provider-refresh.mjs";
+import { runScansOutside, stopScans } from "./scan-child.mjs";
 import { networkPolicy, policyFile } from "./network-policy.mjs";
 import { localResetEvents } from "./reset-events.mjs";
 import { withBillingCycles } from "./billing-cycle.mjs";
@@ -93,6 +94,9 @@ const ALLOWED_BROWSER_ORIGINS = new Set(dashboardPorts.flatMap((port) => [
 ]));
 
 await loadPrivateEnvironment();
+// From here on the weekly log scans run in a process that ends with each
+// round and hands its memory back. USAGE_HUB_SCAN_IN_PROCESS=1 keeps them here.
+runScansOutside();
 
 // Opened once the collector holds its port, so a second launch on an occupied
 // port never touches or contends on ~/.usage-hub/usage.db.
@@ -1331,6 +1335,7 @@ function exit() {
   if (exited) return;
   exited = true;
   try {
+    stopScans();
     history?.close();
     collectorLock?.release();
   } finally {
@@ -1355,6 +1360,8 @@ function shutdown(reason) {
   wakes.stop();
   clearInterval(interval);
   if (ownerInterval) clearInterval(ownerInterval);
+  // A scan under way has nobody left to answer.
+  stopScans();
   // Keep ownership of this home while the CLIs we started flush and exit.
   // A duplicate signal or the existing deadline can still force shutdown.
   const stopped = stopProviderTools();

@@ -333,8 +333,16 @@ async function scanFiles(env, root, db, now, league, persist) {
       }
       if (item.entry) visited.add(key);
       if (persist && item.entry && !item.saved) {
+        // Tried once. `kept` says whether another process will find it.
+        item.kept = safeResult(item.entry.result, db) && await disk.save(key, item.entry);
         item.saved = true;
-        if (safeResult(item.entry.result, db)) await disk.save(key, item.entry);
+      }
+      // Read, and in memory only: a new process parses this file again.
+      if (persist && item.entry && item.kept === false) league.unsavedBytes = (league.unsavedBytes ?? 0) + info.size;
+      // Asked to stop there: the rest is left to a process that stays.
+      if (league.unsavedBytes > league.stopAbove) {
+        league.stopped = true;
+        return;
       }
       replay(item.entry?.result ?? item.result, key, league, now, seen);
     } catch { league.partial = true; }

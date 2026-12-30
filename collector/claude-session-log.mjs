@@ -3,6 +3,7 @@ import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { canResume, checkpoint, digest, logCache, rolloutMetadata, safeLabel, unchanged } from "./log-cache.mjs";
+import { scanOutside, scansRunOutside } from "./scan-child.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const DAY_MS = 86_400_000;
@@ -36,6 +37,9 @@ const MAX_RECORD_TOKENS = 1e9;
 // separate from the quota scan, where IDs are hashed before caching.
 const fileCaches = new Map();
 const scans = new Map();
+// Results that are also in the disk cache. A file whose result is only in
+// memory is parsed again in full by every process that starts without it.
+const onDisk = new WeakSet();
 let lastScan = { files: 0, hits: 0, misses: 0 };
 
 // Test hook: cache occupancy plus hit/miss counters for the most recent scan.
@@ -344,18 +348,35 @@ export async function estimateClaudeSessionLogTokenEstimates(
   env = process.env,
   now = Date.now(),
   league = null,
+  // Filled with unsavedBytes: the size of the logs read that a new process
+  // would have to parse again, because their result is in memory only. A
+  // scan given stopAbove ends without a result once it passes that much, and
+  // sets stopped: reading the rest in a process that then exits is wasted.
+  report = null,
 ) {
   if (/^(?:0|false|off|no)$/i.test((env.USAGE_HUB_CLAUDE_LOG_ESTIMATE || "").trim())) {
     return [];
   }
+  // The collector's weekly scan runs in a process of its own. BurnBoard reads
+  // keep session names in memory only, and stay here.
+  if (!league && scansRunOutside()) {
+    const here = async () => {
+      const seen = {};
+      return { estimates: await scanProfile(env, now, league, seen), ...seen };
+    };
+    return (await scanOutside("claude", env, { now }, { here })).estimates;
+  }
+  return scanProfile(env, now, league, report);
+}
 
+async function scanProfile(env, now, league, report) {
   // A manual refresh can overlap a scheduled scan. Serialize updates only
   // within that profile and window so the older scan cannot prune newer work.
   const folder = claudeProjectsDir(env);
   const scope = env.USAGE_HUB_DATA_DIR?.trim() || env.HOME || "";
   const cacheKey = `${folder}\0${scope}\0${league ? "league" : "quota"}`;
   const prior = scans.get(cacheKey) ?? Promise.resolve();
-  const scan = prior.catch(() => {}).then(() => scanFolder(env, now, league, folder, cacheKey));
+  const scan = prior.catch(() => {}).then(() => scanFolder(env, now, league, folder, cacheKey, report));
   scans.set(cacheKey, scan);
   try {
     return await scan;
@@ -364,7 +385,7 @@ export async function estimateClaudeSessionLogTokenEstimates(
   }
 }
 
-async function scanFolder(env, now, league, folder, cacheKey) {
+async function scanFolder(env, now, league, folder, cacheKey, report) {
   const dedupedRecords = new Map();
   const recentFiles = [];
   let unreadableEntries = 0;
@@ -409,11 +430,15 @@ async function scanFolder(env, now, league, folder, cacheKey) {
 
   let hits = 0;
   let misses = 0;
+  let unsavedBytes = 0;
   for (const { path, metadata } of recentFiles) {
     let cached = fileCache.get(path);
     if (!cached && disk) {
       const saved = await disk.load(path);
-      if (cacheable(saved?.result)) cached = saved;
+      if (cacheable(saved?.result)) {
+        cached = saved;
+        onDisk.add(saved);
+      }
     }
     let result;
     if (unchanged(cached, metadata)) {
@@ -435,7 +460,9 @@ async function scanFolder(env, now, league, folder, cacheKey) {
       if (next) fileCache.set(path, next);
       else fileCache.delete(path);
       if (disk) {
-        if (next && cacheable(result)) await disk.save(path, next);
+        if (next && cacheable(result)) {
+          if (await disk.save(path, next)) onDisk.add(next);
+        }
         // A truncated or private replacement supersedes its old checkpoint.
         // A growing file, however, can still reuse its last stable prefix.
         else if (next || result.localTime) discard.add(path);
@@ -452,7 +479,15 @@ async function scanFolder(env, now, league, folder, cacheKey) {
       dedupedRecords.set(id, first ? { ...record, sessionId: first.sessionId } : record);
     }
     lostRecordCount += result.lostRecords;
+    const kept = fileCache.get(path);
+    if (kept && !onDisk.has(kept)) unsavedBytes += metadata.size;
+    if (unsavedBytes > report?.stopAbove) {
+      report.unsavedBytes = unsavedBytes;
+      report.stopped = true;
+      return [];
+    }
   }
+  if (report) report.unsavedBytes = unsavedBytes;
 
   // Drop cache entries for files this scan did not visit (aged out of the
   // mtime window or deleted) so cache memory stays bounded by the window.

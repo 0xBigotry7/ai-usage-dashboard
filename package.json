@@ -121,6 +121,8 @@
     "collector/providers/zai.mjs",
     "collector/quota-estimate.mjs",
     "collector/reset-events.mjs",
+    "collector/scan-child.mjs",
+    "collector/scan-worker.mjs",
     "collector/server.mjs",
     "collector/session-log-estimate.mjs",
     "collector/shared.mjs",

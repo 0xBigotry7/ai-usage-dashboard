@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { antigravity, kimi } from "./league/local-logs.mjs";
+import { scanOutside, scansRunOutside } from "./scan-child.mjs";
 export { _clearLocalTokenLogCache } from "./league/local-logs.mjs";
 
 const DAY_MS = 86_400_000;
@@ -242,13 +243,14 @@ function parseOptions(options) {
   return { now, windows };
 }
 
-async function scanProviderRecords(providerId, env, now) {
+async function scanProviderRecords(providerId, env, now, stopAbove) {
   const spec = PROVIDERS[providerId];
   const clean = normalizedEnv(env);
   const records = [];
   const collector = {
     since: Math.max(0, now - SCAN_WINDOW_MS),
     partial: false,
+    stopAbove,
     add(key, ms, model, total, cache, output, _write, reasoning) {
       if (!Number.isSafeInteger(ms) || !Number.isSafeInteger(total) || total <= 0) return;
       const safeOutput = Number.isSafeInteger(output) && output >= 0 && output <= total ? output : 0;
@@ -272,7 +274,9 @@ async function scanProviderRecords(providerId, env, now) {
   };
 
   await spec.scan(clean, now, collector, { persist: true });
-  return { records, partial: collector.partial };
+  return {
+    records, partial: collector.partial, unsavedBytes: collector.unsavedBytes ?? 0, stopped: collector.stopped === true,
+  };
 }
 
 export async function estimateLocalCliTokenEstimates(providerId, env = process.env, options = {}) {
@@ -280,11 +284,32 @@ export async function estimateLocalCliTokenEstimates(providerId, env = process.e
   if (!spec || isDisabled(env, spec.disableEnv)) return [];
   const { now, windows } = parseOptions(options);
   if (!Number.isFinite(now)) return [];
+  // The collector's weekly scan runs in a process of its own.
+  if (scansRunOutside()) {
+    const here = async () => {
+      const seen = {};
+      return { estimates: await estimateFromLogs(providerId, env, now, windows, seen), ...seen };
+    };
+    return (await scanOutside(providerId, env, { options: { now, windows } }, { here })).estimates;
+  }
+  // options.report is filled with unsavedBytes: the size of the logs read
+  // whose result is in memory only, which a new process would parse again.
+  // With report.stopAbove the scan ends without a result past that much, and
+  // sets report.stopped.
+  return estimateFromLogs(providerId, env, now, windows, options?.report);
+}
 
+async function estimateFromLogs(providerId, env, now, windows, report) {
+  const spec = PROVIDERS[providerId];
   let scanned;
   try {
-    scanned = await scanProviderRecords(providerId, env, now);
+    scanned = await scanProviderRecords(providerId, env, now, report?.stopAbove);
   } catch {
+    return [];
+  }
+  if (report) report.unsavedBytes = scanned.unsavedBytes;
+  if (scanned.stopped) {
+    report.stopped = true;
     return [];
   }
 

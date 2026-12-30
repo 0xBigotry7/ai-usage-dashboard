@@ -669,6 +669,7 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_GROK_LOG_ESTIMATE` | local collector | Set to `off` to disable Grok Build [local token counts](#grok-build-token-counts) |
 | `MINIMAX_DATA_DIR` | local collector | Optional MiniMax Code data directory, `~/.minimax` by default. Its local token counts have their own card, because MiniMax Code can also use models from other providers |
 | `USAGE_HUB_MCODE_LOG_ESTIMATE` | local collector | Set to `off` to disable MiniMax Code local token counts |
+| `USAGE_HUB_SCAN_IN_PROCESS` | local collector | Set to `1` to read the weekly Claude Code, Codex, Kimi and Antigravity logs inside the collector, as before, and not in a second process that exits after each round. Kept for one release |
 | `USAGE_HUB_CLAUDE_BIN` | local collector | Absolute path to the `claude` executable; Claude Code then fetches the plan usage itself |
 | `USAGE_HUB_CLAUDE_SIGNIN_DIR` | local collector | Optional Claude Code config folder holding a sign-in used only for usage |
 | `USAGE_HUB_CLAUDE_OAUTH_USAGE` | local collector | Older route: set to `1` to read the stored token and call the usage endpoint; used only without `USAGE_HUB_CLAUDE_BIN` |
