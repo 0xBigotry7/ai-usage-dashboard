@@ -87,6 +87,21 @@ function parseHistoryWindow(hoursParam, rangeParam) {
   return { isAll: false, hours: DEFAULT_HISTORY_HOURS, range: `${DEFAULT_HISTORY_HOURS}h` };
 }
 
+// Optional live cloud samples have the same four display fields as the SQL
+// query. They never enter the database, retention, billing, exports or alerts.
+function displayHistory(points, parsed, provider, since, nowMs) {
+  let oldest = null;
+  const from = Math.max(parsed.isAll ? 0 : nowMs - parsed.hours * HOUR_MS, Number.isFinite(since) ? since : 0);
+  const rows = points.filter(row => {
+    if (provider && row.providerId !== provider) return false;
+    const at = Date.parse(row.capturedAt);
+    if (!Number.isFinite(at) || at > nowMs) return false;
+    if (!oldest || row.capturedAt < oldest) oldest = row.capturedAt;
+    return at >= from;
+  });
+  return { rows, oldest };
+}
+
 export function downsamplePoints(
   rows,
   bucketSeconds,
@@ -695,7 +710,7 @@ export class HistoryStore {
     }
   }
 
-  queryHistory({ hours = null, range = null, since = null, provider = null, now = Date.now() } = {}) {
+  queryHistory({ hours = null, range = null, since = null, provider = null, now = Date.now(), displayPoints = [] } = {}) {
     const rawNow = now instanceof Date ? now.getTime() : Number(now);
     const nowMs = Number.isFinite(rawNow) && rawNow > 0 && rawNow <= MAX_ISO_MS ? rawNow : Date.now();
     const parsed = parseHistoryWindow(hours, range);
@@ -703,9 +718,10 @@ export class HistoryStore {
     const oldestRow = providerId
       ? this.oldestByProviderQuery.get(providerId)
       : this.oldestQuery.get();
-    const oldestCapturedAt = oldestRow?.oldest ?? null;
-
     const asked = Date.parse(since ?? "");
+    const extra = displayHistory(displayPoints, parsed, providerId, asked, nowMs);
+    const oldestCapturedAt = extra.oldest && (!oldestRow?.oldest || extra.oldest < oldestRow.oldest)
+      ? extra.oldest : oldestRow?.oldest ?? null;
     // A future cursor (including 6-digit years that sort before "20xx" in ASCII)
     // has no readings yet and must never widen the scan window.
     if (Number.isFinite(asked) && asked > nowMs) {
@@ -743,6 +759,10 @@ export class HistoryStore {
         : this.query.all(fromIso, nowIso);
     }
 
+    // Merge before sampling so the response keeps the same byte cap.
+    if (extra.rows.length) {
+      rows = rows.concat(extra.rows).sort((a, b) => a.capturedAt < b.capturedAt ? -1 : a.capturedAt > b.capturedAt ? 1 : 0);
+    }
     let spanHours;
     if (parsed.isAll) {
       if (rows.length >= 2) {
@@ -856,17 +876,16 @@ function createNoopHistoryStore(options = {}) {
     recent() {
       return [];
     },
-    queryHistory({ hours, range } = {}) {
+    queryHistory({ hours, range, provider, since, now = Date.now(), displayPoints = [] } = {}) {
       const parsed = parseHistoryWindow(hours, range);
+      const extra = displayHistory(displayPoints, parsed, provider?.trim(), Date.parse(since ?? ""), Number(now));
       return {
         hours: parsed.hours,
         range: parsed.range,
-        bucketSeconds: RAW_BUCKET_SECONDS,
-        truncated: false,
-        oldestCapturedAt: null,
+        ...applyHistoryDownsampling(extra.rows, parsed.hours ?? RAW_RETENTION_DAYS * 24),
+        oldestCapturedAt: extra.oldest,
         retentionMode,
         retentionDays,
-        points: [],
       };
     },
     balanceSpend() {

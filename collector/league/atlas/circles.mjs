@@ -269,7 +269,7 @@ export function manage(api){
   const {root,btn,el,div,select,modal,close,t,single,hero,table,standings,num,r,render,valid,circles}=api;
   const today=day(Date.now());
   const livePeriod=r.key===today || r.key===today.slice(0,7);
-  const autoHint=t('Joining shares your alias and exact Token totals from this device’s Overview for today and this month (UTC). No daily history or breakdowns are shared automatically.','创建或加入后，圈内成员能看到你的化名，以及本机总览中今天和本月的 Token 总数（UTC）。不会自动分享每日历史或分类明细。');
+  const autoHint=t('Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.','创建或加入后，圈内成员能看到你的化名，以及今天和本月的 Token 总数（UTC，含已同步用量）。不会自动分享每日历史或分类明细。');
   let {stats,partial}=api;
   let refreshScore;
   api.updateLocal=(next,incomplete)=>{
@@ -673,13 +673,13 @@ export function manage(api){
       }else if(info.limited){
         const prog=div(board,'circle-progress');
         const pline=div(prog,'line');
-        el(pline,'strong',live && info.minimum===2?(info.members===1?t('Invite a friend to start comparing.','邀请一位好友，就能开始比较用量。'):ownTotal===null?t('Waiting for your usage','等待你的本机用量'):t('Waiting for another member’s usage','等待其他成员的用量')):t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
+        el(pline,'strong',live && info.minimum===2?(info.members===1?t('Invite a friend to start comparing.','邀请一位好友，就能开始比较用量。'):ownTotal===null?t('Waiting for your usage','等待你的用量'):t('Waiting for another member’s usage','等待其他成员的用量')):t('Results unlock at ','公布门槛 ')+info.minimum+t(' scores.',' 份成绩。'));
         // A service that has not been updated yet does not say how many scores it holds.
         if(info.size!==undefined){
           el(pline,'small',info.size+' / '+info.minimum);
           const m=el(prog,'meter');m.max=info.minimum;m.value=info.size;
           if(live){
-            if(ownTotal!==null)el(prog,'small',t('Your local total','你的本机总量')+' · '+num(ownTotal)+' Tokens');
+            if(ownTotal!==null)el(prog,'small',t('Your total','你的总用量')+' · '+num(ownTotal)+' Tokens');
           }else el(prog,'small',info.thousands?t('Your score has arrived · ','你的成绩已收到 · ')+num(info.thousands*1000):t('No score from you for this period yet.','你还没有提交本期成绩。'));
         }
         if(id!=='open' && info.scoreMinimum===2 && info.minimum===3){

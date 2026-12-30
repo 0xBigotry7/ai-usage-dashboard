@@ -4,26 +4,38 @@
 
 Each computer reads its own local subscriptions. Use one BurnRings account on both computers. The default sync service is `https://league-api.sailinglabs.ai`. You can also run your own Worker.
 
-1. On the first Mac, choose Cloud Sync and sign in. For a recovery-code account, save the code somewhere private. You only see it once.
-2. To share quota cards, opt in to hourly quota snapshots and sync once. Review the outbound preview before sending. The first request includes the device label, so use a generic label.
-3. On the second computer, sign in with the same provider account or link with the same handle and recovery code. Enable quota snapshots here too. Sync both machines after they have collected local readings.
-4. Check the usage page for cards marked **Cloud Sync** with the other device's label and a short suffix. Automatic sync runs every 15 minutes when enabled. Publishing on Open League is a separate choice and is off by default.
+1. Choose Cloud Sync and sign in to the same BurnRings account on both Macs. Use a generic device label. For a recovery-code account, save the code somewhere private and use it to link the second Mac.
+2. New connections automatically sync eligible daily token counters after local collection, then every 15 minutes while the app runs. You can leave the window closed. Previous manual-only settings survive upgrades. **Sync now** also works with background sync off.
+3. To see quota cards, enable hourly quota snapshots on both devices. Check Overview for the other device's label and a short suffix. Public leaderboard publication stays off unless you enable it separately.
 
 This path uses no private dashboard URL, view code, fleet secret, shared folders, or remote shell. Provider logins remain on their original devices. An online device cannot refresh an offline computer's account.
 
 ### What the cards mean
 
 - Quotas are hourly snapshots. The displayed time is the start of the sample's UTC hour. A reset that has passed, a sample at least 24 hours old, or a device absent from the last linked-device list suppresses the corresponding card or window. The collector keeps the most recent sample for each window.
-- Local and remote cards stay separate. BurnRings never adds percentages across machines. A subscription used on two computers can appear twice. Only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
+- BurnRings compares quota snapshots on the receiving device. It can hide a likely duplicate when the primary local reading covers all active remote windows, the reset times agree and the remote hour is no newer. A weekly limit alone needs two distinct matching usage levels in different UTC hours in the current cycle. For paired rolling windows, both current percentages must match in the same hour and pool. Only nonzero, non-exhausted matches with sub-minute reset precision count. A drop across hours within a cycle prevents folding. A shared device label, provider or plan alone is insufficient.
+- This check is a heuristic. Sync does not send provider usernames. When a match is uncertain, a remote balance is present or the local source is unavailable, remote cards remain visible. Matching only changes the display. Hourly history stays separate and percentages are never added.
+- Only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
 - Only samples recorded as local by the upgraded collector are eligible. Pre-upgrade rows, manual readings, imported or hosted snapshots and remote agent cards are excluded. After upgrading, collect a new local reading before syncing.
-- Remote cards are added at display time. They do not feed local history, spend estimates or further uploads. A server running older software may only return one sample across all machines for a given provider, window and hour. Upgrade the Worker for separate cards.
-- Daily token totals come only from validated BurnBoard checkpoints for enabled, current primary log folders. Old roots, additional accounts and backup files are excluded. A computer with no retained scans can share quota snapshots without uploading any daily rows. Distinct sessions are added and mirrored sessions are deduplicated.
+- If an older hosted dashboard is also configured, its default quota card can fill an absent local slot. An automatic hosted card with every reset in the past and a reading at least 24 hours old no longer does so. Explicitly enabled or split accounts and balances are preserved.
+- On Mac, remote cards show available hourly history. The collector joins daily rows to the device that supplied the winning count. Priced rows can show an API cost estimate for UTC dates. Set a monthly price on this Mac for that specific card to estimate payback. Missing counters or incomplete pricing cannot establish a payback ratio. The app keeps these views separate from local billing, stored history and outbound sync. A server running older software may only return one sample across all machines for a given provider, window and hour. Upgrade the Worker for separate cards.
+- Sync reuses the current UTC month of Overview session counters for enabled primary local sources. Codex, Claude Code, Kimi, Antigravity, OpenCode, Gemini CLI, Qwen Code and Command Code are supported. Optional saved BurnBoard checkpoints can supply older days. Previous log directories, split or extra accounts, imported reports, backups and cloud cards stay out of outgoing counters. Confirmed daily sessions are sent again only for larger counts or richer breakdowns. The inspector on a running collector uses its available Overview snapshot. The standalone offline preview only has saved files.
+- **My usage**, trial ranks and automatic circle scores combine local counters with eligible synced rows. After an upgrade, the next pull identifies the device for each winning row. The report labels periods with remote contributions. A daily session digest is scoped to your sync account. For a matching UTC date, source, model bucket and digest, the larger count wins. Different sessions add up even under one provider login. Renaming a copied session can prevent matching. Local imports are separate. A missing or expired cloud session falls back to the local report.
+
+### A linked device shows quota but no tokens
+
+Check **Sync & Privacy → Linked devices**. Activity can reflect a quota
+update alone. The token date comes from uploaded daily counters. Update the
+sending device to a build with automatic Overview sync. Check that its
+Overview has usage from a supported primary tool and background sync is on.
+A quota percentage alone cannot establish a token count. BurnBoard history
+can stay off. The receiving Mac picks up counters on its next sync.
 
 ## Privacy controls
 
 On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to cloud mode requires choosing these options again. The collector checks its policy before each request, including background jobs. Choosing a cloud provider can request available login methods before sign-in.
 
-On the command line, `npx burnrings inspect-outbound` previews the default next push. Use `--json` to inspect each batch's size and row counts. The preview shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
+On the command line, `npx burnrings inspect-outbound` previews the next push from available data. Use `--json` to inspect each batch's size and row counts. The preview shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
 
 Enabling automatic ranking publication on a connected Mac saves the choice
 and starts a sync immediately. It can publish the rounded account total on

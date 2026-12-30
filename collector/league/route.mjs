@@ -7,7 +7,8 @@ import {
 import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
-import { createHash } from 'node:crypto';
+import { dailySessionKey, readCombinedInput } from './combined.mjs';
+import { addCounts, finishCounts } from './month.mjs';
 import { readFile } from 'node:fs/promises';
 import { STATUS_CODES } from 'node:http';
 import {
@@ -39,16 +40,10 @@ export async function scan(source, env, now = Date.now(), history = false, {
       // The readers of cli-log-parsers.mjs describe each reply here.
       if (only && !only(last)) return;
       const model = reportModel(raw);
-      onUsage?.(session, ms, model, total);
+      onUsage?.(session, ms, model, total, utcKey, cache, output, write, reasoning);
       if (ms < since) return;
       const date = calendar(ms);
-      // AGY stores only a digest of a response ID. Preserve the original
-      // UTC fingerprint so an upgrade still merges with saved daily counts.
-      const key = source === 'antigravity' && calendar === day && /^[a-f0-9]{32}$/.test(utcKey)
-        ? utcKey : createHash('sha256')
-        .update([source, date, session].join('/'))
-        .digest('hex')
-        .slice(0, 32);
+      const key = dailySessionKey(source, date, session, calendar === day ? utcKey : undefined);
       const id = key + model;
       const row = rows.get(id) ?? {
         date,
@@ -60,15 +55,8 @@ export async function scan(source, env, now = Date.now(), history = false, {
         output: 0,
         write: 0,
       };
-      if (output !== null && Number.isSafeInteger(reasoning) && reasoning>=0 && reasoning<=output)
-        row.reasoning=(row.reasoning??0)+reasoning;
       if (source === 'codex') row.check = recordTurnCheck(row.check, total, last, reset);
-      row.total += total;
-      row.cache =
-        cache === null || row.cache === null ? null : row.cache + cache;
-      row.output =
-        output === null || row.output === null ? null : row.output + output;
-      row.write += write;
+      addCounts(row, total, cache, output, write, reasoning);
       rows.set(id, row);
     },
   };
@@ -82,18 +70,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
   else if (EXTRA_CLI_SOURCE_IDS.includes(source))
     await scanExtraCliLogs(source, env, now, league);
   else throw Error('Unsupported source');
-  for (const row of rows.values()) {
-    // Reasoning is a part of the output. Once one turn leaves its output out,
-    // the row has no output to be a part of, and merge() refuses such a row,
-    // which used to fail the whole scan.
-    if (row.output === null) delete row.reasoning;
-    if ((row.cache ?? 0) + (row.output ?? 0) + row.write > row.total) {
-      row.cache = null;
-      row.output = null;
-      row.write = 0;
-      delete row.reasoning;
-    }
-  }
+  for (const row of rows.values()) finishCounts(row);
   return merge(
     [{ version: 1, rows: [...rows.values()], partial: league.partial }],
     Date.parse(calendar(now)),
@@ -134,6 +111,14 @@ function selectionOf(header) {
 let turn = Promise.resolve();
 const viewedNames=new Set();
 const viewedAvatars=new Set();
+// Allow profile and avatar clicks across one complete board, including its
+// first page. Only keep references returned by the public feed.
+function rememberViewed(set, value) {
+  if (!value) return;
+  set.delete(value);
+  if (set.size >= 20000) set.delete(set.values().next().value);
+  set.add(value);
+}
 const githubAvatarId=url=>typeof url==='string'?(/^https:\/\/avatars\.githubusercontent\.com\/u\/(\d{1,16})(?:\?|$)/.exec(url)?.[1]??null):null;
 // Tokscale's answers are another party's data. The page gets a field only in
 // the type it draws: anything else is left out as null, which it shows as absent.
@@ -228,7 +213,7 @@ async function handle(req) {
     return undefined;
   }
 }
-export async function serveLeague(req, res, url, { board = tokScale, get = fetch, overview } = {}) {
+export async function serveLeague(req, res, url, { board = tokScale, get = fetch, overview, combined } = {}) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -285,7 +270,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   const avatar = /^avatar\/(\d{1,16})$/.exec(path);
   const profile = /^profile\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
   const tok = /^tokscale\/(status|on|off|refresh|world-on|world-off|me)$/.exec(path);
-  if (!tok && !page && !avatar && !profile && path !== 'overview' && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
+  if (!tok && !page && !avatar && !profile && path !== 'overview' && path !== 'combined' && path !== 'discover' && path !== 'preview' && !Object.keys(sources).some(id => path === 'scan/' + id)) return fail(404);
   if (req.method !== 'POST') return fail(405, { Allow: 'POST' });
   // The dashboard's League switch is outside this page's origin, and stopping
   // the downloads is the one thing it may ask for.
@@ -301,10 +286,25 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   )
     return fail(403);
   if (!feeds && (avatar || page || profile || (tok && !['status', 'off', 'world-off'].includes(tok[1])))) return fail(403);
+  if (path === 'combined') {
+    if (!cloud || !combined) return fail(403);
+    const input = await readCombinedInput(req).catch(() => undefined);
+    if (!input) return fail(400);
+    const result = await combined(input);
+    if (!networkPolicy().cloud) return fail(403);
+    if (!result) {
+      res.writeHead(204);
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(result));
+  }
   if (path === 'overview') {
     if (!cloud) return fail(403);
-    // No paths, scans, provider requests, saved history or imported rows.
-    const snapshot = overview?.();
+    // The collector supplies this snapshot. No user-provided or imported
+    // rows from the display endpoint may enter live scores.
+    const snapshot = await overview?.();
+    if (!networkPolicy().cloud) return fail(403);
     if (!snapshot) {
       res.writeHead(204);
       return res.end();
@@ -378,12 +378,14 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       const list=[];
       for(const u of users){
         if(!u||typeof u!=='object'||!validName(u.username)||count(u.totalTokens)===null)return fail(502);
-        list.push({username:u.username,totalTokens:u.totalTokens,
+        const avatarId=githubAvatarId(u.avatarUrl);
+        list.push({username:u.username,totalTokens:u.totalTokens,...(avatarId ? {avatarId} : {}),
           ...(amount(u.totalCost)!==null ? {totalCost:u.totalCost} : {})});
       }
-      for(const {username} of list){
-        if(viewedNames.size>=1000)viewedNames.delete(viewedNames.values().next().value);
-        viewedNames.add(username);
+      if (!(await board.command('status')).enabled) return fail(403);
+      for(const {username,avatarId} of list){
+        rememberViewed(viewedNames, username);
+        rememberViewed(viewedAvatars, avatarId);
       }
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify({users:list,pagination:{page:at,limit,totalUsers,totalPages},period,sortBy}));
@@ -419,10 +421,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
       }
       const cleanContributions = contributions.slice(0, 5000).map(cleanContribution).filter(Boolean);
       const avatarId = githubAvatarId(user?.avatarUrl);
-      if (avatarId) {
-        if (viewedAvatars.size >= 1000) viewedAvatars.delete(viewedAvatars.values().next().value);
-        viewedAvatars.add(avatarId);
-      }
+      rememberViewed(viewedAvatars, avatarId);
       let devices = [];
       if (devicesResp?.ok) {
         try {
@@ -498,6 +497,10 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
         words.push(name);
       }
       const state = await board.command(...words);
+      if (tok[1] === 'off') {
+        viewedNames.clear();
+        viewedAvatars.clear();
+      }
       res.writeHead(200, { 'Content-Type':'application/json' });
       res.end(JSON.stringify(state));
     } catch { fail(500); }

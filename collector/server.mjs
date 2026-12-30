@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { connect } from "node:net";
 import { hostname } from "node:os";
-import { collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
+import { awaitingLocalReading, collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
 import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
@@ -103,6 +103,10 @@ const cloudSync = createCloudSyncClient({
   env: process.env,
   fetchImpl: wrapCloudSyncFetch(),
   canUseCloud: () => networkPolicy().cloud,
+  prepareOverview: async (now) => {
+    if (desktop) await readLocalMonth(now);
+  },
+  readOverviewRows: (settings, env, now) => readMonth.syncRows(settings, env, now),
 });
 const toolUpdates = createToolUpdates();
 const fleetStore = createFleetHubStore({ syncSessionTitles: false });
@@ -501,9 +505,13 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
 function currentCards(local, prefs) {
   return accountCards(
     local,
-    cloudRead.providers.filter(
-      (provider) => sourceConfiguration(splitAccountId(provider.id).base, prefs, process.env).mode !== "off",
-    ),
+    cloudRead.providers.filter(provider => {
+      const { base, key } = splitAccountId(provider.id);
+      if (sourceConfiguration(base, prefs, process.env).mode === "off") return false;
+      // A hosted fallback arriving first must not impersonate the still
+      // pending local account. Separate remote slots never compete for it.
+      return !firstRound || key || prefs?.sources?.[base]?.separateAccounts || !awaitingLocalReading(base);
+    }),
     prefs,
   );
 }
@@ -628,11 +636,13 @@ async function refresh({ forceLocal = false } = {}) {
     );
     // The three-second publication deadline does not end the first scan.
     if (firstRound) void settled.then(() => { firstRound = false; });
-    // A menu-bar-only session may have no cost tile polling. Use the same
-    // per-source promises after a normal round, only while circles are active.
+    // Arm the first sync after local collection, including menu-bar-only
+    // launches. Sync, circles and the cost tile share the same month reader.
     const settings = desktop;
     void settled.then((ok) => {
-      if (ok && desktop === settings && readMonth.requested() && networkPolicy().cloud) {
+      if (!ok || desktop !== settings || stopping) return;
+      cloudSync.startAutoSync();
+      if (readMonth.requested() && networkPolicy().cloud) {
         void readLocalMonth(Date.now()).catch(() => {});
       }
     });
@@ -790,6 +800,7 @@ const server = createServer(async (request, response) => {
   if (await handleOutboundInspectorRequest(request, response, {
     env: process.env,
     getCloudSyncStatus: () => cloudSync.getStatus(),
+    readOverviewRows: networkPolicy().cloud ? readMonth.syncRows : null,
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;
@@ -832,7 +843,10 @@ const server = createServer(async (request, response) => {
   const method = request.method === "HEAD" ? "GET" : request.method;
   try {
     if (url.pathname === "/league" || url.pathname.startsWith("/league/")) {
-      await serveLeague(request, response, url, { overview: readMonth.overview });
+      await serveLeague(request, response, url, {
+        combined: cloudSync.readCombinedLeague,
+        overview: () => readMonth.combinedOverview(cloudSync.readCombinedLeague),
+      });
       return;
     }
     if (url.pathname === "/muse" && (method === "GET" || method === "POST")) {
@@ -929,12 +943,20 @@ const server = createServer(async (request, response) => {
     }
     if (method === "GET" && url.pathname === "/api/history") {
       const now = new Date();
+      const includeCloud = url.searchParams.get("includeCloud") === "1";
+      if (includeCloud && isDesktopOnlyViolation(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const displayPoints = includeCloud && desktop && networkPolicy().cloud
+        ? await cloudSync.remoteHistoryPoints(latest.providers, now.getTime(), desktop) : [];
       const result = history
         ? history.queryHistory({
             hours: url.searchParams.get("hours"),
             range: url.searchParams.get("range"),
             since: url.searchParams.get("since"),
             provider: url.searchParams.get("provider"),
+            displayPoints: displayPoints.length && networkPolicy().cloud ? displayPoints : [],
             now,
           })
         : {
@@ -1248,7 +1270,6 @@ server.listen(PORT, HOST, () => {
   if (process.env.USAGE_HUB_LEAGUE_RETAIN === "1") {
     leagueCheckpoint = scheduleLeagueHistoryCheckpoint({ scan, env: process.env });
   }
-  cloudSync.startAutoSync();
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();

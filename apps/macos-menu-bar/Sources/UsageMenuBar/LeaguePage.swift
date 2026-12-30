@@ -2,7 +2,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct LeagueRow: Decodable {
+struct LeagueRow: Codable, Sendable {
     let date, source, model: String
     let total: Int
     let cache: Int?
@@ -14,7 +14,7 @@ struct LeagueRow: Decodable {
     var key: String?
 }
 
-struct LeagueReport: Decodable {
+struct LeagueReport: Decodable, Sendable {
     var retainedDates: [String]? = []
     var rows: [LeagueRow] = []
     var partial = false
@@ -111,6 +111,39 @@ enum LeagueReader {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         return URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
+    }
+
+    // Resolve mirrored sessions in the loopback collector. Its account-scoped
+    // identifiers never need to reach WebKit, the export or the original scan.
+    static func combinedRequest(rows: [LeagueRow], all: Bool) throws -> URLRequest {
+        struct Input: Encodable { let rows: [LeagueRow]; let all: Bool }
+        var request = URLRequest(url: URL(string: origin + "/league/combined")!, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.allHTTPHeaderFields = ["Origin": origin, "X-League-Local": "scan", "Content-Type": "application/json"]
+        let local = rows.map { row in
+            var copy = row
+            copy.device = nil
+            copy.observed = nil
+            return copy
+        }
+        request.httpBody = try JSONEncoder().encode(Input(rows: local, all: all))
+        return request
+    }
+
+    static func combined(_ local: LeagueReport, all: Bool) async throws -> LeagueReport? {
+        guard (local.imports ?? 0) == 0, local.rows.allSatisfy({ $0.device == nil || $0.device == "local" }) else { return nil }
+        let request = try combinedRequest(rows: local.rows, all: all)
+        let session = localSession()
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let result = try JSONDecoder().decode(LeagueReport.self, from: data)
+        guard result.version == 1, result.rows.contains(where: { $0.device == "cloud" }) else { return nil }
+        var projected = local
+        projected.rows = result.rows
+        projected.partial = local.partial || result.partial
+        projected.lastScan = local.lastScan ?? Date()
+        return projected
     }
 
     static var discoveryRequest: URLRequest {
@@ -1114,6 +1147,26 @@ struct LeaguePage: View {
     @State private var confirmErase = false
     @State private var windowID = UUID()
     @Binding var report: LeagueReport
+    @ObservedObject private var sync = CloudSyncClient.shared
+    @State private var combined: LeagueReport?
+    @State private var combinedID: ProjectionID?
+    @State private var displayRevision = UUID()
+
+    private struct ProjectionID: Equatable {
+        let scan: UUID
+        let enabled: Bool
+        let device: String?
+        let synced: String?
+        let all: Bool
+    }
+
+    private var projectionID: ProjectionID {
+        ProjectionID(scan: revision, enabled: !stopped && privacyMode == PrivacyNetworkMode.cloudSync.rawValue &&
+                     phase == .idle && (report.imports ?? 0) == 0 && !ProcessInfo.processInfo.arguments.contains("--demo"),
+                     device: sync.status.connected ? sync.status.deviceId : nil, synced: sync.status.lastSyncedAt, all: fullHistory)
+    }
+
+    private var displayed: LeagueReport { combinedID == projectionID ? combined ?? report : report }
     var initialTab = "boards"
     var background: CircleBackground?
     @State private var classic = false
@@ -1183,7 +1236,7 @@ struct LeaguePage: View {
     private var busy: Bool { phase.busy || (phase == .opening && discovered == nil) }
 
     private var readStatus: LeagueReadStatus {
-        LeagueReadStatus(phase: phase, report: report, sources: discovered == nil ? [] : selected,
+        LeagueReadStatus(phase: phase, report: displayed, sources: discovered == nil ? [] : selected,
                          retain: retain, all: fullHistory, card: card,
                          discovering: discovered == nil && !Self.decodeSources(savedSources).isEmpty)
     }
@@ -1212,8 +1265,8 @@ struct LeaguePage: View {
             if classic {
                 ScrollView { reportBody.padding(14) }
             } else {
-                LeagueExplorer(report:report,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card,
-                               revision:revision,status:readStatus,previewRows:previewRows,openReading:{ showSources=true },
+                LeagueExplorer(report:displayed,language:AppLanguage.current.rawValue,tab:card == nil ? initialTab : "tracker",card:card,
+                               revision:combinedID == projectionID && combined != nil ? displayRevision : revision,status:readStatus,previewRows:previewRows,openReading:{ showSources=true },
                                circleEnabled: !stopped && privacyMode == PrivacyNetworkMode.cloudSync.rawValue)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
@@ -1221,6 +1274,29 @@ struct LeaguePage: View {
         .disclosureGroupStyle(WholeLineDisclosure())
         .onChange(of: card, initial: true) { _, value in
             background?.shareCard(windowID, open: value != nil)
+        }
+        .task(id: projectionID) {
+            let key = projectionID
+            guard key.enabled else {
+                combined = nil
+                combinedID = nil
+                return
+            }
+            // A sync may finish while this window stays open. Only a new
+            // local scan or changed sync stamp needs another merge.
+            if !sync.isLoading && (!sync.hasLoadedStatus || !sync.status.connected) { await sync.refreshStatus() }
+            guard !Task.isCancelled, key == projectionID else { return }
+            if sync.status.connected {
+                let next = try? await LeagueReader.combined(report, all: key.all)
+                guard !Task.isCancelled, key == projectionID else { return }
+                combined = next
+                combinedID = key
+                displayRevision = UUID()
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                if !sync.isLoading { await sync.refreshStatus() }
+            }
         }
         .task {
             guard phase == .opening else { return }
@@ -1249,6 +1325,7 @@ struct LeaguePage: View {
     }
 
     @ViewBuilder private var reportBody: some View {
+        let report = displayed
         let rows = report.rows.filter { $0.date.hasPrefix(period) }
         let total = rows.reduce(0) { $0 + $1.total }
         let groups = Dictionary(grouping: rows) { models ? $0.model : (LeagueReader.labels[$0.source] ?? $0.source) }
@@ -1308,6 +1385,11 @@ struct LeaguePage: View {
                 }.disabled(busy)
             }
             Toggle(tr("Keep daily counters and hashed session keys on this Mac"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
+            if privacyMode == PrivacyNetworkMode.cloudSync.rawValue {
+                Text(tr("Cloud Sync uses Overview totals even if you don’t save this extra history."))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button(tr("Delete saved history for selected tools…")) { confirmErase = true }
                 .disabled(selected.isEmpty || busy)
                 .confirmationDialog(tr("Delete selected BurnBoard history and backup? Original logs are untouched."),isPresented:$confirmErase,titleVisibility:.visible) {

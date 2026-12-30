@@ -8,7 +8,18 @@ function separates(id, desktop) {
   return supported.has(id) && desktop?.sources?.[id]?.separateAccounts === true;
 }
 
-export function accountCards(local, remote, desktop) {
+// A hosted snapshot can outlive its last quota cycle by months. Do not let
+// it take over the default card when an empty auto-detected tool is hidden.
+// Keep grace for a delayed refresh, any live limit and non-quota readings.
+function expiredHostedQuota(provider, now) {
+  return provider.sourceKind === "remote_snapshot" && provider.state === "ready" &&
+    !provider.balance && provider.billing !== "prepaid" &&
+    Date.parse(provider.updatedAt) <= now - 86_400_000 &&
+    Array.isArray(provider.windows) && provider.windows.length > 0 &&
+    provider.windows.every(window => Date.parse(window?.resetsAt) <= now);
+}
+
+export function accountCards(local, remote, desktop, now = Date.now()) {
   const cards = new Map();
   function add(provider, slot) {
     const id = provider?.id;
@@ -17,8 +28,11 @@ export function accountCards(local, remote, desktop) {
     const owner = accountOwner(base);
     const config = desktop?.sources?.[base];
     if (config?.mode === "off" || desktop?.sources?.[owner]?.mode === "off") return;
+    const split = !key && separates(base, desktop);
+    if (slot === "remote" && !key && !split && config?.mode !== "on" &&
+        !config?.alias && expiredHostedQuota(provider, now)) return;
     let card = provider;
-    if (!key && separates(base, desktop)) {
+    if (split) {
       const alias = value => typeof value === "string"
         ? value.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, " ").trim().replace(/\s+/g, " ").slice(0, 18)
         : "";

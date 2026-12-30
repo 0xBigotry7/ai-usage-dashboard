@@ -127,7 +127,7 @@ struct ResetCalendarPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 ResetTimeline(now: now, points: points, selection: $focusedPoint, period: $period, wide: wide)
                 if period.weekly {
-                    ResetPlatformPanel(feed: feed, providers: store.providers, notices: notices,
+                    ResetPlatformPanel(feed: feed, providers: store.presentedProviders, notices: notices,
                                        events: loaded && !unavailable ? cycleEvents : nil, now: now,
                                        stopped: store.collectionStopped, wide: wide,
                                        openSyncSettings: openSyncSettings)
@@ -191,7 +191,7 @@ struct ResetCalendarPage: View {
 
     private func accountTimes(_ now: Date) -> [UpcomingReset] {
         guard !store.collectionStopped else { return [] }
-        return store.providers.filter { !$0.isDegraded && !$0.isPrepaid }.flatMap { provider in
+        return store.presentedProviders.filter { !$0.isDegraded && !$0.isPrepaid }.flatMap { provider in
             provider.windows.compactMap { window -> UpcomingReset? in
                 guard let date = parseISO8601(window.resetsAt), date > now, window.usedPercent != nil else { return nil }
                 return UpcomingReset(provider: provider, window: window, date: date)
@@ -272,7 +272,7 @@ struct ResetCalendarPage: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(item.provider.resetAccountName), \(meter), \(tr("%@ remaining", formatPercent(window.remainingPercent))), \(localizedShortDuration(item.date.timeIntervalSince(now))), \(resetDateTime(item.date))")
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(cycle ?? (item.provider.name + " · " + meter + " · " + resetDateTime(item.date)))
+        .help(cycle ?? (item.provider.cardTitle + " · " + meter + " · " + resetDateTime(item.date)))
     }
 
     private var cycleEvents: [ResetEvent] {
@@ -317,7 +317,7 @@ struct ResetCalendarPage: View {
                     let rows = filtered.prefix(allHistory || selected != nil ? filtered.count : 5)
                     VStack(spacing: 0) {
                         ForEach(rows) { event in
-                            if let provider = store.providers.first(where: { $0.id == event.providerId }) {
+                            if let provider = store.presentedProviders.first(where: { $0.id == event.providerId }) {
                                 if event.id != filtered.first?.id { Divider().opacity(0.55).padding(.leading, 44) }
                                 eventRow(event, provider: provider)
                             }

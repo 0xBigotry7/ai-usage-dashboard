@@ -580,53 +580,114 @@ struct AlertThresholdStepper: View {
     }
 }
 
-// The cards in the order they are shown, one line for each source: its
-// accounts are one stack of cards and move together.
+// One row per actual account, including the cards behind the front card.
+// Drafts stay keyed by ID while a refresh inserts or removes other accounts.
 struct CardOrderList: View {
-    let providers: [UsageProvider]
+    @ObservedObject var store: UsageStore
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
     @State private var landing: Landing?
+    @State private var editing: String?
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let lineHeight: CGFloat = 34
+    private let lineHeight: CGFloat = 50
 
     var body: some View {
-        let stacks = cardStacks(inKeptOrder(providers, cardOrder))
+        let cards = inKeptOrder(store.cardProviders, cardOrder, accountsTogether: true)
+        let ids = cards.map(\.id)
         VStack(spacing: 0) {
-            ForEach(stacks) { stack in
-                let provider = stack.cards[0]
-                HStack(spacing: 9) {
-                    // A size up from the cards' dots, for the larger names here.
-                    GripDots(dot: 2.1, gap: 1.9).foregroundStyle(.tertiary)
-                    GlassLogo(provider: provider, size: 22)
-                    Text(stack.cards.count == 1 ? provider.nameBesideMark : provider.plainName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(stack.cards.count == 1 ? provider.plan ?? "" : tr("%d accounts", stack.cards.count))
-                        .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
-                        .lineLimit(1)
+            ForEach(cards) { provider in
+                HStack(spacing: 10) {
+                    GripDots(dot: 2.1, gap: 1.9)
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 22)
+                        .accessibilityElement()
+                        .accessibilityLabel(provider.cardTitle)
+                        .accessibilityHint(tr("Drag to move this card"))
+                        .accessibilityAction(named: tr("Move up")) { move(provider, by: -1, in: cards) }
+                        .accessibilityAction(named: tr("Move down")) { move(provider, by: 1, in: cards) }
+                    GlassLogo(provider: provider, size: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if editing == provider.id {
+                            TextField(provider.name, text: $draft)
+                                .textFieldStyle(.roundedBorder)
+                                .focused($focused)
+                                .accessibilityLabel(tr("Rename %@", provider.name))
+                                .onSubmit { save(provider) }
+                                .onExitCommand { cancel() }
+                                .onAppear { focused = true }
+                                .onChange(of: draft) { _, value in
+                                    if value.count > CardNames.limit { draft = String(value.prefix(CardNames.limit)) }
+                                }
+                        } else {
+                            Text(provider.localCardName ?? provider.plainName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        Text(editing == provider.id ? tr("Clear to restore the original name.") : origin(provider))
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if editing == provider.id {
+                        tool("xmark", tr("Cancel")) { cancel() }
+                        tool("checkmark", tr("Save")) { save(provider) }.foregroundStyle(Color.accentColor)
+                    } else {
+                        tool("pencil", tr("Rename %@", provider.cardTitle)) {
+                            draft = provider.localCardName ?? ""
+                            editing = provider.id
+                        }
+                    }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: lineHeight)
-                .contentShape(Rectangle())
-                .modifier(LineMove(id: stack.id, order: stacks.map(\.id), lineHeight: lineHeight, landing: $landing) {
-                    cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
+                .modifier(LineMove(id: provider.id, order: ids, lineHeight: lineHeight, landing: $landing) {
+                    cardOrder = keptCardOrder($0, providers: cards, stored: cardOrder)
                 })
-                .accessibilityElement(children: .combine)
-                .accessibilityHint(tr("Drag to move this card"))
-                .accessibilityAction(named: tr("Move up")) { move(stack, by: -1, in: stacks) }
-                .accessibilityAction(named: tr("Move down")) { move(stack, by: 1, in: stacks) }
             }
         }
         .padding(.horizontal, -8)
+        .onChange(of: ids) { _, current in
+            if let editing, !current.contains(editing) { cancel() }
+        }
     }
 
-    // For VoiceOver, where a line can't be dragged.
-    private func move(_ stack: CardStackGroup, by steps: Int, in stacks: [CardStackGroup]) {
-        var order = stacks.map(\.id)
-        guard let from = order.firstIndex(of: stack.id), order.indices.contains(from + steps) else { return }
-        order.swapAt(from, from + steps)
-        cardOrder = keptOrder(ofStacks: order, in: stacks, stored: cardOrder)
+    private func origin(_ provider: UsageProvider) -> String {
+        let remote = provider.sourceKind == "remote_snapshot"
+        let source = remote ? tr("Cloud Sync") : tr("This Mac")
+        let original = provider.localCardName != nil ? provider.name : provider.accountAlias
+            ?? (provider.name != provider.plainName ? provider.name : nil)
+        return [source, original, provider.plan].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func tool(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private func save(_ provider: UsageProvider) {
+        store.cardNames.set(draft, for: provider.id)
+        cancel()
+    }
+
+    private func cancel() {
+        editing = nil
+        draft = ""
+    }
+
+    private func move(_ provider: UsageProvider, by steps: Int, in cards: [UsageProvider]) {
+        var ids = cards.map(\.id)
+        guard let from = ids.firstIndex(of: provider.id), ids.indices.contains(from + steps) else { return }
+        ids.swapAt(from, from + steps)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            cardOrder = keptCardOrder(ids, providers: cards, stored: cardOrder)
+        }
     }
 }
 
@@ -862,7 +923,7 @@ struct CloudSyncSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Not connected"))
                     .font(.system(size: 13, weight: .semibold))
-                Text(tr("Syncs sanitized daily totals and hourly quota history across devices."))
+                Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -957,6 +1018,15 @@ struct CloudSyncSettingsView: View {
                                         .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.18 : 0.12)))
                                 }
                                 Spacer(minLength: 8)
+                                if device.activeDays == 0 {
+                                    Text(tr("No synced tokens yet"))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                } else if let day = device.lastTokenDay {
+                                    Text(tr("Latest tokens · %@ UTC", day))
+                                        .font(.system(size: 10.5)).monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
                                 if let seen = device.lastSeenDate {
                                     Text(tr("Last seen %@", relativeDeviceTime(seen)))
                                         .font(.system(size: 10.5))
@@ -969,6 +1039,11 @@ struct CloudSyncSettingsView: View {
                         }
                     }
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+                    if status.devices.contains(where: { $0.activeDays == 0 }) {
+                        Text(tr("Update BurnRings on older devices. With background sync on, totals sync automatically once Overview shows token usage."))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -1779,7 +1854,7 @@ struct CloudSyncConnectSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 14)
 
-            Text(tr("Sync sanitized daily totals across Macs and join BurnBoard."))
+            Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

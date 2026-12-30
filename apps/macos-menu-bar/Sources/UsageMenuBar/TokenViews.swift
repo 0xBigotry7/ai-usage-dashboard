@@ -45,9 +45,10 @@ func countsTokensFromLocalLogs(_ provider: UsageProvider) -> Bool {
 
 // Why a source shows no tokens.
 func noTokensText(_ provider: UsageProvider) -> String {
-    countsTokensFromLocalLogs(provider)
-        ? tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", provider.name)
-        : tr("%@ reports only how much of each limit is used, not tokens.", provider.name)
+    if provider.isCloudCard { return tr("Quota synced. No recent token records from this device yet.") }
+    return countsTokensFromLocalLogs(provider)
+        ? tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", provider.cardTitle)
+        : tr("%@ reports only how much of each limit is used, not tokens.", provider.cardTitle)
 }
 
 // Active overview plans that have no recorded local token logs or official API
@@ -76,7 +77,7 @@ func tokenTableNote(plans: [UsageProvider], prepaid: [UsageProvider]) -> String?
     let unlogged = silent.filter(countsTokensFromLocalLogs)
     let percentOnly = silent.filter { !countsTokensFromLocalLogs($0) }
     func names(_ plans: [UsageProvider]) -> String {
-        plans.map(\.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
+        plans.map(\.cardTitle).formatted(.list(type: .and).locale(AppLanguage.current.locale))
     }
     var parts: [String] = []
     if !unlogged.isEmpty { parts.append(tr("No recent tokens in this Mac's logs: %@.", names(unlogged))) }
@@ -105,6 +106,7 @@ func tokenPeriodLabel(_ layer: TokenEstimate) -> String {
 func tokenBasisLabel(_ basis: String) -> String {
     switch basis {
     case "session_logs": return tr("Local logs")
+    case "synced_logs": return tr("Cloud Sync") + " · UTC"
     case "api_usage": return tr("Official API records")
     case "quota_percentage": return tr("Worked out from the limit")
     default: return tr("Other")
@@ -562,7 +564,7 @@ struct TokenUsagePage: View {
         let composition = tokenComposition(for: entries.map(\.layer))
         let estimated = entries.contains { $0.layer.estimated == true }
         let sourceCountText = entries.count == 1 ? tr("1 source") : tr("%d sources", entries.count)
-        let namesLine = entries.map(\.provider.name).formatted(.list(type: .and).locale(AppLanguage.current.locale))
+        let namesLine = entries.map(\.provider.cardTitle).formatted(.list(type: .and).locale(AppLanguage.current.locale))
         let isSelected = activeFilter == selectsFilter && !entries.isEmpty
         // Avoid repeating the full composition bar when this exact single source is
         // already expanded directly below in the breakdown section.
@@ -1082,7 +1084,7 @@ struct TokenUsagePage: View {
                                     withAnimation(.easeOut(duration: 0.14)) { hoveredShareId = next }
                                 }
                             }
-                            .help("\(share.provider.name) · \(formatPercent(share.fraction * 100)) · \(formatTokens(share.tokens))")
+                            .help("\(share.provider.cardTitle) · \(formatPercent(share.fraction * 100)) · \(formatTokens(share.tokens))")
                     }
                 }
                 .clipShape(Capsule())
@@ -1095,7 +1097,7 @@ struct TokenUsagePage: View {
                     let dimmed = hoveredShareId != nil && hoveredShareId != share.id
                     HStack(spacing: 6) {
                         Circle().fill(tint).frame(width: 7, height: 7)
-                        Text(share.provider.name)
+                        Text(share.provider.cardTitle)
                             .fontWeight(.medium)
                             .foregroundStyle(.primary)
                         Text(formatPercent(share.fraction * 100))

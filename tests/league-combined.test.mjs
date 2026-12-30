@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { test } from 'node:test';
+
+const now = Date.parse('2025-07-17T18:00Z');
+const today = '2025-07-17', yesterday = '2025-07-16';
+const accountId = 'fixture-account', here = 'a'.repeat(32), other = 'b'.repeat(32);
+const key = '0'.repeat(32);
+const local = {
+  date: today, source: 'codex', model: 'gpt-5', total: 100, cache: 40, output: 20, write: 0, key,
+  check: { base: 0, turns: 2, compared: 2, missing: 0, different: 0, resets: 0 },
+};
+
+// Keep the managed desktop policy and every path used by the readers inside
+// a fixture. No account registration, connected service or real CLI needed.
+const home = await mkdtemp(join(tmpdir(), 'br-combined-'));
+const previous = { HOME: process.env.HOME, USAGE_HUB_DESKTOP: process.env.USAGE_HUB_DESKTOP };
+process.env.HOME = home;
+process.env.USAGE_HUB_DESKTOP = '1';
+const hub = join(home, '.usage-hub');
+await mkdir(hub);
+const policy = mode => writeFile(join(hub, 'network-policy.json'), JSON.stringify({ version: 1, mode }));
+await policy('cloudSync');
+const { serveLeague } = await import('../collector/league/route.mjs');
+const { createMonthReader } = await import('../collector/league/month.mjs');
+const { dailySessionKey } = await import('../collector/league/combined.mjs');
+const { buildSyncPushPlan, createCloudSyncClient, sanitizeDailyUsageRow } = await import('../collector/cloud-sync.mjs');
+const { OPENCODE_GO_TOKENS } = await import('../collector/shared.mjs');
+test.after(async () => {
+  for (const [name, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await rm(home, { recursive: true, force: true });
+});
+
+function remote(overrides = {}, deviceId = other) {
+  return { ...sanitizeDailyUsageRow({ ...local, ...overrides }, accountId, now), deviceId };
+}
+
+async function fixture(cloudRows, overrides = {}) {
+  const folder = await mkdtemp(join(home, 'settings-'));
+  const env = { HOME: folder };
+  const stateFile = join(folder, 'sync.json');
+  const state = {
+    enabled: true, deviceId: here, accountId, sessionToken: 'fixture-token',
+    devices: [{ id: here }, { id: other, label: 'should not appear' }],
+    lastSyncAt: new Date(now).toISOString(), cloudRows, ...overrides,
+  };
+  const save = () => writeFile(stateFile, JSON.stringify(state));
+  await save();
+  const desktop = join(folder, '.usage-hub', 'desktop-connections.json');
+  await mkdir(join(folder, '.usage-hub'));
+  let cloud = true;
+  const client = createCloudSyncClient({
+    env, stateFile, now: () => now, canUseCloud: () => cloud, fetchImpl: () => assert.fail('unexpected network'),
+  });
+  return { client, combined: client.readCombinedLeague, env, state, stateFile, save, desktop, disable: () => { cloud = false; } };
+}
+
+async function request(handlers, body, path = 'combined', options = {}) {
+  const url = new URL('http://127.0.0.1:4317/league/' + path);
+  const req = Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
+  req.method = options.method ?? 'POST';
+  req.socket = { remoteAddress: options.address ?? '127.0.0.1' };
+  req.headers = { origin: url.origin, 'x-league-local': 'scan', 'content-type': 'application/json', ...options.headers };
+  const res = { setHeader() {}, writeHead(code) { this.code = code; }, end(data) { this.body = data && JSON.parse(data); } };
+  await serveLeague(req, res, url, handlers);
+  return { code: res.code, body: res.body };
+}
+
+test('combined report keeps the larger mirror, local ties, independent sessions, tools and model splits', async () => {
+  const mirror = remote({ total: 120, reasoning: 4 });
+  const second = remote({ key: '1'.repeat(32), total: 300 });
+  const model = remote({ model: 'gpt-5-mini', total: 240 });
+  const earlier = remote({ date: yesterday, total: 200 });
+  const unique = { ...local, key: '2'.repeat(32) };
+  const grok = { source: 'grok', date: today, model: 'grok-code-fast-1', total: 56, key, cache: null, output: null, write: 0 };
+  const handlers = await fixture([mirror, remote(), second, second, model, earlier, remote(unique),
+    remote({ ...unique, total: 999 }, here), remote({ total: 900 }, 'f'.repeat(32)),
+    { ...second, sessionHash: 'invalid' }, { ...mirror, deviceId: undefined, totalTokens: 850 }]);
+  const before = await readFile(handlers.stateFile, 'utf8');
+  const { code, body } = await request(handlers, { rows: [local, grok, unique, local] });
+  assert.equal(code, 200);
+  assert.equal(body.combined, true);
+  assert.equal(body.lastSyncAt, new Date(now).toISOString());
+  assert.deepEqual(body.rows.filter(row => !row.device), [grok, unique]);
+  const cloud = body.rows.filter(row => row.device === 'cloud');
+  assert.deepEqual(cloud.map(row => row.total).sort((a, b) => a - b), [120, 200, 240, 300]);
+  assert.deepEqual(cloud.find(row => row.total === 120), {
+    date: today, source: 'codex', model: 'gpt-5', total: 120, cache: 40, output: 20, write: 0, reasoning: 4, device: 'cloud',
+  });
+  for (const secret of [here, other, accountId, 'should not appear', 'fixture-token', mirror.sessionHash, second.sessionHash]) {
+    assert.equal(JSON.stringify(body).includes(secret), false);
+  }
+  assert.equal(await readFile(handlers.stateFile, 'utf8'), before);
+  const plan = await buildSyncPushPlan({
+    env: handlers.env, accountId, now, readLocalLeagueRows: () => [...body.rows, { ...local, device: 'import' }],
+  });
+  assert.deepEqual(plan.dailyUsage, [sanitizeDailyUsageRow(unique, accountId, now)]);
+});
+
+test('only linked, enabled, session-backed rows contribute, with no self-upload fallback', async () => {
+  const handlers = await fixture([remote(), remote({ total: 999 }, here)]);
+  assert.equal((await request(handlers, { rows: [local] })).code, 204);
+  const input = { rows: [] };
+  const { state, save, combined, desktop, env } = handlers;
+  for (const change of [
+    { enabled: false }, { accountId: null }, { sessionToken: null }, { deviceId: null },
+    { devices: [{ id: here }] }, { expiresAt: now }, { cloudRows: [{ ...remote(), deviceId: undefined }] },
+  ]) {
+    const original = { ...state };
+    Object.assign(state, change);
+    await save();
+    assert.equal(await combined(input), undefined);
+    Object.assign(state, original);
+    delete state.expiresAt;
+  }
+  await save();
+  assert.equal((await combined(input)).rows.length, 1);
+  assert.equal(await combined({ ...input, sources: ['kimi'] }), undefined);
+  env.USAGE_HUB_CODEX_LOG_ESTIMATE = 'off';
+  assert.equal(await combined(input), undefined);
+  delete env.USAGE_HUB_CODEX_LOG_ESTIMATE;
+  env.USAGE_HUB_DISABLE_PROVIDERS = 'codex';
+  assert.equal(await combined(input), undefined);
+  delete env.USAGE_HUB_DISABLE_PROVIDERS;
+  await writeFile(desktop, JSON.stringify({ version: 1, sources: { codex: { mode: 'off' } } }));
+  assert.equal(await combined(input), undefined);
+  await writeFile(desktop, '{broken');
+  assert.equal(await combined(input), undefined);
+  await writeFile(desktop, JSON.stringify({ version: 1 }));
+  handlers.disable();
+  assert.equal(await combined(input), undefined);
+});
+
+test('date scope and unknown breakdowns survive the projection without inventing prices', async () => {
+  const old = remote({ date: '2025-05-01', total: 500 });
+  const previous = remote({ date: '2025-06-01', total: 200, cache: null, output: null });
+  const { combined } = await fixture([old, previous]);
+  assert.equal(await combined({ rows: [], currentMonth: true }), undefined);
+  assert.equal((await combined({ rows: [], all: true })).rows.length, 2);
+  const result = await combined({ rows: [] });
+  assert.deepEqual(result.rows, [{
+    date: '2025-06-01', source: 'codex', model: 'gpt-5', total: 200, cache: null, output: null, write: 0, device: 'cloud',
+  }]);
+});
+
+test('expired, disabled and interrupted reads leave only local usage on all display paths', async () => {
+  const quota = {
+    providerId: 'codex', deviceId: other, hourBucket: Math.floor(now / 3_600_000), usedPercent: 55,
+    windowId: 'weekly', resetsAt: new Date(now + 86400000).toISOString(),
+  };
+  const { client, combined, state, save, disable } = await fixture([remote({ total: 600 })], {
+    includeQuota: true, cloudQuotaHourly: [quota], expiresAt: now + 1000,
+  });
+  const read = () => Promise.all([
+    client.withRemoteQuotas([], now, {}), client.remoteHistoryPoints([], now, {}),
+    combined({ rows: [local] }), client.readMergedLeagueRows([local], { includeQuota: true }),
+  ]);
+  const [cards, points, board, merged] = await read();
+  assert.equal(cards.length, 1);
+  assert.equal(points.length, 1);
+  assert.equal(board.rows[0].total, 600);
+  assert.equal(merged.connected, true);
+  assert.equal(merged.summary.totalTokens, 600);
+  assert.equal(merged.quotaHourly.length, 1);
+  const localOnly = ([cards, points, board, merged]) => {
+    assert.deepEqual(cards, []);
+    assert.deepEqual(points, []);
+    assert.equal(board, undefined);
+    assert.equal(merged.connected, false);
+    assert.equal(merged.summary.totalTokens, 100);
+    assert.deepEqual(merged.devices, []);
+    assert.deepEqual(merged.quotaHourly, []);
+  };
+  state.expiresAt = now;
+  await save();
+  localOnly(await read());
+  state.expiresAt = now + 1000;
+  await save();
+  const pending = read();
+  await client.pause();
+  localOnly(await pending);
+  await save();
+  disable();
+  localOnly(await read());
+});
+
+test('combined route refuses malformed input and requires same-origin, loopback and cloud permission', async () => {
+  const handlers = { combined: () => assert.fail('should not access sync data') };
+  for (const body of [
+    'bad', {}, { rows: [{}] }, { rows: [{ ...local, device: 'cloud' }] }, { rows: [], sources: ['bad'] },
+    { rows: [], all: 1 }, { rows: [local], currentMonth: true }, { rows: [{ ...local, key: 'bad' }] },
+  ]) assert.equal((await request(handlers, body)).code, 400);
+  for (const [options, status] of [
+    [{ method: 'GET' }, 405], [{ address: '192.0.2.1' }, 403], [{ headers: { origin: 'https://example.invalid' } }, 403],
+    [{ headers: { 'x-league-local': '' } }, 403], [{ headers: { 'content-type': 'text/plain' } }, 400],
+    [{ headers: { 'content-length': '90000000' } }, 400],
+  ]) assert.equal((await request(handlers, { rows: [] }, 'combined', options)).code, status);
+  await policy('localAndFeeds');
+  try {
+    assert.equal((await request(handlers, { rows: [] })).code, 403);
+  } finally { await policy('cloudSync'); }
+});
+
+test('circle poll reuses UTC snapshot only, dedupes Codex and AGY, and ignores submitted display data', async () => {
+  let scans = 0;
+  const agyKey = 'd'.repeat(32);
+  const read = createMonthReader(async (source, env, at, history, { onUsage }) => {
+    scans++;
+    if (source === 'codex') {
+      onUsage('same', now, 'gpt-5', 100);
+      onUsage('same', now, 'gpt-5', 20);
+      onUsage('same', now - 86400000, 'gpt-5', 200);
+    } else if (source === 'antigravity') onUsage('private', now, 'other', 80, agyKey);
+    else onUsage('local-only', now, 'other', 50);
+    return { version: 1, rows: [], partial: false };
+  });
+  const handlers = await fixture([
+    remote({ key: dailySessionKey('codex', today, 'same'), total: 125 }),
+    remote({ date: yesterday, key: dailySessionKey('codex', yesterday, 'same'), total: 150 }),
+    remote({ key: agyKey, source: 'antigravity', model: 'other', total: 80 }),
+    remote({ source: 'claude', model: 'other', total: 400 }),
+    remote({ date: '2025-06-15', total: 5000 }),
+  ]);
+  handlers.overview = () => read.combinedOverview(handlers.combined, now);
+  const poll = () => request(handlers, { rows: [{ ...local, total: 9999 }] }, 'overview');
+  assert.equal((await poll()).code, 204);
+  await read([{ id: 'codex' }, { id: 'antigravity' }, { id: 'grok' }], {}, handlers.env, now);
+  assert.equal(read.overview(now).month, 450);
+  const expected = { code: 200, body: { at: now, date: today, today: 655, month: 855, partial: false } };
+  assert.deepEqual(await poll(), expected);
+  assert.equal((await request(handlers, { rows: [{ ...local, total: 999999 }] })).code, 200);
+  assert.deepEqual(await poll(), expected);
+  assert.equal(scans, 3);
+  assert.equal(await read.combinedOverview(handlers.combined, now + 91000), undefined);
+  handlers.disable();
+  assert.equal((await poll()).body.month, 450);
+  assert.equal(await read.combinedOverview(() => { read.clearOverview(); }, now), undefined);
+  assert.equal((await poll()).code, 204);
+});
+
+test('a completed empty local read can show a remote-only circle score, never a missing desktop configuration', async () => {
+  const { combined } = await fixture([remote()]);
+  const read = createMonthReader(() => assert.fail('no additional scan'));
+  await read([], null, {}, now);
+  assert.equal(await read.combinedOverview(combined, now), undefined);
+  await read([], {}, {}, now);
+  assert.equal(read.overview(now), undefined);
+  assert.deepEqual(await read.combinedOverview(combined, now), { at: now, date: today, today: 100, month: 100, partial: false });
+});
+
+test('OpenCode billing subsets are reassembled before the cloud comparison', async () => {
+  const { combined } = await fixture([
+    remote({ source: 'opencode', model: 'other', key: dailySessionKey('opencode', today, 'one'), total: 180 }),
+  ]);
+  let calls = 0;
+  const read = createMonthReader(async (source, env, at, history, { onUsage }) => {
+    calls++;
+    onUsage('one', now, 'other', 100);
+    return { version: 1, rows: [] };
+  });
+  const cards = [{ id: 'opencode-go', [OPENCODE_GO_TOKENS]: true }];
+  for (let i = 0; i < 2; i++) {
+    await read(cards, {}, {}, now);
+    assert.equal((await read.combinedOverview(combined, now)).month, 200);
+  }
+  assert.equal(calls, 2);
+});

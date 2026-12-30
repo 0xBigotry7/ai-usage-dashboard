@@ -96,6 +96,37 @@ let local = empty(),
 let current = periods(Date.now());
 let pending = null, reading = false, submitting = false;
 let previewSources = [], previewRows = [], previewAll = false;
+// Project a completed scan only. Keep imports, previews and exports local,
+// and never feed an already merged result back through the resolver.
+let projection;
+function combinedView() {
+  return scanned && !sample && !imported.rows.length && projection?.input === local ? projection.output : null;
+}
+async function project(input, all) {
+  try {
+    const res = await fetch('./combined', {
+      method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+      headers: { 'X-League-Local':'scan', 'Content-Type':'application/json' },
+      body: JSON.stringify({ rows:input.rows, all }), signal: AbortSignal.timeout(10000),
+    });
+    if (res.status !== 200) return;
+    const output = await res.json();
+    if (output.combined && Array.isArray(output.rows)) {
+      return { ...output, partial: input.partial || output.partial };
+    }
+  } catch { /* A local result is still available while disconnected. */ }
+}
+async function refreshProjection() {
+  const input = local;
+  if (reading || sample || !scanned || imported.rows.length) return;
+  const output = await project(input, !input.since);
+  if (local !== input || reading || sample || imported.rows.length) return;
+  if (combinedView()?.lastSyncAt === output?.lastSyncAt && !!output === !!combinedView()) return;
+  projection = output ? { input, output } : undefined;
+  render();
+  updateAtlas();
+}
+setInterval(() => { if (!document.hidden) void refreshProjection(); }, 60000);
 let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
 function restoreMode() {
@@ -273,7 +304,7 @@ function render() {
   group('periods', index);
   const period = current[index];
   if (sample || period !== report?.period) resetBoard();
-  const file = sample ? example() : merge([local, imported]);
+  const file = sample ? example() : combinedView() ?? merge([local, imported]);
   report = summarize(file, period);
   report.awards = awards(file.rows, report.period);
   report.rows = file.rows;
@@ -456,6 +487,7 @@ $('demo').onclick = () => {
   render();
 };
 $('clear').onclick = () => {
+  projection = undefined;
   imported = local = empty();deviceNumber=0;
   sample = scanned = false;
   picker.clear();
@@ -608,7 +640,9 @@ async function readLogs(automatic = false) {
     const next = merge(files);
     if (failed.length) next.partial = true;
     merge([next, imported]);
+    const output = imported.rows.length ? null : await project(next, all);
     local = next;
+    projection = output ? { input:local, output } : undefined;
     local.retainedDates = files.flatMap(x=>x.retainedDates??[]);
     // From which day each source was read in full, for the titles.
     local.completeSince = completeSince;
@@ -990,14 +1024,14 @@ function displayRow({date,total,source,model,cache,write,output,reasoning,check}
 function updateAtlas() {
   const target = $('leagueView').contentWindow;
   if ($('explorer').hidden || typeof target?.atlasReceive !== 'function') return;
-  const result=merge([local,imported]);
+  const result=combinedView() ?? merge([local,imported]);
   // Exclude demo records and session keys from the embedded dashboard.
   const id=x=>[x.source,x.key,x.date,x.model].join('/');
   const originals=new Map(local.rows.map(x=>[id(x),x.total]));
   const imports=new Map(imported.rows.map(x=>[id(x),originOf.get(x)]));
   const rows=result.rows.map(x=>{
     return {...displayRow(x),
-      device:originals.get(id(x))===x.total?'local':imports.get(id(x))};
+      device:x.device==='cloud'?'cloud':originals.get(id(x))===x.total?'local':imports.get(id(x))};
   });
   target.atlasReceive({rows,circleEnabled:!sample,loading:reading || automaticRead,previewSources,previewRows,previewAll,
     retainedDates:local.retainedDates,partial:result.partial,since:local.since,

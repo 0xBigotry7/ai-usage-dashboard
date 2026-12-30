@@ -19,6 +19,7 @@ import {
   sanitizeQuotaHourlyRows,
 } from '../collector/cloud-sync.mjs';
 import { summarize } from '../collector/league/stats.mjs';
+import { createMonthReader } from '../collector/league/month.mjs';
 import { retainHistory } from '../collector/league/history.mjs';
 import { createHistoryStore } from '../collector/history.mjs';
 import { buildOutboundInspection } from '../collector/outbound-inspector.mjs';
@@ -509,6 +510,14 @@ test('Multi-device cloud sync lifecycle via loopback HTTP handler + real Worker 
   // Total = 30_000!
   assert.equal(sync2.pull.totals.totalTokens, 30_000);
   assert.equal(sync2.publish.published.find((p) => p.period === month).thousands, 30);
+
+  // BurnBoard sees the same winner set using just the completed local scan
+  // and the pull cache. Only the other device's unique Claude row is added.
+  const beforeProjection = harness.requests.length;
+  const projected = await client2.readCombinedLeague({ rows: device2LocalRows });
+  assert.equal(summarize(projected, month).total, 30_000);
+  assert.deepEqual(projected.rows.filter(row => row.device === 'cloud').map(row => row.source), ['claude']);
+  assert.equal(harness.requests.length, beforeProjection);
 
   // GET /api/cloud-sync/merged returns League-compatible rows ready for summarize()!
   const mergedResp = await fetch(`${srv2.baseUrl}/api/cloud-sync/merged`);
@@ -1287,4 +1296,148 @@ test('Loopback /api/cloud-sync/handle proxies account-name opt-in, moderated cus
   assert.match(anonJson.status.handle, /^[A-Z][a-z]+[A-Z][a-z]+-\d{4}$/);
   assert.equal(anonJson.status.handleCustom, false);
   assert.equal(anonJson.status.suggestedHandle, '0xBigotry7');
+});
+
+test('Cloud login reuses Overview on two machines with no saved history, deduplicates and sends only changes', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const now = Date.now();
+  const handle = 'TwoOverviewDevices';
+  const pushes = () => harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).map(r => JSON.parse(r.body));
+  async function machine(name, initial) {
+    const env = { HOME: join(home, name) };
+    const desktop = { version: 1, sources: {}, league: { retain: false } };
+    const hub = join(env.HOME, '.usage-hub');
+    await mkdir(hub, { recursive: true });
+    await writeFile(join(hub, 'desktop-connections.json'), JSON.stringify(desktop));
+    let scans = 0, total = initial;
+    const month = createMonthReader(async (_source, _env, at, _all, { onUsage }) => {
+      scans++;
+      onUsage('mirrored-private-session', at, 'gpt-5.4', 100, undefined, 10, 20, 0, 5);
+      onUsage('private-' + name, at, 'gpt-5.4', total, undefined, 20, 30, 0, 10);
+      return { version: 1, rows: [], partial: false };
+    });
+    const prepareOverview = at => month([{ id: 'codex', sourceKind: 'session_logs',
+      tokenEstimates: [{ basis: 'session_logs', totalTokens: total + 100 }] }], desktop, env, at);
+    const client = createCloudSyncClient({
+      env, now: () => now, fetchImpl: harness.fetchImpl, prepareOverview, readOverviewRows: month.syncRows,
+    });
+    await prepareOverview(now);
+    const preview = () => buildOutboundInspection({ env, now, readOverviewRows: month.syncRows });
+    t.after(() => client.stopAutoSync());
+    return { client, month, preview, hub, scans: () => scans, change: n => { total = n; } };
+  }
+  const first = await machine('first', 200);
+  const other = await machine('second', 300);
+  await first.client.startAutoSync();
+  assert.equal(pushes().length, 0);
+  const { recoveryCode, status } = await first.client.register({ handle, deviceLabel: 'First' });
+  assert.equal(status.autoSync, true);
+  assert.equal(status.autoPublishLeaderboard, false);
+  assert.equal(status.includeQuota, false);
+  // Login starts a background push on an already running collector.
+  const until = Date.now() + 5000;
+  while ((await first.client.getStatus()).mergedSummary.totalTokens !== 300 && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(pushes().length, 1);
+  assert.equal(pushes()[0].dailyUsage.length, 2);
+  assert.deepEqual(pushes()[0].quotaHourly, []);
+  assert.ok(!JSON.stringify(pushes()).includes('private-'));
+  const linked = await other.client.link({ handle, recoveryCode, deviceLabel: 'Second' });
+  assert.equal(linked.status.autoSync, true);
+  const preview = await other.preview();
+  assert.equal(preview.dryRunPayload.dailyUsageCount, 2);
+  // Startup sync on the second machine must not wait for a timer or a UI action.
+  await other.client.startAutoSync();
+  assert.deepEqual(pushes()[1], preview.dryRunPayload.body);
+  assert.equal((await other.client.getStatus()).mergedSummary.totalTokens, 600);
+  assert.equal((await first.preview()).dryRunPayload.dailyUsageCount, 0);
+  const next = await first.client.sync();
+  assert.equal(next.push.acceptedDaily, 0);
+  assert.equal(next.pull.totals.totalTokens, 600);
+  assert.equal(next.pull.totals.reasoningTokens, 25);
+  assert.equal((await first.client.readMergedLeagueRows()).summary.totalTokens, 600);
+  assert.equal((await first.month.combinedOverview(first.client.readCombinedLeague, now)).month, 600);
+  assert.equal(first.scans(), 1);
+  assert.equal(other.scans(), 1);
+  for (const side of [first, other]) {
+    await assert.rejects(stat(join(side.hub, 'league-history')), { code: 'ENOENT' });
+  }
+  assert.ok(!harness.requests.some(r => r.url.includes('/leaderboard/publish')));
+  first.change(220);
+  const advanced = await first.client.sync();
+  assert.equal(advanced.pull.totals.totalTokens, 620);
+  assert.equal(advanced.push.acceptedDaily, 1);
+  assert.equal(pushes().at(-1).dailyUsage[0].totalTokens, 220);
+  assert.equal(first.scans(), 2);
+  const manual = await other.client.updateSettings({ autoSync: false });
+  assert.equal(manual.status.autoSync, false);
+  other.client.stopAutoSync();
+  const count = pushes().length;
+  await other.client.startAutoSync();
+  assert.equal(pushes().length, count);
+  assert.equal((await other.client.sync()).pull.totals.totalTokens, 620);
+});
+
+test('Only acknowledged rows can suppress a retry, and a paused session cannot send an in-flight overview', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const env = { HOME: home };
+  const now = Date.now();
+  const date = new Date(now).toISOString().slice(0, 10);
+  const row = { date, source: 'codex', key: '4'.repeat(32), model: 'other', total: 300,
+    output: null, cache: null, write: 0 };
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  let hold = false, failNext = true;
+  const client = createCloudSyncClient({
+    env, now: () => now,
+    prepareOverview: async () => { if (hold) { started.resolve(); await finish.promise; } },
+    readOverviewRows: () => [row],
+    fetchImpl: (url, init) => {
+      if (failNext && url.endsWith('/v1/sync/push')) {
+        failNext = false;
+        return Response.json({ error: 'offline' }, { status: 503 });
+      }
+      return harness.fetchImpl(url, init);
+    },
+  });
+  await client.register({ handle: 'RetryCounters' });
+  await assert.rejects(client.sync());
+  assert.equal((await client.sync()).push.acceptedDaily, 1);
+  row.cache = 50;
+  row.output = 20;
+  assert.equal((await client.sync()).push.acceptedDaily, 1);
+  assert.equal((await client.sync()).push.acceptedDaily, 0);
+  hold = true;
+  const before = harness.requests.length;
+  const pending = assert.rejects(client.sync(), { code: 'cloud_disabled' });
+  await started.promise;
+  const pause = client.pause();
+  finish.resolve();
+  await Promise.all([pending, pause]);
+  assert.equal(harness.requests.length, before);
+});
+
+test('Switching the primary folder mid-push stops the remaining Overview batches', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const env = { HOME: home };
+  const date = new Date().toISOString().slice(0, 10);
+  const client = createCloudSyncClient({
+    env,
+    readOverviewRows: () => Array.from({ length: 401 }, (_, n) => ({
+      source: 'codex', model: 'other', key: n.toString(16).padStart(32, '0'),
+      date, total: 123, output: 1, cache: 0, write: 0,
+    })),
+    fetchImpl: async (url, init) => {
+      const result = await harness.fetchImpl(url, init);
+      if (url.endsWith('/v1/sync/push')) {
+        await writeFile(join(home, '.usage-hub', 'desktop-connections.json'), JSON.stringify({
+          version: 1, sources: { codex: { mode: 'on', values: { CODEX_HOME: join(home, 'changed') } } },
+        }));
+      }
+      return result;
+    },
+  });
+  await client.register({ handle: 'ChangedPrimary' });
+  await assert.rejects(client.sync(), { code: 'sources_changed' });
+  assert.equal(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).length, 1);
 });

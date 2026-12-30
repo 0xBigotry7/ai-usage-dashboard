@@ -42,7 +42,7 @@ import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { hasLocalCliSourceLogs } from "../cli-log-parsers.mjs";
 import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
-import { NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
+import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
 import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, discoveredCodex, extraAccounts, withAccount,
 } from "../accounts.mjs";
@@ -332,7 +332,13 @@ export function shownLocalProviders() {
   return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
 }
 
-// Whether a source gets a card, by its own switch, the lists above or an
+// An empty answer is still an answer. Only reserve the default slot while
+// its first local read is pending, never for an absent tool.
+export function awaitingLocalReading(id) {
+  return order.includes(id) && !shown.has(id);
+}
+
+// Whether a source is read, by its own switch, the lists above or an
 // extra account, which is read even when the default one is not there.
 export function isCollected(id, desktop, env = process.env) {
   const { mode } = sourceConfiguration(id, desktop, env);
@@ -373,6 +379,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     ? createRolloutIndex() : null;
   const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
   const runs = new Map();
+  const implicit = new Set();
   // OpenCode is a tool, and its Go plan pays for some of what it does. With both
   // sources on, those tokens belong beside the plan's limits. With more than one
   // Go key the records do not say which paid, so everything stays on OpenCode.
@@ -449,6 +456,12 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id) ||
         (adapter.id === "claude-fable" && runs.has("claude")))) {
       const alias = defaultAlias(adapter.id, options.desktop);
+      // A projects directory or an empty database is enough to keep checking,
+      // but only an explicitly selected source needs a setup card.
+      if (mode === "auto" && source.method === "default" && !selected && !alias &&
+          !source.env[`USAGE_HUB_${adapter.id.toUpperCase()}_QUOTA_FILE`]?.trim()) {
+        implicit.add(adapter.id);
+      }
       // A card read the other way must not be shown again from the cache.
       const answer = goPlanApart && adapter.collectBesideGo
         ? run({ ...adapter, collect: adapter.collectBesideGo }, adapter.id, { ...source, revision: `${source.revision}:beside-go` })
@@ -499,7 +512,8 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       delete clock.preview;
       delete clock.pendingQuota;
     }
-    shown.set(clockId, cards);
+    // Filter at publication, after OpenCode Go can use the same log reading.
+    shown.set(clockId, implicit.has(clockId) ? cards.filter(card => !card[EMPTY_LOCAL_READING]) : cards);
     options.onProgress?.();
   }));
   const providers = shownLocalProviders();
