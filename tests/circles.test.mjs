@@ -89,6 +89,39 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   await call(2,'join',{alias:'Earth',code});
   await call(2,'join',{alias:'Earth',code});
   assert.equal((await call(1,'board')).remaining,1);
+  // Two memberships do not count as two submissions. Replacing a score
+  // and posting for another period must each leave this window locked.
+  const pair={...entry,minimum:2};
+  const initial=await call(1,'board');
+  assert.deepEqual([initial.members,initial.minimum,initial.scoreMinimum,initial.size],[2,2,2,0]);
+  await call(1,'score',{...pair,minimum:1},400);
+  await call(1,'score',{...pair,minimum:'2'},400);
+  await call(1,'score',{...pair,extra:1},400);
+  await call(1,'score',pair);
+  await call(1,'score',{...pair,thousands:50,history:{'2026-01-01':38}});
+  await call(2,'score',{...pair,period:'2025-12'});
+  const one=await call(2,'board');
+  assert.deepEqual([one.limited,one.size,one.thousands,one.humans],[true,1,null,undefined]);
+  await call(2,'score',pair);
+  const duo=await call(2,'board');
+  assert.deepEqual(duo.humans,[
+    {name:'Sun',thousands:50,history:{'2026-01-01':38}},
+    {name:'Earth',thousands:41}
+  ]);
+  assert.deepEqual([duo.size,duo.minimum,duo.models,duo.agents],[2,2,[],[]]);
+  await call(4,'board',null,403);
+  assert.deepEqual((await call(0,'board',null,200,'open')).groups,[]);
+  // A client that only describes three-person visibility restores the
+  // original protection. Only replacing that score can lift it again.
+  await call(2,'score',entry);
+  const mixed=await call(1,'board');
+  assert.deepEqual([mixed.minimum,mixed.scoreMinimum,mixed.limited,mixed.humans],[3,2,true,undefined]);
+  await call(2,'score',pair);
+  assert.equal((await call(1,'board')).humans.length,2);
+  await call(2,'withdraw',{period});
+  const again=await call(1,'board');
+  assert.deepEqual([again.limited,again.size,again.thousands,again.humans],[true,1,50,undefined]);
+
   await call(3,'join',{alias:'Earth',code},409);
   await call(2,'invite',{code,days:1,uses:2},403);
   await call(3,'join',{alias:'Mars',code});
@@ -137,6 +170,7 @@ test('Circles isolate membership, consume invites once, enforce minimums and rem
   assert.equal((await call(4,'board',null,200,alt)).members,1);
   for(let i=1;i<=20;i++){
     await call(i,'join',{alias:'Star'+i},200,'open');
+    if(i===1)await call(i,'score',pair,400,'open');
     await call(i,'score',entry,200,'open');
     if(i===19)assert.equal((await call(0,'board',null,200,'open')).limited,true);
   }
@@ -445,6 +479,50 @@ test('An invitation outside its limits is stopped on the page',async t=>{
     assert.deepEqual(page.dialog.alerts(),['Use 1 to 30 days and 1 to 500 uses, in whole numbers.']);
   }
   assert.equal(page.sent.length,0);
+});
+
+test('Two-score circles show the threshold, send the preview, and draw both ranks',async t=>{
+  const id='a'.repeat(32);
+  const page=await circlesPage(t,{rooms:{[id]:{title:'Alpha',key:'k'}}});
+  const info={title:'Alpha',alias:'Sun',members:2,scoreMinimum:2,minimum:2,listed:true};
+  page.answer(json({...info,limited:true,size:1}));
+  await page.open();
+  assert.ok(page.root.find('1 / 2'));
+  page.press('Review my score');
+  assert.ok(page.dialog.find('Members can see your alias and rounded total once two members submit for the same period.'));
+  assert.ok(page.dialog.find('Circle totals are public at three scores.'));
+  const preview=JSON.parse(page.dialog.querySelectorAll('pre')[0].textContent);
+  assert.equal(preview.minimum,2);
+  assert.equal(preview.history,undefined);
+  assert.equal(page.sent.length,1);
+  page.answer(json({...info,size:2,models:[],agents:[],humans:[{name:'Sun',thousands:5000},{name:'Earth',thousands:2500}]}));
+  await page.press('Submit only to this board');
+  assert.deepEqual(JSON.parse(page.sent[1].body),preview);
+  assert.deepEqual(page.boards[0].map(x=>[x.name,x.self]),[['Sun',true],['Earth',false]]);
+  page.press('Models');
+  assert.ok(page.root.find('Each model or tool needs three contributors.'));
+  page.answer(json({...info,limited:true,minimum:3,size:2}));
+  await page.open();
+  assert.ok(page.root.find('2 / 3'));
+  assert.ok(page.root.find('Older scores need three entries. Resubmit them with the latest app to rank with two.'));
+  page.press('Review my score');
+  assert.equal(JSON.parse(page.dialog.querySelectorAll('pre')[0].textContent).minimum,2);
+});
+
+test('Older services and Open League keep their exact score format',async t=>{
+  const id='a'.repeat(32);
+  const page=await circlesPage(t,{rooms:{[id]:{title:'Alpha',key:'k'},open:{title:'Open League',key:'o'}}});
+  page.answer(json({title:'Alpha',alias:'Sun',limited:true,minimum:3,size:1,members:2}));
+  await page.open();
+  page.press('Review my score');
+  assert.ok(page.dialog.find('Members see your alias and rounded score at 3 entries.'));
+  const preview=()=>JSON.parse(page.dialog.querySelectorAll('pre')[0].textContent);
+  assert.deepEqual(Object.keys(preview()).sort(),['agents','models','period','thousands']);
+  page.answer(json({title:'Open League',alias:'Sun',limited:true,minimum:20,size:1,members:2}));
+  await page.root.querySelectorAll('button').find(x=>x.dataset.room==='open').onclick();
+  page.press('Review my score');
+  assert.equal(preview().minimum,undefined);
+  assert.ok(page.dialog.find('Public alias and rounded total at 20 entries.'));
 });
 
 test('A board below its minimum counts scores, not members, and confirms the reader\'s own',async t=>{

@@ -16,6 +16,9 @@ export function validRange(key, now) {
 // Ninety daily boards before they expire, their months and a few ranges of one's own.
 const windows = 120;
 const page = 5000;
+const circleMinimum = 2;
+const legacyMinimum = 3;
+const publicMinimum = 20;
 const exact = (o,keys)=>!!o && typeof o==='object' && !Array.isArray(o) && Object.keys(o).sort().join(',')===keys;
 // The page sends a name in the form it is kept in.
 const named = s=>s===label(s);
@@ -105,23 +108,38 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
     if (!validRange(period,now)) return answer('Invalid UTC period');
     const me=await member();
     if (!pub && !me) return answer('Members only',403);
-    const min=pub?20:3;
     const roster=await q('SELECT COUNT(*) AS n FROM league_members WHERE room=?',room).first();
     const info={title:pub?'Open League':me.title,alias:me?.alias,listed:!!me?.listed,
-      minimum:min,admin:me?.owner===owner && !!owner,members:roster.n};
+      admin:me?.owner===owner && !!owner,members:roster.n};
     if(info.admin) {
       info.remaining=me.remaining;
       info.expires=me.expires;
       info.roster=(await q('SELECT alias FROM league_members WHERE room=? ORDER BY joined',room).all()).results.map(x=>x.alias);
     }
     if(pub) info.groups=(await q('SELECT r.title AS name,COUNT(*) AS users,SUM(s.thousands) AS thousands FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=? GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100',period).all()).results;
-    const size=(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=?',room,period).first()).n;
     const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?';
     const parsed=row=>({...row,dimensions:JSON.parse(row.dimensions)});
-    // A board that shows no rows yet still tells a member that the own score arrived.
-    if(size<min) return reply({...info,limited:true,size,
-      ...(me ? {thousands:(await q(scores+' AND s.member=?',room,period,owner).first())?.thousands ?? null} : {})});
-    const rows=(await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
+    const ranked=async()=> (await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
+    let size,rows;
+    if(pub){
+      info.minimum=publicMinimum;
+      size=(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=?',room,period).first()).n;
+      rows=size>=publicMinimum ? await ranked() : [];
+    }else{
+      // A private circle has at most 500 members. Decide visibility from
+      // exactly the rows we will return, even if someone withdraws mid-read.
+      rows=await ranked();
+      size=rows.length;
+      info.scoreMinimum=circleMinimum;
+      // Old submissions promised a three-score audience threshold. Only a
+      // replacement reviewed under the new rule can lower it for that score.
+      info.minimum=rows.every(row=>row.dimensions.minimum===circleMinimum) ? circleMinimum : legacyMinimum;
+    }
+    if(rows.length<info.minimum){
+      const own=pub && me ? await q(scores+' AND s.member=?',room,period,owner).first()
+        : rows.find(row=>row.alias===me?.alias);
+      return reply({...info,limited:true,size,...(me ? {thousands:own?.thousands??null} : {})});
+    }
     const entry=({alias,thousands,dimensions:{history}})=>({name:alias,thousands,...(history ? {history} : {})});
     const humans=rows.map(entry);
     // A longer board shows its top, and a member below it still finds the own row.
@@ -171,10 +189,12 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   const me=await member();
   if(!me) return answer('Members only',403);
   if(action==='score') {
-    if(!validEntry(body,now)) return answer('Invalid score');
+    // Keep the shared score validator strict for Open League and cloud sync.
+    const {minimum,...entry}=body;
+    if((minimum!==undefined && (pub || minimum!==circleMinimum)) || !validEntry(entry,now)) return answer('Invalid score');
     const kept=await q('INSERT INTO league_results SELECT ?1,?2,?3,?4,?5,?6 WHERE (SELECT COUNT(*) FROM league_results WHERE room=?1 AND member=?2 AND period<>?3)<'+windows+
       ' ON CONFLICT(room,member,period) DO UPDATE SET thousands=excluded.thousands,dimensions=excluded.dimensions,updated=excluded.updated RETURNING 1 AS ok',
-      room,owner,body.period,body.thousands,JSON.stringify({models:body.models,agents:body.agents,history:body.history}),now).first();
+      room,owner,entry.period,entry.thousands,JSON.stringify({models:entry.models,agents:entry.agents,history:entry.history,minimum}),now).first();
     if(!kept) return answer('Too many periods. Withdraw one first.',409);
   } else if(action==='withdraw') {
     if(!exact(body,'period') || !validRange(body.period,now)) return answer('Invalid UTC period');
