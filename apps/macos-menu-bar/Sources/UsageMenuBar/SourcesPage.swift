@@ -20,6 +20,7 @@ struct SourceStatus: Decodable, Identifiable {
     let mode: String
     let fields: [Field]
     let version: String?
+    var update: ToolUpdate? = nil
 
     func value(_ key: String) -> String? { fields.first { $0.key == key }?.value }
     var executable: Field? { fields.first { $0.key.hasSuffix("_BIN") && $0.value != nil } }
@@ -57,6 +58,58 @@ final class SourcesModel: ObservableObject {
     @Published private(set) var checking = false
     // The collector didn't answer, or is a version without /api/sources.
     @Published private(set) var unreported = false
+    private var lookedAt: Date?
+    private var looking = false
+    private let demo: Bool
+
+    init(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) {
+        self.demo = demo
+        if demo { statuses = demoStatuses() }
+    }
+
+    // The update to mark on a card and its page. OpenCode's Go plan is used
+    // through OpenCode, which has a source of its own. A card read on another
+    // computer says nothing about the program on this one.
+    func update(for provider: UsageProvider) -> ToolUpdate? {
+        guard provider.sourceKind != "remote_snapshot" else { return nil }
+        let source = accountBaseID(provider.id)
+        guard let update = statuses[source == "opencode-go" ? "opencode-local" : source]?.update, update.auto != true else { return nil }
+        return update
+    }
+
+    // The cards mark updates without the Sources page having been opened. The
+    // collector asks for the newest versions once a day at most; asking the
+    // collector is only how the app hears of one, or that it was installed.
+    func lookForUpdates(after seconds: TimeInterval = 300) async {
+        guard !demo, !checking, !looking, lookedAt.map({ Date().timeIntervalSince($0) >= seconds }) ?? true else { return }
+        looking = true
+        defer { looking = false }
+        // Without an answer, the next round asks again.
+        guard let report = try? await readReport(), (try? take(report)) != nil else { return }
+        lookedAt = Date()
+    }
+
+    private func readReport() async throws -> Data {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/sources")!)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 20
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
+    func take(_ data: Data) throws {
+        struct Report: Decodable {
+            let version: String?
+            let sources: [SourceStatus]
+        }
+        let report = try JSONDecoder().decode(Report.self, from: data)
+        statuses = Dictionary(report.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        collectorVersion = report.version
+        unreported = false
+    }
 
     func check(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) async {
         checking = true
@@ -70,21 +123,8 @@ final class SourcesModel: ObservableObject {
         }
         async let discovered = try? LeagueReader.discover()
         do {
-            var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/sources")!)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.timeoutInterval = 20
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw URLError(.badServerResponse)
-            }
-            struct Payload: Decodable {
-                let version: String?
-                let sources: [SourceStatus]
-            }
-            let payload = try JSONDecoder().decode(Payload.self, from: data)
-            statuses = Dictionary(payload.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            collectorVersion = payload.version
-            unreported = false
+            try take(await readReport())
+            lookedAt = Date()
         } catch {
             NSLog("Source check failed: %@", String(describing: error))
             unreported = true
@@ -103,6 +143,12 @@ final class SourcesModel: ObservableObject {
             result[id] = SourceStatus(id: id, mode: "auto",
                                       fields: [.init(key: key, set: true, from: "env", value: binary)],
                                       version: id == "claude" ? "2.1.0" : "1.0.0")
+        }
+        // `--demo-updates` shows the marks for a newer version.
+        if ProcessInfo.processInfo.arguments.contains("--demo-updates") {
+            result["claude"]?.update = ToolUpdate(name: "Claude Code", installed: "2.1.0", latest: "2.1.4", command: "claude update")
+            result["opencode-local"] = SourceStatus(id: "opencode-local", mode: "auto", fields: [], version: "1.0.0", update:
+                ToolUpdate(name: "OpenCode", installed: "1.0.0", latest: "1.1.0", command: "brew upgrade opencode"))
         }
         return result
     }
@@ -232,6 +278,8 @@ struct SourcesPage: View {
     @State private var expanded: String?
     @State private var editing: SourceSetup?
     @State private var signingIn: String?
+    @State private var width: CGFloat = 0
+    private var narrow: Bool { width > 0 && width < 560 }
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -323,6 +371,7 @@ struct SourcesPage: View {
             }
             if let issue = preferences.issue { SettingsIssue(issue) }
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .task { await model.check() }
         .sheet(item: $editing) { source in
             SourceEditor(source: source, choices: keyed.contains(where: { $0.id == source.id })
@@ -558,10 +607,24 @@ struct SourcesPage: View {
                 }
                 .font(.system(size: 11)).foregroundStyle(state.attention ? warningText : Color.secondary)
                 .help(([statusText] + [state.freshness].compactMap { $0 }).joined(separator: " · "))
-                if let version = status?.version, mode(source.id) != "off" {
+                let update = mode(source.id) == "off" ? nil : status?.update
+                if let update, narrow {
+                    UpdateButton(update: update, compact: true)
+                } else if let update {
+                    HStack(spacing: 5) {
+                        Text(update.installed).foregroundStyle(.secondary)
+                        Image(systemName: "arrow.forward").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+                        Text(update.latest)
+                    }
+                    .font(.system(size: 10.5, design: .monospaced)).lineLimit(1).fixedSize()
+                    .help(update.summary)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(update.summary)
+                } else if let version = status?.version, mode(source.id) != "off" {
                     Text(version).font(.system(size: 10.5, design: .monospaced)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
                 Spacer(minLength: 6)
+                if let update, !narrow { UpdateButton(update: update) }
                 fixButton(state.fix, source: source, status: status)
                 if !source.fields.isEmpty, state.fix != .setUp {
                     Button(tr("Edit…")) { editing = source }.controlSize(.small)
@@ -754,12 +817,29 @@ struct SignInSteps: View {
     let command: String
     let then: String?
     let checkAgain: () -> Void
+
+    var body: some View {
+        TerminalSteps(
+            title: tr("Sign in to %@ in Terminal", name),
+            explanation: tr("%@ signs itself in; this app never handles the sign-in. Run this, then come back and choose Check Again.", name),
+            command: command, then: then, checkAgain: checkAgain
+        )
+    }
+}
+
+// A command for the user to run in Terminal, and what to do before and after.
+struct TerminalSteps: View {
+    let title: String
+    let explanation: String
+    let command: String
+    var then: String?
+    let checkAgain: () -> Void
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(tr("Sign in to %@ in Terminal", name)).font(.system(size: 13, weight: .semibold))
-            Text(tr("%@ signs itself in; this app never handles the sign-in. Run this, then come back and choose Check Again.", name))
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(explanation)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(command)

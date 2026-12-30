@@ -316,6 +316,7 @@ node scripts/capture-menu-bar-preview.mjs
 | 参数 | 作用 |
 | --- | --- |
 | `--demo-page settings` | 可打开 `overview`、`tokens`、`history`、`resets`、`prepaid`、`settings`、`general`、`display`、`sync`、`sources`、`onboarding`、`inspector`、`connect` 或来源 id 对应的页面。无效名称会提示并以退出码 2 结束。BurnBoard 依赖采集器，没有离线演示页 |
+| `--demo-updates` | 为 Claude Code 和 OpenCode 标出一个新版本 |
 | `--demo-reset-feed` | 在演示模式中为**重置日历**和配额环注入模拟的公共重置公告与预测数据，不发起网络请求 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |
 | `--demo-state full` | 换一组来源：`empty`（首次运行，没有来源）、`trouble`（读数过时、登录被拒、来源待设置、额度用尽）或 `full`（三个账户、长名称、每一层 token、三个余额） |

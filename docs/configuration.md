@@ -106,6 +106,7 @@ Local private state:
 | `~/.usage-hub/env` | Provider keys, token calibration, and cloud-sync settings; mode `0600` |
 | `~/.usage-hub/usage.db` | Quota and balance observations, detailed for 31 days and then compacted |
 | `~/.usage-hub/network-policy.json` | Mac mode and vendor permission, separate from any keys |
+| `~/.usage-hub/tool-updates.json` | The newest versions of installed command lines and when each was looked up |
 | `~/.usage-hub/cloud-sync.json` | Private device session, cloud settings and cached results |
 | `~/.usage-hub/league-history/` | Optional daily counters, session fingerprints, the last local report and older Codex archive counts |
 | `~/.usage-hub/view-code` | Optional hosted viewer code; mode `0600` |

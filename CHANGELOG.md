@@ -22,6 +22,11 @@ the version links below resolve once their tags are pushed.
 - The OpenCode Go card shows the tokens OpenCode used on that plan, and the
   plan's monthly value counts them. The OpenCode card keeps the rest and is
   left out while there is none. BurnBoard still lists all of it as OpenCode.
+- A small arrow on a card says that a newer version of its command line is out.
+  The plan's page and **Sources** name both versions and show the command that
+  installs it, for Claude Code, Codex, Grok Build, Antigravity and OpenCode.
+  The newest version is looked up once a day while provider queries are
+  allowed. Tools that update themselves are marked in **Sources** only.
 
 ### Changed
 

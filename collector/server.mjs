@@ -13,7 +13,7 @@ import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { hostname } from "node:os";
-import { collectLocalProviders, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
+import { collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
 import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
@@ -52,6 +52,7 @@ import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./d
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
 import { describeSources } from "./source-inventory.mjs";
+import { createToolUpdates } from "./tool-updates.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 import { HUB_VERSION, OPENCODE_GO_TOKENS, resolvePollIntervalMs } from "./shared.mjs";
 import { watchForWakes } from "./sleep-watch.mjs";
@@ -102,6 +103,7 @@ const cloudSync = createCloudSyncClient({
   fetchImpl: wrapCloudSyncFetch(),
   canUseCloud: () => networkPolicy().cloud,
 });
+const toolUpdates = createToolUpdates();
 const fleetStore = createFleetHubStore({ syncSessionTitles: false });
 const burnRateTracker = createLiveTokenRateGroupTracker();
 const wallClockSamples = [];
@@ -904,10 +906,12 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, { error: "origin_not_allowed" }, origin);
         return;
       }
+      const desktop = await readDesktopPreferences();
       sendJson(response, 200, {
         version: HUB_VERSION,
-        sources: await describeSources(await readDesktopPreferences(), process.env,
-          networkPolicy().vendors ? {} : { ask: async () => "" }),
+        sources: await describeSources(desktop, process.env, networkPolicy().vendors
+          ? { updates: toolUpdates, inUse: (id) => isCollected(id, desktop) }
+          : { ask: async () => "" }),
       }, origin);
       return;
     }

@@ -707,6 +707,7 @@ final class UsageStore: ObservableObject {
                 lastPayload = data
                 evaluateQuotaNotifications()
                 evaluateResetAnnouncementNotifications()
+                Task { await SourcesModel.shared.lookForUpdates() }
             }
         } catch {
             // An optional progress check must not replace a good reading
@@ -2031,7 +2032,7 @@ private struct MenuBarPanel: View {
                                 }
                             )).disabled(isDemo)
                         }
-                        Text(tr("Automatic sources prefer recent local readings. If needed, they can ask the provider or its CLI. Passive sources stay local."))
+                        Text(tr("Automatic sources prefer recent local readings. If needed, they can ask the provider or its CLI. Passive sources stay local. Newer versions of your command lines are looked up once a day."))
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         ResetFeedToggle(stopped: store.collectionStopped)
                         Divider().opacity(0.45).padding(.vertical, 2)
@@ -2595,6 +2596,7 @@ private struct PlanDetail: View {
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @AppStorage(HistoryRange.preferenceKey) private var historyRange = HistoryRange.week.rawValue
     @ObservedObject private var history = UsageHistory.shared
+    @ObservedObject private var sources = SourcesModel.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var highlighted: String?
@@ -2638,6 +2640,7 @@ private struct PlanDetail: View {
                     .opacity(provider.isStale ? 0.45 : 1)
             }
             VStack(alignment: .leading, spacing: 12) {
+                if let update = sources.update(for: provider) { UpdateLine(update: update) }
                 ProviderRow(provider: provider, showsTokens: !extended)
                 ForEach(merged) { ProviderRow(provider: $0, showsTokens: !extended) }
                 if extended { more }
@@ -3005,6 +3008,7 @@ struct GaugeCard: View {
     @AppStorage private var storedOrder: String
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @AppStorage(ResetCycle.preferenceKey) private var cycleSeconds = ResetCycle.standard
+    @ObservedObject private var sources = SourcesModel.shared
     @State private var highlighted: String?
     @State private var hoveredRow: String?
     @State private var clockHovered = false
@@ -3035,6 +3039,7 @@ struct GaugeCard: View {
         GaugePalette(provider: provider, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
     }
     private var tint: Color { palette.tint }
+    private var update: ToolUpdate? { sources.update(for: provider) }
     private func ringColor(pool: Int, index: Int) -> Color { palette.ring(pool: pool, index: index) }
     private func textColor(pool: Int, ring: GaugeRing) -> Color { palette.text(pool: pool, ring: ring) }
 
@@ -3089,7 +3094,7 @@ struct GaugeCard: View {
             if !reading.comparing { await cycle() }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(provider.name), \(spokenSummary(reading))")
+        .accessibilityLabel([provider.name, spokenSummary(reading), update?.summary].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(tr("Open quota and token details"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openDetails() }
@@ -3109,6 +3114,7 @@ struct GaugeCard: View {
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let update { UpdateMark(update: update) }
             Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
         }
         .frame(height: 32)
@@ -5008,6 +5014,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                     self?.store.refreshLaunchAtLoginStatus()
                     await self?.store.refreshNotificationAuthorizationOnActivation()
                     Updater.shared.checkOnActivation()
+                    // Back from Terminal, perhaps with a newer version in place.
+                    await SourcesModel.shared.lookForUpdates(after: 10)
                 }
             }
         }

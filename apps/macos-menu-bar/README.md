@@ -399,6 +399,7 @@ account settings. More flags help when checking a layout:
 | Flag | Effect |
 | --- | --- |
 | `--demo-page settings` | Opens `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `display`, `sync`, `sources`, `onboarding`, `inspector`, `connect`, or a source's id. Unknown names exit with code 2. BurnBoard needs a collector and has no demo page |
+| `--demo-updates` | Marks a newer version of Claude Code and OpenCode |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (a first run), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |

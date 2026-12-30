@@ -3,11 +3,13 @@ import { stat } from "node:fs/promises";
 import sources from "./desktop-sources.json" with { type: "json" };
 import { sourceConfiguration } from "./desktop-preferences.mjs";
 import { clientEnvironment } from "./shared.mjs";
+import { findOpenCode } from "./tool-updates.mjs";
 
 // What the desktop app's Sources page shows for each source: whether it is
 // on, which local command line or file it reads, and that command line's
-// version. Paths are shown back to the app; a key, a token or an account
-// name only ever comes back as "set" or "not set".
+// version, with the newer one that is out if there is one. Paths are shown
+// back to the app; a key, a token or an account name only ever comes back as
+// "set" or "not set".
 const PATH_KINDS = new Set(["executable", "directory", "file", "snapshot"]);
 
 // Keyed by path; a binary that is replaced (an update) is asked again.
@@ -69,7 +71,9 @@ async function executableVersion(path, ask, env) {
   return version;
 }
 
-export async function describeSources(desktop, env = process.env, { ask = askVersion } = {}) {
+// `updates` is a createToolUpdates(); without one, nothing is asked about newer
+// versions. `inUse` keeps that to the sources that are collected.
+export async function describeSources(desktop, env = process.env, { ask = askVersion, updates = null, inUse = () => true } = {}) {
   const sourceEnv = env ?? {};
   // Coalesce concurrent probes of the same executable within one inventory
   // pass (such as Claude and Claude Fable) so both see one stat and one result.
@@ -95,8 +99,18 @@ export async function describeSources(desktop, env = process.env, { ask = askVer
       if (kind === "executable" && value) executable ??= value;
       return field;
     });
-    const version = executable && mode !== "off" && method !== "passive" && method !== "hybrid" ? await versionOf(executable) : null;
+    const mayRun = method !== "passive" && method !== "hybrid";
+    let version = executable && mode !== "off" && mayRun ? await versionOf(executable) : null;
+    // OpenCode is read from its records alone, so its program has to be looked
+    // for. Its Go plan's card shows the same update.
+    if (updates && source.id === "opencode-local" && ((mayRun && inUse(source.id)) || inUse("opencode-go"))) {
+      executable = await findOpenCode(sourceEnv);
+      version = executable && await versionOf(executable);
+    }
+    const update = updates && version && (inUse(source.id) || source.id === "opencode-local")
+      ? await updates(source.id, executable, version, resolved)
+      : null;
     // What the Sources page needs to explain why a source is off.
-    return { id: source.id, mode, fields, version, ...(problem ? { problem } : {}) };
+    return { id: source.id, mode, fields, version, ...(update ? { update } : {}), ...(problem ? { problem } : {}) };
   }));
 }

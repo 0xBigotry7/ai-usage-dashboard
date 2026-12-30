@@ -332,6 +332,15 @@ export function shownLocalProviders() {
   return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
 }
 
+// Whether a source gets a card, by its own switch, the lists above or an
+// extra account, which is read even when the default one is not there.
+export function isCollected(id, desktop, env = process.env) {
+  const { mode } = sourceConfiguration(id, desktop, env);
+  const disabled = parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS");
+  if (mode === "off" || disabled?.has(id) || disabled?.has(accountOwner(id))) return false;
+  return mode === "on" || enabledAdapters(env).some((adapter) => adapter.id === id) || extraAccounts(id, desktop).length > 0;
+}
+
 // This view is only for loopback clients. History, exports and uploads use
 // shownLocalProviders(), which never contains a partially scanned result.
 export function pendingCodexQuota(desktop) {
