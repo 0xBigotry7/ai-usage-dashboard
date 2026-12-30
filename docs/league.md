@@ -97,7 +97,7 @@ Codex archives older than a week can reuse counts across restarts under
 `~/.usage-hub/league-history/cache/codex-board-v1/`. Changed or compressed
 files may still need a fresh parse.
 
-**Keep daily counters** starts off. Check it before **Read selected logs** to include and update saved counters for that scan. Your client remembers the checkbox. The collector keeps daily counts, model buckets, optional counter diagnostics and one-way session fingerprints in `~/.usage-hub/league-history/`. It excludes raw log text, imported reports and public profiles. Fingerprints can be linkable. Files persist until deleted and are shared by local clients of the same collector.
+**Keep daily counters** is optional and starts off. It controls saved local history. Cloud Sync automatically uses current UTC month counters from Overview for eligible primary sources, including when this checkbox is off. Check it before **Read selected logs** to include and update saved counters for that scan. Your client remembers the checkbox. The collector keeps daily counts, model buckets, optional counter diagnostics and one-way session fingerprints in `~/.usage-hub/league-history/`. It excludes raw log text, imported reports and public profiles. Fingerprints can be linkable. Files persist until deleted and are shared by local clients of the same collector.
 
 The collector also keeps one display copy in `last-report-v1.cache` in
 the history folder. It replaces this file only after every eligible tool in

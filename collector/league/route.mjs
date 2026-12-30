@@ -8,6 +8,7 @@ import { unread } from './titles.mjs';
 import { tokScale } from './tokscale.mjs';
 import { validName } from './world.mjs';
 import { dailySessionKey, readCombinedInput } from './combined.mjs';
+import { addCounts, finishCounts } from './month.mjs';
 import { readFile } from 'node:fs/promises';
 import { STATUS_CODES } from 'node:http';
 import {
@@ -39,7 +40,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
       // The readers of cli-log-parsers.mjs describe each reply here.
       if (only && !only(last)) return;
       const model = reportModel(raw);
-      onUsage?.(session, ms, model, total, utcKey);
+      onUsage?.(session, ms, model, total, utcKey, cache, output, write, reasoning);
       if (ms < since) return;
       const date = calendar(ms);
       const key = dailySessionKey(source, date, session, calendar === day ? utcKey : undefined);
@@ -54,15 +55,8 @@ export async function scan(source, env, now = Date.now(), history = false, {
         output: 0,
         write: 0,
       };
-      if (output !== null && Number.isSafeInteger(reasoning) && reasoning>=0 && reasoning<=output)
-        row.reasoning=(row.reasoning??0)+reasoning;
       if (source === 'codex') row.check = recordTurnCheck(row.check, total, last, reset);
-      row.total += total;
-      row.cache =
-        cache === null || row.cache === null ? null : row.cache + cache;
-      row.output =
-        output === null || row.output === null ? null : row.output + output;
-      row.write += write;
+      addCounts(row, total, cache, output, write, reasoning);
       rows.set(id, row);
     },
   };
@@ -76,18 +70,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
   else if (EXTRA_CLI_SOURCE_IDS.includes(source))
     await scanExtraCliLogs(source, env, now, league);
   else throw Error('Unsupported source');
-  for (const row of rows.values()) {
-    // Reasoning is a part of the output. Once one turn leaves its output out,
-    // the row has no output to be a part of, and merge() refuses such a row,
-    // which used to fail the whole scan.
-    if (row.output === null) delete row.reasoning;
-    if ((row.cache ?? 0) + (row.output ?? 0) + row.write > row.total) {
-      row.cache = null;
-      row.output = null;
-      row.write = 0;
-      delete row.reasoning;
-    }
-  }
+  for (const row of rows.values()) finishCounts(row);
   return merge(
     [{ version: 1, rows: [...rows.values()], partial: league.partial }],
     Date.parse(calendar(now)),

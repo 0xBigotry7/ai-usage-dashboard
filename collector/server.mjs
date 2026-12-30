@@ -103,6 +103,10 @@ const cloudSync = createCloudSyncClient({
   env: process.env,
   fetchImpl: wrapCloudSyncFetch(),
   canUseCloud: () => networkPolicy().cloud,
+  prepareOverview: async (now) => {
+    if (desktop) await readLocalMonth(now);
+  },
+  readOverviewRows: (settings, env, now) => readMonth.syncRows(settings, env, now),
 });
 const toolUpdates = createToolUpdates();
 const fleetStore = createFleetHubStore({ syncSessionTitles: false });
@@ -632,11 +636,13 @@ async function refresh({ forceLocal = false } = {}) {
     );
     // The three-second publication deadline does not end the first scan.
     if (firstRound) void settled.then(() => { firstRound = false; });
-    // A menu-bar-only session may have no cost tile polling. Use the same
-    // per-source promises after a normal round, only while circles are active.
+    // Arm the first sync after local collection, including menu-bar-only
+    // launches. Sync, circles and the cost tile share the same month reader.
     const settings = desktop;
     void settled.then((ok) => {
-      if (ok && desktop === settings && readMonth.requested() && networkPolicy().cloud) {
+      if (!ok || desktop !== settings || stopping) return;
+      cloudSync.startAutoSync();
+      if (readMonth.requested() && networkPolicy().cloud) {
         void readLocalMonth(Date.now()).catch(() => {});
       }
     });
@@ -794,6 +800,7 @@ const server = createServer(async (request, response) => {
   if (await handleOutboundInspectorRequest(request, response, {
     env: process.env,
     getCloudSyncStatus: () => cloudSync.getStatus(),
+    readOverviewRows: networkPolicy().cloud ? readMonth.syncRows : null,
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;
@@ -1263,7 +1270,6 @@ server.listen(PORT, HOST, () => {
   if (process.env.USAGE_HUB_LEAGUE_RETAIN === "1") {
     leagueCheckpoint = scheduleLeagueHistoryCheckpoint({ scan, env: process.env });
   }
-  cloudSync.startAutoSync();
   // The address really bound: a name such as "localhost" can mean ::1 alone,
   // where neither the web dashboard nor the macOS app looks.
   const { address, family } = server.address();

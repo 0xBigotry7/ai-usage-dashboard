@@ -923,7 +923,7 @@ struct CloudSyncSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Not connected"))
                     .font(.system(size: 13, weight: .semibold))
-                Text(tr("Syncs sanitized daily totals and hourly quota history across devices."))
+                Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1040,7 +1040,7 @@ struct CloudSyncSettingsView: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
                     if status.devices.contains(where: { $0.activeDays == 0 }) {
-                        Text(tr("To include tokens, open BurnBoard → Local logs on that device. Keep daily counters, read the selected logs, then sync."))
+                        Text(tr("Update BurnRings on older devices. With background sync on, totals sync automatically once Overview shows token usage."))
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1854,7 +1854,7 @@ struct CloudSyncConnectSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 14)
 
-            Text(tr("Sync sanitized daily totals across Macs and join BurnBoard."))
+            Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

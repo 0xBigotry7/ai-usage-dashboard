@@ -1385,6 +1385,11 @@ struct LeaguePage: View {
                 }.disabled(busy)
             }
             Toggle(tr("Keep daily counters and hashed session keys on this Mac"), isOn:$retain).toggleStyle(.checkbox).disabled(busy)
+            if privacyMode == PrivacyNetworkMode.cloudSync.rawValue {
+                Text(tr("Cloud Sync uses Overview totals even if you don’t save this extra history."))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button(tr("Delete saved history for selected tools…")) { confirmErase = true }
                 .disabled(selected.isEmpty || busy)
                 .confirmationDialog(tr("Delete selected BurnBoard history and backup? Original logs are untouched."),isPresented:$confirmErase,titleVisibility:.visible) {

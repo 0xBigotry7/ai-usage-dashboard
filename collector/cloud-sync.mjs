@@ -257,6 +257,10 @@ export function sanitizeDailyUsageRow(row, accountId, now = Date.now(), { requir
   };
 }
 
+function dailyKey(row) {
+  return [row.utcDate, row.source, row.model, row.sessionHash].join('|');
+}
+
 export function sanitizeDailyUsageRows(rows, accountId, now = Date.now(), { retainDevice = false } = {}) {
   if (!Array.isArray(rows)) return [];
   const deduped = new Map();
@@ -267,7 +271,7 @@ export function sanitizeDailyUsageRows(rows, accountId, now = Date.now(), { reta
     // device. Never partition the session key by device or emit it on push.
     if (retainDevice && typeof raw.deviceId === 'string' && /^[a-f0-9]{32}$/.test(raw.deviceId) &&
         raw.sessionHash === clean.sessionHash) clean.deviceId = raw.deviceId;
-    const dedupKey = `${clean.utcDate}|${clean.source}|${clean.model}|${clean.sessionHash}`;
+    const dedupKey = dailyKey(clean);
     const existing = deduped.get(dedupKey);
     if (!existing || isBetterDailyRow(clean, existing)) {
       deduped.set(dedupKey, clean);
@@ -514,7 +518,7 @@ async function readLocalQuotaHourlyRows(env, now) {
   }
 }
 
-async function enabledSources(env, desktop) {
+async function enabledSources(env, desktop, withDaily = false) {
   const settings = desktop ?? await readDesktopPreferences(
     join(env?.HOME || homedir(), '.usage-hub', 'desktop-connections.json'),
   );
@@ -533,24 +537,73 @@ async function enabledSources(env, desktop) {
   // Turning on split accounts also excludes older unsplit history from
   // uploads, since that history is no longer attributable to one local slot.
   const quotas = new Set([...allowed].filter(id => settings.sources?.[id]?.separateAccounts !== true));
-  return { allowed, quotas };
+  if (!withDaily) return { allowed, quotas };
+  const daily = new Map();
+  for (const { source, configSource, settings: profile } of enabledHistorySources(env, settings, Object.keys(sources))) {
+    if (allowed.has(source) && settings.sources?.[configSource]?.separateAccounts !== true) {
+      daily.set(source, profile.revision);
+    }
+  }
+  return { allowed, quotas, daily, settings };
+}
+
+// Daily totals are part of sync. Saving older BurnBoard reports remains a
+// separate local choice. Never import remote displays, manual imports or
+// account aliases into the data prepared for this device.
+async function localCounters(env, readLocalLeagueRows, readOverviewRows, now) {
+  const skipHistory = /^(0|false|off)$/i.test(env?.USAGE_HUB_LEAGUE_RETAIN?.trim() || '');
+  const saved = skipHistory ? [] : await (readLocalLeagueRows?.() ?? readLocalRetainedLeagueRows(env));
+  const { daily, quotas, settings } = await enabledSources(env, null, true);
+  const current = readOverviewRows?.(settings, env, now) ?? [];
+  const rows = [...(Array.isArray(saved) ? saved : []), ...current].filter(row =>
+    daily.has(row?.source) && (!row.device || row.device === 'local') &&
+    !row.deviceId && !row.device_id && row.sourceKind !== 'remote_snapshot');
+  return { rows, quotas, daily };
+}
+
+// The Worker returns only the winning device for a mirrored session. Keep
+// this device's receipt on that same row when a peer becomes the winner.
+// Receipts never cross the wire or outlive the row, account or device.
+function receipt(row) {
+  return [row.totalTokens, componentSum(row), row.reasoningTokens];
+}
+
+function acknowledgedDaily(state) {
+  const known = new Map();
+  if (state.enabled && state.deviceId && state.accountId && state.sessionToken) {
+    for (const row of state.cloudRows) {
+      if (!row?.deviceId) continue;
+      const counts = row.deviceId === state.deviceId ? receipt(row) : row.localReceipt;
+      if (Array.isArray(counts) && counts.length === 3 && counts.every(n => validTokenInt(n)) &&
+          counts[0] <= row.totalTokens) known.set(dailyKey(row), counts);
+    }
+  }
+  return known;
+}
+
+function pendingDaily(rows, known) {
+  if (!known?.size) return rows;
+  return rows.filter(row => {
+    const prior = known.get(dailyKey(row));
+    if (!prior) return true;
+    const [total, split, reasoning] = receipt(row);
+    if (total !== prior[0]) return total > prior[0];
+    if (split !== prior[1]) return split > prior[1];
+    return reasoning > prior[2];
+  });
 }
 
 // Single source of truth for the serialized POST bodies, including the heartbeat
 // and first-batch device label. The inspector consumes the very same strings.
 export async function buildSyncPushPlan({
   env = process.env, accountId, deviceLabel, includeQuota = false,
-  readLocalLeagueRows, readLocalQuotaHourly, now = Date.now(),
+  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, now = Date.now(),
 } = {}) {
-  const skipHistory = /^(0|false|off)$/i.test(env?.USAGE_HUB_LEAGUE_RETAIN?.trim() || '');
-  const rawDaily = skipHistory ? [] : await (readLocalLeagueRows?.() ?? readLocalRetainedLeagueRows(env));
   const rawQuota = includeQuota === true
     ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
     : [];
-  const { allowed, quotas } = await enabledSources(env);
-  const localDaily = Array.isArray(rawDaily) ? rawDaily.filter(row =>
-    (!row?.device || row.device === 'local') && !row?.deviceId && !row?.device_id && row?.sourceKind !== 'remote_snapshot') : [];
-  const dailyUsage = sanitizeDailyUsageRows(localDaily, accountId, now).filter(row => allowed.has(row.source));
+  const { rows, quotas, daily } = await localCounters(env, readLocalLeagueRows, readOverviewRows, now);
+  const dailyUsage = pendingDaily(sanitizeDailyUsageRows(rows, accountId, now), acknowledged);
   const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now).filter(row => quotas.has(row.providerId));
   const label = sanitizeDeviceLabel(deviceLabel) || defaultDeviceLabel();
   const batches = [];
@@ -562,7 +615,7 @@ export async function buildSyncPushPlan({
     };
     batches.push({ body, serialized: JSON.stringify(body) });
   }
-  return { dailyUsage, quotaHourly, batches };
+  return { dailyUsage, quotaHourly, batches, dailyScopes: daily };
 }
 
 // Rebuild public display metadata from stable IDs. No account labels, group
@@ -592,50 +645,78 @@ function quotaWindowMetadata(provider, id) {
 // The sync account links devices, not provider logins. Never use device names,
 // aliases or plan names as identity. These matches only suppress a redundant
 // display card for the current cycle. They never change stored counters.
-function quotaEchoesLocal(local, rows, sharedObservations, now) {
+function quotaEchoesLocal(local, rows, observations, ownDevice, now) {
   if (!local || local.state !== 'ready' || local.stale || local.isStale || local.historyOnly ||
       local.accountKey || local.accountSlot || local.sourceKind === 'remote_snapshot' ||
       local.sourceKind === 'manual' || !Array.isArray(local.windows)) return false;
 
   const cycles = new Map();
-  let preciseWeek = false;
   for (const row of rows) {
     if (row.windowId === 'balance' || row.usedPercent === null) return false;
     const window = local.windows.find(w => w.id === row.windowId);
     if (!window || !Number.isFinite(window.usedPercent)) return false;
     const reset = Date.parse(row.resetsAt);
     if (!row.resetsAt && !window.resetsAt && !row.usedPercent && !window.usedPercent) continue;
-    if (!(reset > now) || reset !== Date.parse(window.resetsAt)) return false;
+    // Whole-minute boundaries can be shared across unrelated subscriptions.
+    if (!(reset > now) || reset % 60_000 === 0 || reset !== Date.parse(window.resetsAt)) return false;
 
     // A cloud sample's timestamp is the *start* of its hour. Do not hide a
     // reading from a newer hour behind an older local cache.
     const observed = Date.parse(window.updatedAt ?? local.updatedAt);
     if (!Number.isFinite(observed) || observed > now || observed < row.hourBucket * HOUR_MS) return false;
     const match = /^(?:(gemini|3p)_)?(weekly|5h|five_hour)$/.exec(row.windowId);
-    if (!match) continue;
+    if (!match) return false;
     const group = match[1] ?? '';
     const week = match[2] === 'weekly';
-    if (reset - now > (week ? 168 : 5) * HOUR_MS) return false;
+    const duration = week ? 168 : 5;
+    if (reset - now > duration * HOUR_MS) return false;
+    const hour = Math.floor(observed / HOUR_MS);
+    const matches = matchingObservations(observations, ownDevice, row, hour, window.usedPercent,
+      Math.floor(reset / HOUR_MS) - duration);
+    if (matches === null) return false;
+    const current = hour === row.hourBucket && row.usedPercent > 0 && row.usedPercent < 100 &&
+      row.usedPercent === window.usedPercent;
     const pair = cycles.get(group) ?? {};
-    pair[week ? 'week' : 'session'] = reset;
+    const period = week ? 'week' : 'session';
+    if (pair[period]) return false;
+    pair[period] = { reset, hour, current, matches };
     cycles.set(group, pair);
-
-    // Codex often exposes only a weekly window. Require a non-round reset
-    // plus a matching, nontrivial observation in the same UTC hour. A
-    // shared counter from earlier this cycle still works when one Mac lags.
-    const sameHour = Math.floor(observed / HOUR_MS) === row.hourBucket;
-    const sameUsage = row.usedPercent > 0 && row.usedPercent < 100 && row.usedPercent === window.usedPercent;
-    if (week && reset % 60_000 !== 0 && ((sameHour && sameUsage) ||
-        sharedObservations?.get(row.windowId) === row.resetsAt)) preciseWeek = true;
   }
-  return preciseWeek || [...cycles.values()].some(({ week, session }) =>
-    week && session && week !== session && (week % HOUR_MS !== 0 || session % HOUR_MS !== 0));
+  // A weekly-only provider needs matching progress across hours. For two
+  // windows require both current counters to agree within the same pool.
+  for (const { week, session } of cycles.values()) {
+    if (!week) return false;
+    if (!session) {
+      if (week.matches < 2) return false;
+    } else if (week.reset === session.reset || week.hour !== session.hour || !week.current || !session.current) {
+      return false;
+    }
+  }
+  return cycles.size > 0;
 }
 
-// Match only readings from the same provider, period, reset, hour and usage.
-// Window keys and percentages have already been validated and normalized.
-function observationKey(row) {
-  return [row.providerId, row.windowId, row.resetsAt, row.hourBucket, row.usedPercent].join('|');
+function observationKey(row, device = row.deviceId) {
+  return [device, row.providerId, row.windowId, row.resetsAt].join('|');
+}
+
+// Capture order inside an hour is unknown. Across hours the same cumulative
+// counter cannot go backwards on either Mac until its reset. Prefer separate
+// cards when the histories contradict each other or only repeat a plateau.
+function matchingObservations(observations, ownDevice, row, hour, usage, start) {
+  const own = observations.get(observationKey(row, ownDevice));
+  const remote = observations.get(observationKey(row));
+  let high = -1, lastMatch = -1, matches = 0;
+  for (let h = start; h <= hour; h++) {
+    const localUsage = h === hour ? usage : own?.get(h);
+    const remoteUsage = remote?.get(h);
+    if ((localUsage != null && localUsage < high) || (remoteUsage != null && remoteUsage < high)) return null;
+    if (localUsage === remoteUsage && localUsage > 0 && localUsage < 100 && localUsage !== lastMatch) {
+      matches++;
+      lastMatch = localUsage;
+    }
+    high = Math.max(high, localUsage ?? -1, remoteUsage ?? -1);
+  }
+  return matches;
 }
 
 function remoteProjection(state, allowed, now, local, history) {
@@ -643,23 +724,17 @@ function remoteProjection(state, allowed, now, local, history) {
   const latest = new Map();
   const primary = new Map(local.map(card => [card.id, card]));
   const samples = sanitizeQuotaHourlyRows(state.cloudQuotaHourly, now, { byDevice: true });
-  const own = new Set();
-  const shared = new Map();
-  for (const row of samples) {
-    if (!row.deviceId || row.deviceId !== state.deviceId || !primary.has(row.providerId) ||
-        !row.windowId.endsWith('weekly') || !(row.usedPercent > 0 && row.usedPercent < 100)) continue;
-    const reset = Date.parse(row.resetsAt);
-    if (reset > now && row.hourBucket >= Math.floor(reset / HOUR_MS) - 168 &&
-        row.hourBucket * HOUR_MS <= now) own.add(observationKey(row));
-  }
+  const observations = new Map();
   for (const row of samples) {
     const { providerId, deviceId, hourBucket, windowId } = row;
-    if (!deviceId || deviceId === state.deviceId || !devices.has(deviceId) || !allowed.has(providerId)) continue;
-    const key = providerId + '|' + deviceId;
-    if (own.size && own.has(observationKey(row))) {
-      if (!shared.has(key)) shared.set(key, new Map());
-      shared.get(key).set(windowId, row.resetsAt);
+    if (!deviceId || !allowed.has(providerId) || (deviceId !== state.deviceId && !devices.has(deviceId))) continue;
+    if (primary.has(providerId) && row.usedPercent !== null && Date.parse(row.resetsAt) > now) {
+      const cycle = observationKey(row);
+      if (!observations.has(cycle)) observations.set(cycle, new Map());
+      observations.get(cycle).set(hourBucket, row.usedPercent);
     }
+    if (deviceId === state.deviceId) continue;
+    const key = providerId + '|' + deviceId;
     const age = now - hourBucket * HOUR_MS;
     if (age < 0 || age >= 24 * HOUR_MS) continue;
     if (!latest.has(key)) latest.set(key, new Map());
@@ -670,7 +745,7 @@ function remoteProjection(state, allowed, now, local, history) {
     const rows = [...windows.values()].filter(row => !row.resetsAt || Date.parse(row.resetsAt) > now);
     if (!rows.length) continue;
     const { providerId, deviceId } = rows[0];
-    if (quotaEchoesLocal(primary.get(providerId), rows, shared.get(key), now)) continue;
+    if (quotaEchoesLocal(primary.get(providerId), rows, observations, state.deviceId, now)) continue;
     const suffix = createHash('sha256').update(deviceId).digest('hex').slice(0, 12);
     const label = sanitizeDeviceLabel(devices.get(deviceId).label, 'Device') || 'Device';
     const alias = `${label} · ${suffix.slice(0, 4)}`;
@@ -893,7 +968,7 @@ export function publicSyncStatus(state) {
 // Internal metadata for the dry run. Keep the hashing salt out of the local API.
 export async function readSyncPreviewSettings(env = process.env, stateFile = null) {
   const state = await readStateFile(resolveStatePath(env, stateFile), env);
-  return { ...publicSyncStatus(state), accountId: state.accountId };
+  return { ...publicSyncStatus(state), accountId: state.accountId, acknowledged: acknowledgedDaily(state) };
 }
 
 export function createCloudSyncClient({
@@ -901,12 +976,15 @@ export function createCloudSyncClient({
   stateFile = null,
   fetchImpl = fetch,
   canUseCloud = () => true,
+  prepareOverview = null,
+  readOverviewRows = null,
   allowLocalHttp = false,
   now = () => Date.now(),
 } = {}) {
   const filePath = resolveStatePath(env, stateFile);
   let queue = Promise.resolve();
   let timer = null;
+  let runAutoSync;
   let permission = new AbortController();
 
   function requireCloud() {
@@ -1007,7 +1085,7 @@ export function createCloudSyncClient({
     return payload;
   }
 
-  async function pullInternal(state, { since = null, includeQuota = false } = {}) {
+  async function pullInternal(state, { since = null, includeQuota = false, accepted = [] } = {}) {
     const params = new URLSearchParams();
     if (since) params.set('since', since);
     if (includeQuota) {
@@ -1022,6 +1100,13 @@ export function createCloudSyncClient({
     });
     const currentNow = now();
     const cleanRows = sanitizeDailyUsageRows(pulled.mergedRows ?? [], state.accountId, currentNow, { retainDevice: true });
+    const confirmed = acknowledgedDaily(state);
+    for (const row of accepted) confirmed.set(dailyKey(row), receipt(row));
+    for (const row of cleanRows) {
+      if (!row.deviceId || row.deviceId === state.deviceId) continue;
+      const prior = confirmed.get(dailyKey(row));
+      if (prior && prior[0] <= row.totalTokens) row.localReceipt = prior;
+    }
     const cleanQuota = includeQuota
       ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], currentNow, { byDevice: true })
       : [];
@@ -1067,9 +1152,13 @@ export function createCloudSyncClient({
     if (!result?.account?.id || !result.sessionToken || !(result.deviceId || result.device?.id)) {
       throw new CloudSyncError('Incomplete sign-in response', 502, 'invalid_response');
     }
+    const previous = await readStateFile(filePath, env);
     const state = {
       ...emptyState(env),
       enabled: true,
+      // A new cloud login includes background token sync. An existing
+      // device's manual-only setting survives reauthentication.
+      autoSync: previous.accountId !== result.account.id || previous.autoSync,
       origin,
       accountId: result.account.id,
       handle: result.account.handle ?? handle,
@@ -1088,9 +1177,10 @@ export function createCloudSyncClient({
       mergedSummary: summarizeDailyRows([]),
     };
     await atomicWriteJson(filePath, state);
-    if (!restore) return { ok: true, status: publicSyncStatus(state), recoveryCode: result.recoveryCode };
-    const pulled = await pullInternal(state, { includeQuota: includeQuota === true });
-    return { ok: true, status: publicSyncStatus(pulled.state), pull: pulled.pull };
+    const pulled = restore ? await pullInternal(state, { includeQuota: includeQuota === true }) : null;
+    if (state.autoSync) void runAutoSync?.();
+    return pulled ? { ok: true, status: publicSyncStatus(pulled.state), pull: pulled.pull }
+      : { ok: true, status: publicSyncStatus(state), recoveryCode: result.recoveryCode };
   }
 
   function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}) {
@@ -1191,7 +1281,8 @@ export function createCloudSyncClient({
     async readMergedLeagueRows(localRows = null, { includeQuota = false } = {}) {
       const { signal } = permission;
       const state = canUseCloud() === true ? await readStateFile(filePath, env) : null;
-      const local = Array.isArray(localRows) ? localRows : await readLocalRetainedLeagueRows(env);
+      const local = Array.isArray(localRows) ? localRows
+        : (await localCounters(env, null, readOverviewRows, now())).rows;
       const connected = canReadPull(state, signal);
       const merged = mergeCloudAndLocalRows({
         localRows: local,
@@ -1341,7 +1432,7 @@ export function createCloudSyncClient({
           };
         }
 
-        if (automatic && (!current.autoSync || canUseCloud() !== true)) {
+        if (automatic && (!current.autoSync || !canReadPull(current, signal))) {
           return { ok: false, skipped: true, reason: 'paused', status: publicSyncStatus(current) };
         }
         requireCloud();
@@ -1351,18 +1442,27 @@ export function createCloudSyncClient({
         const syncQuota = includeQuota ?? current.includeQuota;
         let latestState = current;
         try {
+          if (current.expiresAt !== null && current.expiresAt <= now()) {
+            throw new CloudSyncError('Cloud sync session has expired', 401, 'session_expired');
+          }
+          // One shared Overview read even with the dashboard window closed.
+          // The inspector only reads its cached projection.
+          await prepareOverview?.(now());
+          signal.throwIfAborted();
+          requireCloud();
           const currentNow = now();
-          const { dailyUsage, quotaHourly, batches } = await buildSyncPushPlan({
+          const { dailyUsage, quotaHourly, batches, dailyScopes } = await buildSyncPushPlan({
             env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota,
-            readLocalLeagueRows, readLocalQuotaHourly, now: currentNow,
+            readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: currentNow,
+            acknowledged: acknowledgedDaily(current),
           });
           let acceptedDaily = 0;
           let acceptedQuota = 0;
           for (const [index, { body, serialized }] of batches.entries()) {
             if (index > 0) {
               // Source settings may change while the previous batch was in flight.
-              const { allowed, quotas } = await enabledSources(env);
-              if (body.dailyUsage.some(row => !allowed.has(row.source)) ||
+              const { daily, quotas } = await enabledSources(env, null, true);
+              if (body.dailyUsage.some(row => daily.get(row.source) !== dailyScopes.get(row.source)) ||
                   body.quotaHourly.some(row => !quotas.has(row.providerId))) {
                 throw new CloudSyncError('Sources changed. Sync again to refresh the batch.', 409, 'sources_changed');
               }
@@ -1376,7 +1476,9 @@ export function createCloudSyncClient({
           }
 
           signal.throwIfAborted();
-          const pulled = await pullInternal(current, { includeQuota: syncQuota });
+          const pulled = await pullInternal(current, {
+            includeQuota: syncQuota, accepted: acceptedDaily === dailyUsage.length ? dailyUsage : [],
+          });
           latestState = pulled.state;
 
           const shouldPublish =
@@ -1521,6 +1623,7 @@ export function createCloudSyncClient({
             next.includeQuota !== current.includeQuota || next.deviceLabel !== current.deviceLabel ||
             next.cloudQuotaHourly.length !== current.cloudQuotaHourly.length) {
           await atomicWriteJson(filePath, next);
+          if (next.autoSync && !current.autoSync) void runAutoSync?.();
         }
         return {
           ok: true,
@@ -1564,22 +1667,31 @@ export function createCloudSyncClient({
 
     startAutoSync(ctx = {}, intervalMs = AUTO_SYNC_INTERVAL_MS) {
       if (timer) return;
-      timer = setInterval(async () => {
+      let running = false;
+      const tick = async () => {
+        if (running || runAutoSync !== tick || canUseCloud() !== true) return;
+        running = true;
         try {
           const state = await readStateFile(filePath, env);
-          if (!timer || !state.enabled || !state.autoSync || !state.sessionToken || canUseCloud() !== true) return;
+          if (runAutoSync !== tick || !state.autoSync || !canReadPull(state, permission.signal)) return;
           await client.sync({ ...ctx, automatic: true });
         } catch {
           // Recorded in state.lastError; never crash background loop.
+        } finally {
+          running = false;
         }
-      }, intervalMs);
+      };
+      runAutoSync = tick;
+      timer = setInterval(tick, intervalMs);
       timer.unref?.();
+      return tick();
     },
 
     stopAutoSync() {
       if (!timer) return;
       clearInterval(timer);
       timer = null;
+      runAutoSync = undefined;
     },
   };
 

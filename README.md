@@ -77,7 +77,7 @@ This opens an existing copy in `/Applications`, or installs/updates BurnRings in
 
 At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.
 
-**Two Macs.** Choose Cloud Sync and sign in to the same account on each Mac. Enable **Sync hourly quota snapshots** on both and click **Sync now** on each. Sync the first Mac again to collect the second Mac’s readings. Overview labels other devices and hides a likely duplicate when the local reading covers the same quota periods. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
+**Two Macs.** Choose Cloud Sync and sign in to the same BurnRings account on both Macs. New connections automatically sync daily tokens from Overview. You can leave BurnBoard history off. To see remaining quotas too, enable **Sync hourly quota snapshots** on both Macs. Overview labels other devices and hides a likely duplicate when the local reading covers the same quota periods. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
 ### 2. Web Dashboard & CLI (macOS / Linux)
 
@@ -227,7 +227,7 @@ BurnBoard reads selected local logs on open. With daily counters saved, the last
 - **Private rankings.** My usage, trial ranks and automatic circle scores include eligible synced sessions when available. Each circle with automatic updates receives exact deduplicated totals for today and this month in UTC, with no minimum usage. On Mac, keep the app running with **Cloud Sync** enabled. Existing memberships retain their settings. [Circle privacy and update timing](docs/league.md#circles-and-open-league)
 - **Achievements and cards.** Select any of the 37 badges to rotate its line art in 3D. Share cards use the same designs in three PNG formats and support [24 titles](docs/league.md#titles). Fully priced reports can include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Global board.** Opt in to download daily standings from **Tokscale**, **Viberank** and **clawdboard**. BurnBoard estimates your monthly percentile locally without sending these sites your usage.
-- **Cloud and community.** Sign in to sync retained daily counters. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
+- **Cloud and community.** New sign-ins automatically sync daily Overview counters. Existing background sync preferences are preserved. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
 
 Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.

@@ -3,7 +3,7 @@
 // joined to a number or a date keeps the space on that side.
 export const words = {
   'zh-Hant': {
-    'Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.': '本期只有本機用量。如要合併其他裝置，請在對應裝置上保留並同步每日統計，或匯入該裝置的報告。',
+    'Only local usage is available for this period. Synced devices contribute automatically when they have token records.': '本期只有本機用量。收到其他裝置的 Token 記錄後會自動合併。',
     'Synced usage': '同步用量',
     'Synced devices': '同步裝置',
     'Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.': '加入後，圈內成員可看到你的暱稱和今天及本月的確切總量（UTC，含已同步用量）。預設不分享每日歷史或分類明細。',
@@ -877,7 +877,7 @@ export const words = {
     'All-time': '累計',
   },
   ja: {
-    'Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.': 'この期間はローカルの利用分のみです。他のデバイスの保存済み日次集計を同期するか、そのレポートを読み込んでください。',
+    'Only local usage is available for this period. Synced devices contribute automatically when they have token records.': 'この期間はローカルの使用量のみです。他のデバイスからトークン記録を受け取ると自動で合算されます。',
     'Synced usage': '同期済みの使用量',
     'Synced devices': '同期したデバイス',
     'Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.': '参加すると、ニックネームと同期済みの使用量を含む今日と今月の正確な合計（UTC）が共有されます。日別履歴と内訳は初期設定では非公開です。',
@@ -1751,7 +1751,7 @@ export const words = {
     'All-time': '通算',
   },
   ko: {
-    'Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.': '이 기간에는 로컬 사용량만 있습니다. 다른 기기의 일별 통계를 저장하고 동기화하거나 보고서를 가져오세요.',
+    'Only local usage is available for this period. Synced devices contribute automatically when they have token records.': '이 기간에는 로컬 사용량만 있습니다. 다른 기기의 토큰 기록을 받으면 자동으로 합산됩니다.',
     'Synced usage': '동기화된 사용량',
     'Synced devices': '동기화된 기기',
     'Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.': '가입하면 별명과 동기화된 사용량을 포함한 오늘과 이번 달의 정확한 합계(UTC)가 공유됩니다. 일별 기록과 세부 내역은 기본적으로 비공개입니다.',
@@ -2625,7 +2625,7 @@ export const words = {
     'All-time': '전체 기간',
   },
   ar: {
-    'Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.': 'لا يتوفر سوى الاستخدام المحلي لهذه الفترة. لضم جهاز آخر، زامن إحصاءاته اليومية المحفوظة أو استورد تقريره.',
+    'Only local usage is available for this period. Synced devices contribute automatically when they have token records.': 'لا يتوفر سوى الاستخدام المحلي لهذه الفترة. تُضاف سجلات الرموز تلقائيًا عند وصولها من الأجهزة الأخرى.',
     'Synced usage': 'الاستخدام المتزامن',
     'Synced devices': 'الأجهزة المتزامنة',
     'Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.': 'عند الانضمام، يظهر اسمك المستعار وإجمالي استخدامك الدقيق لليوم وهذا الشهر (UTC)، بما فيه الاستخدام المتزامن. يبقى السجل اليومي والتفاصيل خاصة تلقائيًا.',
@@ -3499,7 +3499,7 @@ export const words = {
     'All-time': 'الإجمالي',
   },
   es: {
-    'Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.': 'Solo hay uso local en este periodo. Para incluir otro dispositivo, sincroniza sus contadores diarios guardados o importa su informe.',
+    'Only local usage is available for this period. Synced devices contribute automatically when they have token records.': 'Solo hay uso local en este periodo. Los tokens de otros dispositivos se suman automáticamente al recibirlos.',
     'Synced usage': 'Uso sincronizado',
     'Synced devices': 'Dispositivos sincronizados',
     'Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.': 'Al unirte compartes tu alias y los totales exactos de hoy y de este mes (UTC), incluido el uso sincronizado. El historial diario y el desglose son privados por defecto.',
@@ -4373,7 +4373,7 @@ export const words = {
     'All-time': 'Histórico',
   },
   fr: {
-    'Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.': 'Seul l’usage local est disponible sur cette période. Pour inclure un autre appareil, synchronisez ses compteurs quotidiens enregistrés ou importez son rapport.',
+    'Only local usage is available for this period. Synced devices contribute automatically when they have token records.': 'Seul l’usage local est disponible sur cette période. Les tokens des autres appareils s’ajoutent automatiquement dès réception.',
     'Synced usage': 'Utilisation synchronisée',
     'Synced devices': 'Appareils synchronisés',
     'Joining shares your alias and exact totals for today and this month (UTC), including synced usage. Daily history and breakdowns stay private by default.': 'En rejoignant le cercle, vous partagez votre pseudo et les totaux exacts du jour et du mois (UTC), utilisation synchronisée comprise. Par défaut, l’historique quotidien et le détail restent privés.',

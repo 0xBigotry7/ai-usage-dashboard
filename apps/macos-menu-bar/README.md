@@ -186,10 +186,11 @@ for how to add one.
 | Sync & Privacy | Network mode, outbound data preview, provider queries, reset news, [BurnBoard](../../docs/league.md) visibility and cloud sync |
 | Sources | What each source reads, how, and whether it is working |
 
-To see quotas from another Mac, select **Cloud Sync** on both Macs, sign in
-to the same BurnRings account and enable **Sync hourly quota snapshots** on
-both. Run a sync on the sending Mac, then sync the receiving Mac. For regular
-updates, enable **Auto-sync in background** on both. Each Mac reads its own
+Select **Cloud Sync** and sign into the same BurnRings account on both Macs.
+New connections sync daily token totals automatically from Overview, including
+when the window is closed. There is no need to open BurnBoard or keep extra
+history. Previous manual-only settings are preserved. For remaining quotas,
+enable **Sync hourly quota snapshots** on both Macs. Each Mac reads its own
 sources. Keep each Mac's provider credentials and settings on that Mac.
 Overview can hide a [duplicate cloud card](../../docs/cloud-sync.md#what-the-cards-mean)
 when the local reading covers the same periods. Automatically detected local

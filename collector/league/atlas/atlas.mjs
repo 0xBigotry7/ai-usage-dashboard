@@ -1834,7 +1834,7 @@ function devices(root,rows,r,t){
     }
   }
   if(rows.length)trend(root,rows.map(x=>({...x,model:deviceLabel(x.device,t)})),t);
-  if(ids.length===1&&ids[0]==='local')el(root,'p',t('Only local usage is available for this period. To include another device, sync its saved daily counters or import its report.','本期仅有本机用量。要合并其他设备，请在对应设备上留存并同步每日统计，或导入它的报告。'));
+  if(ids.length===1&&ids[0]==='local')el(root,'p',t('Only local usage is available for this period. Synced devices contribute automatically when they have token records.','本期仅有本机用量。收到其他设备的 Token 记录后会自动合并。'));
 }
 // Tokscale graph v4 uses five disjoint counters. Keep only date, client and
 // total. Never add imported counters to Dashboard rows or pass them to ranks.

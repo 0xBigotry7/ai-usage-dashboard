@@ -78,12 +78,18 @@ try {
     await publish();
     assert.deepEqual(await page.locator('nav button').allTextContents(),['My usage','Leaderboards','My circles']);
     assert.match(await page.locator('#hero').innerText(), /Local only/i);
+    await by('.subtabs','Devices').click();
+    assert.match(await page.locator('#view').innerText(), /contribute automatically/);
+    await snap('local-device');
+    await by('.subtabs','Overview').click();
     const combined = rows.map((x, i) => i === 1 ? { ...x, device: 'cloud' } : x);
     await page.evaluate(rows=>window.atlasReceive({rows,scanned:true,language:'en',native:false}),combined);
     assert.match(await page.locator('#hero').innerText(), /Synced usage/i);
     await snap('usage');
     await by('.subtabs','Devices').click();
     assert.match(await page.locator('#view').innerText(), /Synced devices/i);
+    assert.doesNotMatch(await page.locator('#view').innerText(), /Only local usage/);
+    await snap('devices');
     for (const label of ['History','Achievements','Devices','Overview']) await by('.subtabs',label).click();
     await page.locator('#scope select').selectOption('thirty');
     await tab('Leaderboards');

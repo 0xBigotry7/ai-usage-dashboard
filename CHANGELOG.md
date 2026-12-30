@@ -13,6 +13,11 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- New Cloud Sync connections send daily Overview counters automatically.
+  No BurnBoard scan or local history setting is needed. Previously confirmed
+  counters are skipped. Manual-only devices keep their existing setting.
+- Quota cards remain separate when matching resets lack supporting usage
+  readings or the observations conflict.
 - My usage, trial ranks and automatic private circle scores include eligible
   synced sessions. Mirrored daily sessions count once. Circle updates still
   send just the two UTC totals with the member alias and circle identifier.
