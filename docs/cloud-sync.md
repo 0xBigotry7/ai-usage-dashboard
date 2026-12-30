@@ -22,6 +22,39 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 - Sync reuses the current UTC month of Overview session counters for enabled primary local sources. Codex, Claude Code, Kimi, Antigravity, OpenCode, Gemini CLI, Qwen Code and Command Code are supported. Optional saved BurnBoard checkpoints can supply older days. Previous log directories, split or extra accounts, imported reports, backups and cloud cards stay out of outgoing counters. Confirmed daily sessions are sent again only for larger counts or richer breakdowns. The inspector on a running collector uses its available Overview snapshot. The standalone offline preview only has saved files.
 - **My usage**, trial ranks and automatic circle scores combine local counters with eligible synced rows. After an upgrade, the next pull identifies the device for each winning row. The report labels periods with remote contributions. A daily session digest is scoped to your sync account. For a matching UTC date, source, model bucket and digest, the larger count wins. Different sessions add up even under one provider login. Renaming a copied session can prevent matching. Local imports are separate. A missing or expired cloud session falls back to the local report.
 
+### What happens on a quiet device
+
+After the first download, the collector checks for changes every 15 minutes.
+A quiet check sends one authenticated pull. It skips the upload when its label,
+daily counters and shared hourly readings already match the last confirmation.
+It also skips automatic publication when the same account, period and token
+revision were already covered. Explicit publication still runs. Each device
+confirms its own hourly readings, including changes to a reset time or balance
+within the same hour. The outbound preview uses these same comparisons.
+
+A compatible collector asks for `changes=1` and stores separate `dayCursor`
+and `hourCursor` revisions with the cached data. Only hourly sharing uses
+the second cursor. The Worker returns complete replacements for changed UTC
+dates and hours, including an empty replacement after a purge. A late log
+from last month and a mirrored session switching devices both work this way.
+An empty list means no change. A null list requests replacement of the whole
+stream, including after more than 64 changed buckets. A malformed change
+response leaves the last good data in place and resets the cursors for retry.
+Disabling hourly sharing clears the local hourly cache and cursor.
+
+Older servers return a full snapshot. Older clients can keep using the
+original full pull. In both cases, ordinary token and quota settings still
+apply. The first download and recovery still need room for a full snapshot.
+
+### First sync on a busy device
+
+A large backlog may take several minutes. Leave BurnRings running. The
+collector sends up to 400 daily counters at a time. If the service asks it
+to wait, it retries the rejected request up to twice and rechecks the
+source settings before resending a batch. After a recorded sync failure,
+the next sync pulls confirmed counters first. The full cloud history response
+is capped at 32 MiB. Other responses retain the 8 MiB limit.
+
 ### A linked device shows quota but no tokens
 
 Check **Sync & Privacy → Linked devices**. Activity can reflect a quota
@@ -50,7 +83,7 @@ Usage pushes contain a device label on the first batch, sanitized daily counters
 
 Sign-in has a separate data flow. GitHub and Google use a stable provider ID and may supply an avatar URL. Email sign-in sends the address to the Worker and mail service to deliver a code. New OAuth accounts and email accounts without an explicit handle receive a random `Ringer-` alias by default (`handle_custom = 0`) so profile names are never published without consent. After linking, owners can switch to their suggested account username, set a moderated custom display name, or revert to an anonymous alias via `PATCH /v1/auth/handle` (`POST /api/cloud-sync/handle` locally); all custom and account-name handles are checked against `league_words` and Open League uniqueness. Existing pre-upgrade OAuth accounts (`handle_custom = 0`) still upgrade old auto-generated handles on authenticated access. An existing Open League alias stays aligned with the account handle. Review any previously supplied email or recovery-code handle before publishing.
 
-### Storage in `league/sync.sql`
+### Cloud Sync storage
 
 | Table | Stored Columns | Purpose |
 | --- | --- | --- |
@@ -60,6 +93,7 @@ Sign-in has a separate data flow. GitHub and Google use a stable provider ID and
 | `sync_email_otps` | `email_hash`, `code_hash`, `code_salt`, `requested_handle`, `attempts`, `send_count`, `window_started_at`, `last_sent_at`, `created_at`, `expires_at` | Ephemeral 6-digit Email OTP challenges (`10`-minute TTL, max `5` attempts before lockout, per-email send rate limit). **Never stores plaintext email addresses or plaintext OTP codes.** |
 | `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
 | `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Optional hourly downsampled quota/balance snapshots (`0 <= used_percent <= 100`; primary account only). |
+| `sync_partitions` | `account_id`, `kind`, `bucket`, `revision`, `rollup` | Migration 0003. One version per changed UTC date or hour. A daily rollup stores deduplicated source/model totals and device totals. Empty buckets let peers apply removals. Account deletion removes them. |
 
 The Worker also uses short-lived `sync_oauth_states` and `sync_oauth_handoffs` for single-use sign-in state and handoff codes. Expired sessions, OAuth state, handoffs and OTP challenges are pruned by the scheduled job. Expired device slots are reclaimed on relink.
 
@@ -151,6 +185,13 @@ Enable email sign-in by configuring Resend or a custom mailer webhook on the Wor
 
 ## Worker rollout for operators
 
+See [cost monitoring](cloud-costs.md) for a read-only usage and growth check.
+The existing rate-limit binding covers sync, sign-in and circle requests.
+After authentication, each device has one budget and its account has two.
+Before authentication a shared network has up to four sync budgets per
+interval, separate from sign-in and circles. Invalid sessions share a
+failure budget. The example uses 30 requests per 60 seconds per budget.
+
 ### Fresh database
 
 Copy [the example](../league/wrangler.example.jsonc) to the ignored file `league/wrangler.local.jsonc` and configure the dedicated League D1 database. Run these commands only against a new, verified target.
@@ -159,7 +200,29 @@ Copy [the example](../league/wrangler.example.jsonc) to the ignored file `league
 wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/schema.sql
 wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/circles.sql
 wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/sync.sql
+wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remote --file=league/migrations/0003_sync_partitions.sql
 ```
+
+### Existing database with all eight sources and handle preferences
+
+1. Back up the database and test on a disposable copy. Confirm that
+   `sync_daily_usage_account_date` and `sync_quota_hourly_account_bucket`
+   exist. Inspect the schema and migration ledger before applying anything.
+   Databases created from the current `sync.sql` already have the changes
+   from 0001 and 0002. Do not rerun those migrations on such a database.
+2. Apply [0003_sync_partitions.sql](../league/migrations/0003_sync_partitions.sql)
+   before deploying this Worker. It is additive and safe to reapply. It
+   seeds existing days, leaves source records in place and installs triggers
+   that advance versions in the same transaction as each write. Run it
+   after any migration that rebuilds a source table.
+3. Verify the eight `sync_day_*` and `sync_hour_*` triggers, check that
+   history counts are unchanged, then deploy the Worker before distributing
+   collectors. The first read builds missing daily summaries. Repeat a sync
+   with no edits and check for empty changes. Test a corrected older day and
+   a device purge with disposable accounts.
+4. To roll back, restore the previous Worker and leave the additive tables
+   and triggers in place. Older Workers can still serve full pulls. Never
+   drop revision history while a client could still be using a cursor.
 
 ### Upgrading a four-source database
 
@@ -167,7 +230,7 @@ The original `sync_daily_usage` table only accepted Codex, Claude, Kimi and Anti
 
 1. Verify your Worker configuration points to the dedicated League database. Inspect the table definition and row count. Make a recoverable backup and validate the upgrade on a copy first.
 2. If the original four-source constraint is present, apply [0001_sync_daily_sources.sql](../league/migrations/0001_sync_daily_sources.sql) through D1 migrations as **one transaction**. The migration rebuilds this table, copies the original counters with their account, device and session keys, and recreates the account/date index. It does not alter authentication or quota rows.
-3. Confirm the row count, index and account foreign key. Check that all eight values in [the source registry](../collector/league/stats.mjs) appear in the new constraint. Deploy the updated Worker before releasing the clients.
+3. Confirm the row count, index and account foreign key. Check handle preferences and complete the 0003 upgrade above. Check that all eight values in [the source registry](../collector/league/stats.mjs) appear in the new constraint. Deploy the updated Worker before releasing the clients.
 4. Verify a test account can push a mixed batch, replay it without increasing totals, and read distinct quota windows on a second device. Local regression tests use a temporary Wrangler D1 instance and synthetic login flows.
 
 For a Wrangler configuration in `league/` with the default adjacent `migrations/` directory, review the pending migrations before applying them.

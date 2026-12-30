@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { authenticateSession } from '../league/accounts.mjs';
+import worker from '../league/worker.mjs';
+
+const ip = '203.0.113.11';
+const origin = 'http://localhost:4317';
+const token = n => 'aiud_s_' + String(n).padStart(64, '0');
+
+function fixture(t, limit = 1) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(readFileSync(new URL('../league/circles.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../league/sync.sql', import.meta.url), 'utf8'));
+  const now = Date.now();
+  for (const n of [1, 2, 3, 4, 5, 6]) {
+    const account = n <= 3 ? 'A' : 'B';
+    const device = 'device' + n;
+    const hash = createHash('sha256').update(token(n)).digest('hex');
+    db.prepare('INSERT OR IGNORE INTO sync_accounts(id,handle,member_digest,created_at,updated_at) VALUES(?,?,?,?,?)')
+      .run(account, account, account, now, now);
+    db.prepare('INSERT INTO sync_devices(id,account_id,label,created_at,last_seen_at) VALUES(?,?,?,?,?)')
+      .run(device, account, device, 0, 0);
+    db.prepare('INSERT INTO sync_sessions(token_hash,account_id,device_id,created_at,expires_at,last_used_at) VALUES(?,?,?,?,?,?)')
+      .run(hash, account, device, 0, n === 6 ? now - 1 : now + 86400000, 0);
+  }
+
+  const counts = new Map();
+  let lookups = 0;
+  const statement = (sql, args = []) => ({
+    bind: (...values) => statement(sql, values),
+    first() {
+      if (sql.includes('FROM sync_sessions')) lookups++;
+      return db.prepare(sql).get(...args);
+    },
+    all: () => ({ results: db.prepare(sql).all(...args) }),
+  });
+  const env = {
+    LEAGUE: { prepare: statement, batch: statements => statements.map(s => s.all()) },
+    LIMIT: {
+      async limit({ key }) {
+        const seen = counts.get(key) ?? 0;
+        counts.set(key, seen + 1);
+        return { success: seen < limit };
+      },
+    },
+  };
+  const push = (n, address = ip) => worker.fetch(new Request('https://example.org/v1/sync/push', {
+    method: 'POST', body: '{}',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token(n), 'CF-Connecting-IP': address, Origin: origin },
+  }), env);
+  return { db, env, counts, push, lookups: () => lookups };
+}
+
+async function limited(response) {
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '60');
+  assert.deepEqual(await response.json(), { error: 'Too many requests' });
+}
+
+test('Two devices per account can backfill from the same network without throttling circles', async t => {
+  const { push, env, db } = fixture(t, 30);
+  for (let i = 0; i < 30; i++) {
+    for (const n of [1, 2, 4, 5]) assert.equal((await push(n)).status, 200);
+  }
+  await limited(await push(3, '203.0.113.12')); // account is full even from another network
+  assert.equal(db.prepare("SELECT last_seen_at FROM sync_devices WHERE id='device3'").get().last_seen_at, 0);
+  const headers = { Origin: origin, 'CF-Connecting-IP': ip };
+  const read = path => worker.fetch(new Request('https://example.org/v1/' + path, { headers }), env);
+  assert.equal((await read('circles/open/board?period=all')).status, 200);
+  for (let i = 0; i < 29; i++) assert.equal((await read('auth/providers')).status, 200);
+  await limited(await read('auth/providers'));
+});
+
+test('Changing network addresses or switching sync routes does not reset the device budget', async t => {
+  const { push, env } = fixture(t);
+  assert.equal((await push(1)).status, 200);
+  await limited(await push(1, '203.0.113.12'));
+  for (const [route, method] of [['pull', 'GET'], ['leaderboard/publish', 'POST']]) {
+    await limited(await worker.fetch(new Request('https://example.org/v1/sync/' + route, {
+      method, headers: { Authorization: 'Bearer ' + token(1), 'CF-Connecting-IP': ip },
+    }), env));
+  }
+  assert.equal((await push(2)).status, 200);
+});
+
+test('Expired and invented sessions share an IP failure budget and bounded session lookups', async t => {
+  const { counts, lookups, push } = fixture(t);
+  assert.equal((await push(6, '2001:db8::1')).status, 401);
+  for (let n = 7; n <= 10; n++) await limited(await push(n, '2001:0db8::' + n));
+  assert.equal(lookups(), 4);
+  assert.equal([...counts.keys()].some(key => /aiud_s_|sync:(device|account):/.test(key)), false);
+  assert.equal((await push(1, '2001:db8:1::1')).status, 200);
+});
+
+test('Heartbeats coalesce across sync requests without caching access or extending expiry', async t => {
+  const { db, env } = fixture(t);
+  const req = new Request('https://example.org/', { headers: { Authorization: 'Bearer ' + token(1) } });
+  const now = Date.now();
+  const authenticate = ms => authenticateSession(req, env.LEAGUE, now + ms);
+  const writes = () => db.prepare('SELECT total_changes() AS n').get().n;
+  const start = writes();
+  assert.ok(await authenticate(0));
+  assert.ok(await authenticate(299999));
+  assert.equal(writes(), start + 2);
+  assert.ok(await authenticate(300000));
+  assert.equal(writes(), start + 4);
+  assert.equal(await authenticate(86400001), null);
+  db.prepare("DELETE FROM sync_sessions WHERE device_id='device1'").run();
+  assert.equal(await authenticate(300001), null);
+});

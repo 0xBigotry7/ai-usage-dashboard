@@ -40,6 +40,16 @@ the version links below resolve once their tags are pushed.
 - New Cloud Sync connections send daily Overview counters automatically.
   No BurnBoard scan or local history setting is needed. Previously confirmed
   counters are skipped. Manual-only devices keep their existing setting.
+- Cloud Sync skips confirmed hourly readings and downloads only changed
+  days and hours on compatible servers. Open League reuses deduplicated
+  daily totals. Self-hosters should apply the additive
+  [0003 migration](docs/cloud-sync.md#worker-rollout-for-operators) before
+  updating the Worker. Operators can [monitor costs](docs/cloud-costs.md).
+- Linked devices have separate sync budgets on shared networks. Visible
+  private circles slow checks from 15 to 60 seconds when scores stay quiet.
+- Large first syncs now wait for the server's retry interval and resume
+  interrupted uploads from confirmed counters. The Mac allows a longer
+  manual sync, and larger account histories fit in a single bounded pull.
 - Quota cards remain separate when matching resets lack supporting usage
   readings or the observations conflict.
 - My usage, trial ranks and automatic private circle scores include eligible
@@ -60,6 +70,12 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- A provider's tool or service that answers with one very long line no longer
+  stops the collector. Removing paths, keys and addresses from an error
+  message took time that grew with the square of the line's length: about
+  4 seconds for 64 KB and about 40 seconds for 200,000 characters, during which
+  the Mac app and the dashboard got no answer. Now only the start of the line
+  is read, which takes a few milliseconds.
 - Overview hides likely duplicate Cloud Sync quota cards when a current local
   reading covers the same limits. Matching runs locally and leaves hourly
   history and uploads unchanged.

@@ -3,6 +3,7 @@ import { readJsonBody } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
 
 const SESSION_TTL_MS = 90 * 86_400_000;
+const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const OAUTH_HANDOFF_TTL_MS = 5 * 60_000;
 const EMAIL_OTP_TTL_MS = 10 * 60_000;
@@ -424,28 +425,36 @@ export function extractBearerSession(req) {
   return SESSION_TOKEN_RE.test(token) ? token : null;
 }
 
-export async function authenticateSession(req, db, now) {
+export async function authenticateSession(req, db, now, checkBudget) {
   const token = extractBearerSession(req);
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
   const row = await db
     .prepare(
       `SELECT
-         s.token_hash, s.account_id, s.device_id, s.expires_at,
+         s.token_hash, s.account_id, s.device_id, s.expires_at, s.last_used_at,
          a.handle, a.provider, a.provider_sub, a.provider_handle, a.handle_custom, a.avatar_url, a.member_digest, a.created_at AS account_created_at,
          d.label AS device_label, d.platform AS device_platform, d.created_at AS device_created_at, d.last_seen_at AS device_last_seen_at
        FROM sync_sessions s
        JOIN sync_accounts a ON a.id = s.account_id
-       JOIN sync_devices d ON d.id = s.device_id
+       JOIN sync_devices d ON d.id = s.device_id AND d.account_id = s.account_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
     .bind(tokenHash, now)
     .first();
   if (!row) return null;
-  await db.batch([
-    db.prepare('UPDATE sync_sessions SET last_used_at = ? WHERE token_hash = ?').bind(now, tokenHash),
-    db.prepare('UPDATE sync_devices SET last_seen_at = ? WHERE id = ? AND account_id = ?').bind(now, row.device_id, row.account_id),
-  ]);
+  await checkBudget?.(row.account_id, row.device_id);
+  // A history import can span many batches. Check expiry on every request,
+  // but only persist activity once per interval, even for concurrent batches.
+  const cutoff = now - SESSION_ACTIVITY_INTERVAL_MS;
+  if (row.last_used_at <= cutoff) {
+    await db.batch([
+      db.prepare('UPDATE sync_sessions SET last_used_at = ? WHERE token_hash = ? AND last_used_at <= ?')
+        .bind(now, tokenHash, cutoff),
+      db.prepare('UPDATE sync_devices SET last_seen_at = ? WHERE id = ? AND account_id = ? AND last_seen_at <= ?')
+        .bind(now, row.device_id, row.account_id, cutoff),
+    ]);
+  }
   const resolvedHandle = ['github', 'google'].includes(row.provider)
     ? await oauthHandle(db, row.account_id, row.handle, row.handle_custom, now)
     : row.handle;
@@ -1569,11 +1578,9 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       db.prepare('DELETE FROM league_members WHERE member = ?').bind(memberDigest),
       db.prepare('DELETE FROM league_rooms WHERE owner = ?').bind(memberDigest),
       db.prepare('DELETE FROM standings WHERE owner = ?').bind(memberDigest),
-      db.prepare('DELETE FROM sync_daily_usage WHERE account_id = ?').bind(accountId),
-      db.prepare('DELETE FROM sync_quota_hourly WHERE account_id = ?').bind(accountId),
-      db.prepare('DELETE FROM sync_sessions WHERE account_id = ?').bind(accountId),
-      db.prepare('DELETE FROM sync_oauth_handoffs WHERE account_id = ?').bind(accountId),
-      db.prepare('DELETE FROM sync_devices WHERE account_id = ?').bind(accountId),
+      // D1 cascades sessions, devices, handoffs, history and partitions.
+      // Removing the parent first also avoids generating purge revisions
+      // for an account that no longer has any readers.
       db.prepare('DELETE FROM sync_accounts WHERE id = ?').bind(accountId),
     ]);
     if (provider === 'email' && providerSub) {

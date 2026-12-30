@@ -1,3 +1,4 @@
+import { readChanges, dayRollups, deviceCoverage, periodScores } from './sync-partitions.mjs';
 import { day, modelBucket, sources } from '../collector/league/stats.mjs';
 import { readJsonBody, validEntry, validRange } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
@@ -181,18 +182,6 @@ async function runBatched(db, statements) {
   }
 }
 
-function periodSqlFilter(period) {
-  if (period === 'all') return { clause: '', args: [] };
-  if (/^\d{4}-\d{2}$/.test(period)) {
-    return { clause: ' AND utc_date >= ? AND utc_date <= ?', args: [`${period}-01`, `${period}-31`] };
-  }
-  if (period.includes('..')) {
-    const [from, to] = period.split('..');
-    return { clause: ' AND utc_date >= ? AND utc_date <= ?', args: [from, to] };
-  }
-  return { clause: ' AND utc_date = ?', args: [period] };
-}
-
 async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArgs = []) {
   const sql = `
     WITH ranked AS (
@@ -208,7 +197,7 @@ async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArg
             reasoning_tokens DESC,
             updated_at DESC
         ) AS rn
-      FROM sync_daily_usage
+      FROM sync_daily_usage ${filterClause ? 'INDEXED BY sync_daily_usage_account_date' : ''}
       WHERE account_id = ?${filterClause}
     )
     SELECT
@@ -341,12 +330,12 @@ function buildLeaderboardEntry(rows, period, { includeDaily = false, includeBrea
   return { totalTokens, thousands, activeDays: activeDates.size, entry };
 }
 
-export async function handleSyncRequest({ req, url, db, now, reply }) {
+export async function handleSyncRequest({ req, url, db, now, reply, authenticate = authenticateSession }) {
   const path = url.pathname.slice('/v1/sync/'.length);
 
   if (path === 'push') {
     if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
-    const session = await authenticateSession(req, db, now);
+    const session = await authenticate(req, db, now);
     if (!session) return reply({ error: 'Unauthorized' }, 401);
 
     const parsed = await readJsonBody(req, MAX_SYNC_BODY_BYTES);
@@ -383,7 +372,7 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
     }
 
     const statements = [];
-    if (cleanDeviceLabel) {
+    if (cleanDeviceLabel && cleanDeviceLabel !== session.device.label) {
       statements.push(
         db
           .prepare('UPDATE sync_devices SET label = ?, last_seen_at = ? WHERE id = ? AND account_id = ?')
@@ -442,6 +431,12 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
           ELSE sync_daily_usage.reasoning_tokens
         END,
         updated_at = MAX(sync_daily_usage.updated_at, excluded.updated_at)
+      WHERE excluded.total_tokens > sync_daily_usage.total_tokens
+        OR (excluded.total_tokens = sync_daily_usage.total_tokens AND (
+          (excluded.input_tokens + excluded.cached_tokens + excluded.cache_write_tokens + excluded.output_tokens)
+            > (sync_daily_usage.input_tokens + sync_daily_usage.cached_tokens + sync_daily_usage.cache_write_tokens + sync_daily_usage.output_tokens)
+          OR (excluded.output_tokens = sync_daily_usage.output_tokens AND excluded.reasoning_tokens > sync_daily_usage.reasoning_tokens)
+        ))
     `);
 
     for (const row of validatedDaily) {
@@ -475,7 +470,12 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
         unit = excluded.unit,
         resets_at = excluded.resets_at,
         updated_at = excluded.updated_at
-      WHERE excluded.updated_at >= sync_quota_hourly.updated_at
+      WHERE excluded.updated_at >= sync_quota_hourly.updated_at AND (
+        excluded.used_percent IS NOT sync_quota_hourly.used_percent
+        OR excluded.remaining_value IS NOT sync_quota_hourly.remaining_value
+        OR excluded.unit IS NOT sync_quota_hourly.unit
+        OR excluded.resets_at IS NOT sync_quota_hourly.resets_at
+      )
     `);
 
     for (const row of validatedQuota) {
@@ -508,7 +508,7 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
 
   if (path === 'pull') {
     if (req.method !== 'GET') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
-    const session = await authenticateSession(req, db, now);
+    const session = await authenticate(req, db, now);
     if (!session) return reply({ error: 'Unauthorized' }, 401);
 
     const sinceParam = url.searchParams.get('since');
@@ -530,7 +530,15 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
       quotaSinceHour = Number(quotaSinceRaw);
     }
 
-    const rawRows = await queryDeduplicatedRows(db, session.account.id, filterClause, filterArgs);
+    // Only upgraded collectors request this protocol. Older clients and
+    // explicitly date-filtered pulls keep the original full-response contract.
+    const changes = url.searchParams.get('changes') === '1' && !sinceParam
+      ? await readChanges(db, session.account.id, url.searchParams, includeQuota) : null;
+    if (changes?.days?.length) {
+      filterClause = ` AND utc_date IN (${changes.days.map(() => '?').join(',')})`;
+      filterArgs.push(...changes.days);
+    }
+    const rawRows = changes?.days?.length === 0 ? [] : await queryDeduplicatedRows(db, session.account.id, filterClause, filterArgs);
     const mergedRows = rawRows.map((row) => ({
       utcDate: row.utc_date,
       source: row.source,
@@ -546,9 +554,9 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
       updatedAt: row.updated_at,
     }));
 
-    const { dailySummary, totals } = summarizeMerged(mergedRows);
+    const summary = changes ? { changes } : summarizeMerged(mergedRows);
 
-    const deviceRows = (
+    const deviceRows = changes ? await deviceCoverage(db, session.account.id, changes.days?.length === 0) : (
       await db
         .prepare(
           `SELECT
@@ -575,19 +583,25 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
       createdAt: row.created_at,
       lastSeenAt: row.last_seen_at,
       current: row.id === session.device.id,
-      totalTokens: row.total_tokens,
-      activeDays: row.active_days,
-      firstDate: row.first_date ?? null,
-      lastDate: row.last_date ?? null,
+      ...(changes?.days?.length === 0 ? {} : {
+        totalTokens: row.total_tokens,
+        activeDays: row.active_days,
+        firstDate: row.first_date ?? null,
+        lastDate: row.last_date ?? null,
+      }),
     }));
 
     let quotaHourly = [];
-    if (includeQuota) {
+    if (includeQuota && changes?.hours?.length !== 0) {
       // Existing clients expect one row per hour across all devices. Newer
       // clients can show individual machine snapshots without combining plans.
       const partition = url.searchParams.get('quotaByDevice') === '1' ? 'device_id, ' : '';
-      const qClause = quotaSinceHour !== null ? ' AND hour_bucket >= ?' : '';
+      let qClause = quotaSinceHour !== null ? ' AND hour_bucket >= ?' : '';
       const qArgs = quotaSinceHour !== null ? [session.account.id, quotaSinceHour] : [session.account.id];
+      if (changes?.hours?.length) {
+        qClause += ` AND hour_bucket IN (${changes.hours.map(() => '?').join(',')})`;
+        qArgs.push(...changes.hours);
+      }
       const rawQuota = (
         await db
           .prepare(
@@ -598,7 +612,7 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
                    PARTITION BY ${partition}provider_id, window_id, hour_bucket
                    ORDER BY updated_at DESC, device_id ASC
                  ) AS rn
-               FROM sync_quota_hourly
+               FROM sync_quota_hourly INDEXED BY sync_quota_hourly_account_bucket
                WHERE account_id = ?${qClause}
              )
              SELECT provider_id, window_id, hour_bucket, used_percent, remaining_value, unit, resets_at, device_id, updated_at
@@ -636,8 +650,7 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
       since: sinceParam || null,
       serverTime: now,
       mergedRows,
-      dailySummary,
-      totals,
+      ...summary,
       devices,
       ...(includeQuota ? { quotaHourly } : {}),
     });
@@ -645,7 +658,7 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
 
   if (path === 'leaderboard/publish') {
     if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
-    const session = await authenticateSession(req, db, now);
+    const session = await authenticate(req, db, now);
     if (!session) return reply({ error: 'Unauthorized' }, 401);
 
     const parsed = await readJsonBody(req, 4096);
@@ -735,9 +748,13 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
       }
     }
 
+    const days = enrolledRooms.length ? await dayRollups(db, session.account.id) : [];
+    const revision = days.reduce((max, d) => Math.max(max, d.revision), 0);
+    // A second device can publish while this Worker is computing its scores.
+    // Never overwrite a newer snapshot with one computed before that push.
+    const revisionSql = "(SELECT COALESCE(MAX(revision), 0) FROM sync_partitions WHERE account_id = ? AND kind = 'day')";
     for (const period of uniquePeriods) {
-      const { clause, args } = periodSqlFilter(period);
-      const rows = await queryDeduplicatedRows(db, session.account.id, clause, args);
+      const rows = periodScores(days, period);
       const computed = buildLeaderboardEntry(rows, period, { includeDaily, includeBreakdown });
 
       if (!computed.entry || !validEntry(computed.entry, now)) {
@@ -760,15 +777,18 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
       });
 
       for (const room of enrolledRooms) {
-        const kept = await db
+        let kept = await db
           .prepare(
             `INSERT INTO league_results
              SELECT ?, ?, ?, ?, ?, ?
              WHERE (SELECT COUNT(*) FROM league_results WHERE room = ? AND member = ? AND period <> ?) < ${ROOM_WINDOWS_LIMIT}
+               AND ${revisionSql} = ?
              ON CONFLICT(room, member, period) DO UPDATE SET
                thousands = excluded.thousands,
                dimensions = excluded.dimensions,
                updated = excluded.updated
+             WHERE league_results.thousands <> excluded.thousands OR league_results.dimensions <> excluded.dimensions
+                OR league_results.updated < excluded.updated - 86400000
              RETURNING 1 AS ok`,
           )
           .bind(
@@ -781,8 +801,17 @@ export async function handleSyncRequest({ req, url, db, now, reply }) {
             room,
             memberDigest,
             period,
+            session.account.id,
+            revision,
           )
           .first();
+        if (!kept) {
+          const check = await db.prepare(`SELECT ${revisionSql} AS revision,
+            EXISTS(SELECT 1 FROM league_results WHERE room = ? AND member = ? AND period = ?) AS present`)
+            .bind(session.account.id, room, memberDigest, period).first();
+          if (check.revision !== revision) return reply({ error: 'Usage changed during publication. Retry sync.' }, 409);
+          kept = check.present;
+        }
 
         published.push({
           room,
