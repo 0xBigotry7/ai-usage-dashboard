@@ -1,33 +1,15 @@
 <div align="center">
-  <img src="public/favicon.svg" width="84" height="84" alt="BurnRings" />
+  <img src="public/favicon.svg" width="64" height="64" alt="BurnRings" />
 
   <h1>BurnRings</h1>
 
-  <p><strong>Local-first AI quota rings, BurnBoard rankings, and NextReset calendar.</strong><br />
-  <sub>Formerly <strong>AI Usage Dashboard</strong> — one honest glance at every AI subscription, token log, and reset timer on your machine.</sub></p>
+  <h3>Hit an AI limit mid-task, with no warning?</h3>
 
-  <p>
-    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
-    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
-    <a href="apps/macos-menu-bar/README.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
-  </p>
+  <p>You pay for several AI plans and still can't say what each has left, or when it resets.<br />
+  <strong>BurnRings is a local, read-only meter that shows both for every plan</strong>, in your Mac menu bar, the notch or a browser.</p>
 
-  <p>
-    <a href="README.zh-CN.md">简体中文</a> ·
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="#the-macos-app">macOS App</a> ·
-    <a href="#privacy--verifiable-trust">Privacy &amp; Trust</a> ·
-    <a href="#burnboard">BurnBoard</a> ·
-    <a href="#nextreset">NextReset</a> ·
-    <a href="#supported-sources">Sources</a> ·
-    <a href="#documentation">Docs</a>
-  </p>
+  <p><sub><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></sub></p>
 </div>
-
-<br />
 
 <p align="center">
   <picture>
@@ -37,6 +19,40 @@
   <br />
   <sub><em>BurnRings macOS app running in offline demo mode (synthetic data).</em></sub>
 </p>
+
+- **See the wall before you hit it.** One ring per limit shows what is left and turns red at the alert line you set. The Mac app can also notify you.
+- **Know when it comes back.** A reset countdown on every plan, and one calendar of upcoming resets.
+- **It looks. It never touches.** Not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
+
+Works with **Claude Code, OpenAI Codex, Grok Build, Antigravity, Kimi Code, GitHub Copilot, OpenCode Go** and pay-as-you-go balances ([full list](#supported-sources)).
+
+```bash
+npx burnrings@latest menubar
+```
+
+<sub>Needs an Apple-silicon Mac, macOS 14+ and Node.js 22.13+. Free, MIT, and ad-hoc signed for now ([signing notes](docs/macos-release.md)). On Linux or another Mac, `npx burnrings@latest` opens the same rings in your browser ([Quick Start](#quick-start)).</sub>
+
+<div align="center">
+  <p>
+    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
+    <a href="apps/macos-menu-bar/README.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
+  </p>
+
+  <p><sub>
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#the-macos-app">macOS App</a> ·
+    <a href="#privacy--verifiable-trust">Privacy &amp; Trust</a> ·
+    <a href="#burnboard">BurnBoard</a> ·
+    <a href="#nextreset">NextReset</a> ·
+    <a href="#supported-sources">Sources</a> ·
+    <a href="#documentation">Docs</a>
+    <br />Formerly <strong>AI Usage Dashboard</strong>.
+  </sub></p>
+</div>
 
 ---
 
