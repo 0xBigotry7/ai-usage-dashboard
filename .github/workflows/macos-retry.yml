@@ -5,7 +5,7 @@ name: Retry macOS app
 
 on:
   workflow_run:
-    workflows: ["macOS app"]
+    workflows: ["macOS app", "Release"]
     types: [completed]
 
 permissions:
