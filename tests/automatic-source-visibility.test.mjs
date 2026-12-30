@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { collectLocalProviders, isCollected, shownLocalProviders } from "../collector/providers/index.mjs";
+import { awaitingLocalReading, collectLocalProviders, isCollected, shownLocalProviders } from "../collector/providers/index.mjs";
 import { describeSources } from "../collector/source-inventory.mjs";
 
 const ids = ["claude", "opencode-local"];
@@ -29,7 +29,11 @@ async function fixture(t) {
 test("empty Claude projects and OpenCode database stay discoverable without publishing setup cards", async t => {
   const { env, read, project, db } = await fixture(t);
   const frames = [];
-  assert.deepEqual(await read({ onProgress: () => frames.push(shownLocalProviders()) }), []);
+  const initial = read({ onProgress: () => frames.push(shownLocalProviders()) });
+  assert.ok(ids.every(awaitingLocalReading));
+  assert.equal(awaitingLocalReading("antigravity"), false);
+  assert.deepEqual(await initial, []);
+  assert.ok(ids.every(id => !awaitingLocalReading(id)));
   assert.deepEqual(frames, [[], []]);
   const sources = await describeSources({}, env);
   for (const id of ids) {

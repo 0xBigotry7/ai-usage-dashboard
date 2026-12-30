@@ -332,6 +332,12 @@ export function shownLocalProviders() {
   return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
 }
 
+// An empty answer is still an answer. Only reserve the default slot while
+// its first local read is pending, never for an absent tool.
+export function awaitingLocalReading(id) {
+  return order.includes(id) && !shown.has(id);
+}
+
 // Whether a source is read, by its own switch, the lists above or an
 // extra account, which is read even when the default one is not there.
 export function isCollected(id, desktop, env = process.env) {

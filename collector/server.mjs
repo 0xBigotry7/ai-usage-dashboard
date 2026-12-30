@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { connect } from "node:net";
 import { hostname } from "node:os";
-import { collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
+import { awaitingLocalReading, collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
 import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
@@ -501,9 +501,13 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
 function currentCards(local, prefs) {
   return accountCards(
     local,
-    cloudRead.providers.filter(
-      (provider) => sourceConfiguration(splitAccountId(provider.id).base, prefs, process.env).mode !== "off",
-    ),
+    cloudRead.providers.filter(provider => {
+      const { base, key } = splitAccountId(provider.id);
+      if (sourceConfiguration(base, prefs, process.env).mode === "off") return false;
+      // A hosted fallback arriving first must not impersonate the still
+      // pending local account. Separate remote slots never compete for it.
+      return !firstRound || key || prefs?.sources?.[base]?.separateAccounts || !awaitingLocalReading(base);
+    }),
     prefs,
   );
 }
