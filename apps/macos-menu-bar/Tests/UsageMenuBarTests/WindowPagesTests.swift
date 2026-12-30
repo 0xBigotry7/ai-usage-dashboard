@@ -124,8 +124,8 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertEqual(tokenLayers(provider).map(\.coverageNote), ["Some of it.", nil, nil])
     }
 
-    // "Reports only limits" is true of Grok, but not of local-log sources
-    // (Claude Code, Codex, Kimi Code, Antigravity) that simply have no logs on this Mac.
+    // "Reports only limits" is true of Z.ai, but not of local-log sources
+    // (Claude Code, Codex, Kimi Code, Antigravity, Grok) that simply have no logs on this Mac.
     func testMissingTokensAreBlamedOnTheLogsOnlyWhereLogsWouldHaveThem() throws {
         func text(_ id: String, _ sourceKind: String) throws -> String {
             noTokensText(try withoutTokens(id, name: "It", sourceKind: sourceKind))
@@ -133,18 +133,18 @@ final class WindowPagesTests: XCTestCase {
         let noLogs = tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", "It")
         let limitsOnly = tr("%@ reports only how much of each limit is used, not tokens.", "It")
         XCTAssertNotEqual(noLogs, limitsOnly)
-        for id in ["claude", "claude--ab12", "codex", "codex--c2", "kimi", "kimi--k2", "antigravity", "antigravity--work"] {
+        for id in ["claude", "claude--ab12", "codex", "codex--c2", "kimi", "kimi--k2", "antigravity", "antigravity--work", "grok", "grok--cd34"] {
             XCTAssertTrue(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: "cli")), id)
             XCTAssertEqual(try text(id, "cli"), noLogs, id)
         }
         XCTAssertTrue(countsTokensFromLocalLogs(try withoutTokens("kimi", name: "Kimi Code", sourceKind: "cli_session")))
         XCTAssertTrue(countsTokensFromLocalLogs(try withoutTokens("antigravity", name: "Antigravity", sourceKind: "session_logs")))
-        for id in ["claude-fable", "grok", "grok--cd34"] {
+        for id in ["claude-fable", "zai", "zai--cd34"] {
             XCTAssertFalse(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: "cli")), id)
             XCTAssertEqual(try text(id, "cli"), limitsOnly, id)
         }
         // These readings may never have looked at this Mac's logs.
-        for id in ["claude", "kimi", "antigravity"] {
+        for id in ["claude", "kimi", "antigravity", "grok"] {
             for kind in ["status_line", "local_cache", "remote_snapshot"] {
                 XCTAssertFalse(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: kind)), "\(id)/\(kind)")
                 XCTAssertEqual(try text(id, kind), limitsOnly, "\(id)/\(kind)")
@@ -154,15 +154,15 @@ final class WindowPagesTests: XCTestCase {
 
     func testTheNoteUnderTheTokenTableKeepsTheTwoReasonsApart() throws {
         let second = try withoutTokens("claude--ab12", name: "Claude Code #2", sourceKind: "cli")
-        let grok = try withoutTokens("grok", name: "Grok", sourceKind: "cli")
+        let zai = try withoutTokens("zai", name: "Z.ai", sourceKind: "cli")
         let api = try withoutTokens("deepseek", name: "DeepSeek", sourceKind: "api_key")
         let unlogged = tr("No recent tokens in this Mac's logs: %@.", "Claude Code #2")
-        let percentOnly = tr("Only limit percentages, no tokens: %@.", "Grok")
+        let percentOnly = tr("Only limit percentages, no tokens: %@.", "Z.ai")
         let balance = tr("Pay-as-you-go sources report only a balance.")
         XCTAssertNil(tokenTableNote(plans: [], prepaid: []))
         XCTAssertEqual(tokenTableNote(plans: [second], prepaid: []), unlogged)
-        XCTAssertEqual(tokenTableNote(plans: [grok], prepaid: []), percentOnly)
-        XCTAssertEqual(tokenTableNote(plans: [grok, second], prepaid: [api]), [unlogged, percentOnly, balance].joined(separator: " "))
+        XCTAssertEqual(tokenTableNote(plans: [zai], prepaid: []), percentOnly)
+        XCTAssertEqual(tokenTableNote(plans: [zai, second], prepaid: [api]), [unlogged, percentOnly, balance].joined(separator: " "))
     }
 
     private func withoutTokens(_ id: String, name: String, sourceKind: String) throws -> UsageProvider {

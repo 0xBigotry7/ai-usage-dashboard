@@ -77,7 +77,7 @@ enum LeagueReader {
     static let labels = [
         "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
         "opencode": "OpenCode", "gemini-cli": "Gemini CLI", "qwen-code": "Qwen Code", "command-code": "Command Code",
-        "zcode": "ZCode",
+        "zcode": "ZCode", "grok": "Grok Build",
     ]
     static let offset = 0
     static let zone = "UTC"
@@ -197,7 +197,7 @@ enum LeagueReader {
     }
 }
 
-private enum LeaguePricing {
+enum LeaguePricing {
     struct Rate: Sendable {
         let input: Double
         let output: Double
@@ -220,6 +220,7 @@ private enum LeaguePricing {
         "gemini-4-neon-tiered-high": "gemini-4-neon",
         "gemini-4-pro-tiered-high": "gemini-4-pro",
         "gemini-4-flash-tiered-high": "gemini-4-flash",
+        "grok-4.7-build": "grok-4.7",
     ]
 
     private static let rates: [String: Rate] = [
@@ -317,6 +318,10 @@ private enum LeaguePricing {
         "grok-3": Rate(input: 3, output: 15, cacheRead: 0.75, cacheWrite: 0),
         "grok-3-mini": Rate(input: 0.3, output: 0.5, cacheRead: 0.075, cacheWrite: 0),
         "grok-4": Rate(input: 3, output: 15, cacheRead: 0.75, cacheWrite: 0),
+        "grok-4.3": Rate(input: 1.25, output: 2.5, cacheRead: 0.2, cacheWrite: 1.25),
+        "grok-4.5": Rate(input: 2, output: 6, cacheRead: 0.3, cacheWrite: 2),
+        "grok-4.6": Rate(input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2),
+        "grok-4.7": Rate(input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2),
         "grok-code-fast-1": Rate(input: 0.2, output: 1.5, cacheRead: 0.02, cacheWrite: 0),
     ]
 
@@ -1055,9 +1060,9 @@ struct LeaguePage: View {
             let stored = LeaguePage.decodeSources(saved)
             let pinned = LeaguePage.decodeSources(added ?? "")
             visible = discovered.union(pinned).intersection(catalog)
-            // ZCode was added after the original eight defaults. A deliberate
-            // empty selection and partial selections stay exactly as chosen.
-            let oldDefaults = added == nil && stored == catalog.subtracting(["zcode"])
+            // ZCode and Grok Build were added after the original eight defaults.
+            // A deliberate empty selection and partial selections stay exactly as chosen.
+            let oldDefaults = added == nil && stored == catalog.subtracting(["zcode", "grok"])
             requested = oldDefaults ? catalog : stored
         }
     }

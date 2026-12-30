@@ -726,6 +726,7 @@ export async function buildAgentSnapshot(options = {}) {
         USAGE_HUB_CLAUDE_LOG_ESTIMATE: "0",
         USAGE_HUB_KIMI_LOG_ESTIMATE: "0",
         USAGE_HUB_ANTIGRAVITY_LOG_ESTIMATE: "0",
+        USAGE_HUB_GROK_LOG_ESTIMATE: "0",
       }, {
         passiveOnly,
         quotaOnly: true,

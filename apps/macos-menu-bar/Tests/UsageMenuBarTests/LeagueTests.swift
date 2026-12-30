@@ -30,11 +30,24 @@ final class LeagueTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "X-League-Sources"))
     }
 
+    func testGrokRowsHaveTheirListPrice() throws {
+        func cost(_ model: String, write: Int = 0) throws -> Double {
+            let row = LeagueRow(date: "2026-11-18", source: "grok", model: model, total: 1_100_000,
+                                cache: 800_000, output: 100_000, write: write)
+            return try XCTUnwrap(LeaguePricing.price(row), model).costUsd
+        }
+        XCTAssertEqual(try cost("grok-4.7-build"), 1.4, accuracy: 1e-9)
+        XCTAssertEqual(try cost("grok-4.7-build", write: 200_000), 1.4, accuracy: 1e-9)
+        for model in ["grok-4.3", "grok-4.5", "grok-4.6"] {
+            XCTAssertGreaterThan(try cost(model, write: 10), 0, model)
+        }
+    }
+
     @MainActor
     func testSourcePickerOnlyShowsEvidenceAndManualAdditions() {
         let found: Set<String> = ["codex", "antigravity", "zcode"]
         let catalog = Set(LeagueReader.labels.keys)
-        let oldAll = catalog.subtracting(["zcode"]).sorted().joined(separator: ",")
+        let oldAll = catalog.subtracting(["zcode", "grok"]).sorted().joined(separator: ",")
         for saved in ["*", oldAll] {
             let choices = LeaguePage.LogChoices(saved: saved, added: nil, discovered: found.union(["unknown"]))
             XCTAssertEqual(choices.visible, found)

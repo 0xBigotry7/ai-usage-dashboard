@@ -233,7 +233,7 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | --- | --- | --- | --- |
 | **OpenAI Codex** | `codex app-server`, or stored CLI auth | Local session logs; optional quota conversion | Codex CLI (read-only) |
 | **Claude Code** | Claude Code `get_usage` ([opt-in executable](docs/configuration.md#subscription-quota-opt-in)); includes Fable weekly limit | Local session logs (available logs) | Claude Code CLI |
-| **Grok Build** | `grok` CLI or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | — | Grok CLI or Grok Bot |
+| **Grok Build** | `grok` CLI or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | Local session records | Grok CLI or Grok Bot |
 | **Antigravity** | `agy usage` or the [AGY status line](docs/configuration.md#passive-antigravity) for Gemini | Local session logs | Antigravity CLI |
 | **Kimi Code** | API key or active CLI session | Local logs; optional quota conversion | Your key (`0600` file) |
 | **OpenCode Go** | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | — | Your key (`0600` file) |

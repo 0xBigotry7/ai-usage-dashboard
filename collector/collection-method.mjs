@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { cardFromSnapshot, defaultAgyQuotaPath } from "./agy-statusline.mjs";
 import { estimateClaudeSessionLogTokenEstimates } from "./claude-session-log.mjs";
+import { estimateGrokTokenEstimates } from "./cli-log-parsers.mjs";
 import { estimateLocalCliTokenEstimates, preferredLocalTokenUsage } from "./local-token-logs.mjs";
 import { orcaAntigravity } from "./orca-antigravity.mjs";
 import { readGrokCache } from "./grok-cache.mjs";
@@ -70,6 +71,8 @@ async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
   let logs;
   if (id === "claude" && (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim())) {
     logs = await estimateClaudeSessionLogTokenEstimates(env, now);
+  } else if (id === "grok" && (!extraAccount || env.GROK_HOME?.trim())) {
+    logs = await estimateGrokTokenEstimates(env, { now, windows: reading?.windows });
   } else if ((id === "kimi" || id === "antigravity") && !extraAccount) {
     logs = await estimateLocalCliTokenEstimates(id, env, { now, windows: reading?.windows });
   }

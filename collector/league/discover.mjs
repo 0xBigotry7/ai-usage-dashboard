@@ -19,6 +19,7 @@ const patterns = {
   'command-code': /^(?!.*\.checkpoints\.jsonl$).*\.jsonl$/,
   'qwen-code': /^[^/]+\/chats\/[^/]+\.jsonl$/,
   'gemini-cli': /(?:\.jsonl$|(?:^|\/)session-[^/]*\.json$|^[^/]+\/chats\/[^/]+\.json$)/,
+  grok: /^[^/]+\/[^/]+\/usage\.json$/,
   opencode: /^storage\/message\/[^/]+\/[^/]+\.json$/,
 };
 
@@ -65,6 +66,7 @@ async function hasSession(source, root, home) {
         if (entry.isDirectory()) {
           if (source === 'antigravity' || parts.length > 12) continue;
           if (source === 'opencode' && !/^storage(?:\/message(?:\/[^/]+)?)?$/.test(name)) continue;
+          if (source === 'grok' && parts.length > 2) continue;
           if (source === 'qwen-code' && (parts.length > 2 || (parts.length === 2 && parts[1] !== 'chats'))) continue;
           pending.push(path);
         } else if (entry.isFile()) {

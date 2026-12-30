@@ -278,6 +278,21 @@ original reading and its time. Windows that have reset drop out independently.
 The early check skips additional accounts, explicit AGY imports and alternate
 Grok homes. Passive mode and Local Only never start a CLI for this check.
 
+#### Grok Build token counts
+
+Grok Build keeps the counters of every finished turn in
+`sessions/<directory>/<session>/usage.json` under `$GROK_HOME`, `~/.grok` by
+default. The Grok Build card shows these tokens beside the limit, for today and
+for the current period. BurnRings reads the numbers, the model name and the time
+of each turn, never the conversation. An additional account shows the sessions
+in its own Grok folder.
+
+A subagent's usage is already part of the session that started it, so its own
+session is skipped. A forked session starts with a copy of earlier turns, which
+count once. A turn counts when it ends. Usage on other devices, in the web app
+and in Grok Bot covers the same limit but is not in these files. Set
+`USAGE_HUB_GROK_LOG_ESTIMATE=off` to leave the files unread.
+
 #### Passive Grok Bot
 
 On macOS, set **Grok Build** to **On** and **Passive** in **Sources → Edit**.
@@ -616,6 +631,7 @@ and only credential-free normalized values are stored.
 | `GROK_HOME` | local collector | Optional Grok data directory, which holds its sign-in |
 | `USAGE_HUB_CODEX_LOG_ESTIMATE` | local collector | Set to `off` to disable Codex local log estimation |
 | `USAGE_HUB_CLAUDE_LOG_ESTIMATE` | local collector | Set to `off` to disable Claude Code local log estimation |
+| `USAGE_HUB_GROK_LOG_ESTIMATE` | local collector | Set to `off` to disable Grok Build [local token counts](#grok-build-token-counts) |
 | `USAGE_HUB_CLAUDE_BIN` | local collector | Absolute path to the `claude` executable; Claude Code then fetches the plan usage itself |
 | `USAGE_HUB_CLAUDE_SIGNIN_DIR` | local collector | Optional Claude Code config folder holding a sign-in used only for usage |
 | `USAGE_HUB_CLAUDE_OAUTH_USAGE` | local collector | Older route: set to `1` to read the stored token and call the usage endpoint; used only without `USAGE_HUB_CLAUDE_BIN` |

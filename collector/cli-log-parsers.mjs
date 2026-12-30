@@ -8,11 +8,12 @@ import { pathToFileURL } from "node:url";
 import { digest, rolloutMetadata, safeLabel, unchanged } from "./log-cache.mjs";
 
 /**
- * Pure read-only local CLI token log parsers for Wave 2 tools:
+ * Pure read-only local CLI token log parsers:
  *   - OpenCode (`opencode`)
  *   - Gemini CLI (`gemini-cli`)
  *   - Qwen Code CLI (`qwen-code`)
  *   - Command Code (`command-code`)
+ *   - Grok Build (`grok`)
  *
  * Privacy & security guarantees:
  *   - Strictly read-only: never modifies, creates, or checkpoints user files or SQLite sidecars.
@@ -75,6 +76,7 @@ export const EXTRA_CLI_SOURCE_IDS = Object.freeze([
   "gemini-cli",
   "qwen-code",
   "command-code",
+  "grok",
 ]);
 
 export function _clearCliLogParserCache() {
@@ -110,6 +112,7 @@ function normalizedEnv(env) {
     "GEMINI_CLI_HOME",
     "QWEN_HOME",
     "COMMANDCODE_HOME",
+    "GROK_HOME",
   ]) {
     if (typeof source[key] === "string") {
       result[key] = source[key].trim();
@@ -158,6 +161,15 @@ export function commandCodeProjectsDir(env = process.env) {
   const clean = normalizedEnv(env);
   const root = clean.COMMANDCODE_HOME || join(resolveHome(clean), ".commandcode");
   return join(root, "projects");
+}
+
+/**
+ * Grok Build session root: strictly `${GROK_HOME:-~/.grok}/sessions`.
+ */
+export function grokSessionsDir(env = process.env) {
+  const clean = normalizedEnv(env);
+  const root = clean.GROK_HOME || join(resolveHome(clean), ".grok");
+  return join(root, "sessions");
 }
 
 function nonEmptyString(value) {
@@ -1798,6 +1810,163 @@ export async function commandCode(env, now, league) {
 }
 
 /* ============================================================================
+ * 5. Grok Build Parser (`grok`)
+ * ========================================================================== */
+
+// Grok reports cost in ticks: 1e10 ticks are one US dollar.
+const GROK_TICKS_PER_USD = 1e10;
+
+async function grokSessionDirs(sessionsRoot, league) {
+  const list = async (dir) => {
+    try {
+      return await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      if (error?.code !== "ENOENT") league.partial = true;
+      return [];
+    }
+  };
+  const sessions = [];
+  // sessions/<encoded working directory>/<session id>/usage.json
+  for (const project of await list(sessionsRoot)) {
+    if (project.isSymbolicLink()) league.partial = true;
+    if (!project.isDirectory()) continue;
+    const projectDir = join(sessionsRoot, project.name);
+    for (const session of await list(projectDir)) {
+      if (session.isSymbolicLink()) league.partial = true;
+      if (session.isDirectory()) sessions.push({ dir: join(projectDir, session.name), id: session.name });
+    }
+  }
+  // Session ids start with their time, so a parent comes before its forks even
+  // when a fork lives in another folder, and keeps the turns they share.
+  return sessions.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+// Grok adds a subagent's usage to the session that started it and also keeps
+// the subagent's own session. Counting both would count the same calls twice.
+async function isGrokSubagent(sessionDir, file) {
+  const path = join(sessionDir, "summary.json");
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > MAX_SMALL_JSON_BYTES) throw new Error("Expected a regular log file");
+    const kind = JSON.parse(await readFile(path, "utf8"))?.session_kind;
+    return typeof kind === "string" && kind.startsWith("subagent");
+  } catch (error) {
+    if (error?.code !== "ENOENT") file.partial = true;
+    return false;
+  }
+}
+
+function grokCounters(usage) {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
+  const read = (key) => (usage[key] === undefined ? 0 : parseNonNegInt(usage[key]));
+  const input = read("inputTokens");
+  const output = read("outputTokens");
+  const cacheRead = read("cachedReadTokens");
+  const cacheWrite = read("cacheCreationTokens");
+  const reasoning = read("reasoningTokens");
+  // Input already holds both cache buckets, and output holds the reasoning.
+  if (
+    [input, output, cacheRead, cacheWrite, reasoning].includes(null) ||
+    cacheRead + cacheWrite > input ||
+    reasoning > output
+  ) {
+    return null;
+  }
+  return { input, output, cacheRead, cacheWrite, reasoning };
+}
+
+function grokCostUsd(usage) {
+  const ticks = usage.costUsdTicks;
+  // A partial bill is not the price of these tokens.
+  return !Number.isSafeInteger(ticks) || ticks < 0 || usage.costIsPartial === true || usage.usageIsIncomplete === true
+    ? null
+    : ticks / GROK_TICKS_PER_USD;
+}
+
+/**
+ * BurnBoard-compatible collector for Grok Build (`${GROK_HOME:-~/.grok}/sessions/<cwd>/<session>/usage.json`).
+ * Grok writes the counters of every finished turn there, split by model.
+ */
+export async function grok(env, now, league) {
+  const clean = normalizedEnv(env);
+  const sessionsRoot = grokSessionsDir(clean);
+
+  try {
+    for (const dir of [dirname(sessionsRoot), sessionsRoot]) {
+      const info = await lstat(dir);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        league.partial = true;
+        return;
+      }
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") league.partial = true;
+    return;
+  }
+
+  const scan = fileScanner("grok", now, league, sessionsRoot);
+  let count = 0;
+  for (const { dir, id } of await grokSessionDirs(sessionsRoot, league)) {
+    if (++count % 200 === 0) await setImmediate();
+    const path = join(dir, "usage.json");
+    try {
+      await lstat(path);
+    } catch (error) {
+      // A session without a finished turn has no usage file.
+      if (error?.code !== "ENOENT") league.partial = true;
+      continue;
+    }
+    await scan(path, async (file) => {
+      const parsed = await readBoundedJsonFile(path, MAX_SESSION_JSON_BYTES, file);
+      if (!parsed) return;
+      const { data } = parsed;
+      if (!data || typeof data !== "object" || !Array.isArray(data.turns)) {
+        file.partial = true;
+        return;
+      }
+      if (await isGrokSubagent(dir, file)) return;
+      // Totals without turns carry no dates, so they cannot be counted.
+      if (!data.turns.length && data.session?.totalTokens > 0) file.partial = true;
+
+      for (const turn of data.turns) {
+        const ms = parseEpochMs(turn?.endedAt);
+        if (ms === null) {
+          file.partial = true;
+          continue;
+        }
+        const byModel =
+          turn.modelUsage && typeof turn.modelUsage === "object" && !Array.isArray(turn.modelUsage)
+            ? Object.entries(turn.modelUsage)
+            : [];
+        const rows = byModel.length ? byModel : [[turn.primaryModelId, turn]];
+        for (const [model, usage] of rows) {
+          const counters = grokCounters(usage);
+          if (!counters) {
+            file.partial = true;
+            continue;
+          }
+          if (turn.usageIsIncomplete === true || usage.usageIsIncomplete === true) file.partial = true;
+          const { input, output, cacheRead, cacheWrite, reasoning } = counters;
+          file.emit({
+            key: id,
+            ms,
+            model: nonEmptyString(model) ?? "",
+            uncachedInput: input - cacheRead - cacheWrite,
+            cacheRead,
+            cacheWrite,
+            outputInclusive: output,
+            reasoning,
+            providerReportedCostUsd: grokCostUsd(usage),
+            providerHint: "xai",
+          // A forked session starts with a copy of its parent's turns.
+          }, digest(JSON.stringify([turn.turnNumber, turn.endedAt, model, input, output, cacheRead, cacheWrite])));
+        }
+      }
+    });
+  }
+}
+
+/* ============================================================================
  * Unified Dispatcher & Structured Period Summaries
  * ========================================================================== */
 
@@ -1811,6 +1980,8 @@ export async function scanExtraCliLogs(sourceId, env, now, league) {
       return qwenCode(env, now, league);
     case "command-code":
       return commandCode(env, now, league);
+    case "grok":
+      return grok(env, now, league);
     default:
       throw new Error(`Unsupported extra CLI source: ${String(sourceId)}`);
   }
@@ -1862,10 +2033,12 @@ export function hasLocalCliSourceLogs(sourceId, env = process.env) {
       ? geminiCliTmpDir(clean)
       : sourceId === "qwen-code"
         ? qwenCodeProjectsDir(clean)
-        : commandCodeProjectsDir(clean);
+        : sourceId === "grok"
+          ? grokSessionsDir(clean)
+          : commandCodeProjectsDir(clean);
 
   try {
-    if (sourceId === "command-code") {
+    if (sourceId === "command-code" || sourceId === "grok") {
       const parentInfo = lstatSync(dirname(root));
       if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) return false;
     }
@@ -1944,6 +2117,23 @@ const EXTRA_CLI_SPECS = {
         "Counts active-branch usage from this machine's Command Code session logs over the subscription cycle window; total = input (incl. cache) + output; other devices excluded.",
       rolling_7d:
         "Counts active-branch usage from this machine's Command Code session logs over the trailing 7 days; total = input (incl. cache) + output; other devices excluded.",
+    },
+  },
+  grok: {
+    idPrefix: "grok",
+    displayName: "Grok Build",
+    fallbackModel: "Grok Build",
+    disableEnv: "USAGE_HUB_GROK_LOG_ESTIMATE",
+    scan: grok,
+    coverageNote:
+      "Some session log files or records could not be read, so this total is approximate.",
+    assumptions: {
+      today:
+        "Counts finished turns from this machine's Grok Build sessions since local midnight; total = input (incl. cache) + output (incl. reasoning); prompts are never read.",
+      weekly_cycle:
+        "Counts finished turns from this machine's Grok Build sessions over the subscription cycle window; total = input (incl. cache) + output; other devices excluded.",
+      rolling_7d:
+        "Counts finished turns from this machine's Grok Build sessions over the trailing 7 days; total = input (incl. cache) + output; other devices excluded.",
     },
   },
 };
@@ -2253,6 +2443,21 @@ export async function estimateExtraCliTokenEstimates(
     coverageNote,
   );
 
+  // A card that also reports a quota aligns its week to the quota's reset. Keep
+  // the trailing 7 days too, so that the 7-day cost does not drop at each reset.
+  let rolling7d = null;
+  if (weekPeriod.periodId === "weekly_cycle") {
+    const rollingSinceMs = now - WEEK_SECONDS * 1000;
+    rolling7d = sessionLogEstimate(
+      summarizeRecords(scanned.records, rollingSinceMs, now, spec),
+      rollingSinceMs,
+      WEEK_SECONDS,
+      "rolling_7d",
+      spec.assumptions.rolling_7d,
+      coverageNote,
+    );
+  }
+
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(60, Math.round((now - todaySinceMs) / 1000));
   const todaySummary = summarizeRecords(scanned.records, todaySinceMs, now, spec);
@@ -2263,10 +2468,10 @@ export async function estimateExtraCliTokenEstimates(
     "today",
     spec.assumptions.today,
     coverageNote,
-    Boolean(week),
+    Boolean(week || rolling7d),
   );
 
-  return [today, week].filter(Boolean);
+  return [today, week, rolling7d].filter(Boolean);
 }
 
 export function estimateOpenCodeTokenEstimates(env = process.env, options = {}) {
@@ -2285,6 +2490,10 @@ export function estimateCommandCodeTokenEstimates(env = process.env, options = {
   return estimateExtraCliTokenEstimates("command-code", env, options);
 }
 
+export function estimateGrokTokenEstimates(env = process.env, options = {}) {
+  return estimateExtraCliTokenEstimates("grok", env, options);
+}
+
 export function preferredCliTokenUsage(estimates) {
   if (!Array.isArray(estimates) || !estimates.length) return null;
   return (
@@ -2297,7 +2506,7 @@ export function preferredCliTokenUsage(estimates) {
 }
 
 /**
- * Scans all 4 Wave 2 local CLI log sources in parallel and returns structured
+ * Scans all of these local CLI log sources in parallel and returns structured
  * summaries for every source with recorded local token usage in the trailing window.
  */
 export async function listExtraCliTokenSummaries(env = process.env, now = Date.now()) {

@@ -3,6 +3,7 @@ import {
   clampPercent, clientEnvironment, HUB_VERSION, notAProgram, numberOrNull, providerError, toIsoTime,
 } from "../shared.mjs";
 import { runJsonRpcLineProcess, stripTerminalStyling } from "../provider-refresh.mjs";
+import { estimateGrokTokenEstimates, preferredCliTokenUsage } from "../cli-log-parsers.mjs";
 
 // One card for the Grok subscription. The desktop product formerly called
 // Cursor is now Grok Build and draws on this same allowance, so it has no
@@ -143,14 +144,22 @@ function needsSetup(message, updatedAt) {
   };
 }
 
+// The allowance covers the whole subscription, wherever it is used. Tokens are
+// only those Grok Build recorded on this machine, so a failed query keeps them.
+async function withLocalTokens(card, env) {
+  const estimates = await estimateGrokTokenEstimates(env, { windows: card.windows });
+  return { ...card, tokenUsage: preferredCliTokenUsage(estimates), tokenEstimates: estimates };
+}
+
 export async function collectGrokUsage(env = process.env) {
   const updatedAt = new Date().toISOString();
   const binary = env.USAGE_HUB_GROK_BIN?.trim();
   if (!binary) return needsSetup("Grok Build is not configured.", updatedAt);
   try {
-    return normalizeGrokBilling(await getBilling(binary, env), updatedAt);
+    return await withLocalTokens(normalizeGrokBilling(await getBilling(binary, env), updatedAt), env);
   } catch (error) {
     const wrongPath = notAProgram(error, "USAGE_HUB_GROK_BIN");
-    return wrongPath ? needsSetup(wrongPath, updatedAt) : providerError(GROK, error, SOURCE, updatedAt);
+    return withLocalTokens(wrongPath ? needsSetup(wrongPath, updatedAt)
+      : providerError(GROK, error, SOURCE, updatedAt), env);
   }
 }
