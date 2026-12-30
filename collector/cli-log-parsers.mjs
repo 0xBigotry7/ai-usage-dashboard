@@ -1,7 +1,7 @@
 import { createReadStream, lstatSync, readdirSync } from "node:fs";
 import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -14,6 +14,7 @@ import { digest, rolloutMetadata, safeLabel, unchanged } from "./log-cache.mjs";
  *   - Qwen Code CLI (`qwen-code`)
  *   - Command Code (`command-code`)
  *   - Grok Build (`grok`)
+ *   - MiniMax Code (`mcode`)
  *
  * Privacy & security guarantees:
  *   - Strictly read-only: never modifies, creates, or checkpoints user files or SQLite sidecars.
@@ -77,6 +78,7 @@ export const EXTRA_CLI_SOURCE_IDS = Object.freeze([
   "qwen-code",
   "command-code",
   "grok",
+  "mcode",
 ]);
 
 export function _clearCliLogParserCache() {
@@ -113,6 +115,7 @@ function normalizedEnv(env) {
     "QWEN_HOME",
     "COMMANDCODE_HOME",
     "GROK_HOME",
+    "MINIMAX_DATA_DIR",
   ]) {
     if (typeof source[key] === "string") {
       result[key] = source[key].trim();
@@ -170,6 +173,19 @@ export function grokSessionsDir(env = process.env) {
   const clean = normalizedEnv(env);
   const root = clean.GROK_HOME || join(resolveHome(clean), ".grok");
   return join(root, "sessions");
+}
+
+/**
+ * MiniMax Code data folder: strictly `${MINIMAX_DATA_DIR:-~/.minimax}`.
+ */
+function mcodeDataDir(env = process.env) {
+  const clean = normalizedEnv(env);
+  // A trailing slash would make lstat follow a link.
+  return resolve(clean.MINIMAX_DATA_DIR || join(resolveHome(clean), ".minimax"));
+}
+
+export function mcodeDatabaseDir(env = process.env) {
+  return join(mcodeDataDir(env), "v2", "sqlite");
 }
 
 function nonEmptyString(value) {
@@ -1967,6 +1983,105 @@ export async function grok(env, now, league) {
 }
 
 /* ============================================================================
+ * 6. MiniMax Code Parser (`mcode`)
+ * ========================================================================== */
+
+const MCODE_DB = "runtime-state.sqlite";
+const MCODE_COUNTERS = [
+  "input_tokens",
+  "output_tokens",
+  "reasoning_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+];
+
+const mcodeCount = (column) =>
+  `CASE WHEN typeof(${column})='integer' AND ${column} BETWEEN 0 AND ${MAX_RECORD_TOKENS} THEN ${column} END AS ${column}`;
+
+const MCODE_QUERY = `SELECT
+    id,
+    CASE WHEN typeof(ts)='integer' THEN ts END AS ts,
+    CASE WHEN typeof(session_id)='text' THEN session_id END AS session_id,
+    CASE WHEN typeof(model)='text' THEN model END AS model,
+    CASE WHEN typeof(cost_usd) IN ('integer','real') THEN CAST(cost_usd AS REAL) END AS cost_usd,
+    ${MCODE_COUNTERS.map(mcodeCount).join(",\n    ")}
+  FROM local_runtime_token_usage
+  WHERE ts BETWEEN :since AND :until
+  ORDER BY ts, id`;
+
+// Text sorts after every number, so this finds times that are none.
+const MCODE_DAMAGED_TIME_QUERY = `SELECT
+    id
+  FROM local_runtime_token_usage
+  WHERE ts IS NULL OR ts >= ''
+  LIMIT 1`;
+
+async function mcodeDatabase(env) {
+  // Never follow a linked folder or file to a database elsewhere.
+  const dataDir = mcodeDataDir(env);
+  const path = join(mcodeDatabaseDir(env), MCODE_DB);
+  for (const dir of [dataDir, join(dataDir, "v2"), dirname(path)]) {
+    if (!(await lstat(dir)).isDirectory()) throw new Error("Expected a regular log file");
+  }
+  if (!(await lstat(path)).isFile()) throw new Error("Expected a regular log file");
+  let pending = false;
+  for (const suffix of ["-wal", "-journal"]) {
+    const info = await lstat(path + suffix).catch((error) => {
+      if (error?.code !== "ENOENT") throw error;
+    });
+    if (info && !info.isFile()) throw new Error("Expected a regular log file");
+    // An immutable connection cannot see changes that are still in the journal.
+    if (info?.size) pending = true;
+  }
+  return { path, pending };
+}
+
+/**
+ * BurnBoard-compatible collector for MiniMax Code
+ * (`local_runtime_token_usage` in `${MINIMAX_DATA_DIR:-~/.minimax}/v2/sqlite/runtime-state.sqlite`).
+ * MiniMax Code adds one row for each model reply, also in a subagent's own session.
+ * The `raw` column is never read.
+ */
+export async function mcode(env, now, league) {
+  const clean = normalizedEnv(env);
+  let db;
+  try {
+    const { path, pending } = await mcodeDatabase(clean);
+    if (pending) league.partial = true;
+    db = await openReadOnlyDb(path);
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+    if (db.prepare(MCODE_DAMAGED_TIME_QUERY).get()) league.partial = true;
+    const statement = db.prepare(MCODE_QUERY);
+    let count = 0;
+    for (const row of statement.iterate({ ":since": Math.max(MIN_EPOCH_MS, league.since), ":until": now })) {
+      if (++count % 200 === 0) await setImmediate();
+      if (row.ts === null || MCODE_COUNTERS.some((column) => row[column] === null)) {
+        league.partial = true;
+        continue;
+      }
+      if (row.reasoning_tokens > row.output_tokens) league.partial = true;
+      emitNormalizedRecord(league, now, {
+        key: nonEmptyString(row.session_id) ?? `row:${row.id}`,
+        ms: row.ts,
+        model: nonEmptyString(row.model) ?? "",
+        // Input excludes both cache buckets. Output includes reasoning.
+        uncachedInput: row.input_tokens,
+        cacheRead: row.cache_read_tokens,
+        cacheWrite: row.cache_write_tokens,
+        outputInclusive: row.output_tokens,
+        reasoning: Math.min(row.reasoning_tokens, row.output_tokens),
+        // A zero stands for an unknown price, for example with a plan or an own key.
+        providerReportedCostUsd: row.cost_usd > 0 ? row.cost_usd : null,
+      });
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") league.partial = true;
+  } finally {
+    db?.close();
+  }
+}
+
+/* ============================================================================
  * Unified Dispatcher & Structured Period Summaries
  * ========================================================================== */
 
@@ -1982,6 +2097,8 @@ export async function scanExtraCliLogs(sourceId, env, now, league) {
       return commandCode(env, now, league);
     case "grok":
       return grok(env, now, league);
+    case "mcode":
+      return mcode(env, now, league);
     default:
       throw new Error(`Unsupported extra CLI source: ${String(sourceId)}`);
   }
@@ -2026,6 +2143,16 @@ export function hasLocalCliSourceLogs(sourceId, env = process.env) {
       }
     }
     return false;
+  }
+
+  if (sourceId === "mcode") {
+    try {
+      const dir = mcodeDatabaseDir(clean);
+      return [mcodeDataDir(clean), dirname(dir), dir].every((path) => lstatSync(path).isDirectory()) &&
+        lstatSync(join(dir, MCODE_DB)).isFile();
+    } catch {
+      return false;
+    }
   }
 
   const root =
@@ -2134,6 +2261,23 @@ const EXTRA_CLI_SPECS = {
         "Counts finished turns from this machine's Grok Build sessions over the subscription cycle window; total = input (incl. cache) + output; other devices excluded.",
       rolling_7d:
         "Counts finished turns from this machine's Grok Build sessions over the trailing 7 days; total = input (incl. cache) + output; other devices excluded.",
+    },
+  },
+  mcode: {
+    idPrefix: "mcode",
+    displayName: "MiniMax Code",
+    fallbackModel: "MiniMax Code",
+    disableEnv: "USAGE_HUB_MCODE_LOG_ESTIMATE",
+    scan: mcode,
+    coverageNote:
+      "Some session log files or records could not be read, so this total is approximate.",
+    assumptions: {
+      today:
+        "Counts replies recorded in this machine's MiniMax Code database since local midnight; total = input (incl. cache read & write) + output (incl. reasoning); prompts are never read.",
+      weekly_cycle:
+        "Counts replies recorded in this machine's MiniMax Code database over the subscription cycle window; total = input (incl. cache) + output; other devices excluded.",
+      rolling_7d:
+        "Counts replies recorded in this machine's MiniMax Code database over the trailing 7 days; total = input (incl. cache) + output; other devices excluded.",
     },
   },
 };
@@ -2430,6 +2574,8 @@ export async function estimateExtraCliTokenEstimates(
   } catch {
     return [];
   }
+  // An empty list alone cannot tell "nothing used" from "nothing readable".
+  if (scanned.partial) options?.onPartial?.();
 
   const coverageNote = scanned.partial ? spec.coverageNote : null;
   const weekPeriod = resolveWeeklyPeriod(windows, now);
@@ -2492,6 +2638,10 @@ export function estimateCommandCodeTokenEstimates(env = process.env, options = {
 
 export function estimateGrokTokenEstimates(env = process.env, options = {}) {
   return estimateExtraCliTokenEstimates("grok", env, options);
+}
+
+export function estimateMcodeTokenEstimates(env = process.env, options = {}) {
+  return estimateExtraCliTokenEstimates("mcode", env, options);
 }
 
 export function preferredCliTokenUsage(estimates) {

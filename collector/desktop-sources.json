@@ -386,5 +386,18 @@
         "kind": "directory"
       }
     ]
+  },
+  {
+    "id": "mcode",
+    "name": "MiniMax Code",
+    "method": "CLI logs",
+    "help": "Read-only local token totals from MiniMax Code session logs. Leave empty to use ~/.minimax.",
+    "fields": [
+      {
+        "key": "MINIMAX_DATA_DIR",
+        "label": "MiniMax Code folder (optional)",
+        "kind": "directory"
+      }
+    ]
   }
 ]

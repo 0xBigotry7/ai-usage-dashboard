@@ -4002,6 +4002,7 @@ enum BrandAssets {
         "relay": "relay",
         "qwen-code": "qwen",
         "command-code": "commandcode",
+        "mcode": "minimax",
         // Not a source: the sidebar's link to the project.
         "github": "github",
     ]

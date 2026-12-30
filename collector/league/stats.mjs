@@ -15,7 +15,7 @@ export const sources = {
 };
 // The managed sync and headless agent protocols have their own fixed
 // allowlist above. Local log readers can evolve independently.
-export const boardSources = { ...sources, zcode: 'ZCode', grok: 'Grok Build' };
+export const boardSources = { ...sources, zcode: 'ZCode', grok: 'Grok Build', mcode: 'MiniMax Code' };
 // Keep private aliases and custom route names out of exported counters: a name
 // passes only in the form its vendor publishes.
 const published = [
@@ -26,7 +26,7 @@ const published = [
   /^gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-lite)?(?:-preview|-n|-r|-tiered-high)?$/,
   /^kimi-k\d+(?:\.\d+)?(?:-pro|-flash)?$/,
   /^glm-\d+(?:\.\d+)?(?:-(?:air|airx|flash|flashx|plus|pro|turbo|code|coding|thinking|x|z1)){0,2}$/,
-  /^minimax-m\d+(?:\.\d+)?(?:-(?:pro|fast|highspeed|lightning|preview|free))?$/,
+  /^minimax-m\d+(?:\.\d+)?(?:-(?:pro|fast|flash|highspeed|lightning|preview|free))?$/,
   /^qwen\d*(?:\.\d+)?(?:-(?:coder|max|plus|turbo|flash|long|thinking|instruct|omni|vl|preview|\d+b|a\d+b)){1,3}$/,
   /^qwq-\d+b(?:-preview)?$/,
   /^doubao-(?:seed|pro|lite|1\.5)(?:-(?:code|pro|lite|thinking|vision|\d+(?:\.\d+)?|\d+k)){0,3}$/,

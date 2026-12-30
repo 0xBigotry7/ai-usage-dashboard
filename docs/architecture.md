@@ -34,7 +34,7 @@ The registry holds Codex, Claude Code (plus its Fable limit), Grok Build,
 Antigravity, Kimi Code, OpenCode Go, GitHub Copilot AI Credits, OpenAI
 Organization Usage, OpenRouter, DeepSeek balance, and a hand-kept Meta Muse
 snapshot. Z.AI, MiniMax, Volcengine, Alibaba and Relay have their own setup
-flows. OpenCode, Gemini CLI, Qwen Code and Command Code can also report local
+flows. OpenCode, Gemini CLI, Qwen Code, Command Code and MiniMax Code can also report local
 tokens without a subscription reading. The [provider guide](provider-development.md)
 lists the contracts for a new source.
 

@@ -378,8 +378,20 @@ export const BASELINE_MODEL_PRICING = Object.freeze({
   "minimax-m2": { provider: "minimax", input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375 },
   "minimax-m2.1": { provider: "minimax", input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375 },
   "minimax-m2.5": { provider: "minimax", input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375 },
-  "minimax/minimax-m3": { provider: "minimax", input: 0.4, output: 1.6, cacheRead: 0.04, cacheWrite: 0.5 },
-
+  "minimax-m2.7": { provider: "minimax", input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0.375 },
+  "minimax-m2.7-highspeed": { provider: "minimax", input: 0.6, output: 2.4, cacheRead: 0.06, cacheWrite: 0.375 },
+  // No price is listed for writing to the cache, so those tokens cost what input does.
+  "minimax/minimax-m3": {
+    provider: "minimax",
+    input: 0.3,
+    output: 1.2,
+    cacheRead: 0.06,
+    cacheWrite: 0.3,
+    requestTiers: [{ threshold: 512_000, input: 0.6, output: 2.4, cacheRead: 0.12, cacheWrite: 0.6 }],
+  },
+  "minimax-m3.1-flash": { provider: "minimax", input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0.15 },
+  "minimax-m4": { provider: "minimax", input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0.8 },
+  "minimax-m4-highspeed": { provider: "minimax", input: 1.6, output: 6.2, cacheRead: 0.1, cacheWrite: 1.6 },
 
   // Alibaba Qwen3-Coder / QwQ
   "qwen3-coder": {

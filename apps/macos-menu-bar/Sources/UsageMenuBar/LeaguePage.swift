@@ -77,7 +77,7 @@ enum LeagueReader {
     static let labels = [
         "codex": "Codex", "claude": "Claude Code", "kimi": "Kimi Code", "antigravity": "Antigravity",
         "opencode": "OpenCode", "gemini-cli": "Gemini CLI", "qwen-code": "Qwen Code", "command-code": "Command Code",
-        "zcode": "ZCode", "grok": "Grok Build",
+        "zcode": "ZCode", "grok": "Grok Build", "mcode": "MiniMax Code",
     ]
     static let offset = 0
     static let zone = "UTC"
@@ -309,6 +309,12 @@ enum LeaguePricing {
         "minimax-m2": Rate(input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375),
         "minimax-m2.1": Rate(input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375),
         "minimax-m2.5": Rate(input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375),
+        "minimax-m2.7": Rate(input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0.375),
+        "minimax-m2.7-highspeed": Rate(input: 0.6, output: 2.4, cacheRead: 0.06, cacheWrite: 0.375),
+        "minimax-m3": Rate(input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0.3),
+        "minimax-m3.1-flash": Rate(input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0.15),
+        "minimax-m4": Rate(input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0.8),
+        "minimax-m4-highspeed": Rate(input: 1.6, output: 6.2, cacheRead: 0.1, cacheWrite: 1.6),
         "qwen3-coder": Rate(input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0),
         "qwen3-coder-plus": Rate(input: 1, output: 5, cacheRead: 0.2, cacheWrite: 0),
         "qwen3-235b-a22b": Rate(input: 0.22, output: 0.88, cacheRead: 0.05, cacheWrite: 0),
@@ -1060,9 +1066,10 @@ struct LeaguePage: View {
             let stored = LeaguePage.decodeSources(saved)
             let pinned = LeaguePage.decodeSources(added ?? "")
             visible = discovered.union(pinned).intersection(catalog)
-            // ZCode and Grok Build were added after the original eight defaults.
-            // A deliberate empty selection and partial selections stay exactly as chosen.
-            let oldDefaults = added == nil && stored == catalog.subtracting(["zcode", "grok"])
+            // ZCode, Grok Build and MiniMax Code were added after the original eight
+            // defaults. A deliberate empty selection and partial selections stay
+            // exactly as chosen.
+            let oldDefaults = added == nil && stored == catalog.subtracting(["zcode", "grok", "mcode"])
             requested = oldDefaults ? catalog : stored
         }
     }

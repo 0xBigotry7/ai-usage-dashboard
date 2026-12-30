@@ -245,7 +245,7 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 | **火山方舟 / 阿里百炼** | 账号接口或官方命令行工具 | 可读的套餐额度 | 服务商凭据或 CLI |
 | **Relay** | 用户指定的服务端点 | 上报的余额或点数 | 中转站凭据 |
 | **ZCode** | 本机 v2 用量数据库 | BurnBoard 本机 Token 统计 | 无需登录 BurnRings |
-| **OpenCode / Gemini CLI（历史）/ Qwen Code / Command Code** | 本地会话日志 | 仅已观测的 Token | 无需登录 BurnRings |
+| **OpenCode / Gemini CLI（历史）/ Qwen Code / Command Code / MiniMax Code** | 本地会话日志 | 仅已观测的 Token | 无需登录 BurnRings |
 | **Meta Muse** | 在 `/muse` 表单手动填写 | — | 无 |
 | **自定义快照** | 任意输出规范化 Schema 的采集器 | 任意规范化口径 | 云端严格字段白名单 |
 

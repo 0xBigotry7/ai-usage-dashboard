@@ -437,7 +437,7 @@ USAGE_HUB_PROVIDERS=codex,kimi,openrouter,deepseek
 The ids are `codex`, `claude`, `claude-fable`, `kimi`, `grok`, `antigravity`,
 `opencode-go`, `github-copilot`, `openai-api`, `openrouter`, `deepseek`, `muse`,
 `zai`, `minimax`, `volcengine`, `alibaba`, `relay`, `opencode-local`, `gemini-cli`,
-`qwen-code` and `command-code`. `claude-fable` is the Fable weekly limit drawn on the Claude card; a
+`qwen-code`, `command-code` and `mcode` (MiniMax Code). `claude-fable` is the Fable weekly limit drawn on the Claude card; a
 list that names `claude` includes it wherever the account's plan usage is read.
 A name that is none of these is reported in the collector's log.
 
@@ -632,6 +632,8 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_CODEX_LOG_ESTIMATE` | local collector | Set to `off` to disable Codex local log estimation |
 | `USAGE_HUB_CLAUDE_LOG_ESTIMATE` | local collector | Set to `off` to disable Claude Code local log estimation |
 | `USAGE_HUB_GROK_LOG_ESTIMATE` | local collector | Set to `off` to disable Grok Build [local token counts](#grok-build-token-counts) |
+| `MINIMAX_DATA_DIR` | local collector | Optional MiniMax Code data directory, `~/.minimax` by default. Its local token counts have their own card, because MiniMax Code can also use models from other providers |
+| `USAGE_HUB_MCODE_LOG_ESTIMATE` | local collector | Set to `off` to disable MiniMax Code local token counts |
 | `USAGE_HUB_CLAUDE_BIN` | local collector | Absolute path to the `claude` executable; Claude Code then fetches the plan usage itself |
 | `USAGE_HUB_CLAUDE_SIGNIN_DIR` | local collector | Optional Claude Code config folder holding a sign-in used only for usage |
 | `USAGE_HUB_CLAUDE_OAUTH_USAGE` | local collector | Older route: set to `1` to read the stored token and call the usage endpoint; used only without `USAGE_HUB_CLAUDE_BIN` |
@@ -679,7 +681,7 @@ read again on every cycle. A few belong in the environment the collector is
 started with, because they are needed before that file is read or because they
 move a tool's own data: `USAGE_HUB_ENV_FILE`, `USAGE_HUB_HOST`,
 `USAGE_HUB_PORT`, `USAGE_HUB_POLL_INTERVAL_MS`, `CODEX_HOME`,
-`CLAUDE_CONFIG_DIR` and `GROK_HOME`. Lines the collector does not know are
+`CLAUDE_CONFIG_DIR`, `GROK_HOME` and `MINIMAX_DATA_DIR`. Lines the collector does not know are
 ignored. `USAGE_HUB_DB` is read from the file too, but only at startup. A path in
 the file may start with `~/`.
 
