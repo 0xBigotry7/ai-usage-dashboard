@@ -9512,7 +9512,7 @@ let frenchWords: [String: String] = [
     "timeout": "délai dépassé",
     "network error": "erreur réseau",
     "Some session log files could not be read, so this total is approximate.": "Certains fichiers de journaux de session n’ont pas pu être lus ; ce total est donc approximatif.",
-    "The log reader stopped before it finished, so these are the counts it read at %@.": "Le lecteur de journaux s’est arrêté avant d’avoir fini ; voici donc les décomptes qu’il a lus à %@.",
+    "The log reader stopped before it finished, so these are the counts it read at %@.": "Le lecteur de journaux s’est arrêté avant d’avoir fini ; voici donc les décomptes qu’il a lus à %@.",
     "The log reader did not finish within %@ seconds.": "Le lecteur de journaux n’a pas terminé en %@ secondes.",
     "The log reader ended before it answered (%@).": "Le lecteur de journaux s’est terminé avant de répondre (%@).",
     "The log reader could not be started: %@": "Impossible de démarrer le lecteur de journaux : %@",
