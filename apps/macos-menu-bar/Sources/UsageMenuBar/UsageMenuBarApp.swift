@@ -708,6 +708,7 @@ final class UsageStore: ObservableObject {
                 evaluateQuotaNotifications()
                 evaluateResetAnnouncementNotifications()
                 Task { await SourcesModel.shared.lookForUpdates() }
+                SignInNotices.shared.look(at: providers, choices: DesktopPreferences.shared.choices)
             }
         } catch {
             // An optional progress check must not replace a good reading
@@ -747,9 +748,12 @@ final class UsageStore: ObservableObject {
     @Published var requestedPage: PanelPage?
     // Which of the settings, when that is the page.
     var requestedSection: SettingsSection?
+    // The card whose sign-in steps the Sources page is asked to open.
+    @Published var requestedSignIn: String?
 
-    func openWindow(at page: PanelPage? = nil, section: SettingsSection? = nil) {
+    func openWindow(at page: PanelPage? = nil, section: SettingsSection? = nil, signIn card: String? = nil) {
         requestedSection = section
+        requestedSignIn = card
         requestedPage = page
         showWindow()
     }
@@ -985,6 +989,17 @@ final class UsageStore: ObservableObject {
         evaluateQuotaNotifications()
     }
 
+    func setSignInNoticesEnabled(_ enabled: Bool) async {
+        SignInNotices.shared.enabled = enabled
+        if enabled, await !SignInNotices.mayNotify() {
+            notificationNeedsSystemSettings = true
+            notificationMessage = tr("Allow notifications in System Settings")
+        } else if !pendingNotificationEnableForQuota, !pendingNotificationEnableForResets {
+            notificationNeedsSystemSettings = false
+            notificationMessage = nil
+        }
+    }
+
     // Read again when the app comes forward: the approval is given, or taken
     // back, in System Settings.
     func refreshLaunchAtLoginStatus() {
@@ -1125,6 +1140,7 @@ private struct MenuBarPanel: View {
     @ObservedObject private var costModel = CostAndExportModel.shared
     @ObservedObject private var resetFeed = ResetFeed.shared
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
+    @ObservedObject private var signInNotices = SignInNotices.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
     @AppStorage(PrivacyNetworkMode.cloudSyncBannerDismissedKey) private var cloudSyncBannerDismissed = false
@@ -1890,6 +1906,12 @@ private struct MenuBarPanel: View {
                     Toggle(tr("Quota alerts"), isOn: Binding(
                         get: { store.notificationsEnabled },
                         set: { enabled in Task { await store.setNotificationsEnabled(enabled) } }
+                    ))
+                }
+                SettingsRow(tr("Notify when a sign-in runs out")) {
+                    Toggle(tr("Notify when a sign-in runs out"), isOn: Binding(
+                        get: { signInNotices.enabled },
+                        set: { enabled in Task { await store.setSignInNoticesEnabled(enabled) } }
                     ))
                 }
                 Divider().opacity(0.45).padding(.vertical, 2)
@@ -5170,6 +5192,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 store.openWindow(at: .settings, section: .general)
             } else if id.hasPrefix(ResetAnnouncementAlertState.notificationIDPrefix) {
                 store.openWindow(at: .resets)
+            } else if id.hasPrefix(SignInNotices.idPrefix) {
+                store.openWindow(at: .settings, section: .sources, signIn: String(id.dropFirst(SignInNotices.idPrefix.count)))
             } else {
                 store.openWindow()
             }

@@ -27,6 +27,10 @@ the version links below resolve once their tags are pushed.
   installs it, for Claude Code, Codex, Grok Build, Antigravity and OpenCode.
   The newest version is looked up once a day while provider queries are
   allowed. Tools that update themselves are marked in **Sources** only.
+- One notification when the sign-in of Claude Code, Codex, Grok Build or
+  Antigravity runs out. A click opens **Sources** at the command for that
+  account. An extra account now has its own **Sign in…** button there. It can
+  be turned off under **General › Alerts & Notifications**.
 
 ### Changed
 
@@ -69,6 +73,8 @@ the version links below resolve once their tags are pushed.
   replaces a newer CLI reply, and a five-hour reset leaves the weekly limit intact.
 - Finder, Spotlight and Launchpad list the Mac app as BurnRings. Its file keeps the
   first name, which installed copies look for when they update.
+- An account that cannot be read is red in the sidebar, and a sign-in that ran
+  out is red in **Sources**, as both already were on the card.
 
 ## [1.2.3] - Pending release
 
