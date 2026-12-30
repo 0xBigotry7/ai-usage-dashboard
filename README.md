@@ -126,7 +126,7 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 ```
 
 > **Why is the `.app` filename still `AI Usage Dashboard Menu Bar.app`?**
-> macOS displays **BurnRings** everywhere in Dock, Finder, Spotlight, and menu bar (`CFBundleDisplayName = BurnRings`), while keeping the physical bundle filename and bundle ID unchanged so existing `v1.0.0` installations auto-update seamlessly without losing permissions or Login Items.
+> macOS displays **BurnRings** in Dock, Finder, Spotlight, and menu bar (a localized `CFBundleDisplayName`), while keeping the physical bundle filename and bundle ID unchanged so existing `v1.0.0` installations auto-update seamlessly without losing permissions or Login Items.
 
 ---
 

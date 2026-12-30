@@ -54,6 +54,7 @@ function fixture(t) {
     for (const name of ["MacOS/UsageMenuBar", "Resources/AppIcon.icns", "_CodeSignature/CodeResources",
       "PlugIns/QuotaWidget.appex/Contents/MacOS/QuotaWidget", "PlugIns/QuotaWidget.appex/Contents/Info.plist",
       "PlugIns/QuotaWidget.appex/Contents/_CodeSignature/CodeResources"]) put(base + name);
+    put(base + "Resources/en.lproj/InfoPlist.strings");
     put(base + "Info.plist", `<key>CFBundleShortVersionString</key><string>${version}</string>`);
     for (const name of [...runtime.filter(file => file.startsWith("collector/")), "LICENSE",
       "THIRD_PARTY_NOTICES.md"]) put(base + "Resources/" + name, readFileSync(join(directory, name)));

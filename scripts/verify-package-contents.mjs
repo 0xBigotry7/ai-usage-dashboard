@@ -67,7 +67,8 @@ function verifyApp(directory, version, runtime, brands) {
   const resources = [...notices, ...runtime.filter(name => name.startsWith("collector/")), ...brands];
   const widget = "PlugIns/QuotaWidget.appex/Contents/";
   const expected = new Set([
-    "MacOS/UsageMenuBar", "Resources/AppIcon.icns", "Info.plist", "_CodeSignature/CodeResources",
+    "MacOS/UsageMenuBar", "Resources/AppIcon.icns", "Resources/en.lproj/InfoPlist.strings", "Info.plist",
+    "_CodeSignature/CodeResources",
     widget + "MacOS/QuotaWidget", widget + "Info.plist", widget + "_CodeSignature/CodeResources",
     ...resources.map(file => "Resources/" + file),
   ].map(name => app + name));
