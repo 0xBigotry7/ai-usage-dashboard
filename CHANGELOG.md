@@ -11,6 +11,12 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- The Grok Build card shows the tokens recorded in Grok Build's local
+  sessions, by model, for today and the current period. BurnBoard and the
+  monthly plan value include them. Grok 4.3, 4.5, 4.6 and 4.7 have list prices.
+
 ### Changed
 
 - BurnBoard lists tools with local sessions or saved counters and keeps

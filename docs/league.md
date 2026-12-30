@@ -71,7 +71,7 @@ Antigravity [dashboard caches](configuration.md#local-log-caches). The local
 cost report and BurnBoard also share temporary results. Claude Code reports
 keep their original session keys in memory so they still match saved history.
 Files outside the dashboard caches can require a first read after a restart
-or after ten idle minutes. OpenCode, Gemini CLI, Qwen Code and Command Code
+or after ten idle minutes. OpenCode, Gemini CLI, Qwen Code, Command Code and Grok Build
 use a smaller memory cache with a two-minute idle sweep. Without daily retention, a wider
 BurnBoard read creates no additional disk cache. With retention enabled,
 Codex archives older than a week can reuse counts across restarts under
@@ -236,6 +236,7 @@ Cards use the activity by day and model to draw the aurora. Ice starts at one ob
 
 - The local picker requests tool IDs from `POST /league/discover` on the collector. It looks for nonempty files matching known session paths, checks supported database tables and validates saved counters. It skips linked folders and bounds the directory search. A matching file can still contain no billable activity. If detection misses an unusual layout, add the supported tool and configure its log location where available.
 - ZCode v2 uses completed usage records from `model_usage` in `~/.zcode/cli/db/db.sqlite`. BurnBoard opens it read-only. Recent changes may appear after ZCode checkpoints the database. This local reader is independent of the Z.AI quota connection. It does not import older ZCode transcripts or extend the device sync protocol.
+- Grok Build uses the finished turns recorded in `~/.grok/sessions/*/*/usage.json`, or in the same place under `GROK_HOME` when that is set. Input already includes the cache, and output includes reasoning. Subagent sessions are skipped because Grok adds their usage to the session that started them. Turns copied into a forked session count once. This local reader does not extend the device sync protocol.
 - OpenCode, historical Gemini CLI sessions, Qwen Code and Command Code use the [local CLI log parsers](../collector/cli-log-parsers.mjs). Select **OpenCode** for local logs. OpenCode Go is a separate quota provider.
 
 - Kimi Code reads only `usage.record` events under `~/.kimi-code/sessions/**/wire.jsonl`, or in the same place under `KIMI_CODE_HOME` when that is set. The total adds other input, cache reads, cache writes and output. Context snapshots do not count as new calls.

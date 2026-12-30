@@ -24,6 +24,7 @@ export const MODEL_ALIASES = Object.freeze({
   "kimi-code/k3.2-flash": "kimi-k3.2-flash",
   "big-pickle": "glm-4.7",
   "minimax-m3": "minimax/minimax-m3",
+  "grok-4.7-build": "grok-4.7",
   "model_placeholder_m1": "gemini-2.5-flash",
   "model_placeholder_m2": "gemini-2.5-pro",
   "model_placeholder_m7": "claude-sonnet-4-6",
@@ -379,6 +380,7 @@ export const BASELINE_MODEL_PRICING = Object.freeze({
   "minimax-m2.5": { provider: "minimax", input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0.375 },
   "minimax/minimax-m3": { provider: "minimax", input: 0.4, output: 1.6, cacheRead: 0.04, cacheWrite: 0.5 },
 
+
   // Alibaba Qwen3-Coder / QwQ
   "qwen3-coder": {
     provider: "qwen",
@@ -413,6 +415,39 @@ export const BASELINE_MODEL_PRICING = Object.freeze({
     cacheRead: 0.75,
     cacheWrite: 0,
     requestTiers: [{ threshold: 200_000, input: 6, output: 30, cacheRead: 1.5, cacheWrite: 0 }],
+  },
+  // The same goes for these: xAI lists input, cached input and output only.
+  "grok-4.3": {
+    provider: "xai",
+    input: 1.25,
+    output: 2.5,
+    cacheRead: 0.2,
+    cacheWrite: 1.25,
+    requestTiers: [{ threshold: 200_000, input: 2.5, output: 5, cacheRead: 0.4, cacheWrite: 2.5 }],
+  },
+  "grok-4.5": {
+    provider: "xai",
+    input: 2,
+    output: 6,
+    cacheRead: 0.3,
+    cacheWrite: 2,
+    requestTiers: [{ threshold: 200_000, input: 4, output: 12, cacheRead: 0.6, cacheWrite: 4 }],
+  },
+  "grok-4.6": {
+    provider: "xai",
+    input: 2,
+    output: 6,
+    cacheRead: 0.5,
+    cacheWrite: 2,
+    requestTiers: [{ threshold: 200_000, input: 4, output: 12, cacheRead: 1, cacheWrite: 4 }],
+  },
+  "grok-4.7": {
+    provider: "xai",
+    input: 2,
+    output: 6,
+    cacheRead: 0.5,
+    cacheWrite: 2,
+    requestTiers: [{ threshold: 200_000, input: 4, output: 12, cacheRead: 1, cacheWrite: 4 }],
   },
   "grok-code-fast-1": { provider: "xai", input: 0.2, output: 1.5, cacheRead: 0.02, cacheWrite: 0 },
 });

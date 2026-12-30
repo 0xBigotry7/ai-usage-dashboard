@@ -8,6 +8,7 @@ import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.
 import {
   commandCodeProjectsDir,
   geminiCliTmpDir,
+  grokSessionsDir,
   opencodeDataDirs,
   qwenCodeProjectsDir,
 } from '../cli-log-parsers.mjs';
@@ -48,7 +49,7 @@ export function completeFrom(source, now, all) {
   return left > asked ? left : asked;
 }
 // Marks a file whose rows were named by the present modelBucket().
-const nameSet = 2;
+const nameSet = 3;
 const digest = value => createHash('sha256').update(value).digest('hex');
 function files(source, env, dir) {
   if (!Object.hasOwn(sources, source)) throw Error('Unknown source');
@@ -61,6 +62,7 @@ function files(source, env, dir) {
     : source === 'gemini-cli' && env.GEMINI_CLI_HOME?.trim() ? env.GEMINI_CLI_HOME.trim()
     : source === 'qwen-code' && env.QWEN_HOME?.trim() ? env.QWEN_HOME.trim()
     : source === 'command-code' && env.COMMANDCODE_HOME?.trim() ? env.COMMANDCODE_HOME.trim()
+    : source === 'grok' ? env.GROK_HOME?.trim() || join(home, '.grok')
     : home;
   const path = join(dir, source + '-' + digest(scope).slice(0, 24) + '.json');
   return [path, path + '.bak'];
@@ -70,18 +72,19 @@ function files(source, env, dir) {
 // Every other model was saved as 'other'.
 const formerly = /^(?:gpt-\d+(?:\.\d+)?(?:-codex|-sol|-astra)?|claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?|gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-n|-r|-tiered-high)?|kimi-k\d+(?:\.\d+)?(?:-pro)?)$/;
 // Keep this tied to the original name set even as price coverage grows.
-const wasOther = row => !formerly.test(row.model);
+// The second set lacked only the Grok names.
+const wasOther = (row, names) => names === 2 ? /^(?:other$|grok-)/.test(row.model) : !formerly.test(row.model);
 // A saved 'other' row and the scan's rows for the same session and day that
 // were 'other' then are two readings of the same turns. Side by side they
 // would count twice, so the larger reading stands, as it does for any row
 // read twice. Returns what remains of the saved history and of the scan.
-function reconcile(saved, scan) {
+function reconcile(saved, scan, names) {
   const read = new Map();
-  for (const row of scan.rows) if (wasOther(row)) read.set(row.key, (read.get(row.key) ?? 0) + row.total);
+  for (const row of scan.rows) if (wasOther(row, names)) read.set(row.key, (read.get(row.key) ?? 0) + row.total);
   const larger = new Set(saved.rows.filter(row => row.model === 'other' && row.total > (read.get(row.key) ?? 0)).map(row => row.key));
   return [
     { ...saved, rows: saved.rows.filter(row => row.model !== 'other' || larger.has(row.key)) },
-    { ...scan, rows: scan.rows.filter(row => !wasOther(row) || !larger.has(row.key)) },
+    { ...scan, rows: scan.rows.filter(row => !wasOther(row, names) || !larger.has(row.key)) },
   ];
 }
 
@@ -128,7 +131,7 @@ export async function retainHistory(source, env, scan, now, all, dir = directory
     if (!previous && damage) throw damage;
     let current = merge([scan], now);
     if (current.rows.some(x => x.source !== source)) throw Error('Mixed sources');
-    if (previous && names !== nameSet) [previous, current] = reconcile(previous, current);
+    if (previous && names !== nameSet) [previous, current] = reconcile(previous, current, names);
     const merged = previous ? merge([current, previous], now) : current;
     // From `from` to `read`, the days this history holds in full. It goes on as long
     // as each read reaches back to the one before, and starts again after a gap.
@@ -175,6 +178,7 @@ export function sourceLogDirs(source, env = process.env) {
     return [join(home, '.gemini', 'antigravity-cli', 'conversations')];
   }
   if (source === 'zcode') return [join(home, '.zcode', 'cli', 'db')];
+  if (source === 'grok') return [grokSessionsDir(env)];
   if (source === 'opencode') {
     return opencodeDataDirs(env);
   }

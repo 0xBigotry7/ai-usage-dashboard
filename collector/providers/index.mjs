@@ -37,6 +37,7 @@ import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
+import { hasLocalCliSourceLogs } from "../cli-log-parsers.mjs";
 import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
 import { NOT_ON_THIS_ACCOUNT } from "../shared.mjs";
 import {
@@ -163,7 +164,8 @@ export const providerAdapters = [
   {
     id: "grok",
     name: "Grok Build",
-    configured: env => Boolean(env.USAGE_HUB_GROK_BIN?.trim()) || existsSync(grokCacheDirectory(env)),
+    configured: env => Boolean(env.USAGE_HUB_GROK_BIN?.trim()) || existsSync(grokCacheDirectory(env)) ||
+      hasLocalCliSourceLogs("grok", env),
     canQuery: env => Boolean(env.USAGE_HUB_GROK_BIN?.trim()),
     collect: collectGrokUsage,
   },

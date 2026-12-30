@@ -237,7 +237,7 @@ Kimi and Antigravity share per-file results across dashboard and report
 reads. Each request filters time and deduplicates again. Antigravity stores
 a separate UTC fingerprint so old daily checkpoints still merge after an
 upgrade. A changed database or WAL invalidates the entry. For OpenCode,
-Gemini CLI, Qwen Code and Command Code, the memory cache holds at most
+Gemini CLI, Qwen Code, Command Code and Grok Build, the memory cache holds at most
 4,096 files and 20,000 turns. A change reparses just that file.
 During startup the display projects completed cards and a possible Codex
 preview into local reads until the first publication. Polling that view

@@ -4,7 +4,7 @@ import { accountEnvironment, accountSettings, extraAccounts, splitAccountId } fr
 import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
-import { merge, priceRow, sources } from './stats.mjs';
+import { boardSources as sources, merge, priceRow } from './stats.mjs';
 
 function groupAccounts(providers, desktop, env) {
   const groups = new Map();
@@ -22,7 +22,7 @@ function groupAccounts(providers, desktop, env) {
       if (!account) continue;
       config = sourceConfiguration(base, accountSettings(base, account, desktop), accountEnvironment(base, env, account));
       // An extra quota snapshot or API key alone cannot identify a log directory.
-      const folder = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME' }[source];
+      const folder = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME', grok: 'GROK_HOME' }[source];
       if (!folder || !config.env[folder]?.trim() || config.mode === 'off') continue;
     }
     const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';
