@@ -129,6 +129,16 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
   request because too many came from the same address, the app reads the
   release pages on `github.com` instead. Either request carries the app's
   version and nothing else about the Mac or its accounts.
+- While provider queries are allowed, the collector looks up the newest version
+  of the command lines it finds installed, once a day each. It asks where that
+  installation gets its updates: `downloads.claude.ai`, `registry.npmjs.org`,
+  `opencode.ai`, Antigravity's own release server, `formulae.brew.sh` or, for
+  OpenCode's Homebrew list, `raw.githubusercontent.com`. A request names the
+  package and carries BurnRings' version, and nothing about your accounts;
+  Antigravity's address also names the system and the type of processor, as its
+  releases are listed by those. Grok Build is asked through
+  `grok update --check`, which sends a request of its own. Nothing is installed:
+  the app shows the command.
 - The Mac reset calendar reads `/api/resets` from the local collector. This
   route rejects requests carrying an `Origin` header and does not fetch public
   news. Other local programs can read this API under the same conditions as

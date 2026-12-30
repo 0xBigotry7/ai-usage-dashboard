@@ -90,6 +90,12 @@ work. An invalid managed policy is offline. See [configuration](configuration.md
 for standalone CLI behavior. A desktop collector and a headless agent cannot
 own the same data directory at the same time.
 
+`tool-updates.mjs` works out how a command line was installed, looks up the
+newest version offered there and gives the command that installs it. An
+installation it does not recognize, and a preview version, get no answer. The
+result travels with `/api/sources` and never with a card, so it stays out of
+history, exports and uploads. `SourcesModel` keeps it for the cards.
+
 `collector/league/pricing-core.mjs` is shared by Node, BurnBoard and the Atlas
 WebView. The payback calculation reads current local calendar month logs and
 matches priced usage with the corresponding configured fees. The quota period,
@@ -307,6 +313,7 @@ in `apps/macos-menu-bar/Sources/UsageMenuBar`:
 | `Localization.swift`, `Translations.swift` | Languages; also compiled into the widget |
 | `MarkMotion.swift`, `AppIcon.swift` | The moving marks and the app icon, drawn in code |
 | `Updater.swift` | Checking for a release and installing it |
+| `ToolUpdate.swift` | The mark for a newer version of a command line, and its command |
 | `DemoData.swift` | The synthetic data behind `--demo` |
 
 `--demo` picks synthetic data before the collector supervisor exists. It can

@@ -116,6 +116,7 @@
     "collector/sleep-watch.mjs",
     "collector/source-inventory.mjs",
     "collector/subscriptions.mjs",
+    "collector/tool-updates.mjs",
     "dist/client/_next/static/",
     "dist/client/assets/",
     "dist/client/brands/",
