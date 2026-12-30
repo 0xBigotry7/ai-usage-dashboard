@@ -21,6 +21,7 @@ import { collectGrokUsage } from "./grok.mjs";
 import { collectKimiUsage } from "./kimi.mjs";
 import {
   collectCommandCodeUsage,
+  collectMcodeUsage,
   collectGeminiCliUsage,
   collectOpenCodeLocalUsage,
   collectQwenCodeUsage,
@@ -243,6 +244,15 @@ export const providerAdapters = [
     defaultEnabled: false,
     configured: (env) => hasLocalCliLogs("command-code", env),
     collect: collectCommandCodeUsage,
+  },
+  {
+    id: "mcode",
+    localOnly: true,
+    logsOnly: true,
+    name: "MiniMax Code",
+    defaultEnabled: false,
+    configured: (env) => hasLocalCliLogs("mcode", env),
+    collect: collectMcodeUsage,
   },
 ];
 

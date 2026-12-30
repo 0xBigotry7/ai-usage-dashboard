@@ -22,7 +22,8 @@ function groupAccounts(providers, desktop, env) {
       if (!account) continue;
       config = sourceConfiguration(base, accountSettings(base, account, desktop), accountEnvironment(base, env, account));
       // An extra quota snapshot or API key alone cannot identify a log directory.
-      const folder = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME', grok: 'GROK_HOME' }[source];
+      const folder = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME', grok: 'GROK_HOME',
+        mcode: 'MINIMAX_DATA_DIR' }[source];
       if (!folder || !config.env[folder]?.trim() || config.mode === 'off') continue;
     }
     const flag = 'USAGE_HUB_' + source.replaceAll('-', '_').toUpperCase() + '_LOG_ESTIMATE';

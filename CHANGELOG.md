@@ -16,6 +16,9 @@ the version links below resolve once their tags are pushed.
 - The Grok Build card shows the tokens recorded in Grok Build's local
   sessions, by model, for today and the current period. BurnBoard and the
   monthly plan value include them. Grok 4.3, 4.5, 4.6 and 4.7 have list prices.
+- MiniMax Code has a card with the tokens recorded in its local database.
+  BurnBoard can read them too. MiniMax M2.7, M3.1 Flash and M4 have list
+  prices, and M3 follows the current one.
 
 ### Changed
 

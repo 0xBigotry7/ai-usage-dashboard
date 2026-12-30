@@ -9,6 +9,7 @@ import {
   commandCodeProjectsDir,
   geminiCliTmpDir,
   grokSessionsDir,
+  mcodeDatabaseDir,
   opencodeDataDirs,
   qwenCodeProjectsDir,
 } from '../cli-log-parsers.mjs';
@@ -49,7 +50,7 @@ export function completeFrom(source, now, all) {
   return left > asked ? left : asked;
 }
 // Marks a file whose rows were named by the present modelBucket().
-const nameSet = 3;
+const nameSet = 4;
 const digest = value => createHash('sha256').update(value).digest('hex');
 function files(source, env, dir) {
   if (!Object.hasOwn(sources, source)) throw Error('Unknown source');
@@ -63,6 +64,7 @@ function files(source, env, dir) {
     : source === 'qwen-code' && env.QWEN_HOME?.trim() ? env.QWEN_HOME.trim()
     : source === 'command-code' && env.COMMANDCODE_HOME?.trim() ? env.COMMANDCODE_HOME.trim()
     : source === 'grok' ? env.GROK_HOME?.trim() || join(home, '.grok')
+    : source === 'mcode' ? env.MINIMAX_DATA_DIR?.trim() || join(home, '.minimax')
     : home;
   const path = join(dir, source + '-' + digest(scope).slice(0, 24) + '.json');
   return [path, path + '.bak'];
@@ -72,8 +74,9 @@ function files(source, env, dir) {
 // Every other model was saved as 'other'.
 const formerly = /^(?:gpt-\d+(?:\.\d+)?(?:-codex|-sol|-astra)?|claude-(?:sonnet|opus|haiku|fable)-\d+(?:-\d+)?|gemini-\d+(?:\.\d+)?-(?:flash|pro|neon|hydrogen)(?:-n|-r|-tiered-high)?|kimi-k\d+(?:\.\d+)?(?:-pro)?)$/;
 // Keep this tied to the original name set even as price coverage grows.
-// The second set lacked only the Grok names.
-const wasOther = (row, names) => names === 2 ? /^(?:other$|grok-)/.test(row.model) : !formerly.test(row.model);
+// The third set lacked only MiniMax's Flash models, and the second also the Grok names.
+const wasOther = (row, names) => names === 3 ? /^(?:other$|minimax-.*-flash$)/.test(row.model)
+  : names === 2 ? /^(?:other$|grok-|minimax-.*-flash$)/.test(row.model) : !formerly.test(row.model);
 // A saved 'other' row and the scan's rows for the same session and day that
 // were 'other' then are two readings of the same turns. Side by side they
 // would count twice, so the larger reading stands, as it does for any row
@@ -179,6 +182,7 @@ export function sourceLogDirs(source, env = process.env) {
   }
   if (source === 'zcode') return [join(home, '.zcode', 'cli', 'db')];
   if (source === 'grok') return [grokSessionsDir(env)];
+  if (source === 'mcode') return [mcodeDatabaseDir(env)];
   if (source === 'opencode') {
     return opencodeDataDirs(env);
   }

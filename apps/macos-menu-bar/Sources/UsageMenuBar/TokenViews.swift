@@ -19,7 +19,7 @@ func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
 }
 
 // Claude Code, Codex, Kimi Code, Antigravity, Grok Build, OpenCode, Gemini CLI,
-// Qwen Code, and Command Code are the sources whose tokens come from this Mac's local logs.
+// Qwen Code, Command Code and MiniMax Code are the sources whose tokens come from this Mac's local logs.
 // An account signed in here only to read its limits has no logs here, so its
 // missing tokens say nothing about what the account can report.
 // Left out are readings that may never have looked at those logs: a status line
@@ -35,6 +35,7 @@ private let localLogTokenSources: Set<String> = [
     "gemini-cli",
     "qwen-code",
     "command-code",
+    "mcode",
 ]
 
 func countsTokensFromLocalLogs(_ provider: UsageProvider) -> Bool {

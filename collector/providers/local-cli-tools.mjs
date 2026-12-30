@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import {
   estimateCommandCodeTokenEstimates,
   estimateGeminiCliTokenEstimates,
+  estimateMcodeTokenEstimates,
   estimateOpenCodeTokenEstimates,
   estimateQwenCodeTokenEstimates,
   hasLocalCliSourceLogs,
@@ -36,6 +37,15 @@ const LOCAL_CLI_TOOLS = {
     source: "Local Command Code session logs",
     envHint: "COMMANDCODE_HOME",
     estimate: estimateCommandCodeTokenEstimates,
+  },
+  mcode: {
+    id: "mcode",
+    name: "MiniMax Code",
+    shortName: "MC",
+    accent: "#F43F5E",
+    source: "Local MiniMax Code session logs",
+    envHint: "MINIMAX_DATA_DIR",
+    estimate: estimateMcodeTokenEstimates,
   },
   opencode: {
     id: "opencode",
@@ -96,15 +106,18 @@ async function collectLocalCliTool(id, env = process.env, options = {}) {
   }
 
   try {
-    const estimates = await spec.estimate(env, { now });
+    let partial = false;
+    const estimates = await spec.estimate(env, { now, onPartial: () => { partial = true; } });
     const tokenUsage = preferredCliTokenUsage(estimates);
     return {
       ...base,
       state: tokenUsage ? "ready" : "needs_configuration",
       message:
-        estimates.length === 0
-          ? `No ${spec.name} token usage recorded on this machine in the last 7 days.`
-          : null,
+        estimates.length > 0
+          ? null
+          : partial
+            ? `Could not read the ${spec.name} session logs on this machine.`
+            : `No ${spec.name} token usage recorded on this machine in the last 7 days.`,
       tokenUsage,
       tokenEstimates: estimates,
     };
@@ -133,6 +146,10 @@ export function collectCommandCodeUsage(env = process.env, options = {}) {
   return collectLocalCliTool("command-code", env, options);
 }
 
+export function collectMcodeUsage(env = process.env, options = {}) {
+  return collectLocalCliTool("mcode", env, options);
+}
+
 export function collectOpenCodeLocalUsage(env = process.env, options = {}) {
   return collectLocalCliTool("opencode", env, options);
 }
@@ -155,6 +172,12 @@ export const localCliProviderAdapters = Object.freeze([
     name: "Command Code",
     configured: (env) => hasLocalCliLogs("command-code", env),
     collect: collectCommandCodeUsage,
+  },
+  {
+    id: "mcode",
+    name: "MiniMax Code",
+    configured: (env) => hasLocalCliLogs("mcode", env),
+    collect: collectMcodeUsage,
   },
   {
     id: "opencode",

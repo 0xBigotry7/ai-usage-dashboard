@@ -245,7 +245,7 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **Volcengine Ark / Alibaba Bailian** | Configured account API or official CLI | Available plan quotas | Provider credentials or CLI |
 | **Relay** | Operator endpoint you select | Reported credit or balance | Relay credentials |
 | **ZCode** | Local v2 usage ledger | Local BurnBoard token totals | No sign-in to BurnRings |
-| **OpenCode / Gemini CLI (legacy) / Qwen Code / Command Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
+| **OpenCode / Gemini CLI (legacy) / Qwen Code / Command Code / MiniMax Code** | Local session logs | Observed tokens only | No sign-in to BurnRings |
 | **Meta Muse** | Manual entry form at `/muse` | — | None |
 | **Custom Snapshot** | Any collector emitting the normalized schema | Any normalized method | Strict allowlist on hosted ingest |
 

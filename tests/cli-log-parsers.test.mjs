@@ -1077,7 +1077,10 @@ test("Local CLI provider cards work passively with zero API keys, zero outbound 
     collectOpenCodeLocalUsage(env, { now }),
   ]);
 
-  assert.equal(localCliProviderAdapters.length, 4);
+  assert.deepEqual(
+    localCliProviderAdapters.map((adapter) => adapter.id).filter((id) => id !== "mcode").sort(),
+    cards.map((card) => card.id).sort(),
+  );
   for (const card of cards) {
     assert.strictEqual(hasLocalCliLogs(card.id, env), true);
     assert.equal(card.state, "ready", `${card.id} should be ready when rolling_7d > 0`);

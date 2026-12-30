@@ -20,6 +20,7 @@ const patterns = {
   'qwen-code': /^[^/]+\/chats\/[^/]+\.jsonl$/,
   'gemini-cli': /(?:\.jsonl$|(?:^|\/)session-[^/]*\.json$|^[^/]+\/chats\/[^/]+\.json$)/,
   grok: /^[^/]+\/[^/]+\/usage\.json$/,
+  mcode: /^runtime-state\.sqlite$/,
   opencode: /^storage\/message\/[^/]+\/[^/]+\.json$/,
 };
 
@@ -51,6 +52,15 @@ async function openCodeHasMessages(path) {
   } finally { db.close(); }
 }
 
+// The database exists from the first launch. Only a reply adds a row.
+async function mcodeHasReplies(path) {
+  const db = await openReadOnlyDb(path);
+  try {
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
+    return Boolean(db.prepare('SELECT 1 FROM local_runtime_token_usage LIMIT 1').get());
+  } finally { db.close(); }
+}
+
 async function hasSession(source, root, home) {
   if (!patterns[source] || !await directory(root, home)) return false;
   const pending = [root];
@@ -64,7 +74,7 @@ async function hasSession(source, root, home) {
         const parts = relative(root, path).split(sep);
         const name = parts.join('/');
         if (entry.isDirectory()) {
-          if (source === 'antigravity' || parts.length > 12) continue;
+          if (source === 'antigravity' || source === 'mcode' || parts.length > 12) continue;
           if (source === 'opencode' && !/^storage(?:\/message(?:\/[^/]+)?)?$/.test(name)) continue;
           if (source === 'grok' && parts.length > 2) continue;
           if (source === 'qwen-code' && (parts.length > 2 || (parts.length === 2 && parts[1] !== 'chats'))) continue;
@@ -73,6 +83,7 @@ async function hasSession(source, root, home) {
           if (source === 'opencode' && /^opencode(?:-[a-zA-Z0-9._-]+)?\.db$/.test(name)) {
             if (await openCodeHasMessages(path).catch(() => false)) return true;
           } else if (patterns[source].test(name)) {
+            if (source === 'mcode') return await mcodeHasReplies(path).catch(() => false);
             const info = await lstat(path).catch(() => null);
             if (info?.isFile() && info.size > 0) return true;
           }

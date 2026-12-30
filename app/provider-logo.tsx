@@ -32,6 +32,7 @@ const BRAND_ASSETS: Record<string, string> = {
   relay: "/brands/relay.svg",
   "qwen-code": "/brands/qwen.svg",
   "command-code": "/brands/commandcode.svg",
+  mcode: "/brands/minimax.svg",
 };
 
 /**
