@@ -1441,3 +1441,107 @@ test('Switching the primary folder mid-push stops the remaining Overview batches
   await assert.rejects(client.sync(), { code: 'sources_changed' });
   assert.equal(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).length, 1);
 });
+
+async function throttledOverview(t, waitForRetry) {
+  const { home, harness } = await isolatedCloud(t);
+  const date = new Date().toISOString().slice(0, 10);
+  const pushes = () => harness.requests.filter(req => req.url.endsWith('/v1/sync/push'));
+  // Exercise the Worker's actual 429 and Retry-After header on just the second batch.
+  harness.env.LIMIT.limit = async () => ({
+    success: !harness.requests.at(-1).url.endsWith('/v1/sync/push') || pushes().length !== 2,
+  });
+  const restart = () => createCloudSyncClient({
+    env: { HOME: home }, fetchImpl: harness.fetchImpl, waitForRetry,
+    readOverviewRows: () => Array.from({ length: 401 }, (_, n) => ({
+      source: 'codex', model: 'other', key: n.toString(16).padStart(32, '0'),
+      date, total: 123, output: 1, cache: 0, write: 0,
+    })),
+  });
+  const client = restart();
+  await client.register({ handle: 'BusyOverview' });
+  return { client, home, pushes, harness, restart };
+}
+
+test('A throttled Overview waits for Retry-After and retries only the rejected batch', async t => {
+  const waits = [];
+  const { client, pushes } = await throttledOverview(t, async (ms, signal) => {
+    signal.throwIfAborted();
+    waits.push(ms);
+    assert.equal(pushes().length, 2);
+  });
+  const result = await client.sync();
+  assert.deepEqual(waits, [60_000]);
+  assert.deepEqual(pushes().map(req => JSON.parse(req.body).dailyUsage.length), [400, 1, 1]);
+  assert.equal(pushes()[1].body, pushes()[2].body);
+  assert.equal(result.push.acceptedDaily, 401);
+  assert.equal(result.pull.totals.bySource.codex, 401 * 123);
+});
+
+test('Pausing during Retry-After cancels the pending push and releases the sync queue', { timeout: 5000 }, async t => {
+  const waiting = Promise.withResolvers();
+  const { client, pushes } = await throttledOverview(t, async (_, signal) => {
+    waiting.resolve(signal);
+    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  const pending = assert.rejects(client.sync(), { code: 'cloud_disabled' });
+  const signal = await waiting.promise;
+  await Promise.all([pending, client.pause()]);
+  assert.equal(signal.aborted, true);
+  assert.equal(pushes().length, 2);
+  assert.equal((await client.getStatus()).autoSync, false);
+});
+
+test('A changed primary folder during Retry-After blocks the stale batch', async t => {
+  const { client, home, pushes } = await throttledOverview(t, async () => {
+    await writeFile(join(home, '.usage-hub', 'desktop-connections.json'), JSON.stringify({
+      version: 1, sources: { codex: { mode: 'on', values: { CODEX_HOME: join(home, 'other') } } },
+    }));
+  });
+  await assert.rejects(client.sync(), { code: 'sources_changed' });
+  assert.equal(pushes().length, 2);
+});
+
+test('A full cloud pull may exceed 8 MiB but a push acknowledgement may not', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  let pad = '/v1/sync/pull';
+  const client = createCloudSyncClient({
+    env: { HOME: home },
+    fetchImpl: async (url, init) => {
+      const response = await harness.fetchImpl(url, init);
+      if (!response.ok || !url.endsWith(pad)) return response;
+      // Valid JSON whitespace avoids manufacturing thousands of unrelated sessions.
+      return new Response(' '.repeat(8 * 1024 * 1024) + await response.text(), { headers: response.headers });
+    },
+  });
+  await client.register({ handle: 'LargeSnapshot' });
+  const result = await client.sync({ readLocalLeagueRows: () => [{
+    source: 'codex', date: new Date().toISOString().slice(0, 10), key: '1'.repeat(32),
+    model: 'other', total: 123, output: 1, cache: 0, write: 0,
+  }] });
+  assert.equal(result.pull.totals.bySource.codex, 123);
+  pad = '/v1/sync/push';
+  await assert.rejects(client.sync(), { code: 'response_too_large' });
+});
+
+test('After exhausting Retry-After a restarted collector pulls confirmed rows before resuming', async t => {
+  const waits = [];
+  const { client, harness, restart, pushes } = await throttledOverview(t, async ms => {
+    waits.push(ms);
+    assert.ok(waits.length <= 2, 'retry budget must be bounded');
+    harness.env.LIMIT.limit = async () => ({ success: false });
+  });
+  await assert.rejects(client.sync(), { status: 429 });
+  assert.deepEqual(waits, [60_000, 60_000]);
+  assert.deepEqual(pushes().map(req => JSON.parse(req.body).dailyUsage.length), [400, 1, 1, 1]);
+
+  harness.env.LIMIT.limit = async () => ({ success: true });
+  const before = harness.requests.length;
+  const resumed = restart();
+  const result = await resumed.sync();
+  const routes = harness.requests.slice(before).map(req => new URL(req.url).pathname);
+  assert.deepEqual(routes, ['/v1/sync/pull', '/v1/sync/push', '/v1/sync/pull']);
+  assert.deepEqual(JSON.parse(pushes().at(-1).body).dailyUsage, JSON.parse(pushes()[1].body).dailyUsage);
+  assert.equal(result.push.acceptedDaily, 1);
+  assert.equal(result.pull.totals.bySource.codex, 401 * 123);
+  assert.equal((await resumed.getStatus()).lastError, null);
+});

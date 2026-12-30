@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
 import { accountOwner, splitAccountId } from './accounts.mjs';
 import { readDesktopPreferences, sourceConfiguration } from './desktop-preferences.mjs';
@@ -20,6 +21,10 @@ export const CLOUD_SYNC_CSRF_VALUE = 'sync';
 
 const MAX_LOCAL_BODY_BYTES = 64 * 1024;
 const MAX_REMOTE_BODY_BYTES = 8 * 1024 * 1024;
+// A pull returns all daily sessions for every linked device, even on an
+// incremental push. Keep the smaller bounds for auth and acknowledgements.
+const MAX_PULL_BYTES = 32 * 1024 * 1024;
+const PULL_TIMEOUT_MS = 60_000;
 const REMOTE_TIMEOUT_MS = 15_000;
 const PROVIDERS_TIMEOUT_MS = 5_000;
 const PUSH_BATCH_SIZE = 400;
@@ -978,6 +983,7 @@ export function createCloudSyncClient({
   canUseCloud = () => true,
   prepareOverview = null,
   readOverviewRows = null,
+  waitForRetry = (ms, signal) => delay(ms, undefined, { signal }),
   allowLocalHttp = false,
   now = () => Date.now(),
 } = {}) {
@@ -1027,7 +1033,7 @@ export function createCloudSyncClient({
     return next;
   }
 
-  async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined, timeoutMs = REMOTE_TIMEOUT_MS } = {}) {
+  async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined, timeoutMs = REMOTE_TIMEOUT_MS, maxBytes = MAX_REMOTE_BODY_BYTES } = {}) {
     requireCloud();
     const safeOrigin = normalizeCloudSyncOrigin(origin, { env, allowLocalHttp });
     const headers = {
@@ -1061,7 +1067,7 @@ export function createCloudSyncClient({
       );
     }
 
-    const payload = await readBoundedResponseJson(response).catch((error) => {
+    const payload = await readBoundedResponseJson(response, response.ok ? maxBytes : MAX_REMOTE_BODY_BYTES).catch((error) => {
       if (!response.ok) return { error: `HTTP ${response.status}` };
       throw error;
     });
@@ -1069,6 +1075,10 @@ export function createCloudSyncClient({
     if (!response.ok) {
       const msg = typeof payload?.error === 'string' ? payload.error : `Cloud sync returned HTTP ${response.status}`;
       const details = {};
+      if (response.status === 429) {
+        const seconds = Number(response.headers?.get('Retry-After'));
+        if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 120) details.retryAfterMs = seconds * 1000;
+      }
       if (Number.isSafeInteger(payload?.attemptsRemaining) && payload.attemptsRemaining >= 0) {
         details.attemptsRemaining = payload.attemptsRemaining;
       }
@@ -1085,7 +1095,22 @@ export function createCloudSyncClient({
     return payload;
   }
 
-  async function pullInternal(state, { since = null, includeQuota = false, accepted = [] } = {}) {
+  // Uploads and pulls share a rate limit with other devices and circles.
+  // Only replay the rejected operation, and only on explicit server advice.
+  async function syncRequest(signal, run) {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return await run(attempt);
+      } catch (error) {
+        const ms = error.details?.retryAfterMs;
+        if (attempt >= 2 || error.status !== 429 || !ms) throw error;
+        await waitForRetry(ms, signal);
+      }
+    }
+  }
+
+  async function pullInternal(state, { since = null, includeQuota = false, accepted = [], signal } = {}) {
     const params = new URLSearchParams();
     if (since) params.set('since', since);
     if (includeQuota) {
@@ -1094,10 +1119,11 @@ export function createCloudSyncClient({
       params.set('quotaSinceHour', String(Math.floor(now() / HOUR_MS) - QUOTA_HISTORY_HOURS));
     }
     const query = params.toString();
-    const pulled = await remoteCall(state.origin, `/v1/sync/pull${query ? `?${query}` : ''}`, {
-      method: 'GET',
-      token: state.sessionToken,
+    const read = () => remoteCall(state.origin, `/v1/sync/pull${query ? `?${query}` : ''}`, {
+      method: 'GET', token: state.sessionToken, timeoutMs: PULL_TIMEOUT_MS, maxBytes: MAX_PULL_BYTES,
     });
+    const pulled = signal ? await syncRequest(signal, read) : await read();
+    signal?.throwIfAborted();
     const currentNow = now();
     const cleanRows = sanitizeDailyUsageRows(pulled.mergedRows ?? [], state.accountId, currentNow, { retainDevice: true });
     const confirmed = acknowledgedDaily(state);
@@ -1445,6 +1471,11 @@ export function createCloudSyncClient({
           if (current.expiresAt !== null && current.expiresAt <= now()) {
             throw new CloudSyncError('Cloud sync session has expired', 401, 'session_expired');
           }
+          // A previous interrupted sync may already have written many batches.
+          // Recover server-confirmed counters before planning the next upload.
+          if (current.lastError) {
+            latestState = (await pullInternal(current, { includeQuota: syncQuota, signal })).state;
+          }
           // One shared Overview read even with the dashboard window closed.
           // The inspector only reads its cached projection.
           await prepareOverview?.(now());
@@ -1454,30 +1485,32 @@ export function createCloudSyncClient({
           const { dailyUsage, quotaHourly, batches, dailyScopes } = await buildSyncPushPlan({
             env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota,
             readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: currentNow,
-            acknowledged: acknowledgedDaily(current),
+            acknowledged: acknowledgedDaily(latestState),
           });
           let acceptedDaily = 0;
           let acceptedQuota = 0;
           for (const [index, { body, serialized }] of batches.entries()) {
-            if (index > 0) {
-              // Source settings may change while the previous batch was in flight.
-              const { daily, quotas } = await enabledSources(env, null, true);
-              if (body.dailyUsage.some(row => daily.get(row.source) !== dailyScopes.get(row.source)) ||
-                  body.quotaHourly.some(row => !quotas.has(row.providerId))) {
-                throw new CloudSyncError('Sources changed. Sync again to refresh the batch.', 409, 'sources_changed');
+            const pushed = await syncRequest(signal, async attempt => {
+              if (index > 0 || attempt > 0) {
+                // Settings can change mid-upload or during Retry-After.
+                const { daily, quotas } = await enabledSources(env, null, true);
+                if (body.dailyUsage.some(row => daily.get(row.source) !== dailyScopes.get(row.source)) ||
+                    body.quotaHourly.some(row => !quotas.has(row.providerId))) {
+                  throw new CloudSyncError('Sources changed. Sync again to refresh the batch.', 409, 'sources_changed');
+                }
               }
-            }
-            signal.throwIfAborted();
-            const pushed = await remoteCall(current.origin, '/v1/sync/push', {
-              method: 'POST', token: current.sessionToken, body: serialized,
+              signal.throwIfAborted();
+              return remoteCall(current.origin, '/v1/sync/push', {
+                method: 'POST', token: current.sessionToken, body: serialized,
+              });
             });
             acceptedDaily += pushed.acceptedDaily ?? 0;
             acceptedQuota += pushed.acceptedQuota ?? 0;
           }
 
           signal.throwIfAborted();
-          const pulled = await pullInternal(current, {
-            includeQuota: syncQuota, accepted: acceptedDaily === dailyUsage.length ? dailyUsage : [],
+          const pulled = await pullInternal(latestState, {
+            signal, includeQuota: syncQuota, accepted: acceptedDaily === dailyUsage.length ? dailyUsage : [],
           });
           latestState = pulled.state;
 
@@ -1493,7 +1526,7 @@ export function createCloudSyncClient({
                 ? periods
                 : leaguePeriods(currentNow).slice(0, 2);
             const targetRooms = Array.isArray(rooms) && rooms.length > 0 ? rooms : ['open'];
-            publishResult = await remoteCall(current.origin, '/v1/sync/leaderboard/publish', {
+            publishResult = await syncRequest(signal, () => remoteCall(current.origin, '/v1/sync/leaderboard/publish', {
               method: 'POST',
               token: current.sessionToken,
               body: {
@@ -1501,7 +1534,7 @@ export function createCloudSyncClient({
                 rooms: targetRooms,
                 includeDaily: Boolean(includeDaily),
               },
-            });
+            }));
           }
 
           return {

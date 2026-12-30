@@ -819,7 +819,9 @@ final class CloudSyncClient: ObservableObject {
         var request = URLRequest(url: baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 15
+        // The first sync can span multiple minute-long server rate windows.
+        // Allow the collector to finish the batches and return the actual result.
+        request.timeoutInterval = path == "/api/cloud-sync/sync" ? 600 : 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")
         request.httpBody = try JSONEncoder().encode(body)

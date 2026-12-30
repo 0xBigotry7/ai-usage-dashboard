@@ -22,6 +22,15 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 - Sync reuses the current UTC month of Overview session counters for enabled primary local sources. Codex, Claude Code, Kimi, Antigravity, OpenCode, Gemini CLI, Qwen Code and Command Code are supported. Optional saved BurnBoard checkpoints can supply older days. Previous log directories, split or extra accounts, imported reports, backups and cloud cards stay out of outgoing counters. Confirmed daily sessions are sent again only for larger counts or richer breakdowns. The inspector on a running collector uses its available Overview snapshot. The standalone offline preview only has saved files.
 - **My usage**, trial ranks and automatic circle scores combine local counters with eligible synced rows. After an upgrade, the next pull identifies the device for each winning row. The report labels periods with remote contributions. A daily session digest is scoped to your sync account. For a matching UTC date, source, model bucket and digest, the larger count wins. Different sessions add up even under one provider login. Renaming a copied session can prevent matching. Local imports are separate. A missing or expired cloud session falls back to the local report.
 
+### First sync on a busy device
+
+A large backlog may take several minutes. Leave BurnRings running. The
+collector sends up to 400 daily counters at a time. If the service asks it
+to wait, it retries the rejected request up to twice and rechecks the
+source settings before resending a batch. After a recorded sync failure,
+the next sync pulls confirmed counters first. The full cloud history response
+is capped at 32 MiB. Other responses retain the 8 MiB limit.
+
 ### A linked device shows quota but no tokens
 
 Check **Sync & Privacy → Linked devices**. Activity can reflect a quota

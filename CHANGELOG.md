@@ -35,6 +35,9 @@ the version links below resolve once their tags are pushed.
 - New Cloud Sync connections send daily Overview counters automatically.
   No BurnBoard scan or local history setting is needed. Previously confirmed
   counters are skipped. Manual-only devices keep their existing setting.
+- Large first syncs now wait for the server's retry interval and resume
+  interrupted uploads from confirmed counters. The Mac allows a longer
+  manual sync, and larger account histories fit in a single bounded pull.
 - Quota cards remain separate when matching resets lack supporting usage
   readings or the observations conflict.
 - My usage, trial ranks and automatic private circle scores include eligible
