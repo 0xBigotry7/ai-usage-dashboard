@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
 ### Added
 
 - The Grok Build card shows the tokens recorded in Grok Build's local
@@ -38,12 +40,10 @@ the version links below resolve once their tags are pushed.
   other supported readers under **Add source**. On Mac and web, upgrading
   preserves explicit deselections. ZCode v2 can contribute local usage
   from its read-only SQLite ledger.
-
 - BurnRings can find additional Codex homes on one device. The overview
   reads each discovered profile passively and gives existing accounts
   priority for copied sessions. BurnBoard combines matching sessions once.
   Set `USAGE_HUB_CODEX_DISCOVER_PROFILES=off` to use only configured homes.
-
 - With daily counters enabled, BurnBoard restores the last finished report
   while it refreshes the selected tools. Interrupting a read leaves that
   report intact. Older Codex archives reuse a separate counts-only cache
@@ -56,6 +56,10 @@ the version links below resolve once their tags are pushed.
 - Codex log scans now reuse local per-file results across restarts. A growing
   JSONL file usually needs only a short prefix check and its new records.
   Token totals and quota windows are still recalculated for the current time.
+- Online Mac modes now allow provider queries by default. Local + Live Feeds is preselected on first run. Local Only, explicit opt-outs and Passive sources still block provider queries.
+- The default collection method checks recent local quota data for Codex, Claude Code, Grok, Antigravity and Kimi before using a configured account reader. An account without a local reading no longer gets a misleading CLI login prompt.
+- BurnBoard opens with local totals and remembers selected sources, including an empty selection. Joined community standings load automatically. The manual score action submits once, and enabling cloud ranking starts a sync immediately.
+- New accounts start with a pseudonymous handle. Signed-in users can choose or change their public display name.
 
 ### Fixed
 
@@ -75,18 +79,6 @@ the version links below resolve once their tags are pushed.
   first name, which installed copies look for when they update.
 - An account that cannot be read is red in the sidebar, and a sign-in that ran
   out is red in **Sources**, as both already were on the card.
-
-## [1.2.3] - Pending release
-
-### Changed
-
-- Online Mac modes now allow provider queries by default. Local + Live Feeds is preselected on first run. Local Only, explicit opt-outs and Passive sources still block provider queries.
-- The default collection method checks recent local quota data for Codex, Claude Code, Grok, Antigravity and Kimi before using a configured account reader. An account without a local reading no longer gets a misleading CLI login prompt.
-- BurnBoard opens with local totals and remembers selected sources, including an empty selection. Joined community standings load automatically. The manual score action submits once, and enabling cloud ranking starts a sync immediately.
-- New accounts start with a pseudonymous handle. Signed-in users can choose or change their public display name.
-
-### Fixed
-
 - Preserve additional accounts and unrecognized settings when sharing the Mac language preference with widgets. Keep per-account logs, snapshots and Claude Fable readings separate.
 - Serialize quota reads for the same CLI profile, reuse identical requests and give the tool time to finish on refresh or upgrade. A cancelled Codex read no longer starts a fallback request. Expired cached tokens and incomplete CLI responses no longer imply a lost login.
 - Use a trailing seven-day cost window, account for partial pricing in payback estimates and handle Gemini tiered pricing.
@@ -786,8 +778,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.2.2...HEAD
-[1.2.3]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.3
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.0
 [1.2.2]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.2
 [1.2.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.1
 [1.2.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.2.0
