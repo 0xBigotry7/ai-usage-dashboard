@@ -173,42 +173,49 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
   if (req.method==='GET' && action==='board') {
     const period=url.searchParams.get('period');
     if (!validRange(period,now)) return answer('Invalid UTC period');
-    const me=await member();
-    if (!pub && !me) return answer('Members only',403);
-    const roster=await q('SELECT COUNT(*) AS n FROM league_members WHERE room=?',room).first();
-    const info={title:pub?'Open League':me.title,alias:me?.alias,listed:!!me?.listed,
-      admin:me?.owner===owner && !!owner,members:roster.n};
-    if(info.admin) {
-      info.remaining=me.remaining;
-      info.expires=me.expires;
-      info.roster=(await q('SELECT alias FROM league_members WHERE room=? ORDER BY joined',room).all()).results.map(x=>x.alias);
-    }
     // Automatic counters must never turn into a queryable series of old days.
     // Hide expired rows immediately, even for clients that never report again.
     const visible=period===today || period===month ? '' : " AND json_extract(s.dimensions,'$.live') IS NOT 1";
-    // Public listings only sum whole thousands per participant. Small
-    // private remainders must never be combined into an extra thousand.
-    if(pub) info.groups=(await q(`SELECT r.title AS name,COUNT(*) AS users,
-        SUM(CAST(${storedTokens('s.')}/1000 AS INTEGER)) AS thousands
-      FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=?${visible}
-      GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100`,period).all()).results;
-    const scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?'+(pub?'':visible);
-    const parsed=row=>{
-      const dimensions=JSON.parse(row.dimensions);
+    const parsed=({alias,thousands,dimensions:json})=>{
+      const dimensions=JSON.parse(json);
       const tokens=!pub && dimensions.live ? dimensions.tokens : undefined;
-      return {...row,dimensions,...(tokens!==undefined ? {tokens,thousands:Math.floor(tokens/1000)} : {})};
+      return {alias,dimensions,thousands:tokens===undefined?thousands:Math.floor(tokens/1000),tokens};
     };
-    const order=pub?'s.thousands':storedTokens('s.');
-    const ranked=async()=> (await q(scores+' ORDER BY '+order+' DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed);
-    let size,rows;
+    const info={};
+    let me,size,rows,scores;
     if(pub){
-      info.minimum=publicMinimum;
+      me=await member();
+      const roster=await q('SELECT COUNT(*) AS n FROM league_members WHERE room=?',room).first();
+      Object.assign(info,{title:'Open League',alias:me?.alias,listed:!!me?.listed,admin:false,members:roster.n,minimum:publicMinimum});
+      // Public listings only sum whole thousands per participant. Small
+      // private remainders must never be combined into an extra thousand.
+      info.groups=(await q(`SELECT r.title AS name,COUNT(*) AS users,
+          SUM(CAST(${storedTokens('s.')}/1000 AS INTEGER)) AS thousands
+        FROM league_results s JOIN league_rooms r ON r.id=s.room WHERE r.listed=1 AND s.period=?${visible}
+        GROUP BY r.id HAVING COUNT(*)>=3 ORDER BY thousands DESC LIMIT 100`,period).all()).results;
+      scores='SELECT m.alias,s.thousands,s.dimensions FROM league_results s JOIN league_members m ON m.room=s.room AND m.member=s.member WHERE s.room=? AND s.period=?';
       size=(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=?',room,period).first()).n;
-      rows=size>=publicMinimum ? await ranked() : [];
+      rows=size>=publicMinimum ? (await q(scores+' ORDER BY s.thousands DESC,m.alias LIMIT '+page,room,period).all()).results.map(parsed) : [];
     }else{
-      // A private circle has at most 500 members. Decide visibility from
-      // exactly the rows we will return, even if someone withdraws mid-read.
-      rows=await ranked();
+      if(!owner)return answer('Members only',403);
+      // One snapshot for access, roster and scores. The inner join denies
+      // removed viewers, the left join still counts members without a score.
+      const roster=(await q(`SELECT r.title,r.listed,r.owner=?1 AS admin,r.remaining,r.expires,
+          viewer.alias AS mine,m.alias,m.joined,s.thousands,s.dimensions
+        FROM league_rooms r
+        JOIN league_members viewer ON viewer.room=r.id AND viewer.member=?1
+        JOIN league_members m ON m.room=r.id
+        LEFT JOIN league_results s ON s.room=m.room AND s.member=m.member AND s.period=?2${visible}
+        WHERE r.id=?3 ORDER BY m.alias`,owner,period,room).all()).results;
+      if(!roster.length)return answer('Members only',403);
+      const {title,listed,admin,mine,remaining,expires}=roster[0];
+      me={alias:mine};
+      Object.assign(info,{title,alias:mine,listed:!!listed,admin:!!admin,members:roster.length});
+      // The (room,alias) index supplies the tie order without a temporary
+      // sort of up to 500 members. Only submitted scores need ranking.
+      const total=row=>row.tokens??row.thousands*1000;
+      rows=roster.filter(row=>row.dimensions!==null).map(parsed).sort((a,b)=>total(b)-total(a));
+      if(admin)Object.assign(info,{remaining,expires,roster:roster.sort((a,b)=>a.joined-b.joined).map(x=>x.alias)});
       size=rows.length;
       Object.assign(info,privateLive);
       info.scoreMinimum=circleMinimum;
@@ -226,7 +233,7 @@ export async function circles({req,url,db,reply,owner,hash,now}) {
       ...(tokens!==undefined ? {tokens} : {}),...(history ? {history} : {})});
     const humans=rows.map(entry);
     // A longer board shows its top, and a member below it still finds the own row.
-    if(me && size>page && !rows.some(x=>x.alias===me.alias)) {
+    if(pub && me && size>page && !rows.some(x=>x.alias===me.alias)) {
       const own=await q(scores+' AND s.member=?',room,period,owner).first();
       if(own) humans.push({...entry(parsed(own)),place:1+(await q('SELECT COUNT(*) AS n FROM league_results WHERE room=? AND period=? AND thousands>?',room,period,own.thousands).first()).n});
     }

@@ -1,4 +1,4 @@
-import { handleAuthRequest } from './accounts.mjs';
+import { authenticateSession, handleAuthRequest } from './accounts.mjs';
 import { circles, readJsonBody } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
 import { handleSyncRequest } from './sync.mjs';
@@ -115,6 +115,30 @@ export function isAllowedLoopbackOrigin(origin) {
   const port = Number(match[1]);
   return match[1] === String(port) && port >= 1 && port <= 65535;
 }
+
+class RateLimitExceeded extends Error {}
+
+// Use fixed overflow keys so existing deployments need only their LIMIT
+// binding. A shared network can carry two accounts backfilling two devices
+// each. No part of the Authorization header can create a new budget.
+async function takeBudget(limit, key, slots = 1) {
+  for (let i = 0; i < slots; i++) {
+    if ((await limit.limit({ key: i === 0 ? key : `${key}/${i}` })).success) return;
+  }
+  throw new RateLimitExceeded();
+}
+
+function syncAuthenticator(limit, network) {
+  return async (req, db, now) => {
+    const session = await authenticateSession(req, db, now, async (accountId, deviceId) => {
+      await takeBudget(limit, `sync:device:${accountId}:${deviceId}`);
+      await takeBudget(limit, `sync:account:${accountId}`, 2);
+    });
+    if (!session) await takeBudget(limit, `sync:invalid:${network}`);
+    return session;
+  };
+}
+
 const leagueWorker = {
   async scheduled(_, env) {
     // Standings first: a database from before the circles has no league_results,
@@ -181,16 +205,22 @@ const leagueWorker = {
         }
       }
       if (!env.LEAGUE || !env.LIMIT) return reply({ error: 'Service not configured' }, 503);
-      const { success } = await env.LIMIT.limit({
-        key: limitKey(req.headers.get('CF-Connecting-IP') || 'unknown'),
-      });
-      if (!success) return reply({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
+      const network = limitKey(req.headers.get('CF-Connecting-IP'));
       const now = Date.now();
       try {
-        return isAuth
-          ? await handleAuthRequest({ req, url, env, db: env.LEAGUE, now, reply })
-          : await handleSyncRequest({ req, url, db: env.LEAGUE, now, reply });
+        if (isAuth) {
+          await takeBudget(env.LIMIT, network);
+          return await handleAuthRequest({ req, url, env, db: env.LEAGUE, now, reply });
+        }
+        // Bound session lookups before touching D1. Successful syncs never
+        // consume the IP budget used by sign-in and circle updates.
+        await takeBudget(env.LIMIT, `sync:network:${network}`, 4);
+        return await handleSyncRequest({
+          req, url, db: env.LEAGUE, now, reply, authenticate: syncAuthenticator(env.LIMIT, network),
+        });
       } catch (error) {
+        if (error instanceof RateLimitExceeded) return reply({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
+        if (String(error).includes('sync device revoked')) return reply({ error: 'Unauthorized' }, 401);
         if (String(error).includes('UNIQUE constraint')) return reply({ error: 'Handle or resource already in use' }, 409);
         if (error instanceof SyntaxError) return reply({ error: 'Invalid payload' }, 400);
         return reply({ error: 'Cloud sync unavailable' }, 503);

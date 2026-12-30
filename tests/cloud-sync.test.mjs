@@ -28,7 +28,7 @@ import worker from '../league/worker.mjs';
 function createWorkerFetchHarness() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
-  for (const name of ['schema', 'circles', 'sync']) {
+  for (const name of ['schema', 'circles', 'sync', 'migrations/0003_sync_partitions']) {
     sqlite.exec(readFileSync(new URL(`../league/${name}.sql`, import.meta.url), 'utf8'));
   }
   const expandSql = (sql, values) => {
@@ -936,8 +936,11 @@ test('Two clean collectors opt into hourly sync and see distinct remote rings wi
   assert.equal((await second.request('merged?includeQuota=1')).quotaHourly.length, 0);
   await second.request('settings', { includeQuota: true });
   await second.request('sync', {});
+  const afterPeer = harness.requests.length;
   await first.request('sync', {});
   await first.request('sync', {});
+  assert.deepEqual(harness.requests.slice(afterPeer).map(r => new URL(r.url).pathname),
+    ['/v1/sync/pull', '/v1/sync/pull']);
   const merged = await first.request('merged?includeQuota=1');
   const currentHour = Math.floor(now / 3600000);
   const weekly = merged.quotaHourly.filter(row => row.providerId === 'codex' &&
@@ -964,7 +967,7 @@ test('Two clean collectors opt into hourly sync and see distinct remote rings wi
   assert.notEqual(otherCards[0].id, cards[1].id);
   assert.equal((await first.client.withRemoteQuotas(local, now + 3600000)).length, 1);
   assert.equal((await first.client.withRemoteQuotas(local, now, { sources: { codex: { mode: 'off' } } })).length, 1);
-  const latest = JSON.parse(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).at(-1).body);
+  const latest = JSON.parse(firstPush.body);
   assert.ok(!latest.quotaHourly.some(row => row.usedPercent === 84 || row.deviceId));
   await first.request('settings', { includeQuota: false });
   assert.equal((await first.client.withRemoteQuotas(local, now)).length, 1);
@@ -1048,8 +1051,11 @@ test('Daily preview and push use only the configured primary log root and respec
   await client.register({ handle: 'Checkpoints', deviceLabel: 'Sync test' });
   async function verify(expected) {
     const preview = await buildOutboundInspection({ env, now });
+    const before = harness.requests.length;
     const synced = await client.sync();
-    const pushed = JSON.parse(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).at(-1).body);
+    const batches = harness.requests.slice(before).filter(r => r.url.endsWith('/v1/sync/push'));
+    assert.equal(batches.length, expected.length ? 1 : 0);
+    const pushed = batches.length ? JSON.parse(batches[0].body) : { dailyUsage: [] };
     assert.deepEqual(preview.dryRunPayload.body.dailyUsage, pushed.dailyUsage);
     assert.deepEqual(pushed.dailyUsage.map(item => item.totalTokens), expected);
     assert.equal(synced.push.acceptedDaily, expected.length);
@@ -1081,7 +1087,9 @@ test('Privacy downgrade aborts a pending push, queued work, discovery and timer 
   await client.register({ handle: 'SyntheticPrivacy' });
   await client.updateSettings({ autoSync: true, autoPublishLeaderboard: true, includeQuota: true });
   const before = harness.requests.length;
-  const active = assert.rejects(client.sync(), { code: 'cloud_disabled' });
+  const active = assert.rejects(client.sync({ readLocalQuotaHourly: () => [
+    { providerId: 'codex', windowId: 'weekly', hourBucket: Math.floor(Date.now() / 3600000), usedPercent: 20 },
+  ] }), { code: 'cloud_disabled' });
   const queued = assert.rejects(client.sync(), { code: 'cloud_disabled' });
   await pushing;
   allowed = false;
@@ -1168,7 +1176,11 @@ test('Hourly sync and preview admit only the local primary, even across upgrades
     { providerId: 'codex', usedPercent: 94, local_observation: null },
   ].map(row => ({ ...row, windowId: 'weekly', hourBucket: hour }));
   const callback = await buildOutboundInspection({ env, readLocalQuotaHourly });
-  assert.deepEqual(callback.dryRunPayload.body.quotaHourly, data.quotaHourly);
+  assert.deepEqual(callback.dryRunPayload.body.quotaHourly, [], 'the matching primary sample is already confirmed');
+  assert.equal(callback.dryRunPayload.bytes, 0);
+  const changed = await buildOutboundInspection({ env, readLocalQuotaHourly: () =>
+    readLocalQuotaHourly().map(row => row.usedPercent === 2 ? { ...row, usedPercent: 3 } : row) });
+  assert.deepEqual(changed.dryRunPayload.body.quotaHourly, [{ ...data.quotaHourly[0], usedPercent: 3 }]);
   await writeFile(join(home, '.usage-hub', 'desktop-connections.json'), JSON.stringify({
     version: 1, sources: { codex: { separateAccounts: true } },
   }));
@@ -1440,4 +1452,288 @@ test('Switching the primary folder mid-push stops the remaining Overview batches
   await client.register({ handle: 'ChangedPrimary' });
   await assert.rejects(client.sync(), { code: 'sources_changed' });
   assert.equal(harness.requests.filter(r => r.url.endsWith('/v1/sync/push')).length, 1);
+});
+
+async function throttledOverview(t, waitForRetry) {
+  const { home, harness } = await isolatedCloud(t);
+  const date = new Date().toISOString().slice(0, 10);
+  const pushes = () => harness.requests.filter(req => req.url.endsWith('/v1/sync/push'));
+  // Exercise the Worker's actual 429 and Retry-After header on just the second batch.
+  harness.env.LIMIT.limit = async () => ({
+    success: !harness.requests.at(-1).url.endsWith('/v1/sync/push') || pushes().length !== 2,
+  });
+  const restart = () => createCloudSyncClient({
+    env: { HOME: home }, fetchImpl: harness.fetchImpl, waitForRetry,
+    readOverviewRows: () => Array.from({ length: 401 }, (_, n) => ({
+      source: 'codex', model: 'other', key: n.toString(16).padStart(32, '0'),
+      date, total: 123, output: 1, cache: 0, write: 0,
+    })),
+  });
+  const client = restart();
+  await client.register({ handle: 'BusyOverview' });
+  return { client, home, pushes, harness, restart };
+}
+
+test('A throttled Overview waits for Retry-After and retries only the rejected batch', async t => {
+  const waits = [];
+  const { client, pushes } = await throttledOverview(t, async (ms, signal) => {
+    signal.throwIfAborted();
+    waits.push(ms);
+    assert.equal(pushes().length, 2);
+  });
+  const result = await client.sync();
+  assert.deepEqual(waits, [60_000]);
+  assert.deepEqual(pushes().map(req => JSON.parse(req.body).dailyUsage.length), [400, 1, 1]);
+  assert.equal(pushes()[1].body, pushes()[2].body);
+  assert.equal(result.push.acceptedDaily, 401);
+  assert.equal(result.pull.totals.bySource.codex, 401 * 123);
+});
+
+test('Pausing during Retry-After cancels the pending push and releases the sync queue', { timeout: 5000 }, async t => {
+  const waiting = Promise.withResolvers();
+  const { client, pushes } = await throttledOverview(t, async (_, signal) => {
+    waiting.resolve(signal);
+    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  const pending = assert.rejects(client.sync(), { code: 'cloud_disabled' });
+  const signal = await waiting.promise;
+  await Promise.all([pending, client.pause()]);
+  assert.equal(signal.aborted, true);
+  assert.equal(pushes().length, 2);
+  assert.equal((await client.getStatus()).autoSync, false);
+});
+
+test('A changed primary folder during Retry-After blocks the stale batch', async t => {
+  const { client, home, pushes } = await throttledOverview(t, async () => {
+    await writeFile(join(home, '.usage-hub', 'desktop-connections.json'), JSON.stringify({
+      version: 1, sources: { codex: { mode: 'on', values: { CODEX_HOME: join(home, 'other') } } },
+    }));
+  });
+  await assert.rejects(client.sync(), { code: 'sources_changed' });
+  assert.equal(pushes().length, 2);
+});
+
+test('A full cloud pull may exceed 8 MiB but a push acknowledgement may not', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  let pad = '/v1/sync/pull';
+  const client = createCloudSyncClient({
+    env: { HOME: home },
+    fetchImpl: async (url, init) => {
+      const response = await harness.fetchImpl(url, init);
+      if (!response.ok || new URL(url).pathname !== pad) return response;
+      // Valid JSON whitespace avoids manufacturing thousands of unrelated sessions.
+      return new Response(' '.repeat(8 * 1024 * 1024) + await response.text(), { headers: response.headers });
+    },
+  });
+  await client.register({ handle: 'LargeSnapshot' });
+  const result = await client.sync({ readLocalLeagueRows: () => [{
+    source: 'codex', date: new Date().toISOString().slice(0, 10), key: '1'.repeat(32),
+    model: 'other', total: 123, output: 1, cache: 0, write: 0,
+  }] });
+  assert.equal(result.pull.totals.bySource.codex, 123);
+  pad = '/v1/sync/push';
+  await client.updateSettings({ deviceLabel: 'Renamed' });
+  await assert.rejects(client.sync(), { code: 'response_too_large' });
+});
+
+test('After exhausting Retry-After a restarted collector pulls confirmed rows before resuming', async t => {
+  const waits = [];
+  const { client, harness, restart, pushes } = await throttledOverview(t, async ms => {
+    waits.push(ms);
+    assert.ok(waits.length <= 2, 'retry budget must be bounded');
+    harness.env.LIMIT.limit = async () => ({ success: false });
+  });
+  await assert.rejects(client.sync(), { status: 429 });
+  assert.deepEqual(waits, [60_000, 60_000]);
+  assert.deepEqual(pushes().map(req => JSON.parse(req.body).dailyUsage.length), [400, 1, 1, 1]);
+
+  harness.env.LIMIT.limit = async () => ({ success: true });
+  const before = harness.requests.length;
+  const resumed = restart();
+  const result = await resumed.sync();
+  const routes = harness.requests.slice(before).map(req => new URL(req.url).pathname);
+  assert.deepEqual(routes, ['/v1/sync/pull', '/v1/sync/push', '/v1/sync/pull']);
+  assert.deepEqual(JSON.parse(pushes().at(-1).body).dailyUsage, JSON.parse(pushes()[1].body).dailyUsage);
+  assert.equal(result.push.acceptedDaily, 1);
+  assert.equal(result.pull.totals.bySource.codex, 401 * 123);
+  assert.equal((await resumed.getStatus()).lastError, null);
+});
+
+test('Warm dual sync sends only changed buckets, keeps device coverage and skips unchanged automatic publication', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const now = Date.now();
+  const hour = Math.floor(now / 3600000);
+  const date = new Date(now).toISOString().slice(0, 10);
+  const prior = new Date(now - 86400000).toISOString().slice(0, 10);
+  const daily = [
+    { date, source: 'codex', model: 'other', key: 'mirror', total: 5000 },
+    { date: prior, source: 'codex', model: 'other', key: 'independent', total: 3000 },
+  ];
+  const samples = Array.from({ length: 24 * 30 }, (_, i) => ({
+    providerId: 'codex', windowId: 'weekly', hourBucket: hour - i, usedPercent: 51,
+  }));
+  const replies = [];
+  const env = { HOME: home };
+  const config = {
+    env, now: () => now, readOverviewRows: () => daily,
+    fetchImpl: async (url, init) => {
+      const res = await harness.fetchImpl(url, init);
+      if (url.includes('/v1/sync/pull')) replies.push(await res.clone().json());
+      return res;
+    },
+  };
+  const run = client => client.sync({ automatic: true, readLocalQuotaHourly: () => samples });
+  const a = createCloudSyncClient(config);
+  const handle = 'IncrementalAccount';
+  const { recoveryCode } = await a.register({ handle, deviceLabel: 'One' });
+  await a.updateSettings({ includeQuota: true, autoPublishLeaderboard: true });
+  const first = await run(a);
+  assert.equal(first.push.acceptedQuota, 720);
+  assert.equal(first.pull.totals.totalTokens, 8000);
+  assert.equal(first.publish.published[0].totalTokens, 5000);
+  assert.equal(replies.at(-1).changes.hours, null);
+  const restarted = createCloudSyncClient(config);
+  const before = harness.requests.length;
+  const warm = await run(restarted);
+  const requests = harness.requests.slice(before);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, 'GET');
+  assert.ok(requests[0].url.includes('dayCursor='));
+  assert.deepEqual(replies.at(-1).mergedRows, []);
+  assert.deepEqual(replies.at(-1).quotaHourly, []);
+  assert.deepEqual(warm.pull.devices, first.pull.devices);
+  assert.equal(warm.pull.quotaCount, 720);
+  assert.equal(warm.publish, null);
+  assert.equal(warm.pull.totals.totalTokens, 8000);
+  samples[0].usedPercent = 0;
+  samples[1].resetsAt = new Date(now + 3600000).toISOString();
+  const preview = await buildOutboundInspection({ env, now, readOverviewRows: () => daily, readLocalQuotaHourly: () => samples });
+  const corrected = await run(restarted);
+  assert.equal(corrected.push.acceptedQuota, 2);
+  assert.equal(corrected.publish, null);
+  assert.equal(replies.at(-1).quotaHourly.length, 2);
+  assert.equal(replies.at(-1).mergedRows.length, 0);
+  assert.deepEqual(preview.dryRunPayload.body, JSON.parse(harness.requests.at(-2).body));
+  const b = createCloudSyncClient({
+    env: { HOME: join(home, 'peer') }, now: () => now, fetchImpl: harness.fetchImpl,
+    readOverviewRows: () => [{ ...daily[0], total: 8000 }, { ...daily[0], key: 'extra', total: 6000 }],
+  });
+  await b.link({ handle, recoveryCode, deviceLabel: 'Two' });
+  const sent = await b.sync({ includeQuota: true, readLocalQuotaHourly: () => [samples[0]] });
+  assert.equal(sent.push.acceptedQuota, 1, 'a peer with the same percentage is independent');
+  const merged = await run(restarted);
+  assert.deepEqual(replies.at(-1).changes.days, [date]);
+  assert.equal(replies.at(-1).mergedRows.length, 2);
+  assert.equal(merged.pull.totals.totalTokens, 17000);
+  assert.equal(merged.pull.quotaCount, 721);
+  assert.equal(merged.publish.published[0].totalTokens, 14000);
+  assert.equal(merged.pull.devices.find(d => d.current).totalTokens, 8000);
+  assert.equal(merged.pull.devices.find(d => !d.current).totalTokens, 14000);
+
+  const settings = JSON.parse(await readFile(join(home, '.usage-hub', 'cloud-sync.json'), 'utf8'));
+  const deleted = await harness.fetchImpl('https://example.org/v1/auth/devices/' + sent.status.deviceId + '?purgeData=1', {
+    method: 'DELETE', headers: { Authorization: 'Bearer ' + settings.sessionToken },
+  });
+  assert.equal(deleted.status, 200);
+  const purged = await run(restarted);
+  assert.equal(purged.pull.totals.totalTokens, 8000);
+  assert.equal(purged.pull.quotaCount, 720);
+  assert.equal(purged.publish.published[0].totalTokens, 5000);
+  assert.equal(purged.pull.devices.length, 1);
+  assert.equal((await run(restarted)).push.acceptedDaily, 0);
+  await restarted.updateSettings({ includeQuota: false });
+  assert.equal((await run(restarted)).pull.quotaCount, 0);
+  assert.ok(!harness.requests.at(-1).url.includes('hourCursor'));
+  await restarted.updateSettings({ includeQuota: true });
+  assert.equal((await restarted.sync({ readLocalQuotaHourly: () => [] })).pull.quotaCount, 720);
+  assert.equal(replies.at(-1).changes.hours, null);
+});
+
+test('Mirror retry after a lost response confirms the local loser even without a changed day', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const row = { date: new Date().toISOString().slice(0, 10), source: 'codex', key: 'mirror', model: 'other', total: 5000 };
+  const a = createCloudSyncClient({ env: { HOME: home }, fetchImpl: harness.fetchImpl, readOverviewRows: () => [row] });
+  const handle = 'MirrorRecovery';
+  const { recoveryCode } = await a.register({ handle });
+  await a.sync();
+  let lose = true;
+  const b = createCloudSyncClient({
+    env: { HOME: join(home, 'peer') }, readOverviewRows: () => [{ ...row, total: 3000 }],
+    fetchImpl: async (url, init) => {
+      const res = await harness.fetchImpl(url, init);
+      if (lose && url.endsWith('/push')) {
+        lose = false;
+        throw new Error('Lost acknowledgement');
+      }
+      return res;
+    },
+  });
+  await b.link({ handle, recoveryCode });
+  await assert.rejects(b.sync(), { code: 'network_error' });
+  assert.equal((await b.sync()).pull.totals.totalTokens, 5000);
+  assert.equal((await b.sync()).push.acceptedDaily, 0);
+});
+
+test('Legacy fallback, malformed delta and malformed full snapshot never advance past missing rows', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  let mode = 'legacy';
+  const row = { date: new Date().toISOString().slice(0, 10), source: 'codex', key: 'only', model: 'other', total: 3000 };
+  const client = createCloudSyncClient({
+    env: { HOME: home }, readOverviewRows: () => [row],
+    fetchImpl: async (url, init) => {
+      if (!url.includes('/pull')) return harness.fetchImpl(url, init);
+      if (mode === 'legacy') return harness.fetchImpl(url.split('?')[0], init);
+      const response = await harness.fetchImpl(url, init);
+      if (mode === 'corrupt') {
+        const data = await response.json();
+        data.mergedRows[0].totalTokens = -1;
+        return Response.json(data);
+      }
+      return response;
+    },
+  });
+  await client.register({ handle: 'UpgradeCollector' });
+  const state = async () => JSON.parse(await readFile(join(home, '.usage-hub', 'cloud-sync.json'), 'utf8'));
+  assert.equal((await client.sync()).pull.totals.totalTokens, 3000);
+  assert.equal((await state()).dayCursor, null);
+  mode = 'current';
+  await client.sync();
+  assert.ok((await state()).dayCursor > 0);
+  row.total = 6000;
+  mode = 'corrupt';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(client.sync(), { code: 'invalid_response' });
+    assert.equal((await state()).dayCursor, null);
+    assert.equal((await state()).cloudRows[0].totalTokens, 3000);
+  }
+  mode = 'current';
+  assert.equal((await client.sync()).pull.totals.totalTokens, 6000);
+});
+
+test('Disabling hourly sharing aborts a pending backoff before the next quota upload', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const backoff = Promise.withResolvers();
+  let pushes = 0;
+  const client = createCloudSyncClient({
+    env: { HOME: home },
+    fetchImpl: async (url, init) => {
+      if (!url.endsWith('/push')) return harness.fetchImpl(url, init);
+      pushes++;
+      return Response.json({}, { status: 429, headers: { 'Retry-After': '60' } });
+    },
+    waitForRetry: async (_, signal) => {
+      backoff.resolve();
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  await client.register({ handle: 'Revocation' });
+  await client.updateSettings({ includeQuota: true });
+  const pending = assert.rejects(client.sync({ readLocalQuotaHourly: () => [{
+    providerId: 'codex', windowId: 'weekly', hourBucket: Math.floor(Date.now() / 3600000), usedPercent: 10,
+  }] }), { code: 'cloud_disabled' });
+  await backoff.promise;
+  await client.updateSettings({ includeQuota: false });
+  await pending;
+  assert.equal(pushes, 1);
+  assert.equal((await client.getStatus()).includeQuota, false);
 });

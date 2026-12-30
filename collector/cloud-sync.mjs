@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
 import { accountOwner, splitAccountId } from './accounts.mjs';
 import { readDesktopPreferences, sourceConfiguration } from './desktop-preferences.mjs';
@@ -20,6 +21,10 @@ export const CLOUD_SYNC_CSRF_VALUE = 'sync';
 
 const MAX_LOCAL_BODY_BYTES = 64 * 1024;
 const MAX_REMOTE_BODY_BYTES = 8 * 1024 * 1024;
+// Initial sync, recovery and older servers can return the entire history.
+// Keep smaller bounds for authentication and acknowledgements.
+const MAX_PULL_BYTES = 32 * 1024 * 1024;
+const PULL_TIMEOUT_MS = 60_000;
 const REMOTE_TIMEOUT_MS = 15_000;
 const PROVIDERS_TIMEOUT_MS = 5_000;
 const PUSH_BATCH_SIZE = 400;
@@ -593,21 +598,46 @@ function pendingDaily(rows, known) {
   });
 }
 
-// Single source of truth for the serialized POST bodies, including the heartbeat
-// and first-batch device label. The inspector consumes the very same strings.
+function quotaKey(row) {
+  return [row.providerId, row.windowId, row.hourBucket].join('|');
+}
+
+function syncReceipts(state) {
+  const acknowledgedQuota = new Map();
+  if (state.enabled && state.accountId && state.sessionToken && state.deviceId) {
+    for (const row of state.cloudQuotaHourly) {
+      if (row?.deviceId === state.deviceId) acknowledgedQuota.set(quotaKey(row), row);
+    }
+  }
+  return {
+    acknowledged: acknowledgedDaily(state),
+    acknowledgedQuota,
+    confirmedLabel: state.devices.find(d => d?.id === state.deviceId)?.label,
+  };
+}
+
+function changedQuota(row, known) {
+  const prior = known?.get(quotaKey(row));
+  return !prior || row.usedPercent !== prior.usedPercent || row.remainingValue !== prior.remainingValue ||
+    row.unit !== prior.unit || row.resetsAt !== prior.resetsAt;
+}
+
+// Share the serialized POST bodies with the inspector. With no changes the
+// pull doubles as a heartbeat and there is no POST body to send.
 export async function buildSyncPushPlan({
   env = process.env, accountId, deviceLabel, includeQuota = false,
-  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, now = Date.now(),
+  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, acknowledgedQuota, confirmedLabel, now = Date.now(),
 } = {}) {
   const rawQuota = includeQuota === true
     ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
     : [];
   const { rows, quotas, daily } = await localCounters(env, readLocalLeagueRows, readOverviewRows, now);
   const dailyUsage = pendingDaily(sanitizeDailyUsageRows(rows, accountId, now), acknowledged);
-  const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now).filter(row => quotas.has(row.providerId));
+  const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now)
+    .filter(row => quotas.has(row.providerId) && changedQuota(row, acknowledgedQuota));
   const label = sanitizeDeviceLabel(deviceLabel) || defaultDeviceLabel();
   const batches = [];
-  for (let start = 0; start < Math.max(1, dailyUsage.length, quotaHourly.length); start += PUSH_BATCH_SIZE) {
+  for (let start = 0; start < Math.max(confirmedLabel === label ? 0 : 1, dailyUsage.length, quotaHourly.length); start += PUSH_BATCH_SIZE) {
     const body = {
       dailyUsage: dailyUsage.slice(start, start + PUSH_BATCH_SIZE),
       quotaHourly: quotaHourly.slice(start, start + PUSH_BATCH_SIZE),
@@ -842,6 +872,9 @@ function emptyState(env = process.env) {
     devices: [],
     cloudRows: [],
     cloudQuotaHourly: [],
+    dayCursor: null,
+    hourCursor: null,
+    publishedSignature: null,
     mergedSummary: null,
   };
 }
@@ -897,6 +930,9 @@ async function readStateFile(filePath, env) {
       devices: Array.isArray(raw.devices) ? raw.devices : [],
       cloudRows: Array.isArray(raw.cloudRows) ? raw.cloudRows : [],
       cloudQuotaHourly: Array.isArray(raw.cloudQuotaHourly) ? raw.cloudQuotaHourly : [],
+      dayCursor: Array.isArray(raw.cloudRows) && validCursor(raw.dayCursor) ? raw.dayCursor : null,
+      hourCursor: Array.isArray(raw.cloudQuotaHourly) && validCursor(raw.hourCursor) ? raw.hourCursor : null,
+      publishedSignature: typeof raw.publishedSignature === 'string' ? raw.publishedSignature : null,
       mergedSummary: isPlainObject(raw.mergedSummary) ? raw.mergedSummary : null,
     };
   } catch (error) {
@@ -965,10 +1001,36 @@ export function publicSyncStatus(state) {
   };
 }
 
+function validCursor(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+// A missing partition list means a full snapshot. An empty list is a
+// successful check with no changes. Only advance cursors with a complete,
+// validated replacement, including empty partitions after a device purge.
+function changedSet(keys, revision, previous, validKey) {
+  if (!validCursor(revision) || (keys !== null &&
+      (!validCursor(previous) || revision < previous || !Array.isArray(keys) || !keys.every(validKey) ||
+       (keys.length === 0) !== (revision === previous)))) {
+    throw new CloudSyncError('Invalid sync cursor', 502, 'invalid_response');
+  }
+  return keys === null ? null : new Set(keys);
+}
+
+function replaceBuckets(cached, clean, raw, changed, field) {
+  if (changed === null) return clean;
+  if (!Array.isArray(raw) || clean.length !== raw.length || clean.some(row => !changed.has(row[field]))) {
+    throw new CloudSyncError('Incomplete sync response', 502, 'invalid_response');
+  }
+  if (!changed.size) return cached;
+  return [...cached.filter(row => !changed.has(row[field])), ...clean].sort((a, b) =>
+    a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0);
+}
+
 // Internal metadata for the dry run. Keep the hashing salt out of the local API.
 export async function readSyncPreviewSettings(env = process.env, stateFile = null) {
   const state = await readStateFile(resolveStatePath(env, stateFile), env);
-  return { ...publicSyncStatus(state), accountId: state.accountId, acknowledged: acknowledgedDaily(state) };
+  return { ...publicSyncStatus(state), accountId: state.accountId, ...syncReceipts(state) };
 }
 
 export function createCloudSyncClient({
@@ -978,6 +1040,7 @@ export function createCloudSyncClient({
   canUseCloud = () => true,
   prepareOverview = null,
   readOverviewRows = null,
+  waitForRetry = (ms, signal) => delay(ms, undefined, { signal }),
   allowLocalHttp = false,
   now = () => Date.now(),
 } = {}) {
@@ -986,6 +1049,13 @@ export function createCloudSyncClient({
   let timer = null;
   let runAutoSync;
   let permission = new AbortController();
+  // Capture scopes before queueing. Revocation must stop a delayed retry
+  // without cancelling a concurrent login or a sync outside that scope.
+  let scopes = { automatic: new AbortController(), quota: new AbortController(), publication: new AbortController() };
+  function revoke(scope) {
+    scopes[scope].abort();
+    scopes = { ...scopes, [scope]: new AbortController() };
+  }
 
   function requireCloud() {
     if (canUseCloud() !== true) {
@@ -1027,7 +1097,7 @@ export function createCloudSyncClient({
     return next;
   }
 
-  async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined, timeoutMs = REMOTE_TIMEOUT_MS } = {}) {
+  async function remoteCall(origin, path, { method = 'GET', token = null, body = undefined, timeoutMs = REMOTE_TIMEOUT_MS, maxBytes = MAX_REMOTE_BODY_BYTES, signal = permission.signal } = {}) {
     requireCloud();
     const safeOrigin = normalizeCloudSyncOrigin(origin, { env, allowLocalHttp });
     const headers = {
@@ -1051,7 +1121,7 @@ export function createCloudSyncClient({
         redirect: 'error',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
-        signal: AbortSignal.any([permission.signal, AbortSignal.timeout(timeoutMs)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
     } catch (error) {
       throw new CloudSyncError(
@@ -1061,7 +1131,7 @@ export function createCloudSyncClient({
       );
     }
 
-    const payload = await readBoundedResponseJson(response).catch((error) => {
+    const payload = await readBoundedResponseJson(response, response.ok ? maxBytes : MAX_REMOTE_BODY_BYTES).catch((error) => {
       if (!response.ok) return { error: `HTTP ${response.status}` };
       throw error;
     });
@@ -1069,6 +1139,10 @@ export function createCloudSyncClient({
     if (!response.ok) {
       const msg = typeof payload?.error === 'string' ? payload.error : `Cloud sync returned HTTP ${response.status}`;
       const details = {};
+      if (response.status === 429) {
+        const seconds = Number(response.headers?.get('Retry-After'));
+        if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 120) details.retryAfterMs = seconds * 1000;
+      }
       if (Number.isSafeInteger(payload?.attemptsRemaining) && payload.attemptsRemaining >= 0) {
         details.attemptsRemaining = payload.attemptsRemaining;
       }
@@ -1085,31 +1159,78 @@ export function createCloudSyncClient({
     return payload;
   }
 
-  async function pullInternal(state, { since = null, includeQuota = false, accepted = [] } = {}) {
+  // A device can exhaust its own budget during a large initial upload.
+  // Only replay the rejected operation, and only on explicit server advice.
+  async function syncRequest(signal, run) {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return await run(attempt);
+      } catch (error) {
+        const ms = error.details?.retryAfterMs;
+        if (attempt >= 2 || error.status !== 429 || !ms) throw error;
+        await waitForRetry(ms, signal);
+      }
+    }
+  }
+
+  async function pullInternal(state, { since = null, includeQuota = false, accepted = [], signal, persist = true } = {}) {
     const params = new URLSearchParams();
     if (since) params.set('since', since);
+    else {
+      params.set('changes', '1');
+      if (validCursor(state.dayCursor)) params.set('dayCursor', String(state.dayCursor));
+      if (includeQuota && validCursor(state.hourCursor)) params.set('hourCursor', String(state.hourCursor));
+    }
     if (includeQuota) {
       params.set('includeQuota', '1');
       params.set('quotaByDevice', '1');
       params.set('quotaSinceHour', String(Math.floor(now() / HOUR_MS) - QUOTA_HISTORY_HOURS));
     }
     const query = params.toString();
-    const pulled = await remoteCall(state.origin, `/v1/sync/pull${query ? `?${query}` : ''}`, {
-      method: 'GET',
-      token: state.sessionToken,
+    const read = () => remoteCall(state.origin, `/v1/sync/pull${query ? `?${query}` : ''}`, {
+      method: 'GET', token: state.sessionToken, signal, timeoutMs: PULL_TIMEOUT_MS, maxBytes: MAX_PULL_BYTES,
     });
+    const pulled = signal ? await syncRequest(signal, read) : await read();
+    signal?.throwIfAborted();
     const currentNow = now();
-    const cleanRows = sanitizeDailyUsageRows(pulled.mergedRows ?? [], state.accountId, currentNow, { retainDevice: true });
-    const confirmed = acknowledgedDaily(state);
+    const changes = pulled.changes;
+    if (!Array.isArray(pulled.mergedRows) || (changes && (
+        pulled.account?.id !== state.accountId || !Array.isArray(pulled.devices) ||
+        (includeQuota && !Array.isArray(pulled.quotaHourly))))) {
+      throw new CloudSyncError('Incomplete sync response', 502, 'invalid_response');
+    }
+    const days = changes ? changedSet(changes.days, changes.dayRevision, state.dayCursor,
+      key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)) : null;
+    const hours = changes && includeQuota
+      ? changedSet(changes.hours, changes.hourRevision, state.hourCursor, validCursor) : null;
+    const daily = sanitizeDailyUsageRows(pulled.mergedRows, state.accountId, currentNow, { retainDevice: true });
+    if (changes && daily.length !== pulled.mergedRows.length) {
+      throw new CloudSyncError('Incomplete daily snapshot', 502, 'invalid_response');
+    }
+    const cleanRows = replaceBuckets(state.cloudRows, daily, pulled.mergedRows, days, 'utcDate');
+    const confirmed = daily.length || accepted.length ? acknowledgedDaily(state) : new Map();
     for (const row of accepted) confirmed.set(dailyKey(row), receipt(row));
-    for (const row of cleanRows) {
+    // A retry after a lost push response may confirm a smaller local
+    // mirror without changing the winning row, or even its day revision.
+    for (const row of accepted.length ? cleanRows : daily) {
       if (!row.deviceId || row.deviceId === state.deviceId) continue;
       const prior = confirmed.get(dailyKey(row));
       if (prior && prior[0] <= row.totalTokens) row.localReceipt = prior;
     }
-    const cleanQuota = includeQuota
+    const quota = includeQuota
       ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], currentNow, { byDevice: true })
       : [];
+    if (changes && includeQuota && quota.length !== pulled.quotaHourly.length) {
+      throw new CloudSyncError('Incomplete hourly snapshot', 502, 'invalid_response');
+    }
+    const cutoff = Math.floor(currentNow / HOUR_MS) - QUOTA_HISTORY_HOURS;
+    const cleanQuota = includeQuota
+      ? replaceBuckets(state.cloudQuotaHourly, quota, pulled.quotaHourly, hours, 'hourBucket')
+        .filter(row => row.hourBucket >= cutoff)
+      : [];
+    const devices = Array.isArray(pulled.devices) ? pulled.devices : state.devices;
+    const previous = new Map(state.devices.map(d => [d.id, d]));
 
     const nextState = {
       ...state,
@@ -1126,14 +1247,16 @@ export function createCloudSyncClient({
           : state.handleCustom,
       provider: typeof pulled.account?.provider === 'string' ? pulled.account.provider : state.provider,
       avatarUrl: pulled.account?.avatarUrl ?? state.avatarUrl,
-      devices: Array.isArray(pulled.devices) ? pulled.devices : state.devices,
+      devices: days?.size === 0 ? devices.map(d => ({ ...previous.get(d.id), ...d })) : devices,
+      dayCursor: changes?.dayRevision ?? null,
+      hourCursor: includeQuota ? changes?.hourRevision ?? null : null,
       cloudRows: cleanRows,
       cloudQuotaHourly: cleanQuota,
-      mergedSummary: summarizeDailyRows(cleanRows),
+      mergedSummary: days?.size === 0 && state.mergedSummary ? state.mergedSummary : summarizeDailyRows(cleanRows),
       lastSyncAt: new Date(currentNow).toISOString(),
       lastError: null,
     };
-    await atomicWriteJson(filePath, nextState);
+    if (persist) await atomicWriteJson(filePath, nextState);
     return {
       state: nextState,
       pull: {
@@ -1421,7 +1544,8 @@ export function createCloudSyncClient({
       includeQuota,
       automatic = false,
     } = {}) {
-      return serialize(async (signal) => {
+      const granted = scopes;
+      return serialize(async (access) => {
         const current = await readStateFile(filePath, env);
         if (!current.enabled || !current.sessionToken || !current.accountId) {
           return {
@@ -1432,7 +1556,7 @@ export function createCloudSyncClient({
           };
         }
 
-        if (automatic && (!current.autoSync || !canReadPull(current, signal))) {
+        if (automatic && (!current.autoSync || !canReadPull(current, access))) {
           return { ok: false, skipped: true, reason: 'paused', status: publicSyncStatus(current) };
         }
         requireCloud();
@@ -1440,10 +1564,24 @@ export function createCloudSyncClient({
           throw new CloudSyncError('includeQuota must be a boolean', 400, 'invalid_settings');
         }
         const syncQuota = includeQuota ?? current.includeQuota;
+        const shouldPublish = typeof publishLeaderboard === 'boolean'
+          ? publishLeaderboard : current.autoPublishLeaderboard === true;
+        const signal = AbortSignal.any([
+          access,
+          ...(automatic ? [granted.automatic.signal] : []),
+          ...(syncQuota ? [granted.quota.signal] : []),
+          ...(shouldPublish ? [granted.publication.signal] : []),
+        ]);
         let latestState = current;
         try {
+          signal.throwIfAborted();
           if (current.expiresAt !== null && current.expiresAt <= now()) {
             throw new CloudSyncError('Cloud sync session has expired', 401, 'session_expired');
+          }
+          // A previous interrupted sync may already have written many batches.
+          // Recover server-confirmed counters before planning the next upload.
+          if (current.lastError) {
+            latestState = (await pullInternal(current, { includeQuota: syncQuota, signal })).state;
           }
           // One shared Overview read even with the dashboard window closed.
           // The inspector only reads its cached projection.
@@ -1454,55 +1592,66 @@ export function createCloudSyncClient({
           const { dailyUsage, quotaHourly, batches, dailyScopes } = await buildSyncPushPlan({
             env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota,
             readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: currentNow,
-            acknowledged: acknowledgedDaily(current),
+            ...syncReceipts(latestState),
           });
           let acceptedDaily = 0;
           let acceptedQuota = 0;
           for (const [index, { body, serialized }] of batches.entries()) {
-            if (index > 0) {
-              // Source settings may change while the previous batch was in flight.
-              const { daily, quotas } = await enabledSources(env, null, true);
-              if (body.dailyUsage.some(row => daily.get(row.source) !== dailyScopes.get(row.source)) ||
-                  body.quotaHourly.some(row => !quotas.has(row.providerId))) {
-                throw new CloudSyncError('Sources changed. Sync again to refresh the batch.', 409, 'sources_changed');
+            const pushed = await syncRequest(signal, async attempt => {
+              if (index > 0 || attempt > 0) {
+                // Settings can change mid-upload or during Retry-After.
+                const { daily, quotas } = await enabledSources(env, null, true);
+                if (body.dailyUsage.some(row => daily.get(row.source) !== dailyScopes.get(row.source)) ||
+                    body.quotaHourly.some(row => !quotas.has(row.providerId))) {
+                  throw new CloudSyncError('Sources changed. Sync again to refresh the batch.', 409, 'sources_changed');
+                }
               }
-            }
-            signal.throwIfAborted();
-            const pushed = await remoteCall(current.origin, '/v1/sync/push', {
-              method: 'POST', token: current.sessionToken, body: serialized,
+              signal.throwIfAborted();
+              return remoteCall(current.origin, '/v1/sync/push', {
+                method: 'POST', token: current.sessionToken, body: serialized, signal,
+              });
             });
             acceptedDaily += pushed.acceptedDaily ?? 0;
             acceptedQuota += pushed.acceptedQuota ?? 0;
           }
 
           signal.throwIfAborted();
-          const pulled = await pullInternal(current, {
-            includeQuota: syncQuota, accepted: acceptedDaily === dailyUsage.length ? dailyUsage : [],
+          const pulled = await pullInternal(latestState, {
+            signal, includeQuota: syncQuota, accepted: acceptedDaily === dailyUsage.length ? dailyUsage : [],
+            // Save the publication receipt and the new snapshot together.
+            persist: !shouldPublish,
           });
           latestState = pulled.state;
 
-          const shouldPublish =
-            typeof publishLeaderboard === 'boolean'
-              ? publishLeaderboard
-              : current.autoPublishLeaderboard === true;
           let publishResult = null;
-          if (shouldPublish) {
+          // Explicit publication always runs. A successful automatic day/month
+          // submission remains valid across restarts and quota-only changes.
+          const signature = validCursor(latestState.dayCursor) && !periods && !rooms
+            ? JSON.stringify([latestState.dayCursor, day(currentNow), latestState.handle, Boolean(includeDaily)])
+            : null;
+          if (shouldPublish && !(automatic && signature && signature === latestState.publishedSignature)) {
             signal.throwIfAborted();
             const targetPeriods =
               Array.isArray(periods) && periods.length > 0
                 ? periods
                 : leaguePeriods(currentNow).slice(0, 2);
             const targetRooms = Array.isArray(rooms) && rooms.length > 0 ? rooms : ['open'];
-            publishResult = await remoteCall(current.origin, '/v1/sync/leaderboard/publish', {
+            publishResult = await syncRequest(signal, () => remoteCall(current.origin, '/v1/sync/leaderboard/publish', {
               method: 'POST',
               token: current.sessionToken,
+              signal,
               body: {
                 periods: targetPeriods,
                 rooms: targetRooms,
                 includeDaily: Boolean(includeDaily),
               },
-            });
+            }));
+            if (signature && publishResult?.ok && publishResult.published?.length === targetPeriods.length &&
+                publishResult.published.every(p => p.published || p.reason === 'below_minimum')) {
+              latestState.publishedSignature = signature;
+            }
           }
+          if (shouldPublish) await atomicWriteJson(filePath, latestState);
 
           return {
             ok: true,
@@ -1523,6 +1672,7 @@ export function createCloudSyncClient({
           const failedState = {
             ...latestState,
             ...(revoked ? { enabled: false, sessionToken: null } : {}),
+            ...(error?.code === 'invalid_response' ? { dayCursor: null, hourCursor: null, publishedSignature: null } : {}),
             lastError: sanitizedMsg,
           };
           await atomicWriteJson(filePath, failedState);
@@ -1591,6 +1741,9 @@ export function createCloudSyncClient({
     },
 
     updateSettings({ autoSync, autoPublishLeaderboard, includeQuota, deviceLabel } = {}) {
+      if (autoSync === false) revoke('automatic');
+      if (autoPublishLeaderboard === false) revoke('publication');
+      if (includeQuota === false) revoke('quota');
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         const next = { ...current };
@@ -1600,7 +1753,10 @@ export function createCloudSyncClient({
             throw new CloudSyncError('includeQuota must be a boolean', 400, 'invalid_settings');
           }
           next.includeQuota = includeQuota;
-          if (!includeQuota) next.cloudQuotaHourly = [];
+          if (!includeQuota) {
+            next.cloudQuotaHourly = [];
+            next.hourCursor = null;
+          }
         }
         if (autoSync !== undefined) {
           if (typeof autoSync !== 'boolean') {
@@ -1612,6 +1768,7 @@ export function createCloudSyncClient({
           if (typeof autoPublishLeaderboard !== 'boolean') {
             throw new CloudSyncError('autoPublishLeaderboard must be a boolean', 400, 'invalid_settings');
           }
+          if (!autoPublishLeaderboard) next.publishedSignature = null;
           next.autoPublishLeaderboard = autoPublishLeaderboard;
         }
         if (deviceLabel !== undefined) {
@@ -1621,6 +1778,7 @@ export function createCloudSyncClient({
         }
         if (next.autoSync !== current.autoSync || next.autoPublishLeaderboard !== current.autoPublishLeaderboard ||
             next.includeQuota !== current.includeQuota || next.deviceLabel !== current.deviceLabel ||
+            next.hourCursor !== current.hourCursor || next.publishedSignature !== current.publishedSignature ||
             next.cloudQuotaHourly.length !== current.cloudQuotaHourly.length) {
           await atomicWriteJson(filePath, next);
           if (next.autoSync && !current.autoSync) void runAutoSync?.();
@@ -1633,6 +1791,8 @@ export function createCloudSyncClient({
     },
 
     disconnect({ deleteCloudAccount = false } = {}) {
+      permission.abort();
+      permission = new AbortController();
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         let deletedCloudAccount = false;
