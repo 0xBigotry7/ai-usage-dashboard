@@ -1,33 +1,15 @@
 <div align="center">
-  <img src="public/favicon.svg" width="84" height="84" alt="BurnRings" />
+  <img src="public/favicon.svg" width="64" height="64" alt="BurnRings" />
 
   <h1>BurnRings</h1>
 
-  <p><strong>本地优先的 AI 额度圆环、BurnBoard 排行榜与 NextReset 重置日历。</strong><br />
-  <sub>原 <strong>AI Usage Dashboard</strong> —— 在你自己的机器上，一眼看清所有 AI 订阅额度、真实 Token 历史与重置倒计时。</sub></p>
+  <h3>活干到一半，AI 额度说没就没？</h3>
 
-  <p>
-    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
-    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
-    <a href="apps/macos-menu-bar/README.zh-CN.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
-  </p>
+  <p>订了好几个 AI 套餐，却说不清每个还剩多少、什么时候重置。<br />
+  <strong>BurnRings 是一块装在你电脑上的只读额度表，每个套餐的余量和重置时间一眼看清</strong>，在 Mac 菜单栏、刘海或浏览器里都能看。</p>
 
-  <p>
-    <a href="README.md">English</a> ·
-    <a href="#快速开始">快速开始</a> ·
-    <a href="#macos-应用">macOS 应用</a> ·
-    <a href="#隐私与可验证透明">隐私与透明</a> ·
-    <a href="#burnboard">BurnBoard</a> ·
-    <a href="#nextreset">NextReset</a> ·
-    <a href="#支持的来源">支持来源</a> ·
-    <a href="#文档">文档</a>
-  </p>
+  <p><sub><a href="README.md">English</a> · <strong>简体中文</strong></sub></p>
 </div>
-
-<br />
 
 <p align="center">
   <picture>
@@ -37,6 +19,40 @@
   <br />
   <sub><em>BurnRings macOS 应用离线演示模式（图中数据均为虚构）。</em></sub>
 </p>
+
+- **撞墙之前先看见。** 每个限额一个圆环，画的是还剩多少，低于你设的提醒线就变红。Mac 应用还可以发通知。
+- **知道什么时候回血。** 每个套餐都有重置倒计时，接下来的重置排在一张日历里。
+- **只看不碰。** 不是代理，也不是网关，不会夹在你的工具和模型之间。没有遥测，提示词内容不保存、不上传，[会发出去的数据可以自己先查](#隐私与可验证透明)。
+
+支持 **Claude Code、OpenAI Codex、Grok Build、Antigravity、Kimi Code、GitHub Copilot、OpenCode Go** 和按量付费余额（[完整列表](#支持的来源)）。
+
+```bash
+npx burnrings@latest menubar
+```
+
+<sub>需要 Apple 芯片的 Mac、macOS 14+ 和 Node.js 22.13+。免费，MIT 开源，目前是 ad-hoc 签名（[签名说明](docs/macos-release.md)）。Linux 或其他 Mac 上运行 `npx burnrings@latest`，在浏览器里看同样的圆环（[快速开始](#快速开始)）。</sub>
+
+<div align="center">
+  <p>
+    <a href="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml"><img src="https://github.com/0xBigotry7/burnrings/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/0xBigotry7/burnrings/releases"><img src="https://img.shields.io/github/v/release/0xBigotry7/burnrings" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/burnrings"><img src="https://img.shields.io/npm/v/burnrings?label=npm" alt="npm" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22.13%2B-5FA04E.svg" alt="Node.js 22.13+" /></a>
+    <a href="apps/macos-menu-bar/README.zh-CN.md"><img src="https://img.shields.io/badge/macOS-14%2B-111111.svg" alt="macOS 14+" /></a>
+  </p>
+
+  <p><sub>
+    <a href="#快速开始">快速开始</a> ·
+    <a href="#macos-应用">macOS 应用</a> ·
+    <a href="#隐私与可验证透明">隐私与透明</a> ·
+    <a href="#burnboard">BurnBoard</a> ·
+    <a href="#nextreset">NextReset</a> ·
+    <a href="#支持的来源">支持来源</a> ·
+    <a href="#文档">文档</a>
+    <br />原名 <strong>AI Usage Dashboard</strong>。
+  </sub></p>
+</div>
 
 ---
 
