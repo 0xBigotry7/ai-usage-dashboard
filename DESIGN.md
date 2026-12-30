@@ -50,3 +50,28 @@ Canonical implementation locations are `collector/gauge.mjs`, `collector/billing
 ## Before a visual change ships
 
 Use synthetic fixtures only. Check empty, trouble, full and multiple-account states. Capture light, dark and narrow Mac views, both web viewports and both kiosk sizes. Check the quota threshold, pace preference, timer, focus, keyboard and reduced motion. Click every BurnBoard tab, open the scan sheet and download each PNG. Inspect the console and the rendered image. Include the exact fixture, reproduction command and screenshot in the PR. The regression checks described here are acceptance targets, not a claim that CI already enforces them.
+
+## BurnBoard medals
+
+Each of the 37 achievements and eight usage levels has its own family of
+parametric curves in 3D. Use spacing, overlap and fainter distant lines
+to show depth. Leave open space between strands. Use light strokes on dark
+surfaces and dark strokes on light surfaces. Avoid filled shapes, metallic
+highlights and sweeping reflections. Locked badges also show a lock and progress.
+
+Look up each ID in `collector/league/medals.json` even when filtering.
+The Mac report and all three PNG formats share the same starting view from
+`medals.webp`, a transparent 8 × 6 sheet of 384 × 384 px tiles.
+
+Opening a badge loads the Canvas 2D renderer on demand. Project the same
+curves as the static tile, then redraw only on input. Drag or use the arrow
+keys to rotate. Home restores the starting view. Keep every angle inside
+the frame and leave the static tile visible if the renderer fails to load.
+
+To change artwork, edit `collector/league/atlas/medal-geometry.mjs`. For a
+new ID, append the slot to the manifest and keep the Mac and web catalogs
+in sync. Regenerate with `node scripts/render-medals.mjs` using Sharp and
+Playwright Chromium in the authoring environment. Alternatively point
+`PLAYWRIGHT_MODULE` at a Playwright module and `CHROME_PATH` at Chrome.
+Review the contact sheet at small size, a locked item, and a rotated detail.
+The checked-in sheet is used directly by every build.

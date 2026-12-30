@@ -11,6 +11,12 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- BurnBoard draws all 37 achievement badges with fine curves. Select a
+  badge to rotate it in 3D. Filters, reports and exported cards keep the
+  same artwork for each achievement.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

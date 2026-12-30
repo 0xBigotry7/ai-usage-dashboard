@@ -138,7 +138,8 @@ Choose **Open graph JSON**. Keep the source file private as it may include metad
 - Use **2D** or **3D** on the calendar and select a day for details. Long selections show the most recent year on the calendar. History retains the selected range. Trends offer daily values and 7 or 30 day averages over observed days. Charts group smaller series under Others. Cost controls appear for records with price data.
 - The five token categories are disjoint. Public reasoning is its own category. Where local output includes a known reasoning count, subtract it from displayed output once. Missing reasoning cannot be inferred. Inconsistent splits are hidden. Totals include cache.
 - **Devices** groups local data and each separately imported League report. Use one export per device. Duplicate session, day, source and model entries count only the larger total. Imported labels are local placeholders, not stable hardware identities. On Mac, scan local logs before importing. A fresh scan replaces the displayed report.
-- **Achievements** uses the current period. Select a badge to inspect the requirement. Titan requires 10 billion observed tokens. **Share card** previews a local PNG with the selected total, a [title](#titles), the three most used models, badges and active days, in the language of the page. No automatic sharing occurs. Check the image before sending it.
+- **Achievements** uses the current period. Select a badge to see its goal and unlock date or progress. Drag the line art to rotate it in 3D, or focus it and use the arrow keys. Press Home to restore the starting angle. Locked badges show the same curves in gray. Titan requires 10 billion observed tokens.
+- **Share card** previews a local PNG with the selected total, a [title](#titles), the three most used models, badges and active days, in the language of the page. No automatic sharing occurs. Check the image before sending it.
 
 ## Titles
 
@@ -230,7 +231,7 @@ Codex uses cumulative token deltas with the existing replay and counter-reset ha
 
 The collector reads JSONL and SQLite logs locally. The board groups counts by UTC date, source, published model and a day-scoped session fingerprint. It combines accounts without naming them. Device exports contain the same counters. Private model aliases are grouped as **Other**. Raw session IDs, prompts, machine names and file paths stay out of the report. Fingerprints used for deduplication can still be linkable. Merging keeps the largest count for each matching bucket. Renamed or divergent logs can skew totals. The client blocks submission for scans flagged incomplete. Missing files or activity outside the recorded logs can go undetected.
 
-Cards use the activity by day and model to draw the aurora. Ice starts at one observed token, Aurora at 100 million, Solar at one billion and Titan at ten billion. Six local badges recognize a million tokens, three named models, three tools, a hundred million tokens in one day, seven consecutive active days and ten billion tokens. Levels and badges cover the selected period and are independent of community budget groups.
+Cards use the activity by day and model to draw the aurora. Ice starts at one observed token, Aurora at 100 million, Solar at one billion and Titan at ten billion. BurnBoard tracks 37 local achievements and eight usage levels. Cards show up to six badges, prioritizing the rarest unlocked achievements and filling any remaining slots from a fixed set of six badges. Levels and badges cover the selected period and are independent of community budget groups.
 
 ### Additional local sources
 

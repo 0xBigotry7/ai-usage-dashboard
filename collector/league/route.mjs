@@ -102,6 +102,12 @@ const assets = new Map([
   ['', 'index.html'],
   ['awards.mjs', 'awards.mjs'],
   ['install-qr.png','install-qr.png'],
+  ['medals.mjs','medals.mjs'],
+  ['medals.json','medals.json'],
+  ['medals.webp','medals.webp'],
+  ['atlas/medal-geometry.mjs','atlas/medal-geometry.mjs'],
+  ['atlas/medal-renderer.mjs','atlas/medal-renderer.mjs'],
+  ['atlas/medal-viewer.mjs','atlas/medal-viewer.mjs'],
   ['challenge.mjs','challenge.mjs'],
   ['tokscale-view.mjs', 'tokscale-view.mjs'],
   ['world-view.mjs', 'world-view.mjs'],
@@ -254,7 +260,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     // HEAD is GET without the body, which Node leaves out by itself.
     if (!['GET', 'HEAD'].includes(req.method)) return fail(405, { Allow: 'GET, HEAD' });
     const type =
-      path === 'atlas/catalog.json' ? 'application/json' :
+      path.endsWith('.json') ? 'application/json' :
       path.endsWith('.txt') ? 'text/plain' :
       path === '' || path === 'atlas/index.html'
         ? 'text/html'
@@ -262,7 +268,8 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
           ? 'text/css'
           : 'text/javascript';
     const file = await readFile(new URL(assets.get(path), import.meta.url));
-    res.writeHead(200, { 'Content-Type': path === 'install-qr.png' ? 'image/png' : type + '; charset=utf-8' });
+    const image = path.endsWith('.webp') ? 'image/webp' : path.endsWith('.png') ? 'image/png' : null;
+    res.writeHead(200, { 'Content-Type': image ?? type + '; charset=utf-8' });
     res.end(req.method === 'HEAD' ? undefined : file);
     return;
   }

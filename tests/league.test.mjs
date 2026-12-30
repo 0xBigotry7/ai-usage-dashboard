@@ -254,6 +254,15 @@ test('A count is shortened by rounding, as the League view shortens it', () => {
 test('The League route answers HEAD for its files and names a wrong method or path', async () => {
   const ask = (path, method) => leagueRoute(path, undefined, undefined, method);
   for (const method of ['GET', 'HEAD']) assert.equal((await ask('style.css', method)).status, 200);
+  for (const [path, type] of [
+    ['medals.webp','image/webp'], ['medals.json','application/json'],
+    ...['medals','atlas/medal-geometry','atlas/medal-viewer','atlas/medal-renderer']
+      .map(name => [name+'.mjs','text/javascript']),
+  ]) {
+    const file = await ask(path, 'HEAD');
+    assert.equal(file.status, 200, path);
+    assert.equal(file.headers['Content-Type'].split(';')[0], type);
+  }
   const posted = await ask('style.css', 'POST');
   assert.deepEqual([posted.status, posted.headers.Allow, posted.json], [405, 'GET, HEAD', { error: 'method_not_allowed' }]);
   const fetched = await ask('tokscale/status', 'GET');

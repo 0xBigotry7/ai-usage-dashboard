@@ -1,3 +1,4 @@
+import { drawMedal, foundational, whenMedalsReady } from './medals.mjs';
 import { writeOn } from './atlas/language.mjs';
 
 // The share card. The sky is the usage: one curtain of light per model, its rays
@@ -297,142 +298,6 @@ function drawStars(context, seed, width, height) {
   context.restore();
 }
 
-const RARITY_COLORS = {
-  common: ['#b6fffa', '#7199ff', '#efe6ff', '#7964da', '#83f5f1'],
-  rare: ['#a8fff0', '#3df5b0', '#70d6ff', '#2563eb', '#6effec'],
-  epic: ['#ffe0f7', '#d872c6', '#a855f7', '#6d28d9', '#f472b6'],
-  mythic: ['#fff8dc', '#ffd166', '#ff8c42', '#e040fb', '#ffe5a0'],
-};
-const BADGE_GEOMETRY = {
-  ignition: { sides: 5, twist: 0.87, center: 'star' },
-  surge: { sides: 4, twist: 0.92, center: 'bolt' },
-  giga_day: { sides: 6, twist: 0.84, center: 'bolt' },
-  ten_b_day: { sides: 8, twist: 0.68, center: 'sun' },
-  overdrive: { sides: 12, twist: 0.52, center: 'sun' },
-  weekend_burner: { sides: 6, twist: 0.75, center: 'ring' },
-  week_100m: { sides: 4, twist: 0.8, center: 'diamond' },
-  week_1b: { sides: 6, twist: 0.72, center: 'diamond' },
-  week_10b: { sides: 8, twist: 0.62, center: 'ring' },
-  week_100b: { sides: 10, twist: 0.54, center: 'sun' },
-  perfect_week: { sides: 7, twist: 0.78, center: 'star' },
-  double_up_week: { sides: 5, twist: 0.95, center: 'bolt' },
-  streak_100m_7d: { sides: 7, twist: 0.82, center: 'star' },
-  streak_1b_3d: { sides: 5, twist: 0.9, center: 'bolt' },
-  streak_1b_5d: { sides: 9, twist: 0.66, center: 'bolt' },
-  streak_10b_3d: { sides: 11, twist: 0.56, center: 'sun' },
-  momentum: { sides: 6, twist: 0.87, center: 'star' },
-  fortnight: { sides: 8, twist: 0.74, center: 'ring' },
-  iron_month: { sides: 10, twist: 0.6, center: 'ring' },
-  century_flame: { sides: 12, twist: 0.48, center: 'sun' },
-  comeback: { sides: 5, twist: 0.7, center: 'diamond' },
-  titan: { sides: 10, twist: 0.55, center: 'star' },
-  pulsar: { sides: 8, twist: 0.64, center: 'ring' },
-  supernova: { sides: 12, twist: 0.5, center: 'sun' },
-  quasar: { sides: 9, twist: 0.58, center: 'bolt' },
-  singularity: { sides: 14, twist: 0.44, center: 'horizon' },
-  polyglot: { sides: 3, twist: 0.87, center: 'diamond' },
-  collector: { sides: 6, twist: 0.8, center: 'diamond' },
-  orbit: { sides: 8, twist: 0.87, center: 'ring' },
-  fleet_admiral: { sides: 10, twist: 0.72, center: 'ring' },
-  cache_wizard: { sides: 6, twist: 0.92, center: 'star' },
-  cache_god: { sides: 12, twist: 0.54, center: 'horizon' },
-  value_1k: { sides: 4, twist: 0.76, center: 'diamond' },
-  value_10k: { sides: 8, twist: 0.58, center: 'horizon' },
-  deep_thinker: { sides: 7, twist: 0.7, center: 'ring' },
-  output_forge: { sides: 5, twist: 0.84, center: 'bolt' },
-  dual_wield: { sides: 4, twist: 0.94, center: 'bolt' },
-};
-
-// The achievement badges of the League page, drawn to stay clear at a small size.
-function drawBadge(context, badgeOrIndex, x, y, size, earned) {
-  const isObject = badgeOrIndex && typeof badgeOrIndex === 'object';
-  const index = isObject ? 0 : badgeOrIndex;
-  const legacySides = [5, 3, 8, 4, 6, 10][index % 6];
-  const spec = isObject ? (BADGE_GEOMETRY[badgeOrIndex.id] ?? { sides: legacySides, twist: 0.82, center: 'star' })
-    : { sides: legacySides, twist: index === 5 ? 0.55 : 0.87, center: 'star' };
-  const rarity = isObject ? (badgeOrIndex.rarity ?? 'common') : 'common';
-  const palette = earned ? (RARITY_COLORS[rarity] ?? RARITY_COLORS.common) : ['#4a5268', '#363d50', '#59627a', '#30364a', '#4a5268'];
-
-  context.save();
-  context.translate(x, y);
-  context.scale(size / 300, size / 300);
-  const color = blend(context, [-105, -123, 111, 114], palette);
-  context.strokeStyle = context.fillStyle = color;
-  for (let j = 0; j < 48; j++) {
-    const u = j / 47;
-    context.beginPath();
-    for (let k = 0; k <= 240; k++) {
-      const a = (k / 120) * Math.PI, angle = a + u * spec.twist;
-      const radius = 87 + 23 * Math.cos(spec.sides * a + u * 2.4) + 16 * Math.sin(u * 6.28 + a * 2);
-      context.lineTo(radius * Math.cos(angle), radius * Math.sin(angle));
-    }
-    context.lineWidth = j % 12 ? 1.5 : 3.2;
-    context.globalAlpha = (0.32 + 0.56 * Math.cos(u * 7) ** 2) * (earned ? 1 : 0.6);
-    context.stroke();
-  }
-  context.globalAlpha = earned ? 0.9 : 0.45;
-  context.lineWidth = 2;
-  context.beginPath();
-  context.arc(0, 0, 134, 0, TAU);
-  context.stroke();
-  if (earned && (rarity === 'epic' || rarity === 'mythic')) {
-    context.save();
-    context.setLineDash([3, 7]);
-    context.lineWidth = 3;
-    context.beginPath();
-    context.arc(0, 0, 142, 0, TAU);
-    context.stroke();
-    context.restore();
-  }
-  if (spec.center === 'diamond') {
-    context.beginPath();
-    for (let k = 0; k < 4; k++) {
-      const a = (k * Math.PI) / 2, r = k % 2 ? 22 : 34;
-      context.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    }
-    context.closePath();
-    context.fill();
-  } else if (spec.center === 'ring') {
-    context.lineWidth = 5;
-    context.beginPath();
-    context.arc(0, 0, 22, 0, TAU);
-    context.stroke();
-    context.beginPath();
-    context.arc(0, 0, 8, 0, TAU);
-    context.fill();
-  } else if (spec.center === 'bolt') {
-    context.beginPath();
-    for (const [bx, by] of [[4, -34], [-18, 4], [-2, 4], [-8, 34], [18, -4], [2, -4]]) context.lineTo(bx, by);
-    context.closePath();
-    context.fill();
-  } else if (spec.center === 'sun') {
-    context.beginPath();
-    for (let k = 0; k < 16; k++) {
-      const a = (k * Math.PI) / 8, r = k % 2 ? 15 : 34;
-      context.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    }
-    context.closePath();
-    context.fill();
-  } else if (spec.center === 'horizon') {
-    context.lineWidth = 4.5;
-    context.beginPath();
-    context.arc(0, 0, 26, 0, TAU);
-    context.stroke();
-    context.lineWidth = 2.5;
-    context.beginPath();
-    context.ellipse(0, 0, 44, 13, -0.32, 0, TAU);
-    context.stroke();
-    context.beginPath();
-    context.arc(0, 0, 10, 0, TAU);
-    context.fill();
-  } else {
-    context.beginPath();
-    for (let k = 0; k < 8; k++) context.lineTo(Math.cos((k * Math.PI) / 4) * (k % 2 ? 7 : 31), Math.sin((k * Math.PI) / 4) * (k % 2 ? 7 : 31));
-    context.fill();
-  }
-  context.restore();
-}
-
 const eastern = { 'zh-Hans': ['万亿', '亿', '万'], 'zh-Hant': ['兆', '億', '萬'], ja: ['兆', '億', '万'], ko: ['조', '억', '만'] };
 /** A token count as [number, unit]. Cut, never rounded up: 99.99M is not yet 100M. */
 export function amountOf(tokens, language = 'en') {
@@ -517,6 +382,7 @@ export function valueNote(report, t) {
  * compare (one line about others), and optionally note, which replaces the days in the last line, sample and partial.
  */
 export function drawCard(canvas, data, { format = 'portrait', language = 'en', words }) {
+  whenMedalsReady(canvas, () => drawCard(canvas, data, { format, language, words }));
   const plain = formats[format], shape = data.verdict || data.compare ? { ...plain, ...plain.titled } : plain, tier = tierOf(data.total), { width, height, margin, models, badges } = shape;
   const right = margin + shape.column, middle = width / 2;
   canvas.width = width;
@@ -643,7 +509,7 @@ export function drawCard(canvas, data, { format = 'portrait', language = 'en', w
   showcase.forEach((badge, i) => {
     const x = margin + cell * (i + 0.5);
     const won = Boolean(badge.earned);
-    drawBadge(context, badge.id ? badge : (badge.index ?? i), x, badges.y, badges.size, won);
+    drawMedal(context, badge.id ?? foundational[badge.index ?? i], x, badges.y, badges.size, won);
     write(badge.name, x, badges.label, badges.font, { color: won ? INK : DIM, align: 'center', room: cell - 10 });
   });
 

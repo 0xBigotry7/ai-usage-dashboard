@@ -1138,7 +1138,20 @@ pre {
   gap: 6px;
   min-width: 0;
 }
+.award-card .seal {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  filter: brightness(var(--badge-brightness, 1));
+}
+.award-card .silver { filter: brightness(var(--badge-brightness, 1)) grayscale(1); opacity: .65; }
+html[data-theme='light'] .award-card { --badge-brightness: .52; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .award-card { --badge-brightness: .52; }
+}
 .award-name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

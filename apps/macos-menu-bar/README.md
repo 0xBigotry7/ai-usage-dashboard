@@ -310,6 +310,10 @@ With daily counters enabled, BurnBoard opens the last completed report for
 the current selection while it refreshes in the background. A cancelled read
 leaves that preview intact. Sharing uses the finished report.
 
+In **Achievements**, select a badge to see its goal. Drag the line art to
+rotate it in 3D, or focus it and use the arrow keys. The native report and
+exported cards show the same design from the starting angle.
+
 In Default or Hybrid mode the default AGY and Grok accounts can use a
 configured official CLI once a native reading is eight minutes old. This
 leaves time to refresh before the stale indicator. A failed early query

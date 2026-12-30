@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -815,9 +816,134 @@ struct LeagueAwards: Sendable {
     }
 }
 
+// Shared with the BurnBoard gallery and PNG renderer. Index by award ID,
+// never by the current filter position. Crops share the atlas's pixel storage.
+struct LeagueMedalAtlas: Sendable {
+    private let images: [String: CGImage]
+    subscript(id: String) -> CGImage? { images[id] }
+
+    static let bundled = Task.detached(priority: .userInitiated) {
+        Bundle.main.resourceURL.flatMap { LeagueMedalAtlas(in: $0.appendingPathComponent("collector/league")) }
+    }
+
+    init?(in folder: URL) {
+        guard let manifest = try? Data(contentsOf: folder.appendingPathComponent("medals.json")),
+              let ids = try? JSONDecoder().decode([String].self, from: manifest),
+              let source = CGImageSourceCreateWithURL(folder.appendingPathComponent("medals.webp") as CFURL, nil),
+              let sheet = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return nil }
+        self.init(ids: ids, sheet: sheet)
+    }
+
+    init?(ids: [String], sheet: CGImage) {
+        let columns = 8, rows = 6
+        let size = sheet.width / columns
+        guard size > 0, sheet.width == columns * size, sheet.height == rows * size,
+              !ids.isEmpty, ids.count <= columns * rows else { return nil }
+        var tiles: [String: CGImage] = [:]
+        for (index, id) in ids.enumerated() {
+            let rect = CGRect(x: index % columns * size, y: index / columns * size, width: size, height: size)
+            guard !id.isEmpty, tiles[id] == nil, let tile = sheet.cropping(to: rect) else { return nil }
+            tiles[id] = tile
+        }
+        images = tiles
+    }
+}
+
+private struct LeagueBadgeTile: View {
+    let badge: LeagueAwards.Badge
+    let image: CGImage?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+    @State private var expanded = false
+
+    private var ink: Color { badge.earned ? badge.rarity.color(for: scheme) : .secondary }
+    private var percent: String { "\(Int(badge.progress * 100))%" }
+
+    private func medal(size: CGFloat) -> some View {
+        Group {
+            if let image {
+                // Darken only the strokes on light surfaces, preserving the atlas's transparent gaps.
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .colorMultiply(scheme == .light ? Color(white: 0.52) : .white)
+                    .saturation(badge.earned ? (scheme == .light ? 1.25 : 1) : 0)
+                    .opacity(badge.earned ? 1 : 0.68)
+            } else {
+                Image(systemName: badge.earned ? badge.icon : "lock")
+                    .font(.system(size: size * 0.52, weight: .medium))
+                    .foregroundStyle(ink)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private func content(large: Bool) -> some View {
+        let emphasize = hovered && !large && !reduceMotion
+        return VStack(spacing: 5) {
+            medal(size: large ? 216 : 108)
+                .scaleEffect(emphasize ? 1.035 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: emphasize)
+                .padding(.bottom, large ? 8 : 3)
+            Text(badge.title)
+                .font(large ? .title3.bold() : .subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(badge.goal)
+                .font(large ? .body : .caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(large ? nil : 2)
+                .frame(minHeight: large ? nil : 28)
+            Group {
+                if badge.earned {
+                    Label(badge.earnedDate ?? tr("Unlocked"), systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(ink)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                        Capsule().fill(.quaternary)
+                            .overlay { Capsule().scaleEffect(x: badge.progress, anchor: .leading) }
+                            .frame(height: 4)
+                        Text(percent)
+                    }
+                    .frame(maxWidth: 128)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .padding(.top, 4)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Button { expanded = true } label: {
+            content(large: false)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ink.opacity(hovered ? 0.065 : 0.025), in: shape)
+                .overlay(shape.strokeBorder(ink.opacity(hovered ? 0.56 : 0.20), lineWidth: 0.75))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(badge.title + " · " + badge.goal)
+        .accessibilityValue(badge.earned
+            ? [tr("Unlocked"), badge.earnedDate].compactMap { $0 }.joined(separator: " · ")
+            : percent)
+        .onHover { hovered = $0 }
+        .popover(isPresented: $expanded) {
+            content(large: true).padding(20).frame(width: 264)
+        }
+    }
+}
+
 private struct LeagueBadges: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var filter: Filter = .all
+    @State private var atlas: LeagueMedalAtlas?
     let awards: LeagueAwards
 
     private enum Filter: String, CaseIterable, Identifiable {
@@ -935,67 +1061,14 @@ private struct LeagueBadges: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), alignment: .leading)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
                     ForEach(filteredBadges) { badge in
-                        let rarityColor = badge.rarity.color(for: colorScheme)
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: badge.earned ? badge.icon : "lock")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .frame(width: 22, height: 22)
-                                    .foregroundStyle(badge.earned ? rarityColor : Color.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 5) {
-                                        Text(badge.title)
-                                            .font(.subheadline.weight(.semibold))
-                                            .lineLimit(1)
-                                            .foregroundStyle(badge.earned ? Color.primary : Color.secondary)
-                                        Spacer(minLength: 2)
-                                        Circle()
-                                            .fill(rarityColor.opacity(badge.earned ? 1 : 0.4))
-                                            .frame(width: 6, height: 6)
-                                    }
-                                    Text(badge.goal)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                            }
-                            if badge.earned {
-                                if let date = badge.earnedDate {
-                                    Text(date)
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(rarityColor.opacity(0.85))
-                                }
-                            } else {
-                                HStack(spacing: 6) {
-                                    ProgressView(value: badge.progress)
-                                        .tint(rarityColor.opacity(0.8))
-                                        .controlSize(.mini)
-                                    Text("\(Int(badge.progress * 100))%")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            badge.earned
-                                ? rarityColor.opacity(colorScheme == .dark ? 0.11 : 0.08)
-                                : Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
-                            in: RoundedRectangle(cornerRadius: 10)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10).strokeBorder(
-                                badge.earned ? rarityColor.opacity(0.32) : Color.primary.opacity(0.08),
-                                lineWidth: 0.75
-                            )
-                        )
+                        LeagueBadgeTile(badge: badge, image: atlas?[badge.id])
                     }
                 }
             }
         }
+        .task { atlas = await LeagueMedalAtlas.bundled.value }
     }
 }
 

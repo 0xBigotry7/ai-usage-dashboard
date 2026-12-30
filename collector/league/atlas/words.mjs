@@ -3,6 +3,7 @@
 // joined to a number or a date keeps the space on that side.
 export const words = {
   'zh-Hant': {
+    'Drag or use arrow keys to rotate': '拖曳或按方向鍵旋轉',
     'Saved totals · Updating…': '上次統計 · 正在更新…',
     'Check sources': '檢視來源',
     'Daily tokens': '每日用量',
@@ -864,6 +865,7 @@ export const words = {
     'All-time': '累計',
   },
   ja: {
+    'Drag or use arrow keys to rotate': 'ドラッグまたは矢印キーで回転',
     'Saved totals · Updating…': '前回の集計 · 更新中…',
     'Check sources': 'ソースを確認',
     'Daily tokens': '1日ごとのトークン',
@@ -1725,6 +1727,7 @@ export const words = {
     'All-time': '通算',
   },
   ko: {
+    'Drag or use arrow keys to rotate': '드래그하거나 방향키로 회전',
     'Saved totals · Updating…': '저장된 합계 · 업데이트 중…',
     'Check sources': '소스 확인',
     'Daily tokens': '일별 토큰',
@@ -2586,6 +2589,7 @@ export const words = {
     'All-time': '전체 기간',
   },
   ar: {
+    'Drag or use arrow keys to rotate': 'اسحب أو استخدم مفاتيح الأسهم للتدوير',
     'Saved totals · Updating…': 'الإجماليات المحفوظة · جارٍ التحديث…',
     'Check sources': 'مراجعة المصادر',
     'Daily tokens': 'الرموز اليومية',
@@ -3447,6 +3451,7 @@ export const words = {
     'All-time': 'الإجمالي',
   },
   es: {
+    'Drag or use arrow keys to rotate': 'Arrastra o usa las flechas para girar',
     'Saved totals · Updating…': 'Totales guardados · Actualizando…',
     'Check sources': 'Revisar fuentes',
     'Daily tokens': 'Tokens por día',
@@ -4308,6 +4313,7 @@ export const words = {
     'All-time': 'Histórico',
   },
   fr: {
+    'Drag or use arrow keys to rotate': 'Faites glisser ou utilisez les flèches pour pivoter',
     'Saved totals · Updating…': 'Totaux enregistrés · Actualisation…',
     'Check sources': 'Vérifier les sources',
     'Daily tokens': 'Tokens par jour',
