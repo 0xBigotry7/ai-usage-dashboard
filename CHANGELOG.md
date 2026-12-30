@@ -55,6 +55,12 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- A provider's tool or service that answers with one very long line no longer
+  stops the collector. Removing paths, keys and addresses from an error
+  message took time that grew with the square of the line's length: about
+  4 seconds for 64 KB and about 40 seconds for 200,000 characters, during which
+  the Mac app and the dashboard got no answer. Now only the start of the line
+  is read, which takes a few milliseconds.
 - Overview hides likely duplicate Cloud Sync quota cards when a current local
   reading covers the same limits. Matching runs locally and leaves hourly
   history and uploads unchanged.

@@ -56,9 +56,16 @@ export function stripTerminalStyling(text) {
   return String(text ?? "").replace(/\r\n?/g, "\n").replace(TERMINAL_ESCAPES, "");
 }
 
+// The patterns below try every place in an unbroken run as a start, so their
+// time grows with the square of a line's length, and with its cube when the
+// line is full of "@": 4 s for 64 KB, on the only thread. Only the start of
+// the line is shown, so only the start is read.
+const REDACTION_READ_LIMIT = 500;
+
 export function sanitizeErrorText(text, maxLength = 160) {
   const cleaned = stripTerminalStyling(text);
-  const firstLine = cleaned.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const wholeLine = cleaned.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const firstLine = wholeLine.slice(0, Math.max(REDACTION_READ_LIMIT, maxLength));
   if (!firstLine) return "";
   const home = homedir();
   const homePattern = home.length > 1
@@ -68,7 +75,10 @@ export function sanitizeErrorText(text, maxLength = 160) {
     .replace(CREDENTIAL_TOKEN, "[credential]")
     .replace(LOCAL_PATH, "[path]")
     .replace(EMAIL_ADDRESS, "[account]");
-  return redacted.slice(0, maxLength);
+  // Half an address or a key at the cut is not seen for what it is. It is
+  // only shown when what came before it shrank, and then it is left out.
+  const cutShows = firstLine.length < wholeLine.length && redacted.length <= maxLength;
+  return (cutShows ? redacted.replace(/\S+$/, "").trimEnd() : redacted).slice(0, maxLength);
 }
 
 // Validates values placed into HTTP request headers so copy-pasted newlines,
