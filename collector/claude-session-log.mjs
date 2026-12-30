@@ -3,6 +3,7 @@ import { opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { canResume, checkpoint, digest, logCache, rolloutMetadata, safeLabel, unchanged } from "./log-cache.mjs";
+import { scanOutside, scansRunOutside } from "./scan-child.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const DAY_MS = 86_400_000;
@@ -348,7 +349,16 @@ export async function estimateClaudeSessionLogTokenEstimates(
   if (/^(?:0|false|off|no)$/i.test((env.USAGE_HUB_CLAUDE_LOG_ESTIMATE || "").trim())) {
     return [];
   }
+  // The collector's weekly scan runs in a process of its own. BurnBoard reads
+  // keep session names in memory only, and stay here.
+  if (!league && scansRunOutside()) {
+    const here = async () => ({ estimates: await scanProfile(env, now, league) });
+    return (await scanOutside("claude", env, { now }, { here })).estimates;
+  }
+  return scanProfile(env, now, league);
+}
 
+async function scanProfile(env, now, league) {
   // A manual refresh can overlap a scheduled scan. Serialize updates only
   // within that profile and window so the older scan cannot prune newer work.
   const folder = claudeProjectsDir(env);

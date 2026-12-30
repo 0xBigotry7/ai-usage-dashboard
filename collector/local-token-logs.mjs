@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { antigravity, kimi } from "./league/local-logs.mjs";
+import { scanOutside, scansRunOutside } from "./scan-child.mjs";
 export { _clearLocalTokenLogCache } from "./league/local-logs.mjs";
 
 const DAY_MS = 86_400_000;
@@ -280,7 +281,16 @@ export async function estimateLocalCliTokenEstimates(providerId, env = process.e
   if (!spec || isDisabled(env, spec.disableEnv)) return [];
   const { now, windows } = parseOptions(options);
   if (!Number.isFinite(now)) return [];
+  // The collector's weekly scan runs in a process of its own.
+  if (scansRunOutside()) {
+    const here = async () => ({ estimates: await estimateFromLogs(providerId, env, now, windows) });
+    return (await scanOutside(providerId, env, { options: { now, windows } }, { here })).estimates;
+  }
+  return estimateFromLogs(providerId, env, now, windows);
+}
 
+async function estimateFromLogs(providerId, env, now, windows) {
+  const spec = PROVIDERS[providerId];
   let scanned;
   try {
     scanned = await scanProviderRecords(providerId, env, now);

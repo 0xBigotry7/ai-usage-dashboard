@@ -7,6 +7,7 @@ import { discoveredCodex } from "./accounts.mjs";
 import { claimCodexRollouts } from "./codex-profiles.mjs";
 import { boardCodexLogCache, codexLogCache } from "./codex-log-cache.mjs";
 import { canResume, checkpoint, rolloutMetadata, sharedFileReader, unchanged } from "./log-cache.mjs";
+import { scanOutside, scansRunOutside } from "./scan-child.mjs";
 import { keepLeagueCacheWhileUsed } from "./shared.mjs";
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -769,7 +770,35 @@ export async function estimateCodexSessionLogTokenEstimates(
 ) {
   const skipEstimates = /^(?:0|false|off|no)$/i.test((env.USAGE_HUB_CODEX_LOG_ESTIMATE || "").trim());
   if (!quota && skipEstimates) return [];
+  // The collector's weekly scan runs in a process of its own. A quota reading
+  // found on the way, and the sessions another profile has already counted,
+  // pass between the two as the scan goes.
+  if (!league && scansRunOutside()) {
+    const here = async () => ({ estimates: await scanProfile(env, now, quota, league, skipEstimates) });
+    const claim = env[claimCodexRollouts];
+    const result = await scanOutside("codex", env, {
+      now,
+      quota: quota && { preview: Boolean(quota.onReading) },
+      discovered: Boolean(env[discoveredCodex]),
+      claims: Boolean(claim),
+    }, {
+      here,
+      events: {
+        reading: (reading) => quota?.onReading?.(reading),
+        async claim(ids) {
+          const paths = new Map(ids.map((id) => [id, true]));
+          await claim(paths);
+          return [...paths.keys()];
+        },
+      },
+    });
+    if (quota && result.latest) quota.latest = result.latest;
+    return result.estimates;
+  }
+  return scanProfile(env, now, quota, league, skipEstimates);
+}
 
+async function scanProfile(env, now, quota, league, skipEstimates) {
   const fallbackSinceMs = league?.since ?? now - WEEK_SECONDS * 1000;
   const codexHome = env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
   const records = [];

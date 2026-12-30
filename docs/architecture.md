@@ -231,6 +231,16 @@ reduced counts cannot seed the weekly quota reader. BurnBoard can read both
 caches. Its wider window never expands either cache on disk. With daily
 retention enabled it can keep older counts in a separate BurnBoard cache.
 
+The collector runs the weekly scans of Claude Code, Codex, Kimi and
+Antigravity logs in a second Node process (`collector/scan-child.mjs` starts
+`collector/scan-worker.mjs`). One process serves the sources of one round,
+returns the finished token estimates and exits, so the memory a scan used
+goes back to the system. The next process resumes from the same disk cache.
+A scan that dies or passes five minutes is answered with the last counts for
+up to ten minutes, marked approximate. When no second process can start, the
+logs are read inside the collector. The month view, BurnBoard and the other
+CLI readers still read inside the collector.
+
 The Mac and web clients send one random `X-League-Batch` per retained read
 and the same `X-League-Sources` on its requests. The collector groups its own
 scan results by batch, verifies the active roots and atomically replaces a

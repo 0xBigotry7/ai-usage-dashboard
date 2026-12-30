@@ -32,6 +32,11 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- The collector reads the weekly Claude Code, Codex, Kimi and Antigravity
+  logs in a second process that exits after each round, so the memory a scan
+  uses goes back to the system. Counts are unchanged. Set
+  `USAGE_HUB_SCAN_IN_PROCESS=1` to read them inside the collector as before.
+  The month view and BurnBoard still read inside the collector.
 - New Cloud Sync connections send daily Overview counters automatically.
   No BurnBoard scan or local history setting is needed. Previously confirmed
   counters are skipped. Manual-only devices keep their existing setting.
