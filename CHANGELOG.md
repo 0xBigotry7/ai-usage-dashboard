@@ -30,7 +30,8 @@ the version links below resolve once their tags are pushed.
   history and uploads unchanged.
 - Automatically detected tools with no readings, including empty Claude Code
   and OpenCode folders, stay in Sources until usage appears. Explicit choices,
-  genuine zero readings and errors remain visible.
+  genuine zero readings and errors remain visible. An old hosted snapshot
+  with every limit expired no longer fills the empty card.
 
 ## [1.3.1] - 2026-12-30
 
