@@ -19,6 +19,9 @@ the version links below resolve once their tags are pushed.
 - MiniMax Code has a card with the tokens recorded in its local database.
   BurnBoard can read them too. MiniMax M2.7, M3.1 Flash and M4 have list
   prices, and M3 follows the current one.
+- The OpenCode Go card shows the tokens OpenCode used on that plan, and the
+  plan's monthly value counts them. The OpenCode card keeps the rest and is
+  left out while there is none. BurnBoard still lists all of it as OpenCode.
 
 ### Changed
 

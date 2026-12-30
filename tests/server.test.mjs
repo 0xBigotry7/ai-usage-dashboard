@@ -8,7 +8,9 @@ import { Agent, request } from "node:http";
 import { connect, createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { createPolicyReader, policyFile } from "../collector/network-policy.mjs";
 import { escapeHtml, localInputDate } from "../collector/muse-form.mjs";
 
@@ -224,6 +226,39 @@ test("another computer is refused, whatever Host it sends", async (t) => {
     }).on("error", reject).end();
   });
   assert.equal(status, 403);
+});
+
+test("tokens moving between the OpenCode cards are not taken for new use", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "usage-hub-go-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, ".local", "share", "opencode"), { recursive: true });
+  const db = new DatabaseSync(join(home, ".local", "share", "opencode", "opencode.db"));
+  t.after(() => db.close());
+  db.exec("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT)");
+  // No time of completion, so there is no speed to show but this one.
+  const reply = (id, providerID, input) => db.prepare("INSERT INTO session_message VALUES (?, 's1', 'assistant', ?)").run(id, JSON.stringify({
+    model: { id: "kimi-k3.1-pro", providerID }, tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: Date.now() }, cost: 0,
+  }));
+  reply("m1", "opencode-go", 4800);
+  reply("m2", "openrouter", 200);
+  const { ask } = await startCollector(t, { fixtureHome: home, desktop: { sources: {} },
+    env: { USAGE_HUB_PROVIDERS: "opencode-go,opencode-local", OPENCODE_GO_API_KEY: "synthetic-key" } });
+  const both = { "opencode-go": 4800, "opencode-local": 200 };
+  for (const [go, expected] of [["auto", both], ["off", { "opencode-local": 5000 }], ["auto", both]]) {
+    await writeFile(join(home, ".usage-hub", "desktop-connections.json"),
+      JSON.stringify({ version: 1, sources: { "opencode-go": { mode: go } } }));
+    await ask("/api/refresh", { method: "POST" });
+    // The plan's limits are asked for twice before they are given up.
+    for (let attempt = 0; ; attempt += 1) {
+      const { providers, burnRate } = JSON.parse((await ask("/api/usage")).text);
+      assert.equal(burnRate.tokensPerMinute, null, go);
+      const tokens = Object.fromEntries(providers.map(({ id, tokenUsage }) => [id, tokenUsage?.totalTokens]));
+      if (isDeepStrictEqual(tokens, expected)) break;
+      assert.ok(attempt < 100, JSON.stringify(tokens));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 });
 
 test("a settings file that cannot be read is reported to every client until it is mended", async (t) => {

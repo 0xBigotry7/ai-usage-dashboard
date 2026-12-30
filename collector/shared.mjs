@@ -189,6 +189,10 @@ export const ASKED_TO_WAIT = Symbol("askedToWait");
 // no card is made of it: nothing is wrong and the user has nothing to set up.
 export const NOT_ON_THIS_ACCOUNT = Symbol("notOnThisAccount");
 
+// On the OpenCode card, how to total the tokens its Go plan paid for; on the
+// OpenCode Go card, that it shows them. One reading serves both cards.
+export const OPENCODE_GO_TOKENS = Symbol("openCodeGoTokens");
+
 const MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 async function readBoundedText(response, maxBytes = MAX_JSON_RESPONSE_BYTES) {

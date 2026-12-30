@@ -53,7 +53,7 @@ import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
-import { HUB_VERSION, resolvePollIntervalMs } from "./shared.mjs";
+import { HUB_VERSION, OPENCODE_GO_TOKENS, resolvePollIntervalMs } from "./shared.mjs";
 import { watchForWakes } from "./sleep-watch.mjs";
 
 // Prevent broken stdio pipes (e.g. parent CLI exiting first) from throwing
@@ -106,6 +106,7 @@ const fleetStore = createFleetHubStore({ syncSessionTitles: false });
 const burnRateTracker = createLiveTokenRateGroupTracker();
 const wallClockSamples = [];
 const lastLocalTodayTokensByProvider = new Map();
+let goTokensApart = false;
 const MAX_WALL_CLOCK_SAMPLES = 600;
 let latest = {
   generatedAt: null,
@@ -195,6 +196,11 @@ function updateBurnRateFromProviders(providers, nowMs) {
   let wallClockDeltaTokens = 0;
   const seenProviders = new Set();
   const modelThroughput = {};
+  // OpenCode's tokens moving to or from the Go plan's card are no new use.
+  if (goTokensApart !== providers.some((provider) => provider?.[OPENCODE_GO_TOKENS])) {
+    goTokensApart = !goTokensApart;
+    for (const id of ["opencode-go", "opencode-local"]) lastLocalTodayTokensByProvider.delete(id);
+  }
 
   for (const provider of Array.isArray(providers) ? providers : []) {
     if (!provider || typeof provider !== "object") continue;

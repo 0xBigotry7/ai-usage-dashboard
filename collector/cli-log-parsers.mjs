@@ -2282,6 +2282,24 @@ const EXTRA_CLI_SPECS = {
   },
 };
 
+// OpenCode is one tool in front of many providers, and each reply names the one
+// that served it. This name is only ever the Go plan, never a pay-as-you-go key.
+export const paidByOpenCodeGo = (record) => record?.providerHint === "opencode-go";
+
+const OPENCODE_GO_SPEC = {
+  ...EXTRA_CLI_SPECS.opencode,
+  idPrefix: "opencode-go",
+  fallbackModel: "OpenCode Go",
+  assumptions: {
+    today:
+      "Counts replies the Go plan paid for in this machine's OpenCode records since local midnight; total = input (incl. cache read & write) + output (incl. reasoning); prompts are never read.",
+    weekly_cycle:
+      "Counts replies the Go plan paid for in this machine's OpenCode records over the subscription cycle window; total = input (incl. cache) + output; other devices excluded.",
+    rolling_7d:
+      "Counts replies the Go plan paid for in this machine's OpenCode records over the trailing 7 days; total = input (incl. cache) + output; other devices excluded.",
+  },
+};
+
 function localDayStartMs(now) {
   const date = new Date(now);
   date.setHours(0, 0, 0, 0);
@@ -2576,10 +2594,38 @@ export async function estimateExtraCliTokenEstimates(
   }
   // An empty list alone cannot tell "nothing used" from "nothing readable".
   if (scanned.partial) options?.onPartial?.();
+  return estimatesFromRecords(scanned.records, scanned.partial, spec, now, windows);
+}
 
-  const coverageNote = scanned.partial ? spec.coverageNote : null;
+/**
+ * One reading of OpenCode's records as two sets of totals: what its Go plan paid
+ * for and everything else. `go` takes the plan's quota windows, which another
+ * card knows, so that its week can follow the plan's reset.
+ */
+export async function estimateOpenCodeByPlan(env = process.env, options = {}) {
+  const spec = EXTRA_CLI_SPECS.opencode;
+  const none = { rest: [], go: () => [] };
+  const { now, windows } = parseOptions(options);
+  if (isDisabled(env, spec.disableEnv) || !Number.isFinite(now)) return none;
+  let scanned;
+  try {
+    scanned = await scanExtraCliRecords("opencode", env, now);
+  } catch {
+    return none;
+  }
+  if (scanned.partial) options?.onPartial?.();
+  const paid = scanned.records.filter(paidByOpenCodeGo);
+  const rest = scanned.records.filter((record) => !paidByOpenCodeGo(record));
+  return {
+    rest: estimatesFromRecords(rest, scanned.partial, spec, now, windows),
+    go: (goWindows) => estimatesFromRecords(paid, scanned.partial, OPENCODE_GO_SPEC, now, goWindows),
+  };
+}
+
+function estimatesFromRecords(records, partial, spec, now, windows) {
+  const coverageNote = partial ? spec.coverageNote : null;
   const weekPeriod = resolveWeeklyPeriod(windows, now);
-  const weekSummary = summarizeRecords(scanned.records, weekPeriod.sinceMs, now, spec);
+  const weekSummary = summarizeRecords(records, weekPeriod.sinceMs, now, spec);
   const week = sessionLogEstimate(
     weekSummary,
     weekPeriod.sinceMs,
@@ -2595,7 +2641,7 @@ export async function estimateExtraCliTokenEstimates(
   if (weekPeriod.periodId === "weekly_cycle") {
     const rollingSinceMs = now - WEEK_SECONDS * 1000;
     rolling7d = sessionLogEstimate(
-      summarizeRecords(scanned.records, rollingSinceMs, now, spec),
+      summarizeRecords(records, rollingSinceMs, now, spec),
       rollingSinceMs,
       WEEK_SECONDS,
       "rolling_7d",
@@ -2606,7 +2652,7 @@ export async function estimateExtraCliTokenEstimates(
 
   const todaySinceMs = localDayStartMs(now);
   const todaySeconds = Math.max(60, Math.round((now - todaySinceMs) / 1000));
-  const todaySummary = summarizeRecords(scanned.records, todaySinceMs, now, spec);
+  const todaySummary = summarizeRecords(records, todaySinceMs, now, spec);
   const today = sessionLogEstimate(
     todaySummary,
     todaySinceMs,

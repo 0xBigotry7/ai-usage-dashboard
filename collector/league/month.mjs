@@ -2,7 +2,9 @@
 // Reuse the dashboard parse cache. No League history, CLI, vendor request or import.
 import { accountEnvironment, accountSettings, extraAccounts, splitAccountId } from '../accounts.mjs';
 import { withLocalCodexProfiles } from '../codex-profiles.mjs';
+import { paidByOpenCodeGo } from '../cli-log-parsers.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
+import { OPENCODE_GO_TOKENS } from '../shared.mjs';
 import { toLocalCalendarDate } from '../subscriptions.mjs';
 import { boardSources as sources, merge, priceRow } from './stats.mjs';
 
@@ -11,7 +13,9 @@ function groupAccounts(providers, desktop, env) {
   if (!desktop) return groups;
   const disabled = new Set((env.USAGE_HUB_DISABLE_PROVIDERS || '').toLowerCase().split(',').map(x => x.trim()));
   for (const card of providers) {
-    const { base, key } = splitAccountId(card.id);
+    // The OpenCode Go card's tokens are from OpenCode's records. Those can also
+    // hold other use from earlier in the month, too old for a card of its own.
+    const { base, key } = splitAccountId(card[OPENCODE_GO_TOKENS] ? 'opencode-local' : card.id);
     const source = base === 'opencode-local' ? 'opencode' : base;
     if (!Object.hasOwn(sources, source) || disabled.has(source) || disabled.has(base)) continue;
     const setting = sourceConfiguration(base, desktop, env);
@@ -30,7 +34,11 @@ function groupAccounts(providers, desktop, env) {
     if (/^(0|off|no|false)$/i.test(config.env[flag]?.trim())) continue;
     const accounts = groups.get(source) ?? [];
     const counts = (card.tokenEstimates ?? []).filter(e => e.basis === 'session_logs').map(e => e.totalTokens);
-    accounts.push({ env: config.env, stamp: [card.id, config.revision, ...counts] });
+    const stamp = [card.id, config.revision, ...counts];
+    // One set of records behind two cards is read once.
+    const known = accounts.find(account => account.id === base && !key);
+    if (known) known.stamp.push(...stamp);
+    else accounts.push({ id: key ? card.id : base, env: config.env, stamp });
     groups.set(source, accounts);
   }
   return groups;
@@ -38,11 +46,11 @@ function groupAccounts(providers, desktop, env) {
 
 // Discard per-session identifiers before caching. An incomplete read can still
 // contribute token counts to an export, but cannot justify a payback multiple.
-async function readSource(source, accounts, scan, now, since, today) {
+async function readSource({ id: providerId, source, accounts, only }, scan, now, since, today) {
   const reports = [];
   for (const account of accounts) {
     try {
-      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true }));
+      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true, only }));
     } catch {
       reports.push({ version: 1, rows: [], partial: true });
     }
@@ -54,7 +62,7 @@ async function readSource(source, accounts, scan, now, since, today) {
     const price = priceRow(row);
     if (!price) incomplete = true;
     const id = row.date + '/' + row.model;
-    const point = points.get(id) ?? { date: row.date, providerId: source, model: row.model,
+    const point = points.get(id) ?? { date: row.date, providerId, model: row.model,
       tokens: 0, cost: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
     point.tokens += row.total;
     point.cost += price?.costUsd ?? 0;
@@ -84,22 +92,29 @@ export function createMonthReader(scan) {
       desktop = await withLocalCodexProfiles(desktop, env);
     }
     const groups = groupAccounts(providers, desktop, env);
-    for (const source of cache.keys()) if (!groups.has(source)) cache.delete(source);
+    // What OpenCode's Go plan paid for counts towards that plan's price.
+    const goApart = providers.some(card => card[OPENCODE_GO_TOKENS] && card.id === 'opencode-go');
+    const values = [...groups].flatMap(([source, accounts]) => source === 'opencode' && goApart ? [
+      { id: 'opencode-go', source, accounts, only: paidByOpenCodeGo },
+      { id: source, source, accounts, only: reply => !paidByOpenCodeGo(reply) },
+    ] : [{ id: source, source, accounts, only: null }]);
+    for (const id of cache.keys()) if (!values.some(value => value.id === id)) cache.delete(id);
     const usageByProviderUsd = {}, incompleteProviders = [], historyPoints = [];
-    for (const [source, accounts] of groups) {
-      const stamp = JSON.stringify([today, since, ...accounts.map(a => a.stamp)]);
-      let entry = cache.get(source);
+    for (const value of values) {
+      const { id, accounts, only } = value;
+      const stamp = JSON.stringify([today, since, Boolean(only), ...accounts.map(a => a.stamp)]);
+      let entry = cache.get(id);
       if (entry?.stamp !== stamp || now < entry.at || now - entry.at >= 5 * 60_000) {
-        const result = readSource(source, accounts, scan, now, since, today);
+        const result = readSource(value, scan, now, since, today);
         entry = { stamp, at: now, result };
-        cache.set(source, entry);
+        cache.set(id, entry);
       }
       const report = await entry.result;
-      if (report.incomplete) incompleteProviders.push(source);
+      if (report.incomplete) incompleteProviders.push(id);
       // Include positive priced spend as a conservative lower bound even when a
       // scan had skipped lines or unpriced legacy rows, while still flagging
       // the provider in incompleteProviders. Failed/zero-cost scans stay excluded.
-      if (report.cost > 0) usageByProviderUsd[source] = report.cost;
+      if (report.cost > 0) usageByProviderUsd[id] = report.cost;
       for (const point of report.points) historyPoints.push(point);
     }
     return { usageByProviderUsd, incompleteProviders, historyPoints };

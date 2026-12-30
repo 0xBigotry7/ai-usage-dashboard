@@ -23,9 +23,11 @@ import {
   collectCommandCodeUsage,
   collectMcodeUsage,
   collectGeminiCliUsage,
+  collectOpenCodeBesideGo,
   collectOpenCodeLocalUsage,
   collectQwenCodeUsage,
   hasLocalCliLogs,
+  withOpenCodeGoTokens,
 } from "./local-cli-tools.mjs";
 import { collectMiniMaxUsage, isMiniMaxConfigured } from "./minimax.mjs";
 import { collectMuseUsage } from "./muse.mjs";
@@ -40,7 +42,7 @@ import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { hasLocalCliSourceLogs } from "../cli-log-parsers.mjs";
 import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
-import { NOT_ON_THIS_ACCOUNT } from "../shared.mjs";
+import { NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
 import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, discoveredCodex, extraAccounts, withAccount,
 } from "../accounts.mjs";
@@ -217,6 +219,7 @@ export const providerAdapters = [
     defaultEnabled: false,
     configured: (env) => hasLocalCliLogs("opencode-local", env),
     collect: (env, options) => collectOpenCodeLocalUsage(env, { ...options, cardId: "opencode-local" }),
+    collectBesideGo: (env, options) => collectOpenCodeBesideGo(env, { ...options, cardId: "opencode-local" }),
   },
   {
     id: "gemini-cli",
@@ -361,6 +364,14 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     ? createRolloutIndex() : null;
   const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
   const runs = new Map();
+  // OpenCode is a tool, and its Go plan pays for some of what it does. With both
+  // sources on, those tokens belong beside the plan's limits. With more than one
+  // Go key the records do not say which paid, so everything stays on OpenCode.
+  const goPlanApart = ["opencode-go", "opencode-local"].every((id) => {
+    const { mode, method } = sourceConfiguration(id, options.desktop, env);
+    return adapters.some(adapter => adapter.id === id) && mode !== "off" && (mode === "on" || automatic.has(id)) &&
+      (id !== "opencode-go" || method !== "passive");
+  }) && !extraAccounts("opencode-go", options.desktop).length;
   // Each run has its own refresh clock, so one account backing off never
   // delays another.
   function run(adapter, clockId, { method, env: sourceEnv, revision }) {
@@ -429,7 +440,11 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id) ||
         (adapter.id === "claude-fable" && runs.has("claude")))) {
       const alias = defaultAlias(adapter.id, options.desktop);
-      runs.set(adapter.id, run(adapter, adapter.id, source).then(cards =>
+      // A card read the other way must not be shown again from the cache.
+      const answer = goPlanApart && adapter.collectBesideGo
+        ? run({ ...adapter, collect: adapter.collectBesideGo }, adapter.id, { ...source, revision: `${source.revision}:beside-go` })
+        : run(adapter, adapter.id, source);
+      runs.set(adapter.id, answer.then(cards =>
         extras.length ? cards.map(card => withAccount(card, 1, alias)) : cards));
     }
     for (const account of extras) {
@@ -447,18 +462,30 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       }
     }
   }
+  if (goPlanApart) {
+    runs.set("opencode-go", Promise.all([runs.get("opencode-go"), runs.get("opencode-local")])
+      .then(([cards, [openCode]]) => cards.map(card => withOpenCodeGoTokens(card, openCode))));
+  }
   for (const id of coordinators.keys()) {
     if (!runs.has(id)) coordinators.delete(id);
   }
   for (const id of shown.keys()) {
     if (!runs.has(id)) shown.delete(id);
   }
+  // Tokens read under other settings go at once, not when the limits are back.
+  if (!shown.has("opencode-local") && shown.has("opencode-go")) {
+    shown.set("opencode-go", shown.get("opencode-go").map(({ [OPENCODE_GO_TOKENS]: moved, ...card }) =>
+      moved ? { ...card, tokenUsage: null, tokenEstimates: [] } : card));
+  }
   order = [...runs.keys()];
+  // What the OpenCode Go card shows also follows from OpenCode's settings.
+  const clocksOf = (id) => [id, ...(id === "opencode-go" ? ["opencode-local"] : [])].map((key) => coordinators.get(key));
   await Promise.all([...runs].map(async ([clockId, answer]) => {
-    const clock = coordinators.get(clockId);
+    const clocks = clocksOf(clockId);
+    const [clock] = clocks;
     const cards = await answer;
     // The settings changed while this was on its way: it answers the old ones.
-    if (coordinators.get(clockId) !== clock) return;
+    if (clocksOf(clockId).some((now, index) => now !== clocks[index])) return;
     if (clock?.preview) {
       delete clock.preview;
       delete clock.pendingQuota;
