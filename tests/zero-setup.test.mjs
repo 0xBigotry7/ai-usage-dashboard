@@ -340,6 +340,25 @@ test("Claude with logs but no saved figures says what brings the ring", async t 
   assert.match(card.message, /Open \/usage once in Claude Code/);
 });
 
+test("an old Claude reading keeps its ring and says what renews it", async t => {
+  const HOME = await home(t);
+  const now = Date.now();
+  const read = async minutes => {
+    await put(join(HOME, ".claude.json"), {
+      oauthAccount: { accountUuid: "synthetic-account" },
+      cachedUsageUtilization: savedUsage(now, { fetchedAtMs: now - minutes * 60_000 }),
+      padding: "x".repeat(minutes),
+    });
+    const [card] = await collectLocalProviders({ HOME }, { quiet: true, limitProviders: ["claude"] });
+    assert.equal(card.state, "ready");
+    assert.equal(card.updatedAt, new Date(now - minutes * 60_000).toISOString());
+    assert.deepEqual(card.windows.map(({ id }) => id), ["five_hour", "weekly"]);
+    return card.message;
+  };
+  assert.equal(await read(40), null);
+  assert.match(await read(50), /last saved\. Open \/usage there/);
+});
+
 test("the Kimi sign-in goes to Kimi's own addresses only", async t => {
   const HOME = await home(t);
   await furnished(HOME);

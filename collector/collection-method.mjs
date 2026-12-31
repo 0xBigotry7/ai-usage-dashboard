@@ -70,6 +70,9 @@ async function localReading(id, env, now, extraAccount, preview, passive) {
 // Said beside the token totals: the one thing that brings the ring.
 export const CLAUDE_NO_LIMITS =
   "Open /usage once in Claude Code and the remaining quota appears here. BurnRings never asks Claude by itself.";
+// Said on the saved figures once they are old, as nothing here renews them.
+export const CLAUDE_OLD_LIMITS =
+  "These are the figures Claude Code last saved. Open /usage there to bring them up to date.";
 
 // Reading quotas and counting tokens are independent. Never give an extra
 // account the default account's logs. Codex already reads both in one pass.
@@ -141,6 +144,9 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   const fresh = readAt <= now && now - readAt <= ttl;
+  if (adapter.id === "claude" && method === "passive" && reading?.sourceKind === "local_cache" && !fresh) {
+    reading = { ...reading, message: CLAUDE_OLD_LIMITS };
+  }
   const early = method === "hybrid" && canRefreshEarly(adapter, env, extraAccount);
   if (fresh && early && cache.lastQuery) {
     // A delayed local update can arrive after a newer account reply. Each

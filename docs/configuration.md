@@ -275,6 +275,7 @@ is not touched, so this cannot affect your Claude account.
 
 - The reading is as old as the last time Claude Code loaded its usage, and the
   card shows that time. Opening `/usage` in Claude Code brings it up to date.
+  After 45 minutes the card is marked stale and says how to renew it.
 - Until `/usage` was opened once, there are tokens and no ring. The card says so.
 - A window that has reset since, and figures of another account than the one
   signed in, are not shown.
@@ -286,10 +287,18 @@ is not touched, so this cannot affect your Claude account.
 These routes ask Claude, or change your Claude Code settings, so none of them is
 on until you choose it. Routes 1 to 3 replace the saved figures above.
 
+Routes 1 to 3 use your Claude sign-in, and with route 1 Claude Code can renew
+it. Anthropic's [consumer terms](https://www.anthropic.com/legal/consumer-terms)
+restrict automated access to its services, and its
+[terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance) say
+developers may not collect, store or intermediate Claude.ai credentials. Read
+both before you choose one of these. Route 4 is a documented feature of Claude
+Code and uses no sign-in.
+
 Each reading carries the time it was taken, so a card that has not been
 refreshed is marked stale instead of looking current.
 
-1. **Claude Code fetches it (recommended)** — set `USAGE_HUB_CLAUDE_BIN` to
+1. **Claude Code fetches it** — set `USAGE_HUB_CLAUDE_BIN` to
    the absolute path of the `claude` executable. The collector starts Claude
    Code in its stream mode and sends one control request, `get_usage`: the
    structured data behind `/usage`, with the 5-hour, weekly and per-model
@@ -303,7 +312,7 @@ refreshed is marked stale instead of looking current.
    configuration, and session saving disabled. Managed settings and
    policy-configured hooks still apply.
 
-2. **A sign-in of its own (recommended with 1)** — set
+2. **A sign-in of its own, for route 1** — set
    `USAGE_HUB_CLAUDE_SIGNIN_DIR` to a folder such as `~/.usage-hub/claude-profile`
    and sign in there once:
 
