@@ -1,14 +1,14 @@
 import AppKit
 import SwiftUI
 
-// The dashboard window's sidebar: every page the window has, in three
-// groups. Usage lists each plan with what is left of it; Details holds the
-// history, reset calendar, and BurnBoard pages; Settings lists the settings
+// The dashboard window's sidebar: the app's name, then every page the window
+// has. The overview and each plan with what is left of it come first; under
+// Details are the history, reset calendar and BurnBoard; under Settings its
 // sections. Its edge can be dragged; at its narrowest it is a rail of icons.
 //
-// Every icon is a plain grey outline, a plan's mark included. The line under
-// the pointer shows its icon in colour; the open page's line also gets a
-// plate behind it.
+// It is quiet on purpose: names and icons are grey until the pointer is on
+// them, the open page is the one line in full strength, on a plate, and only
+// a plan's own mark ever takes a colour. A line that needs a look has a sign.
 struct WindowSidebar: View {
     @ObservedObject var store: UsageStore
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
@@ -54,6 +54,8 @@ struct WindowSidebar: View {
     }
 
     private var rail: Bool { width <= SidebarWidth.rail }
+    // Dragged narrower than the names need, the names get the sign's room.
+    private var signOnIcon: Bool { width < 200 }
 
     // The window's close, minimize and zoom buttons sit over the sidebar's top.
     static let titleBarRoom: CGFloat = 46
@@ -62,23 +64,23 @@ struct WindowSidebar: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    heading(tr("Usage"))
-                    item(.overview, tr("Overview")) { SidebarSymbol(symbol: "square.grid.2x2", tint: PageTint.overview, lit: $0) }
+                    if !rail { brand }
+                    item(.overview, tr("Overview")) { SidebarSymbol(symbol: "square.grid.2x2", tint: .primary, lit: $0) }
                     ForEach(plans) { provider in
                         item(.detail(provider.id), Self.planName(provider), full: provider.cardTitle, trailing: left(provider)) {
                             SidebarMark(provider: provider, lit: $0)
                         }
                     }
                     if !prepaid.isEmpty {
-                        item(.prepaid, tr("Pay-as-you-go"), trailing: Self.balance(prepaid)) { SidebarSymbol(symbol: "creditcard", tint: PageTint.payAsYouGo, lit: $0) }
+                        item(.prepaid, tr("Pay-as-you-go"), trailing: Self.balance(prepaid)) { SidebarSymbol(symbol: "creditcard", tint: .primary, lit: $0) }
                     }
                     heading(tr("Details"))
-                    item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: PageTint.history, lit: $0) }
+                    item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: .primary, lit: $0) }
                     item(.resets, "NextReset", amberDot: hasUnreadOfficialReset) {
-                        SidebarSymbol(symbol: "calendar.badge.clock", tint: PageTint.history, lit: $0)
+                        SidebarSymbol(symbol: "calendar.badge.clock", tint: .primary, lit: $0)
                     }
                     if leagueEnabled {
-                        item(.league, "BurnBoard") { SidebarSymbol(symbol: "trophy", tint: PageTint.league, lit: $0) }
+                        item(.league, "BurnBoard") { SidebarSymbol(symbol: "trophy", tint: .primary, lit: $0) }
                     }
                     heading(tr("Settings"))
                     ForEach(SettingsSection.allCases) { choice in
@@ -86,7 +88,7 @@ struct WindowSidebar: View {
                             trailing: nil, go: {
                             section = choice
                             page = .settings
-                        }) { SidebarSymbol(symbol: choice.symbol, tint: choice.tint, lit: $0) }
+                        }) { SidebarSymbol(symbol: choice.symbol, tint: .primary, lit: $0) }
                     }
                 }
                 .padding(.horizontal, rail ? 8 : 10)
@@ -95,7 +97,8 @@ struct WindowSidebar: View {
             Divider().opacity(0.6)
             footer
         }
-        .padding(.top, Self.titleBarRoom)
+        // The name can come closer to the window's buttons than a line may.
+        .padding(.top, rail ? Self.titleBarRoom : Self.titleBarRoom - 8)
         .frame(width: width)
         .background(Color.primary.opacity(0.035))
         .overlay(alignment: .trailing) {
@@ -128,14 +131,14 @@ struct WindowSidebar: View {
         func measure(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight) -> CGFloat {
             (text as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)]).width.rounded(.up)
         }
-        func line(_ title: String, _ trailing: String? = nil) -> CGFloat {
-            36 + 20 + 9 + measure(title, 13, .regular) + 13 + (trailing.map { 9 + measure($0, 11, .medium) } ?? 0) + 6
+        func line(_ title: String, _ trailing: String? = nil, sign: Bool = false) -> CGFloat {
+            36 + (sign ? 14 : 0) + 20 + 9 + measure(title, 13, .medium) + 13 + (trailing.map { 9 + measure($0, 11, .medium) } ?? 0) + 6
         }
         let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["BurnBoard"] : []
         let pages = [tr("Overview"), tr("History"), "NextReset"] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
-                         plans.map { line(Self.planName($0), formatPercent(100)) }.max() ?? 0,
-                         prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.0))
+                         plans.map { line(Self.planName($0), formatPercent(100), sign: true) }.max() ?? 0,
+                         prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.text))
         return min(SidebarWidth.widest, max(200, (widest / 10).rounded(.up) * 10))
     }
 
@@ -144,16 +147,46 @@ struct WindowSidebar: View {
             Divider().opacity(0.5).padding(.vertical, 7)
         } else {
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
                 .padding(.horizontal, 8)
                 .padding(.top, 12)
-                .padding(.bottom, 4)
+                .padding(.bottom, 3)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var brand: some View {
+        HStack(spacing: 9) {
+            MeterTile(size: 24).accessibilityHidden(true)
+            Text(store.displayName).font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+        }
+        .padding(.leading, 7)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .padding(.bottom, 8)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    // What stands at the end of a line, behind a sign where one is due. There
+    // is room for one: that a plan is low goes before the age of its reading.
+    struct Trailing {
+        let text: String
+        var color: Color = .secondary
+        var low = false
+        var old = false
+
+        @ViewBuilder var sign: some View {
+            if low { LowMark(size: 9) }
+            else if old { Image(systemName: "clock").font(.system(size: 9, weight: .semibold)).foregroundStyle(warningText) }
+        }
+
+        var spoken: String {
+            ([text] + (low ? [tr("At the alert line")] : []) + (old ? [tr("Last reading")] : [])).joined(separator: ", ")
         }
     }
 
     private func item<Icon: View>(_ target: PanelPage, _ title: String, full: String? = nil,
-                                  trailing: (String, Color)? = nil, amberDot: Bool = false,
+                                  trailing: Trailing? = nil, amberDot: Bool = false,
                                   @ViewBuilder icon: (Bool) -> Icon) -> some View {
         row(id: String(describing: target), selected: page == target, title: title, full: full,
             trailing: trailing, amberDot: amberDot, go: { page = target }, icon: icon)
@@ -163,7 +196,7 @@ struct WindowSidebar: View {
     // icon says part of it. `icon` is told whether to light up: under the
     // pointer, or the open page.
     private func row<Icon: View>(id: String, selected: Bool, title: String, full: String? = nil,
-                                 trailing: (String, Color)?, amberDot: Bool = false,
+                                 trailing: Trailing?, amberDot: Bool = false,
                                  go: @escaping () -> Void, @ViewBuilder icon: (Bool) -> Icon) -> some View {
         let spoken = full ?? title
         return Button(action: go) {
@@ -175,24 +208,32 @@ struct WindowSidebar: View {
                                 .fill(amberDotColor)
                                 .frame(width: 6.5, height: 6.5)
                                 .offset(x: 2, y: -2)
+                        } else if signOnIcon, let trailing {
+                            trailing.sign.offset(x: 5, y: -4)
                         }
                     }
                 if !rail {
-                    Text(title).font(.system(size: 13)).lineLimit(1)
+                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(selected || pointed == id ? .primary : .secondary)
                     Spacer(minLength: 4)
                     if amberDot {
                         Circle()
                             .fill(amberDotColor)
                             .frame(width: 7, height: 7)
                             .shadow(color: amberDotColor.opacity(0.45), radius: 2.5)
-                    } else if let (text, color) = trailing {
-                        Text(text).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(color)
+                    } else if let trailing {
+                        HStack(spacing: 4) {
+                            if !signOnIcon { trailing.sign }
+                            Text(trailing.text).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(trailing.color)
+                        }
+                        // In a sidebar dragged narrow the name gives way.
+                        .fixedSize()
                     }
                 }
             }
             .padding(.horizontal, rail ? 0 : 8)
             .frame(maxWidth: .infinity, minHeight: 30, alignment: rail ? .center : .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(selected ? 0.13 : 0)))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(selected ? 0.1 : pointed == id ? 0.05 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -200,22 +241,24 @@ struct WindowSidebar: View {
             if inside { pointed = id } else if pointed == id { pointed = nil }
         }
         .help(spoken)
-        .accessibilityLabel(trailing.map { "\(spoken), \($0.0)" } ?? spoken)
+        .accessibilityLabel(trailing.map { spoken + ", " + $0.spoken } ?? spoken)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    // What is left of a plan's first limit, as on its card; red once any of
-    // its limits reaches the alert line, and while it can't be read.
-    private func left(_ provider: UsageProvider) -> (String, Color) {
-        guard provider.state == "ready" else { return ("—", alertText) }
+    // What is left of a plan's first limit, as on its card. The sign is there
+    // once any of its limits reaches the alert line; the number is red when
+    // that is its own.
+    private func left(_ provider: UsageProvider) -> Trailing {
+        guard provider.state == "ready" else { return Trailing(text: "—", color: alertText) }
+        let line = Double(store.notificationThreshold), own = headlineIsLow(provider, alertAtUsed: line)
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
-        let alert = rows.contains { $0.ring.usedPercent >= Double(store.notificationThreshold) }
-        return (formatPercent(headlineRemaining(provider)), alert ? alertText : provider.isStale ? warningText : .secondary)
+        return Trailing(text: formatPercent(headlineRemaining(provider)), color: own ? alertText : .secondary,
+                        low: own || rows.contains { $0.ring.isLow(at: line) }, old: provider.isStale)
     }
 
-    private static func balance(_ prepaid: [UsageProvider]) -> (String, Color)? {
+    private static func balance(_ prepaid: [UsageProvider]) -> Trailing? {
         guard prepaid.count == 1, let balance = prepaid.first?.balance else { return nil }
-        return (formatBalance(balance), .secondary)
+        return Trailing(text: formatBalance(balance))
     }
 
     // Calm live status on the left (click to refresh, or open Sources if paused
@@ -276,17 +319,18 @@ struct WindowSidebar: View {
         let opensSources = store.collectionStopped || store.collectorNotAnswering || store.errorMessage != nil
         let demo = ProcessInfo.processInfo.arguments.contains("--demo")
         let starting = !demo && !store.collectionStopped && (store.lastUpdated == nil || store.awaitingCollector)
-        let dotColor: Color = {
+        let dotColor: Color? = {
             if store.collectorNotAnswering { return .red }
             if store.collectionStopped || store.errorMessage != nil || store.collectorIsStalled { return .orange }
             if starting { return .secondary }
-            return PageTint.payAsYouGo
+            // In order, there is nothing to signal.
+            return rail ? PageTint.payAsYouGo : nil
         }()
         let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
         let labelText: String = {
             if store.collectionStopped { return tr("Paused") }
             if store.collectorNotAnswering { return tr("Not answering") }
-            if let time { return time }
+            if let time { return tr("Updated %@", time) }
             return tr("Starting")
         }()
         let actionHint = store.collectionStopped
@@ -307,7 +351,7 @@ struct WindowSidebar: View {
                     ProgressView()
                         .controlSize(.mini)
                         .frame(width: 8, height: 8)
-                } else {
+                } else if let dotColor {
                     Circle()
                         .fill(dotColor)
                         .frame(width: 7, height: 7)
@@ -399,14 +443,12 @@ struct SidebarMark: View {
 // The colour each page's icon lights up in: one hue per page, a shade
 // lighter on dark backgrounds than on light ones.
 enum PageTint {
-    static let overview = Color.primary
     static let payAsYouGo = shade(dark: 0x55C98A, light: 0x2E9E63)
     static let tokens = shade(dark: 0xE5A04B, light: 0xC27C1A)
     static let history = shade(dark: 0x45C2E0, light: 0x1F8FB0)
     static let league = shade(dark: 0xF0B24A, light: 0xB87314)
     static let general = shade(dark: 0xFF7A70, light: 0xD9483E)
     static let appearance = shade(dark: 0x6F9BFF, light: 0x3B6FE0)
-    static let otherPlaces = shade(dark: 0xF27EC2, light: 0xC8479A)
     static let display = appearance
     static let sync = shade(dark: 0x4CD4B0, light: 0x1A8F74)
     static let sources = shade(dark: 0xB07CF0, light: 0x8A52CF)
@@ -514,11 +556,12 @@ struct OverviewStatusStrip: View {
         guard !store.collectionStopped else { return [] }
         let now = Date()
         return plans.flatMap { provider -> [Limit] in
-            guard !provider.isDegraded, let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
+            guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
             let merged = store.mergedSources(into: provider.id)
             return rows.compactMap { row in
+                // An old reading counts until the reset, as on its card.
                 if let reset = ringResetDate(row.ring), reset <= now { return nil }
-                if merged.first(where: { $0.id == row.ring.source })?.isDegraded == true { return nil }
+                if let source = merged.first(where: { $0.id == row.ring.source }), source.state != "ready" { return nil }
                 return Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: row.pool, ring: row.ring), ring: row.ring)
             }
         }

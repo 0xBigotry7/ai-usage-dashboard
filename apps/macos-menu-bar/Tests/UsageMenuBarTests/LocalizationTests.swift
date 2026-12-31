@@ -50,13 +50,17 @@ final class LocalizationTests: XCTestCase {
     // The widget is built by a script, outside this package, so nothing else
     // here would notice a wording of its own that nobody translated.
     func testTheWidgetsWordsAreTranslated() throws {
-        let source = URL(fileURLWithPath: #filePath)
+        let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("macos-widget/UsageWidget.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
-        let words = text.matches(of: /tr\("([^"]+)"/).map { String($0.output.1) }
-        XCTAssertGreaterThan(words.count, 5)
-        for word in words { XCTAssertNotNil(simplifiedChineseWords[word], word) }
+            .appendingPathComponent("macos-widget")
+        let words = try ["UsageWidget.swift", "WidgetBoard.swift"].flatMap { file in
+            try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
+                .matches(of: /\btr\("([^"]+)"/).map { String($0.output.1) }
+        }
+        XCTAssertGreaterThan(words.count, 10)
+        for word in words {
+            for (language, table) in tables { XCTAssertNotNil(table[word], "\(language.rawValue): \(word)") }
+        }
     }
 
     // These texts come from a file the collector shares, so no `tr("…")` in the
@@ -441,6 +445,15 @@ final class LocalizationTests: XCTestCase {
             let closes = arabic.unicodeScalars.filter { $0.value == 0x2069 }.count
             XCTAssertEqual(opens, closes, "Unbalanced bidi isolates in Arabic: \(english)")
         }
+    }
+
+    // "Fable this week · Back in 4d": the Latin name must not turn the line
+    // around and send the days to the other end.
+    func testPhrasesInARowKeepTheirOrderInArabic() {
+        XCTAssertEqual(phrases(["This week", "", "5h 72%"], in: .english), "This week · 5h 72%")
+        XCTAssertEqual(phrases(["Fable \u{647}\u{630}\u{627}", "4"], in: .arabic),
+                       "\u{200F}\u{2067}Fable \u{647}\u{630}\u{627}\u{2069} · \u{2067}4\u{2069}")
+        for language in [AppLanguage.english, .arabic] { XCTAssertEqual(phrases(["", ""], in: language), "") }
     }
 
     // Every direct and ternary `tr("…")` / `say("…")` wording across the app's

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "../collector/desktop-preferences.mjs";
+import { withGauges } from "../collector/gauge.mjs";
 import { claudeSubscriptionLimits, readClaudeQuota } from "../collector/claude-quota.mjs";
 import { normalizeMuseUsage } from "../collector/providers/muse.mjs";
 import { orcaAntigravity } from "../collector/orca-antigravity.mjs";
@@ -25,7 +26,55 @@ test("widget exposes quota fields only and honors disabled, missing and expired 
   const provider={id:"demo",name:"Demo",updatedAt:new Date(now).toISOString(),state:"ready",account:"private",windows:[{id:"weekly",usedPercent:17.22,resetsAt:"2030-01-02T00:00:00Z"}]};
   const snapshot={providers:[provider,{...provider,id:"empty",windows:[]},{...provider,id:"expired",windows:[{id:"weekly",usedPercent:100,resetsAt:"2029-12-31T00:00:00Z"}]}]};
   assert.deepEqual(widgetSnapshot(snapshot,false,now),{enabled:false,language:null,pools:[]});
-  assert.deepEqual(widgetSnapshot(snapshot,true,now).pools,[{id:"demo",name:"Demo",remaining:83,reset:"2030-01-02T00:00:00Z",dayOnly:false,stale:false,staleAt:"2030-01-01T00:10:00.000Z"}]);
+  assert.deepEqual(widgetSnapshot(snapshot,true,now).pools,[{id:"demo",name:"Demo",remaining:83,reset:"2030-01-02T00:00:00Z",dayOnly:false,stale:false,staleAt:"2030-01-01T00:10:00.000Z",readAt:"2030-01-01T00:00:00.000Z",limits:[]}]);
+});
+
+// WidgetFeedTests.swift reads an answer of this shape.
+test("widget gets every limit of a card, and nothing private along with them", () => {
+  const now = Date.parse("2030-01-01T00:00:00Z");
+  const updatedAt = new Date(now).toISOString();
+  const windows = [
+    { id: "5h", label: "5-hour", usedPercent: 28.4, resetsAt: "2030-01-01T03:12:00Z", durationSeconds: 18_000 },
+    { id: "weekly", label: "Weekly", usedPercent: 82, resetsAt: "2030-01-04T02:00:00Z", durationSeconds: 604_800 },
+    { id: "spent", label: "Monthly", usedPercent: 100, resetsAt: "2029-12-31T00:00:00Z", durationSeconds: 2_592_000 },
+  ];
+  const [codex, fable] = withGauges([
+    { id: "codex", name: "OpenAI Codex", plan: "Pro", accent: "#7095FE", state: "ready", updatedAt, windows,
+      account: "someone@example.com", source: "/Users/someone/.codex", message: "private note" },
+    { id: "fable", name: "Fable", state: "ready", updatedAt, windows: windows.slice(1, 2), mergedInto: "codex" },
+  ]);
+  const answer = widgetSnapshot({ providers: [codex, { ...fable, mergedInto: "codex" },
+    { id: "deepseek", name: "DeepSeek", state: "ready", billing: "prepaid", balance: { value: 8.4, unit: "USD", label: "Balance" }, windows: [] },
+    { id: "openrouter", name: "OpenRouter", state: "error", billing: "prepaid", balance: { value: 1, unit: "USD" }, windows: [] },
+    { id: "kimi", name: "Kimi Code", state: "error", updatedAt, windows }] }, true, now);
+  assert.equal(answer.plans, 1);
+  assert.deepEqual(answer.balances, [{ id: "deepseek", name: "DeepSeek", value: 8.4, unit: "USD" }]);
+  assert.equal(answer.pools.length, 1);
+  const { limits, ...pool } = answer.pools[0];
+  assert.deepEqual(pool, { id: "codex", name: "OpenAI Codex", remaining: 18, reset: "2030-01-04T02:00:00Z", dayOnly: false,
+    stale: false, staleAt: "2030-01-01T00:10:00.000Z", readAt: updatedAt, plan: "Pro", accent: "#7095FE" });
+  assert.deepEqual(limits, [
+    { pool: 0, caption: "This week", tag: "Wk", remaining: 18, reset: "2030-01-04T02:00:00Z", dayOnly: false, seconds: 604_800 },
+    { pool: 0, caption: "This session", tag: "5h", remaining: 72, reset: "2030-01-01T03:12:00Z", dayOnly: false, seconds: 18_000 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(answer), /someone|private/);
+});
+
+test("widget is told which part of a plan a limit is about", () => {
+  const now = Date.parse("2030-01-01T00:00:00Z");
+  const updatedAt = new Date(now).toISOString();
+  const weekly = { id: "weekly", label: "Weekly", usedPercent: 20, resetsAt: "2030-01-04T02:00:00Z", durationSeconds: 604_800 };
+  const { pools } = widgetSnapshot({ providers: withGauges([
+    { id: "claude", name: "Claude Code", state: "ready", updatedAt, windows: [weekly] },
+    { id: "claude-fable", name: "Claude Fable", state: "ready", updatedAt, windows: [{ ...weekly, usedPercent: 100 }] },
+    { id: "antigravity", name: "Antigravity", state: "ready", updatedAt,
+      windows: ["Gemini", "Claude"].map((group) => ({ ...weekly, id: group, group })) },
+  ]) }, true, now);
+  const parts = Object.fromEntries(pools.map(({ id, limits }) => [id, limits.map(({ allowance, scope }) => [allowance, scope])]));
+  assert.deepEqual(parts, {
+    claude: [[undefined, undefined], [undefined, "Fable"]],
+    antigravity: [["Gemini", undefined], ["Claude", undefined]],
+  });
 });
 
 test("widget gets the language picked in the app, also while its readings are off", async () => {
@@ -35,7 +84,7 @@ test("widget gets the language picked in the app, also while its readings are of
     const { widgetEnabled, language } = await readDesktopPreferences(file);
     return widgetSnapshot({ providers: [] }, widgetEnabled, Date.now(), language);
   };
-  assert.deepEqual(await read({ language: "zh-Hans" }), { enabled: true, language: "zh-Hans", pools: [] });
+  assert.deepEqual(await read({ language: "zh-Hans" }), { enabled: true, language: "zh-Hans", pools: [], plans: 0, balances: [] });
   assert.deepEqual(await read({ language: "ar", widgetEnabled: false }), { enabled: false, language: "ar", pools: [] });
   // Following the system, or a value that isn't a language at all.
   assert.equal((await read({})).language, null);

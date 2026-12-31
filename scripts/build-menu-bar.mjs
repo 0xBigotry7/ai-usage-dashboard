@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { widgetSources } from "./widget-sources.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packagePath = join(root, "apps", "macos-menu-bar");
@@ -206,13 +207,13 @@ await writeFile(
 const widgetSource = join(root, "apps", "macos-widget");
 const widget = join(contentsPath, "PlugIns", "QuotaWidget.appex");
 const widgetContents = join(widget, "Contents");
-// The widget speaks the app's languages from the app's own tables.
-const appSources = join(root, "apps", "macos-menu-bar", "Sources", "UsageMenuBar");
 await mkdir(join(widgetContents, "MacOS"), { recursive: true });
+// The sandbox keeps the widget out of the app's resources, so it has the
+// providers' marks and colours in its own.
+await cp(brandsDestinationPath, join(widgetContents, "Resources", "brands"), { recursive: true });
 const arch = execFileSync("/usr/bin/uname", ["-m"], { encoding: "utf8" }).trim();
 execFileSync("xcrun", ["swiftc", "-target", arch + "-apple-macos14.0", "-O",
-  "-application-extension", "-parse-as-library", "-Xlinker", "-e", "-Xlinker", "_NSExtensionMain", join(widgetSource, "UsageWidget.swift"),
-  join(appSources, "Localization.swift"), join(appSources, "Translations.swift"),
+  "-application-extension", "-parse-as-library", "-Xlinker", "-e", "-Xlinker", "_NSExtensionMain", ...widgetSources(root),
   "-o", join(widgetContents, "MacOS", "QuotaWidget")], { stdio: "inherit" });
 const widgetInfo = await readFile(join(widgetSource, "Info.plist"), "utf8");
 await writeFile(join(widgetContents, "Info.plist"), widgetInfo.replaceAll("APP_VERSION", version));

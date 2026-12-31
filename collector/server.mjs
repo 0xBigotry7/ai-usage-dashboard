@@ -883,14 +883,15 @@ const server = createServer(async (request, response) => {
       }
       const desktopPrefs = await readDesktopPreferences();
       const sources = desktopPrefs?.sources;
-      const visible = (await displaySnapshot(desktopPrefs)).providers.filter((provider) => {
+      const shown = await displaySnapshot(desktopPrefs);
+      const visible = shown.providers.filter((provider) => {
         const base = splitAccountId(provider.id).base;
         if (sources && typeof sources === "object" && Object.hasOwn(sources, base) && sources[base]?.mode === "off") {
           return false;
         }
         return sourceConfiguration(base, desktopPrefs, process.env).mode !== "off";
       });
-      sendJson(response, 200, widgetSnapshot({ providers: visible }, desktopPrefs.widgetEnabled, Date.now(), desktopPrefs.language), origin);
+      sendJson(response, 200, widgetSnapshot({ ...shown, providers: visible }, desktopPrefs.widgetEnabled, Date.now(), desktopPrefs.language), origin);
       return;
     }
     if (method === "GET" && url.pathname === "/healthz") {

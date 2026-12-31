@@ -58,7 +58,7 @@ function fixture(t) {
     put(base + "Info.plist", `<key>CFBundleShortVersionString</key><string>${version}</string>`);
     for (const name of [...runtime.filter(file => file.startsWith("collector/")), "LICENSE",
       "THIRD_PARTY_NOTICES.md"]) put(base + "Resources/" + name, readFileSync(join(directory, name)));
-    put(base + "Resources/brands/sample.svg");
+    for (const place of ["", "PlugIns/QuotaWidget.appex/Contents/"]) put(base + place + "Resources/brands/sample.svg");
     put(base + "Resources/package.json", JSON.stringify(pkg));
     if (extra) put(base + extra);
     mkdirSync(join(directory, "prebuilt"), { recursive: true });

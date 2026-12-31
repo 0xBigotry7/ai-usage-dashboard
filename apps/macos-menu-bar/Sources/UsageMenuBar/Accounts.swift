@@ -61,6 +61,9 @@ private struct BadgeCut: Shape {
     let offset: CGFloat
     let mirrored: Bool
 
+    // SwiftUI would turn the shape around once more right to left.
+    var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed }
+
     func path(in rect: CGRect) -> Path {
         var path = Path(rect)
         let x = mirrored ? rect.minX - offset : rect.maxX - disc + offset

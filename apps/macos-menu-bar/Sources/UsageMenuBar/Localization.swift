@@ -124,11 +124,24 @@ func translation(_ english: String, in language: AppLanguage) -> String? {
     }
 }
 
-// "4d 6h" / "3h 12m" / "9m": two units max, never "0m".
+// Short phrases in a row: "This week · Resets in 3d". Read right to left each
+// is set apart from the next. Otherwise a Latin name at the front turns the
+// whole line around, and a number ends up beside the wrong word.
+func phrases(_ parts: [String], in language: AppLanguage = .current) -> String {
+    let parts = parts.filter { !$0.isEmpty }
+    guard !parts.isEmpty, language.layoutDirection == .rightToLeft else { return parts.joined(separator: " · ") }
+    return "\u{200F}" + parts.map { "\u{2067}" + $0 + "\u{2069}" }.joined(separator: " · ")
+}
+
+// "4d 6h" / "3h 12m" / "12d" / "9m": two units at most and never one of zero,
+// as the system writes it in the other languages.
 func shortDuration(_ seconds: Double) -> String {
     let minutes = Int((seconds / 60).rounded())
-    if minutes >= 1440 { return "\(minutes / 1440)d \(minutes % 1440 / 60)h" }
-    if minutes >= 60 { return "\(minutes / 60)h \(minutes % 60)m" }
+    func pair(_ large: Int, _ unit: String, _ small: Int, _ minor: String) -> String {
+        "\(large)\(unit)" + (small > 0 ? " \(small)\(minor)" : "")
+    }
+    if minutes >= 1440 { return pair(minutes / 1440, "d", minutes % 1440 / 60, "h") }
+    if minutes >= 60 { return pair(minutes / 60, "h", minutes % 60, "m") }
     return "\(max(1, minutes))m"
 }
 
