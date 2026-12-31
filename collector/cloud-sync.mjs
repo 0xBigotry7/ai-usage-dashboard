@@ -2536,6 +2536,15 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     }
 
     if (pathname === '/api/cloud-sync/settings') {
+      // The app reports a mode without the cloud. If the mode has changed
+      // back by the time this arrives, sync has already resumed.
+      if (body.suspend === true) {
+        const status = await client.getStatus();
+        if (status.cloudAllowed) {
+          sendJson(res, 200, { ok: true, status }, origin, allowedOrigins);
+          return true;
+        }
+      }
       const result = await client.updateSettings({
         autoSync: body.autoSync,
         includeQuota: body.includeQuota,

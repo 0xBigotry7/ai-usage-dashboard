@@ -172,6 +172,11 @@ test('Leaving Cloud Sync stops everything; coming back resumes sync but never pu
   await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 2000, 'syncing again');
   assert.ok(!paths(harness.requests, before).some(p => p.includes('leaderboard')));
 
+  // The app's own notice of the old mode arrives after the mode came back.
+  const { post } = await loopback(t, a.client);
+  const late = await post('settings', { autoSync: false, includeQuota: false, autoPublishLeaderboard: false, suspend: true });
+  assert.equal(late.json.status.autoSync, true);
+
   // Paused by hand first: leaving and returning must not switch it on.
   await a.client.updateSettings({ autoSync: false });
   a.cloud = false;

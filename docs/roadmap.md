@@ -4,6 +4,20 @@ The project is intentionally capability-led. Adding a provider is valuable only
 when its data source is trustworthy and it adds a useful signal. A long list of
 logos backed by fragile scraping is not a product goal.
 
+## Under consideration
+
+- **Account sync for a server over SSH**, in two commands. This is an outline,
+  not a feature. `npx burnrings link` would print a sign-in address to open on
+  any computer and ask for the one-time code, which the sync service already
+  issues without a `callbackUrl`. An email or recovery code would do as well.
+  `burnrings agent enable` would then install a user service (systemd, or
+  launchd on a Mac) that reads local logs only and pushes to the same account.
+  It would keep its session in `~/.usage-hub/cloud-sync.json` with mode `0600`,
+  print what it sends before the first upload, and come with `link --remove`.
+  Approving a server from the Mac app without pasting a code would need new
+  device-code endpoints and one table on the Worker. Today a server can use the
+  [headless agent](headless-agent.md) with a tunnel.
+
 ## Available in 1.1 and 1.2
 
 - Token totals from local OpenCode, Gemini CLI, Qwen Code and Command Code

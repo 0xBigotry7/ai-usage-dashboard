@@ -30,6 +30,12 @@ the version links below resolve once their tags are pushed.
 - Cards in the Mac app say in one line how a plan is doing: keeping pace,
   running out about two days early, at the alert line, or used up and when it
   is back.
+- After GitHub or Google approves a sign-in, the browser returns to the Mac app
+  by itself. Pasting a code remains available. This works with the sync service
+  as it is deployed today.
+- Sign-in is offered in every network mode, and the sheet says what syncs and
+  what never leaves the Mac. An expired sign-in is now reported. Before, sync
+  stopped while the page still said connected.
 
 ### Changed
 
@@ -50,6 +56,20 @@ the version links below resolve once their tags are pushed.
 - The privacy notice of the sync service says which versions send quota
   percentages, prepaid balances and reset times by themselves, and how long a
   device stays signed in.
+- Signing in is the choice to sync. New connections share remaining quota as
+  well as daily token totals, so the other Macs' rings appear with no further
+  step. One switch, **Sync across my devices**, pauses this Mac. Joining or
+  publishing to BurnBoard is still a separate choice.
+- Existing connections keep their settings. A Mac that synced tokens without
+  quota is asked once whether to add it. A paused Mac stays paused, also when
+  signing in to the same account again.
+- Leaving Cloud Sync and coming back resumes sync if it was on. It used to
+  stay off. Automatic publication still has to be chosen again.
+- A changed quota is sent within about 5 minutes instead of 15, without reading
+  session logs, and opening the window, popover or notch panel fetches the
+  other computers' changes. Their cards show when a reading changed instead of
+  the start of its hour.
+- The Mac app proposes the model, such as "Mac mini", as the device name.
 
 ### Fixed
 

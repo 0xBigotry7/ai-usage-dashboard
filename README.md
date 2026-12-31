@@ -71,7 +71,7 @@ Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity,
 - **Quota Rings & Pace Bead** — each ring shows what is *left* before you hit a wall; the white bead marks where an even burn pace would sit right now.
 - **Local history** keeps detailed readings for 31 days, then compacts older data into hourly samples. Optional daily BurnBoard counters are stored separately.
 - **Privacy controls** let you choose network access, inspect the next sync payload and pause uploads. Run `npx burnrings inspect-outbound` to see the same preview from a terminal.
-- **Multi-device sync** can show recent quota snapshots from another Mac with the same BurnRings account. Connect with a recovery code, email, GitHub or Google.
+- **Multi-device sync** starts when you sign in: merged token totals and the rings of your other Macs, with one switch to pause. Sign in with GitHub, Google, email or a recovery code.
 - **BurnBoard** — cache-inclusive token reports, 24 period titles, read-only global benchmarks (Tokscale, Viberank, clawdboard), optional community rankings & private circles, styled in both **Daylight Liquid Glass** and **Dark** themes.
 - **NextReset** — upcoming reset deadlines, 30-day local early-recovery tracking, and opt-in official reset announcements with restrained amber-dot alerts.
 
@@ -101,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 
 At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.
 
-**Two Macs.** Choose Cloud Sync and sign in to the same BurnRings account on both Macs. New connections automatically sync daily tokens from Overview. You can leave BurnBoard history off. After the first sync, compatible devices download only changed days and quota hours. To see remaining quotas too, enable **Sync hourly quota snapshots** on both Macs. Overview labels other devices and hides a likely duplicate when the local reading covers the same quota periods. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
+**Two Macs.** Sign in to the same BurnRings account on both Macs under **Settings › Sync & Privacy**. That is all: daily tokens and remaining quotas sync from then on, and each Mac shows the other's rings. One switch pauses it. You can leave BurnBoard history off, and signing in never publishes anything there. After the first sync, compatible devices download only changed days and quota hours. Macs connected with an earlier version keep their settings and are asked once about quotas. Overview labels other devices and hides a likely duplicate when the local reading covers the same quota periods. Each machine needs a fresh reading after upgrading. Only the primary local account per provider is shared. No private dashboard, SSH or shared provider credentials are needed. See [Cloud Sync](docs/cloud-sync.md) for supported versions and visibility limits.
 
 ### 2. Web Dashboard & CLI (macOS / Linux)
 
@@ -162,7 +162,7 @@ BurnRings is **local-first by default**. On first launch you pick your network p
 | --- | --- | --- |
 | **Local Only** | Local files, logs, history and reset times | No external requests from the managed collector or automatic update checks |
 | **Local + Live Feeds** (initial selection) | Public resets, updates and optional read-only comparisons | Public requests reveal your IP. No personal cloud sync or ranking submissions |
-| **Cloud Sync & BurnBoard** | Sign-in, opt-in device sync, optional rankings and circles | Device label and selected usage data. Publishing has a separate control |
+| **Cloud Sync & BurnBoard** | Sign-in, device sync from sign-in until paused, optional rankings and circles | Device label and selected usage data. Publishing has a separate control |
 
 In both online modes, configured providers may receive quota requests. Disable **Allow provider queries** in **Settings › Sync & Privacy** to stop these requests. Leaving cloud mode stops automatic sync, quota sharing and ranking publication. It does not delete previous uploads. A standalone CLI with no Mac policy uses its own configured providers and can contact vendors. See [configuration](docs/configuration.md).
 
@@ -251,7 +251,7 @@ BurnBoard reads selected local logs on open. With daily counters saved, the last
 - **Private rankings.** My usage, trial ranks and automatic circle scores include eligible synced sessions when available. Each circle with automatic updates receives exact deduplicated totals for today and this month in UTC, with no minimum usage. On Mac, keep the app running with **Cloud Sync** enabled. Existing memberships retain their settings. [Circle privacy and update timing](docs/league.md#circles-and-open-league)
 - **Achievements and cards.** Select any of the 37 badges to rotate its line art in 3D. Share cards use the same designs in three PNG formats and support [24 titles](docs/league.md#titles). Fully priced reports can include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Global board.** Opt in to download daily standings from **Tokscale**, **Viberank** and **clawdboard**. BurnBoard estimates your monthly percentile locally without sending these sites your usage.
-- **Cloud and community.** New sign-ins automatically sync daily Overview counters. Existing background sync preferences are preserved. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
+- **Cloud and community.** New sign-ins automatically sync daily Overview counters and remaining quotas. Existing sync preferences are preserved. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
 
 Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.

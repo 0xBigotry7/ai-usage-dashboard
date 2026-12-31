@@ -1271,6 +1271,30 @@ private struct MenuBarPanel: View {
             cloudSyncBannerDismissed = false
         }
     }
+
+    // Signing in needs the network mode that allows it. Only that changes: the
+    // feeds, BurnBoard and provider queries stay as they were, and closing the
+    // sheet without signing in puts the mode back.
+    @State private var modeBeforeSignIn: (mode: PrivacyNetworkMode, vendors: Bool)?
+
+    private func allowCloudSync() -> Bool {
+        let before = currentPrivacyMode
+        guard before != .cloudSync else { return true }
+        let vendors = vendorQueries && before != .localOnly
+        guard publishConsent(.cloudSync, vendors: vendors) else { return false }
+        modeBeforeSignIn = (before, vendorQueries)
+        vendorQueries = vendors
+        onboardingModeRaw = PrivacyNetworkMode.cloudSync.rawValue
+        return true
+    }
+
+    private func signInClosed(connected: Bool) {
+        defer { modeBeforeSignIn = nil }
+        guard !connected, let before = modeBeforeSignIn, publishConsent(before.mode, vendors: before.vendors) else { return }
+        vendorQueries = before.vendors
+        onboardingModeRaw = before.mode.rawValue
+    }
+
     private var isPlayedByScript: Bool {
         #if DEBUG
         DemoDriver.isRequested
@@ -2100,14 +2124,13 @@ private struct MenuBarPanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if currentPrivacyMode == .cloudSync {
-                    SettingsGroup(tr("Cloud Sync & Multi-Device")) {
-                        CloudSyncSettingsView(client: cloudSync)
-                    }
+                SettingsGroup(tr("Cloud Sync & Multi-Device")) {
+                    CloudSyncSettingsView(client: cloudSync, mode: currentPrivacyMode,
+                                          allowCloud: allowCloudSync, signInClosed: signInClosed)
                 }
             }
             .task {
-                if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
+                if !isDemo, !cloudSync.hasLoadedStatus {
                     await cloudSync.refreshStatus()
                 }
             }
@@ -5034,6 +5057,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private var dashboardCloseObserver: NSObjectProtocol?
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
+    private var syncObserver: AnyCancellable?
     private var activeObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
@@ -5123,11 +5147,17 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                     DesktopPreferences.shared.shareLanguageWithWidget()
                 }
             }
+            // Whatever synced, by hand, in the background or by signing in: the
+            // cards of the other Macs come from the collector's next answer.
+            syncObserver = CloudSyncClient.shared.$status.map(\.lastSyncedAt).removeDuplicates().dropFirst().sink { [weak self] _ in
+                Task { @MainActor in await self?.store.refresh() }
+            }
             activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     self?.store.refreshLaunchAtLoginStatus()
                     await self?.store.refreshNotificationAuthorizationOnActivation()
                     Updater.shared.checkOnActivation()
+                    self?.catchUpOnSync()
                     // Back from Terminal, perhaps with a newer version in place.
                     await SourcesModel.shared.lookForUpdates(after: 10)
                 }
@@ -5297,6 +5327,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         let wanted = NotchMode.wanted
         if wanted, notchPanel == nil {
             notchPanel = NotchPanelController(store: store)
+            notchPanel?.onOpen = { [weak self] in self?.catchUpOnSync() }
         }
         if wanted { notchPanel?.start() } else { notchPanel?.stop() }
         notchPanel?.applyPreferences()
@@ -5400,6 +5431,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         dashboardWindow?.makeKeyAndOrderFront(nil)
         updateDockPresence()
         Updater.shared.checkOnActivation()
+        catchUpOnSync()
+    }
+
+    // The other Macs' latest readings, when somebody is about to look.
+    private func catchUpOnSync() {
+        guard !ProcessInfo.processInfo.arguments.contains("--demo"), PrivacyNetworkMode.stored() == .cloudSync else { return }
+        Task { await CloudSyncClient.shared.catchUp() }
     }
 
     // This is a background (accessory) app: no Dock icon and no place in
@@ -5611,6 +5649,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 of: button,
                 preferredEdge: .minY
             )
+            catchUpOnSync()
         }
     }
 

@@ -820,9 +820,9 @@ struct CloudSyncRecoveryCodeCallout: View {
     }
 }
 
-// Opt-in Cloud Sync & Multi-Device section inside Settings › Sync & Privacy.
-// Collapses disconnected auth setup into one clean summary row + Connect sheet;
-// shows inline status, devices, toggles, and account actions once connected.
+// Cloud Sync & Multi-Device section inside Settings › Sync & Privacy. Signed
+// out it is one row and the sign-in sheet, in every network mode. Signed in,
+// everything syncs: one switch pauses it, and the rest is out of the way.
 struct CloudSyncSettingsView: View {
     private enum HandleFocus: Hashable { case customHandle }
 
@@ -830,6 +830,7 @@ struct CloudSyncSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showConnectSheet = false
+    @State private var showOptions = false
     @State private var confirmDelete = false
     @State private var isEditingHandle = false
     @State private var handleDraft = ""
@@ -837,8 +838,17 @@ struct CloudSyncSettingsView: View {
 
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
 
-    init(client: CloudSyncClient = .shared) {
+    let mode: PrivacyNetworkMode
+    // Switches to the mode that allows sync; false when that was not saved.
+    let allowCloud: () -> Bool
+    let signInClosed: (_ connected: Bool) -> Void
+
+    init(client: CloudSyncClient = .shared, mode: PrivacyNetworkMode,
+         allowCloud: @escaping () -> Bool, signInClosed: @escaping (Bool) -> Void) {
         self.client = client
+        self.mode = mode
+        self.allowCloud = allowCloud
+        self.signInClosed = signInClosed
     }
 
     var body: some View {
@@ -869,6 +879,10 @@ struct CloudSyncSettingsView: View {
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
+            } else if client.status.connected, mode != .cloudSync {
+                summaryRow(tr("Sync is off in this network mode"),
+                           tr("You are still signed in. Resuming changes the network mode to Cloud Sync."),
+                           button: tr("Resume sync"), dark: dark, action: resumeSync)
             } else if client.status.connected {
                 connectedView(dark: dark)
             } else {
@@ -894,7 +908,11 @@ struct CloudSyncSettingsView: View {
         .task {
             await client.refreshStatus()
         }
-        .sheet(isPresented: $showConnectSheet) {
+        .sheet(isPresented: $showConnectSheet, onDismiss: {
+            let connected = client.status.connected
+            if !connected { Task { await client.cancelBrowserSignIn() } }
+            signInClosed(connected)
+        }) {
             CloudSyncConnectSheet(client: client, isDemo: isDemo)
                 .environment(\.locale, AppLanguage.current.locale)
                 .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
@@ -930,6 +948,34 @@ struct CloudSyncSettingsView: View {
     }
 
     private func disconnectedSummaryRow(dark: Bool) -> some View {
+        let expired = client.status.signInExpired
+        var text = expired
+            ? tr("Sign in again to continue. Your settings and earlier data are kept.")
+            : tr("Sign in and your Macs sync by themselves: usage adds up, and each shows the others’ rings.")
+        if mode != .cloudSync { text += " " + tr("Signing in changes the network mode from %@ to Cloud Sync.", mode.shortTitle) }
+        return summaryRow(expired ? tr("Your sign-in has expired") : tr("Not connected"), text,
+                          button: tr("Connect account…"), dark: dark) {
+            client.errorMessage = nil
+            client.infoMessage = nil
+            showConnectSheet = isDemo || allowCloud()
+        }
+    }
+
+    // The collector notices the mode within a second and resumes what it had
+    // stopped. A Mac that was paused by hand before that is resumed as well:
+    // this button says so.
+    private func resumeSync() {
+        guard allowCloud() else { return }
+        signInClosed(true)
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            await client.refreshStatus()
+            if client.status.paused { await client.updatePreferences(autoSync: true) }
+        }
+    }
+
+    private func summaryRow(_ title: String, _ text: String, button: String, dark: Bool,
+                            action: @escaping () -> Void) -> some View {
         HStack(alignment: .center, spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -941,9 +987,9 @@ struct CloudSyncSettingsView: View {
             .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(tr("Not connected"))
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
+                Text(text)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -951,11 +997,7 @@ struct CloudSyncSettingsView: View {
 
             Spacer(minLength: 8)
 
-            Button(tr("Connect account…")) {
-                client.errorMessage = nil
-                client.infoMessage = nil
-                showConnectSheet = true
-            }
+            Button(button, action: action)
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
         }
@@ -981,7 +1023,7 @@ struct CloudSyncSettingsView: View {
                                 .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
                         }
                     }
-                    Text(syncSubtitle(for: status.lastSyncedDate))
+                    Text((status.paused ? tr("Paused") + " · " : "") + syncSubtitle(for: status.lastSyncedDate))
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -1004,6 +1046,21 @@ struct CloudSyncSettingsView: View {
                 .controlSize(.small)
                 .disabled(client.isSyncing || client.isMutating)
             }
+
+            Divider().opacity(0.45)
+            SettingsRow(tr("Sync across my devices")) {
+                Toggle(tr("Sync across my devices"), isOn: Binding(
+                    get: { status.autoSync },
+                    set: { value in Task { await client.updatePreferences(autoSync: value) } }
+                ))
+            }
+            .disabled(client.isMutating || client.isSyncing)
+            Text(status.paused
+                 ? tr("Paused. This Mac sends and fetches nothing. What was already synced stays.")
+                 : tr("On since you signed in. Turn it off to pause this Mac."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if status.quotaOffer { quotaOffer(dark: dark) }
+            Divider().opacity(0.45)
 
             if isEditingHandle {
                 displayNameEditor(status: status, dark: dark)
@@ -1060,33 +1117,34 @@ struct CloudSyncSettingsView: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(dark ? 0.055 : 0.04)))
                     if status.devices.contains(where: { $0.activeDays == 0 }) {
-                        Text(tr("Update BurnRings on older devices. With background sync on, totals sync automatically once Overview shows token usage."))
+                        Text(tr("Update BurnRings on older devices. Totals sync automatically once Overview shows token usage."))
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
 
-            SettingsRow(tr("Auto-sync in background")) {
-                Toggle(tr("Auto-sync in background"), isOn: Binding(
-                    get: { status.autoSync },
-                    set: { value in Task { await client.updatePreferences(autoSync: value, autoPublishLeague: status.autoPublishLeague) } }
-                ))
-            }
-            .disabled(client.isMutating || client.isSyncing)
-            SettingsRow(tr("Sync hourly quota snapshots")) {
-                Toggle(tr("Sync hourly quota snapshots"), isOn: Binding(
-                    get: { status.includeQuota },
-                    set: { value in
-                        Task { await client.updatePreferences(autoSync: status.autoSync,
-                                                              autoPublishLeague: status.autoPublishLeague,
-                                                              includeQuota: value) }
+            DisclosureGroup(isExpanded: $showOptions) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsRow(tr("Include remaining quota")) {
+                        Toggle(tr("Include remaining quota"), isOn: Binding(
+                            get: { status.includeQuota },
+                            set: { value in Task { await client.updatePreferences(includeQuota: value) } }
+                        ))
                     }
-                ))
+                    .disabled(client.isMutating || client.isSyncing)
+                    Text(tr("Sends this Mac’s rings to your other devices and shows theirs here. Without it, only token totals sync."))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 2)
+            } label: {
+                Text(tr("Advanced"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
-            .disabled(client.isMutating || client.isSyncing)
-            Text(tr("Enable on both devices. Recent remote readings appear separately on Overview after sync."))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .disclosureGroupStyle(WholeLineDisclosure())
+
+            Divider().opacity(0.45)
             SettingsRow(tr("Publish combined ranking to BurnBoard")) {
                 Toggle(tr("Publish combined ranking to BurnBoard"), isOn: Binding(
                     get: { status.autoPublishLeague },
@@ -1095,7 +1153,7 @@ struct CloudSyncSettingsView: View {
                 .disabled(status.displayHandle == nil || client.isMutating || client.isSyncing)
             }
             if let handle = status.displayHandle {
-                Text(tr("Each sync will publish rounded token totals under %@ on the public board.", handle))
+                Text(tr("When on, each sync publishes rounded token totals under %@ on the public board.", handle))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1128,6 +1186,29 @@ struct CloudSyncSettingsView: View {
                 .disabled(client.isMutating)
             }
         }
+    }
+
+    // Asked once, of a Mac connected before quota synced by default: what it
+    // sends must not grow without a word.
+    private func quotaOffer(dark: Bool) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Show this Mac’s rings on your other devices too?"))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(tr("New: remaining quota and reset times can sync along with token totals."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(tr("Not now")) { Task { await client.updatePreferences(includeQuota: false) } }
+                .buttonStyle(.bordered)
+            Button(tr("Turn on")) { Task { await client.updatePreferences(includeQuota: true) } }
+                .buttonStyle(.borderedProminent)
+        }
+        .controlSize(.small)
+        .disabled(client.isMutating || client.isSyncing)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(PageTint.sync.opacity(dark ? 0.16 : 0.10)))
     }
 
     private func openHandleEditor(for status: CloudSyncStatus) {
@@ -1661,6 +1742,8 @@ struct CloudSyncConnectSheet: View {
     @State private var emailCodeInput = ""
     @State private var activeOAuth: OAuthProvider?
     @State private var oauthHandoffCode = ""
+    // The page shows a code to paste, instead of returning by itself.
+    @State private var pastesCode = false
     @State private var showInspector = false
     @State private var hoveredOAuth: OAuthProvider?
     @State private var hoveredClose = false
@@ -1680,6 +1763,8 @@ struct CloudSyncConnectSheet: View {
         self.isDemo = isDemo
         self.onClose = onClose
         _deviceNameInput = State(initialValue: isDemo ? "MacBook Pro" : CloudSyncClient.defaultDeviceName)
+        // Reopened while the browser is still at it.
+        _activeOAuth = State(initialValue: client.browserSignInURL.map { $0.path.contains("google") ? .google : .github })
         _channel = State(initialValue: (isDemo || client.providers.emailOtp) ? .emailOtp : .recoveryCode)
     }
 
@@ -1882,7 +1967,7 @@ struct CloudSyncConnectSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 14)
 
-            Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
+            Text(tr("Your Macs sync as soon as you sign in. You can pause at any time."))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1905,10 +1990,82 @@ struct CloudSyncConnectSheet: View {
                 googleSignInButton(dark: dark)
             }
             if let provider = activeOAuth {
-                oauthHandoffCard(provider: provider, dark: dark)
+                Group {
+                    if pastesCode { oauthHandoffCard(provider: provider, dark: dark) }
+                    else { browserCard(provider: provider, dark: dark) }
+                }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
+    }
+
+    private func signIn(with provider: OAuthProvider) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) {
+            activeOAuth = provider
+            pastesCode = false
+        }
+        guard !isDemo else { return }
+        let deviceName = deviceNameInput
+        Task {
+            let outcome = await client.signInWithBrowser(
+                provider: provider.rawValue, deviceName: deviceName,
+                open: { NSWorkspace.shared.open($0) },
+                connected: Self.comeForward
+            )
+            if outcome == .unsupported { pasteCode(from: provider) }
+            else if client.browserSignInURL == nil, !pastesCode { activeOAuth = nil }
+        }
+    }
+
+    // Asking the system to open this app brings it over the browser, which
+    // `activate` alone may not do for an app in the background.
+    private static func comeForward() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+    }
+
+    // The way that needs nothing from the browser but its page: for one on
+    // another computer, or one that may not reach this computer.
+    private func pasteCode(from provider: OAuthProvider) {
+        pastesCode = true
+        activeOAuth = provider
+        guard !isDemo, let page = provider == .github ? client.providers.githubStartUrl : client.providers.googleStartUrl else { return }
+        Task { await client.cancelBrowserSignIn() }
+        NSWorkspace.shared.open(page)
+    }
+
+    private func browserCard(provider: OAuthProvider, dark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 10) {
+                ProgressView().controlSize(.small).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tr("Continue with %@ in your browser", provider.name))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(tr("BurnRings comes back by itself once you approve."))
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 14) {
+                Button(tr("Open the page again")) {
+                    if !isDemo, let page = client.browserSignInURL { NSWorkspace.shared.open(page) }
+                }
+                Button(tr("Use a code instead")) { pasteCode(from: provider) }
+                Spacer(minLength: 0)
+                Button(tr("Cancel")) {
+                    Task { await client.cancelBrowserSignIn() }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) { activeOAuth = nil }
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11, weight: .medium))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Color.primary.opacity(dark ? 0.055 : 0.038)))
+        .overlay(shape.strokeBorder(Color.primary.opacity(dark ? 0.11 : 0.085), lineWidth: 0.85))
     }
 
     private func githubSignInButton(dark: Bool) -> some View {
@@ -1916,14 +2073,7 @@ struct CloudSyncConnectSheet: View {
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         return Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) {
-                activeOAuth = .github
-            }
-            client.errorMessage = nil
-            client.infoMessage = nil
-            if !isDemo, let githubURL = client.providers.githubStartUrl {
-                NSWorkspace.shared.open(githubURL)
-            }
+            signIn(with: .github)
         } label: {
             HStack(spacing: 9) {
                 if let image = BrandAssets.image(for: "github") {
@@ -1986,14 +2136,7 @@ struct CloudSyncConnectSheet: View {
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         return Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) {
-                activeOAuth = .google
-            }
-            client.errorMessage = nil
-            client.infoMessage = nil
-            if !isDemo, let googleURL = client.providers.googleStartUrl {
-                NSWorkspace.shared.open(googleURL)
-            }
+            signIn(with: .google)
         } label: {
             HStack(spacing: 9) {
                 GoogleGMark(size: 15.5)
@@ -2047,6 +2190,7 @@ struct CloudSyncConnectSheet: View {
                 Button(tr("Cancel")) {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
                         activeOAuth = nil
+                        pastesCode = false
                         oauthHandoffCode = ""
                     }
                 }
@@ -2461,6 +2605,20 @@ struct CloudSyncConnectSheet: View {
         .disabled(disabled)
     }
 
+    private func promise(_ symbol: String, _ tint: Color, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 12)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func privacyTrustFooter(dark: Bool) -> some View {
         let linkTint = dark
             ? Color(red: 0.98, green: 0.69, blue: 0.28)
@@ -2471,16 +2629,15 @@ struct CloudSyncConnectSheet: View {
                 .fill(Color.primary.opacity(dark ? 0.09 : 0.075))
                 .frame(height: 0.5)
 
-            VStack(spacing: 5) {
-                HStack(spacing: 5) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(PageTint.payAsYouGo)
-                    Text(tr("Prompts, file paths, and API keys never leave this Mac."))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+            VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    promise("checkmark", PageTint.payAsYouGo,
+                            tr("Syncs: daily token counts by tool and model, remaining quota and reset times, and this Mac’s name."))
+                    promise("lock.fill", PageTint.payAsYouGo,
+                            tr("Never leaves this Mac: prompts, sign-in tokens, API keys and file names."))
+                    promise("trophy", .secondary, tr("BurnBoard is separate. Signing in does not join or publish anything."))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     showInspector = true

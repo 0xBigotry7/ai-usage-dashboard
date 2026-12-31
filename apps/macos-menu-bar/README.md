@@ -222,12 +222,14 @@ for how to add one.
 | Sync & Privacy | Network mode, outbound data preview, provider queries, reset news, [BurnBoard](../../docs/league.md) visibility and cloud sync |
 | Sources | What each source reads, how, and whether it is working |
 
-Select **Cloud Sync** and sign into the same BurnRings account on both Macs.
-New connections sync daily token totals automatically from Overview, including
-when the window is closed. There is no need to open BurnBoard or keep extra
-history. After the first download, the Mac refreshes just the days and
-hours that changed when the service supports it. Previous manual-only settings are preserved. For remaining quotas,
-enable **Sync hourly quota snapshots** on both Macs. Each Mac reads its own
+Under **Sync & Privacy**, choose **Connect account…** and sign into the same
+BurnRings account on both Macs. After GitHub or Google the browser returns to
+the app by itself. From then on daily token totals and remaining quotas sync,
+including when the window is closed, and each Mac shows the other's rings.
+**Sync across my devices** pauses this Mac. There is no need to open BurnBoard
+or keep extra history. After the first download, the Mac refreshes just the
+days and hours that changed when the service supports it. A Mac connected with
+an earlier version [keeps its settings](../../docs/cloud-sync.md#computers-connected-before-this-version). Each Mac reads its own
 sources. Keep each Mac's provider credentials and settings on that Mac.
 Overview can hide a [duplicate cloud card](../../docs/cloud-sync.md#what-the-cards-mean)
 when the local reading covers the same periods. Automatically detected local
@@ -494,6 +496,7 @@ account settings. More flags help when checking a layout:
 | Flag | Effect |
 | --- | --- |
 | `--demo-page settings` | Opens `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `display`, `sync`, `sources`, `onboarding`, `inspector`, `connect`, or a source's id. Unknown names exit with code 2. BurnBoard needs a collector and has no demo page |
+| `--demo-sync connected` | With `--demo-page sync`, draws the account section as `connected`, `paused`, `offer` or `expired`. With `--demo-page connect`, `waiting` draws the sheet while the browser is open |
 | `--demo-updates` | Marks a newer version of Claude Code and OpenCode |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |

@@ -225,6 +225,127 @@ final class CloudSyncClientTests: XCTestCase {
                                       "/api/cloud-sync/sync", "/api/cloud-sync/settings"])
     }
 
+    // MARK: - Signing in is the choice to sync
+
+    private func client(_ calls: CallRecorder, _ answer: @escaping @Sendable (String, Int) -> (Int, String)) -> CloudSyncClient {
+        CloudSyncClient(isDemo: false) { request in
+            let url = request.url!
+            let body = request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let line = "\(request.httpMethod ?? "GET") \(url.path) \(body)"
+            calls.record(line)
+            let (code, text) = answer(url.path, calls.values.filter { $0.contains(url.path) }.count)
+            return (Data(text.utf8), HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    private nonisolated static let startAnswer = #"{"ok":true,"url":"https://league-api.sailinglabs.ai/v1/auth/github/start?callbackUrl=x","expiresInSeconds":600}"#
+
+    func testBrowserSignInWaitsForTheCollectorAndStaysForTheFirstDownload() async {
+        let calls = CallRecorder()
+        let client = client(calls) { path, count in
+            if path.hasSuffix("/oauth/start") { return (200, Self.startAnswer) }
+            switch count {
+            case 1: return (200, #"{"connected":false,"signIn":"waiting"}"#)
+            case 2: return (200, #"{"connected":true,"handle":"A","autoSync":true,"includeQuota":true}"#)
+            default: return (200, #"{"connected":true,"handle":"A","autoSync":true,"includeQuota":true,"lastSyncAt":"2027-01-01T00:00:00Z"}"#)
+            }
+        }
+        var opened: [URL] = [], returned = 0
+        let outcome = await client.signInWithBrowser(provider: "github", deviceName: "Mac mini", every: .milliseconds(1),
+                                                     open: { opened.append($0) }, connected: { returned += 1 })
+        XCTAssertEqual(outcome, .connected)
+        XCTAssertEqual(opened.map(\.host), ["league-api.sailinglabs.ai"])
+        XCTAssertEqual(returned, 1)
+        XCTAssertNil(client.browserSignInURL)
+        XCTAssertNil(client.errorMessage)
+        XCTAssertTrue(client.status.autoSync && client.status.includeQuota)
+        XCTAssertFalse(client.status.autoPublishLeague)
+        XCTAssertEqual(client.status.lastSyncedAt, "2027-01-01T00:00:00Z")
+        XCTAssertTrue(calls.values[0].contains(#""deviceLabel":"Mac mini""#))
+        XCTAssertFalse(calls.values.contains { $0.contains("settings") || $0.contains("Leaderboard") })
+    }
+
+    func testBrowserSignInFailsCancelsAndFallsBackToACode() async {
+        // A collector from before this existed.
+        let old = client(CallRecorder()) { _, _ in (404, "{}") }
+        var opened = 0
+        let unsupported = await old.signInWithBrowser(provider: "google", deviceName: "", every: .milliseconds(1),
+                                                      open: { _ in opened += 1 }, connected: {})
+        XCTAssertEqual(unsupported, .unsupported)
+        XCTAssertEqual(opened, 0)
+        XCTAssertNil(old.errorMessage)
+
+        let refused = client(CallRecorder()) { path, _ in
+            path.hasSuffix("/oauth/start") ? (200, Self.startAnswer) : (200, #"{"connected":false,"signIn":"failed"}"#)
+        }
+        let ended = await refused.signInWithBrowser(provider: "github", deviceName: "", every: .milliseconds(1), open: { _ in }, connected: {})
+        XCTAssertEqual(ended, .ended)
+        XCTAssertNotNil(refused.errorMessage)
+        XCTAssertNil(refused.browserSignInURL)
+
+        // An address that is not the service's is never opened.
+        let odd = client(CallRecorder()) { _, _ in (200, #"{"url":"file:///etc/passwd"}"#) }
+        _ = await odd.signInWithBrowser(provider: "github", deviceName: "", every: .milliseconds(1), open: { _ in opened += 1 }, connected: {})
+        XCTAssertEqual(opened, 0)
+
+        let calls = CallRecorder()
+        let waiting = client(calls) { path, _ in
+            path.hasSuffix("/oauth/start") ? (200, Self.startAnswer) : (200, #"{"connected":false,"signIn":"waiting"}"#)
+        }
+        let attempt = Task { await waiting.signInWithBrowser(provider: "github", deviceName: "", every: .milliseconds(5), open: { _ in }, connected: {}) }
+        for _ in 0..<400 where waiting.browserSignInURL == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNotNil(waiting.browserSignInURL)
+        await waiting.cancelBrowserSignIn()
+        let cancelled = await attempt.value
+        XCTAssertEqual(cancelled, .ended)
+        XCTAssertNil(waiting.errorMessage)
+        XCTAssertTrue(calls.values.contains { $0.hasPrefix("POST /api/cloud-sync/oauth/cancel") })
+    }
+
+    func testPauseAndResumeSendOnlyTheSwitch() async {
+        let calls = CallRecorder()
+        let client = client(calls) { path, count in
+            let on = path.hasSuffix("/settings") ? count == 2 : true
+            return (200, #"{"connected":true,"handle":"A","autoSync":\#(on),"quotaOffer":true}"#)
+        }
+        await client.refreshStatus()
+        XCTAssertFalse(client.status.paused)
+        XCTAssertTrue(client.status.quotaOffer)
+        await client.updatePreferences(autoSync: false)
+        XCTAssertTrue(client.status.paused)
+        await client.updatePreferences(autoSync: true)
+        XCTAssertFalse(client.status.paused)
+        // Nothing here may be taken for an answer about quota or publishing.
+        XCTAssertEqual(Array(calls.values.dropFirst()), [
+            #"POST /api/cloud-sync/settings {"autoSync":false}"#, #"POST /api/cloud-sync/settings {"autoSync":true}"#,
+        ])
+        // Leaving the cloud mode is marked as such, not as a choice by hand.
+        await client.pause()
+        XCTAssertTrue(calls.values.contains { $0.contains("/settings") && $0.contains(#""suspend":true"#) })
+    }
+
+    func testCatchingUpAdoptsTheFreshStatusAndAnExpiredSessionIsDistinct() async throws {
+        let calls = CallRecorder()
+        let client = client(calls) { _, _ in
+            (200, #"{"ok":true,"status":{"connected":true,"autoSync":true,"lastSyncAt":"2027-01-01T01:00:00Z"}}"#)
+        }
+        await client.catchUp()
+        XCTAssertEqual(client.status.lastSyncedAt, "2027-01-01T01:00:00Z")
+        XCTAssertEqual(calls.values, ["POST /api/cloud-sync/refresh {}"])
+        let expired = try JSONDecoder().decode(CloudSyncStatus.self, from: Data(#"{"connected":false,"handle":"A","signInExpired":true}"#.utf8))
+        XCTAssertTrue(expired.signInExpired)
+        XCTAssertFalse(expired.connected)
+        XCTAssertFalse(expired.paused)
+    }
+
+    func testTheDeviceNameIsTheModelAndNeverThePersons() {
+        XCTAssertEqual(CloudSyncClient.modelName("MacBook Pro (14-inch, Nov 2024)\0"), "MacBook Pro")
+        XCTAssertEqual(CloudSyncClient.modelName("Mac mini (2024)"), "Mac mini")
+        XCTAssertEqual(CloudSyncClient.modelName(nil), "macOS Device")
+        XCTAssertEqual(CloudSyncClient.modelName("somebody/s @ Mac"), "macOS Device")
+        XCTAssertFalse(CloudSyncClient.defaultDeviceName.isEmpty)
+    }
+
     func testProvidersDecodingAndTrustedURLFiltering() throws {
         let json = """
         {
@@ -265,7 +386,6 @@ final class CloudSyncClientTests: XCTestCase {
         }
         await client.refreshStatus()
         XCTAssertEqual(calls.values, ["/api/cloud-sync/status"])
-        XCTAssertEqual(CloudSyncClient.defaultDeviceName, "macOS Device")
         XCTAssertFalse(client.status.includeQuota)
         await client.refreshProviders()
         XCTAssertEqual(calls.values.last, "/api/cloud-sync/providers")

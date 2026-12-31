@@ -4,15 +4,25 @@
 
 Each computer reads its own local subscriptions. Use one BurnRings account on both computers. The default sync service is `https://league-api.sailinglabs.ai`. You can also run your own Worker.
 
-1. Choose Cloud Sync and sign in to the same BurnRings account on both Macs. Use a generic device label. For a recovery-code account, save the code somewhere private and use it to link the second Mac.
-2. New connections automatically sync eligible daily token counters after local collection, then every 15 minutes while the app runs. You can leave the window closed. Previous manual-only settings survive upgrades. **Sync now** also works with background sync off.
-3. To see quota cards, enable hourly quota snapshots on both devices. Check Overview for the other device's label and a short suffix. Public leaderboard publication stays off unless you enable it separately.
+1. On each Mac, open **Settings › Sync & Privacy › Connect account…** and sign in to the same BurnRings account. In another network mode the sheet changes this Mac to Cloud Sync and changes it back if you close it without signing in. Public feeds, BurnBoard visibility and provider queries stay as they were.
+2. With GitHub or Google, approve in the browser. The browser returns to the collector on this computer and BurnRings comes to the front. **Use a code instead** shows a code to paste, for a browser that cannot reach this computer. Email and recovery codes work as before. Save a recovery code somewhere private.
+
+Nothing else needs switching on. Signing in starts the sync of eligible daily token counters and hourly quota readings, and the second Mac downloads what the first has sent before it finishes signing in, or directly after a browser sign-in. You can leave the window closed. Public leaderboard publication stays off unless you enable it separately.
+
+**Sync across my devices** is the pause switch. While it is off this computer sends and fetches nothing on its own, across restarts and a new sign-in to the same account. **Sync now** still runs once. To sync token totals alone, turn off **Advanced › Include remaining quota**.
+
+### Computers connected before this version
+
+- Sync switched off stays off, and nothing is offered.
+- Sync on with quota sharing on is unchanged.
+- Sync on with quota sharing off keeps sending token totals only. Older versions stored the same value for "never asked" and "switched off", so BurnRings does not guess. It asks once, in **Settings › Sync & Privacy**. **Not now** is remembered.
+- Automatic publication keeps its setting.
 
 This path uses no private dashboard URL, view code, fleet secret, shared folders, or remote shell. Provider logins remain on their original devices. An online device cannot refresh an offline computer's account.
 
 ### What the cards mean
 
-- Quotas are hourly snapshots. The displayed time is the start of the sample's UTC hour. A reset that has passed, a sample at least 24 hours old, or a device absent from the last linked-device list suppresses the corresponding card or window. The collector keeps the most recent sample for each window.
+- Quotas are kept as one sample per UTC hour. The displayed time is when the service received the last change in that hour. For a server that does not report it, it is the start of the hour. A reset that has passed, a sample at least 24 hours old, or a device absent from the last linked-device list suppresses the corresponding card or window. The collector keeps the most recent sample for each window.
 - BurnRings compares quota snapshots on the receiving device. It can hide a likely duplicate when the primary local reading covers all active remote windows, the reset times agree and the remote hour is no newer. A weekly limit alone needs two distinct matching usage levels in different UTC hours in the current cycle. For paired rolling windows, both current percentages must match in the same hour and pool. Only nonzero, non-exhausted matches with sub-minute reset precision count. A drop across hours within a cycle prevents folding. A shared device label, provider or plan alone is insufficient.
 - This check is a heuristic. Sync does not send provider usernames. When a match is uncertain, a remote balance is present or the local source is unavailable, remote cards remain visible. Matching only changes the display. Hourly history stays separate and percentages are never added.
 - Only the **primary local account** for each provider is eligible for hourly Cloud Sync. Extra accounts and both slots of a split local/remote account stay out of these uploads, even if an extra account has `publish: true` for the separately configured hosted dashboard. Hosted dashboard publishing is unchanged.
@@ -25,6 +35,14 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 ### What happens on a quiet device
 
 After the first download, the collector checks for changes every 15 minutes.
+In between, every 5 minutes, it compares only this computer's quota readings
+with the last confirmation, without reading session logs. An unchanged
+reading contacts nobody. A changed one is sent and the other devices'
+changes are fetched along with it. Opening the Mac window, the menu bar
+popover or the notch panel, or waking the computer, also fetches changes, at
+most once a minute. A ring that changes on one computer is therefore usually
+sent within about 6 minutes and appears elsewhere when somebody looks, or
+within 15 minutes otherwise. Token totals leave at most every 15 minutes.
 A quiet check sends one authenticated pull. It skips the upload when its label,
 daily counters and shared hourly readings already match the last confirmation.
 It also skips automatic publication when the same account, period and token
@@ -60,7 +78,7 @@ is capped at 32 MiB. Other responses retain the 8 MiB limit.
 Check **Sync & Privacy → Linked devices**. Activity can reflect a quota
 update alone. The token date comes from uploaded daily counters. Update the
 sending device to a build with automatic Overview sync. Check that its
-Overview has usage from a supported primary tool and background sync is on.
+Overview has usage from a supported primary tool and that sync is not paused.
 A quota percentage alone cannot establish a token count. BurnBoard history
 can stay off. The receiving Mac picks up counters on its next sync.
 
@@ -78,7 +96,7 @@ A sync only raises the counts stored for a session. When this device counts less
 
 ## Privacy controls
 
-On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to cloud mode requires choosing these options again. The collector checks its policy before each request, including background jobs. Choosing a cloud provider can request available login methods before sign-in.
+On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to Cloud Sync while still signed in resumes sync and quota sharing if they were on. Automatic publication stays off until you choose it again. The collector checks its policy before each request, including background jobs. Choosing a cloud provider can request available login methods before sign-in.
 
 On the command line, `npx burnrings inspect-outbound` previews the next push from available data. Use `--json` to inspect each batch's size and row counts. The preview shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
 
@@ -91,7 +109,7 @@ Desktop sources set to **Off**, sources excluded via `USAGE_HUB_PROVIDERS`, and 
 
 ### Data sent to the service
 
-Usage pushes contain a device label on the first batch, sanitized daily counters and, if explicitly enabled, hourly quota or balance samples for the preceding 31 days. Each session is represented by an account-specific digest. The collector excludes prompts, transcript text, paths, raw session IDs and provider credentials from usage pushes. The Worker rejects unrecognized fields. Device labels and explicitly chosen handles are user-entered text. Avoid anything identifying. The service receives your IP address and can read the stored counters.
+Usage pushes contain a device label on the first batch, sanitized daily counters and, unless switched off, hourly quota or balance samples for the preceding 31 days. Each session is represented by an account-specific digest. The collector excludes prompts, transcript text, paths, raw session IDs and provider credentials from usage pushes. The Worker rejects unrecognized fields. The Mac app proposes the model, such as "Mac mini", as the device label, never the computer's own name. Labels and explicitly chosen handles can be edited text. Avoid anything identifying. The service receives your IP address and can read the stored counters.
 
 Sign-in has a separate data flow. GitHub and Google use a stable provider ID and may supply an avatar URL. Email sign-in sends the address to the Worker and mail service to deliver a code. New OAuth accounts and email accounts without an explicit handle receive a random `Ringer-` alias by default (`handle_custom = 0`) so profile names are never published without consent. After linking, owners can switch to their suggested account username, set a moderated custom display name, or revert to an anonymous alias via `PATCH /v1/auth/handle` (`POST /api/cloud-sync/handle` locally); all custom and account-name handles are checked against `league_words` and Open League uniqueness. Existing pre-upgrade OAuth accounts (`handle_custom = 0`) still upgrade old auto-generated handles on authenticated access. An existing Open League alias stays aligned with the account handle. Review any previously supplied email or recovery-code handle before publishing.
 
@@ -104,7 +122,7 @@ Sign-in has a separate data flow. GitHub and Google use a stable provider ID and
 | `sync_sessions` | `token_hash`, `account_id`, `device_id`, `created_at`, `expires_at`, `last_used_at` | Device bearer sessions stored **only** as SHA-256 digests. They end `90` days after the last use, see [How long a sign-in lasts](#how-long-a-sign-in-lasts). |
 | `sync_email_otps` | `email_hash`, `code_hash`, `code_salt`, `requested_handle`, `attempts`, `send_count`, `window_started_at`, `last_sent_at`, `created_at`, `expires_at` | Ephemeral 6-digit Email OTP challenges (`10`-minute TTL, max `5` attempts before lockout, per-email send rate limit). **Never stores plaintext email addresses or plaintext OTP codes.** |
 | `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code\|grok`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
-| `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Optional hourly downsampled quota/balance snapshots (`0 <= used_percent <= 100`; primary account only). |
+| `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Hourly downsampled quota/balance snapshots, unless switched off (`0 <= used_percent <= 100`; primary account only). |
 | `sync_partitions` | `account_id`, `kind`, `bucket`, `revision`, `rollup` | Migration 0003. One version per changed UTC date or hour. A daily rollup stores deduplicated source/model totals and device totals. Empty buckets let peers apply removals. Account deletion removes them. |
 
 The Worker also uses short-lived `sync_oauth_states` and `sync_oauth_handoffs` for single-use sign-in state and handoff codes. Expired sessions, OAuth state, handoffs and OTP challenges are pruned by the scheduled job. Expired device slots are reclaimed on relink.
@@ -167,6 +185,8 @@ Enabled automatically when `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are con
 4. `GET /v1/auth/github/start` generates a provider-scoped HMAC-signed single-use state token and redirects to GitHub requesting only `read:user` scope (loopback-only `callbackUrl` allowlist).
 5. `GET /v1/auth/github/callback` verifies and consumes the state token, exchanges the code, fetches the user's GitHub ID/login/avatar, upserts `sync_accounts(provider='github', provider_sub=...)`, and issues a 5-minute single-use handoff code (`aiud_gh_...`).
 6. The local collector or macOS app exchanges the handoff code via `POST /v1/auth/github/exchange` for a device session token.
+
+With a `callbackUrl`, step 5 redirects there with `code`, `handle` and `provider`. The Mac app uses the collector's own address, `http://127.0.0.1:<port>/api/cloud-sync/oauth/callback`, with a random `state` that is kept in memory, works once and expires after 10 minutes. The collector exchanges the code itself and redirects to a page without it. Google sign-in works the same way. A Worker without a callback, or an older collector, shows the code to paste.
 
 ### Google OAuth
 Enabled automatically when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are configured on the Worker:
@@ -282,7 +302,7 @@ Credentials and cached merged cloud rows are stored locally in `~/.usage-hub/clo
 
 All `/api/cloud-sync/*` endpoints enforce:
 - Loopback peer (`127.0.0.1` / `::1`) and loopback `Host` header
-- Loopback `Origin` allowlist + rejection of `Sec-Fetch-Site: cross-site`
+- Loopback `Origin` allowlist + rejection of `Sec-Fetch-Site: cross-site`. The exceptions are `oauth/callback` and `oauth/done`, and only for a whole-page `GET` navigation. Frames, images and scripts are refused
 - On every `POST`: exact same-origin **or** explicit `X-Usage-Hub-Local: sync` CSRF header
 - `GET /api/cloud-sync/status` **never** returns `sessionToken`, `recoveryCode`, email addresses, or OTP codes
 
@@ -290,22 +310,26 @@ All `/api/cloud-sync/*` endpoints enforce:
 
 | Method & Path | Request Body | Response |
 | --- | --- | --- |
-| `GET /api/cloud-sync/status` | — | `{ connected, enabled, origin, handle, provider, avatarUrl, deviceId, deviceLabel, cloudAllowed, autoSync, includeQuota, autoPublishLeaderboard, lastSyncAt, lastError, devices, mergedSummary }` |
+| `GET /api/cloud-sync/status` | — | `{ connected, enabled, origin, handle, provider, avatarUrl, deviceId, deviceLabel, cloudAllowed, autoSync, includeQuota, autoPublishLeaderboard, paused, quotaOffer, signInExpired, signIn, lastSyncAt, lastError, devices, mergedSummary }` |
 | `GET /api/cloud-sync/providers` | Optional `?origin=...` | `{ origin, recoveryCode, github, google, emailOtp, githubStartUrl, googleStartUrl }` (graceful offline fallback `{ recoveryCode: true, github: false, google: false, emailOtp: false }`) |
 | `GET /api/cloud-sync/merged` | Optional `?includeQuota=1` | `{ version: 1, partial: false, rows, summary, connected, devices, quotaHourly? }` |
 | `POST /api/cloud-sync/register` | `{ handle, deviceLabel?, origin? }` | `201 { ok: true, status, recoveryCode }` |
 | `POST /api/cloud-sync/link` | `{ handle, recoveryCode, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
 | `POST /api/cloud-sync/github/exchange` | `{ handoffCode, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
 | `POST /api/cloud-sync/google/exchange` | `{ handoffCode, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
+| `POST /api/cloud-sync/oauth/start` | `{ provider, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, url, expiresInSeconds }`. Open `url`, then watch `signIn` and `connected` in the status |
+| `POST /api/cloud-sync/oauth/cancel` | `{}` | `200 { ok: true }` |
+| `GET /api/cloud-sync/oauth/callback` | `?state&code&provider` from the browser | `303` to `oauth/done` |
 | `POST /api/cloud-sync/email/start` | `{ email, handle?, origin? }` | `200 { ok: true, expiresInSeconds: 600, maskedEmail }` |
 | `POST /api/cloud-sync/email/verify` | `{ email, code, handle?, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
 | `POST /api/cloud-sync/sync` | `{ publishLeaderboard?, periods?, rooms?, includeDaily?, includeQuota? }` | `200 { ok: true, status, push, pull, publish }` |
 | `POST /api/cloud-sync/replace` | `{ replace?, expectedTokens? }` | `200 { ok: true, replaced, cloud, local, status, push?, publish? }`. Only compares both totals unless `replace` is `true`. Then `expectedTokens` is the local total the user agreed to, and a lower one is refused |
+| `POST /api/cloud-sync/refresh` | `{}` | `200 { ok, status, skipped?, reason? }`. At most one a minute, none while paused |
 | `POST /api/cloud-sync/settings` | `{ autoSync?, autoPublishLeaderboard?, includeQuota?, deviceLabel? }` | `200 { ok: true, status }` |
 | `POST /api/cloud-sync/disconnect` | `{ deleteCloudAccount? }` | `200 { ok: true, deletedCloudAccount, status }` |
 
 ### Quota controls
 
-The persisted setting `includeQuota` defaults to false on a new connection. A manual sync can explicitly override it for that request. False skips the local quota read and both quota upload and download. A link or sign-in request may ask for an initial download without enabling future uploads. The local merged endpoint returns its cached quota rows only in cloud mode when the persisted option is on and the caller requests them.
+The persisted setting `includeQuota` is on for a new connection unless the sign-in request says `includeQuota: false`. Signing in again to the same account keeps this computer's settings. A manual sync can explicitly override it for that request. False skips the local quota read and both quota upload and download. The local merged endpoint returns its cached quota rows only in cloud mode when the persisted option is on and the caller requests them.
 
-For implementation and tests, see [the collector client](../collector/cloud-sync.mjs), [the server](../collector/server.mjs), [the Worker](../league/sync.mjs), [the D1 migration tests](../tests/league-sync-worker.test.mjs) and [the two-collector test](../tests/cloud-sync.test.mjs).
+For implementation and tests, see [the collector client](../collector/cloud-sync.mjs), [the server](../collector/server.mjs), [the Worker](../league/sync.mjs), [the D1 migration tests](../tests/league-sync-worker.test.mjs) and [the sign-in and two-collector tests](../tests/sync-on-sign-in.test.mjs).
