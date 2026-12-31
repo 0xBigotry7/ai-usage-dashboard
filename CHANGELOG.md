@@ -44,6 +44,9 @@ the version links below resolve once their tags are pushed.
   icons are grey, and the open page stands out. Every page is where it was. A
   narrow sidebar, and one with icons alone, has the sign of a low plan on its
   icon.
+- A device stays signed in to the sync service while it is used. The sign-in
+  ends after 90 days without use. It used to end 90 days after signing in, used
+  or not. This needs the new Worker and an app that reads the new date.
 - The privacy notice of the sync service says that quota percentages, prepaid
   balances and reset times are stored unless you turn that off.
 
