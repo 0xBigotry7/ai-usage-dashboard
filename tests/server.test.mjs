@@ -381,7 +381,8 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
   // this time was not waiting for one.
   const shown = async (count) => {
     for (const deadline = Date.now() + 15_000; ;) {
-      const ids = JSON.parse((await ask("/api/usage")).text).providers.map(({ id }) => id);
+      const cards = JSON.parse((await ask("/api/usage")).text).providers;
+      const ids = cards.filter(({ state }) => state !== "waiting").map(({ id }) => id);
       if (ids.length >= count || Date.now() > deadline) return ids;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -391,6 +392,11 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
   // deadline. Reading it does not commit a partial sample to history.
   const early = JSON.parse((await ask("/api/usage")).text);
   assert.equal(early.generatedAt, null);
+  // The slow one is seen to be on its way, and is no reading yet.
+  const awaited = early.providers.find(({ id }) => id === "antigravity");
+  assert.equal(awaited.state, "waiting");
+  assert.deepEqual(awaited.windows, []);
+  assert.deepEqual(JSON.parse((await ask("/api/history?provider=antigravity")).text).points, []);
   assert.deepEqual(JSON.parse((await ask("/api/history?provider=muse")).text).points, []);
   for (let i = 0; i < 3; i++) {
     assert.equal(JSON.parse((await ask("/api/usage")).text).collector.initializing, true);

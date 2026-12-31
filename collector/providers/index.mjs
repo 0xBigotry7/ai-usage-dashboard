@@ -3,12 +3,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defaultAgyQuotaPath } from "../agy-statusline.mjs";
 import { antigravityConversationsDir, kimiSessionsDir } from "../local-token-logs.mjs";
-import { claudeProjectsDir } from "../claude-session-log.mjs";
 import { claudeSignInDir } from "../claude-cli-usage.mjs";
 import { collectAlibabaUsage, isAlibabaConfigured } from "./alibaba.mjs";
 import { collectAntigravityUsage } from "./antigravity.mjs";
 import {
   claudeAccountUsageEnabled,
+  claudeFound,
   collectClaudeCodeUsage,
   collectClaudeFableUsage,
   fableFromClaude,
@@ -37,6 +37,7 @@ import { collectOpenCodeGoUsage } from "./opencode-go.mjs";
 import { collectRelayUsage, isRelayConfigured } from "./relay.mjs";
 import { collectVolcengineUsage, isVolcengineConfigured } from "./volcengine.mjs";
 import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
+import { wasDiscovered } from "../discovery.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
@@ -112,7 +113,7 @@ export const providerAdapters = [
     configured: (env) =>
       Boolean(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim()) ||
       claudeAccountUsageEnabled(env) ||
-      existsSync(claudeProjectsDir(env)),
+      claudeFound(env),
     collect: collectClaudeCodeUsage,
   },
   {
@@ -338,6 +339,23 @@ export function awaitingLocalReading(id) {
   return order.includes(id) && !shown.has(id);
 }
 
+// A card for every source that is being read for the first time, so that a
+// slow one is seen to be on its way. For loopback clients only, like the
+// preview below: history, exports and uploads never contain it.
+export function firstReadings(desktop) {
+  return order.filter(id => !shown.has(id)).flatMap(id => {
+    const adapter = providerAdapters.find(entry => entry.id === id);
+    if (!adapter || adapter.logsOnly || accountOwner(id) !== id || desktop?.sources?.[id]?.mode === "off") return [];
+    const card = {
+      id, name: adapter.name, shortName: adapter.shortName ?? id.slice(0, 2).toUpperCase(),
+      accent: adapter.accent ?? "#888888", state: "waiting", updatedAt: null, windows: [],
+      source: "First reading", sourceKind: "first_reading", balance: null, plan: null,
+      message: "Taking the first reading…", tokenUsage: null, tokenEstimates: [],
+    };
+    return [extraAccounts(id, desktop).length ? withAccount(card, 1, defaultAlias(id, desktop)) : card];
+  });
+}
+
 // Whether a source is read, by its own switch, the lists above or an
 // extra account, which is read even when the default one is not there.
 export function isCollected(id, desktop, env = process.env) {
@@ -513,7 +531,12 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       delete clock.pendingQuota;
     }
     // Filter at publication, after OpenCode Go can use the same log reading.
-    shown.set(clockId, implicit.has(clockId) ? cards.filter(card => !card[EMPTY_LOCAL_READING]) : cards);
+    // A key that was found and is refused mostly means a plan that has ended.
+    // Nobody asked for that card, so it is not shown as something to repair.
+    shown.set(clockId, implicit.has(clockId)
+      ? cards.filter(card => !card[EMPTY_LOCAL_READING] &&
+        !(clockId === "opencode-go" && card.state === "auth_error" && wasDiscovered(env, "OPENCODE_GO_API_KEY")))
+      : cards);
     options.onProgress?.();
   }));
   const providers = shownLocalProviders();

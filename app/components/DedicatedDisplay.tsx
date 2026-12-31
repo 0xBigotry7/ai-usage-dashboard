@@ -236,9 +236,11 @@ export function DedicatedDisplay({
               {problem
                 ? problem.title
                 : !data?.generatedAt
-                  ? hosted
-                    ? "Waiting for data"
-                    : "Waiting for collector"
+                  ? displayProviders.length
+                    ? "Taking the first readings…"
+                    : hosted
+                      ? "Waiting for data"
+                      : "Waiting for collector"
                   : !displayProviders.length
                     ? "Nothing to show"
                     : health.stale || health.unavailable
@@ -339,7 +341,9 @@ export function DedicatedDisplay({
             ? `${hosted ? "Last upload" : "Collector checked"} ${formatAge(data.generatedAt, now)}`
             : hosted
               ? "Waiting for the first upload"
-              : "Connecting to local collector"}
+              : data
+                ? "Connected to local collector"
+                : "Connecting to local collector"}
         </span>
         {pageCount > 1 ? (
           <div

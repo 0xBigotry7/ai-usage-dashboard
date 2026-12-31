@@ -38,7 +38,7 @@ function claudeConfigDir(env) {
 
 // Claude Code keeps ~/.claude.json next to the config directory by default,
 // and inside CLAUDE_CONFIG_DIR when that is set.
-function claudeAccountFile(env) {
+export function claudeAccountFile(env) {
   return env.CLAUDE_CONFIG_DIR?.trim()
     ? join(env.CLAUDE_CONFIG_DIR.trim(), ".claude.json")
     : join(env.HOME || homedir(), ".claude.json");

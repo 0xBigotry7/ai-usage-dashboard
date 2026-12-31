@@ -57,6 +57,9 @@ export const OverviewStrip = memo(function OverviewStrip({
   }, [now, resets, providers]);
 
   const waiting = !data || data.collector.state === "starting";
+  // The collector answered, and its first round is still under way. After a
+  // restart the old cards stay, with the time they were read.
+  const firstRound = waiting && data?.generatedAt === null && providers.length > 0;
   const troubled = health.stale > 0 || health.unavailable > 0 || riskCount > 0;
   // Each count is its own fact: one source that cannot be read must not hide
   // two that are about to run out.
@@ -65,9 +68,11 @@ export const OverviewStrip = memo(function OverviewStrip({
   const headline = failure
     ? describeLoadFailure(failure, hosted).title
     : waiting
-      ? hosted
-        ? "Waiting for data"
-        : "Waiting for collector"
+      ? firstRound
+        ? "Taking the first readings…"
+        : hosted
+          ? "Waiting for data"
+          : "Waiting for collector"
       : troubled
         ? [health.text, riskCount ? `${riskCount} low on quota` : ""]
             .filter(Boolean)
@@ -117,7 +122,7 @@ export const OverviewStrip = memo(function OverviewStrip({
       <div className="overview-strip__reset">
         <span className="eyebrow">{hosted ? "Last upload" : "Collector checked"}</span>
         <div className="overview-strip__figure">
-          <strong>{formatUpdated(data?.generatedAt || null)}</strong>
+          <strong>{firstRound ? "reading now" : formatUpdated(data?.generatedAt || null)}</strong>
           {snapshotOld ? (
             <small className="overview-strip__old">
               {formatAge(data?.generatedAt || null, now)}

@@ -99,6 +99,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
     provider.billing === "prepaid" || !windows.length ? provider.balance : null;
   // One word for the tile, worst news first.
   const [state, tone] =
+    provider.state === "waiting" ? ["READING", "manual"] :
     health === "unavailable"
       ? ["UNAVAILABLE", "danger"]
       : health === "stale"
@@ -187,7 +188,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
         </div>
       ) : (
         <div className="display-no-metric">
-          <strong>{providerStateLabel(provider, now)}</strong>
+          <strong>{provider.state === "waiting" ? "—" : providerStateLabel(provider, now)}</strong>
           <span>
             {provider.message || "No displayable metrics from this source"}
           </span>
@@ -216,7 +217,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
           {/* Which period the token figures cover: the collector falls back
               from today to the week, and the number jumps with it. */}
           {models.length && usage ? <b>{tokenPeriodLabel(usage)}</b> : null}
-          {formatAge(provider.updatedAt, now)}
+          {provider.state === "waiting" ? null : formatAge(provider.updatedAt, now)}
         </span>
       </footer>
     </article>

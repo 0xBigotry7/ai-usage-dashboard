@@ -1,0 +1,414 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { runDoctor } from "../bin/doctor.mjs";
+import { readClaudeSavedUsage } from "../collector/claude-saved-usage.mjs";
+import { collectLocalProviders } from "../collector/providers/index.mjs";
+import { collectGrokUsage } from "../collector/providers/grok.mjs";
+import { collectKimiUsage } from "../collector/providers/kimi.mjs";
+import { findTools, wasDiscovered, withDiscovered } from "../collector/discovery.mjs";
+import { describeSources } from "../collector/source-inventory.mjs";
+
+const skip = process.platform === "win32";
+const server = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
+const vendors = new URL("./mock-vendors.mjs", import.meta.url).href;
+// None of this test may see a program that is really installed here.
+const alone = { system: [] };
+const PATH = "/usr/bin:/bin";
+const SECRETS = {
+  codex: "synthetic-codex-access", codexRefresh: "synthetic-codex-refresh",
+  kimi: "synthetic-kimi-access", kimiRefresh: "synthetic-kimi-refresh",
+  go: "synthetic-go-key", grok: "synthetic-grok-access", claude: "synthetic-claude-access",
+};
+
+async function home(t) {
+  const folder = await mkdtemp(join(tmpdir(), "burnrings-first-run-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  return folder;
+}
+
+async function put(path, content, mode = 0o600) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, typeof content === "string" ? content : JSON.stringify(content), { mode });
+  return path;
+}
+
+const savedUsage = (now, extra = {}) => ({
+  fetchedAtMs: now - 60_000, accountUuid: "synthetic-account",
+  utilization: {
+    five_hour: { utilization: 22, resets_at: new Date(now + 2 * 3600_000).toISOString() },
+    seven_day: { utilization: 41, resets_at: new Date(now + 90 * 3600_000).toISOString() },
+    limits: [{ kind: "weekly_scoped", percent: 63, resets_at: new Date(now + 90 * 3600_000).toISOString(),
+      scope: { model: { display_name: "Fable" } } }],
+  },
+  ...extra,
+});
+
+// A Mac on which every tool was installed and signed in, before BurnRings.
+async function furnished(HOME, { slow = 0 } = {}) {
+  const now = Date.now();
+  const calls = join(HOME, "calls");
+  await put(join(HOME, ".claude.json"), {
+    oauthAccount: { accountUuid: "synthetic-account" }, cachedUsageUtilization: savedUsage(now),
+  });
+  await put(join(HOME, ".claude/.credentials.json"), { claudeAiOauth: { accessToken: SECRETS.claude, expiresAt: now + 3600_000 } });
+  // Must stay untouched: asking it can renew the user's sign-in.
+  await put(join(HOME, ".local/bin/claude"), `#!/bin/sh\necho "claude $*" >> "${calls}"\n`, 0o755);
+  await put(join(HOME, ".codex/auth.json"), { tokens: { access_token: SECRETS.codex, refresh_token: SECRETS.codexRefresh, account_id: "synthetic" } });
+  await put(join(HOME, ".kimi-code/credentials/kimi-code.json"),
+    { access_token: SECRETS.kimi, refresh_token: SECRETS.kimiRefresh, expires_at: now / 1000 + 3600 });
+  await put(join(HOME, ".local/share/opencode/auth.json"), { "opencode-go": { type: "api", key: SECRETS.go } });
+  await put(join(HOME, ".gemini/antigravity-cli/settings.json"), {});
+  await put(join(HOME, ".local/bin/agy"), `#!/bin/sh
+echo "agy $*" >> "${calls}"
+env >> "${calls}.env"
+sleep ${slow}
+printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t${new Date(now + 50 * 3600_000).toISOString()}\\n'
+`, 0o755);
+  await put(join(HOME, ".grok/auth.json"), { token: SECRETS.grok });
+  await put(join(HOME, ".grok/bin/grok"), `#!/bin/sh
+echo "grok $*" >> "${calls}"
+env >> "${calls}.env"
+read line; echo '{"id":1,"result":{}}'
+read line; echo "$line" >> "${calls}"
+echo '{"id":2,"result":{"config":{"creditUsagePercent":30,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"${new Date(now - 86_400_000).toISOString()}","end":"${new Date(now + 6 * 86_400_000).toISOString()}"}}}}'
+`, 0o755);
+  return { calls };
+}
+
+async function freePort() {
+  const probe = createServer();
+  await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address();
+  await new Promise(resolve => probe.close(resolve));
+  return port;
+}
+
+async function start(t, HOME, env = {}) {
+  const port = await freePort();
+  const requests = join(HOME, "requests");
+  await writeFile(requests, "");
+  const child = spawn(process.execPath, ["--import", vendors, server], {
+    env: { HOME, PATH, USAGE_HUB_PORT: String(port), TEST_REQUESTS: requests, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", text => { log += text; });
+  const stop = async () => {
+    if (child.exitCode !== null || child.signalCode) return;
+    child.kill("SIGTERM");
+    const hard = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    await once(child, "exit");
+    clearTimeout(hard);
+  };
+  t.after(stop);
+  const ask = async path => (await fetch(`http://127.0.0.1:${port}${path}`)).json();
+  // Resolves once `done` holds for the cards; gives the time it took.
+  const until = async done => {
+    const started = Date.now();
+    for (;;) {
+      const cards = await ask("/api/usage").then(({ providers }) => providers, () => []);
+      if (done(cards)) return { cards, ms: Date.now() - started };
+      if (Date.now() - started > 20_000) {
+        assert.fail(`still waiting: ${JSON.stringify(cards.map(({ id, state, message }) => ({ id, state, message })))}\n${log}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  return { ask, until, stop, port, log: () => log,
+    requests: async () => (await readFile(requests, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) };
+}
+
+const ringed = card => card.state === "ready" && card.windows.some(window => Number.isFinite(window.usedPercent));
+const EVERY_RING = ["antigravity", "claude", "claude-fable", "codex", "grok", "kimi", "opencode-go"];
+
+test("the first start on a furnished Mac shows a ring for every signed-in tool, with nothing set up", { skip }, async t => {
+  const HOME = await home(t);
+  const { calls } = await furnished(HOME);
+  const files = [".claude.json", ".claude/.credentials.json", ".codex/auth.json", ".kimi-code/credentials/kimi-code.json",
+    ".local/share/opencode/auth.json", ".grok/auth.json"].map(path => join(HOME, path));
+  const before = await Promise.all(files.map(async path => [await readFile(path, "utf8"), (await stat(path)).mtimeMs]));
+
+  const run = await start(t, HOME);
+  const first = await run.until(cards => cards.some(ringed));
+  const all = await run.until(cards => EVERY_RING.every(id => cards.some(card => card.id === id && ringed(card))));
+  t.diagnostic(`first ring after ${first.ms} ms, all ${EVERY_RING.length} after ${first.ms + all.ms} ms (fake tools and vendors)`);
+  const used = id => all.cards.find(card => card.id === id).windows.find(window => window.id === "weekly")?.usedPercent;
+  assert.deepEqual(["claude", "claude-fable", "codex", "grok", "kimi", "opencode-go"].map(used), [41, 63, 34, 30, 45, 21]);
+  assert.equal(all.cards.find(card => card.id === "claude").sourceKind, "local_cache");
+
+  const sources = await run.ask("/api/sources");
+  const snapshot = await run.ask("/api/usage");
+  await run.stop();
+
+  // Each token reached its own vendor, once per question, and nobody else.
+  const requests = await run.requests();
+  assert.deepEqual([...new Set(requests.map(({ to }) => to))].sort(), [
+    "api.kimi.com/coding/v1/usages", "chatgpt.com/backend-api/wham/usage", "opencode.ai/inference/go/v1/usage",
+  ]);
+  const owner = { [SECRETS.codex]: "chatgpt.com", [SECRETS.kimi]: "api.kimi.com", [SECRETS.go]: "opencode.ai" };
+  for (const { to, method, sent, body } of requests) {
+    assert.equal(method, "GET");
+    assert.equal(body, null);
+    for (const secret of Object.values(SECRETS)) {
+      assert.equal(sent.includes(secret), Boolean(owner[secret] && to.startsWith(owner[secret])), `${secret} at ${to}`);
+    }
+  }
+  // Nothing was renewed or rewritten.
+  const after = await Promise.all(files.map(async path => [await readFile(path, "utf8"), (await stat(path)).mtimeMs]));
+  assert.deepEqual(after, before);
+  // The tools got one fixed question each and no key. Claude was not started.
+  const asked = await readFile(calls, "utf8");
+  assert.match(asked, /^agy usage$/m);
+  assert.match(asked, /^grok --no-auto-update agent stdio$/m);
+  assert.doesNotMatch(asked, /claude|session\/|prompt|--version|update --check/);
+  // Not in what tools inherit, the log, the answers, or anything BurnRings keeps.
+  const kept = await Promise.all((await readdir(join(HOME, ".usage-hub"), { recursive: true, withFileTypes: true }))
+    .filter(entry => entry.isFile()).map(entry => readFile(join(entry.parentPath, entry.name), "latin1")));
+  assert.ok(kept.length);
+  for (const text of [await readFile(`${calls}.env`, "utf8"), run.log(), JSON.stringify(sources), JSON.stringify(snapshot), ...kept]) {
+    for (const secret of Object.values(SECRETS)) assert.ok(!text.includes(secret), "a token was kept or shown");
+  }
+});
+
+test("a slow tool shows that its first reading is on its way, without holding the others back", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME, { slow: 3 });
+  const run = await start(t, HOME);
+  const { cards } = await run.until(list => list.some(ringed));
+  const slow = cards.find(card => card.id === "antigravity");
+  assert.equal(slow.state, "waiting");
+  assert.equal(slow.message, "Taking the first reading…");
+  const done = await run.until(list => list.some(card => card.id === "antigravity" && ringed(card)));
+  assert.ok(!done.cards.some(card => card.state === "waiting"));
+});
+
+test("a source that was switched off stays off, and Local Only looks for nothing", { skip }, async t => {
+  for (const [name, setUp, env] of [
+    ["app switches", HOME => put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1,
+      sources: Object.fromEntries(["antigravity", "grok", "kimi", "codex", "opencode-go"].map(id => [id, { mode: "off" }])) })],
+    ["disabled list", () => {}, { USAGE_HUB_DISABLE_PROVIDERS: "antigravity,grok,kimi,codex,opencode-go" }],
+    ["passive reading", HOME => put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1,
+      sources: { ...Object.fromEntries(["antigravity", "grok", "kimi", "codex"].map(id => [id, { method: "passive" }])), "opencode-go": { mode: "off" } } })],
+    ["Local Only", HOME => put(join(HOME, ".usage-hub/network-policy.json"), { version: 1, mode: "localOnly", vendors: false })],
+    ["queries off", HOME => put(join(HOME, ".usage-hub/network-policy.json"), { version: 1, mode: "localAndFeeds", vendors: false })],
+    ["app without a choice", () => {}, { USAGE_HUB_DESKTOP: "1" }],
+  ]) {
+    await t.test(name, async t => {
+      const HOME = await home(t);
+      const { calls } = await furnished(HOME);
+      await setUp(HOME);
+      const run = await start(t, HOME, env);
+      // Claude's saved figures are on this disk, so its ring is there in every case.
+      await run.until(cards => cards.some(card => card.id === "claude" && ringed(card)));
+      await new Promise(resolve => setTimeout(resolve, 1_000));
+      const { providers } = await run.ask("/api/usage");
+      assert.deepEqual(providers.filter(ringed).map(card => card.id).filter(id => id !== "claude-fable"), ["claude"]);
+      await run.stop();
+      assert.deepEqual(await run.requests(), []);
+      await assert.rejects(readFile(calls), { code: "ENOENT" });
+    });
+  }
+});
+
+test("switching discovery off leaves only what was set by hand", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const env = { HOME, PATH, USAGE_HUB_AUTO_DISCOVERY: "0" };
+  assert.equal(await withDiscovered(env, alone), env);
+  const mine = await withDiscovered({ HOME, PATH, USAGE_HUB_GROK_BIN: "/mine/grok", OPENCODE_GO_API_KEY: "mine" }, alone);
+  assert.equal(mine.USAGE_HUB_GROK_BIN, "/mine/grok");
+  assert.equal(mine.OPENCODE_GO_API_KEY, "mine");
+  assert.equal(wasDiscovered(mine, "USAGE_HUB_GROK_BIN"), false);
+  assert.equal(mine.USAGE_HUB_AGY_BIN, join(HOME, ".local/bin/agy"));
+});
+
+test("only the vendor's own program counts, and only after it was signed in", { skip }, async t => {
+  const HOME = await home(t);
+  const env = { HOME, PATH: `${join(HOME, "bin")}:${PATH}` };
+  const program = "#!/bin/sh\n";
+  // Another project's "grok", and a wrapper of the user's own.
+  await put(join(HOME, "lib/node_modules/some-grok-cli/grok"), program, 0o755);
+  await mkdir(join(HOME, "bin"));
+  await symlink(join(HOME, "lib/node_modules/some-grok-cli/grok"), join(HOME, "bin/grok"));
+  await put(join(HOME, "bin/agy"), program, 0o755);
+  await put(join(HOME, ".grok/auth.json"), {});
+  assert.deepEqual(findTools(env, alone), []);
+
+  const grok = await put(join(HOME, ".grok/downloads/grok-1"), program, 0o755);
+  await mkdir(join(HOME, ".local/bin"), { recursive: true });
+  await symlink(grok, join(HOME, ".local/bin/grok"));
+  const agy = await put(join(HOME, ".local/bin/agy"), program, 0o755);
+  assert.deepEqual(findTools(env, alone).map(({ id, used }) => [id, used]), [["antigravity", false], ["grok", true]]);
+  const found = await withDiscovered(env, alone);
+  assert.equal(found.USAGE_HUB_GROK_BIN, join(HOME, ".local/bin/grok"));
+  assert.equal(found.USAGE_HUB_AGY_BIN, undefined, "agy was never signed in, so it is not started");
+  await chmod(agy, 0o600);
+  assert.deepEqual(findTools(env, alone).map(({ id }) => id), ["grok"]);
+
+  // agy's installer can be told another folder. In a shared one, only a
+  // compiled program is the vendor's; a script is somebody's wrapper.
+  const shared = join(HOME, "shared/bin");
+  await put(join(shared, "agy"), program, 0o755);
+  const agyIn = () => findTools(env, { system: [shared] }).find(({ id }) => id === "antigravity")?.path;
+  assert.equal(agyIn(), undefined);
+  await writeFile(join(shared, "agy"), Buffer.from("cffaedfe0c000001", "hex"));
+  assert.equal(agyIn(), join(shared, "agy"));
+
+  // Even its version is not asked for: it is started for its quota alone.
+  const started = [];
+  const sources = await describeSources({}, found, { ask: async path => { started.push(path); return "1.0.0"; } });
+  const field = sources.find(({ id }) => id === "grok").fields.find(({ key }) => key === "USAGE_HUB_GROK_BIN");
+  assert.deepEqual([field.set, field.from], [true, "auto"]);
+  assert.deepEqual(started, []);
+});
+
+test("the OpenCode Go key comes from OpenCode's own store, and an account sign-in is left alone", async t => {
+  const HOME = await home(t);
+  const folder = join(HOME, ".local/share/opencode");
+  const key = async () => (await withDiscovered({ HOME, PATH }, alone)).OPENCODE_GO_API_KEY;
+  await put(join(folder, "auth.json"), { "opencode-go": { type: "api", key: " old-key " }, openai: { type: "oauth", access: "no" } });
+  assert.equal(await key(), "old-key");
+  const db = new DatabaseSync(join(folder, "opencode.db"));
+  t.after(() => db.close());
+  assert.equal(await key(), "old-key", "a database from before the table");
+  db.exec("CREATE TABLE credential (id TEXT, integration_id TEXT, label TEXT, value TEXT, active INTEGER, time_updated INTEGER)");
+  assert.equal(await key(), undefined, "signed out since");
+  const add = db.prepare("INSERT INTO credential VALUES (?, ?, '', ?, ?, ?)");
+  add.run("a", "opencode-go", JSON.stringify({ type: "key", key: "unused" }), 0, 9);
+  add.run("b", "opencode-go", JSON.stringify({ type: "key", key: "chosen" }), 1, 1);
+  add.run("c", "openai", JSON.stringify({ type: "key", key: "another vendor's" }), 1, 1);
+  assert.equal(await key(), "chosen");
+  db.exec("UPDATE credential SET value = '{\"type\":\"oauth\",\"access\":\"no\"}'");
+  assert.equal(await key(), undefined);
+});
+
+test("a found key that is refused leaves no broken card behind", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const run = await start(t, HOME, { TEST_REFUSE: "opencode.ai" });
+  await run.until(cards => ["antigravity", "grok"].every(id => cards.some(card => card.id === id && ringed(card))) &&
+    !cards.some(card => card.state === "waiting"));
+  assert.equal((await run.ask("/api/usage")).providers.some(card => card.id === "opencode-go"), false);
+});
+
+test("Claude's saved figures count only for the signed-in account and the running window", async t => {
+  const HOME = await home(t);
+  const now = Date.now();
+  let turn = 0;
+  const read = async (account, at = now) => {
+    // A new size each time, as the file's date may not move between two writes.
+    await put(join(HOME, ".claude.json"), { ...account, padding: "x".repeat(++turn) });
+    return readClaudeSavedUsage({ HOME }, at);
+  };
+  const oauthAccount = { accountUuid: "synthetic-account" };
+  const good = { oauthAccount, cachedUsageUtilization: savedUsage(now) };
+  const reading = await read(good);
+  assert.equal(reading.fetchedAt, new Date(now - 60_000).toISOString());
+  assert.deepEqual(reading.windows.map(({ id, usedPercent }) => [id, usedPercent]), [["five_hour", 22], ["weekly", 41]]);
+  assert.deepEqual((await read(good, now + 3 * 3600_000)).windows.map(({ id }) => id), ["weekly"]);
+  assert.equal(await read(good, now + 91 * 3600_000), null);
+  assert.equal(await read({ ...good, oauthAccount: { accountUuid: "someone-else" } }), null);
+  assert.equal(await read({ cachedUsageUtilization: savedUsage(now) }), null, "signed out");
+  for (const damaged of [null, 1, "x", [], {}, { fetchedAtMs: "soon" }, savedUsage(now, { fetchedAtMs: now + 60_000 }),
+    savedUsage(now, { utilization: null }), savedUsage(now, { utilization: { five_hour: { utilization: "9" } } })]) {
+    assert.doesNotThrow(() => JSON.stringify(damaged));
+    const result = await read({ oauthAccount, cachedUsageUtilization: damaged });
+    assert.ok(result === null || result.windows.every(({ usedPercent }) => Number.isFinite(usedPercent)));
+  }
+  assert.equal((await read({ oauthAccount, cachedUsageUtilization: savedUsage(now) })).windows.length, 2);
+  await writeFile(join(HOME, ".claude.json"), '{"half":');
+  assert.equal((await readClaudeSavedUsage({ HOME }, now)).windows.length, 2, "caught half-written");
+});
+
+test("Claude with logs but no saved figures says what brings the ring", async t => {
+  const HOME = await home(t);
+  await collectLocalProviders({ HOME }, { quiet: true, limitProviders: [] });
+  await put(join(HOME, ".claude/projects/p/s.jsonl"), JSON.stringify({
+    type: "assistant", uuid: "a", requestId: "r", timestamp: new Date(Date.now() - 1000).toISOString(),
+    message: { role: "assistant", model: "claude-test", usage: { input_tokens: 5, output_tokens: 1 } },
+  }) + "\n");
+  const [card] = await collectLocalProviders({ HOME }, { quiet: true, limitProviders: ["claude"] });
+  assert.equal(card.tokenUsage.totalTokens, 6);
+  assert.match(card.message, /Open \/usage once in Claude Code/);
+});
+
+test("the Kimi sign-in goes to Kimi's own addresses only", async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const asked = [];
+  globalThis.fetch = async url => { asked.push(new URL(url).hostname); return Response.json({ usages: {} }); };
+  for (const base of ["https://gateway.example", "https://kimi.com.example", "https://notkimi.com"]) {
+    const card = await collectKimiUsage({ HOME, KIMI_CODE_BASE_URL: base });
+    assert.equal(card.state, "needs_configuration");
+    assert.match(card.message, /not a Kimi address/);
+  }
+  assert.deepEqual(asked, []);
+  await collectKimiUsage({ HOME, KIMI_CODE_BASE_URL: "https://api.kimi.ai" });
+  await collectKimiUsage({ HOME, KIMI_CODE_BASE_URL: "https://gateway.example", KIMI_CODE_API_KEY: "made-for-it" });
+  assert.deepEqual(asked, ["api.kimi.ai", "gateway.example"]);
+});
+
+test("a Grok version without the no-update option is asked the older way", { skip }, async t => {
+  const HOME = await home(t);
+  const { calls } = await furnished(HOME);
+  const bin = join(HOME, ".grok/bin/grok");
+  const now = await readFile(bin, "utf8");
+  await writeFile(bin, now.replace("read line;", `case "$1" in --*) echo "error: unexpected argument '$1' found" >&2; exit 2;; esac\nread line;`));
+  const card = await collectGrokUsage({ HOME, PATH, USAGE_HUB_GROK_BIN: bin });
+  assert.equal(card.state, "ready", card.message);
+  assert.deepEqual((await readFile(calls, "utf8")).match(/^grok .*$/gm), ["grok --no-auto-update agent stdio", "grok agent stdio"]);
+});
+
+test("doctor is only content once every tool it finds has a ring", { skip }, async t => {
+  const HOME = await home(t);
+  const doctor = async cards => (await runDoctor({
+    env: { PATH }, homeDir: HOME, platform: "linux",
+    fetchImpl: async url => {
+      if (!cards) throw new Error("offline");
+      return Response.json(String(url).endsWith("/healthz") ? { ok: true } : { providers: cards });
+    },
+    probePortImpl: async () => false,
+  })).checks;
+  const sources = checks => checks.find(({ id }) => id === "sources");
+  await mkdir(join(HOME, ".claude"), { recursive: true });
+  let checks = await doctor(null);
+  assert.equal(sources(checks).status, "warn");
+  assert.match(checks.find(({ id }) => id === "ring-claude").fix, /\/usage/);
+
+  await furnished(HOME);
+  assert.equal(sources(await doctor(null)).status, "info", "not running: nothing is known yet");
+  const ready = id => ({ id, state: "ready", windows: [{ id: "weekly", usedPercent: 1 }] });
+  const ids = ["codex", "claude", "antigravity", "grok", "kimi", "opencode-go"];
+  assert.equal(sources(await doctor(ids.map(ready))).status, "ok");
+  checks = await doctor([...ids.slice(0, 3).map(ready), { id: "grok", state: "auth_error", windows: [], message: "Grok Build is not signed in." }, ready("kimi"), ready("opencode-go")]);
+  assert.equal(sources(checks).status, "warn");
+  assert.deepEqual(checks.filter(({ id }) => id.startsWith("ring-")).map(({ id, summary, fix }) => [id, summary, fix]),
+    [["ring-grok", "Grok Build is not signed in.", "grok login"]]);
+  // What stands in the way is named: a setting before a sign-in.
+  const grokMissing = [...ids.filter(id => id !== "grok").map(ready),
+    { id: "grok", state: "needs_configuration", windows: [], message: "Waiting for a local quota reading. Active queries are off." }];
+  const fix = async () => (await doctor(grokMissing)).find(({ id }) => id === "ring-grok").fix;
+  const policy = await put(join(HOME, ".usage-hub/network-policy.json"), { version: 1, mode: "localOnly", vendors: false });
+  assert.match(await fix(), /Allow provider queries/);
+  await rm(policy);
+  await put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1, sources: { grok: { method: "passive" } } });
+  assert.match(await fix(), /collection method/);
+  // Switched off on purpose is not a fault.
+  await rm(join(HOME, ".usage-hub/desktop-connections.json"));
+  await put(join(HOME, ".usage-hub/env"), "USAGE_HUB_DISABLE_PROVIDERS=grok\n");
+  assert.equal(sources(await doctor(grokMissing)).status, "ok");
+  await rm(join(HOME, ".usage-hub/env"));
+  await put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1, sources: { grok: { mode: "off" } } });
+  assert.equal(sources(await doctor(ids.filter(id => id !== "grok").map(ready))).status, "ok");
+  assert.ok(!JSON.stringify(checks).includes(SECRETS.go));
+});

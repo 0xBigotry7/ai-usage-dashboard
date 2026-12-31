@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import sources from "./desktop-sources.json" with { type: "json" };
 import { sourceConfiguration } from "./desktop-preferences.mjs";
+import { wasDiscovered } from "./discovery.mjs";
 import { clientEnvironment } from "./shared.mjs";
 import { findOpenCode } from "./tool-updates.mjs";
 
@@ -92,11 +93,15 @@ export async function describeSources(desktop, env = process.env, { ask = askVer
         key,
         set: kind === "toggle" ? value === "1" : Boolean(value),
         // "app" when the value comes from the app's own connection settings,
-        // "env" when it comes from ~/.usage-hub/env or the launch environment.
-        from: value ? (typeof own[key] === "string" && own[key].trim() ? "app" : "env") : null,
+        // "auto" when it was found in the vendor's usual place, "env" when it
+        // comes from ~/.usage-hub/env or the launch environment.
+        from: !value ? null : typeof own[key] === "string" && own[key].trim() ? "app"
+          : wasDiscovered(resolved, key) ? "auto" : "env",
       };
       if (PATH_KINDS.has(kind) && value) field.value = value;
-      if (kind === "executable" && value) executable ??= value;
+      // A program nobody chose is only ever run for its quota: not for its
+      // version, and not to ask whether a newer one is out.
+      if (kind === "executable" && value && field.from !== "auto") executable ??= value;
       return field;
     });
     const mayRun = method !== "passive" && method !== "hybrid";

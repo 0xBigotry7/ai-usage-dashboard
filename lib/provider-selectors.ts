@@ -93,6 +93,8 @@ export function providerHealth(
 export function healthSummary(providers: Provider[], now = Date.now()) {
   const counts = { live: 0, remote: 0, stale: 0, unavailable: 0 };
   for (const provider of providers) {
+    // Not a fault: its first reading is still on its way.
+    if (provider.state === "waiting") continue;
     const health = providerHealth(provider, now);
     counts[health === "live" && isRelayed(provider) ? "remote" : health] += 1;
   }
@@ -111,6 +113,8 @@ export function providerStateLabel(provider: Provider, now = Date.now()) {
       if (isProviderStale(provider, now)) return "Data stale";
       if (isRelayed(provider)) return "Remote snapshot";
       return provider.sourceKind === "manual" ? "Manual snapshot" : "Live";
+    case "waiting":
+      return "Reading…";
     case "needs_configuration":
       if (provider.sourceKind === "local_cache") return "Waiting for snapshot";
       return provider.sourceKind === "manual" ? "Awaiting entry" : "Needs setup";

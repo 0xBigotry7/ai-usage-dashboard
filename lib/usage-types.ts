@@ -87,7 +87,8 @@ export type Provider = {
   name: string;
   shortName: string;
   accent: string;
-  state: "ready" | "needs_configuration" | "auth_error" | "error";
+  /** "waiting": the first reading is still being taken; local clients only. */
+  state: "ready" | "waiting" | "needs_configuration" | "auth_error" | "error";
   /**
    * Set for pay-as-you-go sources: a balance with no total and no reset,
    * listed apart from the subscription cards.

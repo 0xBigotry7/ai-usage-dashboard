@@ -16,7 +16,7 @@ import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { connect } from "node:net";
 import { hostname } from "node:os";
-import { awaitingLocalReading, collectLocalProviders, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
+import { awaitingLocalReading, collectLocalProviders, firstReadings, isCollected, pendingCodexQuota, shownLocalProviders } from "./providers/index.mjs";
 import { createRemoteSnapshotReader } from "./providers/remote-snapshot.mjs";
 import { createHistoryStore, withBalanceSpend } from "./history.mjs";
 import { branding, withGauges } from "./gauge.mjs";
@@ -55,6 +55,7 @@ import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./d
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
 import { describeSources } from "./source-inventory.mjs";
+import { withDiscovered } from "./discovery.mjs";
 import { createToolUpdates } from "./tool-updates.mjs";
 import { loadPrivateEnvironment } from "./private-env.mjs";
 import { HUB_VERSION, OPENCODE_GO_TOKENS, resolvePollIntervalMs } from "./shared.mjs";
@@ -621,6 +622,10 @@ function publish() {
   };
 }
 
+// The settings plus what the tools' own installers and sign-ins left in their
+// usual places. With vendor queries off there is nothing to look for.
+const sourceEnvironment = async () => networkPolicy().vendors ? withDiscovered(process.env) : process.env;
+
 async function refresh({ forceLocal = false } = {}) {
   if (refreshPromise) {
     if (!forceLocal || refreshIsForced) return refreshPromise;
@@ -654,7 +659,7 @@ async function refresh({ forceLocal = false } = {}) {
     }
     await cloudRead.run(process.env, { force: forceLocal, background: true });
     let published = false;
-    const round = collectLocalProviders(process.env, {
+    const round = collectLocalProviders(await sourceEnvironment(), {
       previewQuota: firstRound,
       passiveOnly: !networkPolicy().vendors,
       force: forceLocal,
@@ -813,10 +818,16 @@ async function displaySnapshot(prefs = desktop) {
       ...(preview.length ? { providers: [...withGauges(preview), ...latest.providers] } : {}),
     };
   }
-  if (!prefs || !networkPolicy().cloud) return snapshot;
-  const local = fleetStore.withAgentQuotas(snapshot.providers, Date.now(), prefs);
-  const providers = await cloudSync.withRemoteQuotas(local, Date.now(), prefs);
-  return networkPolicy().cloud ? { ...snapshot, providers } : snapshot;
+  if (!prefs) return snapshot;
+  if (networkPolicy().cloud) {
+    const local = fleetStore.withAgentQuotas(snapshot.providers, Date.now(), prefs);
+    const providers = await cloudSync.withRemoteQuotas(local, Date.now(), prefs);
+    if (networkPolicy().cloud) snapshot = { ...snapshot, providers };
+  }
+  // Last, so that a card still to come never stands in the way of a reading.
+  const awaited = firstRound ? firstReadings(prefs)
+    .filter(({ id }) => !snapshot.providers.some(card => splitAccountId(card.id).base === id)) : [];
+  return awaited.length ? { ...snapshot, providers: [...snapshot.providers, ...awaited] } : snapshot;
 }
 
 const server = createServer(async (request, response) => {
@@ -978,10 +989,11 @@ const server = createServer(async (request, response) => {
         return;
       }
       const desktop = await readDesktopPreferences();
+      const found = await sourceEnvironment();
       sendJson(response, 200, {
         version: HUB_VERSION,
-        sources: await describeSources(desktop, process.env, networkPolicy().vendors
-          ? { updates: toolUpdates, inUse: (id) => isCollected(id, desktop) }
+        sources: await describeSources(desktop, found, networkPolicy().vendors
+          ? { updates: toolUpdates, inUse: (id) => isCollected(id, desktop, found) }
           : { ask: async () => "" }),
       }, origin);
       return;

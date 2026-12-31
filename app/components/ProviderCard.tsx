@@ -76,7 +76,8 @@ export const ProviderCard = memo(function ProviderCard({
   const logsOnly = provider.sourceKind === "session_logs" && !provider.windows.length;
   const device = isRelayed(provider) && provider.sourceName ? provider.accountAlias : null;
   const title = device ? provider.sourceName : provider.name;
-  const planLabel = device || provider.plan || (logsOnly ? "Local session logs" : "Plan unknown");
+  const isWaiting = provider.state === "waiting";
+  const planLabel = device || provider.plan || (isWaiting ? "This computer" : logsOnly ? "Local session logs" : "Plan unknown");
   const isAntigravity = sourceOf(provider.id) === "antigravity";
   const usageDetails = provider.usageDetails;
   const usedPercent = primary?.usedPercent ?? null;
@@ -201,9 +202,20 @@ export const ProviderCard = memo(function ProviderCard({
             </div>
           </div>
         </div>
+      ) : isWaiting ? (
+        // The ring's place is kept, so the card does not jump when it arrives.
+        <div className="provider-card__hero" role="status">
+          <div className="usage-ring" aria-hidden="true" style={{ "--ring-value": "0deg" } as React.CSSProperties} />
+          <div className="quota-facts">
+            <span className="quota-facts__window">{provider.message}</span>
+            <dl className="quota-facts__figures">
+              <div><dt>Remaining</dt><dd>—</dd></div>
+            </dl>
+          </div>
+        </div>
       ) : null}
 
-      {isReady ? (
+      {isWaiting ? null : isReady ? (
         <>
           {provider.windows.length ? (
             <div className="window-list">
@@ -358,7 +370,8 @@ export const ProviderCard = memo(function ProviderCard({
         </details>
       ) : null}
 
-      <footer className="provider-card__footer">
+      {/* Before the first reading there is no source and no time to name. */}
+      {isWaiting ? null : <footer className="provider-card__footer">
         {/* The trend of the headline limit: a card without one has none, and
             manual and remote readings never enter local history. */}
         {isManual || isRelayed(provider) || !primary ? null : <div>
@@ -385,7 +398,7 @@ export const ProviderCard = memo(function ProviderCard({
               : formatAge(provider.updatedAt, now)}
           </small>
         </div>
-      </footer>
+      </footer>}
     </article>
   );
 });

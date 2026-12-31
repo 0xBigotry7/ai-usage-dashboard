@@ -35,8 +35,25 @@ const METHOD_NOT_FOUND = -32601;
 // official /usage panel. Grok manages login and sends the upstream request.
 // Resolves to null when this version has no such extension: Grok Build 2.0
 // dropped it.
-function getBilling(binary, env) {
-  return runJsonRpcLineProcess(binary, ["agent", "stdio"], {
+//
+// Asked in the background, the program must not take the chance to update
+// itself (docs.grok.com/build/cli/headless-scripting). A version from before
+// that option names it in its complaint and is asked the way it knows.
+const NO_UPDATE = "--no-auto-update";
+
+async function getBilling(binary, env) {
+  try {
+    return await askBilling(binary, env, [NO_UPDATE, "agent", "stdio"]);
+  } catch (error) {
+    if (!error?.[UNKNOWN_OPTION]) throw error;
+    return askBilling(binary, env, ["agent", "stdio"]);
+  }
+}
+
+const UNKNOWN_OPTION = Symbol("unknownOption");
+
+function askBilling(binary, env, args) {
+  return runJsonRpcLineProcess(binary, args, {
     // GROK_HOME picks the sign-in when a second account has its own.
     provider: "grok",
     env: clientEnvironment(env, ["GROK_HOME"]),
@@ -73,7 +90,9 @@ function getBilling(binary, env) {
       }
     },
     onExit({ complaint }) {
-      return failure("Grok Build exited before returning usage.", complaint);
+      return Object.assign(failure("Grok Build exited before returning usage.", complaint), {
+        [UNKNOWN_OPTION]: String(complaint ?? "").includes(NO_UPDATE),
+      });
     },
   });
 }

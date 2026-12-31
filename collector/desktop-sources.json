@@ -21,7 +21,7 @@
     "id": "claude",
     "name": "Claude Code",
     "method": "CLI executable / CLI logs",
-    "help": "Local Claude Code logs give token totals. Select the Claude Code executable and it fetches the plan quotas itself, with no token handled here and no model request. A sign-in folder of its own keeps that sign-in apart from other Claude Code sessions: sign in once with CLAUDE_CONFIG_DIR set to that folder. The stored-token option and the status-line snapshot are older fallbacks.",
+    "help": "Nothing to set up: this shows the usage figures Claude Code last saved for itself, and opening /usage there brings them up to date. Choosing the executable or the stored token asks Claude instead, which uses your sign-in and, with the executable, can renew it. Local Claude Code logs give token totals. Select the Claude Code executable and it fetches the plan quotas itself, with no token handled here and no model request. A sign-in folder of its own keeps that sign-in apart from other Claude Code sessions: sign in once with CLAUDE_CONFIG_DIR set to that folder. The stored-token option and the status-line snapshot are older fallbacks.",
     "fields": [
       {
         "key": "CLAUDE_CONFIG_DIR",
@@ -72,7 +72,7 @@
     "id": "grok",
     "name": "Grok Build",
     "method": "CLI executable",
-    "help": "Select your installed Grok executable after completing its sign-in. One card covers the Grok subscription, including the desktop app formerly called Cursor.",
+    "help": "Found and used automatically once Grok is installed and signed in. Choose an executable only if yours is somewhere else. One card covers the Grok subscription, including the desktop app formerly called Cursor.",
     "fields": [
       {
         "key": "USAGE_HUB_GROK_BIN",
@@ -90,7 +90,7 @@
     "id": "antigravity",
     "name": "Antigravity",
     "method": "CLI executable",
-    "help": "Select agy after signing in. The collector runs its own quota command, agy usage, and never touches the sign-in.",
+    "help": "Found and used automatically once agy is installed and signed in. The collector runs its own quota command, agy usage, and never touches the sign-in.",
     "fields": [
       {
         "key": "USAGE_HUB_AGY_BIN",
@@ -108,7 +108,7 @@
     "id": "kimi",
     "name": "Kimi Code",
     "method": "API key",
-    "help": "Provide a Kimi Code key or use the existing collector configuration.",
+    "help": "Automatically uses the Kimi Code sign-in on this Mac: read only, and sent to Kimi alone. A Kimi Code key goes on working when that sign-in has expired.",
     "fields": [
       {
         "key": "KIMI_CODE_API_KEY",
@@ -152,7 +152,7 @@
     "id": "opencode-go",
     "name": "OpenCode Go",
     "method": "API key",
-    "help": "Uses the official OpenCode Go subscription usage endpoint.",
+    "help": "Automatically uses the Go key OpenCode keeps on this Mac, or the one entered here, with OpenCode's own usage endpoint.",
     "fields": [
       {
         "key": "OPENCODE_GO_API_KEY",

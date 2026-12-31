@@ -315,6 +315,23 @@ export async function collectKimiUsage(env = process.env, { extraAccount = false
     };
   }
 
+  // The CLI's own sign-in goes to Kimi and nowhere else. Another address, such
+  // as a gateway, needs a key that was made for it.
+  if (cliToken && !/(^|\.)kimi\.(com|ai)$/.test(endpoint.hostname)) {
+    return {
+      ...providerError(
+        KIMI,
+        new Error("KIMI_CODE_BASE_URL is not a Kimi address, so the Kimi CLI sign-in is not sent there. Set KIMI_CODE_API_KEY to use it."),
+        source,
+        updatedAt,
+      ),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+      tokenEstimates: [],
+    };
+  }
+
   try {
     const deviceId = extraAccount ? null : await readDeviceId(env);
 

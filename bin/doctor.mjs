@@ -17,6 +17,10 @@ import {
 import { readAppVersion } from "./menubar-install.mjs";
 import { redactCloudError } from "../collector/cloud-channel.mjs";
 import { parseEnvAssignment } from "../collector/shared.mjs";
+import { readClaudeSavedUsage } from "../collector/claude-saved-usage.mjs";
+import { readDesktopPreferences } from "../collector/desktop-preferences.mjs";
+import { discoveryEnabled, findTools, withDiscovered, wasDiscovered } from "../collector/discovery.mjs";
+import { createPolicyReader } from "../collector/network-policy.mjs";
 
 const MAX_ENV_FILE_BYTES = 1_048_576;
 
@@ -25,7 +29,18 @@ const LOCAL_TOOLS = [
   { id: "claude", binKey: "USAGE_HUB_CLAUDE_BIN", binary: "claude", dirKey: "CLAUDE_CONFIG_DIR", defaultDir: ".claude" },
   { id: "antigravity", binKey: "USAGE_HUB_AGY_BIN", binary: "agy", dirKey: null, defaultDir: null },
   { id: "grok", binKey: "USAGE_HUB_GROK_BIN", binary: "grok", dirKey: "GROK_HOME", defaultDir: ".grok" },
+  { id: "kimi", binKey: null, binary: "kimi", dirKey: "KIMI_CODE_HOME", defaultDir: ".kimi-code" },
 ];
+
+// What brings the ring of a tool that is here but shows none.
+const RING_FIXES = {
+  codex: "codex login",
+  claude: "Open /usage once in Claude Code. If nothing changes, update Claude Code and open it again",
+  antigravity: "Open agy once and sign in",
+  grok: "grok login",
+  kimi: "Open kimi once and sign in",
+  "opencode-go": "burnrings configure opencode-go",
+};
 
 const API_PROVIDER_KEYS = [
   ["kimi", "KIMI_CODE_API_KEY"],
@@ -116,10 +131,13 @@ async function inspectPrivateEnv(envPath, { home, platform, currentUid }) {
   const keyNames = new Set();
   const pathOverrides = new Map();
   const trackedPaths = new Set([
-    ...LOCAL_TOOLS.map((tool) => tool.binKey),
+    ...LOCAL_TOOLS.map((tool) => tool.binKey).filter(Boolean),
     ...LOCAL_TOOLS.map((tool) => tool.dirKey).filter(Boolean),
     "USAGE_HUB_DB",
     "USAGE_HUB_VIEW_CODE_FILE",
+    "USAGE_HUB_PROVIDERS",
+    "USAGE_HUB_DISABLE_PROVIDERS",
+    "USAGE_HUB_AUTO_DISCOVERY",
   ]);
 
   let linkStat;
@@ -495,6 +513,66 @@ function magpieCheck(found, home) {
   return { id: "magpie", label: "Magpie", status: "info", summary, fix: null };
 }
 
+async function readCards(fetchImpl, port) {
+  try {
+    const response = await fetchImpl(`http://127.0.0.1:${port}/api/usage`, { signal: AbortSignal.timeout(2_000) });
+    const body = response.ok ? await response.json() : null;
+    return Array.isArray(body?.providers) ? body.providers : null;
+  } catch {
+    return null;
+  }
+}
+
+// Which of the tools found here show a remaining quota. The running collector
+// knows. Without one, only what a tool left on the disk can be judged, and
+// nothing is started or asked to find out more.
+async function checkRings(ids, { cards, env, homeDir }) {
+  const result = { shown: [], missing: [], unknown: [], off: [] };
+  const list = (key) => (env[key] ?? "").toLowerCase().split(/[,;\s]+/).filter(Boolean);
+  const selected = list("USAGE_HUB_PROVIDERS");
+  const disabled = list("USAGE_HUB_DISABLE_PROVIDERS");
+  const asking = createPolicyReader(env)().vendors;
+  // A setting that keeps the tool from being asked is the thing to change.
+  // Claude is asked only where the user chose that, and what went wrong then
+  // is in the card's own words.
+  const fix = (id, said) =>
+    id === "claude" ? (said && !said.includes("/usage") ? null : RING_FIXES.claude)
+      : !asking ? "Turn on Allow provider queries in the app's Sync & Privacy page"
+        : sources[id]?.method === "passive" ? "Choose another collection method on the app's Sources page"
+          : !discoveryEnabled(env) && ["antigravity", "grok"].includes(id) ? "Remove USAGE_HUB_AUTO_DISCOVERY, or set the program's path yourself"
+            : RING_FIXES[id] ?? null;
+  let sources = {};
+  try {
+    ({ sources } = await readDesktopPreferences(path.join(homeDir, ".usage-hub", "desktop-connections.json")));
+  } catch {
+    // The collector check above reports a damaged settings file.
+  }
+  for (const id of ids) {
+    if (sources[id]?.mode === "off" || disabled.includes(id) || (selected.length && !selected.includes(id))) {
+      result.off.push(id);
+      continue;
+    }
+    const own = cards?.filter((card) => card?.id === id || String(card?.id).startsWith(`${id}--`)) ?? [];
+    if (own.some((card) => card.state === "ready" && card.windows?.some((window) => Number.isFinite(window?.usedPercent)))) {
+      result.shown.push(id);
+    } else if (own.some((card) => card.state === "waiting")) {
+      result.unknown.push(id);
+    } else if (cards) {
+      const said = own.find((card) => typeof card.message === "string" && card.message)?.message;
+      result.missing.push({
+        id,
+        why: said ? redactCloudError(new Error(said)) : "It is installed here, but BurnRings has no quota reading from it",
+        fix: fix(id, said),
+      });
+    } else if (id === "claude" && !(await readClaudeSavedUsage(env))) {
+      result.missing.push({ id, why: "Claude Code has saved no current usage figures on this machine", fix: fix(id) });
+    } else {
+      result.unknown.push(id);
+    }
+  }
+  return result;
+}
+
 /**
  * Runs read-only diagnostics on the local installation and environment.
  */
@@ -567,6 +645,7 @@ export async function runDoctor({
 
   // 3. Collector health on USAGE_HUB_PORT (default 4317)
   const rawCollectorPort = env.USAGE_HUB_PORT?.trim() || "";
+  let healthy = null;
   const collectorPort =
     rawCollectorPort === ""
       ? 4317
@@ -582,7 +661,6 @@ export async function runDoctor({
       fix: "Unset USAGE_HUB_PORT or set a whole number from 1 to 65535",
     });
   } else {
-    let healthy = null;
     try {
       const response = await fetchImpl(`http://127.0.0.1:${collectorPort}/healthz`, {
         signal: AbortSignal.timeout(1_500),
@@ -716,14 +794,21 @@ export async function runDoctor({
 
   // 7. Local AI tools & configured API providers (zero secrets!)
   const detectedTools = [];
+  const foundIds = [];
+  // As the collector sees it: what the private env file sets comes last.
+  const effectiveEnv = { ...env, HOME: homeDir };
+  for (const [key, value] of envResult.pathOverrides) {
+    effectiveEnv[key] = value.startsWith("~") ? resolveEnvTarget(value, homeDir, value) : value;
+  }
+  const discovered = findTools(effectiveEnv);
   for (const tool of LOCAL_TOOLS) {
     const configuredBin =
-      env[tool.binKey]?.trim() || envResult.pathOverrides.get(tool.binKey)?.trim();
+      tool.binKey && (env[tool.binKey]?.trim() || envResult.pathOverrides.get(tool.binKey)?.trim());
     const binPath = configuredBin
       ? (await isExecutableFile(resolveEnvTarget(configuredBin, homeDir, configuredBin)))
         ? configuredBin
         : null
-      : await findExecutable(tool.binary, env.PATH, platform);
+      : discovered.find(({ id }) => id === tool.id)?.path ?? await findExecutable(tool.binary, env.PATH, platform);
     const dirCandidate = tool.defaultDir
       ? resolveEnvTarget(
           env[tool.dirKey] || envResult.pathOverrides.get(tool.dirKey),
@@ -735,6 +820,7 @@ export async function runDoctor({
     if (binPath || hasDir) {
       const how = binPath && hasDir ? "CLI + data" : binPath ? "CLI" : "data";
       detectedTools.push(`${tool.id} (${how})`);
+      foundIds.push(tool.id);
     }
   }
 
@@ -744,6 +830,12 @@ export async function runDoctor({
     if (presentInEnv || envResult.keyNames.has(keyName)) {
       configuredApis.push(providerId);
     }
+  }
+
+  if (!configuredApis.includes("opencode-go") &&
+      wasDiscovered(await withDiscovered(effectiveEnv), "OPENCODE_GO_API_KEY")) {
+    detectedTools.push("opencode-go (saved key)");
+    foundIds.push("opencode-go");
   }
 
   if (detectedTools.length === 0 && configuredApis.length === 0) {
@@ -758,13 +850,34 @@ export async function runDoctor({
     const parts = [];
     if (detectedTools.length) parts.push(`local: ${detectedTools.join(", ")}`);
     if (configuredApis.length) parts.push(`API keys set: ${configuredApis.join(", ")}`);
+    const rings = await checkRings(foundIds, {
+      cards: healthy ? await readCards(fetchImpl, collectorPort) : null,
+      env: effectiveEnv,
+      homeDir,
+    });
+    // Finding a tool is not the same as reading its quota, so this is only
+    // "ok" once every tool that is switched on has a ring.
     checks.push({
       id: "sources",
       label: "AI sources",
-      status: "ok",
-      summary: parts.join(" | "),
-      fix: null,
+      status: rings.missing.length ? "warn" : rings.unknown.length ? "info" : "ok",
+      summary: [
+        ...parts,
+        ...(rings.shown.length ? [`rings: ${rings.shown.join(", ")}`] : []),
+        ...(rings.off.length ? [`switched off: ${rings.off.join(", ")}`] : []),
+        ...(rings.unknown.length ? [`not read yet: ${rings.unknown.join(", ")}`] : []),
+      ].join(" | "),
+      fix: rings.unknown.length && !healthy ? "burnrings" : null,
     });
+    for (const { id, why, fix } of rings.missing) {
+      checks.push({
+        id: `ring-${id}`,
+        label: `No ring for ${id}`,
+        status: "warn",
+        summary: why,
+        fix,
+      });
+    }
   }
 
   // 8. Magpie gateway: detection only, one line, nothing when absent.
