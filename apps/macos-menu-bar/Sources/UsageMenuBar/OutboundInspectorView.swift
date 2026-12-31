@@ -151,7 +151,7 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
 
     static var demo: OutboundInspectorSnapshot {
         let body: [String: Any] = [
-            "deviceLabel": "macOS Device",
+            "deviceLabel": "MacBook Pro",
             "dailyUsage": [
                 [
                     "utcDate": "2026-12-27",
@@ -255,6 +255,8 @@ final class OutboundInspectorClient: ObservableObject {
     private let baseURL: URL
     private let fetch: Fetch
     private let isDemo: Bool
+    // The name signing in would give this Mac. A linked one has its own.
+    private let deviceName: String
 
     @Published private(set) var snapshot: OutboundInspectorSnapshot?
     @Published private(set) var isLoading = false
@@ -264,10 +266,13 @@ final class OutboundInspectorClient: ObservableObject {
     init(
         baseURL: URL = URL(string: "http://127.0.0.1:4317")!,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
+        deviceName: String = "",
         fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }
     ) {
         self.baseURL = baseURL
         self.isDemo = isDemo
+        let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.deviceName = name.isEmpty ? CloudSyncClient.defaultDeviceName : name
         self.fetch = fetch
     }
 
@@ -282,7 +287,9 @@ final class OutboundInspectorClient: ObservableObject {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            var request = URLRequest(url: baseURL.appendingPathComponent("api/outbound-inspector"))
+            let url = baseURL.appendingPathComponent("api/outbound-inspector")
+                .appending(queryItems: [URLQueryItem(name: "deviceLabel", value: deviceName)])
+            var request = URLRequest(url: url)
             request.httpMethod = "GET"
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.timeoutInterval = 12
@@ -333,10 +340,11 @@ struct OutboundInspectorView: View {
 
     init(
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
+        deviceName: String = "",
         client: OutboundInspectorClient? = nil,
         onClose: (() -> Void)? = nil
     ) {
-        _client = StateObject(wrappedValue: client ?? OutboundInspectorClient(isDemo: isDemo))
+        _client = StateObject(wrappedValue: client ?? OutboundInspectorClient(isDemo: isDemo, deviceName: deviceName))
         self.onClose = onClose
     }
 
@@ -393,20 +401,20 @@ struct OutboundInspectorView: View {
                     .font(.system(size: 15, weight: .semibold))
                 HStack(spacing: 6) {
                     if let sync = client.snapshot?.cloudSync {
-                        if !sync.cloudAllowed {
+                        if !sync.connected {
+                            Text(tr("Not connected, so nothing is sent. This is what signing in would send."))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        } else if !sync.cloudAllowed {
                             Label(tr("Cloud Sync") + " · " + tr("Paused"), systemImage: "pause.circle")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
-                        } else if sync.connected, let handle = sync.displayHandle {
+                        } else {
                             Circle()
                                 .fill(Color.green)
                                 .frame(width: 6, height: 6)
                                 .accessibilityHidden(true)
-                            Text(tr("Cloud Sync connected as %@", handle))
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text(tr("Cloud Sync disconnected · Zero personal usage uploaded"))
+                            Text(tr("Cloud Sync connected as %@", sync.displayHandle ?? "@—"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }

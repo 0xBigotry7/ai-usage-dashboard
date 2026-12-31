@@ -1,0 +1,147 @@
+import SwiftUI
+
+// What Cloud Sync adds to Overview: the total of all linked devices, and why
+// they are gone once a session has ended.
+
+// From the collector's `/api/cost`. Absent while no other device is linked.
+// Synced usage is counted in UTC days, this Mac's own figures in local ones.
+struct AllDevicesUsage: Codable, Equatable, Sendable {
+    struct Period: Codable, Equatable, Sendable {
+        let totalTokens: Double
+        let apiEquivalentUsd: Double
+        let apiEquivalentDisplay: String
+        // Some of these tokens have no public price.
+        let unpriced: Bool
+
+        // An incomplete count is a lower bound, and so is its value.
+        func tokensText(partial: Bool) -> String {
+            (partial ? "≥ " : "") + tr("%@ tokens", formatTokens(totalTokens))
+        }
+
+        func valueText(partial: Bool) -> String? {
+            guard apiEquivalentUsd > 0 else { return nil }
+            return (partial || unpriced ? "≥ " : "≈ ") + apiEquivalentDisplay
+        }
+    }
+
+    let utcDate: String
+    let today, month: Period
+    let partial, paused: Bool
+    let lastSyncAt: String?
+
+    // Where this Mac's day stands when the synced one begins.
+    var explanation: String {
+        let start = UsageTimestamp.parse(utcDate + "T00:00:00Z") ?? Date()
+        var text = tr("Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.",
+                      start.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)))
+        if let last = UsageTimestamp.parse(lastSyncAt) { text += "\n" + tr("Last synced %@", localDateTime(last)) }
+        return text
+    }
+}
+
+struct AllDevicesLine: View {
+    let usage: AllDevicesUsage
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                title
+                Spacer(minLength: 0)
+                period(tr("Today") + " · UTC", usage.today)
+                period(tr("This month"), usage.month)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                title
+                HStack(spacing: 18) {
+                    period(tr("Today") + " · UTC", usage.today)
+                    period(tr("This month"), usage.month)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                title
+                period(tr("Today") + " · UTC", usage.today)
+                period(tr("This month"), usage.month)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .help(usage.explanation)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(usage.explanation)
+    }
+
+    private var title: some View {
+        HStack(spacing: 6) {
+            Image(systemName: usage.paused ? "pause.circle.fill" : "icloud.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(usage.paused ? Color.secondary : PageTint.sync)
+                .accessibilityHidden(true)
+            Text(tr("All my devices") + (usage.paused ? " · " + tr("Paused") : ""))
+                .font(.system(size: 11.5, weight: .medium))
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func period(_ name: String, _ period: AllDevicesUsage.Period) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(name)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(period.tokensText(partial: usage.partial))
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            if let value = period.valueText(partial: usage.partial) {
+                Text(value)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
+// A session ends after 90 days, and the other Macs' rings go with it.
+struct SignInExpiredBanner: View {
+    let signIn: () -> Void
+    let dismiss: () -> Void
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "icloud.slash")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(warningText)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Your sign-in has expired"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(tr("The rings and usage of your other Macs are back as soon as you sign in again."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(tr("Sign in again"), action: signIn)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("Dismiss"))
+            .accessibilityLabel(tr("Dismiss"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(tint: glassTint))
+        .overlay(GlassSheen())
+    }
+}

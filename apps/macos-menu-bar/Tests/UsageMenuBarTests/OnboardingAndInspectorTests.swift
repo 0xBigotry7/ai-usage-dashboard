@@ -262,8 +262,10 @@ final class OnboardingAndInspectorTests: XCTestCase {
 
     func testOutboundInspectorClientHandlesSuccess404AndDemo() async {
         // 1. Live 200 response on loopback endpoint.
-        let successClient = OutboundInspectorClient(isDemo: false) { request in
+        let successClient = OutboundInspectorClient(isDemo: false, deviceName: " Mac mini ") { request in
             XCTAssertEqual(request.url?.path, "/api/outbound-inspector")
+            // The name signing in would send, so that the preview shows it.
+            XCTAssertEqual(request.url?.query, "deviceLabel=Mac%20mini")
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Usage-Hub-Local"), "sync")
             let body = """
             {

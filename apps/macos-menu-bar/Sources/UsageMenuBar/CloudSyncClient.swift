@@ -86,6 +86,8 @@ struct CloudSyncStatus: Equatable, Sendable {
     var autoPublishLeague: Bool
     // The account is known but its session ended; signing in again resumes.
     var signInExpired = false
+    // Not connected, and paused by hand before that: a sign-in leaves it so.
+    var staysPaused = false
     // Connected before quota readings synced by default, and never asked.
     var quotaOffer = false
     // A browser sign-in the collector is waiting for: `waiting` or `failed`.
@@ -152,7 +154,7 @@ extension CloudSyncStatus: Decodable {
         case deviceLabel, device_label, deviceName, device_name, currentDeviceName
         case devices, linkedDevices, linked_devices
         case autoSync, auto_sync, includeQuota
-        case signInExpired, quotaOffer, signIn
+        case signInExpired, staysPaused, quotaOffer, signIn
         case autoPublishLeaderboard, auto_publish_leaderboard
         case autoPublishLeague, auto_publish_league, publishToLeague, autoPublishToLeague
         case lastSyncAt, last_sync_at, lastSyncedAt, last_synced_at
@@ -185,6 +187,7 @@ extension CloudSyncStatus: Decodable {
         self.includeQuota = try container.decodeIfPresent(Bool.self, forKey: .includeQuota) ?? false
         self.autoSync = try container.decodeFirst(Bool.self, forKeys: [.autoSync, .auto_sync]) ?? false
         self.signInExpired = try container.decodeIfPresent(Bool.self, forKey: .signInExpired) ?? false
+        self.staysPaused = try container.decodeIfPresent(Bool.self, forKey: .staysPaused) ?? false
         self.quotaOffer = try container.decodeIfPresent(Bool.self, forKey: .quotaOffer) ?? false
         self.signIn = try container.decodeIfPresent(String.self, forKey: .signIn)
         self.autoPublishLeague = try container.decodeFirst(Bool.self, forKeys: [
@@ -209,6 +212,8 @@ struct CloudSyncProviders: Equatable, Sendable {
         (github && githubStartUrl != nil) || (google && googleStartUrl != nil)
     }
 
+    func startURL(for provider: String) -> URL? { provider == "github" ? githubStartUrl : googleStartUrl }
+
     static let recoveryOnly = CloudSyncProviders(
         origin: nil,
         recoveryCode: true,
@@ -217,6 +222,12 @@ struct CloudSyncProviders: Equatable, Sendable {
         emailOtp: false,
         githubStartUrl: nil,
         googleStartUrl: nil
+    )
+
+    // What the service is known to offer, shown until it has been asked: the
+    // sign-in window sends nothing in a mode that doesn't sync.
+    static let expected = CloudSyncProviders(
+        origin: nil, recoveryCode: true, github: true, google: true, emailOtp: true, githubStartUrl: nil, googleStartUrl: nil
     )
 
     static let demo = CloudSyncProviders(
@@ -303,16 +314,18 @@ struct CloudReplacePreview: Equatable, Sendable, Decodable {
 
 @MainActor
 final class CloudSyncClient: ObservableObject {
-    static let shared = CloudSyncClient()
+    static let shared = CloudSyncClient(consent: .shared)
 
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     private let baseURL: URL
     private let fetch: Fetch
     private let isDemo: Bool
+    // Switches to the network mode a sign-in needs, for as long as it takes.
+    private let consent: SignInConsent?
 
     @Published private(set) var status: CloudSyncStatus = .disconnected
-    @Published private(set) var providers: CloudSyncProviders = .recoveryOnly
+    @Published private(set) var providers: CloudSyncProviders = .expected
     @Published private(set) var serviceAvailable = true
     @Published private(set) var hasLoadedStatus = false
     @Published private(set) var isLoading = false
@@ -321,6 +334,9 @@ final class CloudSyncClient: ObservableObject {
     @Published private(set) var emailOtpSentTo: String?
     // The page the browser was sent to, while the sign-in is open.
     @Published private(set) var browserSignInURL: URL?
+    // Somebody asked to sign in somewhere else than in the window's settings,
+    // which are to open the sign-in as soon as they show.
+    @Published var signInRequested = false
     @Published var infoMessage: String?
     @Published var pendingRecoveryCode: String?
     @Published var replacePreview: CloudReplacePreview?
@@ -329,10 +345,12 @@ final class CloudSyncClient: ObservableObject {
     init(
         baseURL: URL = URL(string: "http://127.0.0.1:4317")!,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
+        consent: SignInConsent? = nil,
         fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }
     ) {
         self.baseURL = baseURL
         self.isDemo = isDemo
+        self.consent = consent
         self.fetch = fetch
         if isDemo {
             self.providers = .demo
@@ -345,11 +363,18 @@ final class CloudSyncClient: ObservableObject {
     // `--demo-sync` draws the page signed in: connected, paused, offer (from
     // before quota synced by default) or expired; `waiting` is the sign-in
     // sheet while the browser is open. Nothing is read or sent.
-    private static let demoSync: String? = {
+    nonisolated static let demoSync: String? = {
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: "--demo-sync"), arguments.indices.contains(flag + 1) else { return nil }
         return arguments[flag + 1]
     }()
+
+    // What the collector would show on Overview: the total of both Macs, and
+    // the other one's cards once quota syncs. Neither outside Cloud Sync mode.
+    nonisolated static var demoIsLinked: Bool {
+        ["connected", "paused", "offer"].contains(demoSync) && PrivacyNetworkMode.stored() == .cloudSync
+    }
+    nonisolated static var demoShowsOtherMac: Bool { demoIsLinked && demoSync != "offer" }
 
     private static var demoStatus: CloudSyncStatus {
         var status = CloudSyncStatus.disconnected
@@ -394,7 +419,7 @@ final class CloudSyncClient: ObservableObject {
     // the persisted policy even if this process exits before the response.
     func pause() async {
         guard !isDemo else { return }
-        providers = .recoveryOnly
+        providers = .expected
         _ = try? await perform(method: "POST", path: "/api/cloud-sync/settings", body: [
             "autoSync": false, "autoPublishLeaderboard": false, "includeQuota": false,
             // Not a choice made by hand: the collector resumes sync when the
@@ -473,7 +498,8 @@ final class CloudSyncClient: ObservableObject {
         }
         let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
-        guard !isDemo else { return }
+        guard !isDemo, mayStart() else { return }
+        defer { finished() }
 
         isMutating = true
         errorMessage = nil
@@ -513,7 +539,8 @@ final class CloudSyncClient: ObservableObject {
         }
         let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
-        guard !isDemo else { return }
+        guard !isDemo, mayStart() else { return }
+        defer { finished() }
 
         isMutating = true
         errorMessage = nil
@@ -548,6 +575,34 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
+    // Around every request of a sign-in, once its input makes sense.
+    private func mayStart() -> Bool {
+        guard consent?.begin() == false else { return true }
+        errorMessage = tr("Could not save the private connection settings.")
+        return false
+    }
+
+    private func finished() { consent?.end(connected: status.connected) }
+
+    // Signed in, and only the network mode holds sync back. The collector
+    // notices the new one within a second and resumes what it had stopped. A
+    // Mac paused by hand before that is resumed as well: the button says so.
+    func resume() async {
+        guard !isDemo, status.connected, mayStart() else { return }
+        finished()
+        try? await Task.sleep(for: .seconds(1))
+        await refreshStatus()
+        if status.paused { await updatePreferences(autoSync: true) }
+    }
+
+    // The page that shows a code to paste.
+    func codePage(for provider: String) async -> URL? {
+        guard !isDemo, mayStart() else { return nil }
+        defer { finished() }
+        if providers.startURL(for: provider) == nil { await refreshProviders() }
+        return providers.startURL(for: provider)
+    }
+
     enum BrowserSignIn { case connected, ended, unsupported }
 
     // Sends the browser to GitHub or Google and waits until it has come back
@@ -556,7 +611,8 @@ final class CloudSyncClient: ObservableObject {
     func signInWithBrowser(provider: String, deviceName rawDeviceName: String,
                            every interval: Duration = .seconds(1),
                            open: (URL) -> Void, connected: () -> Void) async -> BrowserSignIn {
-        guard !isDemo else { return .ended }
+        guard !isDemo, mayStart() else { return .ended }
+        defer { finished() }
         errorMessage = nil
         infoMessage = nil
         let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -591,7 +647,10 @@ final class CloudSyncClient: ObservableObject {
                     // download, so that the other Macs appear right after.
                     status = now
                     if browserSignInURL == url { browserSignInURL = nil }
-                    if synced == nil { connected() }
+                    if synced == nil {
+                        consent?.forget()
+                        connected()
+                    }
                     synced = synced ?? Date().addingTimeInterval(30)
                     if now.lastSyncedAt != nil || Date() > synced! { return .connected }
                 } else if synced != nil {
@@ -641,7 +700,8 @@ final class CloudSyncClient: ObservableObject {
         }
         let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
-        guard !isDemo else { return }
+        guard !isDemo, mayStart() else { return }
+        defer { finished() }
 
         isMutating = true
         errorMessage = nil
@@ -676,7 +736,8 @@ final class CloudSyncClient: ObservableObject {
             return
         }
         let handle = Self.normalizedHandle(rawHandle)
-        guard !isDemo else { return }
+        guard !isDemo, mayStart() else { return }
+        defer { finished() }
 
         isMutating = true
         errorMessage = nil
@@ -715,7 +776,8 @@ final class CloudSyncClient: ObservableObject {
         let handle = Self.normalizedHandle(rawHandle)
         let deviceName = rawDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDevice = deviceName.isEmpty ? Self.defaultDeviceName : deviceName
-        guard !isDemo else { return }
+        guard !isDemo, mayStart() else { return }
+        defer { finished() }
 
         isMutating = true
         errorMessage = nil
@@ -870,14 +932,29 @@ final class CloudSyncClient: ObservableObject {
     // Sends only what was changed: a quota choice that was never made must
     // not be recorded as one.
     func updatePreferences(autoSync: Bool? = nil, autoPublishLeague: Bool? = nil, includeQuota: Bool? = nil) async {
-        guard !isDemo, status.connected, !isMutating, !isSyncing else { return }
-        isMutating = true
-        defer { isMutating = false }
         let previous = status
         var body: [String: Bool] = [:]
+        guard !isDemo, status.connected, !isMutating, !isSyncing else { return }
         if let autoSync { body["autoSync"] = autoSync; status.autoSync = autoSync }
         if let autoPublishLeague { body["autoPublishLeaderboard"] = autoPublishLeague; status.autoPublishLeague = autoPublishLeague }
         if let includeQuota { body["includeQuota"] = includeQuota; status.includeQuota = includeQuota; status.quotaOffer = false }
+        if !(await save(body)) { status = previous }
+    }
+
+    // The other computers learn the new name with this one's next upload, so
+    // that is made at once unless this Mac is paused.
+    @discardableResult
+    func renameThisMac(_ rawName: String) async -> Bool {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isDemo, status.connected, !isMutating, !isSyncing, !name.isEmpty,
+              await save(["deviceLabel": name]) else { return false }
+        if status.autoSync { Task { await syncNow() } }
+        return true
+    }
+
+    private func save<Body: Encodable>(_ body: Body) async -> Bool {
+        isMutating = true
+        defer { isMutating = false }
         errorMessage = nil
         do {
             var (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/settings", body: body)
@@ -885,9 +962,8 @@ final class CloudSyncClient: ObservableObject {
                 (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/preferences", body: body)
             }
             guard (200..<300).contains(http.statusCode) else {
-                status = previous
                 errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
-                return
+                return false
             }
             if let wrapped = try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data),
                let updated = wrapped.status {
@@ -895,9 +971,10 @@ final class CloudSyncClient: ObservableObject {
             } else if let updated = try? JSONDecoder().decode(CloudSyncStatus.self, from: data), updated.connected {
                 status = updated
             }
+            return true
         } catch {
-            status = previous
             errorMessage = tr("Could not reach the local collector.")
+            return false
         }
     }
 

@@ -9,9 +9,11 @@ import Foundation
 // rejected sign-in, a source awaiting setup and a limit used up; "full" has
 // three accounts, long names, every token layer and three balances.
 //
+// `linked` adds the cards another Mac sends through Cloud Sync.
+//
 // `say` puts the demo's own words into the language in use, so a screenshot
 // in another language has no English left in it; plain English without it.
-func menuBarDemoData(state: String? = nil, say: (String) -> String = { $0 }) -> Data {
+func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -> String = { $0 }) -> Data {
     let now = Date()
     let iso = ISO8601DateFormatter()
     let day = 86_400.0
@@ -221,6 +223,24 @@ func menuBarDemoData(state: String? = nil, say: (String) -> String = { $0 }) -> 
         ])
     default:
         break
+    }
+    // A plan used on both Macs is one card. These are read on the other alone.
+    if linked {
+        for (source, name, shortName, used, resetDays, today) in [
+            ("grok", "Grok Build", "GR", 44.0, 2.4, 5_600_000.0), ("zai", "Z.AI / GLM", "ZA", 63.0, 5.2, 2_800_000.0),
+        ] {
+            let id = source + "--cloud9142ab34cd56"
+            var card = plan(id, name + " · Mac mini · 9142", shortName, "#5999C6",
+                            windows: [window("weekly", "Weekly", 7 * day, used, resetDays)],
+                            pools: [["id": "main", "rings": [week(id, used, resetDays)]]], views: ["concentric"], defaultView: "concentric")
+            card["sourceName"] = name
+            card["accountAlias"] = "Mac mini · 9142"
+            card["sourceKind"] = "remote_snapshot"
+            card["plan"] = nil
+            card["message"] = nil
+            card["tokenUsage"] = tokens("synced_logs", today)
+            providers.append(card)
+        }
     }
     return (try? JSONSerialization.data(withJSONObject: [
         "generatedAt": iso.string(from: now),

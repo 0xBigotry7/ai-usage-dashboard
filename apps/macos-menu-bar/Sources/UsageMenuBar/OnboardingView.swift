@@ -385,7 +385,7 @@ struct OnboardingView: View {
                 symbol: "checkmark.circle.fill",
                 tint: PageTint.payAsYouGo,
                 label: tr("Only uploaded (Cloud Sync only)"),
-                items: tr("UTC date · Tool & model · Token totals · One-way dedup fingerprint · Hourly quota % · Device name")
+                items: tr("UTC date · Tool & model · Token totals · One-way dedup fingerprint · Hourly quota %, reset times & balances · Mac model name")
             )
         }
         .padding(.horizontal, 16)

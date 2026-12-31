@@ -336,6 +336,39 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(expired.signInExpired)
         XCTAssertFalse(expired.connected)
         XCTAssertFalse(expired.paused)
+        XCTAssertFalse(expired.staysPaused)
+        let paused = try JSONDecoder().decode(CloudSyncStatus.self, from: Data(#"{"connected":false,"signInExpired":true,"staysPaused":true}"#.utf8))
+        XCTAssertTrue(paused.staysPaused)
+    }
+
+    func testRenamingThisMacSendsOnlyTheNameAndThenUploadsItUnlessPaused() async {
+        for paused in [false, true] {
+            let calls = CallRecorder()
+            let client = client(calls) { path, _ in
+                let name = path.hasSuffix("/status") ? "Mac mini" : "Studio"
+                return (200, #"{"connected":true,"handle":"A","deviceLabel":"\#(name)","autoSync":\#(!paused),"quotaOffer":true}"#)
+            }
+            await client.refreshStatus()
+            let blank = await client.renameThisMac("  ")
+            XCTAssertFalse(blank)
+            let renamed = await client.renameThisMac(" Studio ")
+            XCTAssertTrue(renamed)
+            XCTAssertEqual(client.status.deviceName, "Studio")
+            // The other choices are not answered along with it.
+            XCTAssertTrue(client.status.quotaOffer)
+            for _ in 0..<200 where !paused && calls.values.count < 3 { try? await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(calls.values.count, paused ? 2 : 3)
+            XCTAssertEqual(calls.values[1], #"POST /api/cloud-sync/settings {"deviceLabel":"Studio"}"#)
+            XCTAssertEqual(calls.values.last!.hasPrefix("POST /api/cloud-sync/sync"), !paused)
+        }
+        let refusing = client(CallRecorder()) { path, _ in
+            path.hasSuffix("/status") ? (200, #"{"connected":true,"deviceLabel":"Mac mini"}"#) : (400, #"{"error":"Not a name"}"#)
+        }
+        await refusing.refreshStatus()
+        let refused = await refusing.renameThisMac("a/b")
+        XCTAssertFalse(refused)
+        XCTAssertEqual(refusing.errorMessage, "Not a name")
+        XCTAssertEqual(refusing.status.deviceName, "Mac mini")
     }
 
     func testTheDeviceNameIsTheModelAndNeverThePersons() {

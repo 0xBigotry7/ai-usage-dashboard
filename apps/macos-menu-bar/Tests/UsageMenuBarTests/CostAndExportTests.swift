@@ -209,6 +209,45 @@ final class CostAndExportTests: XCTestCase {
         XCTAssertEqual(snapshot.burnRate.outputTokensPerSecond, 68.4, accuracy: 0.1)
     }
 
+    func testTotalOfAllDevicesIsOptionalAndNeverOverstated() throws {
+        let standard = UserDefaults.standard
+        let before = standard.string(forKey: AppLanguage.preferenceKey)
+        defer { standard.set(before, forKey: AppLanguage.preferenceKey) }
+        standard.set("en", forKey: AppLanguage.preferenceKey)
+
+        func usage(_ extra: String) throws -> AllDevicesUsage {
+            try JSONDecoder().decode(AllDevicesUsage.self, from: Data("""
+            {"utcDate":"2027-01-01",
+             "today":{"totalTokens":2100000,"apiEquivalentUsd":5.25,"apiEquivalentDisplay":"$5.25","unpriced":false},
+             "month":{"totalTokens":2100000,"apiEquivalentUsd":0,"apiEquivalentDisplay":"$0.00","unpriced":true},
+             \(extra)}
+            """.utf8))
+        }
+        let whole = try usage(#""partial":false,"paused":false,"lastSyncAt":"2027-01-01T01:00:00.000Z""#)
+        XCTAssertEqual(whole.today.tokensText(partial: whole.partial), "2.1M tokens")
+        XCTAssertEqual(whole.today.valueText(partial: whole.partial), "≈ $5.25")
+        // Nothing with a price is no value, not "$0.00".
+        XCTAssertNil(whole.month.valueText(partial: whole.partial))
+        XCTAssertTrue(whole.explanation.contains("UTC"))
+        XCTAssertTrue(whole.explanation.contains("\n"))
+        let part = try usage(#""partial":true,"paused":true,"lastSyncAt":null"#)
+        XCTAssertTrue(part.paused)
+        XCTAssertEqual(part.today.tokensText(partial: part.partial), "≥ 2.1M tokens")
+        XCTAssertEqual(part.today.valueText(partial: part.partial), "≥ $5.25")
+        XCTAssertFalse(part.explanation.contains("\n"))
+        XCTAssertEqual(AllDevicesUsage.Period(totalTokens: 1, apiEquivalentUsd: 1, apiEquivalentDisplay: "$1.00", unpriced: true)
+            .valueText(partial: false), "≥ $1.00")
+
+        // Collectors without other devices, or older ones, leave it out.
+        let model = CostFormatting.demoCostSnapshot(currency: "USD", subscriptions: [])
+        XCTAssertNil(model.allDevices)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(model)) as? [String: Any])
+        json["allDevices"] = NSNull()
+        XCTAssertNil(try JSONDecoder().decode(CostSummarySnapshot.self, from: JSONSerialization.data(withJSONObject: json)).allDevices)
+        json["allDevices"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(whole))
+        XCTAssertEqual(try JSONDecoder().decode(CostSummarySnapshot.self, from: JSONSerialization.data(withJSONObject: json)).allDevices, whole)
+    }
+
     func testDecodesFlatAndPeriodSubscriptionLedgersAndRoundTrips() throws {
         let flatJSON = """
         {
