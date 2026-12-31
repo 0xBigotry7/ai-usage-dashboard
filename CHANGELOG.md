@@ -44,6 +44,8 @@ the version links below resolve once their tags are pushed.
   icons are grey, and the open page stands out. Every page is where it was. A
   narrow sidebar, and one with icons alone, has the sign of a low plan on its
   icon.
+- The privacy notice of the sync service says that quota percentages, prepaid
+  balances and reset times are stored unless you turn that off.
 
 ### Fixed
 
@@ -65,6 +67,9 @@ the version links below resolve once their tags are pushed.
 - A desktop widget that asked while the collector was taking its first readings
   kept a short or empty list for 15 minutes. It keeps its last answer and asks
   again after two.
+- Refusing access on GitHub or Google sends the browser back to the app, which
+  says that the sign-in didn't finish. It used to end on an error in JSON while
+  the app kept waiting. Operators need to deploy the Worker for this.
 
 ## [1.4.1] - 2026-12-31
 
