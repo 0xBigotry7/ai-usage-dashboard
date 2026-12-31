@@ -82,7 +82,8 @@ its plan's card and its own source is marked `mergedInto`.
 
 `NetworkConsent.swift` writes the effective Mac mode and vendor permission to a
 separate file before reflecting the change in settings. A Mac on which no mode
-was ever chosen starts in Local + Live Feeds (`PrivacyNetworkMode.startAutomatically`).
+was ever chosen starts in Local + Live Feeds (`PrivacyNetworkMode.startAutomatically`),
+unless that file holds a restriction marked `chosen`.
 With no preference, online modes allow queries and Local Only blocks them.
 `discovery.mjs` fills in the programs and the key that were found in the
 vendors' usual places, for the server's own rounds only and not while queries

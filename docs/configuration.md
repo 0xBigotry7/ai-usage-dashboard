@@ -51,13 +51,16 @@ you configured, and can contact vendors. To run the collector offline, use the M
 `~/.usage-hub/network-policy.json` in a private directory before launch.
 
 ```json
-{"version":1,"mode":"localOnly","vendors":false}
+{"version":1,"mode":"localOnly","vendors":false,"chosen":true}
 ```
 
-The other modes are `localAndFeeds` and `cloudSync`. The Mac app manages this
-file when launched. It never needs another machine’s login folders. External
-links, package installation and explicitly launched standalone commands have
-their own network behavior.
+The other modes are `localAndFeeds` and `cloudSync`. `chosen` says that somebody
+decided on Local Only or on `"vendors":false`. The Mac app then keeps to it on
+its first launch, and when its own preferences are lost. Without that mark it
+starts as on a new Mac, because 1.4.1 and earlier wrote `localOnly` before they
+had asked. The app manages this file when launched. It never needs another
+machine’s login folders. External links, package installation and explicitly
+launched standalone commands have their own network behavior.
 
 ## Automatic discovery
 
@@ -71,8 +74,8 @@ a tool installed later appears by itself.
 | Claude Code | `~/.claude/projects` and `~/.claude.json` | The figures Claude Code [saved for itself](#claude-saved-usage). Claude is not asked |
 | Antigravity | The `agy` program, and `~/.gemini/antigravity-cli` as the sign that it is in use | `agy usage` |
 | Grok Build | The `grok` program, and `~/.grok/auth.json` as the sign that it is signed in | Its billing request over ACP, `grok --no-auto-update agent stdio` |
-| Kimi Code | `~/.kimi-code/credentials/kimi-code.json` | The stored sign-in is sent to `api.kimi.com` |
-| OpenCode Go | The Go key in OpenCode's own `opencode.db`, or `auth.json` of an older version | The key is sent to `opencode.ai` |
+| Kimi Code | The sign-in in `~/.kimi-code/credentials`: `kimi-code.json` for kimi.com, `kimi-code-env-0e4f99c69cc27850.json` for kimi.ai | It is sent to the site it was made at, `api.kimi.com` or `api.kimi.ai` |
+| OpenCode Go | The Go key in OpenCode's own `opencode.db`, or `auth.json` of an older version. If you signed in to an OpenCode account instead, enter a key | The key is sent to `opencode.ai` |
 
 Folder settings such as `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`,
 `KIMI_CODE_HOME` and `XDG_DATA_HOME` are followed.
@@ -89,12 +92,16 @@ What it does not do:
   expired sign-in is left for its own tool to renew. `agy` and `grok` look after
   their own sign-in when they are started, as they do whenever you use them.
 - It sends no prompt and opens no session. A program that was found is started
-  for its quota alone: not for its version, and not to look for an update.
+  for its quota alone: not for its version, and not to look for an update. `grok`
+  gets `--no-auto-update` and `agy` gets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a
+  reading never changes what is installed.
 
 Each vendor is asked every five minutes. A failed reading is tried again once
 after three seconds, then after 2, 5, 10 and 30 minutes, or later when the
-vendor asks for a longer wait. **Refresh** does not shorten these pauses, except
-after a sign-in or a setting was at fault.
+vendor asks for a longer wait. An `agy` that nobody is signed in to, and a saved
+OpenCode Go key that is no longer accepted, are tried after 5, 10 and then every
+30 minutes. **Refresh** does not shorten these pauses, except after a sign-in or
+a setting was at fault.
 
 To turn it off: switch a source **Off** in **Sources** or name it in
 [`USAGE_HUB_DISABLE_PROVIDERS`](#disabling-specific-providers), set a source to
@@ -159,6 +166,7 @@ Local private state:
 | `~/.usage-hub/env` | Provider keys, token calibration, and cloud-sync settings; mode `0600` |
 | `~/.usage-hub/usage.db` | Quota and balance observations, detailed for 31 days and then compacted |
 | `~/.usage-hub/network-policy.json` | Mac mode and vendor permission, separate from any keys |
+| `~/.usage-hub/kimi-last-reading.json` | The last limits Kimi reported, when, and a digest of the account; mode `0600` |
 | `~/.usage-hub/tool-updates.json` | The newest versions of installed command lines and when each was looked up |
 | `~/.usage-hub/cloud-sync.json` | Private device session, cloud settings and cached results |
 | `~/.usage-hub/league-history/` | Optional daily counters, session fingerprints, the last local report and older Codex archive counts |
@@ -274,8 +282,9 @@ opened, read-only. No program is started, no request is sent, and the sign-in
 is not touched, so this cannot affect your Claude account.
 
 - The reading is as old as the last time Claude Code loaded its usage, and the
-  card shows that time. Opening `/usage` in Claude Code brings it up to date.
-  After 45 minutes the card is marked stale and says how to renew it.
+  card shows that time. Working in Claude Code does not renew it; opening
+  `/usage` there does. After 45 minutes the card is marked stale and says so. For
+  a ring that stays current by itself, use the status line, route 4 below.
 - Until `/usage` was opened once, there are tokens and no ring. The card says so.
 - A window that has reset since, and figures of another account than the one
   signed in, are not shown.
@@ -450,9 +459,20 @@ npm run configure:kimi            # the same, from a source checkout
 ```
 
 The helper hides input and updates only `KIMI_CODE_API_KEY` in
-`~/.usage-hub/env`. Without a key, an unexpired Kimi CLI session is used
-automatically. It is sent only to Kimi's own addresses (`kimi.com`, `kimi.ai`): with
-`KIMI_CODE_BASE_URL` set to another host, a key is required.
+`~/.usage-hub/env`. Without a key, the sign-in of Kimi Code itself is used. It is
+sent only to the site it was made at, `kimi.com` or `kimi.ai`: with
+`KIMI_CODE_BASE_URL` set to another host, a key is required. A sign-in Kimi Code
+made with other addresses of its own is not looked for.
+
+That sign-in often lasts 15 minutes. Kimi Code renews it while it is open, and
+BurnRings never does. Once it has run out, the card keeps the last figures with
+the time they were read, and says that opening Kimi Code once updates them. A
+limit that has reset since is left out. A key goes on working by itself.
+
+The request carries this program's own name, `AI-Usage-Dashboard`, and no
+prompt. Kimi's [documentation](https://www.kimi.com/code/docs/en/) tells
+third-party tools to use an API key. If you want to keep to that, enter one, and
+the sign-in is not used.
 
 The collector reads the limits Kimi supplies, which can include a five-hour,
 weekly or monthly meter. A monthly limit may start on a subscription date.
@@ -479,9 +499,9 @@ and **OpenCode Go** both on, replies the Go plan paid for are counted on the
 OpenCode Go card, next to its limits, and towards that plan's monthly value.
 The OpenCode card counts everything else, and is left out while there is
 nothing else in the last seven days. All of it stays on the OpenCode card when
-OpenCode Go is off or its queries are, or when it has more than one key, since
-the logs do not say which key was used. BurnBoard compares tools and always
-lists it under OpenCode.
+OpenCode Go is off or its queries are, when the key OpenCode saved is no longer
+accepted, or when there is more than one key, since the logs do not say which key
+was used. BurnBoard compares tools and always lists it under OpenCode.
 
 ### Documented API adapters
 

@@ -36,7 +36,11 @@ sources you turned off and a decision to turn queries off.
 
 BurnRings never asks Claude on its own. The Claude ring shows the figures Claude Code last
 [saved for itself](../../docs/configuration.md#claude-saved-usage). Open
-`/usage` in Claude Code to bring them up to date.
+`/usage` in Claude Code to bring them up to date; after 45 minutes the card is
+marked as old. The sign-in of [Kimi Code](../../docs/configuration.md#kimi-code)
+often runs out within minutes of closing it. The card then keeps the last
+figures, with their time, until you open Kimi Code again. An empty ring means
+that there is no reading yet, and the card says what brings one.
 
 **Display › Menu Bar & Notch** controls the optional menu bar icons and notch
 panel. **Display › Advanced › Desktop widget readings** controls what an
@@ -513,7 +517,7 @@ account settings. More flags help when checking a layout:
 | `--demo-updates` | Marks a newer version of Claude Code and OpenCode |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
-| `--demo-state full` | Shows another set of sources: `empty` (nothing found yet), `first` (two sources still taking their first reading), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
+| `--demo-state full` | Shows another set of sources: `empty` (nothing found yet), `first` (two sources still taking their first reading), `unopened` (tools that only have to be opened once), `old` (saved figures from a while ago), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
 | `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
 | `--demo-export /tmp/shot.png` | Writes the window to a PNG and quits |
 | `--demo-menu-bar all` | With `--demo-export`, the picture is of the menu bar item instead; `notched` draws the one plan it shows beside a notch |

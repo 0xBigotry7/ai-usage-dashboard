@@ -24,13 +24,18 @@ search the disk. These rules hold for everything it finds:
   belongs to, to ask for the quota. It is not logged, stored, synced, shown on
   a page, handed to another program or sent to the makers of BurnRings.
 - **Only the vendor's own program.** `agy` and `grok` are started only from a
-  place their vendor's installer uses, only once they have been signed in, and
-  only for their quota. A program of the same name elsewhere is ignored.
+  place their vendor's installer uses, only once `agy` has been used and `grok`
+  signed in here, and only for their quota. Both are told not to update
+  themselves meanwhile. A program of the same name elsewhere is ignored. `agy`
+  keeps its sign-in in the Keychain, where BurnRings does not look: if nobody is
+  signed in, it says so itself and is asked less and less often.
 - **Claude is not asked.** Its figures come from a file Claude Code wrote for
   itself. Asking could renew the sign-in you share with Claude Code, and its
   terms restrict automated access, so that is left to you.
 - **Off means off.** A source switched off, **Passive**, **Local Only** and a
   disabled query switch all stop it, and an update never turns them back on.
+  Neither do lost preferences: the [policy file](configuration.md#choose-network-access)
+  keeps a chosen restriction as well.
 
 `tests/zero-setup.test.mjs` starts a real collector on a computer with
 fabricated sign-ins and checks each of these rules.
@@ -70,8 +75,13 @@ fabricated sign-ins and checks each of these rules.
   the folder that holds its sign-in when one is set, so keys from the private
   env file never reach it.
 - Kimi Code: the CLI's access token is read from its credentials file, unless
-  you entered a key. It is sent only to `kimi.com` and `kimi.ai` addresses, never
-  modified, and left alone once it has expired.
+  you entered a key. It is sent only to the site it was made at, `kimi.com` or
+  `kimi.ai`, never modified, and left alone once it has expired. The request
+  carries this program's own name, `AI-Usage-Dashboard`, not that of Kimi's
+  program, and no device id. The limits of the last answer are kept in
+  `~/.usage-hub/kimi-last-reading.json`, mode `0600`, for the time after the
+  sign-in has run out. Of the account that file holds only a one-way digest, so
+  that another account is not shown them.
 - OpenCode Go: the key is read from OpenCode's own database, or its older
   `auth.json`, unless you entered one. It is sent only to `opencode.ai`. An
   account sign-in in the same place is not used.
@@ -125,8 +135,9 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 
 On a new Mac the app starts in **Local + Live Feeds**: from the first launch,
 before any question is put, it asks the vendors of the tools it finds for your
-quota, and GitHub for a newer version. Overview says so. Nothing is uploaded,
-and the public reset feed and BurnBoard's downloads wait until you turn them on.
+quota, which a note on Overview says. It also asks GitHub whether a newer version
+is out, which **General** can turn off. Nothing is uploaded, and the public reset
+feed and BurnBoard's downloads wait until you turn them on.
 **Sync & Privacy** controls
 public feeds, provider queries and the cloud service. Online modes allow
 queries by default. **Local Only** and per-source **Passive** block active
@@ -278,7 +289,8 @@ Three adapters can call endpoints observed in official clients:
 
 - Codex, without `USAGE_HUB_CODEX_BIN`:
   `https://chatgpt.com/backend-api/wham/usage`
-- Kimi Code: `https://api.kimi.com/coding/v1/usages`
+- Kimi Code: `https://api.kimi.com/coding/v1/usages`, or the same path at
+  `api.kimi.ai` for a sign-in made there
 - Claude Code, only with `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` and no executable:
   `https://api.anthropic.com/api/oauth/usage`
 

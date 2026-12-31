@@ -26,7 +26,9 @@
 升级后保留原来的模式、已关闭的来源和手动关闭查询的选择。
 
 应用不会自行向 Claude 查询。圆环显示的是 Claude Code 上次[为自己保存的用量](../../docs/configuration.md#claude-saved-usage)，
-在 Claude Code 里打开 `/usage` 即可更新。
+在 Claude Code 里打开 `/usage` 即可更新；超过 45 分钟，卡片会标为旧读数。
+[Kimi Code](../../docs/configuration.md#kimi-code) 关闭后，登录往往几分钟内就会过期。卡片会保留上次的读数和时间，再次打开 Kimi Code 就会更新。
+空的圆环表示还没有读数，卡片上会写明怎样才能读到。
 
 在「设置 › 显示」调整菜单栏图标和刘海面板。展开**高级**，可用**桌面小组件读数**
 单独控制已放到桌面的小组件能否显示额度。
@@ -380,7 +382,7 @@ node scripts/capture-menu-bar-preview.mjs
 | `--demo-updates` | 为 Claude Code 和 OpenCode 标出一个新版本 |
 | `--demo-reset-feed` | 在演示模式中为**重置日历**和配额环注入模拟的公共重置公告与预测数据，不发起网络请求 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |
-| `--demo-state full` | 换一组来源：`empty`（还没有找到来源）、`first`（两个来源正在首次读取）、`trouble`（读数过时、登录被拒、来源待设置、额度用尽）或 `full`（三个账户、长名称、每一层 token、三个余额） |
+| `--demo-state full` | 换一组来源：`empty`（还没有找到来源）、`first`（两个来源正在首次读取）、`unopened`（只需打开一次的工具）、`old`（一段时间前保存的读数）、`trouble`（读数过时、登录被拒、来源待设置、额度用尽）或 `full`（三个账户、长名称、每一层 token、三个余额） |
 | `--demo-appearance light` | 用 `light` 或 `dark` 绘制，不管这台 Mac 当前的外观 |
 | `--demo-export /tmp/shot.png` | 把窗口存成 PNG 后退出 |
 | `--demo-menu-bar all` | 与 `--demo-export` 一起用时，改为画菜单栏图标；`notched` 画的是刘海旁只显示的那一个套餐 |
