@@ -221,6 +221,28 @@ test("a source that was switched off stays off, and Local Only looks for nothing
   }
 });
 
+test("Local Only silences a collector that is already running, until queries are allowed again", { skip }, async t => {
+  const HOME = await home(t);
+  const { calls } = await furnished(HOME);
+  const choose = (mode, vendors) => put(join(HOME, ".usage-hub/network-policy.json"), { version: 1, mode, vendors });
+  await choose("localAndFeeds", true);
+  const run = await start(t, HOME);
+  const everyRing = cards => EVERY_RING.every(id => cards.some(card => card.id === id && ringed(card)));
+  const asked = async () => ({ vendors: (await run.requests()).length,
+    tools: (await readFile(calls, "utf8")).match(/^(agy|grok) /gm).length });
+  await run.until(everyRing);
+  assert.deepEqual(await asked(), { vendors: 3, tools: 2 });
+
+  await choose("localOnly", false);
+  await run.until(cards => cards.filter(ringed).every(card => card.id.startsWith("claude")));
+  await new Promise(resolve => setTimeout(resolve, 1_000));
+  assert.deepEqual(await asked(), { vendors: 3, tools: 2 });
+
+  await choose("localAndFeeds", true);
+  await run.until(everyRing);
+  assert.deepEqual(await asked(), { vendors: 6, tools: 4 });
+});
+
 test("switching discovery off leaves only what was set by hand", { skip }, async t => {
   const HOME = await home(t);
   await furnished(HOME);
