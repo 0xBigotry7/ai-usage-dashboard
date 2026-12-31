@@ -17,18 +17,25 @@ audit gate.
   checks on sensitive routes. There is no telemetry or analytics.
 - **Same-machine trust boundary.** The loopback HTTP API has no password: any
   local process or user account on the same machine can read normalized usage,
-  model token counts, and (via `/api/sources`) configured local paths. Do not
-  run the collector on a multi-user host shared with untrusted local users.
-- **Credentials and logs.** Vendor CLIs (`codex`, `claude`, `grok`, `agy`) keep
-  and renew their own sign-ins. Optional API keys live in `0600` files you own
-  (`~/.usage-hub/env` and `~/.usage-hub/desktop-connections.json`, plaintext on
-  disk) and never enter the browser, SQLite, or cloud sync. Session logs are
-  parsed for numeric counters and session lineage only — prompt and response
-  text is never stored or exported.
+  model token counts, and (via `/api/sources`) the local paths you set or that
+  were found. Do not run the collector on a multi-user host shared with
+  untrusted local users.
+- **Credentials and logs.** Vendor CLIs (`codex`, `claude`, `grok`, `agy`,
+  `kimi`) keep and renew their own sign-ins. Those of Codex and Kimi, and the Go
+  key OpenCode saved, are read in place, sent only to their own vendor, and never
+  renewed, rewritten or copied. Claude's is not read unless you choose that.
+  Optional API keys live in `0600` files you own (`~/.usage-hub/env` and
+  `~/.usage-hub/desktop-connections.json`, plaintext on disk) and never enter
+  the browser, SQLite, or cloud sync. Session logs are parsed for numeric
+  counters and session lineage only — prompt and response text is never stored
+  or exported.
 - **Outbound network boundaries.** To read quotas, the collector contacts only
-  the providers you enable (or reads local files only in **Passive** mode). The
-  macOS app checks GitHub once a day for new releases unless **General › When a
-  new version is out** is set to **Only on request**. **Reset news and
+  the vendors of the tools it [finds signed in](docs/configuration.md#automatic-discovery)
+  and of the sources you configure (or reads local files only in **Passive**
+  mode). This is on from the first launch and can be turned off per source, for
+  all of them, or with **Local Only**. The macOS app checks GitHub once a day
+  for new releases unless **General › When a new version is out** is set to
+  **Only on request**. **Reset news and
   forecasts** (`ai-resets.sailinglabs.ai`), **BurnBoard** public boards
   (`tokscale.ai`, `viberank.app`, `clawdboard.ai`) and community submissions
   (`league-api.sailinglabs.ai`), and Cloudflare cloud sync (strict numeric/display

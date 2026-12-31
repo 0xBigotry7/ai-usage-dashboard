@@ -24,11 +24,19 @@ Drag the sidebar's edge to change its width, down to a strip of icons, and
 double-click the edge to fit the names again. In the menu bar popover the
 settings groups are tabs.
 
-On first launch, the Mac stays offline until you choose a mode. **Local + Live Feeds**
-is preselected. Both online modes enable **Allow provider queries** by default.
-Check **Sources** for detected logs and quota snapshots. **Local Only** blocks
-provider requests. A source set to **Passive** keeps using local files.
-Upgrades retain saved accounts and an explicit decision to turn queries off.
+On first launch there is nothing to choose. The app starts in
+**Local + Live Feeds** with **Allow provider queries** on, finds the tools
+[already signed in on this Mac](../../docs/configuration.md#automatic-discovery)
+and shows each ring as soon as it is read. A card says **Reading…** until then.
+A note on Overview explains this and leads to **Sources**, where any source can
+be turned off, and to the other modes. **Local Only** blocks provider requests.
+A source set to **Passive** keeps using local files. **Reset news and
+forecasts** stays off until you turn it on. Upgrades keep the mode you had,
+sources you turned off and a decision to turn queries off.
+
+BurnRings never asks Claude on its own. The Claude ring shows the figures Claude Code last
+[saved for itself](../../docs/configuration.md#claude-saved-usage). Open
+`/usage` in Claude Code to bring them up to date.
 
 **Display › Menu Bar & Notch** controls the optional menu bar icons and notch
 panel. **Display › Advanced › Desktop widget readings** controls what an
@@ -364,7 +372,7 @@ settings. With it off, BurnRings reads only local files for provider data.
 
 | Method | What happens on each collector cycle or manual refresh |
 | --- | --- |
-| Default | For the five sources above, prefer recent local quota data as in Hybrid. Fall back to a configured reader if available. Other sources keep their existing behavior. |
+| Default | For the five sources above, prefer recent local quota data as in Hybrid. Fall back to the tool or sign-in found on this Mac, or the reader you configured. Claude is asked only if you configured that. Other sources keep their existing behavior. |
 | Passive | Read local data only. Show the original timestamp or a waiting state. Never probe the provider executable, read sign-in credentials or query the provider for that source. |
 | Hybrid | Prefer valid local readings for 10 minutes (45 for Claude), with the early checks below. Otherwise allow the configured account query with its usual cache and retry policy. If that fails, keep a still-valid older local reading with a warning. |
 | Active | Use the existing account reader for quota. Local token totals remain independent. |
@@ -408,8 +416,8 @@ updates without deleting scores. Withdrawing a score also pauses updates in
 that circle. Automatic updates preserve manual scores. See
 [circle privacy and older scores](../../docs/league.md#circles-and-open-league).
 
-In Default or Hybrid mode the default AGY and Grok accounts can use a
-configured official CLI once a native reading is eight minutes old. This
+In Default or Hybrid mode the default AGY and Grok accounts can use the
+official CLI once a native reading is eight minutes old. This
 leaves time to refresh before the stale indicator. A failed early query
 keeps the original time. Additional accounts, explicit AGY imports and
 alternate Grok homes skip the early check.
@@ -425,7 +433,7 @@ do not understand the method field.
 | Source | Passive input |
 | --- | --- |
 | Codex | Latest valid account quota in a local session’s `token_count` event under the selected Codex data folder. Review-specific limits are ignored. Use separate folders for separate accounts. |
-| Claude Code | Existing [status-line snapshot](../../collector/claude-statusline.mjs) selected in the editor. Passive and Hybrid suppress the separate Fable reader so it cannot start another account query. |
+| Claude Code | The figures Claude Code [saved for itself](../../docs/configuration.md#claude-saved-usage), or the [status-line snapshot](../../collector/claude-statusline.mjs) selected in the editor, whichever is newer. Hybrid reads the snapshot only. Passive and Hybrid suppress the separate Fable reader so it cannot start another account query. |
 | Grok Build | The [Grok Bot weekly cache](../../docs/configuration.md#passive-grok-bot) for one personal account. The newer `.kblob` takes precedence over `.blob`. Ambiguous profiles, team seats and expired caches are ignored. |
 | Antigravity | [Set up the AGY status line](../../docs/configuration.md#passive-antigravity) to read Gemini five-hour and weekly quotas directly during interactive sessions. Existing JSON files with `capturedAt` and a saved `agy usage` report also work. |
 | Kimi Code | A JSON file containing `capturedAt` and `report` (saved usage response object). |
@@ -505,7 +513,7 @@ account settings. More flags help when checking a layout:
 | `--demo-updates` | Marks a newer version of Claude Code and OpenCode |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
-| `--demo-state full` | Shows another set of sources: `empty` (a first run), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
+| `--demo-state full` | Shows another set of sources: `empty` (nothing found yet), `first` (two sources still taking their first reading), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
 | `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
 | `--demo-export /tmp/shot.png` | Writes the window to a PNG and quits |
 | `--demo-menu-bar all` | With `--demo-export`, the picture is of the menu bar item instead; `notched` draws the one plan it shows beside a notch |

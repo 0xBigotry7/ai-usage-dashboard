@@ -97,7 +97,9 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 
 [`install.sh`](install.sh) 下载最新发布版，校验 SHA-256，把应用放进 `/Applications`（或 `~/Applications`）。如果这台 Mac 没有 Node.js 22.13+，它还会从 nodejs.org 下载官方 Node.js 24，校验 SHA-256，放在 `~/.usage-hub/node`，只给 BurnRings 用：不需要 `sudo`，不改 `PATH`，不改 shell 配置。1.3.1 之后的版本才会使用这份 Node.js。卸载两者：`curl -fsSL …/install.sh | sh -s -- --uninstall`（加 `--purge` 会同时删除设置和历史）。
 
-**首次使用**时，Mac 在你选定模式前只读取本机数据。默认选中「本地 + 实时动态」，两种联网模式都默认允许查询服务商额度。在「来源」查看已配置的账号。BurnRings 优先读取本地额度。AGY 和 Grok 默认账号的原生读数即将过期时，可通过已配置的官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。纯净本地、手动关闭查询或设为「仅被动」的选择仍然生效。等待本地读数不代表登录失效。
+**首次打开**无需任何设置。BurnRings 会[找到这台 Mac 上已登录的工具](docs/configuration.md#automatic-discovery)，先读它们留在本机的数据，再只向对应服务商查询你的额度，读到一个就显示一个圆环。Claude Code 例外：BurnRings 不会自行向 Claude 查询，圆环显示的是 Claude Code 上次为自己保存的用量；没有圆环或读数较旧时，在 Claude Code 里打开一次 `/usage` 即可。
+
+应用以「本地 + 实时动态」模式启动，总览页会说明这一点。不想查询服务商时，可在「来源」关闭单个来源、关闭「允许查询服务商额度」，或在「设置 › 同步与隐私」选择「纯净本地」。更新前做过的选择会保留。AGY 和 Grok 默认账号的原生读数即将过期时，可通过官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。没有读数不代表登录失效。
 
 启动时，各账号读完就能显示，慢一些的来源会自动补齐。重启后，Codex、Claude Code、Kimi Code 和 Antigravity 可以[复用本机缓存](docs/configuration.md#local-log-caches)。BurnBoard 也能复用解析结果，无需开启历史保存。
 
@@ -156,19 +158,19 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 ## 隐私与可验证透明
 
-BurnRings 默认坚持**本地优先**。首次打开时可按需选择三种网络档位，之后随时可在「设置 › 同步与隐私」切换：
+BurnRings 坚持**本地优先**：除非使用云端同步，读数和历史都留在你的电脑上；登录凭据和密钥只会发送给对应的服务商。Mac 应用直接以「本地 + 实时动态」启动，不会先询问。随时可在「设置 › 同步与隐私」切换：
 
 | 模式 | 开启的能力 | 离开本机的数据 |
 | --- | --- | --- |
 | **纯净本地** | 本地快照、日志、历史和重置倒计时 | 受管采集器不对外请求，暂停自动检查更新 |
-| **本地 + 实时动态**（默认选中） | 公共重置动态、版本检查和可选的只读排行 | 公共请求会暴露 IP，禁止云同步和提交排名 |
+| **本地 + 实时动态**（首次启动即是） | 向本机已有工具的服务商查询你的额度、版本检查，以及可选的公共重置动态和只读排行 | 各服务商只会收到它自己的登录凭据或密钥，不含其他来源的信息。公共请求会暴露 IP，禁止云同步和提交排名 |
 | **云端同步与 BurnBoard** | 登录、登录后自动进行且可暂停的设备同步，以及可选的社区榜和私密圈子 | 设备标签及选定的用量数据，公开排名需单独开启 |
 
-两种联网模式都可能向已配置的服务商发送额度请求。可在「设置 › 同步与隐私」关闭「允许查询服务商额度」。离开云模式会关闭自动同步、额度共享和自动上榜，已上传数据不会被删除。没有 Mac 隐私策略的独立 CLI 按自身配置运行，可能访问服务商。详见[配置指南](docs/configuration.md)。
+两种联网模式都会向本机已有工具及你配置过的来源的服务商发送额度请求。可在「设置 › 同步与隐私」关闭「允许查询服务商额度」。离开云模式会关闭自动同步、额度共享和自动上榜，已上传数据不会被删除。没有 Mac 隐私策略的独立 CLI 同样会查找这些工具，可能访问服务商；设置 `USAGE_HUB_AUTO_DISCOVERY=0` 即不再查找。详见[配置指南](docs/configuration.md)。
 
 - **出站预览**可在「设置 › 同步与隐私 › 查看出站数据」或 `npx burnrings inspect-outbound --json` 查看同步目标、请求样本和各批次字节数。预览仅覆盖相应的同步操作。
 - **纯本机回环采集器。** 仅绑定 `127.0.0.1:4317`，拦截非本机 `Host` 头并对敏感路由校验 `Origin` / `Sec-Fetch-Site`（`collector/server.mjs`），无任何遥测埋点。*（本机回环接口不设密码；共用多用户电脑请先阅读[本机 API 访问边界](docs/security.md#network-boundaries)。）*
-- **登录由各家官方 CLI 保管。** Claude Code、Codex、Grok Build、Antigravity 均直接通过各自官方工具读取用量，不发提示词、不消耗额度。
+- **登录留在各家工具里。** Grok Build 和 Antigravity 通过各自的命令行查询。Codex、Kimi Code 的登录和 OpenCode Go 的 Key 从这些工具自己的存放位置读取，只发送给对应的服务商；BurnRings 从不续期、改写、复制或上传它们。不发提示词、不消耗额度。只有你[主动选择](docs/configuration.md#subscription-quota-opt-in)时才会用到 Claude 的登录。
 - **本地密钥**保存在仅自己可读的私有文件中，向指定的服务商认证时使用。请妥善保管 `~/.usage-hub/env`、`desktop-connections.json` 和 `cloud-sync.json`。
 - **会话日志**在本机解析，提取 Token 计数、模型和会话关系。同步报表不含提示词或回复正文。
 - **云端严格字段白名单。** 云端接收端只放行数值用量、重置时间与展示元数据（`lib/remote-usage.ts`，单元测试强制守护）；报错文本出站前会自动剔除本机路径与邮箱地址（`collector/outbound-snapshot.mjs`）。
@@ -265,11 +267,11 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 | 来源 | 限额来源 | 展示用量 | 登录凭证归属 |
 | --- | --- | --- | --- |
 | **OpenAI Codex** | `codex app-server`，或已存 CLI 登录态 | 本地会话日志；可选配额换算 | Codex CLI（只读不写） |
-| **Claude Code** | Claude Code `get_usage`（需[指定可执行文件](docs/configuration.md#subscription-quota-opt-in)），含 Fable 周限额 | 本地会话日志（仅可用日志） | Claude Code CLI |
-| **Grok Build** | `grok` CLI 或 [macOS 版 Grok Bot 的周额度缓存](docs/configuration.md#passive-grok-bot) | 本地会话记录 | Grok CLI 或 Grok Bot |
-| **Antigravity** | `agy usage` 或通过 [AGY 状态栏](docs/configuration.md#passive-antigravity) 被动读取 Gemini 额度 | 本地会话日志 | Antigravity CLI |
-| **Kimi Code** | API Key 或未过期 CLI 会话 | 本地日志；可选配额换算 | 你的 Key（`0600` 文件） |
-| **OpenCode Go** | [文档化用量接口](https://opencode.ai/docs/console/go/) | [本地 OpenCode 日志中的 Go 套餐用量](docs/configuration.md#opencode-local-logs) | 你的 Key（`0600` 文件） |
+| **Claude Code** | [Claude Code 为自己保存的用量](docs/configuration.md#claude-saved-usage)；实时的 `get_usage` 需[主动开启](docs/configuration.md#subscription-quota-opt-in)。两者都含 Fable 周限额 | 本地会话日志（仅可用日志） | Claude Code CLI |
+| **Grok Build** | 自动找到的 `grok` CLI，或 [macOS 版 Grok Bot 的周额度缓存](docs/configuration.md#passive-grok-bot) | 本地会话记录 | Grok CLI 或 Grok Bot |
+| **Antigravity** | 自动找到的 `agy usage`，或通过 [AGY 状态栏](docs/configuration.md#passive-antigravity) 被动读取 Gemini 额度 | 本地会话日志 | Antigravity CLI |
+| **Kimi Code** | 未过期的 CLI 会话或 API Key | 本地日志；可选配额换算 | Kimi CLI（只读不写）或你的 Key（`0600` 文件） |
+| **OpenCode Go** | [文档化用量接口](https://opencode.ai/docs/console/go/) | [本地 OpenCode 日志中的 Go 套餐用量](docs/configuration.md#opencode-local-logs) | OpenCode（只读不写）或你的 Key（`0600` 文件） |
 | **GitHub Copilot** | 文档化 AI Credits 计费接口 | 月度积分对比自设上限 | 细粒度 Token（仅 `Plan: read`） |
 | **OpenRouter** | 文档化 current-key 接口 | 花费、上限与重置周期 | 你的 Key（`0600` 文件） |
 | **DeepSeek API** | 文档化余额接口 | 仅显示余额，不虚构配额窗口 | 你的 Key（`0600` 文件） |

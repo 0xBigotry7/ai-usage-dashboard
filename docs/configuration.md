@@ -14,6 +14,7 @@ ask, which folder, which key. The variables below do the same for the collector
 on its own, on Linux, and in scripts. A source set to **On** in the app uses the
 app's values; one left on **Automatic** uses the environment.
 
+- [Automatic discovery](#automatic-discovery)
 - [Local dashboard](#local-dashboard) and one section per provider
 - [Documented API adapters](#documented-api-adapters)
 - [macOS app](#macos-app)
@@ -25,10 +26,11 @@ app's values; one left on **Automatic** uses the environment.
 
 ## Choose network access
 
-On a new Mac, the app reads local logs, snapshots and caches until you decide.
-In **Settings › Sync & Privacy**, the online modes allow public feeds and app
-updates. **Local + Live Feeds** is preselected. Both online modes now default
-to **Allow provider queries** for configured CLI and API sources. An explicit
+On a new Mac, the app starts in **Local + Live Feeds** without asking first, so
+that your rings appear right away. Overview says so until you dismiss it. In
+**Settings › Sync & Privacy**, the online modes allow app updates, optional
+public feeds and **Allow provider queries**, which covers the tools BurnRings
+[finds](#automatic-discovery) and the sources you configure. An explicit
 off choice persists across updates and mode changes. **Local Only** overrides
 the switch while selected. **Passive** sources stay local in every mode.
 
@@ -44,8 +46,8 @@ of token totals, quota readings and prepaid balances, which one switch pauses.
 Publication is a separate decision. See [connecting two computers](cloud-sync.md#connect-two-computers)
 or [running an isolated headless collector](headless-agent.md).
 
-A standalone CLI without a Mac policy uses configured providers and can
-contact vendors. To run the collector offline, use the Mac setting or create
+A standalone CLI without a Mac policy uses the tools it finds and the providers
+you configured, and can contact vendors. To run the collector offline, use the Mac setting or create
 `~/.usage-hub/network-policy.json` in a private directory before launch.
 
 ```json
@@ -56,6 +58,54 @@ The other modes are `localAndFeeds` and `cloudSync`. The Mac app manages this
 file when launched. It never needs another machine’s login folders. External
 links, package installation and explicitly launched standalone commands have
 their own network behavior.
+
+## Automatic discovery
+
+The collector looks for tools that are already installed and signed in, and
+reads their quota without a path being typed. It looks again on every round, so
+a tool installed later appears by itself.
+
+| Tool | What is looked for | How its quota is read |
+| --- | --- | --- |
+| Codex | Session logs and `auth.json` in `~/.codex` | Limits in the logs. If they are missing or old, the stored sign-in is sent to `chatgpt.com` |
+| Claude Code | `~/.claude/projects` and `~/.claude.json` | The figures Claude Code [saved for itself](#claude-saved-usage). Claude is not asked |
+| Antigravity | The `agy` program, and `~/.gemini/antigravity-cli` as the sign that it is in use | `agy usage` |
+| Grok Build | The `grok` program, and `~/.grok/auth.json` as the sign that it is signed in | Its billing request over ACP, `grok --no-auto-update agent stdio` |
+| Kimi Code | `~/.kimi-code/credentials/kimi-code.json` | The stored sign-in is sent to `api.kimi.com` |
+| OpenCode Go | The Go key in OpenCode's own `opencode.db`, or `auth.json` of an older version | The key is sent to `opencode.ai` |
+
+Folder settings such as `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`,
+`KIMI_CODE_HOME` and `XDG_DATA_HOME` are followed.
+
+What it does not do:
+
+- It never searches the disk. These are fixed places, and the two programs are
+  looked for only in `~/.grok/bin`, `~/.local/bin`, `PATH`,
+  `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin` and
+  the `bin` folders of nvm. A program of the same name that is not in a place
+  its vendor's installer uses is ignored.
+- It never writes to these files, renews a sign-in or keeps a copy. A key or
+  token goes to its own vendor and is never logged, stored, synced or shown. An
+  expired sign-in is left for its own tool to renew. `agy` and `grok` look after
+  their own sign-in when they are started, as they do whenever you use them.
+- It sends no prompt and opens no session. A program that was found is started
+  for its quota alone: not for its version, and not to look for an update.
+
+Each vendor is asked every five minutes. A failed reading is tried again once
+after three seconds, then after 2, 5, 10 and 30 minutes, or later when the
+vendor asks for a longer wait. **Refresh** does not shorten these pauses, except
+after a sign-in or a setting was at fault.
+
+To turn it off: switch a source **Off** in **Sources** or name it in
+[`USAGE_HUB_DISABLE_PROVIDERS`](#disabling-specific-providers), set a source to
+**Passive**, turn off **Allow provider queries**, choose **Local Only**, or set
+`USAGE_HUB_AUTO_DISCOVERY=0`. The last one stops the search for `agy`, `grok` and
+the OpenCode Go key, and leaves everything you set yourself. A path or key of
+your own always wins. The [headless agent](headless-agent.md) uses only what you
+configured.
+
+`burnrings doctor` lists what was found and warns about each tool that has no
+ring, with the step that brings it.
 
 ## First run, updates and removal
 
@@ -191,7 +241,7 @@ can reuse existing entries. With daily retention enabled, its separate
 ### Claude Code
 
 No configuration is required. The adapter enables itself when
-`~/.claude/projects` exists and reads the local Claude Code session logs
+`~/.claude/projects` or `~/.claude.json` exists and reads the local Claude Code session logs
 (`~/.claude/projects/**/*.jsonl`). Set `CLAUDE_CONFIG_DIR` if Claude Code
 stores its data elsewhere; the logs are then read from
 `$CLAUDE_CONFIG_DIR/projects`. Log collection needs no credentials. The
@@ -204,15 +254,37 @@ message, so its text passes through memory while the line is decoded; prompts,
 replies, and tool output are never stored, exported, or shown. Entries logged
 more than once for the same API call are deduplicated, and subagent turns are
 included. Observed totals are reported twice: once from local midnight and once
-for the trailing seven days. Logs say nothing about the plan's limits, so until one of the routes below is
-set up, this adapter shows observed tokens only and does not invent a quota
-window, percentage, or reset time. Disable the log estimate with:
+for the trailing seven days. Logs say nothing about the plan's limits. Those
+come from the figures below, and without them this adapter shows observed tokens
+only and does not invent a quota window, percentage, or reset time. Disable the
+log estimate with:
 
 ```bash
 USAGE_HUB_CLAUDE_LOG_ESTIMATE=off npm run local
 ```
 
+<a id="claude-saved-usage"></a>
+
+#### Subscription quota
+
+When Claude Code loads its plan usage, for example for `/usage`, it saves the
+answer in `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when that is set).
+BurnRings reads that entry: the 5-hour, weekly and Fable limits. One file is
+opened, read-only. No program is started, no request is sent, and the sign-in
+is not touched, so this cannot affect your Claude account.
+
+- The reading is as old as the last time Claude Code loaded its usage, and the
+  card shows that time. Opening `/usage` in Claude Code brings it up to date.
+- Until `/usage` was opened once, there are tokens and no ring. The card says so.
+- A window that has reset since, and figures of another account than the one
+  signed in, are not shown.
+- The entry is not documented by Anthropic and may change with a new version of
+  Claude Code. The ring then disappears; nothing else does.
+
 #### Subscription quota (opt-in)
+
+These routes ask Claude, or change your Claude Code settings, so none of them is
+on until you choose it. Routes 1 to 3 replace the saved figures above.
 
 Each reading carries the time it was taken, so a card that has not been
 refreshed is marked stale instead of looking current.
@@ -252,7 +324,8 @@ refreshed is marked stale instead of looking current.
    token expires after a few hours and only Claude Code renews it, so this
    route goes dark whenever the terminal CLI has not been used for a while.
 
-4. **Status line** — the fallback when neither route answers. Point Claude
+4. **Status line** — current figures during terminal sessions, without asking
+   Claude. The newer of these and the saved ones is shown. Point Claude
    Code's `statusLine` command at `node <collector>/claude-statusline.mjs`
    and set `USAGE_HUB_CLAUDE_QUOTA_FILE` to the snapshot path. The script
    reads that same setting, so it always writes where the collector reads. It
@@ -260,8 +333,10 @@ refreshed is marked stale instead of looking current.
 
 ### Grok Build and Antigravity
 
-For active queries, sign in with each vendor's own command-line tool and
-set its executable path. These commands do not send a model prompt.
+Sign in with each vendor's own command-line tool. BurnRings
+[finds it](#automatic-discovery) in the usual places and asks it for the quota.
+These commands do not send a model prompt. Set the path only for a program that
+is somewhere else.
 
 ```text
 USAGE_HUB_GROK_BIN=/absolute/path/to/grok
@@ -274,7 +349,7 @@ Gemini models and one for the other models, each with a weekly and a 5-hour
 limit. `agy usage` leaves out the plan's name; set `USAGE_HUB_ANTIGRAVITY_PLAN`
 to show it.
 
-For the default accounts in Auto or Hybrid, BurnRings tries the configured
+For the default accounts in Auto or Hybrid, BurnRings tries the
 official CLI when a native Grok Bot or AGY reading reaches eight minutes.
 That leaves two one-minute polls before the ten-minute stale indicator.
 Existing per-account rate limits still apply. A failed query keeps the
@@ -366,8 +441,9 @@ npm run configure:kimi            # the same, from a source checkout
 ```
 
 The helper hides input and updates only `KIMI_CODE_API_KEY` in
-`~/.usage-hub/env`. Without a key, an unexpired Kimi CLI session is used as a
-temporary fallback.
+`~/.usage-hub/env`. Without a key, an unexpired Kimi CLI session is used
+automatically. It is sent only to Kimi's own addresses (`kimi.com`, `kimi.ai`): with
+`KIMI_CODE_BASE_URL` set to another host, a key is required.
 
 The collector reads the limits Kimi supplies, which can include a five-hour,
 weekly or monthly meter. A monthly limit may start on a subscription date.
@@ -428,8 +504,8 @@ what is saved, and `none` removes it.
 - **DeepSeek API** reports the account balance. Its documented endpoint does
   not return a subscription quota window.
 - **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits
-  through its documented usage endpoint. The key comes from the OpenCode
-  console. Its tokens come from the [OpenCode logs](#opencode-local-logs) on
+  through its documented usage endpoint. The key OpenCode saved on this machine
+  is used automatically. Otherwise enter one from the OpenCode console. Its tokens come from the [OpenCode logs](#opencode-local-logs) on
   this machine.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
   token needs only `Plan: read`. User-level billing covers a personally billed
@@ -652,16 +728,17 @@ and only credential-free normalized values are stored.
 | Variable | Process | Meaning |
 | --- | --- | --- |
 | `KIMI_CODE_API_KEY` | local collector | Optional long-lived Kimi key |
-| `KIMI_CODE_BASE_URL` | local collector | Optional HTTPS base URL, without a user name, query or fragment |
+| `KIMI_CODE_BASE_URL` | local collector | Optional HTTPS base URL, without a user name, query or fragment. A host outside `kimi.com` and `kimi.ai` needs `KIMI_CODE_API_KEY` |
 | `OPENAI_ADMIN_KEY` | local collector | Optional OpenAI Organization Usage Admin key |
 | `OPENROUTER_API_KEY` | local collector | Optional OpenRouter key |
 | `DEEPSEEK_API_KEY` | local collector | Optional DeepSeek key |
-| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key |
+| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key; without it, the one OpenCode saved is used |
 | `GITHUB_COPILOT_USERNAME` | local collector | User whose personally billed AI Credits are queried |
 | `GITHUB_COPILOT_TOKEN` | local collector | Fine-grained token with `Plan: read` |
 | `GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT` | local collector | Optional local comparison limit |
 | `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs, [listed above](#documented-api-adapters) |
 | `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
+| `USAGE_HUB_AUTO_DISCOVERY` | local collector | Set to `0` to stop looking for `agy`, `grok` and the OpenCode Go key; see [automatic discovery](#automatic-discovery) |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
 | `USAGE_HUB_CODEX_DISCOVER_PROFILES` | local collector | Set to `off` to skip automatic discovery of additional Codex homes |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |
@@ -677,8 +754,8 @@ and only credential-free normalized values are stored.
 | `USAGE_HUB_CLAUDE_SIGNIN_DIR` | local collector | Optional Claude Code config folder holding a sign-in used only for usage |
 | `USAGE_HUB_CLAUDE_OAUTH_USAGE` | local collector | Older route: set to `1` to read the stored token and call the usage endpoint; used only without `USAGE_HUB_CLAUDE_BIN` |
 | `USAGE_HUB_CODEX_BIN` | local collector | Optional `codex` executable; rate limits are then read through `codex app-server` and the stored sign-in becomes the fallback |
-| `USAGE_HUB_GROK_BIN` | local collector | `grok` executable; enables the Grok Build card |
-| `USAGE_HUB_AGY_BIN` | local collector | `agy` executable; enables the Antigravity card through `agy usage` |
+| `USAGE_HUB_GROK_BIN` | local collector | `grok` executable, where it is not [found automatically](#automatic-discovery) |
+| `USAGE_HUB_AGY_BIN` | local collector | `agy` executable, where it is not [found automatically](#automatic-discovery) |
 | `USAGE_HUB_ANTIGRAVITY_PLAN` | local collector | Plan name to show on the Antigravity card, such as `Google AI Pro`; `agy usage` does not report it |
 | `USAGE_HUB_BRAND_NAME` | local collector | Name this installation shows in the macOS app (window title, the link that opens the dashboard); default `BurnRings` |
 | `USAGE_HUB_BRAND_MARK` | local collector | Short mark, up to 16 characters, shown in place of the name at the top of the macOS panels |

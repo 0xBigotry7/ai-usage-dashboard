@@ -13,6 +13,15 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- Rings appear after the first launch with nothing set up. The collector finds
+  `agy`, `grok` and the Go key OpenCode saved in their vendors' usual places, as
+  it already did for the sign-ins of Codex and Kimi Code. It only reads, never
+  renews a sign-in, and sends a token to its own vendor alone. See
+  [automatic discovery](docs/configuration.md#automatic-discovery).
+- The Claude Code card shows the plan's limits without asking Claude: it reads
+  the figures Claude Code saved for its own `/usage`. Open `/usage` there once if
+  the ring is missing or old. Asking Claude directly stays a choice.
+- A source that is read for the first time has a card that says so.
 - **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
   upload. It shows this Mac's totals in the cloud and on disk, then deletes
   the cloud copy and uploads the current counts. Other devices and the
@@ -55,6 +64,17 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- The Mac app no longer asks for a network mode before it shows anything. A new
+  Mac starts in **Local + Live Feeds** with provider queries allowed, and
+  Overview says so. **Reset news and forecasts** stays off until you turn it on.
+  A mode chosen earlier, sources switched off and disabled queries are kept.
+- On an update with provider queries allowed, an installed and signed-in `agy` or
+  `grok` that was not set up before is now read as well. Switch it off in
+  **Sources**, or set `USAGE_HUB_AUTO_DISCOVERY=0`.
+- `burnrings doctor` calls the AI sources fine only when every tool it found has
+  a ring. For each one that has none it says why and what brings it.
+- Grok Build is asked with `--no-auto-update`, so a background reading can't
+  update the program.
 - In the Mac app a ring keeps its plan's color whatever is left. At the alert
   line the number turns red and gets a warning sign. Both stay when the reading
   grows old: until the reset there can only be less.
@@ -105,6 +125,9 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- The Kimi CLI sign-in is sent only to Kimi's own addresses. With
+  `KIMI_CODE_BASE_URL` set to another host it was sent there too. Such a setup
+  now needs `KIMI_CODE_API_KEY`.
 - A session whose replies all have zero counters no longer discards the whole
   report of its tool. One such day in the Claude Code logs left BurnBoard,
   the saved history and Cloud Sync without any Claude usage from that device.
