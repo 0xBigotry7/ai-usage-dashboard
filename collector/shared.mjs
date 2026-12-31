@@ -193,9 +193,22 @@ export const NOT_ON_THIS_ACCOUNT = Symbol("notOnThisAccount");
 // from a failed read or a real zero, and out of serialized snapshots.
 export const EMPTY_LOCAL_READING = Symbol("emptyLocalReading");
 
+// On an answer found without asking anyone. The refresh clock looks again on
+// the next round, as there is no vendor to spare.
+export const NOT_ASKED = Symbol("notAsked");
+
+// On the answer that a source which was only found has nobody signed in, or a
+// key that is no longer good. Whoever does not use it will not change that, so
+// the refresh clock looks less and less often.
+export const LOOK_LESS_OFTEN = Symbol("lookLessOften");
+
 // On the OpenCode card, how to total the tokens its Go plan paid for; on the
 // OpenCode Go card, that it shows them. One reading serves both cards.
 export const OPENCODE_GO_TOKENS = Symbol("openCodeGoTokens");
+
+// On the OpenCode card, the same card with nothing taken off it. It is shown
+// for as long as no OpenCode Go card is there to show its part.
+export const OPENCODE_ALL_TOKENS = Symbol("openCodeAllTokens");
 
 const MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024;
 
@@ -315,6 +328,13 @@ export function clientEnvironment(env = process.env, extraKeys = []) {
   return result;
 }
 
+// agy looks for a newer version of itself whenever it runs, and can then
+// replace the program. This is its documented switch against that: a reading
+// must not change what the user has installed.
+export function agyEnvironment(env = process.env) {
+  return { ...clientEnvironment(env), AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+}
+
 // A vendor tool leads its own process group. A timeout must also stop any
 // workers started by a wrapper, without signalling an existing terminal.
 export const TOOL_PROCESS = { detached: process.platform !== "win32" };
@@ -377,5 +397,28 @@ export function providerError(provider, error, source, updatedAt = new Date().to
     retryable,
     [SERVER_ANSWERED]: Boolean(error?.[SERVER_ANSWERED]),
     [ASKED_TO_WAIT]: status === 429,
+  };
+}
+
+// The card of a tool whose quota can't be asked for right now, though nothing
+// is broken: what its logs counted, and the sentence that says what brings the
+// ring. With nothing counted either, it waits.
+export function cardWithoutLimits(provider, { message, updatedAt, tokenUsage = null, tokenEstimates = [] }) {
+  const counted = tokenEstimates.length > 0;
+  return {
+    id: provider.id,
+    name: provider.name,
+    shortName: provider.shortName,
+    accent: provider.accent,
+    state: counted ? "ready" : "needs_configuration",
+    plan: null,
+    source: `Local ${provider.name} session logs`,
+    sourceKind: counted ? "session_logs" : "local_cache",
+    updatedAt,
+    windows: [],
+    balance: null,
+    message,
+    tokenUsage,
+    tokenEstimates,
   };
 }

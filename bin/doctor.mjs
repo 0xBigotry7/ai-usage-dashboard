@@ -38,7 +38,7 @@ const RING_FIXES = {
   claude: "Open /usage once in Claude Code. If nothing changes, update Claude Code and open it again",
   antigravity: "Open agy once and sign in",
   grok: "grok login",
-  kimi: "Open kimi once and sign in",
+  kimi: "Open kimi once. If it asks for a sign-in, use /login",
   "opencode-go": "burnrings configure opencode-go",
 };
 
@@ -527,7 +527,7 @@ async function readCards(fetchImpl, port) {
 // knows. Without one, only what a tool left on the disk can be judged, and
 // nothing is started or asked to find out more.
 async function checkRings(ids, { cards, env, homeDir }) {
-  const result = { shown: [], missing: [], unknown: [], off: [] };
+  const result = { shown: [], missing: [], unknown: [], off: [], refused: [] };
   const list = (key) => (env[key] ?? "").toLowerCase().split(/[,;\s]+/).filter(Boolean);
   const selected = list("USAGE_HUB_PROVIDERS");
   const disabled = list("USAGE_HUB_DISABLE_PROVIDERS");
@@ -557,6 +557,9 @@ async function checkRings(ids, { cards, env, homeDir }) {
       result.shown.push(id);
     } else if (own.some((card) => card.state === "waiting")) {
       result.unknown.push(id);
+    } else if (id === "opencode-go" && cards && !own.length && asking) {
+      // The collector leaves this card out once OpenCode's own key is refused.
+      result.refused.push(id);
     } else if (cards) {
       const said = own.find((card) => typeof card.message === "string" && card.message)?.message;
       result.missing.push({
@@ -865,6 +868,8 @@ export async function runDoctor({
         ...parts,
         ...(rings.shown.length ? [`rings: ${rings.shown.join(", ")}`] : []),
         ...(rings.off.length ? [`switched off: ${rings.off.join(", ")}`] : []),
+        // Nothing to repair, mostly: OpenCode keeps the key of a plan that has ended.
+        ...(rings.refused.length ? [`saved key not accepted, the plan may have ended: ${rings.refused.join(", ")}`] : []),
         ...(rings.unknown.length ? [`not read yet: ${rings.unknown.join(", ")}`] : []),
       ].join(" | "),
       fix: rings.unknown.length && !healthy ? "burnrings" : null,

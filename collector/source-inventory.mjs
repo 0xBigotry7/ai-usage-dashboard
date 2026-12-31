@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import sources from "./desktop-sources.json" with { type: "json" };
 import { sourceConfiguration } from "./desktop-preferences.mjs";
 import { wasDiscovered } from "./discovery.mjs";
-import { clientEnvironment } from "./shared.mjs";
+import { agyEnvironment, clientEnvironment } from "./shared.mjs";
 import { findOpenCode } from "./tool-updates.mjs";
 
 // What the desktop app's Sources page shows for each source: whether it is
@@ -34,7 +34,7 @@ export function askVersion(path, env, timeout = 5_000) {
   });
 }
 
-async function executableVersion(path, ask, env) {
+async function executableVersion(path, ask, toolEnv) {
   let info;
   try {
     info = await stat(path);
@@ -56,7 +56,7 @@ async function executableVersion(path, ask, env) {
   // Do not permanently cache transient timeouts or failures.
   let entry;
   const version = Promise.resolve()
-    .then(() => ask(path, clientEnvironment(env)))
+    .then(() => ask(path, toolEnv))
     .then(versionFromOutput, () => null)
     .then((parsed) => {
       if (parsed === null && versionCache.get(path) === entry) {
@@ -79,8 +79,11 @@ export async function describeSources(desktop, env = process.env, { ask = askVer
   // Coalesce concurrent probes of the same executable within one inventory
   // pass (such as Claude and Claude Fable) so both see one stat and one result.
   const inCall = new Map();
-  const versionOf = (path) => {
-    if (!inCall.has(path)) inCall.set(path, executableVersion(path, ask, sourceEnv));
+  const versionOf = (path, id) => {
+    if (!inCall.has(path)) {
+      const toolEnv = id === "antigravity" ? agyEnvironment(sourceEnv) : clientEnvironment(sourceEnv);
+      inCall.set(path, executableVersion(path, ask, toolEnv));
+    }
     return inCall.get(path);
   };
   return Promise.all(sources.map(async (source) => {
@@ -105,12 +108,12 @@ export async function describeSources(desktop, env = process.env, { ask = askVer
       return field;
     });
     const mayRun = method !== "passive" && method !== "hybrid";
-    let version = executable && mode !== "off" && mayRun ? await versionOf(executable) : null;
+    let version = executable && mode !== "off" && mayRun ? await versionOf(executable, source.id) : null;
     // OpenCode is read from its records alone, so its program has to be looked
     // for. Its Go plan's card shows the same update.
     if (updates && source.id === "opencode-local" && ((mayRun && inUse(source.id)) || inUse("opencode-go"))) {
       executable = await findOpenCode(sourceEnv);
-      version = executable && await versionOf(executable);
+      version = executable && await versionOf(executable, source.id);
     }
     const update = updates && version && (inUse(source.id) || source.id === "opencode-local")
       ? await updates(source.id, executable, version, resolved)

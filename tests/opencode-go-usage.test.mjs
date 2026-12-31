@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { _clearCliLogParserCache } from "../collector/cli-log-parsers.mjs";
+import { DISCOVERED } from "../collector/discovery.mjs";
 import { createMonthReader } from "../collector/league/month.mjs";
 import { scan } from "../collector/league/route.mjs";
 import { collectLocalProviders, shownLocalProviders } from "../collector/providers/index.mjs";
@@ -158,6 +159,37 @@ test("a rejected Go key takes away the limits, not the tokens", async (t) => {
   assert.equal(cards["opencode-go"].state, "auth_error");
   assert.equal(total(cards["opencode-go"]), 4800);
   assert.equal(total(cards["opencode-local"]), 200);
+});
+
+test("a Go key that was only found and is refused takes no token away from OpenCode", async (t) => {
+  for (const refuse of [
+    () => new Response(null, { status: 401 }),
+    // What OpenCode answers once the plan has ended.
+    () => Response.json({ error: { type: "EntitlementError", message: "OpenCode Go subscription required." } }, { status: 403 }),
+  ]) {
+    for (const [replies, all] of [[mixed, 5000], [[["opencode-go", 800]], 800]]) {
+      const { env } = await fixture(t, replies, refuse);
+      const cards = await collectLocalProviders({ ...env, [DISCOVERED]: KEY }, { quiet: true, desktop: {} });
+      assert.deepEqual(cards.map((card) => [card.id, card.state, total(card)]), [["opencode-local", "ready", all]]);
+      assert.equal(cards[0].message, null);
+    }
+  }
+});
+
+test("OpenCode counts everything until the Go plan's card is there to take its part", async (t) => {
+  for (const replies of [mixed, [["opencode-go", 5000]]]) {
+    let release;
+    const limits = new Promise((resolve) => { release = resolve; });
+    const { read } = await fixture(t, replies, async () => { await limits; return Response.json({ usage: LIMITS }); });
+    const seen = [];
+    const look = () => seen.push(shownLocalProviders().reduce((tokens, card) => tokens + total(card), 0));
+    const round = read({}, { onProgress: look });
+    setTimeout(() => { look(); release(); }, 100);
+    const cards = await round;
+    assert.deepEqual([...new Set(seen)], [5000]);
+    assert.ok(seen.length >= 3, "looked before and after the limits came");
+    assert.equal(total(cards["opencode-go"]), replies === mixed ? 4800 : 5000);
+  }
 });
 
 test("what the Go plan paid for counts towards the plan's price", async (t) => {

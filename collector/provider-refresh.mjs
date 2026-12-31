@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { ASKED_TO_WAIT, SERVER_ANSWERED } from "./shared.mjs";
+import { ASKED_TO_WAIT, LOOK_LESS_OFTEN, NOT_ASKED, SERVER_ANSWERED } from "./shared.mjs";
 import { WAKE_GRACE_MS } from "./sleep-watch.mjs";
 
 export { runJsonRpcLineProcess, stopProviderTools } from "./cli-process.mjs";
@@ -13,6 +13,8 @@ export { runJsonRpcLineProcess, stopProviderTools } from "./cli-process.mjs";
 //   brief failure -> one retry after 3 s, then 2, 5, 10, 30 min apart
 //   HTTP 429      -> no retry after 3 s: the vendor has just asked for a wait
 //   not signed in -> no quick retry: only the user can fix it
+//   found, unused -> 5, 10, then 30 min apart: maybe nobody ever signs in
+//   nobody asked  -> the next round: only a file on this computer was read
 //   asleep        -> a request that got no answer around it says nothing about
 //                    the source: it isn't counted, and a wake ends the wait it
 //                    left. An HTTP status is an answer, asleep or not.
@@ -229,6 +231,12 @@ function isTransientError(result) {
   return result?.state === "error" && result?.retryable !== false;
 }
 
+// A reading, as opposed to a card that only says what would bring one.
+function isReading(result) {
+  return result?.state === "ready" && !result[LOOK_LESS_OFTEN] &&
+    (!result[NOT_ASKED] || result.windows?.length > 0);
+}
+
 // For an adapter that throws. They are meant to return their own error card, so
 // this is a bug in one of them; it still must not take the others down.
 function unexpectedProviderError(adapter, error, updatedAt) {
@@ -302,10 +310,13 @@ export function createProviderRefreshCoordinator({
   function acceptResult(state, result, intervalMs) {
     state.failureCount = 0;
     state.lastResult = result;
-    state.nextAttemptAt = currentTime() + intervalMs;
+    state.unusedCount = result?.[LOOK_LESS_OFTEN] ? state.unusedCount + 1 : 0;
+    const unusedMs = backoffMs[Math.min(state.unusedCount, backoffMs.length - 1)] ?? 0;
+    state.nextAttemptAt = currentTime() + (result?.[NOT_ASKED] ? 0
+      : state.unusedCount ? Math.max(intervalMs, unusedMs) : intervalMs);
     // Signed out or not set up is an answer too. The reading from before it must
     // not come back, as "retrying", when the next attempt merely times out.
-    state.lastReady = result?.state === "ready" ? result : null;
+    state.lastReady = isReading(result) ? result : null;
     return result;
   }
 
@@ -313,6 +324,7 @@ export function createProviderRefreshCoordinator({
     const state = providerState.get(adapter.id) || {
       failureCount: 0,
       failureAnswered: false,
+      unusedCount: 0,
       lastReady: null,
       lastResult: null,
       nextManualAttemptAt: 0,
@@ -328,7 +340,8 @@ export function createProviderRefreshCoordinator({
     // counts once per interval.
     const configurationFailure =
       state.lastResult?.state === "auth_error" ||
-      state.lastResult?.state === "needs_configuration";
+      state.lastResult?.state === "needs_configuration" ||
+      state.unusedCount > 0;
     const canRetryConfiguration =
       force &&
       configurationFailure &&
@@ -369,10 +382,10 @@ export function createProviderRefreshCoordinator({
     // round.
     const doubtful = isTransientError(result)
       ? !answered
-      : result?.state !== state.lastResult?.state;
+      : result?.state !== state.lastResult?.state || isReading(state.lastResult);
     if (
       state.lastResult &&
-      result?.state !== "ready" &&
+      !isReading(result) &&
       doubtful &&
       sleptSince(nowMs - wakeGraceMs)
     ) {

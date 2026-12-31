@@ -6,7 +6,7 @@ import test from "node:test";
 import { getClaudeOAuthUsage, resetClaudeOAuthUsageCache } from "../collector/claude-oauth-usage.mjs";
 import { createProviderRefreshCoordinator } from "../collector/provider-refresh.mjs";
 import { collectDeepSeekBalance } from "../collector/providers/deepseek.mjs";
-import { fetchJson } from "../collector/shared.mjs";
+import { fetchJson, LOOK_LESS_OFTEN, NOT_ASKED } from "../collector/shared.mjs";
 import { createSleepWatch, createWakeRounds, watchForWakes } from "../collector/sleep-watch.mjs";
 
 const MINUTE = 60_000;
@@ -492,4 +492,78 @@ test("rapid double wakes serialize in-flight rounds, cancel waits on stop, and s
   tick = beforeBad + 10 * MINUTE;
   assert.equal(watch.sleptSince(beforeBad), true);
   await settle();
+});
+
+test("a found tool that nobody is signed in to is looked at less and less often, and at once on a refresh", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const looks = [];
+  let signedIn = false;
+  const start = mac.now();
+  const adapter = { id: "synthetic", name: "Synthetic AI", collect: async () => {
+    looks.push((mac.now() - start) / MINUTE);
+    return { id: "synthetic", state: "ready", windows: signedIn ? [{ id: "weekly", usedPercent: 1 }] : [], [LOOK_LESS_OFTEN]: !signedIn };
+  } };
+  const coordinator = coordinatorFor(mac);
+  const minutes = async (count) => {
+    for (let minute = 0; minute < count; minute += 1) {
+      await coordinator.collect([adapter], {});
+      mac.awake(MINUTE);
+    }
+  };
+  await minutes(80);
+  assert.deepEqual(looks, [0, 5, 15, 45, 75]);
+  // Signed in at last: the refresh button does not wait for the half hour.
+  signedIn = true;
+  const [card] = await coordinator.collect([adapter], {}, { force: true });
+  assert.equal(card.windows.length, 1);
+  await minutes(11);
+  assert.deepEqual(looks.slice(5), [80, 85, 90]);
+});
+
+test("a tool reported signed out by a wake does not take its ring away", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  const ring = { id: "synthetic", state: "ready", windows: [{ id: "weekly", usedPercent: 1 }] };
+  const signedOut = { id: "synthetic", state: "ready", windows: [], [LOOK_LESS_OFTEN]: true };
+  const answers = [ring, signedOut, ring, signedOut, { id: "synthetic", state: "error", windows: [], message: "no answer" }];
+  const adapter = { id: "synthetic", name: "Synthetic AI", collect: async () => answers.length > 1 ? answers.shift() : answers[0] };
+  const coordinator = coordinatorFor(mac);
+  const read = async () => (await coordinator.collect([adapter], {}))[0];
+  assert.equal(await read(), ring);
+  mac.sleep(9 * MINUTE);
+  assert.equal(await read(), ring);
+  mac.awake(15_000);
+  assert.equal(await read(), ring);
+  // Said again on an ordinary day, it is true, and no older ring comes back.
+  mac.awake(6 * MINUTE);
+  assert.equal(await read(), signedOut);
+  mac.awake(6 * MINUTE);
+  assert.equal((await read()).state, "error");
+});
+
+test("what was found without asking anyone is looked at again on the next round", async (t) => {
+  const mac = laptop();
+  t.after(() => mac.watch.stop());
+  let calls = 0;
+  let card = { id: "synthetic", state: "ready", windows: [{ id: "weekly", usedPercent: 1 }], message: null, [NOT_ASKED]: true };
+  const adapter = { id: "synthetic", name: "Synthetic AI", collect: async () => { calls += 1; return card; } };
+  const coordinator = coordinatorFor(mac);
+  const round = async () => {
+    mac.awake(MINUTE);
+    return (await coordinator.collect([adapter], {}))[0];
+  };
+  for (let look = 1; look <= 3; look += 1) {
+    await round();
+    assert.equal(calls, look);
+  }
+  // Those figures bridge a first question that fails, as any reading does.
+  card = { id: "synthetic", state: "error", windows: [], message: "no answer" };
+  assert.match((await round()).message, /^Stale data/);
+  // A sentence about what to do is not a reading, and is not repeated as one.
+  card = { id: "synthetic", state: "ready", windows: [], message: "Open it once.", [NOT_ASKED]: true };
+  mac.awake(3 * MINUTE);
+  assert.equal((await round()).message, "Open it once.");
+  card = { id: "synthetic", state: "error", windows: [], message: "no answer" };
+  assert.equal((await round()).message, "no answer");
 });

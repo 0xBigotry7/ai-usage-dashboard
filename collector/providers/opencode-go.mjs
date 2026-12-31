@@ -1,9 +1,11 @@
 import { hostname } from "node:os";
 import { providerMonth } from "../billing-cycle.mjs";
+import { wasDiscovered } from "../discovery.mjs";
 import {
   clampPercent,
   expectAnswer,
   HUB_VERSION,
+  LOOK_LESS_OFTEN,
   numberOrNull,
   providerError,
   toIsoTime,
@@ -144,13 +146,18 @@ export async function collectOpenCodeGoUsage(env = process.env) {
       if (error?.status !== 404) break;
     }
   }
+  const card = providerError(
+    OPENCODE_GO,
+    lastError,
+    "OpenCode Go usage endpoint",
+    updatedAt,
+  );
   return withRetryAfter(
-    providerError(
-      OPENCODE_GO,
-      lastError,
-      "OpenCode Go usage endpoint",
-      updatedAt,
-    ),
+    {
+      ...card,
+      // OpenCode keeps the key of a plan that has ended.
+      [LOOK_LESS_OFTEN]: card.state === "auth_error" && wasDiscovered(env, "OPENCODE_GO_API_KEY"),
+    },
     lastError,
   );
 }

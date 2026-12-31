@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { runDoctor } from "../bin/doctor.mjs";
 import { readClaudeSavedUsage } from "../collector/claude-saved-usage.mjs";
 import { collectLocalProviders } from "../collector/providers/index.mjs";
+import { collectAntigravityUsage } from "../collector/providers/antigravity.mjs";
 import { collectGrokUsage } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
 import { findTools, wasDiscovered, withDiscovered } from "../collector/discovery.mjs";
@@ -154,8 +155,10 @@ test("the first start on a furnished Mac shows a ring for every signed-in tool, 
     "api.kimi.com/coding/v1/usages", "chatgpt.com/backend-api/wham/usage", "opencode.ai/inference/go/v1/usage",
   ]);
   const owner = { [SECRETS.codex]: "chatgpt.com", [SECRETS.kimi]: "api.kimi.com", [SECRETS.go]: "opencode.ai" };
-  for (const { to, method, sent, body } of requests) {
+  for (const { to, method, names, sent, body } of requests) {
     assert.equal(method, "GET");
+    // No request passes for a vendor's own program.
+    assert.ok(!names.some(name => name.startsWith("x-msh-")), `${names} at ${to}`);
     assert.equal(body, null);
     for (const secret of Object.values(SECRETS)) {
       assert.equal(sent.includes(secret), Boolean(owner[secret] && to.startsWith(owner[secret])), `${secret} at ${to}`);
@@ -290,13 +293,27 @@ test("the OpenCode Go key comes from OpenCode's own store, and an account sign-i
   assert.equal(await key(), undefined);
 });
 
-test("a found key that is refused leaves no broken card behind", { skip }, async t => {
+test("a found key that is refused leaves no broken card behind, and no token uncounted", { skip }, async t => {
   const HOME = await home(t);
   await furnished(HOME);
+  const db = new DatabaseSync(join(HOME, ".local/share/opencode/opencode.db"));
+  t.after(() => db.close());
+  db.exec("CREATE TABLE credential (id TEXT, integration_id TEXT, value TEXT, active INTEGER, time_updated INTEGER)");
+  db.exec("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT)");
+  db.prepare("INSERT INTO credential VALUES ('a', 'opencode-go', ?, 1, 1)").run(JSON.stringify({ type: "key", key: SECRETS.go }));
+  const created = Date.now() - 60_000;
+  for (const [providerID, input] of [["opencode-go", 4_800_000], ["openrouter", 200_000]]) {
+    db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?)").run(providerID, JSON.stringify({
+      model: { id: "kimi-k3.1-pro", providerID }, tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created, completed: created + 1000 }, cost: 0,
+    }));
+  }
   const run = await start(t, HOME, { TEST_REFUSE: "opencode.ai" });
-  await run.until(cards => ["antigravity", "grok"].every(id => cards.some(card => card.id === id && ringed(card))) &&
-    !cards.some(card => card.state === "waiting"));
-  assert.equal((await run.ask("/api/usage")).providers.some(card => card.id === "opencode-go"), false);
+  const { cards } = await run.until(list => ["antigravity", "grok"].every(id => list.some(card => card.id === id && ringed(card))) &&
+    !list.some(card => card.state === "waiting"));
+  assert.equal(cards.some(card => card.id === "opencode-go"), false);
+  assert.equal(cards.find(card => card.id === "opencode-local").tokenUsage.totalTokens, 5_000_000);
+  assert.equal((await run.requests()).filter(({ to }) => to.startsWith("opencode.ai")).length, 1);
 });
 
 test("Claude's saved figures count only for the signed-in account and the running window", async t => {
@@ -372,9 +389,55 @@ test("the Kimi sign-in goes to Kimi's own addresses only", async t => {
     assert.match(card.message, /not a Kimi address/);
   }
   assert.deepEqual(asked, []);
-  await collectKimiUsage({ HOME, KIMI_CODE_BASE_URL: "https://api.kimi.ai" });
+  await collectKimiUsage({ HOME, KIMI_CODE_BASE_URL: "https://api.kimi.com/coding" });
   await collectKimiUsage({ HOME, KIMI_CODE_BASE_URL: "https://gateway.example", KIMI_CODE_API_KEY: "made-for-it" });
-  assert.deepEqual(asked, ["api.kimi.ai", "gateway.example"]);
+  assert.deepEqual(asked, ["api.kimi.com", "gateway.example"]);
+});
+
+test("a Kimi sign-in that has run out needs Kimi Code opened once, and the ring then outlives it", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const signIn = minutes => put(join(HOME, ".kimi-code/credentials/kimi-code.json"),
+    { access_token: SECRETS.kimi, refresh_token: SECRETS.kimiRefresh, expires_at: Date.now() / 1000 + minutes * 60 });
+  await signIn(-600);
+  const kimi = list => list.find(card => card.id === "kimi");
+  const others = list => EVERY_RING.filter(id => id !== "kimi").every(id => list.some(card => card.id === id && ringed(card)));
+  const run = await start(t, HOME);
+  const { cards } = await run.until(list => others(list) && kimi(list)?.state !== "waiting");
+  assert.deepEqual([kimi(cards).state, kimi(cards).message],
+    ["needs_configuration", "Open Kimi Code once and the remaining quota appears here."]);
+  const kimiAsked = async one => (await one.requests()).filter(({ to }) => to.startsWith("api.kimi")).length;
+  assert.equal(await kimiAsked(run), 0);
+  // What Kimi Code does when it is opened. The next round finds it.
+  await signIn(15);
+  await fetch(`http://127.0.0.1:${run.port}/api/refresh`, { method: "POST" });
+  const ring = kimi((await run.until(list => ringed(kimi(list)))).cards);
+  await run.stop();
+
+  // Kimi Code closed, the Mac started again: the ring is there from the start.
+  await signIn(-1);
+  const again = await start(t, HOME);
+  const last = kimi((await again.until(list => kimi(list) && ringed(kimi(list)))).cards);
+  assert.deepEqual([last.updatedAt, last.windows.map(({ usedPercent }) => usedPercent)], [ring.updatedAt, ring.windows.map(({ usedPercent }) => usedPercent)]);
+  assert.equal(await kimiAsked(again), 0);
+});
+
+test("a reading never lets agy replace itself, whatever the user's own setting", { skip }, async t => {
+  const HOME = await home(t);
+  const { calls } = await furnished(HOME);
+  const agy = join(HOME, ".local/bin/agy");
+  const inherited = async () => (await readFile(`${calls}.env`, "utf8")).match(/^AGY_CLI_DISABLE_AUTO_UPDATE=.*$/m)?.[0];
+  for (const own of [{}, { AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, { AGY_CLI_DISABLE_AUTO_UPDATE: "false" }]) {
+    const env = { HOME, PATH, USAGE_HUB_AGY_BIN: agy, ...own };
+    await rm(`${calls}.env`, { force: true });
+    assert.equal((await collectAntigravityUsage(env)).state, "ready");
+    assert.equal(await inherited(), "AGY_CLI_DISABLE_AUTO_UPDATE=true", JSON.stringify(own));
+  }
+  // Asked for its version, on the Sources page, it is started as well.
+  await rm(`${calls}.env`);
+  await describeSources({}, { HOME, PATH, USAGE_HUB_AGY_BIN: agy });
+  assert.match(await readFile(calls, "utf8"), /^agy --version$/m);
+  assert.equal(await inherited(), "AGY_CLI_DISABLE_AUTO_UPDATE=true");
 });
 
 test("a Grok version without the no-update option is asked the older way", { skip }, async t => {
@@ -413,6 +476,15 @@ test("doctor is only content once every tool it finds has a ring", { skip }, asy
   assert.equal(sources(checks).status, "warn");
   assert.deepEqual(checks.filter(({ id }) => id.startsWith("ring-")).map(({ id, summary, fix }) => [id, summary, fix]),
     [["ring-grok", "Grok Build is not signed in.", "grok login"]]);
+  // Kimi Code only has to be opened, and the card and the fix agree on that.
+  checks = await doctor([...ids.filter(id => id !== "kimi").map(ready), { id: "kimi", state: "needs_configuration", sourceKind: "local_cache",
+    windows: [], message: "Open Kimi Code once and the remaining quota appears here." }]);
+  assert.match(checks.find(({ id }) => id === "ring-kimi").fix, /^Open kimi once\./);
+  // OpenCode keeps the key of a plan that has ended: said, but nothing to repair.
+  checks = await doctor(ids.filter(id => id !== "opencode-go").map(ready));
+  assert.equal(sources(checks).status, "ok");
+  assert.match(sources(checks).summary, /plan may have ended: opencode-go/);
+  assert.equal(checks.some(({ id }) => id === "ring-opencode-go"), false);
   // What stands in the way is named: a setting before a sign-in.
   const grokMissing = [...ids.filter(id => id !== "grok").map(ready),
     { id: "grok", state: "needs_configuration", windows: [], message: "Waiting for a local quota reading. Active queries are off." }];

@@ -26,7 +26,7 @@ globalThis.fetch = async (url, options = {}) => {
   const headers = new Headers(options.headers);
   appendFileSync(process.env.TEST_REQUESTS, JSON.stringify({
     to: hostname + pathname, method: options.method ?? "GET",
-    sent: [...headers.values()].join(" "), body: options.body ? String(options.body) : null,
+    names: [...headers.keys()], sent: [...headers.values()].join(" "), body: options.body ? String(options.body) : null,
   }) + "\n");
   const answer = ANSWERS[hostname + pathname];
   if (process.env.TEST_REFUSE === hostname) return Response.json({ error: "refused" }, { status: 401 });

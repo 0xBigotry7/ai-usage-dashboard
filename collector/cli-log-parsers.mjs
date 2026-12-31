@@ -2626,11 +2626,11 @@ export async function estimateExtraCliTokenEstimates(
 /**
  * One reading of OpenCode's records as two sets of totals: what its Go plan paid
  * for and everything else. `go` takes the plan's quota windows, which another
- * card knows, so that its week can follow the plan's reset.
+ * card knows, so that its week can follow the plan's reset. `all` is both.
  */
 export async function estimateOpenCodeByPlan(env = process.env, options = {}) {
   const spec = EXTRA_CLI_SPECS.opencode;
-  const none = { rest: [], go: () => [] };
+  const none = { rest: [], go: () => [], all: () => [] };
   const { now, windows } = parseOptions(options);
   if (isDisabled(env, spec.disableEnv) || !Number.isFinite(now)) return none;
   let scanned;
@@ -2645,6 +2645,7 @@ export async function estimateOpenCodeByPlan(env = process.env, options = {}) {
   return {
     rest: estimatesFromRecords(rest, scanned.partial, spec, now, windows),
     go: (goWindows) => estimatesFromRecords(paid, scanned.partial, OPENCODE_GO_SPEC, now, goWindows),
+    all: () => estimatesFromRecords(scanned.records, scanned.partial, spec, now, windows),
   };
 }
 

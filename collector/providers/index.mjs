@@ -18,7 +18,7 @@ import { collectCodexUsage } from "./codex.mjs";
 import { collectDeepSeekBalance } from "./deepseek.mjs";
 import { collectGitHubCopilotUsage } from "./github-copilot.mjs";
 import { collectGrokUsage } from "./grok.mjs";
-import { collectKimiUsage } from "./kimi.mjs";
+import { collectKimiUsage, hasKimiSignIn } from "./kimi.mjs";
 import {
   collectCommandCodeUsage,
   collectMcodeUsage,
@@ -43,7 +43,7 @@ import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { hasLocalCliSourceLogs } from "../cli-log-parsers.mjs";
 import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
-import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
+import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_ALL_TOKENS, OPENCODE_GO_TOKENS } from "../shared.mjs";
 import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, discoveredCodex, extraAccounts, withAccount,
 } from "../accounts.mjs";
@@ -85,8 +85,7 @@ function logTransitions(providers) {
 // File discovery does not execute a binary or inspect a credential's contents.
 const codexHome = env => env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
 const codexAccount = env => Boolean(env.USAGE_HUB_CODEX_BIN?.trim()) || existsSync(join(codexHome(env), "auth.json"));
-const kimiAccount = env => Boolean(env.KIMI_CODE_API_KEY?.trim()) ||
-  existsSync(join(env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code"), "credentials", "kimi-code.json"));
+const kimiAccount = env => Boolean(env.KIMI_CODE_API_KEY?.trim()) || hasKimiSignIn(env);
 
 export const providerAdapters = [
   {
@@ -330,7 +329,11 @@ let order = [];
 let collectionRound = 0;
 
 export function shownLocalProviders() {
-  return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
+  const cards = order.flatMap((clockId) => shown.get(clockId) ?? []);
+  // OpenCode gives up what its Go plan paid for only to a card that shows it.
+  const goHasTokens = cards.some((card) => card.id === "opencode-go" && card[OPENCODE_GO_TOKENS]);
+  return cards.map((card) => (goHasTokens ? card : card[OPENCODE_ALL_TOKENS] ?? card))
+    .filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
 }
 
 // An empty answer is still an answer. Only reserve the default slot while
@@ -532,10 +535,12 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     }
     // Filter at publication, after OpenCode Go can use the same log reading.
     // A key that was found and is refused mostly means a plan that has ended.
-    // Nobody asked for that card, so it is not shown as something to repair.
+    // Nobody asked for that card, so it is not shown as something to repair,
+    // and OpenCode keeps the tokens it would have had.
+    const refused = card => clockId === "opencode-go" && ["auth_error", "needs_configuration"].includes(card.state) &&
+      wasDiscovered(env, "OPENCODE_GO_API_KEY");
     shown.set(clockId, implicit.has(clockId)
-      ? cards.filter(card => !card[EMPTY_LOCAL_READING] &&
-        !(clockId === "opencode-go" && card.state === "auth_error" && wasDiscovered(env, "OPENCODE_GO_API_KEY")))
+      ? cards.filter(card => !card[EMPTY_LOCAL_READING] && !refused(card))
       : cards);
     options.onProgress?.();
   }));

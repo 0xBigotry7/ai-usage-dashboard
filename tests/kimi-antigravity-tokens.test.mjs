@@ -18,6 +18,8 @@ import {
   collectKimiUsage,
   withQuotaEstimate,
 } from "../collector/providers/kimi.mjs";
+import { DISCOVERED } from "../collector/discovery.mjs";
+import { collectLocalProviders } from "../collector/providers/index.mjs";
 import { sanitizeRemoteSnapshot } from "../lib/remote-usage.ts";
 import { outboundSnapshot } from "../collector/outbound-snapshot.mjs";
 
@@ -590,6 +592,48 @@ test("Antigravity attaches local tokens only for the default local CLI account, 
   assert.equal(noLogsCard.state, "ready");
   assert.equal(noLogsCard.tokenUsage, null);
   assert.deepEqual(noLogsCard.tokenEstimates, []);
+});
+
+test("agy that has nobody signed in, or fails, keeps the tokens counted here", { skip: process.platform === "win32" }, async (t) => {
+  _clearLocalTokenLogCache();
+  const HOME = await makeTempDir(t, "agy-signed-out-");
+  const conversations = join(HOME, ".gemini", "antigravity-cli", "conversations");
+  await mkdir(conversations, { recursive: true });
+  createAntigravityDb(join(conversations, "conv.db"), [{
+    idx: 1, chatTimeSec: Math.floor(Date.now() / 1000) - 60, responseId: "resp-1", model: "gemini-3.5-flash",
+    inputOther: 1_000, cacheWrite: 0, cacheRead: 4_000, output: 500, reasoning: 300, nonReasoningOutput: 200,
+  }]);
+  const agy = join(HOME, ".local", "bin", "agy");
+  await mkdir(join(HOME, ".local", "bin"), { recursive: true });
+  const says = (text, code) => writeFile(agy, `#!/bin/sh\necho '${text}' >&2\nexit ${code}\n`, { mode: 0o755 });
+  const chosen = { HOME, PATH: "/usr/bin:/bin", USAGE_HUB_AGY_BIN: agy };
+  const found = { ...chosen, [DISCOVERED]: { USAGE_HUB_AGY_BIN: agy } };
+  const total = (card) => card.tokenUsage?.totalTokens;
+
+  await says("Error: not signed in", 1);
+  // Nobody asked for this card, so it shows what is known and is no fault.
+  const quiet = await collectAntigravityUsage(found);
+  assert.deepEqual([quiet.state, quiet.sourceKind, quiet.windows, total(quiet)], ["ready", "session_logs", [], 5_500]);
+  assert.equal(quiet.message, "Open agy once and sign in, and the remaining quota appears here.");
+  // The user pointed at this one, so what is wrong with it is said as before.
+  const own = await collectAntigravityUsage(chosen);
+  assert.deepEqual([own.state, total(own)], ["auth_error", 5_500]);
+
+  await says("dial tcp: connection refused", 1);
+  for (const env of [found, chosen]) {
+    const failed = await collectAntigravityUsage(env);
+    assert.deepEqual([failed.state, failed.retryable, total(failed)], ["error", true, 5_500]);
+  }
+
+  // With no tokens either there is nothing to show, unless it was switched on.
+  await rm(conversations, { recursive: true });
+  _clearLocalTokenLogCache();
+  await says("Error: not signed in", 1);
+  const round = (desktop) => collectLocalProviders(found, { quiet: true, desktop, limitProviders: ["antigravity"] });
+  assert.deepEqual(await round({}), []);
+  const [asked] = await round({ sources: { antigravity: { mode: "on" } } });
+  assert.deepEqual([asked.state, asked.sourceKind], ["needs_configuration", "local_cache"]);
+  assert.match(asked.message, /^Open agy once and sign in/);
 });
 
 test("Local token cache invalidates immediately when a session log file changes", async (t) => {
