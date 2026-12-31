@@ -176,6 +176,15 @@ export function grokSessionsDir(env = process.env) {
 }
 
 /**
+ * Both places Grok Build keeps sessions in. Newer versions run them through an
+ * agent host, which writes `agent-host/sessions/<session>/usage.json`.
+ */
+export function grokSessionRoots(env = process.env) {
+  const sessions = grokSessionsDir(env);
+  return [sessions, join(dirname(sessions), "agent-host", "sessions")];
+}
+
+/**
  * MiniMax Code data folder: strictly `${MINIMAX_DATA_DIR:-~/.minimax}`.
  */
 function mcodeDataDir(env = process.env) {
@@ -1832,7 +1841,7 @@ export async function commandCode(env, now, league) {
 // Grok reports cost in ticks: 1e10 ticks are one US dollar.
 const GROK_TICKS_PER_USD = 1e10;
 
-async function grokSessionDirs(sessionsRoot, league) {
+async function grokSessionDirs(sessionsRoot, league, hosted) {
   const list = async (dir) => {
     try {
       return await readdir(dir, { withFileTypes: true });
@@ -1842,15 +1851,18 @@ async function grokSessionDirs(sessionsRoot, league) {
     }
   };
   const sessions = [];
-  // sessions/<encoded working directory>/<session id>/usage.json
-  for (const project of await list(sessionsRoot)) {
-    if (project.isSymbolicLink()) league.partial = true;
-    if (!project.isDirectory()) continue;
-    const projectDir = join(sessionsRoot, project.name);
-    for (const session of await list(projectDir)) {
+  const add = async (folder) => {
+    for (const session of await list(folder)) {
       if (session.isSymbolicLink()) league.partial = true;
-      if (session.isDirectory()) sessions.push({ dir: join(projectDir, session.name), id: session.name });
+      if (session.isDirectory()) sessions.push({ dir: join(folder, session.name), id: session.name });
     }
+  };
+  // agent-host/sessions/<session id>/usage.json
+  if (hosted) await add(sessionsRoot);
+  // sessions/<encoded working directory>/<session id>/usage.json
+  else for (const project of await list(sessionsRoot)) {
+    if (project.isSymbolicLink()) league.partial = true;
+    if (project.isDirectory()) await add(join(sessionsRoot, project.name));
   }
   // Session ids start with their time, so a parent comes before its forks even
   // when a fork lives in another folder, and keeps the turns they share.
@@ -1900,29 +1912,33 @@ function grokCostUsd(usage) {
 }
 
 /**
- * BurnBoard-compatible collector for Grok Build (`${GROK_HOME:-~/.grok}/sessions/<cwd>/<session>/usage.json`).
+ * BurnBoard-compatible collector for Grok Build (`${GROK_HOME:-~/.grok}/sessions/<cwd>/<session>/usage.json`,
+ * and `agent-host/sessions/<session>/usage.json` in newer versions).
  * Grok writes the counters of every finished turn there, split by model.
  */
 export async function grok(env, now, league) {
   const clean = normalizedEnv(env);
-  const sessionsRoot = grokSessionsDir(clean);
-
-  try {
-    for (const dir of [dirname(sessionsRoot), sessionsRoot]) {
-      const info = await lstat(dir);
-      if (info.isSymbolicLink() || !info.isDirectory()) {
-        league.partial = true;
-        return;
+  const home = dirname(grokSessionsDir(clean));
+  const sessions = [];
+  for (const root of grokSessionRoots(clean)) {
+    const hosted = dirname(root) !== home;
+    try {
+      let linked = false;
+      for (const dir of hosted ? [home, dirname(root), root] : [home, root]) {
+        const info = await lstat(dir);
+        if (info.isSymbolicLink() || !info.isDirectory()) linked = true;
       }
+      if (linked) league.partial = true;
+      else sessions.push(...await grokSessionDirs(root, league, hosted));
+    } catch (error) {
+      if (error?.code !== "ENOENT") league.partial = true;
     }
-  } catch (error) {
-    if (error?.code !== "ENOENT") league.partial = true;
-    return;
   }
 
-  const scan = fileScanner("grok", now, league, sessionsRoot);
+  // One scanner for both places, so a turn copied from one to the other counts once.
+  const scan = fileScanner("grok", now, league, home);
   let count = 0;
-  for (const { dir, id } of await grokSessionDirs(sessionsRoot, league)) {
+  for (const { dir, id } of sessions) {
     if (++count % 200 === 0) await setImmediate();
     const path = join(dir, "usage.json");
     try {
@@ -2155,17 +2171,27 @@ export function hasLocalCliSourceLogs(sourceId, env = process.env) {
     }
   }
 
+  if (sourceId === "grok") {
+    const home = dirname(grokSessionsDir(clean));
+    return grokSessionRoots(clean).some((root) => {
+      try {
+        return [home, dirname(root), root].every((path) => lstatSync(path).isDirectory()) &&
+          readdirSync(root).length > 0;
+      } catch {
+        return false;
+      }
+    });
+  }
+
   const root =
     sourceId === "gemini-cli"
       ? geminiCliTmpDir(clean)
       : sourceId === "qwen-code"
         ? qwenCodeProjectsDir(clean)
-        : sourceId === "grok"
-          ? grokSessionsDir(clean)
-          : commandCodeProjectsDir(clean);
+        : commandCodeProjectsDir(clean);
 
   try {
-    if (sourceId === "command-code" || sourceId === "grok") {
+    if (sourceId === "command-code") {
       const parentInfo = lstatSync(dirname(root));
       if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) return false;
     }
