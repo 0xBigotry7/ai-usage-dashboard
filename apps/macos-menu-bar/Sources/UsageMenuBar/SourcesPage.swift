@@ -224,7 +224,7 @@ func openCodeTokensAllOnGo(_ providers: [UsageProvider]) -> TokenEstimate? {
 }
 
 // A path as it is shown: home as ~.
-private func homeAbbreviated(_ path: String) -> String {
+func homeAbbreviated(_ path: String) -> String {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
 }
@@ -296,6 +296,8 @@ struct SourcesPage: View {
     @ObservedObject private var preferences = DesktopPreferences.shared
     @State private var expanded: String?
     @State private var editing: SourceSetup?
+    // The source that is getting one more account.
+    @State private var adding: SourceSetup?
     // The card of the account whose sign-in steps are open.
     @State private var signingIn: String?
     @State private var width: CGFloat = 0
@@ -378,8 +380,14 @@ struct SourcesPage: View {
             sourceGroup(keyed, tr("API keys"), tr("These services have no command line that reports usage."))
             manualGroup
             let idle = preferences.catalog.filter { !inUse($0) }
-            if !idle.isEmpty {
+            let further = commandLines.filter { NewAccount.isPossible($0.id) && inUse($0) }
+            if !idle.isEmpty || !further.isEmpty {
                 Menu {
+                    if !further.isEmpty {
+                        Section(tr("Another account")) {
+                            ForEach(further) { source in Button(source.title) { adding = source } }
+                        }
+                    }
                     ForEach(idle) { source in
                         Button(source.title) { editing = source }
                             .disabled(blockedByClaude(source.id))
@@ -414,6 +422,11 @@ struct SourcesPage: View {
             SourceEditor(source: source, choices: keyed.contains(where: { $0.id == source.id })
                          ? keyed.filter { !inUse($0) || $0.id == source.id } : [source],
                          status: model.statuses, store: store, preferences: preferences) {
+                Task { await model.check() }
+            }
+        }
+        .sheet(item: $adding) { source in
+            AddAccountSheet(source: source, status: model.statuses[source.id], store: store, preferences: preferences) {
                 Task { await model.check() }
             }
         }
@@ -777,9 +790,13 @@ struct SourcesPage: View {
                     .help(tr("Show a button that opens %@ under the cards in the menu bar panel", "Muse"))
                 }
             }
+            accounts(source, status: status)
             HStack(spacing: 8) {
                 if signInCommand(source.id, status) != nil, preferences.choices.sources[source.id]?.method != "passive", !blockedByClaude(source.id) {
                     signInButton(source, status: status, title: tr("How to sign in…"))
+                }
+                if NewAccount.isPossible(source.id) {
+                    Button(tr("Add account…")) { adding = source }
                 }
                 Button(tr("Check again")) { Task { await store.refresh(collect: true); await model.check() } }
             }
@@ -806,6 +823,35 @@ struct SourcesPage: View {
         .padding(.leading, 36)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // The further accounts written in the settings. One that the collector
+    // found by itself is not among them and has nothing here to take away.
+    @ViewBuilder private func accounts(_ source: SourceSetup, status: SourceStatus?) -> some View {
+        let list = preferences.choices.sources[source.id]?.accounts ?? []
+        if NewAccount.isPossible(source.id), !list.isEmpty {
+            Text(tr("Other accounts")).font(.system(size: 11, weight: .semibold)).padding(.top, 2)
+            ForEach(list, id: \.key) { account in
+                let card = store.providers.first { $0.id == source.id + "--" + account.key }
+                let name = card?.name ?? (account.alias.isEmpty ? source.title : source.title + " · " + account.alias)
+                HStack(spacing: 8) {
+                    Text(name).lineLimit(1)
+                    Text(NewAccount.folders[source.id].flatMap { account.values[$0.key] }.map(homeAbbreviated) ?? "")
+                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Button(tr("Remove")) { remove(account.key, from: source.id) }
+                        .controlSize(.small)
+                        .help(tr("Stops reading this account. Its folder, sign-in and history stay on this Mac."))
+                        .accessibilityLabel(tr("Remove") + " " + name)
+                }
+                .font(.system(size: 11))
+            }
+        }
+    }
+
+    private func remove(_ key: String, from id: String) {
+        let saved = preferences.save { $0.sources[id]?.accounts.removeAll { $0.key == key } }
+        if saved { Task { await store.applyConnections(); await model.check() } }
     }
 
     private func eventSummary(_ event: SourceEvent) -> String {
@@ -887,7 +933,6 @@ struct TerminalSteps: View {
     let command: String
     var then: String?
     let checkAgain: () -> Void
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -895,9 +940,29 @@ struct TerminalSteps: View {
             Text(explanation)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            CommandBox(command: command, then: then) {
+                Spacer()
+                Button(tr("Check again"), action: checkAgain).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14)
+        .frame(width: 400)
+    }
+}
+
+// The command itself, with the two buttons that bring it to Terminal.
+struct CommandBox<Trailing: View>: View {
+    let command: String
+    let then: String?
+    @ViewBuilder let trailing: Trailing
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
             Text(command)
                 .font(.system(size: 11.5, design: .monospaced))
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
@@ -915,13 +980,11 @@ struct TerminalSteps: View {
                         configuration: NSWorkspace.OpenConfiguration()
                     )
                 }
-                Spacer()
-                Button(tr("Check again"), action: checkAgain).keyboardShortcut(.defaultAction)
+                trailing
             }
             .controlSize(.small)
         }
-        .padding(14)
-        .frame(width: 400)
+        .onChange(of: command) { copied = false }
     }
 }
 

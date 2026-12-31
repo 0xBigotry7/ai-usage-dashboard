@@ -777,8 +777,15 @@ separate totals. A nondefault primary `CODEX_HOME` or
 `USAGE_HUB_CODEX_DISCOVER_PROFILES=off` disables the search. Manually
 configured accounts still work.
 
-**Manual setup.** To name an account, use a different folder layout or set
-up another provider, quit the app and add the accounts to
+**In the Mac app.** For Claude Code, Codex and Grok choose **Sources → Add
+source → Another account**. The app writes the entry described below, with a new
+folder under `~/.usage-hub/accounts/` or one that you choose, and shows the
+command that signs in to it. When a chosen Claude Code folder links its
+`projects` to the default account's, only its limits are read, so the same
+sessions do not show on two cards.
+
+**Manual setup.** To use a different folder layout or set up another
+provider, quit the app and add the accounts to
 `~/.usage-hub/desktop-connections.json`:
 
 ```json

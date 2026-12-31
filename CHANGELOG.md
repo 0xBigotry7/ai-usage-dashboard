@@ -13,6 +13,12 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- A second or third Claude Code, Codex or Grok account can be added in the Mac
+  app: **Add source** lists them under **Another account**, and a source's
+  details have **Add account…**. The app gives the account a folder and shows
+  the command that signs in to it, or takes a folder that is signed in already.
+  Accounts can be removed there too. Until now this took editing
+  `desktop-connections.json` by hand.
 - **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
   upload. It shows this Mac's totals in the cloud and on disk, then deletes
   the cloud copy and uploads the current counts. Other devices and the
