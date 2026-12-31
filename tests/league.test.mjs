@@ -588,7 +588,10 @@ test('Aggregate cuts never expose groups of fewer than five entries', async () =
   ]), [{lessThan:10,below:5},{lessThan:20,below:16}]);
   const notice = await worker.fetch(new Request('https://example.org/'), {});
   assert.equal(notice.status,200);
-  assert.match(await notice.text(), /Withdraw/);
+  const text = await notice.text();
+  assert.match(text, /Withdraw/);
+  // Quota is synced from the sign-in on. The notice must not call that optional.
+  assert.match(text, /Unless you turn it off, sync also stores hourly snapshots of quota percentages, prepaid balances and reset times\./);
   const blocked = await worker.fetch(new Request('https://example.org/v1/league',{headers:{Origin:'https://example.net'}}), {});
   assert.equal(blocked.status,403);
 });
