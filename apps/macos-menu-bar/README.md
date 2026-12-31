@@ -95,7 +95,7 @@ it was spent so far:
 | Burning fast, or Runs out ≈ 2 days early | It was spent clearly faster than its window passes. The estimate needs a tenth of the window to go by, or a limit that is already low. |
 | At the alert line | Little is left, though it may well last. |
 | Used up · back in 3d | Nothing is left until the reset. |
-| Last reading, with its time | The reading is too old to say. Its numbers are grey. |
+| Read 3 hours ago | The reading is too old to say. A number that was in order is grey. A low one stays red with its sign: until the reset there can only be less. |
 
 Below it is what was used today. A plan in order has no status dot.
 
@@ -289,20 +289,26 @@ Small shows the plan that needs a look first: its rings, what is left of its
 tightest limit, how that limit is doing and when it is renewed. Medium and
 large list up to three and six plans in the same order, each with a ring around
 its provider's mark, under a sentence about the first one. Plans that are used
-up or low come first, old readings last. Large also has the plans' other limits
-and up to three pay-as-you-go balances. Click a plan to open its details in a
-small window of its own, with its product readings where available.
+up or low come first, also when their reading is old: until the reset there can
+only be less. Among plans that are in order, old readings come last. Large also
+has the plans' other limits and up to three pay-as-you-go balances. A single
+plan is shown by itself in every size, and two in a large widget one above the
+other. Click a plan to open its details in a small window of its own, with its
+product readings where available.
 
 The widget calls a limit low at 20% left. The app's **Alert at** setting is out
 of its reach. In the background macOS can draw widgets in a single colour; the
 warning sign, the clock and the words say the same there.
 
 WidgetKit schedules updates and may defer the requested 15-minute refresh.
-Between two readings the widget moves its countdowns on by itself. While the
-collector is stopped, or takes its first readings after a start, the widget
-keeps its last reading, marked with a clock, and leaves out limits that have
-been renewed since. Switching **Desktop widget readings** off hides readings on
-the next system reload. Placement and removal belong to macOS.
+Between two readings the widget moves its countdowns on by itself. A reading
+that was current when the collector gave it counts for 90 minutes. After that,
+or when the collector itself has had nothing newer for a while, the plan gets a
+clock and says how old its reading is. While the collector is stopped, or takes
+its first readings after a start, the widget keeps its last reading, marked the
+same way, and leaves out limits that have been renewed since. Switching
+**Desktop widget readings** off hides readings on the next system reload.
+Placement and removal belong to macOS.
 
 The widget speaks the language chosen in the app, or the system's while the
 app follows it. Its description in the widget gallery is shown by macOS, which

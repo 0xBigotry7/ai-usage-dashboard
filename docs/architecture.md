@@ -356,6 +356,18 @@ taken, never the time it was last polled or relayed. The rule lives in three
 places that must agree: the web app (`lib/provider-selectors.ts`), the macOS app
 (`UsageMenuBarApp.swift`), and the widget feed
 (`collector/desktop-preferences.mjs`).
+
+The desktop widget is patient on top of that. WidgetKit lets it ask again after
+15 to 60 minutes, so by the rule alone nearly every reading would look old
+between two answers. One that was current when the collector gave it counts for
+90 minutes there (`WidgetPool.patience`).
+
+Until its reset a limit only runs down. An old reading at the alert line
+therefore keeps its red number and its sign in the Mac app and the widget, with
+its age beside them. One that was in order turns grey, since nobody knows
+whether it still is, and one from before the reset says nothing about the limit
+any more.
+
 Risk is derived from the highest available quota window, not only the weekly
 window. If there are not enough real history points to draw a trend, the
 dashboard says that history is still accumulating instead of fabricating a

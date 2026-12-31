@@ -22,7 +22,8 @@ the version links below resolve once their tags are pushed.
   accepts them. Operators apply migration 0004 before deploying the Worker.
 - Desktop widgets have rings and each provider's own mark. Small shows the
   plan that needs a look first with all its rings, medium and large list three
-  and six plans, and large adds pay-as-you-go balances. They say when a plan
+  and six plans, and large adds pay-as-you-go balances. With one plan, or two
+  in a large widget, each gets the room to be shown big. They say when a plan
   will run out before its reset, when a limit is used up and how old a reading
   is, and stay readable when macOS takes their colors away. Widgets already on
   the desktop keep their place.
@@ -33,13 +34,16 @@ the version links below resolve once their tags are pushed.
 ### Changed
 
 - In the Mac app a ring keeps its plan's color whatever is left. At the alert
-  line the number turns red and gets a warning sign.
+  line the number turns red and gets a warning sign. Both stay when the reading
+  grows old: until the reset there can only be less.
 - A plan in order no longer has a green dot. The last line of a card is what
   was used today, and an old reading says its age in the line above it.
 - The open notch panel says beside its name which plan needs a thought, and
   nothing while all are in order. A count shows which cards are in view.
 - The Mac app's sidebar is quieter. It opens with the app's name, names and
-  icons are grey, and the open page stands out. Every page is where it was.
+  icons are grey, and the open page stands out. Every page is where it was. A
+  narrow sidebar, and one with icons alone, has the sign of a low plan on its
+  icon.
 
 ### Fixed
 
@@ -49,6 +53,11 @@ the version links below resolve once their tags are pushed.
 - Grok Build tokens are counted again with newer Grok versions, which keep
   their sessions in `agent-host/sessions` inside the Grok folder. The older
   place is still read, and a turn found in both counts once.
+- Desktop widgets marked nearly every reading as old ten minutes after it was
+  taken, while macOS lets them ask again only after 15 to 60. A reading that
+  was current when they asked now counts for 90 minutes.
+- GitHub Copilot's mark and ring are a deeper gold on light backgrounds, where
+  they were hard to see.
 - In Arabic, the number on an account's mark had its gap on the wrong side.
 - "Plan payback" in the overview was cut short with room to spare.
 - A desktop widget that asked while the collector was taking its first readings
