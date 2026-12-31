@@ -72,7 +72,9 @@ export async function scan(source, env, now = Date.now(), history = false, {
   else throw Error('Unsupported source');
   for (const row of rows.values()) finishCounts(row);
   return merge(
-    [{ version: 1, rows: [...rows.values()], partial: league.partial }],
+    // A reply can be logged with every counter at zero. merge() refuses an
+    // empty row, so one such day would otherwise discard the whole report.
+    [{ version: 1, rows: [...rows.values()].filter(row => row.total !== 0), partial: league.partial }],
     Date.parse(calendar(now)),
   );
 }

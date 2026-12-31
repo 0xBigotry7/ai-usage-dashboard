@@ -11,6 +11,12 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Fixed
+
+- A session whose replies all have zero counters no longer discards the whole
+  report of its tool. One such day in the Claude Code logs left BurnBoard,
+  the saved history and Cloud Sync without any Claude usage from that device.
+
 ## [1.4.1] - 2026-12-31
 
 ### Changed
