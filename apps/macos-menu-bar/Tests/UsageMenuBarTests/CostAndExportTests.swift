@@ -238,6 +238,19 @@ final class CostAndExportTests: XCTestCase {
         XCTAssertEqual(AllDevicesUsage.Period(totalTokens: 1, apiEquivalentUsd: 1, apiEquivalentDisplay: "$1.00", unpriced: true)
             .valueText(partial: false), "≥ $1.00")
 
+        // In Bangkok the new year is seven hours old before the synced month
+        // is; in Los Angeles the synced one is ahead.
+        let newYear = try XCTUnwrap(UsageTimestamp.parse("2027-01-01T00:00:00Z"))
+        let bangkok = try XCTUnwrap(TimeZone(identifier: "Asia/Bangkok"))
+        XCTAssertEqual(whole.monthName(now: newYear, timeZone: bangkok), "This month")
+        XCTAssertEqual(whole.monthName(now: newYear, timeZone: try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))), "Jan")
+        let old = AllDevicesUsage(utcDate: "2026-12-31", today: whole.today, month: whole.month, partial: false, paused: false, lastSyncAt: nil)
+        XCTAssertEqual(old.monthName(now: newYear.addingTimeInterval(-3 * 3600), timeZone: bangkok), "Dec")
+        XCTAssertEqual(old.monthName(now: newYear.addingTimeInterval(-8 * 3600), timeZone: bangkok), "This month")
+        standard.set("zh-Hans", forKey: AppLanguage.preferenceKey)
+        XCTAssertEqual(old.monthName(now: newYear.addingTimeInterval(-3 * 3600), timeZone: bangkok), "12月")
+        standard.set("en", forKey: AppLanguage.preferenceKey)
+
         // Collectors without other devices, or older ones, leave it out.
         let model = CostFormatting.demoCostSnapshot(currency: "USD", subscriptions: [])
         XCTAssertNil(model.allDevices)

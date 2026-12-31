@@ -12,6 +12,7 @@ export interface DevicesPeriod {
 }
 
 export interface AllDevices {
+  utcDate: string;
   today: DevicesPeriod;
   month: DevicesPeriod;
   partial: boolean;
@@ -36,7 +37,23 @@ export function parseAllDevices(value: unknown): AllDevices | null {
   const today = parsePeriod(totals?.today);
   const month = parsePeriod(totals?.month);
   if (!today || !month) return null;
-  return { today, month, partial: totals?.partial === true, paused: totals?.paused === true };
+  return {
+    utcDate: typeof totals?.utcDate === "string" ? totals.utcDate : "",
+    today,
+    month,
+    partial: totals?.partial === true,
+    paused: totals?.paused === true,
+  };
+}
+
+/**
+ * The synced month changes at midnight UTC. While this computer is in another
+ * month, the total goes by the name of the month it covers.
+ */
+export function devicesMonthName(utcDate: string, now = new Date()) {
+  const month = Number(utcDate.slice(5, 7));
+  if (!(month >= 1 && month <= 12) || month === now.getMonth() + 1) return "This month";
+  return new Date(Date.UTC(2000, month - 1)).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
 }
 
 /** An incomplete count is a lower bound, and so is a value with a model unpriced. */

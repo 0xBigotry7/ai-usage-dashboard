@@ -9,7 +9,7 @@ Each computer reads its own local subscriptions. Use one BurnRings account on bo
 
 Nothing else needs switching on. Signing in starts the sync of eligible daily token counters and hourly quota readings, and the second Mac downloads what the first has sent before it finishes signing in, or directly after a browser sign-in. You can leave the window closed. Public leaderboard publication stays off unless you enable it separately. Automatic updates to private circles wait while a sign-in is open. If you had them on, they resume with Cloud Sync, and the sheet says so.
 
-On **Overview**, the other computers' rings join your own, and **All my devices** adds up the tokens of all of them for today and this month. Synced usage is counted in UTC days. Every other figure there is this Mac's alone, so that no usage is priced, exported or uploaded twice.
+On **Overview**, the other computers' rings join your own, and **All my devices** adds up the tokens of all of them for today and this month. Synced usage is counted in UTC days and months. In the hours when UTC is in another month than you are, the total carries that month's name. Every other figure there is this Mac's alone, so that no usage is priced, exported or uploaded twice.
 
 **Sync across my devices** is the pause switch. While it is off nothing syncs between your devices on its own, across restarts and a new sign-in to the same account. The sign-in then says that this Mac stays paused. **Sync now** still runs once. To sync token totals alone, turn off **Advanced › Include remaining quota**.
 

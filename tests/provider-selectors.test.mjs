@@ -99,7 +99,7 @@ const {
   tokenScopeLabel,
   windowRisk,
 } = await import("../lib/provider-selectors.ts");
-const { devicesPeriodText, parseAllDevices } = await import("../lib/all-devices.ts");
+const { devicesMonthName, devicesPeriodText, parseAllDevices } = await import("../lib/all-devices.ts");
 const { estimateNextResetAt } = await import("../lib/reset-estimate.ts");
 const { mergeRemoteProviderRows, sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 const {
@@ -144,6 +144,13 @@ test("the total of all computers is left out until there is one, and says when i
   const unpriced = parseAllDevices({ today: period(900, 0), month: period(900, 0, { unpriced: true }), paused: true });
   assert.equal(devicesPeriodText(unpriced.month, false), "900 tokens");
   assert.equal(unpriced.paused, true);
+});
+
+test("the synced month goes by its name while this computer is in another one", () => {
+  assert.equal(devicesMonthName("2027-01-01", new Date(2027, 0, 1, 12)), "This month");
+  assert.equal(devicesMonthName("2026-12-31", new Date(2027, 0, 1, 4)), "December");
+  assert.equal(devicesMonthName("2027-01-01", new Date(2026, 11, 31, 20)), "January");
+  assert.equal(devicesMonthName(parseAllDevices({ today: { totalTokens: 1 }, month: { totalTokens: 1 } }).utcDate), "This month");
 });
 
 test("next reset advances as the overview clock ticks with the same readings", async (t) => {

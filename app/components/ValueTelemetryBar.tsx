@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { type AllDevices, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
+import { type AllDevices, devicesMonthName, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
 import { formatTokens } from "../../lib/format";
 import { getLocalCollectorUrl } from "../../lib/usage-load";
 
@@ -608,7 +608,7 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
             Today (UTC) <strong>{devicesPeriodText(cost.allDevices.today, cost.allDevices.partial)}</strong>
           </span>
           <span>
-            This month <strong>{devicesPeriodText(cost.allDevices.month, cost.allDevices.partial)}</strong>
+            {devicesMonthName(cost.allDevices.utcDate)} <strong>{devicesPeriodText(cost.allDevices.month, cost.allDevices.partial)}</strong>
           </span>
         </p>
       ) : null}

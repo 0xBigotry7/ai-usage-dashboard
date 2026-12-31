@@ -37,6 +37,17 @@ struct AllDevicesUsage: Codable, Equatable, Sendable {
         if let last = UsageTimestamp.parse(lastSyncAt) { text += "\n" + tr("Last synced %@", localDateTime(last)) }
         return text
     }
+
+    // The synced month changes at midnight UTC. While this Mac is in another
+    // month, the total goes by the name of the month it covers.
+    func monthName(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let start = UsageTimestamp.parse(utcDate + "T00:00:00Z"),
+              calendar.component(.month, from: now) != Int(utcDate.dropFirst(5).prefix(2)) else { return tr("This month") }
+        calendar.timeZone = .gmt
+        return start.formatted(Date.FormatStyle(locale: AppLanguage.current.locale, calendar: calendar, timeZone: .gmt).month(.abbreviated))
+    }
 }
 
 struct AllDevicesLine: View {
@@ -48,19 +59,19 @@ struct AllDevicesLine: View {
                 title
                 Spacer(minLength: 0)
                 period(tr("Today") + " · UTC", usage.today)
-                period(tr("This month"), usage.month)
+                period(usage.monthName(), usage.month)
             }
             VStack(alignment: .leading, spacing: 6) {
                 title
                 HStack(spacing: 18) {
                     period(tr("Today") + " · UTC", usage.today)
-                    period(tr("This month"), usage.month)
+                    period(usage.monthName(), usage.month)
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
                 title
                 period(tr("Today") + " · UTC", usage.today)
-                period(tr("This month"), usage.month)
+                period(usage.monthName(), usage.month)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
