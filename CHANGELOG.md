@@ -11,6 +11,12 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- Cloud Sync includes Grok Build tokens, so they count on every signed-in
+  device and in the League. Collectors send them only once the sync service
+  accepts them. Operators apply migration 0004 before deploying the Worker.
+
 ### Fixed
 
 - A session whose replies all have zero counters no longer discards the whole

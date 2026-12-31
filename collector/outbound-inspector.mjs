@@ -564,6 +564,7 @@ export async function buildOutboundInspection({
     includeQuota: includeQuota ?? resolvedStatus?.includeQuota ?? fileMeta.includeQuota,
     readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: safeNow,
     acknowledged: fileMeta.acknowledged, acknowledgedQuota: fileMeta.acknowledgedQuota,
+    acceptedSources: fileMeta.acceptedSources,
     confirmedLabel: fileMeta.confirmedLabel,
   });
   const audit = auditOutboundPayload(undefined);
