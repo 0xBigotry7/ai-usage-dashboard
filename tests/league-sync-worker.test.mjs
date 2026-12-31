@@ -976,6 +976,61 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   assert.notEqual(ex3.json.account.id, ex1.json.account.id);
 });
 
+test('a refused GitHub or Google sign-in goes back to the waiting app', async (t) => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  const env = {
+    LEAGUE: db,
+    LIMIT: allow,
+    GITHUB_CLIENT_ID: 'gh_client_123',
+    GITHUB_CLIENT_SECRET: 'gh_secret_super_random_456',
+    GOOGLE_CLIENT_ID: 'google_client_123',
+    GOOGLE_CLIENT_SECRET: 'google_secret_super_random_456',
+  };
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  globalThis.fetch = async (url) => {
+    throw new Error(`Unexpected outbound fetch: ${url}`);
+  };
+  const at = (path) => worker.fetch(new Request(`https://league-api.sailinglabs.ai/v1/auth/${path}`), env);
+  const begin = async (provider, query = '') => {
+    const start = await at(`${provider}/start${query}`);
+    assert.equal(start.status, 302);
+    return encodeURIComponent(new URL(start.headers.get('Location')).searchParams.get('state'));
+  };
+
+  const app = `?callbackUrl=${encodeURIComponent('http://127.0.0.1:4999/api/cloud-sync/oauth/callback?state=of-the-app')}`;
+  for (const provider of ['github', 'google']) {
+    const state = await begin(provider, app);
+    const refusal = `${provider}/callback?error=access_denied&error_description=%3Cb%3Eno%3C%2Fb%3E&state=`;
+
+    // Only the state this service signed names a place to go back to.
+    assert.equal((await at(`${refusal}${state}x`)).status, 400);
+
+    const back = await at(`${refusal}${state}`);
+    assert.equal(back.status, 302);
+    assert.equal(back.headers.get('Cache-Control'), 'no-store');
+    const target = new URL(back.headers.get('Location'));
+    assert.equal(target.origin + target.pathname, 'http://127.0.0.1:4999/api/cloud-sync/oauth/callback');
+    assert.deepEqual(Object.fromEntries(target.searchParams), {
+      state: 'of-the-app', error: 'access_denied', provider,
+    });
+
+    // It ends that sign-in, for a code as well.
+    assert.equal((await at(`${refusal}${state}`)).status, 400);
+    assert.equal((await at(`${provider}/callback?code=validcode1234&state=${state}`)).status, 400);
+
+    // Versions that paste a code gave no address.
+    const plain = await at(`${refusal}${await begin(provider)}`);
+    assert.equal(plain.status, 403);
+    assert.deepEqual(await plain.json(), { error: 'The sign-in was refused' });
+  }
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_accounts').first('n'), 0);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_oauth_handoffs').first('n'), 0);
+});
+
 test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-only storage, 5-attempt lockout, TTL expiry, rate limit, and multi-device linking', async (t) => {
   const db = createMemoryD1();
   t.after(() => db.close());

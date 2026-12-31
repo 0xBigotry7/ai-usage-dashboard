@@ -390,6 +390,24 @@ function oauthHandoffPage(handle, handoffCode) {
   );
 }
 
+// The app waits for an answer while the browser is open. "No" is one too.
+function refusedSignIn(callbackUrl, provider, reply) {
+  if (!callbackUrl || !isValidLoopbackCallbackUrl(callbackUrl)) {
+    return reply({ error: 'The sign-in was refused' }, 403);
+  }
+  const target = new URL(callbackUrl);
+  target.searchParams.set('error', 'access_denied');
+  target.searchParams.set('provider', provider);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: target.toString(),
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+}
+
 function publicAccount(row) {
   return {
     id: row.id,
@@ -848,7 +866,8 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const code = url.searchParams.get('code') || '';
     const state = url.searchParams.get('state') || '';
-    if (!/^[A-Za-z0-9_-]{8,256}$/.test(code) || !(await verifySignedState(githubClientSecret, state, now, 'github'))) {
+    const refused = url.searchParams.has('error');
+    if ((!refused && !/^[A-Za-z0-9_-]{8,256}$/.test(code)) || !(await verifySignedState(githubClientSecret, state, now, 'github'))) {
       return reply({ error: 'Invalid or expired OAuth state' }, 400);
     }
 
@@ -858,6 +877,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       .bind(stateHash, now)
       .first();
     if (!stateRow) return reply({ error: 'Invalid or expired OAuth state' }, 400);
+    if (refused) return refusedSignIn(stateRow.callback_url, 'github', reply);
 
     const redirectUri = `${url.origin}/v1/auth/github/callback`;
     let tokenResp;
@@ -1033,7 +1053,8 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const code = url.searchParams.get('code') || '';
     const state = url.searchParams.get('state') || '';
-    if (!GOOGLE_OAUTH_CODE_RE.test(code) || !(await verifySignedState(googleClientSecret, state, now, 'google'))) {
+    const refused = url.searchParams.has('error');
+    if ((!refused && !GOOGLE_OAUTH_CODE_RE.test(code)) || !(await verifySignedState(googleClientSecret, state, now, 'google'))) {
       return reply({ error: 'Invalid or expired OAuth state' }, 400);
     }
 
@@ -1043,6 +1064,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       .bind(stateHash, now)
       .first();
     if (!stateRow) return reply({ error: 'Invalid or expired OAuth state' }, 400);
+    if (refused) return refusedSignIn(stateRow.callback_url, 'google', reply);
 
     const redirectUri = `${url.origin}/v1/auth/google/callback`;
     let tokenResp;
