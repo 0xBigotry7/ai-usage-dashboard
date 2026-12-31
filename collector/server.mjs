@@ -1255,6 +1255,8 @@ function reconcilePolicy() {
     cloudRead.clear();
     push = null;
     void cloudSync.pause().catch(() => console.warn("Could not persist sync preferences"));
+  } else {
+    void cloudSync.resume().catch(() => console.warn("Could not restore sync preferences"));
   }
 }
 
@@ -1309,6 +1311,7 @@ interval.unref();
 const wakes = watchForWakes(async () => {
   await refreshPromise?.catch(() => {});
   await refreshQuietly();
+  void cloudSync.refresh().catch(() => {});
 });
 
 // The menu bar app passes its own pid. If the app is killed without the

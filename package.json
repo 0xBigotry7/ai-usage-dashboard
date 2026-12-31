@@ -126,6 +126,7 @@
     "collector/server.mjs",
     "collector/session-log-estimate.mjs",
     "collector/shared.mjs",
+    "collector/sign-in-page.mjs",
     "collector/sleep-watch.mjs",
     "collector/source-inventory.mjs",
     "collector/subscriptions.mjs",

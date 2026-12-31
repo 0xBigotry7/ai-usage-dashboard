@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { accountOwner, splitAccountId } from './accounts.mjs';
 import { readDesktopPreferences, sourceConfiguration } from './desktop-preferences.mjs';
 import desktopSources from './desktop-sources.json' with { type: 'json' };
@@ -14,6 +15,7 @@ import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.
 import { day, firstSyncSources, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
+import { signInPage } from './sign-in-page.mjs';
 
 export const DEFAULT_CLOUD_SYNC_ORIGIN = 'https://league-api.sailinglabs.ai';
 export const CLOUD_SYNC_CSRF_HEADER = 'x-usage-hub-local';
@@ -34,7 +36,19 @@ const sourceNames = new Map(desktopSources.map(({ id, name }) => [id, name]));
 const MAX_TOKENS = 1_000_000_000_000;
 const EARLIEST_DATE = '2020-01-01';
 const EARLIEST_HOUR_BUCKET = Math.floor(Date.UTC(2020, 0, 1) / 3_600_000);
-const AUTO_SYNC_INTERVAL_MS = 15 * 60_000;
+// Rings go stale in minutes, daily totals do not. Every tick looks for a new
+// local quota reading, which is one small SQLite read, and contacts the
+// service only if there is one. Every third tick is a full sync: it scans the
+// month's logs and pulls, as often as before.
+const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
+const FULL_SYNC_EVERY = 3;
+// Opening a window asks for the other computers' latest. Not more often than
+// this, however often it is opened.
+const REFRESH_MIN_MS = 60_000;
+// As long as the service keeps a browser sign-in open.
+const OAUTH_WAIT_MS = 10 * 60_000;
+const OAUTH_CALLBACK_PATH = '/api/cloud-sync/oauth/callback';
+const OAUTH_DONE_PATH = '/api/cloud-sync/oauth/done';
 
 const LOCAL_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/i;
@@ -56,10 +70,15 @@ const ROUTE_METHODS = {
   '/api/cloud-sync/link': 'POST',
   '/api/cloud-sync/github/exchange': 'POST',
   '/api/cloud-sync/google/exchange': 'POST',
+  '/api/cloud-sync/oauth/start': 'POST',
+  '/api/cloud-sync/oauth/cancel': 'POST',
+  [OAUTH_CALLBACK_PATH]: 'GET',
+  [OAUTH_DONE_PATH]: 'GET',
   '/api/cloud-sync/email/start': 'POST',
   '/api/cloud-sync/email/verify': 'POST',
   '/api/cloud-sync/sync': 'POST',
   '/api/cloud-sync/replace': 'POST',
+  '/api/cloud-sync/refresh': 'POST',
   '/api/cloud-sync/handle': 'POST',
   '/api/cloud-sync/settings': 'POST',
   '/api/cloud-sync/disconnect': 'POST',
@@ -401,6 +420,7 @@ export function sanitizeQuotaHourlyRows(rows, now = Date.now(), { byDevice = fal
           remainingValue,
           unit,
           resetsAt,
+          ...(byDevice && Number.isSafeInteger(row.updatedAt) && row.updatedAt > 0 ? { updatedAt: row.updatedAt } : {}),
         },
       });
     }
@@ -753,6 +773,15 @@ function matchingObservations(observations, ownDevice, row, hour, usage, start) 
   return matches;
 }
 
+// A row says which hour a reading belongs to and when the service received its
+// latest change. The start of the hour made a ring from three minutes ago look
+// an hour old. A late upload of an old hour must not look new, so the time
+// never leaves the row's own hour.
+function readingTime(row, now) {
+  const start = row.hourBucket * HOUR_MS;
+  return Math.max(start, Math.min(row.updatedAt ?? start, start + HOUR_MS - 1, now));
+}
+
 function remoteProjection(state, allowed, now, local, history) {
   const devices = new Map((state.devices || []).map(device => [device?.id, device]));
   const latest = new Map();
@@ -793,12 +822,12 @@ function remoteProjection(state, allowed, now, local, history) {
       shortName: providerId.slice(0, 2).toUpperCase(), accent: '#5999C6',
       plan: null, balance: null, message: null, tokenUsage: null,
       state: 'ready', sourceKind: 'remote_snapshot', source: `Cloud Sync · ${alias}`,
-      updatedAt: new Date(Math.max(...rows.map(row => row.hourBucket)) * HOUR_MS).toISOString(),
+      updatedAt: new Date(Math.max(...rows.map(row => readingTime(row, now)))).toISOString(),
       attentionAfterSeconds: 2 * 3600,
       windows: limits.map(row => ({
         id: row.windowId, ...quotaWindowMetadata(providerId, row.windowId),
         usedPercent: row.usedPercent, remaining: row.remainingValue, used: null, limit: null,
-        resetsAt: row.resetsAt, updatedAt: new Date(row.hourBucket * HOUR_MS).toISOString(),
+        resetsAt: row.resetsAt, updatedAt: new Date(readingTime(row, now)).toISOString(),
       })).sort((a, b) => (a.durationSeconds ?? Infinity) - (b.durationSeconds ?? Infinity) ||
         a.usedPercent - b.usedPercent),
       ...(balance ? {
@@ -871,6 +900,10 @@ function emptyState(env = process.env) {
     autoSync: false,
     includeQuota: false,
     autoPublishLeaderboard: false,
+    // The person has set quota sync by hand on this device.
+    quotaChosen: false,
+    // What was on when a network mode without cloud access stopped it.
+    suspended: null,
     lastSyncAt: null,
     lastError: null,
     devices: [],
@@ -933,6 +966,9 @@ async function readStateFile(filePath, env) {
       autoSync: raw.autoSync === true,
       includeQuota: raw.includeQuota === true,
       autoPublishLeaderboard: raw.autoPublishLeaderboard === true,
+      quotaChosen: raw.quotaChosen === true,
+      suspended: isPlainObject(raw.suspended)
+        ? { autoSync: raw.suspended.autoSync === true, includeQuota: raw.suspended.includeQuota === true } : null,
       lastSyncAt: typeof raw.lastSyncAt === 'string' ? raw.lastSyncAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
       devices: Array.isArray(raw.devices) ? raw.devices : [],
@@ -989,9 +1025,18 @@ async function readBoundedResponseJson(response, maxBytes = MAX_REMOTE_BODY_BYTE
   }
 }
 
-export function publicSyncStatus(state) {
+export function publicSyncStatus(state, now = Date.now()) {
+  const expired = state.expiresAt !== null && state.expiresAt <= now;
+  const connected = Boolean(state.enabled && state.sessionToken && state.accountId) && !expired;
   return {
-    connected: Boolean(state.enabled && state.sessionToken && state.accountId),
+    connected,
+    // A session lasts 90 days or until it is removed elsewhere. Say so: sync
+    // that stops while the settings still read "connected" looks like a fault.
+    signInExpired: Boolean(state.accountId) && !connected,
+    paused: connected && !state.autoSync,
+    // Signed in before quota sync came with the sign-in, and never asked.
+    // Older versions stored "off" for both, so nobody is switched on silently.
+    quotaOffer: connected && state.autoSync && !state.includeQuota && !state.quotaChosen,
     enabled: Boolean(state.enabled),
     origin: state.origin,
     handle: state.handle,
@@ -1057,6 +1102,9 @@ export function createCloudSyncClient({
   const filePath = resolveStatePath(env, stateFile);
   let queue = Promise.resolve();
   let timer = null;
+  // One browser sign-in at a time, in memory only. A restart forgets it.
+  let signIn = null;
+  let lastRefresh = -Infinity;
   let runAutoSync;
   let permission = new AbortController();
   // Capture scopes before queueing. Revocation must stop a delayed retry
@@ -1066,6 +1114,8 @@ export function createCloudSyncClient({
     scopes[scope].abort();
     scopes = { ...scopes, [scope]: new AbortController() };
   }
+
+  const publicStatus = state => publicSyncStatus(state, now());
 
   function requireCloud() {
     if (canUseCloud() !== true) {
@@ -1284,19 +1334,25 @@ export function createCloudSyncClient({
     };
   }
 
-  // A new sign-in starts from an empty account. Never carry another user's
-  // cached rows, publishing choice or quota permission into this session.
-  async function connect(result, { origin, label, provider, handle = null, includeQuota = false, restore = true }) {
+  // Signing in is the choice to sync: usage and quota start at once. Joining
+  // the public board is a different choice and always starts off. A new
+  // sign-in starts from an empty account and never carries another user's
+  // cached rows or choices. Signing in to the same account again keeps what
+  // this device had chosen, so a paused device stays paused.
+  async function connect(result, { origin, label, provider, handle = null, includeQuota, restore = true }) {
     if (!result?.account?.id || !result.sessionToken || !(result.deviceId || result.device?.id)) {
       throw new CloudSyncError('Incomplete sign-in response', 502, 'invalid_response');
     }
     const previous = await readStateFile(filePath, env);
+    const same = previous.accountId === result.account.id;
+    const quotaAsked = typeof includeQuota === 'boolean';
     const state = {
       ...emptyState(env),
       enabled: true,
-      // A new cloud login includes background token sync. An existing
-      // device's manual-only setting survives reauthentication.
-      autoSync: previous.accountId !== result.account.id || previous.autoSync,
+      autoSync: !same || previous.autoSync || previous.suspended?.autoSync === true,
+      includeQuota: quotaAsked ? includeQuota
+        : !same || previous.includeQuota || previous.suspended?.includeQuota === true,
+      quotaChosen: quotaAsked || (same && previous.quotaChosen),
       origin,
       accountId: result.account.id,
       handle: result.account.handle ?? handle,
@@ -1315,13 +1371,30 @@ export function createCloudSyncClient({
       mergedSummary: summarizeDailyRows([]),
     };
     await atomicWriteJson(filePath, state);
-    const pulled = restore ? await pullInternal(state, { includeQuota: includeQuota === true }) : null;
+    const pull = () => firstPull(state);
+    // A browser is waiting for its page. Let it go; the other computers'
+    // data follows, ahead of this computer's own first upload.
+    if (restore === 'after') void serialize(pull).catch(() => {});
+    const pulled = restore === true ? await pull() : null;
     if (state.autoSync) void runAutoSync?.();
-    return pulled ? { ok: true, status: publicSyncStatus(pulled.state), pull: pulled.pull }
-      : { ok: true, status: publicSyncStatus(state), recoveryCode: result.recoveryCode };
+    return pulled ? { ok: true, status: publicStatus(pulled.state), ...(pulled.pull ? { pull: pulled.pull } : {}) }
+      : { ok: true, status: publicStatus(state), recoveryCode: result.recoveryCode };
   }
 
-  function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}) {
+  // The device is signed in by now. A dropped connection here is a sync to
+  // retry, not a sign-in that failed.
+  async function firstPull(state) {
+    try {
+      return await pullInternal(state, { includeQuota: state.includeQuota });
+    } catch (error) {
+      if (permission.signal.aborted || canUseCloud() !== true) throw error;
+      const failed = { ...state, lastError: withoutLocalDetails(error?.message || 'Sync failed') };
+      await atomicWriteJson(filePath, failed);
+      return { state: failed };
+    }
+  }
+
+  function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}, restore = true) {
     return serialize(async () => {
       const current = await readStateFile(filePath, env);
       const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
@@ -1334,7 +1407,7 @@ export function createCloudSyncClient({
         method: 'POST',
         body: { handoffCode: handoffCode.trim(), deviceLabel: label, platform: runtimePlatform() },
       });
-      return connect(result, { origin: safeOrigin, label, provider, includeQuota });
+      return connect(result, { origin: safeOrigin, label, provider, includeQuota, restore });
     });
   }
 
@@ -1343,7 +1416,63 @@ export function createCloudSyncClient({
 
     async getStatus() {
       const state = await readStateFile(filePath, env);
-      return { ...publicSyncStatus(state), cloudAllowed: canUseCloud() === true };
+      if (signIn?.state === 'waiting' && signIn.until <= now()) signIn = null;
+      return {
+        ...publicStatus(state),
+        cloudAllowed: canUseCloud() === true,
+        // What the app waits for while the browser is open.
+        signIn: signIn && signIn.state !== 'exchanging' ? signIn.state : signIn ? 'waiting' : null,
+      };
+    },
+
+    // Send the browser away with an address on this computer to come back to.
+    // The nonce ties that address to this request: without it any web page
+    // could sign this computer in to somebody else's account.
+    async startOAuth({ provider, deviceLabel, origin, includeQuota } = {}, returnTo) {
+      requireCloud();
+      if (!['github', 'google'].includes(provider)) {
+        throw new CloudSyncError('Unknown sign-in method', 400, 'invalid_provider');
+      }
+      const state = await readStateFile(filePath, env);
+      const safeOrigin = normalizeCloudSyncOrigin(origin ?? state.origin, { env, allowLocalHttp });
+      const label = sanitizeDeviceLabel(deviceLabel, state.deviceLabel);
+      if (!label) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
+      signIn = {
+        state: 'waiting', nonce: randomBytes(24).toString('hex'), until: now() + OAUTH_WAIT_MS,
+        provider, origin: safeOrigin, label, includeQuota,
+      };
+      const callback = new URL(OAUTH_CALLBACK_PATH, returnTo);
+      callback.searchParams.set('state', signIn.nonce);
+      const url = new URL(`/v1/auth/${provider}/start`, safeOrigin);
+      url.searchParams.set('platform', runtimePlatform());
+      url.searchParams.set('callbackUrl', callback.href);
+      return { ok: true, url: url.href, expiresInSeconds: OAUTH_WAIT_MS / 1000 };
+    },
+
+    async finishOAuth({ state, code, provider } = {}) {
+      const waiting = signIn;
+      const expected = Buffer.from(waiting?.nonce ?? '');
+      const given = Buffer.from(typeof state === 'string' ? state : '');
+      if (waiting?.state !== 'waiting' || waiting.until <= now() || provider !== waiting.provider ||
+          expected.length !== given.length || !timingSafeEqual(expected, given)) {
+        throw new CloudSyncError('This sign-in is no longer open', 400, 'invalid_sign_in');
+      }
+      waiting.state = 'exchanging';
+      try {
+        const result = await exchangeOAuth(provider, {
+          handoffCode: code, deviceLabel: waiting.label, origin: waiting.origin, includeQuota: waiting.includeQuota,
+        }, 'after');
+        if (signIn === waiting) signIn = null;
+        return result;
+      } catch (error) {
+        if (signIn === waiting) signIn = { state: 'failed' };
+        throw error;
+      }
+    },
+
+    cancelOAuth() {
+      signIn = null;
+      return { ok: true };
     },
 
     async getProviders({ origin } = {}) {
@@ -1436,7 +1565,7 @@ export function createCloudSyncClient({
       };
     },
 
-    register({ handle, deviceLabel, origin } = {}) {
+    register({ handle, deviceLabel, origin, includeQuota } = {}) {
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
@@ -1456,12 +1585,12 @@ export function createCloudSyncClient({
         });
 
         return connect(result, {
-          origin: safeOrigin, label: safeLabel, provider: 'recovery', handle: handle.trim(), restore: false,
+          origin: safeOrigin, label: safeLabel, provider: 'recovery', handle: handle.trim(), includeQuota, restore: false,
         });
       });
     },
 
-    link({ handle, recoveryCode, deviceLabel, origin, includeQuota = false } = {}) {
+    link({ handle, recoveryCode, deviceLabel, origin, includeQuota } = {}) {
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
@@ -1514,7 +1643,7 @@ export function createCloudSyncClient({
       });
     },
 
-    verifyEmailAuth({ email, code, handle, deviceLabel, origin, includeQuota = false } = {}) {
+    verifyEmailAuth({ email, code, handle, deviceLabel, origin, includeQuota } = {}) {
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
@@ -1558,6 +1687,10 @@ export function createCloudSyncClient({
       includeDaily = false,
       includeQuota,
       automatic = false,
+      // Only quota readings, no log scan, and no request without a new one.
+      light = false,
+      // With `light`: ask for the other computers' data in any case.
+      fetchPeers = false,
     } = {}) {
       const granted = scopes;
       return serialize(async (access) => {
@@ -1567,12 +1700,12 @@ export function createCloudSyncClient({
             ok: false,
             skipped: true,
             reason: 'not_connected',
-            status: publicSyncStatus(current),
+            status: publicStatus(current),
           };
         }
 
         if (automatic && (!current.autoSync || !canReadPull(current, access))) {
-          return { ok: false, skipped: true, reason: 'paused', status: publicSyncStatus(current) };
+          return { ok: false, skipped: true, reason: 'paused', status: publicStatus(current) };
         }
         requireCloud();
         if (includeQuota !== undefined && typeof includeQuota !== 'boolean') {
@@ -1600,15 +1733,20 @@ export function createCloudSyncClient({
           }
           // One shared Overview read even with the dashboard window closed.
           // The inspector only reads its cached projection.
-          await prepareOverview?.(now());
+          if (!light) await prepareOverview?.(now());
           signal.throwIfAborted();
           requireCloud();
           const currentNow = now();
           const { dailyUsage, quotaHourly, batches, dailyScopes } = await buildSyncPushPlan({
             env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota,
-            readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: currentNow,
+            readLocalLeagueRows: light ? () => [] : readLocalLeagueRows,
+            readOverviewRows: light ? null : readOverviewRows,
+            readLocalQuotaHourly, now: currentNow,
             ...syncReceipts(latestState),
           });
+          if (light && !fetchPeers && !batches.length) {
+            return { ok: true, skipped: true, reason: 'unchanged', status: publicStatus(latestState) };
+          }
           let acceptedDaily = 0;
           let acceptedQuota = 0;
           for (const [index, { body, serialized }] of batches.entries()) {
@@ -1670,7 +1808,7 @@ export function createCloudSyncClient({
 
           return {
             ok: true,
-            status: publicSyncStatus(pulled.state),
+            status: publicStatus(pulled.state),
             push: {
               acceptedDaily,
               acceptedQuota,
@@ -1756,11 +1894,50 @@ export function createCloudSyncClient({
       }
     },
 
+    // The network mode took cloud access away. Stop in-flight uploads, drop
+    // work already waiting on the queue, and turn everything off on disk.
+    // Remember what was on for the way back.
     pause() {
-      // Stop in-flight uploads and invalidate work already waiting on the queue.
       permission.abort();
       permission = new AbortController();
-      return client.updateSettings({ autoSync: false, autoPublishLeaderboard: false, includeQuota: false });
+      signIn = null;
+      return client.updateSettings({
+        autoSync: false, autoPublishLeaderboard: false, includeQuota: false, suspend: true,
+      });
+    },
+
+    // Cloud access is back and this device never signed out, so it syncs as
+    // before. Publishing is not resumed: it was stopped, and is asked again.
+    resume() {
+      return serialize(async () => {
+        const current = await readStateFile(filePath, env);
+        const { suspended } = current;
+        if (!suspended || canUseCloud() !== true) return { ok: true, status: publicStatus(current) };
+        const next = {
+          ...current, suspended: null,
+          autoSync: current.autoSync || suspended.autoSync,
+          includeQuota: current.includeQuota || suspended.includeQuota,
+        };
+        await atomicWriteJson(filePath, next);
+        if (next.autoSync) void runAutoSync?.();
+        return { ok: true, status: publicStatus(next) };
+      });
+    },
+
+    // Somebody is looking. Fetch what the other computers sent since, and
+    // send this one's latest reading. Paused means paused here too.
+    async refresh(ctx = {}) {
+      const state = await readStateFile(filePath, env);
+      if (!state.autoSync || !canReadPull(state, permission.signal)) {
+        return { ok: false, skipped: true, reason: 'paused', status: publicStatus(state) };
+      }
+      const at = now();
+      const last = Math.max(lastRefresh, state.lastError ? -Infinity : Date.parse(state.lastSyncAt ?? '') || -Infinity);
+      if (at >= last && at - last < REFRESH_MIN_MS) {
+        return { ok: true, skipped: true, reason: 'recent', status: publicStatus(state) };
+      }
+      lastRefresh = at;
+      return client.sync({ ...ctx, automatic: true, light: true, fetchPeers: true });
     },
 
     updateHandle({ handle, useAccountName = false, anonymous = false } = {}) {
@@ -1810,18 +1987,35 @@ export function createCloudSyncClient({
         await atomicWriteJson(filePath, nextState);
         return {
           ok: true,
-          status: publicSyncStatus(nextState),
+          status: publicStatus(nextState),
         };
       });
     },
 
-    updateSettings({ autoSync, autoPublishLeaderboard, includeQuota, deviceLabel } = {}) {
+    updateSettings({ autoSync, autoPublishLeaderboard, includeQuota, deviceLabel, suspend = false } = {}) {
       if (autoSync === false) revoke('automatic');
       if (autoPublishLeaderboard === false) revoke('publication');
       if (includeQuota === false) revoke('quota');
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         const next = { ...current };
+        if (suspend === true) {
+          if (current.enabled && (current.autoSync || current.includeQuota)) {
+            next.suspended = {
+              autoSync: current.autoSync || current.suspended?.autoSync === true,
+              includeQuota: current.includeQuota || current.suspended?.includeQuota === true,
+            };
+          }
+        } else {
+          if (typeof includeQuota === 'boolean') next.quotaChosen = true;
+          // Turned off by hand while suspended: nothing left to bring back.
+          if (current.suspended && (autoSync === false || includeQuota === false)) {
+            next.suspended = {
+              autoSync: current.suspended.autoSync && autoSync !== false,
+              includeQuota: current.suspended.includeQuota && includeQuota !== false,
+            };
+          }
+        }
         if (autoSync || autoPublishLeaderboard || includeQuota) requireCloud();
         if (includeQuota !== undefined) {
           if (typeof includeQuota !== 'boolean') {
@@ -1853,14 +2047,15 @@ export function createCloudSyncClient({
         }
         if (next.autoSync !== current.autoSync || next.autoPublishLeaderboard !== current.autoPublishLeaderboard ||
             next.includeQuota !== current.includeQuota || next.deviceLabel !== current.deviceLabel ||
+            next.quotaChosen !== current.quotaChosen || !isDeepStrictEqual(next.suspended, current.suspended) ||
             next.hourCursor !== current.hourCursor || next.publishedSignature !== current.publishedSignature ||
             next.cloudQuotaHourly.length !== current.cloudQuotaHourly.length) {
           await atomicWriteJson(filePath, next);
-          if (next.autoSync && !current.autoSync) void runAutoSync?.();
+          if (next.autoSync && (!current.autoSync || (next.includeQuota && !current.includeQuota))) void runAutoSync?.();
         }
         return {
           ok: true,
-          status: publicSyncStatus(next),
+          status: publicStatus(next),
         };
       });
     },
@@ -1868,6 +2063,7 @@ export function createCloudSyncClient({
     disconnect({ deleteCloudAccount = false } = {}) {
       permission.abort();
       permission = new AbortController();
+      signIn = null;
       return serialize(async () => {
         const current = await readStateFile(filePath, env);
         let deletedCloudAccount = false;
@@ -1895,7 +2091,7 @@ export function createCloudSyncClient({
         return {
           ok: true,
           deletedCloudAccount,
-          status: publicSyncStatus(cleared),
+          status: publicStatus(cleared),
         };
       });
     },
@@ -1903,23 +2099,35 @@ export function createCloudSyncClient({
     startAutoSync(ctx = {}, intervalMs = AUTO_SYNC_INTERVAL_MS) {
       if (timer) return;
       let running = false;
-      const tick = async () => {
-        if (running || runAutoSync !== tick || canUseCloud() !== true) return;
+      let again = false;
+      let ticks = 0;
+      const run = async (full) => {
+        if (running || runAutoSync !== start || canUseCloud() !== true) return;
         running = true;
         try {
           const state = await readStateFile(filePath, env);
-          if (runAutoSync !== tick || !state.autoSync || !canReadPull(state, permission.signal)) return;
-          await client.sync({ ...ctx, automatic: true });
+          if (runAutoSync !== start || !state.autoSync || !canReadPull(state, permission.signal)) return;
+          await client.sync({ ...ctx, automatic: true, light: !full });
         } catch {
           // Recorded in state.lastError; never crash background loop.
         } finally {
           running = false;
+          if (again) {
+            again = false;
+            void run(true);
+          }
         }
       };
-      runAutoSync = tick;
-      timer = setInterval(tick, intervalMs);
+      // Signing in or resuming while a light round is under way still gets
+      // its full sync, right after.
+      const start = () => {
+        if (running) again = true;
+        return run(true);
+      };
+      runAutoSync = start;
+      timer = setInterval(() => { void run(++ticks % FULL_SYNC_EVERY === 0); }, intervalMs);
       timer.unref?.();
-      return tick();
+      return start();
     },
 
     stopAutoSync() {
@@ -2006,6 +2214,11 @@ async function readLocalJsonBody(req, maxBytes = MAX_LOCAL_BODY_BYTES) {
   }
 }
 
+// Left out, quota syncs with the sign-in. Anything but a plain yes is a no.
+function quotaChoice(body) {
+  return body.includeQuota === undefined ? undefined : body.includeQuota === true;
+}
+
 let defaultClient = null;
 function getDefaultClient(env) {
   if (!defaultClient || env !== process.env) {
@@ -2050,7 +2263,14 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
   // not be able to read account data or change sync settings.
   if (allowedOrigins && origin === url.origin) allowedOrigins = new Set([url.origin]);
   const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').toLowerCase();
-  if ((origin && !isAllowedLoopbackOrigin(origin, allowedOrigins)) || secFetchSite === 'cross-site') {
+  // The browser comes back from the sign-in service as a cross-site
+  // navigation. Only a whole page may do that, never a frame, image or
+  // script, and the one-time nonce decides whether it is ours.
+  const returning = req.method === 'GET' && !origin &&
+    [OAUTH_CALLBACK_PATH, OAUTH_DONE_PATH].includes(url.pathname) &&
+    ['navigate', undefined].includes(req.headers?.['sec-fetch-mode']) &&
+    ['document', undefined].includes(req.headers?.['sec-fetch-dest']);
+  if ((origin && !isAllowedLoopbackOrigin(origin, allowedOrigins)) || (secFetchSite === 'cross-site' && !returning)) {
     sendJson(res, 403, { error: 'origin_not_allowed' }, '', allowedOrigins);
     return true;
   }
@@ -2125,6 +2345,32 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
       return true;
     }
 
+    if (pathname === OAUTH_CALLBACK_PATH) {
+      let ok = true;
+      try {
+        await client.finishOAuth({
+          state: url.searchParams.get('state'),
+          code: url.searchParams.get('code'),
+          provider: url.searchParams.get('provider'),
+        });
+      } catch {
+        ok = false;
+      }
+      // Move on at once, so the code stays out of the address bar and history.
+      res.writeHead(303, {
+        Location: `${OAUTH_DONE_PATH}${ok ? '' : '?failed=1'}`,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.end();
+      return true;
+    }
+
+    if (pathname === OAUTH_DONE_PATH) {
+      signInPage(res, { ok: !url.searchParams.has('failed'), languages: req.headers?.['accept-language'] });
+      return true;
+    }
+
     if (method === 'GET' && pathname === '/api/cloud-sync/providers') {
       const providers = await client.getProviders({
         origin: url.searchParams.get('origin') ?? undefined,
@@ -2165,11 +2411,34 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
 
     const body = await readLocalJsonBody(req);
 
+    if (pathname === '/api/cloud-sync/oauth/start') {
+      const result = await client.startOAuth({
+        provider: body.provider,
+        deviceLabel: body.deviceLabel ?? body.deviceName,
+        origin: body.origin,
+        includeQuota: quotaChoice(body),
+      }, url.origin);
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/oauth/cancel') {
+      sendJson(res, 200, client.cancelOAuth(), origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/refresh') {
+      const result = await client.refresh({ readLocalQuotaHourly: ctx.readLocalQuotaHourly });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
     if (pathname === '/api/cloud-sync/register') {
       const result = await client.register({
         handle: body.handle,
         deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
+        includeQuota: quotaChoice(body),
       });
       sendJson(res, 201, result, origin, allowedOrigins);
       return true;
@@ -2181,7 +2450,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         recoveryCode: body.recoveryCode,
         deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
-        includeQuota: body.includeQuota === true,
+        includeQuota: quotaChoice(body),
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
@@ -2192,7 +2461,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         handoffCode: body.handoffCode,
         deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
-        includeQuota: body.includeQuota === true,
+        includeQuota: quotaChoice(body),
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
@@ -2203,7 +2472,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         handoffCode: body.handoffCode,
         deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
-        includeQuota: body.includeQuota === true,
+        includeQuota: quotaChoice(body),
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
@@ -2226,7 +2495,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         handle: body.handle,
         deviceLabel: body.deviceLabel ?? body.deviceName,
         origin: body.origin,
-        includeQuota: body.includeQuota === true,
+        includeQuota: quotaChoice(body),
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
@@ -2272,6 +2541,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         includeQuota: body.includeQuota,
         autoPublishLeaderboard: body.autoPublishLeaderboard ?? body.autoPublishLeague,
         deviceLabel: body.deviceLabel ?? body.deviceName,
+        suspend: body.suspend === true,
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;

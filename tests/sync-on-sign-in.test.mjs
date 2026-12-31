@@ -1,0 +1,526 @@
+// Signing in is all it takes. The service here is the Worker in this
+// repository, on an in-memory database; no test reaches another computer.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createCloudSyncClient, handleCloudSyncRequest, publicSyncStatus } from '../collector/cloud-sync.mjs';
+import { pageLanguage } from '../collector/sign-in-page.mjs';
+import { createWorkerFetchHarness, mockIdentity, serveWorker } from './cloud-service.mjs';
+
+const HOUR = 3_600_000;
+const paths = (requests, from = 0) => requests.slice(from).map(r => `${r.method} ${new URL(r.url).pathname}`);
+async function until(read, what, ms = 15_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await read();
+    if (value) return value;
+    if (Date.now() > end) assert.fail(`Timed out: ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
+async function setup(t) {
+  const home = await mkdtemp(join(tmpdir(), 'burnrings-sign-in-'));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const harness = createWorkerFetchHarness();
+  t.after(() => harness.close());
+  Object.assign(harness.env, {
+    GITHUB_CLIENT_ID: 'gh', GITHUB_CLIENT_SECRET: 'gh-secret', GOOGLE_CLIENT_ID: 'go', GOOGLE_CLIENT_SECRET: 'go-secret',
+  });
+  const clock = { at: Math.floor(Date.now() / HOUR) * HOUR + 20 * 60_000 };
+  function device(name, used, total) {
+    const machine = { used, total, offline: false, scans: 0 };
+    machine.ctx = { readLocalQuotaHourly: () => [{
+      providerId: 'codex', windowId: 'weekly', usedPercent: machine.used,
+      capturedAt: new Date(clock.at).toISOString(), resetsAt: new Date(clock.at + 48 * HOUR + 1234).toISOString(),
+    }] };
+    const options = {
+      env: { HOME: join(home, name) }, now: () => clock.at,
+      canUseCloud: () => machine.cloud !== false,
+      fetchImpl: (url, init) => {
+        if (machine.offline === true || (machine.offline && machine.offline.test(url))) throw new Error('offline');
+        return harness.fetchImpl(url, init);
+      },
+      prepareOverview: async () => { machine.scans++; },
+      readOverviewRows: () => [{ date: new Date(clock.at).toISOString().slice(0, 10), source: 'codex', model: 'gpt-5.4',
+        key: name, total: machine.total, cache: 0, output: 0, write: 0 }],
+    };
+    machine.client = createCloudSyncClient(options);
+    machine.file = machine.client.stateFile;
+    machine.restart = () => {
+      machine.client.stopAutoSync();
+      machine.client = createCloudSyncClient(options);
+    };
+    t.after(() => machine.client.stopAutoSync());
+    return machine;
+  }
+  return { home, harness, clock, device };
+}
+
+test('Two devices: signing in is the only step, and the board is never joined', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 22, 1000), b = device('b', 84, 500);
+  await a.client.startAutoSync(a.ctx);
+  await b.client.startAutoSync(b.ctx);
+  assert.equal(harness.requests.length, 0, 'nothing leaves before sign-in');
+
+  const { recoveryCode, status } = await a.client.register({ handle: 'OneStep', deviceLabel: 'MacBook Pro' });
+  assert.equal(status.autoSync, true);
+  assert.equal(status.includeQuota, true);
+  assert.equal(status.autoPublishLeaderboard, false);
+  await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 1000, 'the first upload');
+
+  // The answer to the sign-in already holds the other computer's data.
+  const linked = await b.client.link({ handle: 'OneStep', recoveryCode, deviceLabel: 'Mac mini' });
+  assert.equal(linked.pull.totals.totalTokens, 1000);
+  const [ring] = await b.client.withRemoteQuotas([]);
+  assert.match(ring.name, /^OpenAI Codex · MacBook Pro/);
+  assert.equal(ring.windows[0].usedPercent, 22);
+  await until(async () => (await b.client.getStatus()).mergedSummary.totalTokens === 1500, 'the second upload');
+
+  await a.client.refresh(a.ctx);
+  // The last contact was in this same minute of the frozen clock.
+  assert.equal((await a.client.refresh(a.ctx)).reason, 'recent');
+  assert.ok(!paths(harness.requests).some(p => /leaderboard|league|join/.test(p)), 'nothing public');
+  assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM league_members').get().n, 0);
+  assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM league_results').get().n, 0);
+  const sent = harness.requests.filter(r => r.url.endsWith('/push')).map(r => r.body).join('');
+  assert.doesNotMatch(sent, /prompt|path|\/Users|hostname|"key"/i);
+});
+
+test('Pause stops both directions, survives a restart and a new sign-in; resume catches up', async t => {
+  const { harness, clock, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.startAutoSync(a.ctx);
+  const { recoveryCode } = await a.client.register({ handle: 'PauseMe' });
+  await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 1000, 'the first upload');
+  const paused = await a.client.updateSettings({ autoSync: false });
+  assert.equal(paused.status.paused, true);
+  assert.equal(paused.status.connected, true);
+  assert.equal(paused.status.includeQuota, true, 'pausing keeps what syncs');
+  const before = harness.requests.length;
+  a.total = 4000;
+  clock.at += 10 * 60_000;
+  assert.equal((await a.client.refresh(a.ctx)).reason, 'paused');
+  a.restart();
+  await a.client.startAutoSync(a.ctx, 5);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(harness.requests.length, before, 'no request while paused');
+  // The session ends and the person signs in again: still paused.
+  const again = await a.client.link({ handle: 'PauseMe', recoveryCode });
+  assert.equal(again.status.paused, true);
+  a.client.stopAutoSync();
+  await a.client.startAutoSync(a.ctx);
+  await a.client.updateSettings({ autoSync: true });
+  await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 4000, 'catching up');
+});
+
+test('A device from before this change keeps its settings and gets one offer', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.register({ handle: 'Upgraded' });
+  // 1.4.1 wrote neither field, and stored "off" for "never asked" too.
+  const old = JSON.parse(await readFile(a.file, 'utf8'));
+  delete old.quotaChosen;
+  delete old.suspended;
+  const load = async patch => { await writeFile(a.file, JSON.stringify({ ...old, ...patch })); a.restart(); return a.client.getStatus(); };
+
+  let status = await load({ autoSync: true, includeQuota: false });
+  assert.equal(status.includeQuota, false);
+  assert.equal(status.quotaOffer, true);
+  const before = harness.requests.length;
+  await a.client.sync({ ...a.ctx, automatic: true });
+  assert.ok(!harness.requests.slice(before).some(r => /includeQuota/.test(r.url) || /usedPercent/.test(r.body ?? '')));
+  // Saying no ends it, for good.
+  assert.equal((await a.client.updateSettings({ includeQuota: false })).status.quotaOffer, false);
+  a.restart();
+  assert.equal((await a.client.getStatus()).quotaOffer, false);
+
+  status = await load({ autoSync: false, includeQuota: false });
+  assert.equal(status.paused, true);
+  assert.equal(status.quotaOffer, false, 'no offer to somebody who turned sync off');
+  status = await load({ autoSync: true, includeQuota: true, autoPublishLeaderboard: true });
+  assert.equal(status.autoPublishLeaderboard, true);
+  assert.equal(status.quotaOffer, false);
+});
+
+test('Leaving Cloud Sync stops everything; coming back resumes sync but never publishing', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.startAutoSync(a.ctx);
+  await a.client.register({ handle: 'ThereAndBack' });
+  await a.client.updateSettings({ autoPublishLeaderboard: true });
+  await until(async () => (await a.client.getStatus()).lastSyncAt, 'the first sync');
+  a.cloud = false;
+  await a.client.pause();
+  await a.client.pause();
+  const stopped = await a.client.getStatus();
+  for (const key of ['autoSync', 'includeQuota', 'autoPublishLeaderboard']) assert.equal(stopped[key], false, key);
+  assert.equal((await a.client.resume()).status.autoSync, false, 'not without permission');
+  const before = harness.requests.length;
+  a.total = 2000;
+  a.cloud = true;
+  const back = await a.client.resume();
+  assert.equal(back.status.autoSync, true);
+  assert.equal(back.status.includeQuota, true);
+  assert.equal(back.status.autoPublishLeaderboard, false);
+  await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 2000, 'syncing again');
+  assert.ok(!paths(harness.requests, before).some(p => p.includes('leaderboard')));
+
+  // Paused by hand first: leaving and returning must not switch it on.
+  await a.client.updateSettings({ autoSync: false });
+  a.cloud = false;
+  await a.client.pause();
+  a.cloud = true;
+  assert.equal((await a.client.resume()).status.paused, true);
+});
+
+test('Between full syncs only a changed quota contacts the service, without a log scan', async t => {
+  const { harness, clock, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.register({ handle: 'LightTicks' });
+  await a.client.sync(a.ctx);
+  const scans = a.scans, before = harness.requests.length;
+  a.total = 9000;
+  const light = () => a.client.sync({ ...a.ctx, automatic: true, light: true });
+  assert.equal((await light()).reason, 'unchanged');
+  assert.deepEqual(paths(harness.requests, before), []);
+  clock.at += 5 * 60_000;
+  a.used = 31;
+  assert.equal((await light()).push.acceptedQuota, 1);
+  assert.deepEqual(paths(harness.requests, before), ['POST /v1/sync/push', 'GET /v1/sync/pull']);
+  assert.equal(a.scans, scans);
+  assert.equal((await a.client.sync({ ...a.ctx, automatic: true })).pull.totals.totalTokens, 9000);
+});
+
+test('A changed ring reaches a peer that looks at it, with the time it was read', async t => {
+  const { clock, device } = await setup(t);
+  const a = device('a', 10, 1000), b = device('b', 50, 500);
+  const { recoveryCode } = await a.client.register({ handle: 'FreshRings', deviceLabel: 'A' });
+  await a.client.sync(a.ctx);
+  await b.client.link({ handle: 'FreshRings', recoveryCode, deviceLabel: 'B' });
+  a.used = 37;
+  clock.at += 5 * 60_000;
+  await a.client.sync({ ...a.ctx, automatic: true, light: true });
+  await b.client.refresh(b.ctx);
+  const [ring] = await b.client.withRemoteQuotas([]);
+  assert.equal(ring.windows[0].usedPercent, 37);
+  const age = clock.at - Date.parse(ring.updatedAt);
+  // The mock service stamps rows with the real clock, inside the same hour.
+  assert.ok(age >= 0 && age <= 25 * 60_000);
+  assert.ok(Date.parse(ring.updatedAt) >= Math.floor(clock.at / HOUR) * HOUR);
+});
+
+test('Offline at sign-in and after it: signed in stays signed in, and it recovers', async t => {
+  const { device } = await setup(t);
+  const a = device('a', 10, 1000), b = device('b', 20, 500);
+  const { recoveryCode } = await a.client.register({ handle: 'Offline' });
+  await a.client.sync(a.ctx);
+  a.offline = true;
+  a.total = 3000;
+  await assert.rejects(a.client.sync({ ...a.ctx, automatic: true }), { code: 'network_error' });
+  const status = await a.client.getStatus();
+  assert.equal(status.connected, true);
+  assert.equal(status.autoSync, true);
+  assert.equal(status.mergedSummary.totalTokens, 1000, 'the last merged usage stays');
+  assert.ok(status.lastError);
+  a.offline = false;
+  // A light round is enough to clear the fault, the next full one uploads.
+  await a.client.sync({ ...a.ctx, automatic: true, light: true });
+  assert.equal((await a.client.getStatus()).lastError, null);
+  assert.equal((await a.client.sync(a.ctx)).pull.totals.totalTokens, 3000);
+
+  // The connection drops right after the service accepted the sign-in.
+  b.offline = /\/pull/;
+  const linked = await b.client.link({ handle: 'Offline', recoveryCode });
+  assert.equal(linked.status.connected, true);
+  assert.ok(linked.status.lastError);
+  b.offline = false;
+  await b.client.refresh(b.ctx);
+  assert.equal((await b.client.getStatus()).mergedSummary.totalTokens, 3000);
+  assert.equal((await b.client.getStatus()).lastError, null);
+});
+
+test('Signing out ends the session and the data; signing in again starts with everything on', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  const { recoveryCode } = await a.client.register({ handle: 'SignOut' });
+  await a.client.sync(a.ctx);
+  await a.client.updateSettings({ autoSync: false, includeQuota: false });
+  await a.client.disconnect();
+  const out = await a.client.getStatus();
+  assert.equal(out.connected, false);
+  assert.equal(out.signInExpired, false);
+  const saved = JSON.parse(await readFile(a.file, 'utf8'));
+  assert.equal(saved.sessionToken, null);
+  assert.deepEqual(saved.cloudRows, []);
+  assert.deepEqual(saved.cloudQuotaHourly, []);
+  assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM sync_sessions').get().n, 0);
+  const before = harness.requests.length;
+  await a.client.startAutoSync(a.ctx);
+  assert.equal((await a.client.refresh(a.ctx)).reason, 'paused');
+  assert.equal(harness.requests.length, before);
+  const { status } = await a.client.link({ handle: 'SignOut', recoveryCode });
+  assert.equal(status.autoSync, true);
+  assert.equal(status.includeQuota, true);
+});
+
+test('An ended session says so instead of reading as connected', async t => {
+  const { clock, harness, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.register({ handle: 'Expired' });
+  await a.client.sync(a.ctx);
+  clock.at += 91 * 24 * HOUR;
+  const status = await a.client.getStatus();
+  assert.equal(status.connected, false);
+  assert.equal(status.signInExpired, true);
+  clock.at -= 91 * 24 * HOUR;
+  harness.sqlite.exec('DELETE FROM sync_sessions');
+  await assert.rejects(a.client.sync(a.ctx), { status: 401 });
+  assert.equal((await a.client.getStatus()).signInExpired, true);
+  assert.equal(publicSyncStatus({ expiresAt: null }).signInExpired, false);
+});
+
+// What a browser does with the address it is given: follow, and carry nothing
+// but the headers of a page navigation.
+const navigation = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+// `fetch` sets those headers itself, so a page is read without it.
+const visit = (url, headers = navigation) => new Promise((resolve, reject) => {
+  request(url, { headers }, answer => {
+    let text = '';
+    answer.setEncoding('utf8').on('data', chunk => { text += chunk; });
+    answer.on('end', () => resolve({ status: answer.statusCode, headers: new Headers(answer.headers), text: async () => text }));
+  }).on('error', reject).end();
+});
+
+async function browse(start, service) {
+  let next = start;
+  for (let hop = 0; hop < 8; hop++) {
+    let url = new URL(next);
+    if (['github.com', 'accounts.google.com'].includes(url.hostname)) {
+      const back = new URL(url.searchParams.get('redirect_uri'));
+      back.searchParams.set('code', 'synthetic-code');
+      back.searchParams.set('state', url.searchParams.get('state'));
+      url = back;
+    }
+    const answer = await (url.origin === service?.origin ? service.fetch(url.href) : visit(url));
+    const location = answer.headers.get('location');
+    if (!location) return { answer, text: await answer.text(), url };
+    next = new URL(location, url).href;
+  }
+  return assert.fail('too many redirects');
+}
+
+async function loopback(t, client, ctx = {}) {
+  const server = createServer((req, res) => handleCloudSyncRequest(req, res, { client, ...ctx }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = async (path, body = {}) => {
+    const answer = await fetch(`${base}/api/cloud-sync/${path}`, { method: 'POST',
+      headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: answer.status, json: await answer.json() };
+  };
+  return { base, post };
+}
+
+test('The browser returns to the app by itself, for GitHub and Google, with no code to paste', async t => {
+  const { harness, device } = await setup(t);
+  const person = { id: 7, login: 'synthetic' };
+  mockIdentity(t, person);
+  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  for (const provider of ['github', 'google']) {
+    const a = device(provider, 10, 1000);
+    const { base, post } = await loopback(t, a.client);
+    const start = await post('oauth/start', { provider, deviceLabel: 'MacBook Pro' });
+    assert.equal(start.status, 200);
+    assert.equal(new URL(start.json.url).origin, service.origin);
+    assert.equal((await a.client.getStatus()).signIn, 'waiting');
+    const { answer, text, url } = await browse(start.json.url, service);
+    assert.equal(answer.status, 200);
+    assert.match(text, /You’re signed in/);
+    assert.equal(url.href, `${base}/api/cloud-sync/oauth/done`, 'no code left in the address');
+    assert.doesNotMatch(text, /aiud_/);
+    assert.match(answer.headers.get('content-security-policy'), /default-src 'none'/);
+    const status = await a.client.getStatus();
+    assert.equal(status.connected, true);
+    assert.equal(status.signIn, null);
+    assert.equal(status.deviceLabel, 'MacBook Pro');
+    assert.equal(status.autoSync && status.includeQuota, true);
+    assert.equal(status.autoPublishLeaderboard, false);
+    await until(async () => (await a.client.getStatus()).lastSyncAt, 'the first download');
+  }
+});
+
+test('Only the page this computer asked for can finish a sign-in', async t => {
+  const { harness, clock, device } = await setup(t);
+  mockIdentity(t, { id: 8, login: 'attacker' });
+  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const a = device('a', 10, 1000);
+  const { base, post } = await loopback(t, a.client);
+  const callback = `${base}/api/cloud-sync/oauth/callback`;
+  const exchanges = () => harness.requests.filter(r => r.url.includes('/exchange')).length;
+  const code = `aiud_gh_${'a'.repeat(48)}`;
+  const failed = async (url, headers) => {
+    const answer = await visit(url, headers);
+    assert.equal(answer.headers.get('location'), '/api/cloud-sync/oauth/done?failed=1');
+  };
+
+  // Another page cannot hand this computer a code out of the blue.
+  await failed(`${callback}?code=${code}&provider=github`);
+  const { json } = await post('oauth/start', { provider: 'github' });
+  const nonce = new URL(new URL(json.url).searchParams.get('callbackUrl')).searchParams.get('state');
+  assert.match(nonce, /^[a-f0-9]{48}$/);
+  await failed(`${callback}?code=${code}&provider=github&state=${'0'.repeat(48)}`);
+  await failed(`${callback}?code=${code}&provider=google&state=${nonce}`);
+  // Nor from a frame, an image or a script, even with the right address.
+  for (const dest of ['iframe', 'image', 'script', 'empty']) {
+    const answer = await visit(`${callback}?code=${code}&provider=github&state=${nonce}`, { ...navigation, 'sec-fetch-dest': dest });
+    assert.equal(answer.status, 403, dest);
+  }
+  assert.equal((await visit(`${base}/api/cloud-sync/status`)).status, 403, 'other routes stay closed to a link');
+  assert.equal(exchanges(), 0);
+  assert.equal((await fetch(`${base}/api/cloud-sync/oauth/start`, { method: 'POST', body: '{}' })).status, 403);
+  assert.equal((await post('oauth/start', { provider: 'example' })).status, 400);
+
+  // The right address once, and only once.
+  const done = await browse(json.url, service);
+  assert.equal(done.answer.status, 200);
+  await failed(`${callback}?code=${code}&provider=github&state=${nonce}`);
+  await a.client.disconnect();
+
+  // Cancelled in the app, or left for longer than the service keeps it.
+  for (const end of [() => post('oauth/cancel'), () => { clock.at += 11 * 60_000; }]) {
+    const next = (await post('oauth/start', { provider: 'github' })).json.url;
+    await end();
+    assert.equal((await a.client.getStatus()).signIn, null);
+    const late = new URL(new URL(next).searchParams.get('callbackUrl'));
+    await failed(`${late.href}&code=${code}&provider=github`);
+  }
+  assert.equal((await a.client.getStatus()).connected, false);
+
+  // The service refuses the code: the app is told, and can start over.
+  const open = new URL((await post('oauth/start', { provider: 'github' })).json.url).searchParams.get('callbackUrl');
+  await failed(`${open}&code=${code}&provider=github`);
+  assert.equal((await a.client.getStatus()).signIn, 'failed');
+  a.cloud = false;
+  assert.equal((await post('oauth/start', { provider: 'github' })).status, 403, 'needs cloud access');
+});
+
+test('A service that shows a code still works: the pasted code signs in the same way', async t => {
+  const { harness, device } = await setup(t);
+  mockIdentity(t, { id: 9, login: 'paste' });
+  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const a = device('a', 10, 1000);
+  const { githubStartUrl } = await a.client.getProviders();
+  const { text } = await browse(githubStartUrl, service);
+  const [handoffCode] = /aiud_gh_[a-f0-9]{48}/.exec(text);
+  const { status } = await a.client.exchangeGitHub({ handoffCode, deviceLabel: 'Pasted' });
+  assert.equal(status.autoSync && status.includeQuota, true);
+  assert.equal(status.autoPublishLeaderboard, false);
+});
+
+test('The return page speaks the browser’s language', () => {
+  for (const [accepted, language] of [
+    ['zh-CN,zh;q=0.9', 'zh-Hans'], ['zh-TW', 'zh-Hant'], ['zh-Hant-HK,en', 'zh-Hant'], ['fr-CA,en;q=0.5', 'fr'],
+    ['pt-BR,es;q=0.8', 'es'], ['ja', 'ja'], ['nl', 'en'], [undefined, 'en'], ['constructor', 'en'],
+  ]) assert.equal(pageLanguage(accepted), language, accepted);
+});
+
+// Two whole collectors, each with its own home and its own Codex log, and
+// the service over HTTP. What a second Mac does, minus the Mac.
+test('Two running collectors: browser sign-in on each shows merged usage and the other one’s ring', { timeout: 60_000 }, async t => {
+  const { home, harness } = await setup(t);
+  const service = await serveWorker(t, harness);
+  mockIdentity(t, { id: 77, login: 'both-macs' });
+  const reset = Math.floor(Date.now() / 1000) + 3 * 86400 + 17;
+  async function machine(name, used, total) {
+    const own = join(home, name);
+    const logs = join(own, '.codex', 'sessions');
+    await mkdir(logs, { recursive: true });
+    await mkdir(join(own, '.usage-hub'), { recursive: true });
+    const policy = async mode => {
+      const file = join(own, '.usage-hub', 'network-policy.json');
+      await writeFile(file + '.tmp', JSON.stringify({ version: 1, mode, vendors: false }));
+      await rename(file + '.tmp', file);
+    };
+    await policy('cloudSync');
+    const line = (type, payload) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + '\n';
+    const log = join(logs, `rollout-${name}.jsonl`);
+    const report = (percent, tokens) => line('event_msg', { type: 'token_count',
+      info: { total_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens },
+        last_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens } },
+      rate_limits: { limit_id: 'codex', primary: { used_percent: percent, window_minutes: 10080, resets_at: reset + used } } });
+    await writeFile(log, line('session_meta', { id: `session-${name}`, cwd: '/synthetic/secret-project' }) +
+      line('turn_context', { model: 'gpt-5.4' }) + report(used, total));
+    const probe = createServer();
+    await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const { port } = probe.address();
+    await new Promise(resolve => probe.close(resolve));
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../collector/server.mjs', import.meta.url))], {
+      env: { HOME: own, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_DESKTOP: '1',
+        USAGE_HUB_PROVIDERS: 'codex', USAGE_HUB_CLOUD_SYNC_ORIGIN: service.origin, USAGE_HUB_CLOUD_SYNC_ALLOW_LOCAL_HTTP: '1' },
+      stdio: 'ignore',
+    });
+    t.after(() => child.kill('SIGKILL'));
+    const base = `http://127.0.0.1:${port}`;
+    const get = async path => (await fetch(base + path)).json();
+    const post = async (path, body = {}) => (await fetch(base + path, { method: 'POST',
+      headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+    await until(() => get('/api/usage').then(r => r.generatedAt && r, () => null), `${name} starts`);
+    return { get, post, policy, status: () => get('/api/cloud-sync/status'),
+      add: (percent, tokens) => appendFile(log, report(percent, tokens)),
+      rings: async () => (await get('/api/usage')).providers.filter(p => /--cloud/.test(p.id)) };
+  }
+  const a = await machine('a', 22, 12_000);
+  const b = await machine('b', 84, 5_000);
+  assert.equal(harness.requests.length, 0);
+  const signIn = async (mac, deviceLabel) => {
+    const { url } = await mac.post('/api/cloud-sync/oauth/start', { provider: 'github', deviceLabel });
+    assert.match((await browse(url)).text, /signed in/);
+  };
+
+  await signIn(a, 'MacBook Pro');
+  await until(async () => (await a.status()).mergedSummary?.totalTokens === 12_000, 'A uploads by itself');
+  const started = Date.now();
+  await signIn(b, 'Mac mini');
+  const [ring] = await until(async () => { const r = await b.rings(); return r.length && r; }, 'B shows the ring of A');
+  t.diagnostic(`the other ring was there ${Date.now() - started} ms after the second sign-in began`);
+  assert.match(ring.name, /MacBook Pro/);
+  assert.equal(ring.windows[0].usedPercent, 22);
+  await until(async () => (await b.status()).mergedSummary.totalTokens === 17_000, 'B has the merged usage');
+  assert.equal((await b.status()).devices.length, 2);
+
+  // A looks: B's ring and tokens arrive without waiting for a timer.
+  await a.post('/api/cloud-sync/sync');
+  assert.equal((await a.rings())[0].windows[0].usedPercent, 84);
+  assert.equal((await a.status()).mergedSummary.totalTokens, 17_000);
+
+  // The network mode of B leaves the cloud and comes back.
+  await b.policy('localAndFeeds');
+  await until(async () => !(await b.status()).autoSync, 'B stops');
+  assert.deepEqual(await b.rings(), []);
+  await b.policy('cloudSync');
+  await until(async () => (await b.status()).autoSync, 'B resumes');
+  await until(async () => (await b.rings()).length === 1, 'B shows the ring again');
+
+  // The service goes away: what was merged stays on screen.
+  service.down.now = true;
+  await a.post('/api/cloud-sync/sync');
+  assert.equal((await a.status()).connected, true);
+  assert.equal((await a.status()).mergedSummary.totalTokens, 17_000);
+  assert.equal((await a.rings()).length, 1);
+  service.down.now = false;
+
+  await b.post('/api/cloud-sync/disconnect');
+  assert.deepEqual(await b.rings(), []);
+  assert.equal((await b.status()).connected, false);
+  const sent = harness.requests.map(r => (r.url.includes('/v1/auth/') ? '' : r.body ?? '')).join('');
+  assert.doesNotMatch(sent, /secret-project|session-a|session-b|rollout|prompt/);
+  assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM league_members').get().n, 0);
+});
