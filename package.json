@@ -1,6 +1,6 @@
 {
   "name": "burnrings",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "BurnRings — local-first AI quota rings, BurnBoard rankings, NextReset calendar, and macOS menu bar app.",
   "license": "MIT",
   "bin": {

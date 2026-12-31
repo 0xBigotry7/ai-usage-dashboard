@@ -11,8 +11,14 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-31
+
 ### Changed
 
+- The Mac app sidebar footer now shows a compact circular upgrade icon (with
+  a circular download progress ring) instead of inline version text, and
+  clicking it starts downloading and installing verified updates directly on
+  any bundled `.app` without detouring through Settings › General.
 - The collector reads the weekly Claude Code, Codex, Kimi and Antigravity
   logs in a second process that exits after each round, so the memory a scan
   uses goes back to the system. Counts are unchanged. Set
@@ -21,6 +27,14 @@ the version links below resolve once their tags are pushed.
   Bedrock, Vertex or a gateway, or an unusable cache folder) are still read
   inside the collector once they pass 128 MB.
   The month view and BurnBoard still read inside the collector.
+
+### Fixed
+
+- Separated install failures from transient background update-check errors so
+  a temporary offline check never blocks clicking to install a cached release.
+- Pinned patched devDependency overrides (`ws` 8.23.4, `js-yaml` 4.3.3,
+  `minimatch` 11.0.31, `@isaacs/nonrecursive-glob-match` 1.1.14) so security
+  audits stay clean.
 
 ## [1.4.0] - 2026-12-31
 
@@ -876,7 +890,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.1
 [1.4.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.0
 [1.3.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.1
 [1.3.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.0
