@@ -76,7 +76,7 @@ the version links below resolve once their tags are pushed.
   signing in to the same account again.
 - Leaving Cloud Sync and coming back resumes sync if it was on. It used to
   stay off. Automatic publication still has to be chosen again.
-- A changed quota is sent within about 5 minutes instead of 15, without reading
+- A changed quota is sent within about 6 minutes instead of 15, without reading
   session logs, and opening the window, popover or notch panel fetches the
   other computers' changes. Their cards show when a reading changed instead of
   the start of its hour.
