@@ -534,8 +534,8 @@ what is saved, and `none` removes it.
   not return a subscription quota window.
 - **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits
   through its documented usage endpoint. The key OpenCode saved on this machine
-  is used automatically. Otherwise enter one from the OpenCode console. Its tokens come from the [OpenCode logs](#opencode-local-logs) on
-  this machine.
+  is used automatically. Otherwise enter one from the OpenCode console. Its
+  tokens come from the [OpenCode logs](#opencode-local-logs) on this machine.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
   token needs only `Plan: read`. User-level billing covers a personally billed
   Copilot plan; organization-managed seats require an organization endpoint

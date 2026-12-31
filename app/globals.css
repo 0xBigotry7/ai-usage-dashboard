@@ -1632,6 +1632,11 @@ kbd {
   padding: 0;
 }
 
+/* Right under the limits its line would lie on the border of the last one. */
+.window-list + .provider-disclosure {
+  margin-top: 12px;
+}
+
 .provider-disclosure[open] {
   padding-bottom: 4px;
 }
