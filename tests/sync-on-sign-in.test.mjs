@@ -509,7 +509,7 @@ async function machines(t, id) {
   const { home, harness } = await setup(t);
   const service = await serveWorker(t, harness);
   mockIdentity(t, { id, login: `person-${id}` });
-  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync' } = {}) {
+  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync', logs: hasLogs = true } = {}) {
     const own = join(home, name);
     const logs = join(own, '.codex', 'sessions');
     await mkdir(logs, { recursive: true });
@@ -526,7 +526,7 @@ async function machines(t, id) {
       info: { total_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens },
         last_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens } },
       rate_limits: { limit_id: 'codex', primary: { used_percent: percent, window_minutes: 10080, resets_at: resetsAt } } });
-    await writeFile(log, line('session_meta', { id: `session-${name}`, cwd: '/synthetic/secret-project' }) +
+    if (hasLogs) await writeFile(log, line('session_meta', { id: `session-${name}`, cwd: '/synthetic/secret-project' }) +
       line('turn_context', { model: 'gpt-5.4' }) + report(used, total));
     const probe = createServer();
     await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
@@ -660,4 +660,13 @@ test('Two running collectors on one subscription: one ring on each, both show th
   // Only the picture is shared: each one still reports its own reading.
   const sent = harness.requests.filter(r => r.url.endsWith('/push')).flatMap(r => JSON.parse(r.body).quotaHourly);
   assert.deepEqual(sent.map(row => row.usedPercent), [40, 55]);
+
+  // A third one where no tool was ever used shows what the others have.
+  const c = await machine('c', 0, 0, reset, { logs: false });
+  assert.deepEqual(await c.rings(), []);
+  await signIn(c, 'iMac');
+  const cost = await until(async () => { const reply = await c.get('/api/cost'); return reply.allDevices && reply; }, 'the total on C');
+  assert.equal(cost.today.totalTokens, 0);
+  assert.equal(cost.allDevices.today.totalTokens, 17_000);
+  assert.ok((await c.rings()).length > 0);
 });

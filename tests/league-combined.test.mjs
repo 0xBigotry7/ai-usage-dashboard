@@ -280,6 +280,28 @@ test('the total of all computers opens no log, asks for no reads and says what h
   assert.equal(read.requested(now), false, 'the value strip does not keep the logs being read');
 });
 
+test('the total of all computers is there on the first day of a month and without any log here', async () => {
+  // Ten minutes into the new UTC month, nothing used in it yet.
+  const start = Date.parse('2025-08-01T00:10Z');
+  const read = createMonthReader(async (source, env, at, history, { onUsage }) => {
+    onUsage('late', start - 20 * 60_000, 'gpt-5.4', 700, undefined, 0, 0);
+    return { version: 1, rows: [], partial: false };
+  });
+  await read([{ id: 'codex' }], {}, { HOME: home }, start);
+  const none = { totalTokens: 0, costUsd: 0, unpriced: false };
+  assert.deepEqual(await read.allDevices(async () => {}, start), { date: '2025-08-01', partial: false, today: none, month: none });
+  // A circle still gets no score out of it.
+  assert.equal(read.overview(start), undefined);
+
+  const { combined } = await fixture([remote({ total: 5000 }), remote({ date: yesterday, total: 40 })]);
+  const empty = createMonthReader(() => assert.fail('nothing to scan'));
+  await empty([], {}, { HOME: home }, now);
+  const elsewhere = await empty.allDevices(combined, now);
+  assert.deepEqual([elsewhere.today.totalTokens, elsewhere.month.totalTokens], [5000, 5040]);
+  empty.clearOverview();
+  assert.equal(await empty.allDevices(combined, now), undefined, 'gone with the permission to read');
+});
+
 test('a completed empty local read can show a remote-only circle score, never a missing desktop configuration', async () => {
   const { combined } = await fixture([remote()]);
   const read = createMonthReader(() => assert.fail('no additional scan'));
