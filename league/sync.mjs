@@ -506,6 +506,19 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
     });
   }
 
+  // Pushes only ever raise a stored count, so a wrong upload needs a way down.
+  // A device clears its own totals and uploads what it has again. It cannot
+  // name another device, and keeps its session and its hourly readings.
+  if (path === 'usage') {
+    if (req.method !== 'DELETE') return reply({ error: 'Method not allowed' }, 405, { Allow: 'DELETE' });
+    const session = await authenticate(req, db, now);
+    if (!session) return reply({ error: 'Unauthorized' }, 401);
+    await db.batch([
+      db.prepare('DELETE FROM sync_daily_usage WHERE account_id = ? AND device_id = ?').bind(session.account.id, session.device.id),
+    ]);
+    return reply({ ok: true, clearedDeviceId: session.device.id, serverTime: now });
+  }
+
   if (path === 'pull') {
     if (req.method !== 'GET') return reply({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
     const session = await authenticate(req, db, now);

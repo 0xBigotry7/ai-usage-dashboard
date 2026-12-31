@@ -1737,3 +1737,103 @@ test('Disabling hourly sharing aborts a pending backoff before the next quota up
   assert.equal(pushes, 1);
   assert.equal((await client.getStatus()).includeQuota, false);
 });
+
+test('Replacing cloud totals lowers a wrong upload, keeps the session and other devices, and never deletes blindly', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const date = new Date().toISOString().slice(0, 10);
+  const prior = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const row = { source: 'codex', model: 'other' };
+  let rows = [
+    { ...row, date, key: 'shared', total: 9000 }, { ...row, date, key: 'wrong', total: 700000 },
+    { ...row, date: prior, key: 'old', total: 2000 },
+  ];
+  let fail = () => false;
+  const fetchImpl = async (url, init) => {
+    const failure = fail(url, init);
+    if (failure === 'before') return Response.json({ error: 'Not found' }, { status: 404 });
+    const response = await harness.fetchImpl(url, init);
+    if (failure === 'after') throw new Error('Lost reply');
+    return response;
+  };
+  const env = { HOME: home };
+  const a = createCloudSyncClient({ env, fetchImpl, readOverviewRows: () => rows });
+  await assert.rejects(a.replaceUsage(), { code: 'not_connected' });
+  assert.equal(harness.requests.length, 0);
+  const { recoveryCode } = await a.register({ handle: 'WrongUpload', deviceLabel: 'One' });
+  await a.sync();
+  const b = createCloudSyncClient({ env: { HOME: join(home, 'peer') }, fetchImpl: harness.fetchImpl,
+    readOverviewRows: () => [{ ...row, date, key: 'shared', total: 9500 }, { ...row, date, key: 'peer', total: 4000 }] });
+  await b.link({ handle: 'WrongUpload', recoveryCode, deviceLabel: 'Two' });
+  await b.sync();
+  assert.equal((await a.sync()).pull.totals.totalTokens, 715500);
+
+  rows = [{ ...row, date, key: 'shared', total: 6000 }, { ...row, date: prior, key: 'old', total: 2000 }];
+  assert.equal((await a.sync()).pull.totals.totalTokens, 715500, 'a normal sync never lowers a count');
+  const deletes = () => harness.requests.filter(r => r.method === 'DELETE').length;
+  const total = async client => (await client.getStatus()).mergedSummary.totalTokens;
+  const preview = await a.replaceUsage();
+  assert.deepEqual([preview.replaced, preview.cloud, preview.local],
+    [false, { totalTokens: 711000, activeDays: 2 }, { totalTokens: 8000, activeDays: 2 }]);
+  await assert.rejects(a.replaceUsage({ replace: true }), { code: 'local_totals_changed' });
+  await assert.rejects(a.replaceUsage({ replace: true, expectedTokens: 8001 }), { code: 'local_totals_changed' });
+  const kept = rows;
+  rows = [];
+  await assert.rejects(a.replaceUsage({ replace: true, expectedTokens: 1 }), { code: 'nothing_to_upload' });
+  rows = kept;
+  assert.equal(deletes(), 0);
+
+  // A service from before this request leaves everything as it was.
+  fail = (_url, init) => init.method === 'DELETE' && 'before';
+  await assert.rejects(a.replaceUsage({ replace: true, expectedTokens: 8000 }), { code: 'replace_unsupported' });
+  assert.equal((await a.getStatus()).lastError, null);
+  assert.equal(await total(a), 715500);
+
+  // The deletion happened but its reply was lost. The next sync completes it.
+  fail = (_url, init) => init.method === 'DELETE' && 'after';
+  await assert.rejects(a.replaceUsage({ replace: true, expectedTokens: 8000 }), { code: 'network_error' });
+  fail = () => false;
+  const repaired = await a.sync();
+  assert.equal(repaired.push.acceptedDaily, 2);
+  assert.equal(repaired.pull.totals.totalTokens, 15500);
+
+  // An upload that stops halfway says so, and the next sync completes it too.
+  fail = url => url.endsWith('/push') && 'before';
+  await assert.rejects(a.replaceUsage({ replace: true, expectedTokens: 8000 }), { code: 'replace_incomplete' });
+  fail = () => false;
+  assert.equal((await a.sync()).pull.totals.totalTokens, 15500);
+
+  const { deviceId } = await a.getStatus();
+  const done = await a.replaceUsage({ replace: true, expectedTokens: 8000 });
+  assert.equal(done.replaced, true);
+  assert.equal(done.status.connected, true);
+  assert.equal(done.status.deviceId, deviceId);
+  assert.equal(done.publish, null, 'replacing does not publish by itself');
+  assert.equal(done.status.devices.find(d => d.current).totalTokens, 8000);
+  assert.equal((await a.sync()).push.acceptedDaily, 0);
+  assert.equal((await b.sync()).pull.totals.totalTokens, 15500);
+  assert.equal((await b.getStatus()).devices.find(d => d.current).totalTokens, 13500);
+});
+
+test('Replacing cloud totals needs cloud access and a trusted local request', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const date = new Date().toISOString().slice(0, 10);
+  let cloud = true;
+  const client = createCloudSyncClient({ env: { HOME: home }, fetchImpl: harness.fetchImpl, canUseCloud: () => cloud,
+    readOverviewRows: () => [{ date, source: 'codex', model: 'other', key: 'one', total: 5000 }] });
+  await client.register({ handle: 'LocalOnly' });
+  await client.sync();
+  const { baseUrl } = await startLoopbackServer(t, () => ({ client }));
+  const post = (body, headers = { [CLOUD_SYNC_CSRF_HEADER]: CLOUD_SYNC_CSRF_VALUE }) =>
+    fetch(baseUrl + '/api/cloud-sync/replace', { method: 'POST', body: JSON.stringify(body), headers });
+  assert.equal((await post({ replace: true, expectedTokens: 5000 }, {})).status, 403);
+  cloud = false;
+  const sent = harness.requests.length;
+  assert.equal((await post({ replace: true, expectedTokens: 5000 })).status, 403);
+  assert.equal(harness.requests.length, sent);
+  cloud = true;
+  const preview = await (await post({})).json();
+  assert.equal(preview.replaced, false);
+  assert.equal((await (await post({ replace: true, expectedTokens: preview.local.totalTokens })).json()).replaced, true);
+  assert.equal(harness.requests.filter(r => r.method === 'DELETE').length, 1);
+  assert.equal((await fetch(baseUrl + '/api/cloud-sync/replace')).status, 405);
+});

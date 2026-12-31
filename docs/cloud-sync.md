@@ -64,6 +64,18 @@ Overview has usage from a supported primary tool and background sync is on.
 A quota percentage alone cannot establish a token count. BurnBoard history
 can stay off. The receiving Mac picks up counters on its next sync.
 
+## Correct a wrong upload
+
+A sync only raises the counts stored for a session. When this device counts less than it did, for example after a duplicated log folder was removed, the cloud keeps the higher figure.
+
+**Settings → Sync & Privacy → Replace cloud totals…** makes the cloud match this device again. It first shows the tokens and days on both sides. After you confirm, it deletes the daily totals of this device, uploads what it counts now and keeps you signed in. Other devices, hourly quota samples and publishing choices stay as they are.
+
+- The deleted copy cannot be restored. Days that this device can no longer count are gone, so compare the day counts first. With saved BurnBoard history off, only the current month is uploaded again.
+- A session that another device also uploaded stays at that device's count.
+- Totals uploaded before signing out and in again belong to an earlier device entry and are not covered.
+- If the upload stops halfway, the next sync completes it.
+- Published scores follow with the next publication of each period. Replacing does not turn publication on.
+
 ## Privacy controls
 
 On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to cloud mode requires choosing these options again. The collector checks its policy before each request, including background jobs. Choosing a cloud provider can request available login methods before sign-in.
@@ -99,7 +111,7 @@ The Worker also uses short-lived `sync_oauth_states` and `sync_oauth_handoffs` f
 
 ### How token totals are combined
 
-- **Within one device (`POST /v1/sync/push`)**: Rows are keyed by `(account_id, device_id, utc_date, source, model, session_hash)`. Re-pushes retain `MAX(existing, incoming)` on `total_tokens` (and the richer breakdown on ties), so log rotation or partial rescans never erase prior readings.
+- **Within one device (`POST /v1/sync/push`)**: Rows are keyed by `(account_id, device_id, utc_date, source, model, session_hash)`. Re-pushes retain `MAX(existing, incoming)` on `total_tokens` (and the richer breakdown on ties), so log rotation or partial rescans never erase prior readings. `DELETE /v1/sync/usage` removes all daily rows of the calling device, and only those, so that it can upload lower counts.
 - **Across devices (`GET /v1/sync/pull` & `POST /v1/sync/leaderboard/publish`)**: Each local session key is hashed with the account ID (`SHA-256("aiud-sync-session:v1:" + accountId + ":" + source + ":" + utcDate + ":" + key).slice(0, 32)`).
   - A **mirrored session** synced between two machines shares the same `(utc_date, source, model, session_hash)` and is deduplicated via `ROW_NUMBER() ... ORDER BY total_tokens DESC` so only the largest reading counts.
   - **Distinct sessions** on different machines produce distinct `session_hash` digests and are summed cleanly.
@@ -266,6 +278,7 @@ All `/api/cloud-sync/*` endpoints enforce:
 | `POST /api/cloud-sync/email/start` | `{ email, handle?, origin? }` | `200 { ok: true, expiresInSeconds: 600, maskedEmail }` |
 | `POST /api/cloud-sync/email/verify` | `{ email, code, handle?, deviceLabel?, origin?, includeQuota? }` | `200 { ok: true, status, pull }` |
 | `POST /api/cloud-sync/sync` | `{ publishLeaderboard?, periods?, rooms?, includeDaily?, includeQuota? }` | `200 { ok: true, status, push, pull, publish }` |
+| `POST /api/cloud-sync/replace` | `{ replace?, expectedTokens? }` | `200 { ok: true, replaced, cloud, local, status, push?, publish? }`. Only compares both totals unless `replace` is `true`. Then `expectedTokens` is the local total the user agreed to, and a lower one is refused |
 | `POST /api/cloud-sync/settings` | `{ autoSync?, autoPublishLeaderboard?, includeQuota?, deviceLabel? }` | `200 { ok: true, status }` |
 | `POST /api/cloud-sync/disconnect` | `{ deleteCloudAccount? }` | `200 { ok: true, deletedCloudAccount, status }` |
 

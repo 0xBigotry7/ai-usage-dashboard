@@ -440,6 +440,56 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(client.status.isAnonymousHandle)
         XCTAssertTrue(client.status.canUseSuggestedHandle)
     }
+
+    func testReplacingCloudTotalsShowsBothSidesFirstAndSendsWhatWasShown() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            let url = request.url!
+            let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            calls.record("\(request.httpMethod ?? "") \(url.path) \(body)")
+            let status = #""status":{"connected":true,"handle":"gary","deviceId":"dev-1","devices":[]}"#
+            let text: String
+            if url.path == "/api/cloud-sync/replace" {
+                XCTAssertEqual(request.timeoutInterval, 600)
+                text = #"{"ok":true,"replaced":false,"cloud":{"totalTokens":711000,"activeDays":3},"local":{"totalTokens":8000,"activeDays":2},\#(status)}"#
+            } else {
+                text = #"{"connected":true,"handle":"gary","deviceId":"dev-1","devices":[]}"#
+            }
+            return (Data(text.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.previewReplacement()
+        XCTAssertTrue(calls.values.isEmpty, "a disconnected Mac asks nothing")
+        await client.refreshStatus()
+        await client.previewReplacement()
+        XCTAssertEqual(calls.values.last, #"POST /api/cloud-sync/replace {"replace":false}"#)
+        guard let preview = client.replacePreview else { return XCTFail("no preview") }
+        let message = CloudSyncSettingsView.replacementMessage(preview)
+        XCTAssertTrue(message.contains(formatTokens(711_000)) && message.contains(formatTokens(8_000)))
+        await client.replaceCloudTotals(preview)
+        XCTAssertTrue(calls.values.last?.contains(#""expectedTokens":8000"#) == true)
+        XCTAssertTrue(calls.values.last?.contains(#""replace":true"#) == true)
+        XCTAssertNotNil(client.infoMessage)
+        XCTAssertNil(client.errorMessage)
+    }
+
+    func testReplacingCloudTotalsExplainsWhyNothingOrOnlyPartHappened() async {
+        for (code, words) in [
+            ("replace_unsupported", "Replacing cloud totals is not available yet. Nothing was changed."),
+            ("not_found", "Replacing cloud totals is not available yet. Nothing was changed."),
+            ("local_totals_changed", "This Mac’s totals went down since you checked. Nothing was changed."),
+            ("replace_incomplete", "Cloud totals were cleared but not fully uploaded. Sync again to finish."),
+        ] {
+            let client = CloudSyncClient(isDemo: false) { request in
+                let replacing = request.url!.path == "/api/cloud-sync/replace"
+                let text = replacing ? #"{"error":"\#(code)","message":"detail"}"# : #"{"connected":true,"handle":"gary","devices":[]}"#
+                return (Data(text.utf8), HTTPURLResponse(url: request.url!, statusCode: replacing ? 409 : 200, httpVersion: nil, headerFields: nil)!)
+            }
+            await client.refreshStatus()
+            await client.replaceCloudTotals(.init(cloud: .init(totalTokens: 2, activeDays: 1), local: .init(totalTokens: 1, activeDays: 1)))
+            XCTAssertEqual(client.errorMessage, tr(words), code)
+            XCTAssertNil(client.infoMessage)
+        }
+    }
 }
 
 private final class CallRecorder: @unchecked Sendable {

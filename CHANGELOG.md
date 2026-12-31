@@ -11,6 +11,13 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
+  upload. It shows this Mac's totals in the cloud and on disk, then deletes
+  the cloud copy and uploads the current counts. Other devices and the
+  sign-in are kept. The sync service has to be updated first.
+
 ## [1.4.1] - 2026-12-31
 
 ### Changed

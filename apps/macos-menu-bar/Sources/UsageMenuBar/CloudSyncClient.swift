@@ -278,6 +278,16 @@ extension CloudSyncRegisterResponse: Decodable {
     }
 }
 
+// Both sides of a replacement, shown before anything is deleted.
+struct CloudReplacePreview: Equatable, Sendable, Decodable {
+    struct Totals: Equatable, Sendable, Decodable {
+        let totalTokens: Int
+        let activeDays: Int
+    }
+    let cloud: Totals
+    let local: Totals
+}
+
 @MainActor
 final class CloudSyncClient: ObservableObject {
     static let shared = CloudSyncClient()
@@ -298,6 +308,7 @@ final class CloudSyncClient: ObservableObject {
     @Published private(set) var emailOtpSentTo: String?
     @Published var infoMessage: String?
     @Published var pendingRecoveryCode: String?
+    @Published var replacePreview: CloudReplacePreview?
     @Published var errorMessage: String?
 
     init(
@@ -641,6 +652,70 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
+    // Counts both sides again on each request. Nothing changes until the
+    // user has seen them and confirmed.
+    func previewReplacement() async {
+        guard !isDemo, status.connected, !isMutating, !isSyncing else { return }
+        isMutating = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isMutating = false }
+        guard let data = await sendReplacement(ReplaceRequest(replace: false)) else { return }
+        guard let preview = try? JSONDecoder().decode(CloudReplacePreview.self, from: data) else {
+            errorMessage = tr("Could not reach the local collector.")
+            return
+        }
+        guard preview.local.totalTokens > 0 else {
+            errorMessage = tr("This Mac has no token totals to upload. Nothing was changed.")
+            return
+        }
+        replacePreview = preview
+    }
+
+    func replaceCloudTotals(_ preview: CloudReplacePreview) async {
+        guard !isDemo, status.connected, !isMutating, !isSyncing else { return }
+        isSyncing = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isSyncing = false }
+        let request = ReplaceRequest(replace: true, expectedTokens: preview.local.totalTokens)
+        guard let data = await sendReplacement(request) else { return }
+        if let updated = (try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data))?.status {
+            status = updated
+        } else {
+            await refreshStatus()
+        }
+        infoMessage = tr("The cloud now holds this Mac’s current totals.")
+    }
+
+    private struct ReplaceRequest: Encodable {
+        let replace: Bool
+        var expectedTokens: Int?
+    }
+
+    private func sendReplacement(_ body: ReplaceRequest) async -> Data? {
+        do {
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/replace", body: body)
+            if (200..<300).contains(http.statusCode) { return data }
+            struct Failure: Decodable { let error: String? }
+            switch (try? JSONDecoder().decode(Failure.self, from: data))?.error {
+            case "nothing_to_upload":
+                errorMessage = tr("This Mac has no token totals to upload. Nothing was changed.")
+            case "local_totals_changed":
+                errorMessage = tr("This Mac’s totals went down since you checked. Nothing was changed.")
+            case "replace_unsupported", "not_found":
+                errorMessage = tr("Replacing cloud totals is not available yet. Nothing was changed.")
+            case "replace_incomplete":
+                errorMessage = tr("Cloud totals were cleared but not fully uploaded. Sync again to finish.")
+            default:
+                errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+            }
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+        return nil
+    }
+
     // One explicit choice. A failed save must never trigger a publication.
     func setRankingEnabled(_ enabled: Bool) async {
         guard !isDemo, status.connected, !isMutating, !isSyncing,
@@ -821,7 +896,7 @@ final class CloudSyncClient: ObservableObject {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         // The first sync can span multiple minute-long server rate windows.
         // Allow the collector to finish the batches and return the actual result.
-        request.timeoutInterval = path == "/api/cloud-sync/sync" ? 600 : 15
+        request.timeoutInterval = ["/api/cloud-sync/sync", "/api/cloud-sync/replace"].contains(path) ? 600 : 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")
         request.httpBody = try JSONEncoder().encode(body)
