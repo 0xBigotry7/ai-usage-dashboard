@@ -443,6 +443,15 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    // "Fable this week · Back in 4d": the Latin name must not turn the line
+    // around and send the days to the other end.
+    func testPhrasesInARowKeepTheirOrderInArabic() {
+        XCTAssertEqual(phrases(["This week", "", "5h 72%"], in: .english), "This week · 5h 72%")
+        XCTAssertEqual(phrases(["Fable \u{647}\u{630}\u{627}", "4"], in: .arabic),
+                       "\u{200F}\u{2067}Fable \u{647}\u{630}\u{627}\u{2069} · \u{2067}4\u{2069}")
+        for language in [AppLanguage.english, .arabic] { XCTAssertEqual(phrases(["", ""], in: language), "") }
+    }
+
     // Every direct and ternary `tr("…")` / `say("…")` wording across the app's
     // Swift sources must exist in all seven non-English translation tables.
     func testEveryAppWordPassedToTrIsTranslatedInAllSevenLanguages() throws {

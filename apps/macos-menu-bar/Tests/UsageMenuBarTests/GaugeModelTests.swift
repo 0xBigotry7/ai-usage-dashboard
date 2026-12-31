@@ -178,7 +178,7 @@ final class GaugeModelTests: XCTestCase {
     func testTheResetClockRunsDownFromFull() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let week = 604_800.0
-        XCTAssertEqual(resetClock(resetsAt: now.addingTimeInterval(week), windowSeconds: week, now: now), ResetClock(share: 1, countdown: "7d 0h"))
+        XCTAssertEqual(resetClock(resetsAt: now.addingTimeInterval(week), windowSeconds: week, now: now), ResetClock(share: 1, countdown: "7d"))
         let later = resetClock(resetsAt: now.addingTimeInterval(4 * 86_400 + 6 * 3_600), windowSeconds: week, now: now)
         XCTAssertEqual(later.countdown, "4d 6h")
         XCTAssertEqual(later.share ?? 0, 102.0 / 168.0, accuracy: 0.0001)

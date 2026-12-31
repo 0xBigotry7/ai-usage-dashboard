@@ -130,6 +130,8 @@ struct MeterTile: View {
             )
         }
         .frame(width: size, height: size)
+        // A mark stays the way it is where the page runs right to left.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func ring(

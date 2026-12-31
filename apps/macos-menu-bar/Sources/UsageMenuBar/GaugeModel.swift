@@ -337,6 +337,13 @@ private func poolPrefix(_ gauge: UsageGauge, _ pool: Int) -> String {
     return name + " "
 }
 
+// The part of the plan a limit is about, where that isn't all of it: one of its
+// allowances, or one model's share. A plan that is out of that still works.
+func gaugePart(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String? {
+    let part = poolPrefix(gauge, pool) + (ring.scope ?? "")
+    return part.isEmpty ? nil : part.trimmingCharacters(in: .whitespaces)
+}
+
 func gaugeRowLabel(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
     pool == 0 ? trLimitName(ring.tag) : poolPrefix(gauge, pool) + trLimitName(ring.tag).lowercased()
 }
@@ -382,6 +389,14 @@ func gaugeShortName(_ name: String) -> String {
     guard let first = words.first else { return name }
     if ["OpenAI", "GitHub", "Google"].contains(first), words.count > 1 { return words[1] }
     return first
+}
+
+// The same for a whole card: "OpenAI Codex #2" is "Codex #2", and "Claude Code
+// · work" is "Claude · work". What tells two accounts apart is never dropped.
+// A part of the plan goes before it: "Claude Fable · work".
+func cardShortName(_ name: String, part: String? = nil, account: Bool = true) -> String {
+    let cut = [" · ", " #"].compactMap { name.range(of: $0)?.lowerBound }.min() ?? name.endIndex
+    return gaugeShortName(String(name[..<cut])) + (part.map { " " + $0 } ?? "") + (account ? name[cut...] : "")
 }
 
 // The source a card belongs to: `grok--local`, `grok--remote` and an extra

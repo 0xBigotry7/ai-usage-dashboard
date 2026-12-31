@@ -184,7 +184,7 @@ struct NotchIsland: View {
         let ring = provider.gauge?.value.flatMap { gaugeArranged($0, order: order).rows.first?.ring }
         let expired = ring.flatMap { ringResetDate($0) }.map { $0 <= Date() } ?? false
         let stale = provider.isStale(forExpiredWindow: expired)
-        let color = (ring?.usedPercent ?? 0) >= alertAtUsed ? gaugeAlertColor : tint
+        let low = (ring?.usedPercent ?? 0) >= alertAtUsed && !stale
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if let image = BrandAssets.image(for: provider.id) {
@@ -204,10 +204,11 @@ struct NotchIsland: View {
                     Image(systemName: "clock").font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(stale ? Color.orange : Color.secondary)
                 }
-                RingMark(remaining: ring?.remainingPercent ?? 0, color: color, lineWidth: 2.6).frame(width: 12, height: 12)
+                if low { LowMark(size: 10) }
+                RingMark(remaining: ring?.remainingPercent ?? 0, color: tint, lineWidth: 2.6).frame(width: 12, height: 12)
                 Text((expired ? tr("Prior") + " " : "") + formatPercent(ring?.remainingPercent)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
             }
-            .foregroundStyle(color)
+            .foregroundStyle(low ? alertTextColor(dark: true) : tint)
             // Dimmed as on its card: an old reading is not what is left now.
             .opacity(stale ? 0.45 : 1)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
@@ -234,10 +235,20 @@ struct NotchIsland: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 // The installation's mark, or its name where none is set.
-                Text(store.displayMark)
-                    .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
-                Spacer()
+                HStack(spacing: 10 * state.scale) {
+                    Text(store.displayMark)
+                        .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
+                        .fixedSize()
+                    if let (lines, pace) = verdict { verdictLine(lines, pace) }
+                }
+                // As far as the camera housing and no further.
+                .frame(maxWidth: max(0, (state.panelWidth - state.notchWidth) / 2 - NotchMetrics.sideInset - 14), alignment: .leading)
+                Spacer(minLength: 0)
                 Text(updatedText).font(.system(size: 12 * state.scale)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                if let shown = railPage {
+                    Text(verbatim: shown).font(.system(size: 12 * state.scale)).monospacedDigit().foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
                 RailArrows(offset: $railOffset, maxOffset: railMax, scale: state.scale)
             }
             .frame(height: state.notchHeight)
@@ -250,6 +261,51 @@ struct NotchIsland: View {
                 .environment(\.panelSurface, byDay ? .glass : .black)
         }
         .padding(.horizontal, NotchMetrics.sideInset)
+    }
+
+    // The one plan that needs a thought now, or nothing: a panel with every
+    // plan in order has only its name up there.
+    private var verdict: (lines: [String], pace: LimitPace)? {
+        guard !store.collectionStopped else { return nil }
+        let now = Date()
+        let limits = plans.filter { !$0.isDegraded(at: now) && $0.sourceKind != "manual" }.flatMap { provider -> [(plan: UsageProvider, part: String?, pace: LimitPace)] in
+            guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
+            return limitPaces(rows, merged: store.mergedSources(into: provider.id), alertAtUsed: alertAtUsed, now: now)
+                .filter(\.pace.isNews).map { (provider, gaugePart(gauge, pool: $0.row.pool, ring: $0.row.ring), $0.pace) }
+        }
+        guard let index = tightest(limits.map(\.pace)) else { return nil }
+        let (plan, part, pace) = limits[index]
+        // A name of the user's own is not cut.
+        if let name = plan.localCardName { return ([pace.sentence(about: [name, part].compactMap { $0 }.joined(separator: " "))], pace) }
+        return (pace.sentences(about: plan.name, part: part, number: plan.accountNumber), pace)
+    }
+
+    // Beside the camera housing small cards leave less room: what is left goes
+    // first, since the card has it in large.
+    private func verdictLine(_ lines: [String], _ pace: LimitPace) -> some View {
+        let full = pace.state == .out ? [] : [lines[0] + " · " + tr("%@ left", formatPercent(pace.remaining))]
+        return HStack(spacing: 5 * state.scale) {
+            if pace.state.marked { LowMark(size: 10 * state.scale) }
+            ViewThatFits(in: .horizontal) {
+                ForEach(full + lines, id: \.self) { Text($0) }
+            }
+            .monospacedDigit().lineLimit(1)
+        }
+        .font(.system(size: 12 * state.scale))
+        .foregroundStyle(.secondary)
+        .help(lines[0])
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((full.first ?? lines[0]))
+    }
+
+    // Which cards of how many are in view, once some are not: "1–5 / 6".
+    private var railPage: String? {
+        let count = planStacks.count, step = railWidth(cards: 2, scale: state.scale) - railWidth(cards: 1, scale: state.scale)
+        guard railMax > 0, count > 1 else { return nil }
+        let room = state.panelWidth - 2 * NotchMetrics.sideInset
+        let first = min(count, Int((railOffset / step).rounded(.up)) + 1)
+        let last = min(count, Int(((railOffset + room + gaugeCardSpacing * state.scale + 1) / step).rounded(.down)))
+        return first < last ? "\u{2066}\(first)–\(last) / \(count)\u{2069}" : "\u{2066}\(first) / \(count)\u{2069}"
     }
 
     // The cards and the line under them.
@@ -315,10 +371,19 @@ struct NotchIsland: View {
                     }
                 }
             }
-            Button(tr("Open %@", store.displayName)) { openWindow(nil) }
-                .buttonStyle(.plain)
-                .foregroundStyle(openPointed ? .primary : .secondary)
-                .onHover { openPointed = $0 }
+            // A button to look at, though fainter than any ring.
+            Button { openWindow(nil) } label: {
+                HStack(spacing: 6 * state.scale) {
+                    Image(systemName: "macwindow").font(.system(size: 11 * state.scale, weight: .medium))
+                    Text(tr("Open %@", store.displayName)).fontWeight(.medium)
+                }
+                .padding(.horizontal, 11 * state.scale)
+                .frame(height: 24 * state.scale)
+                .background(Capsule().fill(Color.primary.opacity(openPointed ? 0.18 : 0.1)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { openPointed = $0 }
         }
         .font(.system(size: 12 * state.scale))
         .frame(height: NotchMetrics.footerHeight * state.scale)
