@@ -15,7 +15,7 @@ On **Overview**, the other computers' rings join your own, and **All my devices*
 
 Two Macs of one model start out with the same name. The pencil beside this Mac in **Linked devices** renames it, for the other computers too.
 
-A session ends 90 days after the sign-in. The other computers' rings and the total then leave the Overview, which says why and offers to sign in again. What was synced is kept.
+A sign-in lasts as long as this computer syncs, and ends after 90 days without a sync. The collector takes the new end from the header `X-Session-Expires-At`, in milliseconds since 1970, that the service sends with each answer, if it is later than the known one and at most 400 days ahead. It is saved when it has moved by a day. A service that does not send the header ends the session 90 days after the sign-in. The other computers' rings and the total then leave the Overview, which says why and offers to sign in again. What was synced is kept.
 
 ### Computers connected before this version
 

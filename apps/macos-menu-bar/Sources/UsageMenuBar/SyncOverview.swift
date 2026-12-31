@@ -113,7 +113,8 @@ struct AllDevicesLine: View {
     }
 }
 
-// A session ends after 90 days, and the other Macs' rings go with it.
+// A session ends after 90 days without a sync, or when this Mac is removed on
+// another. The other Macs' rings go with it.
 struct SignInExpiredBanner: View {
     let signIn: () -> Void
     let dismiss: () -> Void

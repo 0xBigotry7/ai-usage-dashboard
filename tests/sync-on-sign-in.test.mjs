@@ -13,6 +13,7 @@ import { pageLanguage } from '../collector/sign-in-page.mjs';
 import { createWorkerFetchHarness, mockIdentity, serveWorker } from './cloud-service.mjs';
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const paths = (requests, from = 0) => requests.slice(from).map(r => `${r.method} ${new URL(r.url).pathname}`);
 async function until(read, what, ms = 15_000) {
   const end = Date.now() + ms;
@@ -44,7 +45,7 @@ async function setup(t) {
       canUseCloud: () => machine.cloud !== false,
       fetchImpl: (url, init) => {
         if (machine.offline === true || (machine.offline && machine.offline.test(url))) throw new Error('offline');
-        return harness.fetchImpl(url, init);
+        return harness.fetchImpl(url, init).then(answer => machine.answer?.(answer, String(url)) ?? answer);
       },
       prepareOverview: async () => { machine.scans++; },
       readOverviewRows: () => [{ date: new Date(clock.at).toISOString().slice(0, 10), source: 'codex', model: 'gpt-5.4',
@@ -289,6 +290,104 @@ test('An ended session says so instead of reading as connected', async t => {
   await assert.rejects(a.client.sync(a.ctx), { status: 401 });
   assert.equal((await a.client.getStatus()).signInExpired, true);
   assert.equal(publicSyncStatus({ expiresAt: null }).signInExpired, false);
+});
+
+// The service says with each answer when the session ends, and moves that
+// while it is used. `null`: a service from before it did.
+async function signedIn(t) {
+  const world = await setup(t);
+  const a = world.device('a', 10, 1000);
+  const says = { end: null };
+  a.answer = (answer, url) => {
+    if (url.includes('/v1/auth/')) return answer;
+    const headers = new Headers(answer.headers);
+    headers.delete('X-Session-Expires-At');
+    if (says.end !== null) headers.set('X-Session-Expires-At', says.end);
+    return new Response(answer.body, { status: says.status ?? answer.status, headers });
+  };
+  await a.client.register({ handle: 'StaysIn' });
+  await a.client.sync(a.ctx);
+  const saved = async () => JSON.parse(await readFile(a.file, 'utf8')).expiresAt;
+  return { ...world, a, says, saved, first: await saved(), connected: async () => (await a.client.getStatus()).connected };
+}
+
+test('A sign-in that is used outlives its first end, also across a restart', async t => {
+  const { a, clock, says, saved, first, connected } = await signedIn(t);
+  for (let days = 0; days < 180; days += 60) {
+    clock.at += 60 * DAY;
+    says.end = clock.at + 90 * DAY;
+    // Only a question: the Worker keeps its own time and takes no later days.
+    await a.client.sync({ light: true, fetchPeers: true, readLocalQuotaHourly: () => [] });
+    assert.equal(await saved(), says.end);
+    a.restart();
+    assert.equal(await connected(), true);
+  }
+  assert.ok(clock.at > first);
+  // Without use it ends.
+  clock.at += 91 * DAY;
+  assert.equal(await connected(), false);
+  assert.equal((await a.client.getStatus()).signInExpired, true);
+});
+
+test('An end that moved by less than a day counts at once and is saved once a day has come together', async t => {
+  const { a, clock, says, saved, first, connected } = await signedIn(t);
+  for (const hours of [8, 16]) {
+    says.end = first + hours * HOUR;
+    await a.client.sync(a.ctx);
+    assert.equal(await saved(), first);
+  }
+  const { at } = clock;
+  clock.at = first + HOUR;
+  assert.equal(await connected(), true);
+  clock.at = at;
+  says.end = first + DAY;
+  await a.client.sync(a.ctx);
+  assert.equal(await saved(), first + DAY);
+});
+
+for (const [what, end] of [
+  ['earlier than the known one', first => first - DAY], ['the known one', first => first],
+  ['more than 400 days ahead', (_, at) => at + 400 * DAY + 1], ['no whole number', first => `${first + 2 * DAY}.5`],
+  ['written another way', () => '9e12'], ['a date', first => new Date(first + 2 * DAY).toISOString()], ['empty', () => ''],
+]) {
+  test(`An end is ignored when it is ${what}`, async t => {
+    const { a, clock, says, saved, first, connected } = await signedIn(t);
+    says.end = String(end(first, clock.at));
+    await a.client.sync(a.ctx);
+    assert.equal(await saved(), first);
+    clock.at = first - 1;
+    assert.equal(await connected(), true);
+    clock.at = first;
+    assert.equal(await connected(), false);
+  });
+}
+
+test('An end 400 days ahead is taken', async t => {
+  const { a, clock, says, saved } = await signedIn(t);
+  says.end = clock.at + 400 * DAY;
+  await a.client.sync(a.ctx);
+  assert.equal(await saved(), says.end);
+});
+
+test('Without the header a sign-in ends when it did before, and a refused request does not move it', async t => {
+  const { a, clock, says, saved, first, connected } = await signedIn(t);
+  await a.client.sync(a.ctx);
+  assert.equal(await saved(), first);
+  Object.assign(says, { end: first + 5 * DAY, status: 500 });
+  await assert.rejects(a.client.sync(a.ctx), { status: 500 });
+  assert.equal(await saved(), first);
+  clock.at = first;
+  assert.equal(await connected(), false);
+});
+
+test('A new sign-in starts with its own end', async t => {
+  const { a, clock, says, saved } = await signedIn(t);
+  says.end = clock.at + 300 * DAY;
+  await a.client.sync(a.ctx);
+  says.end = null;
+  await a.client.disconnect();
+  await a.client.register({ handle: 'Another' });
+  assert.ok(await saved() < clock.at + 91 * DAY);
 });
 
 test('An ended session is no pause: signing in again brings back what synced, or what was paused', async t => {

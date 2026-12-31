@@ -32,6 +32,9 @@ const REMOTE_TIMEOUT_MS = 15_000;
 const PROVIDERS_TIMEOUT_MS = 5_000;
 const PUSH_BATCH_SIZE = 400;
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+// An end further ahead than this is a mistake, not a long session.
+const MAX_SESSION_AHEAD_MS = 400 * DAY_MS;
 const QUOTA_HISTORY_HOURS = 31 * 24;
 const sourceNames = new Map(desktopSources.map(({ id, name }) => [id, name]));
 const MAX_TOKENS = 1_000_000_000_000;
@@ -1085,8 +1088,9 @@ export function publicSyncStatus(state, now = Date.now()) {
   const connected = Boolean(state.enabled && state.sessionToken && state.accountId) && !expired;
   return {
     connected,
-    // A session lasts 90 days or until it is removed elsewhere. Say so: sync
-    // that stops while the settings still read "connected" looks like a fault.
+    // A session ends after 90 days without use, or when it is removed
+    // elsewhere. Say so: sync that stops while the settings still read
+    // "connected" looks like a fault.
     signInExpired: Boolean(state.accountId) && !connected,
     paused: connected && !state.autoSync,
     // Paused by hand before the session ended: signing in will not undo it.
@@ -1178,6 +1182,30 @@ export function createCloudSyncClient({
 
   const publicStatus = state => publicSyncStatus(state, now());
 
+  // The service moves the end of a session while it is used, and says so with
+  // each answer. Kept here, and saved once it is a day ahead of the file.
+  let extended = null;
+  function noteSessionEnd(token, header) {
+    if (extended?.token !== token || !/^\d{1,16}$/.test(header ?? '')) return;
+    const end = Number(header);
+    if (end > extended.expiresAt && end <= now() + MAX_SESSION_AHEAD_MS) extended.expiresAt = end;
+  }
+
+  async function load() {
+    const state = await readStateFile(filePath, env);
+    if (!state.sessionToken || state.expiresAt === null) return state;
+    if (extended?.token !== state.sessionToken || extended.saved !== state.expiresAt) {
+      extended = { token: state.sessionToken, saved: state.expiresAt, expiresAt: state.expiresAt };
+    }
+    return { ...state, expiresAt: extended.expiresAt };
+  }
+
+  function save(state) {
+    if (!state.sessionToken || extended?.token !== state.sessionToken) return atomicWriteJson(filePath, state);
+    if (extended.expiresAt - extended.saved >= DAY_MS) extended.saved = extended.expiresAt;
+    return atomicWriteJson(filePath, { ...state, expiresAt: extended.saved });
+  }
+
   function requireCloud() {
     if (canUseCloud() !== true) {
       throw new CloudSyncError('Cloud sync is disabled by privacy settings', 403, 'cloud_disabled');
@@ -1198,7 +1226,7 @@ export function createCloudSyncClient({
     if (canUseCloud() !== true) return;
     const { signal } = permission;
     try {
-      const state = await readStateFile(filePath, env);
+      const state = await load();
       if (!state.includeQuota || !canReadPull(state, signal)) return;
       const { allowed, quotas } = await enabledSources(env, desktop);
       const result = project(state, allowed, timestamp, providers.filter(card => quotas.has(card.id)));
@@ -1278,6 +1306,7 @@ export function createCloudSyncClient({
         Object.keys(details).length > 0 ? details : null,
       );
     }
+    if (token) noteSessionEnd(token, response.headers?.get('X-Session-Expires-At'));
     return payload;
   }
 
@@ -1383,7 +1412,7 @@ export function createCloudSyncClient({
       lastSyncAt: new Date(currentNow).toISOString(),
       lastError: null,
     };
-    if (persist) await atomicWriteJson(filePath, nextState);
+    if (persist) await save(nextState);
     return {
       state: nextState,
       pull: {
@@ -1405,7 +1434,7 @@ export function createCloudSyncClient({
     if (!result?.account?.id || !result.sessionToken || !(result.deviceId || result.device?.id)) {
       throw new CloudSyncError('Incomplete sign-in response', 502, 'invalid_response');
     }
-    const previous = await readStateFile(filePath, env);
+    const previous = await load();
     const chosen = choicesAtSignIn(previous, result.account.id);
     const quotaAsked = typeof includeQuota === 'boolean';
     const state = {
@@ -1431,7 +1460,7 @@ export function createCloudSyncClient({
       devices: result.device ? [{ ...result.device, current: true }] : [],
       mergedSummary: summarizeDailyRows([]),
     };
-    await atomicWriteJson(filePath, state);
+    await save(state);
     const pull = () => firstPull(state);
     // A browser is waiting for its page. Let it go; the other computers'
     // data follows, ahead of this computer's own first upload.
@@ -1450,14 +1479,14 @@ export function createCloudSyncClient({
     } catch (error) {
       if (permission.signal.aborted || canUseCloud() !== true) throw error;
       const failed = { ...state, lastError: withoutLocalDetails(error?.message || 'Sync failed') };
-      await atomicWriteJson(filePath, failed);
+      await save(failed);
       return { state: failed };
     }
   }
 
   function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}, restore = true) {
     return serialize(async () => {
-      const current = await readStateFile(filePath, env);
+      const current = await load();
       const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
       const label = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
       if (!label) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
@@ -1476,7 +1505,7 @@ export function createCloudSyncClient({
     stateFile: filePath,
 
     async getStatus() {
-      const state = await readStateFile(filePath, env);
+      const state = await load();
       if (signIn?.state === 'waiting' && signIn.until <= now()) signIn = null;
       return {
         ...publicStatus(state),
@@ -1494,7 +1523,7 @@ export function createCloudSyncClient({
       if (!['github', 'google'].includes(provider)) {
         throw new CloudSyncError('Unknown sign-in method', 400, 'invalid_provider');
       }
-      const state = await readStateFile(filePath, env);
+      const state = await load();
       const safeOrigin = normalizeCloudSyncOrigin(origin ?? state.origin, { env, allowLocalHttp });
       const label = sanitizeDeviceLabel(deviceLabel, state.deviceLabel);
       if (!label) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
@@ -1541,7 +1570,7 @@ export function createCloudSyncClient({
     },
 
     async getProviders({ origin } = {}) {
-      const state = await readStateFile(filePath, env);
+      const state = await load();
       const safeOrigin = normalizeCloudSyncOrigin(origin ?? state.origin, { env, allowLocalHttp });
       let remote = null;
       try {
@@ -1585,7 +1614,7 @@ export function createCloudSyncClient({
       if (canUseCloud() !== true) return;
       const { signal } = permission;
       try {
-        const state = await readStateFile(filePath, env);
+        const state = await load();
         if (!canReadPull(state, signal)) return;
         const at = now();
         const linked = new Set(state.devices.map(device => device?.id)
@@ -1614,7 +1643,7 @@ export function createCloudSyncClient({
 
     async readMergedLeagueRows(localRows = null, { includeQuota = false } = {}) {
       const { signal } = permission;
-      const state = canUseCloud() === true ? await readStateFile(filePath, env) : null;
+      const state = canUseCloud() === true ? await load() : null;
       const local = Array.isArray(localRows) ? localRows
         : (await localCounters(env, null, readOverviewRows, now())).rows;
       const connected = canReadPull(state, signal);
@@ -1634,7 +1663,7 @@ export function createCloudSyncClient({
 
     register({ handle, deviceLabel, origin, includeQuota } = {}) {
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
         const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
         if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
@@ -1659,7 +1688,7 @@ export function createCloudSyncClient({
 
     link({ handle, recoveryCode, deviceLabel, origin, includeQuota } = {}) {
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
         const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
         if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
@@ -1688,7 +1717,7 @@ export function createCloudSyncClient({
 
     startEmailAuth({ email, handle, origin } = {}) {
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
         const normalizedEmail = normalizeEmailAddress(email);
         if (!normalizedEmail) {
@@ -1712,7 +1741,7 @@ export function createCloudSyncClient({
 
     verifyEmailAuth({ email, code, handle, deviceLabel, origin, includeQuota } = {}) {
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
         const safeLabel = sanitizeDeviceLabel(deviceLabel, current.deviceLabel);
         if (!safeLabel) throw new CloudSyncError('Invalid device label', 400, 'invalid_device_label');
@@ -1761,7 +1790,7 @@ export function createCloudSyncClient({
     } = {}) {
       const granted = scopes;
       return serialize(async (access) => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         if (!current.enabled || !current.sessionToken || !current.accountId) {
           return {
             ok: false,
@@ -1871,7 +1900,7 @@ export function createCloudSyncClient({
               latestState.publishedSignature = signature;
             }
           }
-          if (shouldPublish) await atomicWriteJson(filePath, latestState);
+          if (shouldPublish) await save(latestState);
 
           return {
             ok: true,
@@ -1895,7 +1924,7 @@ export function createCloudSyncClient({
             ...(error?.code === 'invalid_response' ? { dayCursor: null, hourCursor: null, publishedSignature: null } : {}),
             lastError: sanitizedMsg,
           };
-          await atomicWriteJson(filePath, failedState);
+          await save(failedState);
           throw error;
         }
       });
@@ -1907,7 +1936,7 @@ export function createCloudSyncClient({
     async replaceUsage({ replace = false, expectedTokens, readLocalLeagueRows } = {}) {
       const access = permission.signal;
       const compared = await serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         if (!current.enabled || !current.sessionToken || !current.accountId) {
           throw new CloudSyncError('Cloud sync is not connected', 401, 'not_connected');
         }
@@ -1947,7 +1976,7 @@ export function createCloudSyncClient({
           }));
         } catch (error) {
           if (error?.status !== 404) throw error;
-          await atomicWriteJson(filePath, state);
+          await save(state);
           throw new CloudSyncError('This sync service cannot replace totals yet', 501, 'replace_unsupported');
         }
         return { ...result, replaced: true };
@@ -1977,7 +2006,7 @@ export function createCloudSyncClient({
     // before. Publishing is not resumed: it was stopped, and is asked again.
     resume() {
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         const { suspended } = current;
         if (!suspended || canUseCloud() !== true) return { ok: true, status: publicStatus(current) };
         const next = {
@@ -1985,7 +2014,7 @@ export function createCloudSyncClient({
           autoSync: current.autoSync || suspended.autoSync,
           includeQuota: current.includeQuota || suspended.includeQuota,
         };
-        await atomicWriteJson(filePath, next);
+        await save(next);
         if (next.autoSync) void runAutoSync?.();
         return { ok: true, status: publicStatus(next) };
       });
@@ -1994,7 +2023,7 @@ export function createCloudSyncClient({
     // Somebody is looking. Fetch what the other computers sent since, and
     // send this one's latest reading. Paused means paused here too.
     async refresh(ctx = {}) {
-      const state = await readStateFile(filePath, env);
+      const state = await load();
       if (!state.autoSync || !canReadPull(state, permission.signal)) {
         return { ok: false, skipped: true, reason: 'paused', status: publicStatus(state) };
       }
@@ -2009,7 +2038,7 @@ export function createCloudSyncClient({
 
     updateHandle({ handle, useAccountName = false, anonymous = false } = {}) {
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         if (!current.enabled || !current.sessionToken || !current.accountId) {
           throw new CloudSyncError('Cloud sync is not connected', 401, 'not_connected');
         }
@@ -2051,7 +2080,7 @@ export function createCloudSyncClient({
               : current.handleCustom,
           lastError: null,
         };
-        await atomicWriteJson(filePath, nextState);
+        await save(nextState);
         return {
           ok: true,
           status: publicStatus(nextState),
@@ -2064,7 +2093,7 @@ export function createCloudSyncClient({
       if (autoPublishLeaderboard === false) revoke('publication');
       if (includeQuota === false) revoke('quota');
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         const next = { ...current };
         if (suspend === true) {
           // Also while the session has ended: signing in to the same account
@@ -2119,7 +2148,7 @@ export function createCloudSyncClient({
             next.quotaChosen !== current.quotaChosen || !isDeepStrictEqual(next.suspended, current.suspended) ||
             next.hourCursor !== current.hourCursor || next.publishedSignature !== current.publishedSignature ||
             next.cloudQuotaHourly.length !== current.cloudQuotaHourly.length) {
-          await atomicWriteJson(filePath, next);
+          await save(next);
           if (next.autoSync && (!current.autoSync || (next.includeQuota && !current.includeQuota))) void runAutoSync?.();
         }
         return {
@@ -2134,7 +2163,7 @@ export function createCloudSyncClient({
       permission = new AbortController();
       signIn = null;
       return serialize(async () => {
-        const current = await readStateFile(filePath, env);
+        const current = await load();
         let deletedCloudAccount = false;
         if (current.enabled && current.sessionToken) {
           if (deleteCloudAccount === true) {
@@ -2156,7 +2185,7 @@ export function createCloudSyncClient({
           origin: current.origin,
           deviceLabel: current.deviceLabel,
         };
-        await atomicWriteJson(filePath, cleared);
+        await save(cleared);
         return {
           ok: true,
           deletedCloudAccount,
@@ -2174,7 +2203,7 @@ export function createCloudSyncClient({
         if (running || runAutoSync !== start || canUseCloud() !== true) return;
         running = true;
         try {
-          const state = await readStateFile(filePath, env);
+          const state = await load();
           if (runAutoSync !== start || !state.autoSync || !canReadPull(state, permission.signal)) return;
           await client.sync({ ...ctx, automatic: true, light: !full });
         } catch {
