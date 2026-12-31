@@ -1274,10 +1274,11 @@ private struct MenuBarPanel: View {
         }
     }
 
+    // In the window: the panel closes as soon as the browser comes forward.
     private func openSignIn() {
-        settingsSection = .sync
-        page = .settings
         cloudSync.signInRequested = true
+        if style == .window { settingsSection = .sync; page = .settings }
+        else { store.openWindow(at: .settings, section: .sync) }
     }
 
     private var isPlayedByScript: Bool {
