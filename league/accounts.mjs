@@ -2,7 +2,9 @@ import { label } from '../collector/league/stats.mjs';
 import { readJsonBody } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
 
+// Counted from the last use, not from the sign-in.
 const SESSION_TTL_MS = 90 * 86_400_000;
+const SESSION_EXTENSION_INTERVAL_MS = 86_400_000;
 const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const OAUTH_HANDOFF_TTL_MS = 5 * 60_000;
@@ -443,6 +445,30 @@ export function extractBearerSession(req) {
   return SESSION_TOKEN_RE.test(token) ? token : null;
 }
 
+// Moves the end of a session at most once a day. The conditions are part of the
+// write, so a session that expired or was removed in the meantime stays gone.
+async function extendSession(db, tokenHash, expiresAt, now) {
+  const next = now + SESSION_TTL_MS;
+  const due = next - SESSION_EXTENSION_INTERVAL_MS;
+  if (expiresAt > due) return expiresAt;
+  const extended = await db
+    .prepare('UPDATE sync_sessions SET expires_at = ? WHERE token_hash = ? AND expires_at > ? AND expires_at <= ? RETURNING expires_at')
+    .bind(next, tokenHash, now, due)
+    .first();
+  // Without a row, another request was faster: it extended or ended the session.
+  const row = extended ?? await db
+    .prepare('SELECT expires_at FROM sync_sessions WHERE token_hash = ? AND expires_at > ?')
+    .bind(tokenHash, now)
+    .first();
+  return row?.expires_at ?? null;
+}
+
+// For every successful answer to a request with a session, unless the request
+// ended that session. A header, because released clients ignore it.
+export function sessionHeaders(session) {
+  return { 'X-Session-Expires-At': String(session.expiresAt) };
+}
+
 export async function authenticateSession(req, db, now, checkBudget) {
   const token = extractBearerSession(req);
   if (!token) return null;
@@ -462,6 +488,8 @@ export async function authenticateSession(req, db, now, checkBudget) {
     .first();
   if (!row) return null;
   await checkBudget?.(row.account_id, row.device_id);
+  const expiresAt = await extendSession(db, tokenHash, row.expires_at, now);
+  if (expiresAt === null) return null;
   // A history import can span many batches. Check expiry on every request,
   // but only persist activity once per interval, even for concurrent batches.
   const cutoff = now - SESSION_ACTIVITY_INTERVAL_MS;
@@ -496,7 +524,7 @@ export async function authenticateSession(req, db, now, checkBudget) {
       createdAt: row.device_created_at,
       lastSeenAt: now,
     },
-    expiresAt: row.expires_at,
+    expiresAt,
   };
 }
 
@@ -1476,7 +1504,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       },
       currentDeviceId: session.device.id,
       devices: deviceRows.map((row) => publicDevice(row, session.device.id)),
-    });
+    }, 200, sessionHeaders(session));
   }
 
   if (path === 'handle') {
@@ -1545,7 +1573,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         handleCustom: nextCustom === 1,
         createdAt: session.account.createdAt,
       },
-    });
+    }, 200, sessionHeaders(session));
   }
 
   if (path === 'logout') {
@@ -1587,7 +1615,12 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       );
     }
     await db.batch(statements);
-    return reply({ ok: true, deletedDeviceId: targetDeviceId, purgedData: purgeData });
+    const signedOut = targetDeviceId === session.device.id;
+    return reply(
+      { ok: true, deletedDeviceId: targetDeviceId, purgedData: purgeData },
+      200,
+      signedOut ? {} : sessionHeaders(session),
+    );
   }
 
   if (path === 'account') {

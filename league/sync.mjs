@@ -2,7 +2,7 @@ import { readChanges, dayRollups, deviceCoverage, periodScores } from './sync-pa
 import { day, firstSyncSources, modelBucket, sources } from '../collector/league/stats.mjs';
 import { readJsonBody, validEntry, validRange } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
-import { authenticateSession, sanitizeDeviceLabel } from './accounts.mjs';
+import { authenticateSession, sanitizeDeviceLabel, sessionHeaders } from './accounts.mjs';
 
 export const MAX_SYNC_BODY_BYTES = 512 * 1024;
 export const MAX_DAILY_BATCH = 500;
@@ -503,7 +503,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       acceptedQuota: validatedQuota.length,
       deviceId: session.device.id,
       serverTime: now,
-    });
+    }, 200, sessionHeaders(session));
   }
 
   // Pushes only ever raise a stored count, so a wrong upload needs a way down.
@@ -516,7 +516,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
     await db.batch([
       db.prepare('DELETE FROM sync_daily_usage WHERE account_id = ? AND device_id = ?').bind(session.account.id, session.device.id),
     ]);
-    return reply({ ok: true, clearedDeviceId: session.device.id, serverTime: now });
+    return reply({ ok: true, clearedDeviceId: session.device.id, serverTime: now }, 200, sessionHeaders(session));
   }
 
   if (path === 'pull') {
@@ -668,7 +668,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       ...summary,
       devices,
       ...(includeQuota ? { quotaHourly } : {}),
-    });
+    }, 200, sessionHeaders(session));
   }
 
   if (path === 'leaderboard/publish') {
@@ -844,7 +844,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       ok: true,
       handle: session.account.handle,
       published,
-    });
+    }, 200, sessionHeaders(session));
   }
 
   return reply({ error: 'Not found' }, 404);

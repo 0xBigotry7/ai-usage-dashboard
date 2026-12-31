@@ -101,7 +101,7 @@ Sign-in has a separate data flow. GitHub and Google use a stable provider ID and
 | --- | --- | --- |
 | `sync_accounts` | `id`, `handle`, `provider`, `provider_sub`, `provider_handle`, `handle_custom`, `avatar_url`, `recovery_hash`, `recovery_salt`, `member_digest`, `created_at`, `updated_at` | Persistent account identity (`provider` in `recovery \| github \| google \| email`, unique `(provider, provider_sub)`). `provider_handle` holds an optional moderated account-name suggestion shown only to the authenticated owner; `handle_custom` distinguishes explicitly chosen names from default anonymous aliases. Recovery codes stored only as PBKDF2-SHA256 (100,000 iterations + 128-bit salt); email accounts store only salted SHA-256 `email_hash` in `provider_sub`. |
 | `sync_devices` | `id`, `account_id`, `label`, `platform`, `created_at`, `last_seen_at` | User-chosen display labels for linked machines (max 20 active devices per account). |
-| `sync_sessions` | `token_hash`, `account_id`, `device_id`, `created_at`, `expires_at`, `last_used_at` | Device bearer sessions stored **only** as SHA-256 digests (`90`-day TTL). |
+| `sync_sessions` | `token_hash`, `account_id`, `device_id`, `created_at`, `expires_at`, `last_used_at` | Device bearer sessions stored **only** as SHA-256 digests. They end `90` days after the last use, see [How long a sign-in lasts](#how-long-a-sign-in-lasts). |
 | `sync_email_otps` | `email_hash`, `code_hash`, `code_salt`, `requested_handle`, `attempts`, `send_count`, `window_started_at`, `last_sent_at`, `created_at`, `expires_at` | Ephemeral 6-digit Email OTP challenges (`10`-minute TTL, max `5` attempts before lockout, per-email send rate limit). **Never stores plaintext email addresses or plaintext OTP codes.** |
 | `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code\|grok`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
 | `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Optional hourly downsampled quota/balance snapshots (`0 <= used_percent <= 100`; primary account only). |
@@ -131,6 +131,18 @@ Clients discover available methods using `GET /v1/auth/providers`.
   "emailOtp": false
 }
 ```
+
+### How long a sign-in lasts
+
+A device stays signed in while it is used. Its session ends after 90 days without a request. A sync in the background counts as use.
+
+- The service moves the end of a session on an authenticated request, at most once a day, so the session ends 89 to 90 days after the last request. A request refused by the rate limit does not count.
+- A session that has expired or was removed never comes back. The device signs in again and gets a new one.
+- Every successful answer to a request with a session carries `X-Session-Expires-At`, the end in milliseconds since 1970. It is missing when the request itself ended the session: signing out, removing the own device or deleting the account.
+- There is no upper limit on the age of a session in use. `DELETE /v1/auth/devices/<device id>` ends the session of another device of the account. The app and the dashboard have no button for it yet. There, sign out on that device or delete the cloud account.
+- A device without a valid session stops counting towards the limit of 20 at the next sign-in to the account. It then leaves the list, and its history stays.
+
+Clients up to v1.4.1 do not read the header. They sign out 90 days after the sign-in, whatever the service says. After the next sign-in the same computer is in the device list twice until its earlier session ends, up to 90 days later.
 
 ### Recovery code
 
@@ -203,6 +215,10 @@ After authentication, each device has one budget and its account has two.
 Before authentication a shared network has up to four sync budgets per
 interval, separate from sign-in and circles. Invalid sessions share a
 failure budget. The example uses 30 requests per 60 seconds per budget.
+
+Sessions that end after 90 days without use need no migration. Once the
+Worker is deployed, a session that is still valid gets its new end with its
+next request. An earlier Worker keeps the stored date and stops moving it.
 
 ### Fresh database
 

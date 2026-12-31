@@ -592,6 +592,7 @@ test('Aggregate cuts never expose groups of fewer than five entries', async () =
   assert.match(text, /Withdraw/);
   // Quota is synced from the sign-in on. The notice must not call that optional.
   assert.match(text, /Unless you turn it off, sync also stores hourly snapshots of quota percentages, prepaid balances and reset times\./);
+  assert.match(text, /A device stays signed in until about 90 days after it last contacted the service\./);
   const blocked = await worker.fetch(new Request('https://example.org/v1/league',{headers:{Origin:'https://example.net'}}), {});
   assert.equal(blocked.status,403);
 });
