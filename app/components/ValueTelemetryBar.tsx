@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { type AllDevices, devicesMonthName, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
+import { type AllDevices, devicesExplanation, devicesMonthName, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
 import { formatTokens } from "../../lib/format";
 import { getLocalCollectorUrl } from "../../lib/usage-load";
 
@@ -599,7 +599,7 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
       {cost.allDevices ? (
         <p
           className="value-telemetry__devices"
-          title="Your linked computers together, from Cloud Sync. Synced usage is counted in UTC days. The figures above are this computer alone."
+          title={devicesExplanation(cost.allDevices)}
         >
           <span>
             All your computers{cost.allDevices.paused ? " (sync paused)" : ""}

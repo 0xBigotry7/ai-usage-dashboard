@@ -28,12 +28,18 @@ struct AllDevicesUsage: Codable, Equatable, Sendable {
     let today, month: Period
     let partial, paused: Bool
     let lastSyncAt: String?
+    // Tools whose tokens do not sync. Only this Mac's are in the total.
+    var notSynced: [String]?
 
     // Where this Mac's day stands when the synced one begins.
     var explanation: String {
         let start = UsageTimestamp.parse(utcDate + "T00:00:00Z") ?? Date()
         var text = tr("Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.",
                       start.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)))
+        if let notSynced, !notSynced.isEmpty {
+            text += "\n" + tr("Not included from the other devices: %@.",
+                              notSynced.formatted(.list(type: .and).locale(AppLanguage.current.locale)))
+        }
         if let last = UsageTimestamp.parse(lastSyncAt) { text += "\n" + tr("Last synced %@", localDateTime(last)) }
         return text
     }

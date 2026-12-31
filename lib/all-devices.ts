@@ -17,6 +17,8 @@ export interface AllDevices {
   month: DevicesPeriod;
   partial: boolean;
   paused: boolean;
+  /** Tools that count only for this computer: their tokens do not sync. */
+  notSynced: string[];
 }
 
 function parsePeriod(value: unknown): DevicesPeriod | null {
@@ -43,6 +45,7 @@ export function parseAllDevices(value: unknown): AllDevices | null {
     month,
     partial: totals?.partial === true,
     paused: totals?.paused === true,
+    notSynced: Array.isArray(totals?.notSynced) ? totals.notSynced.filter((name) => typeof name === "string") : [],
   };
 }
 
@@ -54,6 +57,11 @@ export function devicesMonthName(utcDate: string, now = new Date()) {
   const month = Number(utcDate.slice(5, 7));
   if (!(month >= 1 && month <= 12) || month === now.getMonth() + 1) return "This month";
   return new Date(Date.UTC(2000, month - 1)).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
+}
+
+export function devicesExplanation({ notSynced }: AllDevices) {
+  const text = "Your linked computers together, from Cloud Sync. Synced usage is counted in UTC days. The figures above are this computer alone.";
+  return notSynced.length ? `${text} Not included from the other computers: ${notSynced.join(", ")}.` : text;
 }
 
 /** An incomplete count is a lower bound, and so is a value with a model unpriced. */

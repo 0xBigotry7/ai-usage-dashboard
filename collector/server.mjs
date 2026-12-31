@@ -9,6 +9,7 @@ import { tokScale } from "./league/tokscale.mjs";
 import { scan, serveLeague } from "./league/route.mjs";
 import { createMonthReader } from "./league/month.mjs";
 import { scheduleLeagueHistoryCheckpoint } from "./league/history.mjs";
+import { boardSources } from "./league/stats.mjs";
 import { accountCards } from "./account-cards.mjs";
 import { splitAccountId } from "./accounts.mjs";
 import { createServer } from "node:http";
@@ -421,6 +422,9 @@ async function buildAllDevices(currency, rates, nowMs) {
     month: period(totals.month),
     partial: totals.partial,
     paused: sync.paused,
+    // Tools whose tokens the other computers count but do not send, or that
+    // this sync service does not take yet: only this computer's are in here.
+    notSynced: Object.keys(boardSources).filter((id) => !sync.syncedSources.includes(id)).map((id) => boardSources[id]).sort(),
     lastSyncAt: sync.lastSyncAt,
   };
 }

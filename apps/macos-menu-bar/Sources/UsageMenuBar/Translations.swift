@@ -1506,6 +1506,7 @@ let simplifiedChineseWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "登录不会在公开榜单上发布任何内容，但你的私人圈子会恢复自动更新。",
     "All my devices": "所有设备合计",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "所有已关联设备的合计。同步的用量按 UTC 日期统计，这里的“今天”从 %@ 开始。上面的数字只算这台 Mac。",
+    "Not included from the other devices: %@.": "不包括其他设备上的：%@。",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "重新登录后，其他 Mac 的圆环和用量会立即恢复显示。",
 ]
 let traditionalChineseWords: [String: String] = [
@@ -3013,6 +3014,7 @@ let traditionalChineseWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "登入不會在公開榜單上發布任何內容，但你的私人圈子會恢復自動更新。",
     "All my devices": "所有裝置合計",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "所有已關聯裝置的合計。同步的用量依 UTC 日期統計，這裡的「今天」從 %@ 開始。上面的數字只算這台 Mac。",
+    "Not included from the other devices: %@.": "不包括其他裝置上的：%@。",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "重新登入後，其他 Mac 的圓環和用量會立即恢復顯示。",
 ]
 let japaneseWords: [String: String] = [
@@ -4520,6 +4522,7 @@ let japaneseWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "サインインしても公開ボードには何も載りません。非公開サークルへの自動更新は再開されます。",
     "All my devices": "すべてのデバイスの合計",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "連携済みデバイスの合計です。同期した使用量は UTC の日付で数えるため、ここでの「今日」は %@ に始まりました。上の数字はこの Mac だけのものです。",
+    "Not included from the other devices: %@.": "他のデバイスの分を含まないもの：%@。",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "もう一度サインインすると、ほかの Mac のリングと使用量がすぐに戻ります。",
 ]
 let koreanWords: [String: String] = [
@@ -6027,6 +6030,7 @@ let koreanWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "로그인해도 공개 보드에는 아무것도 올라가지 않습니다. 비공개 서클의 자동 업데이트는 다시 시작됩니다.",
     "All my devices": "모든 기기 합계",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "연결된 모든 기기의 합계입니다. 동기화된 사용량은 UTC 날짜로 집계되며, 여기서 오늘은 %@에 시작되었습니다. 위의 수치는 이 Mac만의 것입니다.",
+    "Not included from the other devices: %@.": "다른 기기의 사용량이 포함되지 않는 도구: %@.",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "다시 로그인하면 다른 Mac의 링과 사용량이 바로 다시 표시됩니다.",
 ]
 let arabicWords: [String: String] = [
@@ -7534,6 +7538,7 @@ let arabicWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "لا يضع تسجيل الدخول أي شيء على اللوحة العامة، لكن التحديثات التلقائية لدوائرك الخاصة تُستأنف.",
     "All my devices": "جميع أجهزتي",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "مجموع أجهزتك المرتبطة. يُحتسب الاستخدام المتزامن بأيام UTC، وقد بدأ اليوم هنا عند %@. أما الأرقام أعلاه فتخص جهاز Mac هذا وحده.",
+    "Not included from the other devices: %@.": "لا يشمل من الأجهزة الأخرى: %@.",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "تعود حلقات أجهزة Mac الأخرى واستخدامها فور تسجيل الدخول مجددًا.",
 ]
 let spanishWords: [String: String] = [
@@ -9041,6 +9046,7 @@ let spanishWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "Iniciar sesión no publica nada en el tablero público. Se reanudan las actualizaciones automáticas de tus círculos privados.",
     "All my devices": "Todos mis dispositivos",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "El total de tus dispositivos vinculados. El uso sincronizado se cuenta en días UTC: aquí, hoy empezó a las %@. Las cifras de arriba son solo de este Mac.",
+    "Not included from the other devices: %@.": "No se incluye de los demás dispositivos: %@.",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "Los anillos y el uso de tus otros Mac vuelven en cuanto inicies sesión de nuevo.",
 ]
 let frenchWords: [String: String] = [
@@ -10548,5 +10554,6 @@ let frenchWords: [String: String] = [
     "Signing in puts nothing on the public board. Automatic updates to your private circles resume.": "Se connecter ne publie rien sur le classement public. Les mises à jour automatiques de vos cercles privés reprennent.",
     "All my devices": "Tous mes appareils",
     "Your linked devices together. Synced usage is counted in UTC days: today began at %@ here. The figures above are this Mac alone.": "Le total de vos appareils associés. L’usage synchronisé est compté en jours UTC\u{00A0}: ici, la journée a commencé à %@. Les chiffres ci-dessus sont ceux de ce Mac seul.",
+    "Not included from the other devices: %@.": "Non inclus depuis les autres appareils\u{00A0}: %@.",
     "The rings and usage of your other Macs are back as soon as you sign in again.": "Les anneaux et l’usage de vos autres Mac reviennent dès que vous vous reconnectez.",
 ]

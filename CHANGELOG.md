@@ -84,12 +84,12 @@ the version links below resolve once their tags are pushed.
   other computers' changes. Their cards show when a reading changed instead of
   the start of its hour.
 - The Mac app proposes the model, such as "Mac mini", as the device name.
-
-### Fixed
-
 - The app, the web dashboard and the command line say that keys and sign-in
   tokens are never uploaded to BurnRings. They said that these never leave the
   computer, but each goes to its own provider to ask for the quota.
+
+### Fixed
+
 - A session whose replies all have zero counters no longer discards the whole
   report of its tool. One such day in the Claude Code logs left BurnBoard,
   the saved history and Cloud Sync without any Claude usage from that device.

@@ -1544,7 +1544,7 @@ private struct MenuBarPanel: View {
 
     private var subtitle: String {
         switch page {
-        case .detail: return detailProvider.map { $0.plan ?? tr("Usage") } ?? statusText
+        case .detail: return detailProvider.map { $0.plan ?? tr($0.isCloudCard ? "Cloud Sync" : "Usage") } ?? statusText
         case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
         case .league: return tr("Token usage")
         case .resets: return tr("Account times and public announcements")
@@ -3289,7 +3289,10 @@ struct GaugeCard: View {
         if provider.localCardName != nil {
             return provider.sourceKind == "remote_snapshot" ? tr("Cloud Sync") : provider.plan ?? tr("This Mac")
         }
-        if let alias = provider.accountAlias, !alias.isEmpty { return plan + " · " + alias }
+        if let alias = provider.accountAlias, !alias.isEmpty {
+            // Which computer it is matters more than a plan nobody knows.
+            return provider.isCloudCard && provider.plan == nil ? alias : plan + " · " + alias
+        }
         return plan
     }
 

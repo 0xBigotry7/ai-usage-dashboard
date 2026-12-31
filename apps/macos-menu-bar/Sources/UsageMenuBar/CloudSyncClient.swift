@@ -434,6 +434,13 @@ final class CloudSyncClient: ObservableObject {
         return trimmed.hasPrefix("@") ? String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
     }
 
+    // The page already says that a sign-in has expired, and offers a new one.
+    // The service's own word for it adds nothing.
+    private func show(_ latest: CloudSyncStatus) {
+        status = latest
+        errorMessage = latest.signInExpired ? nil : latest.lastError
+    }
+
     func refreshStatus() async {
         guard !isDemo else {
             serviceAvailable = true
@@ -463,8 +470,7 @@ final class CloudSyncClient: ObservableObject {
                 return
             }
             serviceAvailable = true
-            status = try JSONDecoder().decode(CloudSyncStatus.self, from: data)
-            errorMessage = status.lastError
+            show(try JSONDecoder().decode(CloudSyncStatus.self, from: data))
         } catch {
             NSLog("Cloud sync status check failed: %@", String(describing: error))
             serviceAvailable = false
@@ -840,6 +846,8 @@ final class CloudSyncClient: ObservableObject {
             if http.statusCode == 404 {
                 (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/sync-now", body: [String: String]())
             }
+            // The session ended elsewhere: the page has to say so now.
+            if http.statusCode == 401 { return await refreshStatus() }
             guard (200..<300).contains(http.statusCode) else {
                 errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
                 return
@@ -902,6 +910,10 @@ final class CloudSyncClient: ObservableObject {
         do {
             let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/replace", body: body)
             if (200..<300).contains(http.statusCode) { return data }
+            if http.statusCode == 401 {
+                await refreshStatus()
+                return nil
+            }
             struct Failure: Decodable { let error: String? }
             switch (try? JSONDecoder().decode(Failure.self, from: data))?.error {
             case "nothing_to_upload":

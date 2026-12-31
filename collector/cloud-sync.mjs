@@ -648,6 +648,11 @@ function changedQuota(row, known) {
     row.unit !== prior.unit || row.resetsAt !== prior.resetsAt;
 }
 
+// What can travel: the sources every service knows, and those this one named.
+function syncedSources(accepted) {
+  return new Set([...firstSyncSources, ...(accepted ?? [])]);
+}
+
 // Share the serialized POST bodies with the inspector. With no changes the
 // pull doubles as a heartbeat and there is no POST body to send.
 export async function buildSyncPushPlan({
@@ -658,7 +663,7 @@ export async function buildSyncPushPlan({
     ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
     : [];
   const { rows, quotas, daily } = await localCounters(env, readLocalLeagueRows, readOverviewRows, now);
-  const accepted = new Set([...firstSyncSources, ...(acceptedSources ?? [])]);
+  const accepted = syncedSources(acceptedSources);
   const dailyUsage = pendingDaily(sanitizeDailyUsageRows(rows, accountId, now), acknowledged)
     .filter(row => accepted.has(row.source));
   const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now)
@@ -1114,6 +1119,7 @@ export function publicSyncStatus(state, now = Date.now()) {
     lastError: state.lastError,
     devices: Array.isArray(state.devices) ? state.devices : [],
     mergedSummary: state.mergedSummary ?? null,
+    syncedSources: [...syncedSources(state.acceptedSources)],
   };
 }
 
@@ -1146,11 +1152,12 @@ function replaceBuckets(cached, clean, raw, changed, field) {
 // Internal metadata for the dry run. Keep the hashing salt out of the local API.
 // Signed out, it describes the first upload after signing in: all of it, since
 // a new session has no receipts, with the quota that comes with the sign-in.
+// Which sources the service accepts is known only then, so none is left out.
 export async function readSyncPreviewSettings(env = process.env, stateFile = null) {
   const state = await readStateFile(resolveStatePath(env, stateFile), env);
   const status = publicSyncStatus(state);
   return { ...status, accountId: state.accountId, ...(status.connected ? syncReceipts(state)
-    : { includeQuota: choicesAtSignIn(state, state.accountId).includeQuota }) };
+    : { includeQuota: choicesAtSignIn(state, state.accountId).includeQuota, acceptedSources: Object.keys(sources) }) };
 }
 
 export function createCloudSyncClient({
@@ -1209,6 +1216,24 @@ export function createCloudSyncClient({
   function requireCloud() {
     if (canUseCloud() !== true) {
       throw new CloudSyncError('Cloud sync is disabled by privacy settings', 403, 'cloud_disabled');
+    }
+  }
+
+  function requireOpenSession(state) {
+    if (state.expiresAt !== null && state.expiresAt <= now()) {
+      throw new CloudSyncError('Cloud sync session has expired', 401, 'session_expired');
+    }
+  }
+
+  // The service no longer knows this session: say so from now on.
+  async function endsWithSession(run) {
+    try {
+      return await run();
+    } catch (error) {
+      if (error?.status === 401) {
+        await save({ ...await load(), enabled: false, sessionToken: null, lastError: withoutLocalDetails(error.message) });
+      }
+      throw error;
     }
   }
 
@@ -1462,8 +1487,9 @@ export function createCloudSyncClient({
     };
     await save(state);
     const pull = () => firstPull(state);
-    // A browser is waiting for its page. Let it go; the other computers'
-    // data follows, ahead of this computer's own first upload.
+    // A browser is waiting for its page, or a person for the recovery code.
+    // Let them go; the pull follows, ahead of this computer's own first upload:
+    // it brings the other computers' data and which sources may be sent.
     if (restore === 'after') void serialize(pull).catch(() => {});
     const pulled = restore === true ? await pull() : null;
     if (state.autoSync) void runAutoSync?.();
@@ -1681,7 +1707,7 @@ export function createCloudSyncClient({
         });
 
         return connect(result, {
-          origin: safeOrigin, label: safeLabel, provider: 'recovery', handle: handle.trim(), includeQuota, restore: false,
+          origin: safeOrigin, label: safeLabel, provider: 'recovery', handle: handle.trim(), includeQuota, restore: 'after',
         });
       });
     },
@@ -1819,9 +1845,7 @@ export function createCloudSyncClient({
         let latestState = current;
         try {
           signal.throwIfAborted();
-          if (current.expiresAt !== null && current.expiresAt <= now()) {
-            throw new CloudSyncError('Cloud sync session has expired', 401, 'session_expired');
-          }
+          requireOpenSession(current);
           // A previous interrupted sync may already have written many batches.
           // Recover server-confirmed counters before planning the next upload.
           if (current.lastError) {
@@ -1940,9 +1964,11 @@ export function createCloudSyncClient({
         if (!current.enabled || !current.sessionToken || !current.accountId) {
           throw new CloudSyncError('Cloud sync is not connected', 401, 'not_connected');
         }
+        requireOpenSession(current);
         access.throwIfAborted();
         requireCloud();
-        const { state } = await pullInternal(current, { includeQuota: current.includeQuota, signal: access });
+        const { state } = await endsWithSession(() =>
+          pullInternal(current, { includeQuota: current.includeQuota, signal: access }));
         await prepareOverview?.(now());
         access.throwIfAborted();
         const { dailyUsage } = await buildSyncPushPlan({
@@ -1956,7 +1982,7 @@ export function createCloudSyncClient({
           replaced: false,
           cloud: { totalTokens: stored?.totalTokens ?? 0, activeDays: stored?.activeDays ?? 0 },
           local: { totalTokens, activeDays },
-          status: publicSyncStatus(state),
+          status: publicStatus(state),
         };
         if (replace !== true) return result;
         if (!totalTokens) throw new CloudSyncError('No local token totals to upload', 409, 'nothing_to_upload');
@@ -1965,15 +1991,18 @@ export function createCloudSyncClient({
         }
         // Forget what the service confirmed before asking it to delete. If the
         // reply is lost, the saved error makes the next sync pull first and
-        // then upload whatever is missing.
-        await atomicWriteJson(filePath, {
-          ...state, cloudRows: [], dayCursor: null, publishedSignature: null,
+        // then upload whatever is missing. The other devices' rows stay: the
+        // total of all devices would otherwise read as this one's until then.
+        const others = state.cloudRows.filter(row => row.deviceId && row.deviceId !== state.deviceId)
+          .map(row => ({ ...row, localReceipt: undefined }));
+        await save({
+          ...state, cloudRows: others, dayCursor: null, publishedSignature: null,
           lastError: 'Cloud totals are being replaced',
         });
         try {
-          await syncRequest(access, () => remoteCall(state.origin, '/v1/sync/usage', {
+          await endsWithSession(() => syncRequest(access, () => remoteCall(state.origin, '/v1/sync/usage', {
             method: 'DELETE', token: state.sessionToken, signal: access,
-          }));
+          })));
         } catch (error) {
           if (error?.status !== 404) throw error;
           await save(state);

@@ -125,6 +125,7 @@ test('A device from before this change keeps its settings and gets one offer', a
   const { harness, device } = await setup(t);
   const a = device('a', 10, 1000);
   await a.client.register({ handle: 'Upgraded' });
+  await until(async () => (await a.client.getStatus()).lastSyncAt, 'the pull that follows the sign-in');
   // 1.4.1 wrote neither field, and stored "off" for "never asked" too.
   const old = JSON.parse(await readFile(a.file, 'utf8'));
   delete old.quotaChosen;
@@ -390,6 +391,54 @@ test('A new sign-in starts with its own end', async t => {
   assert.ok(await saved() < clock.at + 91 * DAY);
 });
 
+test('Replacing cloud totals works while this Mac is paused, and leaves it paused', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 10, 9000), b = device('b', 20, 500);
+  const { recoveryCode } = await a.client.register({ handle: 'PausedOne' });
+  await a.client.sync(a.ctx);
+  await b.client.link({ handle: 'PausedOne', recoveryCode });
+  await b.client.sync(b.ctx);
+  await a.client.sync(a.ctx);
+  await a.client.updateSettings({ autoSync: false });
+  a.total = 4000;
+  assert.deepEqual((await a.client.replaceUsage(a.ctx)).local, { totalTokens: 4000, activeDays: 1 });
+
+  // The upload fails after the deletion. Nothing completes it by itself now,
+  // and until then the other computer's share stays in the total.
+  a.offline = /push/;
+  await assert.rejects(a.client.replaceUsage({ replace: true, expectedTokens: 4000 }), { code: 'replace_incomplete' });
+  const others = await a.client.readCombinedLeague({ rows: [] });
+  assert.deepEqual(others.rows.map(row => row.total), [500]);
+  a.offline = false;
+  const before = harness.requests.length;
+  assert.equal((await a.client.refresh(a.ctx)).reason, 'paused');
+  assert.equal(harness.requests.length, before);
+  assert.equal((await a.client.sync(a.ctx)).pull.totals.totalTokens, 4500);
+  a.total = 3000;
+  const { status } = await a.client.replaceUsage({ replace: true, expectedTokens: 3000 });
+  assert.deepEqual([status.paused, status.mergedSummary.totalTokens], [true, 3500]);
+});
+
+test('Replacing cloud totals needs an open sign-in, and says when it has ended', async t => {
+  const { harness, clock, device } = await setup(t);
+  const a = device('a', 10, 9000);
+  await assert.rejects(a.client.replaceUsage(), { code: 'not_connected' });
+  await a.client.register({ handle: 'EndedOne' });
+  await a.client.sync(a.ctx);
+  const before = harness.requests.length;
+  clock.at += 91 * DAY;
+  await assert.rejects(a.client.replaceUsage({ replace: true, expectedTokens: 9000 }), { code: 'session_expired', status: 401 });
+  assert.equal(harness.requests.length, before, 'nothing is asked or deleted');
+  clock.at -= 91 * DAY;
+  // Removed on another computer: this is where it is noticed.
+  harness.sqlite.exec('DELETE FROM sync_sessions');
+  await assert.rejects(a.client.replaceUsage({ replace: true, expectedTokens: 9000 }), { status: 401 });
+  assert.equal((await a.client.getStatus()).signInExpired, true);
+  assert.equal(harness.requests.filter(r => r.method === 'DELETE').length, 0);
+  await a.client.disconnect();
+  await assert.rejects(a.client.replaceUsage(), { code: 'not_connected' });
+});
+
 test('An ended session is no pause: signing in again brings back what synced, or what was paused', async t => {
   const { harness, device } = await setup(t);
   const a = device('a', 10, 1000);
@@ -608,7 +657,7 @@ async function machines(t, id) {
   const { home, harness } = await setup(t);
   const service = await serveWorker(t, harness);
   mockIdentity(t, { id, login: `person-${id}` });
-  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync', logs: hasLogs = true } = {}) {
+  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync', logs: hasLogs = true, grok = 0 } = {}) {
     const own = join(home, name);
     const logs = join(own, '.codex', 'sessions');
     await mkdir(logs, { recursive: true });
@@ -627,13 +676,22 @@ async function machines(t, id) {
       rate_limits: { limit_id: 'codex', primary: { used_percent: percent, window_minutes: 10080, resets_at: resetsAt } } });
     if (hasLogs) await writeFile(log, line('session_meta', { id: `session-${name}`, cwd: '/synthetic/secret-project' }) +
       line('turn_context', { model: 'gpt-5.4' }) + report(used, total));
+    if (grok) {
+      const session = join(own, '.grok', 'sessions', '%2Fsynthetic%2Fsecret-project', `grok-${name}`);
+      const usage = { inputTokens: grok, outputTokens: 0, cachedReadTokens: 0, cacheCreationTokens: 0, reasoningTokens: 0,
+        totalTokens: grok, modelCalls: 1 };
+      await mkdir(session, { recursive: true });
+      await writeFile(join(session, 'summary.json'), '{}');
+      await writeFile(join(session, 'usage.json'), JSON.stringify({ sessionId: `grok-${name}`, turns: [{ turnNumber: 0,
+        endedAt: new Date().toISOString(), ...usage, turnCount: 1, primaryModelId: 'grok-4.7-build', modelUsage: { 'grok-4.7-build': usage } }] }));
+    }
     const probe = createServer();
     await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
     const { port } = probe.address();
     await new Promise(resolve => probe.close(resolve));
     const child = spawn(process.execPath, [fileURLToPath(new URL('../collector/server.mjs', import.meta.url))], {
       env: { HOME: own, PATH: process.env.PATH, USAGE_HUB_PORT: String(port), USAGE_HUB_DESKTOP: '1',
-        USAGE_HUB_PROVIDERS: 'codex', USAGE_HUB_CLOUD_SYNC_ORIGIN: service.origin, USAGE_HUB_CLOUD_SYNC_ALLOW_LOCAL_HTTP: '1' },
+        USAGE_HUB_PROVIDERS: grok ? 'codex,grok' : 'codex', USAGE_HUB_CLOUD_SYNC_ORIGIN: service.origin, USAGE_HUB_CLOUD_SYNC_ALLOW_LOCAL_HTTP: '1' },
       stdio: 'ignore',
     });
     t.after(() => child.kill('SIGKILL'));
@@ -717,13 +775,13 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
 for (const mode of ['localOnly', 'localAndFeeds', 'cloudSync']) {
   test(`What the preview shows before a sign-in in ${mode} is what the first upload sends`, { timeout: 60_000 }, async t => {
     const { harness, machine, signIn } = await machines(t, 79);
-    const mac = await machine('a', 22, 12_000, inThreeDays(), { policy: mode });
-    await until(async () => (await mac.cards())[0]?.windows?.length, 'the first reading');
+    const mac = await machine('a', 22, 12_000, inThreeDays(), { policy: mode, grok: 3_000 });
+    await until(async () => (await mac.cards()).find(card => card.id === 'codex')?.windows?.length, 'the first reading');
     const preview = await mac.get('/api/outbound-inspector?deviceLabel=MacBook%20Pro');
     assert.equal(harness.requests.length, 0);
     assert.equal(preview.cloudSync.connected, false);
     assert.equal(preview.dryRunPayload.quotaHourlyCount, 1);
-    assert.equal(preview.dryRunPayload.dailyUsageCount, 1);
+    assert.deepEqual(preview.dryRunPayload.body.dailyUsage.map(row => row.source), ['codex', 'grok']);
 
     await mac.policy('cloudSync');
     await signIn(mac, 'MacBook Pro');
@@ -737,6 +795,40 @@ for (const mode of ['localOnly', 'localAndFeeds', 'cloudSync']) {
     assert.doesNotMatch(JSON.stringify(signedIn.dryRunPayload.body), /Other/);
   });
 }
+
+// As the service is before its update: it refuses a batch with Grok Build in
+// it, names no sources, and says nothing about the end of a session.
+test('All my devices counts Grok Build once the service takes it, and says so until then', { timeout: 60_000 }, async t => {
+  const { harness, machine, signIn } = await machines(t, 80);
+  const current = harness.fetchImpl;
+  let old = true;
+  harness.fetchImpl = async (url, init) => {
+    if (!old) return current(url, init);
+    if (Buffer.from(init.body ?? '').includes('"grok"')) return Response.json({ error: 'Invalid daily usage row' }, { status: 400 });
+    const answer = await current(url, init);
+    if (!url.includes('/pull')) return answer;
+    const data = await answer.json();
+    delete data.sources;
+    return Response.json(data);
+  };
+  const a = await machine('a', 22, 12_000, inThreeDays(), { grok: 3_000 });
+  const b = await machine('b', 84, 5_000, inThreeDays() + 3600, { grok: 700 });
+  await signIn(a, 'MacBook Pro');
+  await until(async () => (await a.status()).mergedSummary?.totalTokens === 12_000, 'A uploads what the service takes');
+  assert.equal((await a.status()).lastError, null);
+  await signIn(b, 'Mac mini');
+  const total = async (mac, tokens) => (await until(async () => {
+    const { allDevices } = await mac.get('/api/cost');
+    return allDevices?.today.totalTokens === tokens && { allDevices };
+  }, `a total of ${tokens}`)).allDevices;
+  assert.deepEqual((await total(b, 17_700)).notSynced, ['Grok Build', 'MiniMax Code', 'ZCode']);
+
+  old = false;
+  for (const mac of [a, a, b, b]) await mac.post('/api/cloud-sync/sync');
+  assert.deepEqual((await total(b, 20_700)).notSynced, ['MiniMax Code', 'ZCode']);
+  await a.post('/api/cloud-sync/sync');
+  await total(a, 20_700);
+});
 
 test('Two running collectors on one subscription: one ring on each, both show the newer reading', { timeout: 60_000 }, async t => {
   const { harness, machine, signIn } = await machines(t, 78);

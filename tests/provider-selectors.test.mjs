@@ -99,7 +99,7 @@ const {
   tokenScopeLabel,
   windowRisk,
 } = await import("../lib/provider-selectors.ts");
-const { devicesMonthName, devicesPeriodText, parseAllDevices } = await import("../lib/all-devices.ts");
+const { devicesExplanation, devicesMonthName, devicesPeriodText, parseAllDevices } = await import("../lib/all-devices.ts");
 const { estimateNextResetAt } = await import("../lib/reset-estimate.ts");
 const { mergeRemoteProviderRows, sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 const {
@@ -144,6 +144,8 @@ test("the total of all computers is left out until there is one, and says when i
   const unpriced = parseAllDevices({ today: period(900, 0), month: period(900, 0, { unpriced: true }), paused: true });
   assert.equal(devicesPeriodText(unpriced.month, false), "900 tokens");
   assert.equal(unpriced.paused, true);
+  assert.doesNotMatch(devicesExplanation(unpriced), /Not included/);
+  assert.match(devicesExplanation({ ...unpriced, notSynced: ["Grok Build", "ZCode"] }), /Not included from the other computers: Grok Build, ZCode\.$/);
 });
 
 test("the synced month goes by its name while this computer is in another one", () => {

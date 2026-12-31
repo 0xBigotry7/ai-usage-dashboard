@@ -9,7 +9,7 @@ Each computer reads its own local subscriptions. Use one BurnRings account on bo
 
 Nothing else needs switching on. Signing in starts the sync of eligible daily token counters and hourly quota readings, and the second Mac downloads what the first has sent before it finishes signing in, or directly after a browser sign-in. You can leave the window closed. Public leaderboard publication stays off unless you enable it separately. Automatic updates to private circles wait while a sign-in is open. If you had them on, they resume with Cloud Sync, and the sheet says so.
 
-On **Overview**, the other computers' rings join your own, and **All my devices** adds up the tokens of all of them for today and this month. Synced usage is counted in UTC days and months. In the hours when UTC is in another month than you are, the total carries that month's name. Every other figure there is this Mac's alone, so that no usage is priced, exported or uploaded twice.
+On **Overview**, the other computers' rings join your own, and **All my devices** adds up the tokens of all of them for today and this month. Synced usage is counted in UTC days and months. In the hours when UTC is in another month than you are, the total carries that month's name. Every other figure there is this Mac's alone, so that no usage is priced, exported or uploaded twice. ZCode and MiniMax Code tokens do not sync, so the total has only this Mac's. The same goes for Grok Build while the sync service is older than its support for it. The tooltip of the line names them.
 
 **Sync across my devices** is the pause switch. While it is off nothing syncs between your devices on its own, across restarts and a new sign-in to the same account. The sign-in then says that this Mac stays paused. **Sync now** still runs once. To sync token totals alone, turn off **Advanced › Include remaining quota**.
 
@@ -102,14 +102,15 @@ A sync only raises the counts stored for a session. When this device counts less
 - The deleted copy cannot be restored. Days that this device can no longer count are gone, so compare the day counts first. With saved BurnBoard history off, only the current month is uploaded again.
 - A session that another device also uploaded stays at that device's count.
 - Totals uploaded before signing out and in again belong to an earlier device entry and are not covered.
-- If the upload stops halfway, the next sync completes it.
+- If the upload stops halfway, the next sync completes it. While sync is paused, that is **Sync now**. Replacing works during a pause and does not end it.
+- It needs an open sign-in. Once that has expired, nothing is compared or deleted until you sign in again.
 - Published scores follow with the next publication of each period. Replacing does not turn publication on.
 
 ## Privacy controls
 
 On macOS, switching out of Cloud Sync blocks new cloud requests, cancels pending work, and turns off automatic sync, automatic publication and hourly quota sharing. Turning off quota sharing clears its local cloud cache. Returning to Cloud Sync while still signed in resumes sync and quota sharing if they were on. Automatic publication stays off until you choose it again. The collector checks its policy before each request, including background jobs. In Cloud Sync mode, opening the sign-in requests the available login methods. In the other modes it requests nothing until you press one of its buttons.
 
-On the command line, `npx burnrings inspect-outbound` previews the next push from available data. Use `--json` to inspect each batch's size and row counts. Before a sign-in, the preview is what the first upload would hold, quota included. It shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
+On the command line, `npx burnrings inspect-outbound` previews the next push from available data. Use `--json` to inspect each batch's size and row counts. Before a sign-in, the preview is what the first upload would hold, quota and Grok Build tokens included. A service that does not accept Grok Build yet gets the rest. It shares serialization and source filters with the uploader. It audits every batch, shows a bounded sample of the first batch and records recent sends in memory. The offline preview reads local files without contacting the sync service. Different timestamps, environment overrides, or live readings can change the next payload.
 
 Enabling automatic ranking publication on a connected Mac saves the choice
 and starts a sync immediately. It can publish the rounded account total on
@@ -321,7 +322,7 @@ All `/api/cloud-sync/*` endpoints enforce:
 
 | Method & Path | Request Body | Response |
 | --- | --- | --- |
-| `GET /api/cloud-sync/status` | — | `{ connected, enabled, origin, handle, provider, avatarUrl, deviceId, deviceLabel, cloudAllowed, autoSync, includeQuota, autoPublishLeaderboard, paused, quotaOffer, signInExpired, signIn, lastSyncAt, lastError, devices, mergedSummary }` |
+| `GET /api/cloud-sync/status` | — | `{ connected, enabled, origin, handle, provider, avatarUrl, deviceId, deviceLabel, cloudAllowed, autoSync, includeQuota, autoPublishLeaderboard, syncedSources, paused, quotaOffer, signInExpired, signIn, lastSyncAt, lastError, devices, mergedSummary }` |
 | `GET /api/cloud-sync/providers` | Optional `?origin=...` | `{ origin, recoveryCode, github, google, emailOtp, githubStartUrl, googleStartUrl }` (graceful offline fallback `{ recoveryCode: true, github: false, google: false, emailOtp: false }`) |
 | `GET /api/cloud-sync/merged` | Optional `?includeQuota=1` | `{ version: 1, partial: false, rows, summary, connected, devices, quotaHourly? }` |
 | `POST /api/cloud-sync/register` | `{ handle, deviceLabel?, origin? }` | `201 { ok: true, status, recoveryCode }` |
