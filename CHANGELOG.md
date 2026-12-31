@@ -17,6 +17,12 @@ the version links below resolve once their tags are pushed.
   device and in the League. Collectors send them only once the sync service
   accepts them. Operators apply migration 0004 before deploying the Worker.
 
+### Fixed
+
+- Grok Build tokens are counted again with newer Grok versions, which keep
+  their sessions in `agent-host/sessions` inside the Grok folder. The older
+  place is still read, and a turn found in both counts once.
+
 ## [1.4.1] - 2026-12-31
 
 ### Changed

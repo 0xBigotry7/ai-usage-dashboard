@@ -40,7 +40,7 @@ async function fixture(t) {
   const HOME = await mkdtemp(join(tmpdir(), "burnrings-grok-"));
   t.after(() => rm(HOME, { recursive: true, force: true }));
   async function session(id, turns, { root = join(HOME, ".grok"), project = "%2Fwork%2Fdemo", summary = {}, usage } = {}) {
-    const dir = join(root, "sessions", project, id);
+    const dir = join(root, "sessions", ...(project === null ? [] : [project]), id);
     await mkdir(dir, { recursive: true });
     if (summary) await writeFile(join(dir, "summary.json"), JSON.stringify({ session_summary: "TOP_SECRET", ...summary }));
     await writeFile(join(dir, "usage.json"), usage ?? JSON.stringify({ sessionId: id, turns }));
@@ -105,6 +105,39 @@ test("A saved session keeps its turns when a fork of it is found in another fold
   _clearCliLogParserCache();
   await session("01a3-fork", [shared], { project: "%2Fwork%2Fa", summary: { session_kind: "fork" } });
   assert.equal((await save()).rows.reduce((sum, { total }) => sum + total, 0), 550);
+});
+
+test("Grok Build reads the sessions of its agent host, beside or without the older ones", async (t) => {
+  const { HOME, env, session } = await fixture(t);
+  const host = { root: join(HOME, ".grok", "agent-host"), project: null, summary: null };
+  const shared = turn(1, now - 2 * HOUR, counters(500, 50));
+  assert.equal(hasLocalCliSourceLogs("grok", env), false);
+  await mkdir(join(host.root, "sessions", "no-turns"), { recursive: true });
+  assert.deepEqual(await discoverLogSources(env, {}), []);
+  await session("hosted", [shared, turn(2, now - HOUR, counters(100, 10))], host);
+  // There is no sessions folder yet: a new installation has only the host's.
+  assert.equal(hasLocalCliSourceLogs("grok", env), true);
+  assert.deepEqual(await discoverLogSources(env, {}), ["grok"]);
+  const total = async () => {
+    const [today] = await estimateGrokTokenEstimates(env, { now });
+    assert.equal(today.estimated, false);
+    return today.totalTokens;
+  };
+  assert.equal(await total(), 550 + 110);
+  // The same turn in both places counts once.
+  await session("older", [shared, turn(2, now - HOUR + 1000, counters(200, 20))]);
+  for (const read of ["first", "cached"]) assert.equal(await total(), 550 + 110 + 220, read);
+  assert.equal((await scan("grok", env, now)).rows.reduce((sum, row) => sum + row.total, 0), 880);
+});
+
+test("Grok Build never follows a link to its agent host", async (t) => {
+  const { HOME, env, session } = await fixture(t);
+  await session("a", [turn(1, now - HOUR, counters(10, 1))]);
+  await session("b", [turn(1, now - HOUR, counters(500, 1))], { root: join(HOME, "elsewhere"), project: null });
+  await symlink(join(HOME, "elsewhere"), join(HOME, ".grok", "agent-host"));
+  const [today] = await estimateGrokTokenEstimates(env, { now });
+  assert.equal(today.totalTokens, 11);
+  assert.equal(today.estimated, true);
 });
 
 test("Grok Build marks damaged records approximate and keeps the valid ones", async (t) => {
