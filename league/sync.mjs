@@ -1,5 +1,5 @@
 import { readChanges, dayRollups, deviceCoverage, periodScores } from './sync-partitions.mjs';
-import { day, modelBucket, sources } from '../collector/league/stats.mjs';
+import { day, firstSyncSources, modelBucket, sources } from '../collector/league/stats.mjs';
 import { readJsonBody, validEntry, validRange } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
 import { authenticateSession, sanitizeDeviceLabel } from './accounts.mjs';
@@ -539,7 +539,8 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       filterArgs.push(...changes.days);
     }
     const rawRows = changes?.days?.length === 0 ? [] : await queryDeduplicatedRows(db, session.account.id, filterClause, filterArgs);
-    const mergedRows = rawRows.map((row) => ({
+    const known = new Set([...firstSyncSources, ...(url.searchParams.get('sources') || '').split(',')]);
+    const mergedRows = rawRows.filter((row) => known.has(row.source)).map((row) => ({
       utcDate: row.utc_date,
       source: row.source,
       model: row.model,
@@ -649,6 +650,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       },
       since: sinceParam || null,
       serverTime: now,
+      sources: Object.keys(sources),
       mergedRows,
       ...summary,
       devices,

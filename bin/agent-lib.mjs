@@ -32,7 +32,7 @@ import {
 } from "../collector/fleet-merge.mjs";
 import { claudeProjectsDir } from "../collector/claude-session-log.mjs";
 import { scan as scanLeagueClient } from "../collector/league/route.mjs";
-import { priceRow, sources as logSources } from "../collector/league/stats.mjs";
+import { firstSyncSources, priceRow } from "../collector/league/stats.mjs";
 import { commandCodeProjectsDir, geminiCliTmpDir, opencodePrimaryDataDir, qwenCodeProjectsDir } from "../collector/cli-log-parsers.mjs";
 import { antigravityConversationsDir, kimiSessionsDir } from "../collector/local-token-logs.mjs";
 import { withoutLocalDetails } from "../collector/outbound-snapshot.mjs";
@@ -49,7 +49,7 @@ export const AGENT_CONFIG_FILENAME = "agent-config.json";
 
 const MIN_INTERVAL_MS = 1_000;
 const MAX_CONFIG_FILE_BYTES = 256 * 1024;
-const SUPPORTED_CLIENTS = new Set(Object.keys(logSources));
+const SUPPORTED_CLIENTS = new Set(firstSyncSources);
 const MAX_TIMER_MS = 2_147_483_647;
 const DEVICE_ID_SANITIZE_RE = /[^A-Za-z0-9._-]+/g;
 

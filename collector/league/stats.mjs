@@ -12,10 +12,15 @@ export const sources = {
   'gemini-cli': 'Gemini CLI',
   'qwen-code': 'Qwen Code',
   'command-code': 'Command Code',
+  grok: 'Grok Build',
 };
-// The managed sync and headless agent protocols have their own fixed
-// allowlist above. Local log readers can evolve independently.
-export const boardSources = { ...sources, zcode: 'ZCode', grok: 'Grok Build', mcode: 'MiniMax Code' };
+// Every sync client knows these. One from before a later source was added
+// refuses a whole pull over a row it cannot name, and a Worker from before it
+// refuses a whole push. So later sources travel only once both ends name them.
+export const firstSyncSources = Object.keys(sources).filter(id => id !== 'grok');
+// Managed sync uses the list above, the headless agent its first part.
+// Local log readers can evolve independently.
+export const boardSources = { ...sources, zcode: 'ZCode', mcode: 'MiniMax Code' };
 // Keep private aliases and custom route names out of exported counters: a name
 // passes only in the form its vendor publishes.
 const published = [

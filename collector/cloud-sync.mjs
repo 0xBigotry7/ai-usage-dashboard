@@ -11,7 +11,7 @@ import { withGauges } from './gauge.mjs';
 import { attachCloudUsage, cloudUsageRange } from './cloud-usage.mjs';
 import { combineReportRows } from './league/combined.mjs';
 import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.mjs';
-import { day, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
+import { day, firstSyncSources, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
 
@@ -612,6 +612,7 @@ function syncReceipts(state) {
   return {
     acknowledged: acknowledgedDaily(state),
     acknowledgedQuota,
+    acceptedSources: state.acceptedSources,
     confirmedLabel: state.devices.find(d => d?.id === state.deviceId)?.label,
   };
 }
@@ -626,13 +627,15 @@ function changedQuota(row, known) {
 // pull doubles as a heartbeat and there is no POST body to send.
 export async function buildSyncPushPlan({
   env = process.env, accountId, deviceLabel, includeQuota = false,
-  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, acknowledgedQuota, confirmedLabel, now = Date.now(),
+  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, acknowledgedQuota, acceptedSources, confirmedLabel, now = Date.now(),
 } = {}) {
   const rawQuota = includeQuota === true
     ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
     : [];
   const { rows, quotas, daily } = await localCounters(env, readLocalLeagueRows, readOverviewRows, now);
-  const dailyUsage = pendingDaily(sanitizeDailyUsageRows(rows, accountId, now), acknowledged);
+  const accepted = new Set([...firstSyncSources, ...(acceptedSources ?? [])]);
+  const dailyUsage = pendingDaily(sanitizeDailyUsageRows(rows, accountId, now), acknowledged)
+    .filter(row => accepted.has(row.source));
   const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now)
     .filter(row => quotas.has(row.providerId) && changedQuota(row, acknowledgedQuota));
   const label = sanitizeDeviceLabel(deviceLabel) || defaultDeviceLabel();
@@ -874,6 +877,10 @@ function emptyState(env = process.env) {
     cloudQuotaHourly: [],
     dayCursor: null,
     hourCursor: null,
+    // What this collector could name when it pulled cloudRows, and what the
+    // service said it accepts.
+    pulledSources: null,
+    acceptedSources: null,
     publishedSignature: null,
     mergedSummary: null,
   };
@@ -932,6 +939,8 @@ async function readStateFile(filePath, env) {
       cloudQuotaHourly: Array.isArray(raw.cloudQuotaHourly) ? raw.cloudQuotaHourly : [],
       dayCursor: Array.isArray(raw.cloudRows) && validCursor(raw.dayCursor) ? raw.dayCursor : null,
       hourCursor: Array.isArray(raw.cloudQuotaHourly) && validCursor(raw.hourCursor) ? raw.hourCursor : null,
+      pulledSources: typeof raw.pulledSources === 'string' ? raw.pulledSources : null,
+      acceptedSources: Array.isArray(raw.acceptedSources) ? raw.acceptedSources : null,
       publishedSignature: typeof raw.publishedSignature === 'string' ? raw.publishedSignature : null,
       mergedSummary: isPlainObject(raw.mergedSummary) ? raw.mergedSummary : null,
     };
@@ -1175,11 +1184,13 @@ export function createCloudSyncClient({
   }
 
   async function pullInternal(state, { since = null, includeQuota = false, accepted = [], signal, persist = true } = {}) {
-    const params = new URLSearchParams();
+    const knownSources = Object.keys(sources).join(',');
+    const params = new URLSearchParams({ sources: knownSources });
     if (since) params.set('since', since);
     else {
       params.set('changes', '1');
-      if (validCursor(state.dayCursor)) params.set('dayCursor', String(state.dayCursor));
+      // Days pulled before an update could name a source came without its rows.
+      if (validCursor(state.dayCursor) && state.pulledSources === knownSources) params.set('dayCursor', String(state.dayCursor));
       if (includeQuota && validCursor(state.hourCursor)) params.set('hourCursor', String(state.hourCursor));
     }
     if (includeQuota) {
@@ -1248,6 +1259,9 @@ export function createCloudSyncClient({
       provider: typeof pulled.account?.provider === 'string' ? pulled.account.provider : state.provider,
       avatarUrl: pulled.account?.avatarUrl ?? state.avatarUrl,
       devices: days?.size === 0 ? devices.map(d => ({ ...previous.get(d.id), ...d })) : devices,
+      pulledSources: knownSources,
+      acceptedSources: Array.isArray(pulled.sources)
+        ? pulled.sources.filter(id => typeof id === 'string' && Object.hasOwn(sources, id)) : null,
       dayCursor: changes?.dayRevision ?? null,
       hourCursor: includeQuota ? changes?.hourRevision ?? null : null,
       cloudRows: cleanRows,

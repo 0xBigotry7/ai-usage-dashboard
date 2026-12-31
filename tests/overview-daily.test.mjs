@@ -90,7 +90,7 @@ test('only the primary contributes, even when an extra profile wins the local mi
     if (source === 'kimi') throw Error('partial scan failed');
     return { ...empty(), partial: true };
   });
-  await read([{ id: 'claude--work' }, { id: 'claude' }, { id: 'kimi' }, { id: 'grok' }], desktop, {}, now);
+  await read([{ id: 'claude--work' }, { id: 'claude' }, { id: 'kimi' }, { id: 'zcode' }], desktop, {}, now);
   assert.deepEqual(read.overview(now), { date, today: 400, month: 400, partial: true, at: now });
   assert.deepEqual(read.syncRows(desktop, {}, now), [{
     date, source: 'claude', key: dailySessionKey('claude', date, 'same'), model: 'other',
@@ -149,7 +149,7 @@ test('extra, split, hosted, remote, imported and unsupported sources never enter
   for (const patch of [
     { id: 'codex--local' }, { accountSlot: 'remote' }, { accountKey: 'work', accountPublish: true }, { accountNumber: 2 },
     { sourceKind: 'manual' }, { sourceKind: 'remote_snapshot' }, { sourceKind: 'hosted' }, { deviceId: 'other' },
-    { device: 'cloud' }, { device: 'import' }, { imported: true }, { id: 'grok' }, { id: 'mcode' }, { id: 'zcode' },
+    { device: 'cloud' }, { device: 'import' }, { imported: true }, { id: 'mcode' }, { id: 'zcode' },
   ]) {
     await read([{ ...card, ...patch }], {}, { USAGE_HUB_CODEX_DISCOVER_PROFILES: 'off' }, now);
     assert.deepEqual(read.syncRows({}, {}, now), [], JSON.stringify(patch));
