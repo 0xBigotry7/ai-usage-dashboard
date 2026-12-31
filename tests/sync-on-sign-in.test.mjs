@@ -291,6 +291,39 @@ test('An ended session says so instead of reading as connected', async t => {
   assert.equal(publicSyncStatus({ expiresAt: null }).signInExpired, false);
 });
 
+test('An ended session is no pause: signing in again brings back what synced, or what was paused', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  const { recoveryCode } = await a.client.register({ handle: 'Rejected' });
+  await a.client.sync(a.ctx);
+  const reject = async () => {
+    harness.sqlite.exec('DELETE FROM sync_sessions');
+    await assert.rejects(a.client.sync(a.ctx), { status: 401 });
+  };
+  const signInAgain = async () => (await a.client.link({ handle: 'Rejected', recoveryCode })).status;
+
+  // The network mode changes while nobody is signed in, and is not a choice
+  // about sync. Before or after the sign-in, sync is back.
+  for (const back of [true, false]) {
+    await reject();
+    a.cloud = false;
+    await a.client.pause();
+    assert.equal((await a.client.getStatus()).staysPaused, false);
+    a.cloud = true;
+    if (back) await a.client.resume();
+    const status = await signInAgain();
+    assert.deepEqual([status.paused, status.includeQuota], [false, true]);
+  }
+
+  // Paused by hand it stays paused, and the sheet and the browser can say so.
+  await a.client.updateSettings({ autoSync: false });
+  harness.sqlite.exec('DELETE FROM sync_sessions');
+  await assert.rejects(a.client.sync(a.ctx), { status: 401 });
+  assert.equal((await a.client.getStatus()).staysPaused, true);
+  const status = await signInAgain();
+  assert.deepEqual([status.paused, status.staysPaused], [true, false]);
+});
+
 // What a browser does with the address it is given: follow, and carry nothing
 // but the headers of a page navigation.
 const navigation = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
@@ -399,6 +432,12 @@ test('Only the page this computer asked for can finish a sign-in', async t => {
   await failed(`${callback}?code=${code}&provider=github&state=${nonce}`);
   await a.client.disconnect();
 
+  // Refused on the page of GitHub: the app stops waiting at once.
+  const refused = new URL((await post('oauth/start', { provider: 'github' })).json.url).searchParams.get('callbackUrl');
+  await failed(`${refused}&error=access_denied&provider=github`);
+  assert.equal((await a.client.getStatus()).signIn, 'failed');
+  await failed(`${refused}&code=${code}&provider=github`);
+
   // Cancelled in the app, or left for longer than the service keeps it.
   for (const end of [() => post('oauth/cancel'), () => { clock.at += 11 * 60_000; }]) {
     const next = (await post('oauth/start', { provider: 'github' })).json.url;
@@ -430,6 +469,33 @@ test('A service that shows a code still works: the pasted code signs in the same
   assert.equal(status.autoPublishLeaderboard, false);
 });
 
+test('The page a browser ends on says when sync is still paused', async t => {
+  const { harness, device } = await setup(t);
+  mockIdentity(t, { id: 5, login: 'paused' });
+  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const a = device('a', 10, 1000);
+  const { base, post } = await loopback(t, a.client);
+  const signIn = async () => browse((await post('oauth/start', { provider: 'github' })).json.url, service);
+  assert.match((await signIn()).text, /is syncing this computer now/);
+  await a.client.updateSettings({ autoSync: false });
+  harness.sqlite.exec('DELETE FROM sync_sessions');
+  const { text, answer } = await signIn();
+  assert.equal(answer.status, 200);
+  assert.match(text, /You’re signed in/);
+  assert.match(text, /still paused on this computer/);
+  assert.doesNotMatch(text, /is syncing/);
+  assert.equal((await a.client.getStatus()).paused, true);
+  // Every language has all six texts, and the page still loads nothing.
+  for (const language of ['zh-CN', 'zh-TW', 'ja', 'ko', 'ar', 'es', 'fr', 'en']) {
+    for (const end of ['', '?paused=1', '?failed=1']) {
+      const page = await visit(`${base}/api/cloud-sync/oauth/done${end}`, { ...navigation, 'accept-language': language });
+      const html = await page.text();
+      assert.doesNotMatch(html, /undefined|https?:|<script|<img/, language + end);
+      assert.equal(html.includes('dir="rtl"'), language === 'ar');
+    }
+  }
+});
+
 test('The return page speaks the browser’s language', () => {
   for (const [accepted, language] of [
     ['zh-CN,zh;q=0.9', 'zh-Hans'], ['zh-TW', 'zh-Hant'], ['zh-Hant-HK,en', 'zh-Hant'], ['fr-CA,en;q=0.5', 'fr'],
@@ -439,12 +505,11 @@ test('The return page speaks the browser’s language', () => {
 
 // Two whole collectors, each with its own home and its own Codex log, and
 // the service over HTTP. What a second Mac does, minus the Mac.
-test('Two running collectors: browser sign-in on each shows merged usage and the other one’s ring', { timeout: 60_000 }, async t => {
+async function machines(t, id) {
   const { home, harness } = await setup(t);
   const service = await serveWorker(t, harness);
-  mockIdentity(t, { id: 77, login: 'both-macs' });
-  const reset = Math.floor(Date.now() / 1000) + 3 * 86400 + 17;
-  async function machine(name, used, total) {
+  mockIdentity(t, { id, login: `person-${id}` });
+  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync' } = {}) {
     const own = join(home, name);
     const logs = join(own, '.codex', 'sessions');
     await mkdir(logs, { recursive: true });
@@ -454,13 +519,13 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
       await writeFile(file + '.tmp', JSON.stringify({ version: 1, mode, vendors: false }));
       await rename(file + '.tmp', file);
     };
-    await policy('cloudSync');
+    await policy(first);
     const line = (type, payload) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + '\n';
     const log = join(logs, `rollout-${name}.jsonl`);
     const report = (percent, tokens) => line('event_msg', { type: 'token_count',
       info: { total_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens },
         last_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens } },
-      rate_limits: { limit_id: 'codex', primary: { used_percent: percent, window_minutes: 10080, resets_at: reset + used } } });
+      rate_limits: { limit_id: 'codex', primary: { used_percent: percent, window_minutes: 10080, resets_at: resetsAt } } });
     await writeFile(log, line('session_meta', { id: `session-${name}`, cwd: '/synthetic/secret-project' }) +
       line('turn_context', { model: 'gpt-5.4' }) + report(used, total));
     const probe = createServer();
@@ -478,17 +543,25 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
     const post = async (path, body = {}) => (await fetch(base + path, { method: 'POST',
       headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
     await until(() => get('/api/usage').then(r => r.generatedAt && r, () => null), `${name} starts`);
-    return { get, post, policy, status: () => get('/api/cloud-sync/status'),
+    const cards = async () => (await get('/api/usage')).providers;
+    return { get, post, policy, status: () => get('/api/cloud-sync/status'), cards,
       add: (percent, tokens) => appendFile(log, report(percent, tokens)),
-      rings: async () => (await get('/api/usage')).providers.filter(p => /--cloud/.test(p.id)) };
+      rings: async () => (await cards()).filter(p => /--cloud/.test(p.id)) };
   }
-  const a = await machine('a', 22, 12_000);
-  const b = await machine('b', 84, 5_000);
-  assert.equal(harness.requests.length, 0);
   const signIn = async (mac, deviceLabel) => {
     const { url } = await mac.post('/api/cloud-sync/oauth/start', { provider: 'github', deviceLabel });
     assert.match((await browse(url)).text, /signed in/);
   };
+  return { harness, service, machine, signIn };
+}
+const inThreeDays = () => Math.floor(Date.now() / 1000) + 3 * 86400 + 17;
+
+test('Two running collectors: browser sign-in on each shows merged usage and the other one’s ring', { timeout: 60_000 }, async t => {
+  const { harness, service, machine, signIn } = await machines(t, 77);
+  const a = await machine('a', 22, 12_000, inThreeDays());
+  const b = await machine('b', 84, 5_000, inThreeDays() + 3600);
+  assert.equal(harness.requests.length, 0);
+  assert.equal((await b.get('/api/cost')).allDevices, null, 'nothing to add up before the sign-in');
 
   await signIn(a, 'MacBook Pro');
   await until(async () => (await a.status()).mergedSummary?.totalTokens === 12_000, 'A uploads by itself');
@@ -500,6 +573,15 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
   assert.equal(ring.windows[0].usedPercent, 22);
   await until(async () => (await b.status()).mergedSummary.totalTokens === 17_000, 'B has the merged usage');
   assert.equal((await b.status()).devices.length, 2);
+  // What the Overview shows: one line for all computers, and this one's own
+  // figures as they were.
+  const cost = await b.get('/api/cost?currency=CNY');
+  assert.equal(cost.today.totalTokens, 5_000);
+  assert.equal(cost.allDevices.today.totalTokens, 17_000);
+  assert.equal(cost.allDevices.month.totalTokens, 17_000);
+  assert.ok(Math.abs(cost.allDevices.today.apiEquivalentUsd / cost.today.apiEquivalentUsd - 17 / 5) < 1e-6);
+  assert.match(cost.allDevices.month.apiEquivalentDisplay, /¥/);
+  assert.deepEqual([cost.allDevices.today.unpriced, cost.allDevices.partial, cost.allDevices.paused], [false, false, false]);
 
   // A looks: B's ring and tokens arrive without waiting for a timer.
   await a.post('/api/cloud-sync/sync');
@@ -510,6 +592,7 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
   await b.policy('localAndFeeds');
   await until(async () => !(await b.status()).autoSync, 'B stops');
   assert.deepEqual(await b.rings(), []);
+  assert.equal((await b.get('/api/cost')).allDevices, null);
   await b.policy('cloudSync');
   await until(async () => (await b.status()).autoSync, 'B resumes');
   await until(async () => (await b.rings()).length === 1, 'B shows the ring again');
@@ -528,4 +611,53 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
   const sent = harness.requests.map(r => (r.url.includes('/v1/auth/') ? '' : r.body ?? '')).join('');
   assert.doesNotMatch(sent, /secret-project|session-a|session-b|rollout|prompt/);
   assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM league_members').get().n, 0);
+});
+
+// Before anything is allowed, and with nothing sent, the preview is already
+// the first upload: quota, name and this month's tokens included.
+for (const mode of ['localOnly', 'localAndFeeds', 'cloudSync']) {
+  test(`What the preview shows before a sign-in in ${mode} is what the first upload sends`, { timeout: 60_000 }, async t => {
+    const { harness, machine, signIn } = await machines(t, 79);
+    const mac = await machine('a', 22, 12_000, inThreeDays(), { policy: mode });
+    await until(async () => (await mac.cards())[0]?.windows?.length, 'the first reading');
+    const preview = await mac.get('/api/outbound-inspector?deviceLabel=MacBook%20Pro');
+    assert.equal(harness.requests.length, 0);
+    assert.equal(preview.cloudSync.connected, false);
+    assert.equal(preview.dryRunPayload.quotaHourlyCount, 1);
+    assert.equal(preview.dryRunPayload.dailyUsageCount, 1);
+
+    await mac.policy('cloudSync');
+    await signIn(mac, 'MacBook Pro');
+    const push = await until(() => harness.requests.find(r => r.url.endsWith('/push')), 'the first upload');
+    // The account decides how a session's fingerprint is salted; the rest is
+    // the same to the letter.
+    const plain = body => JSON.stringify(body, (key, value) => key === 'sessionHash' ? value.length : value);
+    assert.equal(plain(JSON.parse(push.body)), plain(preview.dryRunPayload.body));
+    // Signed in, the saved name counts, whatever the caller passes along.
+    const signedIn = await mac.get('/api/outbound-inspector?deviceLabel=Other');
+    assert.doesNotMatch(JSON.stringify(signedIn.dryRunPayload.body), /Other/);
+  });
+}
+
+test('Two running collectors on one subscription: one ring on each, both show the newer reading', { timeout: 60_000 }, async t => {
+  const { harness, machine, signIn } = await machines(t, 78);
+  const reset = inThreeDays();
+  const a = await machine('a', 40, 12_000, reset);
+  const b = await machine('b', 55, 5_000, reset);
+  await signIn(a, 'MacBook Pro');
+  await until(async () => (await a.status()).mergedSummary?.totalTokens === 12_000, 'A uploads by itself');
+  await signIn(b, 'Mac mini');
+  await until(async () => (await b.status()).mergedSummary?.totalTokens === 17_000, 'B has the merged usage');
+  await a.post('/api/cloud-sync/sync');
+  for (const mac of [a, b]) {
+    const codex = await until(async () => {
+      const cards = (await mac.cards()).filter(card => card.id.startsWith('codex'));
+      return cards[0]?.windows[0]?.usedPercent === 55 && cards;
+    }, 'the newer reading');
+    assert.deepEqual(codex.map(card => card.id), ['codex'], 'one plan, one card');
+    assert.equal((await mac.get('/api/cost')).allDevices.today.totalTokens, 17_000);
+  }
+  // Only the picture is shared: each one still reports its own reading.
+  const sent = harness.requests.filter(r => r.url.endsWith('/push')).flatMap(r => JSON.parse(r.body).quotaHourly);
+  assert.deepEqual(sent.map(row => row.usedPercent), [40, 55]);
 });

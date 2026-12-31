@@ -399,6 +399,32 @@ async function buildPaybackPayload(subscriptions, inferredEntries, rates, nowMs)
   };
 }
 
+// What this computer and the other signed-in ones used together, in UTC days
+// like every synced row. Everything else in the cost reply is this computer
+// alone, so that no figure is paid back, exported or uploaded twice.
+async function buildAllDevices(currency, rates, nowMs) {
+  const sync = await cloudSync.getStatus();
+  if (!sync.connected || !networkPolicy().cloud ||
+      !sync.devices.some((device) => device?.id && device.id !== sync.deviceId)) return null;
+  const totals = await readMonth.allDevices(cloudSync.readCombinedLeague, nowMs);
+  if (!totals) return null;
+  const period = ({ totalTokens, costUsd, unpriced }) => ({
+    totalTokens,
+    apiEquivalentUsd: costUsd,
+    apiEquivalentDisplay: formatCurrency(costUsd, currency, rates),
+    // Some of these tokens have no public price: the value is a lower bound.
+    unpriced,
+  });
+  return {
+    utcDate: totals.date,
+    today: period(totals.today),
+    month: period(totals.month),
+    partial: totals.partial,
+    paused: sync.paused,
+    lastSyncAt: sync.lastSyncAt,
+  };
+}
+
 function stripProto(key, value) {
   return key === "__proto__" || key === "constructor" || key === "prototype" ? undefined : value;
 }
@@ -502,6 +528,8 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
       };
     }),
     payback: await buildPaybackPayload(effectiveSubscriptions, inferredEntries, fx.rates, nowMs),
+    // After the payback, which reads the month these totals come from.
+    allDevices: await buildAllDevices(currency, fx.rates, nowMs).catch(() => null),
     burnRate: readBurnRatePayload(nowMs),
   };
 }
@@ -804,7 +832,12 @@ const server = createServer(async (request, response) => {
   if (await handleOutboundInspectorRequest(request, response, {
     env: process.env,
     getCloudSyncStatus: () => cloudSync.getStatus(),
-    readOverviewRows: networkPolicy().cloud ? readMonth.syncRows : null,
+    // Read as an upload would, in every network mode: the preview is what a
+    // person looks at before allowing one. Nothing of it leaves here.
+    readOverviewRows: async (settings, env, now) => {
+      if (desktop) await readLocalMonth(now);
+      return readMonth.syncRows(settings, env, now);
+    },
     allowedOrigins: ALLOWED_BROWSER_ORIGINS,
   })) {
     return;

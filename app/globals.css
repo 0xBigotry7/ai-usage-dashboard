@@ -1221,6 +1221,21 @@ kbd {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.value-telemetry__devices {
+  color: var(--subtle);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  gap: 4px 18px;
+  margin: 10px 2px 0;
+}
+
+.value-telemetry__devices strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
 .value-telemetry__tile {
   background: rgba(255, 255, 255, 0.026);
   border-radius: 12px;

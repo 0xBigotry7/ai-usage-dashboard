@@ -620,7 +620,7 @@ test("burnrings inspect-outbound exposes help, human-readable audit output, and 
   assert.match(textOut, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(textOut, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
   assert.match(textOut, /https:\/\/league-api\.sailinglabs\.ai\/v1\/sync\/push/);
-  assert.match(textOut, /OFF \(local only — nothing is sent\)/);
+  assert.match(textOut, /OFF \(nothing is sent; this is what signing in would send\)/);
   assert.match(textOut, /"dailyUsage": \[\]/);
 
   // --json prints pure machine-parseable JSON with passing audit.

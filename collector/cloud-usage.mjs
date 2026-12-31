@@ -58,7 +58,7 @@ function summarize(rows, start, periodId) {
     basis: 'synced_logs', scope: 'synced_device', periodId, periodStartAt: start + 'T00:00:00.000Z',
     totalTokens: all.totalTokens, ...breakdown(all),
     models: [...models].map(([model, counts]) => ({
-      id: model, label: model, estimatedTokens: counts.totalTokens, ...breakdown(counts),
+      id: model, label: model, estimatedTokens: counts.totalTokens, ...breakdown(counts), countedInTotal: true,
     })).sort((a, b) => b.estimatedTokens - a.estimatedTokens),
   } : undefined;
   return { estimate, cost, partial };
@@ -67,19 +67,19 @@ function summarize(rows, start, periodId) {
 // Only copies selected by the server's global session deduplication are
 // attributable. Device-less legacy rows remain useful in the combined report,
 // but cannot be assigned to a particular card. Never expose device/session IDs.
+// Devices that share one entry of `cards` use one plan, and their tokens add up.
 export function attachCloudUsage(cards, rows, range, lastSyncAt) {
   const groups = new Map();
   for (const row of rows) {
     if (!row.deviceId) continue;
     const id = row.source === 'opencode' ? 'opencode-local' : row.source;
-    const key = id + '|' + row.deviceId;
-    if (!cards.has(key)) continue;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
+    const card = cards.get(id + '|' + row.deviceId);
+    if (!card) continue;
+    if (!groups.has(card)) groups.set(card, []);
+    groups.get(card).push(row);
   }
   const syncTime = Date.parse(lastSyncAt);
-  for (const [key, records] of groups) {
-    const card = cards.get(key);
+  for (const [card, records] of groups) {
     const today = summarize(records, range.today, 'today');
     const week = summarize(records, range.week, 'rolling_7d');
     const month = summarize(records, range.month);

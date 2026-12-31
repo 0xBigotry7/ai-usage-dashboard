@@ -14,6 +14,7 @@ import { combineReportRows } from './league/combined.mjs';
 import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.mjs';
 import { day, firstSyncSources, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
+import { isNewer, ownReading, samePlan, syncedReading } from './same-plan.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
 import { signInPage } from './sign-in-page.mjs';
 
@@ -580,7 +581,7 @@ async function localCounters(env, readLocalLeagueRows, readOverviewRows, now) {
   const skipHistory = /^(0|false|off)$/i.test(env?.USAGE_HUB_LEAGUE_RETAIN?.trim() || '');
   const saved = skipHistory ? [] : await (readLocalLeagueRows?.() ?? readLocalRetainedLeagueRows(env));
   const { daily, quotas, settings } = await enabledSources(env, null, true);
-  const current = readOverviewRows?.(settings, env, now) ?? [];
+  const current = await readOverviewRows?.(settings, env, now) ?? [];
   const rows = [...(Array.isArray(saved) ? saved : []), ...current].filter(row =>
     daily.has(row?.source) && (!row.device || row.device === 'local') &&
     !row.deviceId && !row.device_id && row.sourceKind !== 'remote_snapshot');
@@ -696,81 +697,32 @@ function quotaWindowMetadata(provider, id) {
   return { label: id === 'monthly' ? 'Monthly' : id, durationSeconds: null };
 }
 
-// The sync account links devices, not provider logins. Never use device names,
-// aliases or plan names as identity. These matches only suppress a redundant
-// display card for the current cycle. They never change stored counters.
-function quotaEchoesLocal(local, rows, observations, ownDevice, now) {
-  if (!local || local.state !== 'ready' || local.stale || local.isStale || local.historyOnly ||
-      local.accountKey || local.accountSlot || local.sourceKind === 'remote_snapshot' ||
-      local.sourceKind === 'manual' || !Array.isArray(local.windows)) return false;
-
-  const cycles = new Map();
-  for (const row of rows) {
-    if (row.windowId === 'balance' || row.usedPercent === null) return false;
-    const window = local.windows.find(w => w.id === row.windowId);
-    if (!window || !Number.isFinite(window.usedPercent)) return false;
-    const reset = Date.parse(row.resetsAt);
-    if (!row.resetsAt && !window.resetsAt && !row.usedPercent && !window.usedPercent) continue;
-    // Whole-minute boundaries can be shared across unrelated subscriptions.
-    if (!(reset > now) || reset % 60_000 === 0 || reset !== Date.parse(window.resetsAt)) return false;
-
-    // A cloud sample's timestamp is the *start* of its hour. Do not hide a
-    // reading from a newer hour behind an older local cache.
-    const observed = Date.parse(window.updatedAt ?? local.updatedAt);
-    if (!Number.isFinite(observed) || observed > now || observed < row.hourBucket * HOUR_MS) return false;
-    const match = /^(?:(gemini|3p)_)?(weekly|5h|five_hour)$/.exec(row.windowId);
-    if (!match) return false;
-    const group = match[1] ?? '';
-    const week = match[2] === 'weekly';
-    const duration = week ? 168 : 5;
-    if (reset - now > duration * HOUR_MS) return false;
-    const hour = Math.floor(observed / HOUR_MS);
-    const matches = matchingObservations(observations, ownDevice, row, hour, window.usedPercent,
-      Math.floor(reset / HOUR_MS) - duration);
-    if (matches === null) return false;
-    const current = hour === row.hourBucket && row.usedPercent > 0 && row.usedPercent < 100 &&
-      row.usedPercent === window.usedPercent;
-    const pair = cycles.get(group) ?? {};
-    const period = week ? 'week' : 'session';
-    if (pair[period]) return false;
-    pair[period] = { reset, hour, current, matches };
-    cycles.set(group, pair);
+// This computer's readings of a source by window, the card's own last. Null if
+// the card cannot speak for the plan: one that failed or went stale, and an
+// extra, split, manual or imported account.
+function primaryReadings(card, recorded, now) {
+  if (card?.state !== 'ready' || card.stale || card.isStale || card.historyOnly || card.accountKey || card.accountSlot ||
+      ['remote_snapshot', 'manual'].includes(card.sourceKind) || !Array.isArray(card.windows)) return null;
+  const readings = new Map(recorded);
+  let live = false;
+  const add = (windowId, reading) => {
+    if (!(reading.at <= now)) return;
+    readings.set(windowId, [...(recorded?.get(windowId) ?? []), ownReading(reading)]);
+    live = true;
+  };
+  for (const window of card.windows) {
+    if (Number.isFinite(window?.usedPercent)) add(window.id, windowReading(card, window));
   }
-  // A weekly-only provider needs matching progress across hours. For two
-  // windows require both current counters to agree within the same pool.
-  for (const { week, session } of cycles.values()) {
-    if (!week) return false;
-    if (!session) {
-      if (week.matches < 2) return false;
-    } else if (week.reset === session.reset || week.hour !== session.hour || !week.current || !session.current) {
-      return false;
-    }
-  }
-  return cycles.size > 0;
+  if (card.billing === 'prepaid' && Number.isFinite(card.balance?.value)) add('balance', balanceReading(card));
+  return live ? readings : null;
 }
 
-function observationKey(row, device = row.deviceId) {
-  return [device, row.providerId, row.windowId, row.resetsAt].join('|');
+function windowReading(card, window) {
+  return { used: window.usedPercent, resetsAt: window.resetsAt, at: Date.parse(window.updatedAt ?? card.updatedAt) };
 }
 
-// Capture order inside an hour is unknown. Across hours the same cumulative
-// counter cannot go backwards on either Mac until its reset. Prefer separate
-// cards when the histories contradict each other or only repeat a plateau.
-function matchingObservations(observations, ownDevice, row, hour, usage, start) {
-  const own = observations.get(observationKey(row, ownDevice));
-  const remote = observations.get(observationKey(row));
-  let high = -1, lastMatch = -1, matches = 0;
-  for (let h = start; h <= hour; h++) {
-    const localUsage = h === hour ? usage : own?.get(h);
-    const remoteUsage = remote?.get(h);
-    if ((localUsage != null && localUsage < high) || (remoteUsage != null && remoteUsage < high)) return null;
-    if (localUsage === remoteUsage && localUsage > 0 && localUsage < 100 && localUsage !== lastMatch) {
-      matches++;
-      lastMatch = localUsage;
-    }
-    high = Math.max(high, localUsage ?? -1, remoteUsage ?? -1);
-  }
-  return matches;
+function balanceReading(card) {
+  return { balance: card.balance.value, unit: card.balance.unit ?? null, at: Date.parse(card.updatedAt) };
 }
 
 // A row says which hour a reading belongs to and when the service received its
@@ -782,88 +734,180 @@ function readingTime(row, now) {
   return Math.max(start, Math.min(row.updatedAt ?? start, start + HOUR_MS - 1, now));
 }
 
-function remoteProjection(state, allowed, now, local, history) {
+// What the other computers read: a card for each plan of theirs, and for a
+// plan this computer reads itself, what they can add to its own card.
+function remoteProjection(state, allowed, now, local) {
   const devices = new Map((state.devices || []).map(device => [device?.id, device]));
-  const latest = new Map();
   const primary = new Map(local.map(card => [card.id, card]));
   const samples = sanitizeQuotaHourlyRows(state.cloudQuotaHourly, now, { byDevice: true });
-  const observations = new Map();
+  const latest = new Map();
+  const recorded = new Map();
   for (const row of samples) {
     const { providerId, deviceId, hourBucket, windowId } = row;
     if (!deviceId || !allowed.has(providerId) || (deviceId !== state.deviceId && !devices.has(deviceId))) continue;
-    if (primary.has(providerId) && row.usedPercent !== null && Date.parse(row.resetsAt) > now) {
-      const cycle = observationKey(row);
-      if (!observations.has(cycle)) observations.set(cycle, new Map());
-      observations.get(cycle).set(hourBucket, row.usedPercent);
-    }
-    if (deviceId === state.deviceId) continue;
-    const key = providerId + '|' + deviceId;
     const age = now - hourBucket * HOUR_MS;
-    if (age < 0 || age >= 24 * HOUR_MS) continue;
+    if (age < 0) continue;
+    const key = providerId + '|' + deviceId;
+    if (primary.has(providerId) && (windowId === 'balance' ? row.remainingValue : row.usedPercent) !== null) {
+      if (!recorded.has(key)) recorded.set(key, new Map());
+      const windows = recorded.get(key);
+      if (!windows.has(windowId)) windows.set(windowId, []);
+      windows.get(windowId).push(syncedReading(row, now));
+    }
+    if (deviceId === state.deviceId || age >= 24 * HOUR_MS) continue;
     if (!latest.has(key)) latest.set(key, new Map());
     latest.get(key).set(windowId, row);
   }
-  const visible = new Map();
+
+  const own = new Map();
+  const readings = id => {
+    if (!own.has(id)) own.set(id, primaryReadings(primary.get(id), recorded.get(id + '|' + state.deviceId), now));
+    return own.get(id);
+  };
+  const isOwnPlan = (providerId, deviceId) => {
+    if (!readings(providerId)) return false;
+    // Fable's limit is read through Claude's sign-in. It goes where that goes.
+    const owner = accountOwner(providerId);
+    if (owner !== providerId && latest.has(owner + '|' + deviceId)) return isOwnPlan(owner, deviceId);
+    return samePlan(providerId, readings(providerId), recorded.get(providerId + '|' + deviceId) ?? new Map(), now);
+  };
+
+  const cards = new Map();
+  const shared = new Map();
+  const holders = new Map();
   for (const [key, windows] of latest) {
     const rows = [...windows.values()].filter(row => !row.resetsAt || Date.parse(row.resetsAt) > now);
     if (!rows.length) continue;
     const { providerId, deviceId } = rows[0];
-    if (quotaEchoesLocal(primary.get(providerId), rows, observations, state.deviceId, now)) continue;
-    const suffix = createHash('sha256').update(deviceId).digest('hex').slice(0, 12);
-    const label = sanitizeDeviceLabel(devices.get(deviceId).label, 'Device') || 'Device';
-    const alias = `${label} · ${suffix.slice(0, 4)}`;
-    const name = sourceNames.get(providerId) ?? providerId;
-    const balance = rows.find(row => row.windowId === 'balance' && row.remainingValue !== null && row.unit);
-    const limits = rows.filter(row => row.windowId !== 'balance' && row.usedPercent !== null);
-    if (!balance && !limits.length) continue;
-    const snapshot = {
-      id: `${providerId}--cloud${suffix}`,
-      name: `${name} · ${alias}`, sourceName: name, accountAlias: alias,
-      shortName: providerId.slice(0, 2).toUpperCase(), accent: '#5999C6',
-      plan: null, balance: null, message: null, tokenUsage: null,
-      state: 'ready', sourceKind: 'remote_snapshot', source: `Cloud Sync · ${alias}`,
-      updatedAt: new Date(Math.max(...rows.map(row => readingTime(row, now)))).toISOString(),
-      attentionAfterSeconds: 2 * 3600,
-      windows: limits.map(row => ({
-        id: row.windowId, ...quotaWindowMetadata(providerId, row.windowId),
-        usedPercent: row.usedPercent, remaining: row.remainingValue, used: null, limit: null,
-        resetsAt: row.resetsAt, updatedAt: new Date(readingTime(row, now)).toISOString(),
-      })).sort((a, b) => (a.durationSeconds ?? Infinity) - (b.durationSeconds ?? Infinity) ||
-        a.usedPercent - b.usedPercent),
-      ...(balance ? {
-        billing: 'prepaid',
-        balance: { label: 'Balance', value: balance.remainingValue, unit: balance.unit },
-      } : {}),
-    };
-    visible.set(key, snapshot);
-  }
-  if (!visible.size) return [];
-  if (history) {
-    const points = [];
-    for (const row of samples) {
-      const card = visible.get(row.providerId + '|' + row.deviceId);
-      if (!card || row.usedPercent === null || !card.windows.some(w => w.id === row.windowId)) continue;
-      const at = row.hourBucket * HOUR_MS;
-      if (at > now || at < now - QUOTA_HISTORY_HOURS * HOUR_MS) continue;
-      // Historical cycles are useful even after their reset. A sample that
-      // was already expired when it was taken is not a live measurement.
-      if (row.resetsAt && Date.parse(row.resetsAt) <= at) continue;
-      points.push({ providerId: card.id, windowId: row.windowId, usedPercent: row.usedPercent,
-        capturedAt: new Date(at).toISOString() });
+    if (isOwnPlan(providerId, deviceId)) {
+      if (!shared.has(providerId)) shared.set(providerId, { rows: new Map() });
+      const plan = shared.get(providerId);
+      holders.set(key, plan);
+      for (const row of rows) {
+        const known = plan.rows.get(row.windowId);
+        if (!known || isNewer(providerId, row.windowId, syncedReading(known, now), syncedReading(row, now), now)) {
+          plan.rows.set(row.windowId, row);
+        }
+      }
+      continue;
     }
-    return points;
+    const card = remoteCard(providerId, devices.get(deviceId), rows, now);
+    if (!card) continue;
+    cards.set(key, card);
+    holders.set(key, card);
   }
-  if (Array.isArray(state.cloudRows) && state.cloudRows.length) {
+  return { samples, cards, shared, holders };
+}
+
+function remoteCard(providerId, device, rows, now) {
+  const balance = rows.find(row => row.windowId === 'balance' && row.remainingValue !== null && row.unit);
+  const limits = rows.filter(row => row.windowId !== 'balance' && row.usedPercent !== null);
+  if (!balance && !limits.length) return null;
+  const suffix = createHash('sha256').update(device.id).digest('hex').slice(0, 12);
+  const label = sanitizeDeviceLabel(device.label, 'Device') || 'Device';
+  const alias = `${label} · ${suffix.slice(0, 4)}`;
+  const name = sourceNames.get(providerId) ?? providerId;
+  return {
+    id: `${providerId}--cloud${suffix}`,
+    name: `${name} · ${alias}`, sourceName: name, accountAlias: alias,
+    shortName: providerId.slice(0, 2).toUpperCase(), accent: '#5999C6',
+    plan: null, balance: null, message: null, tokenUsage: null,
+    state: 'ready', sourceKind: 'remote_snapshot', source: `Cloud Sync · ${alias}`,
+    updatedAt: new Date(Math.max(...rows.map(row => readingTime(row, now)))).toISOString(),
+    attentionAfterSeconds: 2 * 3600,
+    windows: byLength(limits.map(row => remoteWindow(providerId, row, now))),
+    ...(balance ? {
+      billing: 'prepaid',
+      balance: { label: 'Balance', value: balance.remainingValue, unit: balance.unit },
+    } : {}),
+  };
+}
+
+function remoteWindow(providerId, row, now) {
+  return {
+    id: row.windowId, ...quotaWindowMetadata(providerId, row.windowId),
+    usedPercent: row.usedPercent, remaining: row.remainingValue, used: null, limit: null,
+    resetsAt: row.resetsAt, updatedAt: new Date(readingTime(row, now)).toISOString(),
+  };
+}
+
+function byLength(windows) {
+  return windows.sort((a, b) => (a.durationSeconds ?? Infinity) - (b.durationSeconds ?? Infinity) ||
+    a.usedPercent - b.usedPercent);
+}
+
+// The card of a plan that other computers use too shows the newest reading,
+// whichever of them took it. Their tokens stay a layer of their own: this
+// card's log counts and cost are this computer's.
+function withSharedReadings(card, plan, now) {
+  let seen = 0;
+  const newer = (row, reading) => {
+    if (!row || !isNewer(card.id, row.windowId, ownReading(reading), syncedReading(row, now), now)) return false;
+    seen = Math.max(seen, readingTime(row, now));
+    return true;
+  };
+  let windows = card.windows.map(window => {
+    const row = Number.isFinite(window?.usedPercent) ? plan.rows.get(window.id) : null;
+    if (!newer(row, windowReading(card, window))) return window;
+    const { usedPercent, remaining, used, resetsAt, updatedAt } = remoteWindow(card.id, row, now);
+    return { ...window, usedPercent, remaining, used, resetsAt, updatedAt };
+  });
+  // A session in use there that this computer has not seen yet, or whose
+  // source leaves out a session that has ended.
+  const known = new Set(card.windows.map(window => window?.id));
+  const added = [...plan.rows.values()].filter(row => row.windowId !== 'balance' && row.usedPercent > 0 &&
+    Date.parse(row.resetsAt) > now && !known.has(row.windowId));
+  if (added.length) {
+    windows = byLength([...windows, ...added.map(row => remoteWindow(card.id, row, now))]);
+    seen = Math.max(seen, ...added.map(row => readingTime(row, now)));
+  }
+  const row = plan.rows.get('balance');
+  const balance = card.balance && row && newer(row, balanceReading(card))
+    ? { ...card.balance, value: row.remainingValue } : card.balance;
+  if (!seen && !plan.tokenEstimates) return card;
+  const estimates = card.tokenEstimates?.length ? card.tokenEstimates : [card.tokenUsage].filter(Boolean);
+  return {
+    ...card, windows, balance,
+    ...(seen > Date.parse(card.updatedAt) ? { updatedAt: new Date(seen).toISOString() } : {}),
+    ...(plan.tokenEstimates ? { tokenEstimates: [...estimates, ...plan.tokenEstimates] } : {}),
+  };
+}
+
+// The local cards and the other computers', for display only.
+function withRemote(state, allowed, now, local, providers = local) {
+  const { cards, shared, holders } = remoteProjection(state, allowed, now, local);
+  if (holders.size && Array.isArray(state.cloudRows) && state.cloudRows.length) {
     const range = cloudUsageRange(now);
     const recent = state.cloudRows.filter(row => typeof row?.utcDate === 'string' && row.utcDate >= range.from);
     const rows = sanitizeDailyUsageRows(recent, state.accountId, now, { retainDevice: true });
-    attachCloudUsage(visible, rows, range, state.lastSyncAt);
+    attachCloudUsage(holders, rows, range, state.lastSyncAt);
   }
-  return withGauges([...visible.values()]);
+  const remote = withGauges([...cards.values()]);
+  const own = providers.map(card => shared.has(card?.id) ? withSharedReadings(card, shared.get(card.id), now) : card);
+  // Rings quote the readings, so they follow a newer one.
+  const changed = own.some((card, index) => card !== providers[index]);
+  return { own: changed ? withGauges(own) : providers, remote };
+}
+
+function remoteHistory(state, allowed, now, local) {
+  const { samples, cards } = remoteProjection(state, allowed, now, local);
+  const points = [];
+  for (const row of samples) {
+    const card = cards.get(row.providerId + '|' + row.deviceId);
+    if (!card || row.usedPercent === null || !card.windows.some(w => w.id === row.windowId)) continue;
+    const at = row.hourBucket * HOUR_MS;
+    if (at > now || at < now - QUOTA_HISTORY_HOURS * HOUR_MS) continue;
+    // Historical cycles are useful even after their reset. A sample that
+    // was already expired when it was taken is not a live measurement.
+    if (row.resetsAt && Date.parse(row.resetsAt) <= at) continue;
+    points.push({ providerId: card.id, windowId: row.windowId, usedPercent: row.usedPercent,
+      capturedAt: new Date(at).toISOString() });
+  }
+  return points;
 }
 
 export function remoteQuotaProviders(state, allowed, now = Date.now(), local = []) {
-  return remoteProjection(state, allowed, now, local, false);
+  return withRemote(state, allowed, now, local).remote;
 }
 
 function resolveStatePath(env = process.env, explicitPath = null) {
@@ -1025,6 +1069,17 @@ async function readBoundedResponseJson(response, maxBytes = MAX_REMOTE_BODY_BYTE
   }
 }
 
+// Signing in switches everything on. The same account coming back, after its
+// session ended, finds what was paused or left out on this computer as it was.
+function choicesAtSignIn(state, accountId) {
+  const same = Boolean(accountId) && state.accountId === accountId;
+  return {
+    same,
+    autoSync: !same || state.autoSync || state.suspended?.autoSync === true,
+    includeQuota: !same || state.includeQuota || state.suspended?.includeQuota === true,
+  };
+}
+
 export function publicSyncStatus(state, now = Date.now()) {
   const expired = state.expiresAt !== null && state.expiresAt <= now;
   const connected = Boolean(state.enabled && state.sessionToken && state.accountId) && !expired;
@@ -1034,6 +1089,8 @@ export function publicSyncStatus(state, now = Date.now()) {
     // that stops while the settings still read "connected" looks like a fault.
     signInExpired: Boolean(state.accountId) && !connected,
     paused: connected && !state.autoSync,
+    // Paused by hand before the session ended: signing in will not undo it.
+    staysPaused: Boolean(state.accountId) && !connected && !choicesAtSignIn(state, state.accountId).autoSync,
     // Signed in before quota sync came with the sign-in, and never asked.
     // Older versions stored "off" for both, so nobody is switched on silently.
     quotaOffer: connected && state.autoSync && !state.includeQuota && !state.quotaChosen,
@@ -1083,9 +1140,13 @@ function replaceBuckets(cached, clean, raw, changed, field) {
 }
 
 // Internal metadata for the dry run. Keep the hashing salt out of the local API.
+// Signed out, it describes the first upload after signing in: all of it, since
+// a new session has no receipts, with the quota that comes with the sign-in.
 export async function readSyncPreviewSettings(env = process.env, stateFile = null) {
   const state = await readStateFile(resolveStatePath(env, stateFile), env);
-  return { ...publicSyncStatus(state), accountId: state.accountId, ...syncReceipts(state) };
+  const status = publicSyncStatus(state);
+  return { ...status, accountId: state.accountId, ...(status.connected ? syncReceipts(state)
+    : { includeQuota: choicesAtSignIn(state, state.accountId).includeQuota }) };
 }
 
 export function createCloudSyncClient({
@@ -1131,19 +1192,20 @@ export function createCloudSyncClient({
       (state.expiresAt === null || state.expiresAt > now()) && canUseCloud() === true;
   }
 
-  async function remoteDisplay(providers, timestamp, desktop, history) {
-    if (canUseCloud() !== true) return [];
+  // `project` gets the saved state, the enabled sources and the local cards
+  // that may stand for a plan of the other computers. Undefined without them.
+  async function remoteDisplay(providers, timestamp, desktop, project) {
+    if (canUseCloud() !== true) return;
     const { signal } = permission;
     try {
       const state = await readStateFile(filePath, env);
-      if (!state.includeQuota || !canReadPull(state, signal)) return [];
+      if (!state.includeQuota || !canReadPull(state, signal)) return;
       const { allowed, quotas } = await enabledSources(env, desktop);
-      const local = providers.filter(card => quotas.has(card.id));
-      const result = remoteProjection(state, allowed, timestamp, local, history);
-      return canReadPull(state, signal) ? result : [];
+      const result = project(state, allowed, timestamp, providers.filter(card => quotas.has(card.id)));
+      return canReadPull(state, signal) ? result : undefined;
     } catch {
       // Unreadable settings must not suppress the local dashboard.
-      return [];
+      return;
     }
   }
 
@@ -1344,15 +1406,14 @@ export function createCloudSyncClient({
       throw new CloudSyncError('Incomplete sign-in response', 502, 'invalid_response');
     }
     const previous = await readStateFile(filePath, env);
-    const same = previous.accountId === result.account.id;
+    const chosen = choicesAtSignIn(previous, result.account.id);
     const quotaAsked = typeof includeQuota === 'boolean';
     const state = {
       ...emptyState(env),
       enabled: true,
-      autoSync: !same || previous.autoSync || previous.suspended?.autoSync === true,
-      includeQuota: quotaAsked ? includeQuota
-        : !same || previous.includeQuota || previous.suspended?.includeQuota === true,
-      quotaChosen: quotaAsked || (same && previous.quotaChosen),
+      autoSync: chosen.autoSync,
+      includeQuota: quotaAsked ? includeQuota : chosen.includeQuota,
+      quotaChosen: quotaAsked || (chosen.same && previous.quotaChosen),
       origin,
       accountId: result.account.id,
       handle: result.account.handle ?? handle,
@@ -1449,13 +1510,17 @@ export function createCloudSyncClient({
       return { ok: true, url: url.href, expiresInSeconds: OAUTH_WAIT_MS / 1000 };
     },
 
-    async finishOAuth({ state, code, provider } = {}) {
+    async finishOAuth({ state, code, provider, refused = false } = {}) {
       const waiting = signIn;
       const expected = Buffer.from(waiting?.nonce ?? '');
       const given = Buffer.from(typeof state === 'string' ? state : '');
       if (waiting?.state !== 'waiting' || waiting.until <= now() || provider !== waiting.provider ||
           expected.length !== given.length || !timingSafeEqual(expected, given)) {
         throw new CloudSyncError('This sign-in is no longer open', 400, 'invalid_sign_in');
+      }
+      if (refused) {
+        signIn = { state: 'failed' };
+        throw new CloudSyncError('The sign-in was refused', 403, 'sign_in_refused');
       }
       waiting.state = 'exchanging';
       try {
@@ -1503,12 +1568,14 @@ export function createCloudSyncClient({
     },
 
     async withRemoteQuotas(providers, timestamp = now(), desktop) {
-      const remote = await remoteDisplay(providers, timestamp, desktop, false);
-      return remote.length ? [...providers, ...remote] : providers;
+      const shown = await remoteDisplay(providers, timestamp, desktop,
+        (state, allowed, at, local) => withRemote(state, allowed, at, local, providers));
+      if (!shown) return providers;
+      return shown.remote.length ? [...shown.own, ...shown.remote] : shown.own;
     },
 
     async remoteHistoryPoints(providers, timestamp = now(), desktop) {
-      return remoteDisplay(providers, timestamp, desktop, true);
+      return await remoteDisplay(providers, timestamp, desktop, remoteHistory) ?? [];
     },
 
     // Project an existing scan against *other* linked devices. This is not
@@ -2000,7 +2067,9 @@ export function createCloudSyncClient({
         const current = await readStateFile(filePath, env);
         const next = { ...current };
         if (suspend === true) {
-          if (current.enabled && (current.autoSync || current.includeQuota)) {
+          // Also while the session has ended: signing in to the same account
+          // later must not find sync paused by nothing but the network mode.
+          if (current.accountId && (current.autoSync || current.includeQuota)) {
             next.suspended = {
               autoSync: current.autoSync || current.suspended?.autoSync === true,
               includeQuota: current.includeQuota || current.suspended?.includeQuota === true,
@@ -2346,19 +2415,21 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     }
 
     if (pathname === OAUTH_CALLBACK_PATH) {
-      let ok = true;
+      let outcome;
       try {
-        await client.finishOAuth({
+        const { status } = await client.finishOAuth({
           state: url.searchParams.get('state'),
           code: url.searchParams.get('code'),
           provider: url.searchParams.get('provider'),
+          refused: url.searchParams.has('error'),
         });
+        outcome = status.paused ? '?paused=1' : '';
       } catch {
-        ok = false;
+        outcome = '?failed=1';
       }
       // Move on at once, so the code stays out of the address bar and history.
       res.writeHead(303, {
-        Location: `${OAUTH_DONE_PATH}${ok ? '' : '?failed=1'}`,
+        Location: OAUTH_DONE_PATH + outcome,
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
       });
@@ -2367,7 +2438,8 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     }
 
     if (pathname === OAUTH_DONE_PATH) {
-      signInPage(res, { ok: !url.searchParams.has('failed'), languages: req.headers?.['accept-language'] });
+      const outcome = ['failed', 'paused'].find((name) => url.searchParams.has(name)) ?? 'done';
+      signInPage(res, { outcome, languages: req.headers?.['accept-language'] });
       return true;
     }
 

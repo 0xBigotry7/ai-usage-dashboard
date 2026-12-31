@@ -176,6 +176,7 @@ export function getTokenEstimates(provider: Provider) {
 export function tokenBasisLabel(basis: TokenUsage["basis"]) {
   if (basis === "quota_percentage") return "quota percentage conversion";
   if (basis === "api_usage") return "official API usage";
+  if (basis === "synced_logs") return "Cloud Sync, UTC days";
   return "local CLI logs";
 }
 
@@ -203,6 +204,7 @@ export function tokenScopeLabel(usage: TokenUsage, relayed = false) {
   ) {
     return "calibrated capacity";
   }
+  if (usage.scope === "synced_device") return "your other computers";
   return relayed ? "the collector's device only" : "this device only";
 }
 

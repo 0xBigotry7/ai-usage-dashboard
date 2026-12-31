@@ -217,6 +217,29 @@ export function createMonthReader(scan) {
     if (current !== snapshot) return;
     return report ? overviewTotals(report.rows, current.date, current.partial, current.at) : current.local;
   };
+  // All linked computers for the value strip, which has just had this month
+  // read. It opens no log and, unlike a circle poll, asks for no further reads.
+  readMonth.allDevices = async (combined, now = Date.now()) => {
+    const current = snapshot;
+    if (!current || current.at > now || now - current.at > 90_000 || current.date !== day(now)) return;
+    const rows = (await combined({ rows: current.rows, currentMonth: true }))?.rows ?? current.rows;
+    const totals = overviewTotals(rows, current.date, current.partial, current.at);
+    if (!totals) return;
+    const value = { today: { costUsd: 0, unpriced: false }, month: { costUsd: 0, unpriced: false } };
+    for (const row of rows) {
+      if (row.date > totals.date || !row.date.startsWith(totals.date.slice(0, 7))) continue;
+      const price = priceRow(row);
+      for (const period of row.date === totals.date ? [value.today, value.month] : [value.month]) {
+        if (price) period.costUsd += price.costUsd;
+        else period.unpriced = true;
+      }
+    }
+    return {
+      date: totals.date, partial: totals.partial,
+      today: { totalTokens: totals.today, ...value.today },
+      month: { totalTokens: totals.month, ...value.month },
+    };
+  };
   // Only in-memory, locally observed primary counters. Never fetch a log,
   // touch retained history, or return a pulled/imported display projection.
   readMonth.syncRows = (desktop, env, now = Date.now()) => {

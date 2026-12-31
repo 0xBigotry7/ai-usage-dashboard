@@ -52,6 +52,8 @@ test('remote card prices only the winning device and source, with UTC dates and 
   assert.deepEqual(card.tokenUsage.models[0], {
     id: daily.model, label: daily.model, estimatedTokens: 1_000_000, inputTokens: 800_000,
     cachedInputTokens: 300_000, cacheWriteTokens: 100_000, outputTokens: 200_000, reasoningOutputTokens: 50_000,
+    // Or the web dashboard would call them a separate quota.
+    countedInTotal: true,
   });
   assert.equal(card.syncedCost.asOf, lastSyncAt);
   assert.equal(card.syncedCost.latestUsageDate, '2026-10-02');

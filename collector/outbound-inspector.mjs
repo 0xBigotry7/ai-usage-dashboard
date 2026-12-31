@@ -538,6 +538,7 @@ export async function buildOutboundInspection({
   readLocalQuotaHourly = null,
   cloudSyncStatus = null,
   includeQuota,
+  deviceLabel,
   recentUploads = null,
   now = Date.now(),
   localHostname = hostname(),
@@ -560,8 +561,10 @@ export async function buildOutboundInspection({
     : (fileMeta?.handle ?? null);
   const { dailyUsage, quotaHourly, batches } = await buildSyncPushPlan({
     env, accountId: fileMeta.accountId,
-    deviceLabel: resolvedStatus?.deviceLabel ?? fileMeta.deviceLabel,
-    includeQuota: includeQuota ?? resolvedStatus?.includeQuota ?? fileMeta.includeQuota,
+    // Signed out, this is what signing in will send: quota comes with it, and
+    // the app is about to give this computer the name it passes along.
+    deviceLabel: connected ? resolvedStatus?.deviceLabel ?? fileMeta.deviceLabel : deviceLabel || fileMeta.deviceLabel,
+    includeQuota: includeQuota ?? (connected ? resolvedStatus?.includeQuota : null) ?? fileMeta.includeQuota,
     readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, now: safeNow,
     acknowledged: fileMeta.acknowledged, acknowledgedQuota: fileMeta.acknowledgedQuota,
     acceptedSources: fileMeta.acceptedSources,
@@ -735,6 +738,7 @@ export async function handleOutboundInspectorRequest(req, res, ctx = {}) {
       readLocalQuotaHourly: ctx.readLocalQuotaHourly ?? null,
       includeQuota: url.searchParams.has('includeQuota')
         ? url.searchParams.get('includeQuota') === '1' : ctx.includeQuota,
+      deviceLabel: url.searchParams.get('deviceLabel'),
       cloudSyncStatus: ctx.getCloudSyncStatus ?? ctx.cloudSyncStatus ?? null,
       recentUploads:
         typeof ctx.getRecentUploads === 'function' ? ctx.getRecentUploads() : (ctx.recentUploads ?? null),
@@ -830,11 +834,11 @@ export function formatOutboundInspection(report, { source = 'offline', collector
   const dryRun = report?.dryRunPayload ?? {};
   const recent = Array.isArray(report?.recentUploads) ? report.recentUploads : [];
 
-  const syncState = cloud.cloudAllowed === false
-    ? 'PAUSED (privacy settings — nothing is sent)'
-    : cloud.connected
-      ? `Connected as @${cloud.handle || 'unknown'}`
-      : 'OFF (local only — nothing is sent)';
+  const syncState = !cloud.connected
+    ? 'OFF (nothing is sent; this is what signing in would send)'
+    : cloud.cloudAllowed === false
+      ? 'PAUSED (privacy settings — nothing is sent)'
+      : `Connected as @${cloud.handle || 'unknown'}`;
 
   const sourceLine =
     source === 'collector'

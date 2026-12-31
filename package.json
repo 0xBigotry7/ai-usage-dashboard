@@ -121,6 +121,7 @@
     "collector/providers/zai.mjs",
     "collector/quota-estimate.mjs",
     "collector/reset-events.mjs",
+    "collector/same-plan.mjs",
     "collector/scan-child.mjs",
     "collector/scan-worker.mjs",
     "collector/server.mjs",

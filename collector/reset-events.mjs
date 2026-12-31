@@ -11,6 +11,11 @@ const CLOCK_DRIFT = 5 * MINUTE;
 const MAX_GAP = 12 * HOUR;
 const REPLAY_GAP = 30 * MINUTE;
 
+// Kimi releases usage in batches. OpenCode Go exposes a "rolling" meter.
+// Neither short meter is reliable evidence of an exceptional reset, or of
+// whose account a reading is.
+export const ROLLING_SHORT_LIMITS = new Set(["kimi", "opencode-go"]);
+
 function valid(point, duration) {
   return Number.isFinite(point.used) && point.used >= 0 && point.used <= 100 &&
     (point.limit == null || (Number.isFinite(point.limit) && point.limit > 0)) &&
@@ -88,9 +93,7 @@ function recovery(rows, index, duration) {
 function windowDurations(provider, recentWeekly) {
   const durations = new Map();
   const { base } = splitAccountId(provider.id);
-  // Kimi releases usage in batches. OpenCode Go exposes a "rolling" meter.
-  // Neither short meter is reliable evidence of an exceptional reset.
-  const rolling = base === "kimi" || base === "opencode-go";
+  const rolling = ROLLING_SHORT_LIMITS.has(base);
   for (const window of Array.isArray(provider.windows) ? provider.windows : []) {
     if (typeof window?.id !== "string" || !window.id || window.id === "balance") continue;
     if (rolling && (window.id === "five_hour" || window.durationSeconds === 18_000)) continue;
