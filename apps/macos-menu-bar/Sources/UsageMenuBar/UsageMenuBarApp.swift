@@ -1672,7 +1672,7 @@ private struct MenuBarPanel: View {
         }
         if let errorMessage = store.errorMessage { return errorMessage }
         // This is the time of the collector's last cycle, not of any reading;
-        // each card carries its own reading time.
+        // a card says how old its own is once that matters.
         // With its settings unreadable the collector never finishes a round.
         guard let lastUpdated = store.lastUpdated else { return preferences.issue ?? tr("Collector is starting…") }
         if store.collectorIsStalled {
@@ -2134,7 +2134,7 @@ private struct MenuBarPanel: View {
                     let summary = historyRangeSummary(series: providerSeries, range: range, start: start)
                     let leftNow = headlineRemaining(provider)
                     let tint = providerQuotaTint(provider, dark: dark)
-                    let isAlert = leftNow.map { $0 <= alertLeft } ?? false
+                    let isAlert = headlineIsLow(provider, alertAtUsed: Double(store.notificationThreshold))
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .center, spacing: 9) {
@@ -2675,7 +2675,6 @@ private struct PlanDetail: View {
                     limits(gauge, rows, reading: reading)
                 }
                     .frame(maxWidth: sideBySide ? 250 : .infinity)
-                    .opacity(provider.isStale ? 0.45 : 1)
             }
             VStack(alignment: .leading, spacing: 12) {
                 if let update = sources.update(for: provider) { UpdateLine(update: update) }
@@ -2884,6 +2883,7 @@ private struct PlanDetail: View {
             )
             .frame(width: 176, height: 140)
             .frame(maxWidth: .infinity)
+            .opacity(provider.isStale ? 0.45 : 1)
             ForEach(rows) { row in
                 let resetsAt = ringResetDate(row.ring)
                 let clock = resetClock(resetsAt: resetsAt, windowSeconds: row.ring.durationSeconds,
@@ -2897,7 +2897,7 @@ private struct PlanDetail: View {
                         if palette.isLow(row.ring) { LowMark() }
                         Text(formatPercent(row.ring.remainingPercent))
                             .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(palette.text(pool: row.pool, ring: row.ring))
+                            .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
                     }
                     ResetBar(share: reading.markers[row.slot]?.timeRemaining ?? clock.share, color: color, height: 6, projection: reading.projections[row.slot])
                     if let projection = reading.projections[row.slot] {
@@ -3013,7 +3013,7 @@ struct LowMark: View {
 }
 
 // The colours of one plan's rings and numbers. A ring has its plan's colour
-// in every state; only the number of a limit past the alert line leaves it.
+// in every state; only the number of a limit at the alert line leaves it.
 struct GaugePalette {
     let provider: UsageProvider
     let gauge: UsageGauge?
@@ -3037,10 +3037,16 @@ struct GaugePalette {
         base(pool: pool)
     }
 
-    func isLow(_ ring: GaugeRing) -> Bool { ring.usedPercent >= alertAtUsed }
+    func isLow(_ ring: GaugeRing) -> Bool { ring.isLow(at: alertAtUsed) }
 
     func text(pool: Int, ring: GaugeRing) -> Color {
         isLow(ring) ? alertTextColor(dark: dark) : base(pool: pool)
+    }
+
+    // What is left of a limit, in figures. An old one is grey, since it is not
+    // what is left now. A low one stays red: there can only be less.
+    func number(pool: Int, ring: GaugeRing) -> Color {
+        provider.isStale && !isLow(ring) ? .secondary : text(pool: pool, ring: ring)
     }
 }
 
@@ -3062,8 +3068,25 @@ func headlineRemaining(_ provider: UsageProvider) -> Double? {
     headlineRemaining(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
 }
 
+// Whether that limit is at the alert line, as its card has it.
+func headlineIsLow(_ provider: UsageProvider, alertAtUsed: Double) -> Bool {
+    if let ring = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows.first?.ring {
+        return ring.isLow(at: alertAtUsed)
+    }
+    guard let window = provider.primaryWindow, let used = window.usedPercent else { return false }
+    return used >= alertAtUsed && !window.isExpired()
+}
+
 func ringResetDate(_ ring: GaugeRing) -> Date? {
     resetMoment(day: ring.resetDate, time: ring.resetsAt)
+}
+
+extension GaugeRing {
+    // At the alert line. An old reading counts too: until its reset a limit
+    // only runs down. One from before the reset says nothing about it now.
+    func isLow(at alertAtUsed: Double, now: Date = Date()) -> Bool {
+        usedPercent >= alertAtUsed && ringResetDate(self).map { $0 > now } ?? true
+    }
 }
 
 // That moment as it is written: a day where only the day is known.
@@ -3081,16 +3104,19 @@ private func ringResetText(_ ring: GaugeRing, capitalized: Bool, now: Date = Dat
 }
 
 // Where each of a plan's limits stands now. One whose window has ended since
-// the reading, or whose own source has gone quiet, has nothing to say.
+// the reading has nothing to say, and one whose own source has gone quiet only
+// bad news: it can't be any better by now.
 func limitPaces(_ rows: [GaugeRow], merged: [UsageProvider], alertAtUsed: Double, now: Date = Date()) -> [(row: GaugeRow, pace: LimitPace)] {
     rows.compactMap { row in
         let reset = ringResetDate(row.ring)
         if let reset, reset <= now { return nil }
-        if merged.first(where: { $0.id == row.ring.source })?.isDegraded(at: now) == true { return nil }
         // A day on its own says when to look again, not how fast time runs out.
         let dayOnly = row.ring.resetDate != nil && row.ring.resetsAt == nil
-        return (row, LimitPace(remaining: row.ring.remainingPercent, resetsAt: reset,
-                               windowSeconds: dayOnly ? nil : row.ring.durationSeconds, alertAtUsed: alertAtUsed, now: now))
+        let pace = LimitPace(remaining: row.ring.remainingPercent, resetsAt: reset,
+                             windowSeconds: dayOnly ? nil : row.ring.durationSeconds, alertAtUsed: alertAtUsed, now: now)
+        if let source = merged.first(where: { $0.id == row.ring.source }),
+           source.state != "ready" || source.isStale(at: now) && pace.state == .steady { return nil }
+        return (row, pace)
     }
 }
 
@@ -3099,7 +3125,7 @@ private func cardFreshness(_ provider: UsageProvider) -> String {
     if provider.state != "ready" { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "Unavailable") }
     guard let date = provider.updatedDate else { return tr(provider.isStale ? "Stale" : "Waiting") }
     if provider.primaryWindow?.isExpired() == true { return tr("Previous cycle") + " · " + shortDateTime(date) }
-    if provider.lastObservation { return tr("Last reading") + " · " + shortDateTime(date) }
+    if provider.lastObservation { return readingAge(-date.timeIntervalSinceNow) }
     return provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
 }
 
@@ -3154,10 +3180,6 @@ struct GaugeCard: View {
     private var tint: Color { palette.tint }
     private var update: ToolUpdate? { sources.update(for: provider) }
     private func ringColor(pool: Int, index: Int) -> Color { palette.ring(pool: pool, index: index) }
-    // An old number is grey, whatever it says: it is not what is left now.
-    private func numberColor(_ row: GaugeRow) -> Color {
-        provider.isStale ? .secondary : palette.text(pool: row.pool, ring: row.ring)
-    }
 
     var body: some View {
         GaugeInspection(provider: provider, merged: merged, rows: arrangedGauge?.rows ?? [], hovered: $highlighted) { reading in
@@ -3305,10 +3327,10 @@ struct GaugeCard: View {
                                 .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
                                 .foregroundStyle(row.key == marked ? ringColor(pool: row.pool, index: row.index) : Color.secondary)
                             Spacer(minLength: 6)
-                            if palette.isLow(row.ring), !provider.isStale { LowMark(size: 13) }
+                            if palette.isLow(row.ring) { LowMark(size: 13) }
                             Text(formatPercent(row.ring.remainingPercent))
                                 .font(.system(size: 24, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(numberColor(row))
+                                .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
                         }
                         .frame(height: readoutHeroHeight)
                     } else {
@@ -3318,10 +3340,10 @@ struct GaugeCard: View {
                                 .foregroundStyle(row.key == marked ? ringColor(pool: row.pool, index: row.index) : Color.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
-                            if palette.isLow(row.ring), !provider.isStale { LowMark(size: 9.5) }
+                            if palette.isLow(row.ring) { LowMark(size: 9.5) }
                             Text(formatPercent(row.ring.remainingPercent))
                                 .fontWeight(.semibold).monospacedDigit()
-                                .foregroundStyle(numberColor(row))
+                                .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
                         }
                         .font(.system(size: 11.5))
                         .frame(height: readoutRowHeight)
@@ -3460,7 +3482,9 @@ struct GaugeCard: View {
                 .font(.system(size: 11.5))
                 .lineLimit(1).minimumScaleFactor(0.82)
                 .frame(maxWidth: .infinity, minHeight: 19, maxHeight: 19, alignment: .leading)
-                .help(provider.message.map(trCollectorMessage) ?? "")
+                // Beside the age of an old reading, the time itself.
+                .help([provider.lastObservation ? provider.updatedDate.map { tr("Updated %@", localDateTime($0)) } : nil,
+                       provider.message.map(trCollectorMessage)].compactMap { $0 }.joined(separator: "\n"))
         }
         .padding(.top, 6)
     }
@@ -3613,7 +3637,8 @@ struct GaugeCard: View {
                     + (forecast.map { ", " + $0 } ?? "")
             }
         }
-        let pace = provider.isDegraded ? nil : speaker(reading).map { paceLine($0.0, $0.1) }
+        // Of an old reading only bad news can still be said.
+        let pace = speaker(reading).flatMap { provider.isStale && $0.1.state == .steady ? nil : paceLine($0.0, $0.1) }
         return (limits + [pace, cardFreshness(provider)].compactMap { $0 }).joined(separator: ", ")
     }
 }
@@ -3970,7 +3995,7 @@ private struct WindowRow: View {
                     .font(.system(size: 11, weight: .semibold))
                 Spacer()
                 if let remaining = window.remainingPercent {
-                    let low = (window.usedPercent ?? 0) >= Double(alertAtUsed)
+                    let low = (window.usedPercent ?? 0) >= Double(alertAtUsed) && !window.isExpired()
                     if low { LowMark(size: 9.5) }
                     Text(tr("%@ left", formatPercent(remaining)))
                         .font(.system(size: 11, weight: .semibold))

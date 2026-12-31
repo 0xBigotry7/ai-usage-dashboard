@@ -184,7 +184,7 @@ struct NotchIsland: View {
         let ring = provider.gauge?.value.flatMap { gaugeArranged($0, order: order).rows.first?.ring }
         let expired = ring.flatMap { ringResetDate($0) }.map { $0 <= Date() } ?? false
         let stale = provider.isStale(forExpiredWindow: expired)
-        let low = (ring?.usedPercent ?? 0) >= alertAtUsed && !stale
+        let low = ring?.isLow(at: alertAtUsed) ?? false
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if let image = BrandAssets.image(for: provider.id) {
@@ -205,12 +205,12 @@ struct NotchIsland: View {
                         .foregroundStyle(stale ? Color.orange : Color.secondary)
                 }
                 if low { LowMark(size: 10) }
+                // Dimmed as on its card, and so is the number unless it is low.
                 RingMark(remaining: ring?.remainingPercent ?? 0, color: tint, lineWidth: 2.6).frame(width: 12, height: 12)
+                    .opacity(stale ? 0.45 : 1)
                 Text((expired ? tr("Prior") + " " : "") + formatPercent(ring?.remainingPercent)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
             }
-            .foregroundStyle(low ? alertTextColor(dark: true) : tint)
-            // Dimmed as on its card: an old reading is not what is left now.
-            .opacity(stale ? 0.45 : 1)
+            .foregroundStyle(low ? alertTextColor(dark: true) : stale ? .secondary : tint)
             .frame(width: NotchMetrics.earWidth - 14, alignment: .trailing)
             .padding(.trailing, 14)
         }
@@ -220,7 +220,7 @@ struct NotchIsland: View {
         .animation(.easeOut(duration: 0.25), value: state.tick)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([provider.cardTitle, tr("%@ remaining", formatPercent(ring?.remainingPercent))]
-            + (stale ? [tr("Stale data")] : [])).joined(separator: ", "))
+            + (low ? [tr("At the alert line")] : []) + (stale ? [tr("Stale data")] : [])).joined(separator: ", "))
     }
 
     // The source's short name, whose mark carries the account's number; for a
@@ -239,7 +239,7 @@ struct NotchIsland: View {
                     Text(store.displayMark)
                         .font(.system(size: 12.5 * state.scale, weight: .semibold, design: store.branding?.mark == nil ? .default : .monospaced))
                         .fixedSize()
-                    if let (lines, pace) = verdict { verdictLine(lines, pace) }
+                    if let (lines, pace, old) = verdict { verdictLine(lines, pace, old) }
                 }
                 // As far as the camera housing and no further.
                 .frame(maxWidth: max(0, (state.panelWidth - state.notchWidth) / 2 - NotchMetrics.sideInset - 14), alignment: .leading)
@@ -264,26 +264,28 @@ struct NotchIsland: View {
     }
 
     // The one plan that needs a thought now, or nothing: a panel with every
-    // plan in order has only its name up there.
-    private var verdict: (lines: [String], pace: LimitPace)? {
+    // plan in order has only its name up there. Bad news holds until the reset,
+    // also from an old reading.
+    private var verdict: (lines: [String], pace: LimitPace, old: Bool)? {
         guard !store.collectionStopped else { return nil }
         let now = Date()
-        let limits = plans.filter { !$0.isDegraded(at: now) && $0.sourceKind != "manual" }.flatMap { provider -> [(plan: UsageProvider, part: String?, pace: LimitPace)] in
+        let limits = plans.filter { $0.sourceKind != "manual" }.flatMap { provider -> [(plan: UsageProvider, part: String?, pace: LimitPace)] in
             guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
             return limitPaces(rows, merged: store.mergedSources(into: provider.id), alertAtUsed: alertAtUsed, now: now)
                 .filter(\.pace.isNews).map { (provider, gaugePart(gauge, pool: $0.row.pool, ring: $0.row.ring), $0.pace) }
         }
         guard let index = tightest(limits.map(\.pace)) else { return nil }
-        let (plan, part, pace) = limits[index]
+        let (plan, part, pace) = limits[index], old = plan.isStale(at: now)
         // A name of the user's own is not cut.
-        if let name = plan.localCardName { return ([pace.sentence(about: [name, part].compactMap { $0 }.joined(separator: " "))], pace) }
-        return (pace.sentences(about: plan.name, part: part, number: plan.accountNumber), pace)
+        if let name = plan.localCardName { return ([pace.sentence(about: [name, part].compactMap { $0 }.joined(separator: " "))], pace, old) }
+        return (pace.sentences(about: plan.name, part: part, number: plan.accountNumber), pace, old)
     }
 
     // Beside the camera housing small cards leave less room: what is left goes
-    // first, since the card has it in large.
-    private func verdictLine(_ lines: [String], _ pace: LimitPace) -> some View {
-        let full = pace.state == .out ? [] : [lines[0] + " · " + tr("%@ left", formatPercent(pace.remaining))]
+    // first, since the card has it in large. An old number stays on the card,
+    // beside its age.
+    private func verdictLine(_ lines: [String], _ pace: LimitPace, _ old: Bool) -> some View {
+        let full = pace.state == .out || old ? [] : [lines[0] + " · " + tr("%@ left", formatPercent(pace.remaining))]
         return HStack(spacing: 5 * state.scale) {
             if pace.state.marked { LowMark(size: 10 * state.scale) }
             ViewThatFits(in: .horizontal) {

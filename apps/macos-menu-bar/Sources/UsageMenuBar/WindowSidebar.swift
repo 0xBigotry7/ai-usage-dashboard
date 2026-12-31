@@ -54,6 +54,8 @@ struct WindowSidebar: View {
     }
 
     private var rail: Bool { width <= SidebarWidth.rail }
+    // Dragged narrower than the names need, the names get the sign's room.
+    private var signOnIcon: Bool { width < 200 }
 
     // The window's close, minimize and zoom buttons sit over the sidebar's top.
     static let titleBarRoom: CGFloat = 46
@@ -165,19 +167,21 @@ struct WindowSidebar: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    // What stands at the end of a line, behind a sign where one is due.
+    // What stands at the end of a line, behind a sign where one is due. There
+    // is room for one: that a plan is low goes before the age of its reading.
     struct Trailing {
-        enum Sign { case low, old }
         let text: String
         var color: Color = .secondary
-        var sign: Sign?
+        var low = false
+        var old = false
+
+        @ViewBuilder var sign: some View {
+            if low { LowMark(size: 9) }
+            else if old { Image(systemName: "clock").font(.system(size: 9, weight: .semibold)).foregroundStyle(warningText) }
+        }
 
         var spoken: String {
-            switch sign {
-            case .low: return text + ", " + tr("At the alert line")
-            case .old: return text + ", " + tr("Last reading")
-            case nil: return text
-            }
+            ([text] + (low ? [tr("At the alert line")] : []) + (old ? [tr("Last reading")] : [])).joined(separator: ", ")
         }
     }
 
@@ -204,6 +208,8 @@ struct WindowSidebar: View {
                                 .fill(amberDotColor)
                                 .frame(width: 6.5, height: 6.5)
                                 .offset(x: 2, y: -2)
+                        } else if signOnIcon, let trailing {
+                            trailing.sign.offset(x: 5, y: -4)
                         }
                     }
                 if !rail {
@@ -217,11 +223,7 @@ struct WindowSidebar: View {
                             .shadow(color: amberDotColor.opacity(0.45), radius: 2.5)
                     } else if let trailing {
                         HStack(spacing: 4) {
-                            switch trailing.sign {
-                            case .low: LowMark(size: 9)
-                            case .old: Image(systemName: "clock").font(.system(size: 9, weight: .semibold)).foregroundStyle(warningText)
-                            case nil: EmptyView()
-                            }
+                            if !signOnIcon { trailing.sign }
                             Text(trailing.text).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(trailing.color)
                         }
                         // In a sidebar dragged narrow the name gives way.
@@ -245,16 +247,13 @@ struct WindowSidebar: View {
 
     // What is left of a plan's first limit, as on its card. The sign is there
     // once any of its limits reaches the alert line; the number is red when
-    // that is its own. An old reading is not called low, here or on the card.
+    // that is its own.
     private func left(_ provider: UsageProvider) -> Trailing {
         guard provider.state == "ready" else { return Trailing(text: "—", color: alertText) }
-        let remaining = headlineRemaining(provider), text = formatPercent(remaining)
-        guard !provider.isStale else { return Trailing(text: text, sign: .old) }
-        let line = Double(store.notificationThreshold)
+        let line = Double(store.notificationThreshold), own = headlineIsLow(provider, alertAtUsed: line)
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
-        let own = remaining.map { 100 - $0 >= line } ?? false
-        return Trailing(text: text, color: own ? alertText : .secondary,
-                        sign: own || rows.contains { $0.ring.usedPercent >= line } ? .low : nil)
+        return Trailing(text: formatPercent(headlineRemaining(provider)), color: own ? alertText : .secondary,
+                        low: own || rows.contains { $0.ring.isLow(at: line) }, old: provider.isStale)
     }
 
     private static func balance(_ prepaid: [UsageProvider]) -> Trailing? {
@@ -450,7 +449,6 @@ enum PageTint {
     static let league = shade(dark: 0xF0B24A, light: 0xB87314)
     static let general = shade(dark: 0xFF7A70, light: 0xD9483E)
     static let appearance = shade(dark: 0x6F9BFF, light: 0x3B6FE0)
-    static let otherPlaces = shade(dark: 0xF27EC2, light: 0xC8479A)
     static let display = appearance
     static let sync = shade(dark: 0x4CD4B0, light: 0x1A8F74)
     static let sources = shade(dark: 0xB07CF0, light: 0x8A52CF)
@@ -558,11 +556,12 @@ struct OverviewStatusStrip: View {
         guard !store.collectionStopped else { return [] }
         let now = Date()
         return plans.flatMap { provider -> [Limit] in
-            guard !provider.isDegraded, let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
+            guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
             let merged = store.mergedSources(into: provider.id)
             return rows.compactMap { row in
+                // An old reading counts until the reset, as on its card.
                 if let reset = ringResetDate(row.ring), reset <= now { return nil }
-                if merged.first(where: { $0.id == row.ring.source })?.isDegraded == true { return nil }
+                if let source = merged.first(where: { $0.id == row.ring.source }), source.state != "ready" { return nil }
                 return Limit(provider: provider, caption: gaugeCaptionInSentence(gauge, pool: row.pool, ring: row.ring), ring: row.ring)
             }
         }

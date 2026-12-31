@@ -120,7 +120,7 @@ final class LimitPaceTests: XCTestCase {
             #"{"id": "\#(id)", "source": "codex", "windowId": "\#(id)", "scope": null, "caption": "This week", "tag": "Wk", "long": "Weekly", "durationSeconds": 604800, "usedPercent": \#(used), "resetsAt": null, "resetDate": null}"#
         }
         let provider = try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
-        {"id": "codex", "name": "OpenAI Codex", "shortName": "CX", "accent": "#7095FE", "state": "ready", "windows": [],
+        {"id": "codex", "name": "OpenAI Codex", "shortName": "CX", "accent": "#7095FE", "state": "ready", "windows": [], "updatedAt": "\#(Date().formatted(.iso8601))",
          "gauge": {"value": {"pools": [{"id": "main", "name": null, "brand": null, "rings": [\#(ring("a", used: 91)), \#(ring("b", used: 10))]}],
                    "views": ["concentric"], "defaultView": "concentric"}}}
         """#.utf8))
@@ -137,7 +137,48 @@ final class LimitPaceTests: XCTestCase {
             XCTAssertFalse(palette.isLow(rings[1]))
             XCTAssertEqual(palette.text(pool: 0, ring: rings[0]), alertTextColor(dark: dark))
             XCTAssertEqual(palette.text(pool: 0, ring: rings[1]), palette.tint)
+            XCTAssertEqual(rings.map { palette.number(pool: 0, ring: $0) }, rings.map { palette.text(pool: 0, ring: $0) })
         }
+    }
+
+    // An old number is grey unless it is low: until the reset there can only
+    // be less. After it the number says nothing about the limit any more.
+    func testALowLimitStaysLowWhileItsReadingAgesButNotPastItsReset() throws {
+        func ring(_ used: Double, resetsIn hours: Double) -> GaugeRing {
+            GaugeRing(id: "\(used)", source: "codex", windowId: "\(used)", scope: nil, caption: "", tag: "", long: "", durationSeconds: 604_800,
+                      usedPercent: used, resetsAt: Date().addingTimeInterval(hours * hour).formatted(.iso8601), resetDate: nil)
+        }
+        let old = Date().addingTimeInterval(-2 * hour).formatted(.iso8601)
+        let provider = try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
+        {"id": "codex", "name": "OpenAI Codex", "shortName": "CX", "accent": "#7095FE", "state": "ready", "windows": [], "updatedAt": "\#(old)"}
+        """#.utf8))
+        XCTAssertTrue(provider.isStale)
+        let palette = GaugePalette(provider: provider, gauge: nil, alertAtUsed: 80, dark: false)
+        XCTAssertTrue(palette.isLow(ring(95, resetsIn: 74)))
+        XCTAssertEqual(palette.number(pool: 0, ring: ring(95, resetsIn: 74)), alertTextColor(dark: false))
+        XCTAssertEqual(palette.number(pool: 0, ring: ring(40, resetsIn: 74)), .secondary)
+        XCTAssertFalse(palette.isLow(ring(95, resetsIn: -1)))
+        XCTAssertEqual(palette.number(pool: 0, ring: ring(95, resetsIn: -1)), .secondary)
+    }
+
+    // A limit read by a source of its own, on another plan's card: once that
+    // source has gone quiet only bad news is left to say.
+    func testAQuietSourcesLimitSpeaksOnlyWhenItIsShort() throws {
+        func source(_ state: String, hoursOld: Double) throws -> UsageProvider {
+            try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
+            {"id": "claude-fable", "name": "Claude Fable", "shortName": "CF", "accent": "#D97757", "state": "\#(state)", "windows": [],
+             "updatedAt": "\#(now.addingTimeInterval(-hoursOld * hour).formatted(.iso8601))"}
+            """#.utf8))
+        }
+        func states(_ used: Double, _ source: UsageProvider) -> [LimitState] {
+            let ring = GaugeRing(id: "a", source: "claude-fable", windowId: "weekly", scope: "Fable", caption: "", tag: "", long: "", durationSeconds: 604_800,
+                                 usedPercent: used, resetsAt: now.addingTimeInterval(84 * hour).formatted(.iso8601), resetDate: nil)
+            return limitPaces([GaugeRow(key: "a", pool: 0, index: 0, ring: ring)], merged: [source], alertAtUsed: 80, now: now).map(\.pace.state)
+        }
+        XCTAssertEqual(states(30, try source("ready", hoursOld: 0)), [.steady])
+        XCTAssertEqual(states(30, try source("ready", hoursOld: 5)), [])
+        XCTAssertEqual(states(95, try source("ready", hoursOld: 5)), [.low])
+        XCTAssertEqual(states(95, try source("error", hoursOld: 0)), [])
     }
 
     func testAShortNameKeepsWhatTellsAccountsApart() {
