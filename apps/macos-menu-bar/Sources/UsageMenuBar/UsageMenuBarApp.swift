@@ -173,6 +173,12 @@ struct UsageProvider: Decodable, Identifiable {
         parseISO8601(updatedAt)
     }
 
+    // No reading yet, and nothing wrong: the collector is taking the first
+    // one, or a card waits for its snapshot.
+    var isAwaited: Bool { state == "waiting" }
+    var isFirstReading: Bool { isAwaited && sourceKind == "first_reading" }
+    var awaitedText: String { tr(isFirstReading ? "Reading…" : "Waiting for snapshot") }
+
     // Same rule as lib/provider-selectors.ts and the widget feed in
     // collector/desktop-preferences.mjs; keep the three in step.
     var isStale: Bool {
@@ -199,6 +205,9 @@ struct UsageProvider: Decodable, Identifiable {
     func isDegraded(at now: Date) -> Bool {
         state != "ready" || isStale(at: now)
     }
+
+    // A reading that is still on its way is missing, but nothing to act on.
+    var needsAttention: Bool { isDegraded && !isAwaited }
 
     var effectiveTokenEstimates: [TokenEstimate] {
         if let tokenEstimates, !tokenEstimates.isEmpty {
@@ -1169,6 +1178,7 @@ private struct MenuBarPanel: View {
     @AppStorage("sync.signInExpiredDismissed") private var signInExpiredDismissed = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
     @AppStorage(PrivacyNetworkMode.cloudSyncBannerDismissedKey) private var cloudSyncBannerDismissed = false
+    @AppStorage(PrivacyNetworkMode.automaticStartKey) private var startedAutomatically = false
     @State private var leagueReport = LeagueReport()
     @State private var page: PanelPage
     @State private var showPrivacyModeSheet = false
@@ -1264,6 +1274,7 @@ private struct MenuBarPanel: View {
         if mode == .localOnly { Updater.shared.stop() } else { Updater.shared.start() }
         Task { await store.refresh(collect: true) }
         onboardingModeRaw = mode.rawValue
+        startedAutomatically = false
         leagueEnabled = mode.enablesLeague
         if !mode.enablesLeague {
             leagueReport = LeagueReport()
@@ -1734,6 +1745,16 @@ private struct MenuBarPanel: View {
                                 dismiss: {
                                     resetAlerts.dismissBanner(id: officialReset.id)
                                 }
+                            )
+                        }
+                        if startedAutomatically, style == .window, currentPrivacyMode == .localAndFeeds {
+                            AutomaticStartBanner(
+                                openSettings: { showPrivacyModeSheet = true },
+                                openSources: {
+                                    settingsSection = .sources
+                                    page = .settings
+                                },
+                                dismiss: { startedAutomatically = false }
                             )
                         }
                         if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSync.status.signInExpired, !cloudSyncBannerDismissed {
@@ -3141,7 +3162,7 @@ func limitPaces(_ rows: [GaugeRow], merged: [UsageProvider], alertAtUsed: Double
 }
 
 private func cardFreshness(_ provider: UsageProvider) -> String {
-    if provider.state == "waiting" { return tr("Waiting for snapshot") }
+    if provider.isAwaited { return provider.awaitedText }
     if provider.state != "ready" { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "Unavailable") }
     guard let date = provider.updatedDate else { return tr(provider.isStale ? "Stale" : "Waiting") }
     if provider.primaryWindow?.isExpired() == true { return tr("Previous cycle") + " · " + shortDateTime(date) }
@@ -3480,7 +3501,7 @@ struct GaugeCard: View {
     }
 
     private var summaryLabel: String {
-        if provider.state == "waiting" { return tr("Waiting for snapshot") }
+        if provider.isAwaited { return provider.isFirstReading ? tr("Taking the first reading…") : provider.awaitedText }
         guard provider.state == "ready" else { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "No reading") }
         if provider.balance != nil { return tr("balance") }
         if provider.tokenUsage != nil { return tr("tokens") }
@@ -3492,6 +3513,9 @@ struct GaugeCard: View {
             Group {
                 if let (gauge, rows) = arrangedGauge {
                     resetMeter(gauge, currentRow(rows, reading: reading) ?? rows[0], reading: reading)
+                } else if provider.isFirstReading {
+                    // Said under the dash already.
+                    Color.clear
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -3521,7 +3545,7 @@ struct GaugeCard: View {
                 if gauge != nil { Image(systemName: "clock").font(.system(size: 10)) }
                 Text(cardFreshness(provider))
             }
-            .foregroundStyle(provider.isDegraded ? AnyShapeStyle(warningText) : AnyShapeStyle(.secondary))
+            .foregroundStyle(provider.needsAttention ? AnyShapeStyle(warningText) : AnyShapeStyle(.secondary))
         } else if let (row, pace) = speaker(reading) {
             let line = paceLine(row, pace)
             Text(line).foregroundStyle(pace.state.marked ? alertText : pace.state == .fast ? warningText : .secondary)
@@ -3721,7 +3745,7 @@ struct PrepaidBalanceItem: View {
     }
 
     private var caption: String {
-        guard isReady else { return tr("Unavailable") }
+        guard isReady else { return provider.isAwaited ? provider.awaitedText : tr("Unavailable") }
         // Without a balance there is no spend to track either.
         guard provider.balance != nil else { return tr("No balance reported") }
         let spend = provider.spend?.value
@@ -3742,7 +3766,7 @@ struct PrepaidBalanceItem: View {
                     Text(provider.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
                     Text(caption)
                         .font(.system(size: 10))
-                        .foregroundStyle(isReady ? Color.secondary : Color.orange)
+                        .foregroundStyle(isReady || provider.isAwaited ? Color.secondary : Color.orange)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
@@ -3885,10 +3909,11 @@ struct ProviderRow: View {
 
             if let message = provider.message, !message.isEmpty {
                 // A note on a healthy, current source is information, not a warning.
-                Label(trCollectorMessage(message), systemImage: provider.isDegraded ? "clock.badge.exclamationmark" : "info.circle")
+                Label(trCollectorMessage(message), systemImage: provider.needsAttention ? "clock.badge.exclamationmark" : "info.circle")
                     .font(.system(size: 9))
                     .foregroundStyle(
-                        provider.state != "ready" ? Color.red
+                        provider.isAwaited ? Color.secondary
+                            : provider.state != "ready" ? Color.red
                             : provider.isStale ? Color.orange : Color.secondary
                     )
                     .lineLimit(2)
@@ -3973,8 +3998,8 @@ struct ProviderRow: View {
                 } ?? tr("update time unknown"))
                     .font(.system(size: 8))
                     .foregroundStyle(
-                        provider.state != "ready"
-                            ? Color.red
+                        provider.isAwaited ? Color.secondary
+                            : provider.state != "ready" ? Color.red
                             : provider.isStale ? Color.orange : Color.secondary
                     )
             }
@@ -3993,7 +4018,7 @@ struct ProviderRow: View {
 
     private var stateLabel: String {
         switch provider.state {
-        case "waiting": return tr("Waiting for snapshot")
+        case "waiting": return provider.awaitedText
         case "ready": return provider.lastObservation ? tr("Last reading") : tr("Live")
         case "needs_configuration": return tr(provider.sourceKind == "local_cache" ? "Waiting for snapshot" : "Needs setup")
         case "auth_error": return tr("Sign-in required")
@@ -4389,6 +4414,7 @@ func localDateTime(_ date: Date) -> String {
 
 // The dot on a card: red can't be read, orange is old, green is current.
 func providerHealthColor(_ provider: UsageProvider) -> Color {
+    if provider.isAwaited { return .secondary }
     if provider.state != "ready" { return .red }
     if provider.isStale { return .orange }
     if provider.lastObservation { return .secondary }
@@ -5123,6 +5149,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 self?.showDashboard()
             }
             // Collecting switched off stays off: the collector isn't started.
+            PrivacyNetworkMode.startAutomatically()
             do {
                 try NetworkConsent(PrivacyNetworkMode.stored() ?? .localOnly,
                                    vendors: NetworkConsent.vendorQueries()).save()
@@ -5680,7 +5707,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
 // nothing left to name and is left out; nil when no plan is.
 func menuBarSummary(_ plans: [UsageProvider]) -> String? {
     let lines = plans.compactMap { plan -> String? in
-        guard plan.state == "ready" else { return "\(plan.nameBesideMark): \(tr("Unavailable"))" }
+        guard plan.state == "ready" else {
+            return "\(plan.nameBesideMark): \(plan.isAwaited ? plan.awaitedText : tr("Unavailable"))"
+        }
         guard let left = headlineRemaining(plan) else { return nil }
         return "\(plan.nameBesideMark): " + tr("%@ left", formatPercent(left)) + (plan.isStale ? " (\(tr("Stale")))" : "")
     }
@@ -5795,7 +5824,8 @@ func menuBarImage(_ plans: [UsageProvider]) -> NSImage {
             context.setBlendMode(.normal)
         }
         x += 22
-        let color: NSColor = provider.state != "ready" ? .systemRed : provider.isStale ? .systemOrange : .labelColor
+        let color: NSColor = provider.isAwaited ? .secondaryLabelColor
+            : provider.state != "ready" ? .systemRed : provider.isStale ? .systemOrange : .labelColor
         (value as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: color])
         x += (value as NSString).size(withAttributes: [.font: font]).width + 10
     }

@@ -137,6 +137,18 @@ func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -
     switch state {
     case "empty":
         providers = []
+    case "first":
+        // The first seconds after the first start: two tools still being read.
+        providers = providers.map { provider in
+            guard ["antigravity", "codex"].contains(provider["id"] as? String) else { return provider }
+            var provider = provider
+            for key in ["gauge", "balance", "tokenUsage", "tokenEstimates", "plan", "updatedAt"] { provider[key] = nil }
+            provider["state"] = "waiting"
+            provider["sourceKind"] = "first_reading"
+            provider["windows"] = [Any]()
+            provider["message"] = "Taking the first reading…"
+            return provider
+        }
     case "trouble":
         providers = providers.map { provider in
             var provider = provider

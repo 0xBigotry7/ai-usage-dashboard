@@ -249,7 +249,7 @@ struct WindowSidebar: View {
     // once any of its limits reaches the alert line; the number is red when
     // that is its own.
     private func left(_ provider: UsageProvider) -> Trailing {
-        guard provider.state == "ready" else { return Trailing(text: "—", color: alertText) }
+        guard provider.state == "ready" else { return Trailing(text: "—", color: provider.isAwaited ? .secondary : alertText) }
         let line = Double(store.notificationThreshold), own = headlineIsLow(provider, alertAtUsed: line)
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
         return Trailing(text: formatPercent(headlineRemaining(provider)), color: own ? alertText : .secondary,
@@ -480,7 +480,7 @@ struct CollectorHealth {
 
     init(store: UsageStore) {
         let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
-        let attention = store.providers.filter(\.isDegraded).count
+        let attention = store.providers.filter(\.needsAttention).count
         stopped = store.collectionStopped
         switchedOn = !store.collectionStopped && !store.collectorNotAnswering
         if store.collectionStopped {

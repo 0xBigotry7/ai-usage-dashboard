@@ -602,6 +602,8 @@ struct SourcesPage: View {
             }
             let what = provider.balance.map(namedBalance) ?? provider.plan
             return Condition(color: .green, text: ([tr("Working")] + [what].compactMap { $0 }).joined(separator: " · "), freshness: read)
+        case "waiting":
+            return Condition(color: .secondary, text: provider.awaitedText)
         case "auth_error":
             return Condition(color: .red, text: message ?? tr("Sign-in required"), attention: true,
                              fix: SourceRecovery(provider.state, provider.sourceKind, cli: isCommandLine))
@@ -731,7 +733,8 @@ struct SourcesPage: View {
     private func details(_ source: SourceSetup, provider: UsageProvider?, status: SourceStatus?) -> some View {
         let rows: [(String, String)] = source.fields.compactMap { field in
             guard let reported = status?.fields.first(where: { $0.key == field.key }) else { return nil }
-            let place = reported.from == "app" ? tr("set in this app") : reported.from == "env" ? tr("from ~/.usage-hub/env") : nil
+            let place = reported.from == "app" ? tr("set in this app") : reported.from == "env" ? tr("from ~/.usage-hub/env")
+                : reported.from == "auto" ? tr("found on this Mac") : nil
             switch field.kind {
             case "secret", "text":
                 return (tr(field.label), reported.set ? [tr("Saved"), place].compactMap { $0 }.joined(separator: " · ") : tr("Not set"))
@@ -874,7 +877,7 @@ struct SignInSteps: View {
     var body: some View {
         TerminalSteps(
             title: tr("Sign in to %@ in Terminal", account ?? name),
-            explanation: tr("%@ signs itself in; this app never handles the sign-in. Run this, then come back and choose Check Again.", name),
+            explanation: tr("You sign in with %@ itself, not with this app. Run this, then come back and choose Check Again.", name),
             command: command, then: then, checkAgain: checkAgain
         )
     }
@@ -1072,7 +1075,7 @@ struct SourceEditor: View {
         let local: String
         switch source.id {
         case "codex": local = "Codex · token_count"
-        case "claude": local = "Claude Code · StatusLine"
+        case "claude": local = "Claude Code · /usage · StatusLine"
         case "grok": local = "Grok Bot · weekly-usage.cache"
         default: local = source.title + " · JSON"
         }

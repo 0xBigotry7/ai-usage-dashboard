@@ -120,6 +120,22 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
         return PrivacyNetworkMode(rawValue: raw)
     }
 
+    static let automaticStartKey = "onboarding.automaticStart.v1"
+
+    // Rings come before questions: a Mac on which nothing was ever chosen
+    // starts with provider queries, and Overview says so until that is
+    // dismissed. The public reset feed is nobody's ring, so it stays off until
+    // it is switched on. An earlier choice, Local Only included, is kept.
+    @discardableResult
+    static func startAutomatically(in defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.string(forKey: storageKey)?.isEmpty != false else { return false }
+        defaults.set(PrivacyNetworkMode.localAndFeeds.rawValue, forKey: storageKey)
+        // Shows the page. BurnBoard asks before it downloads anything.
+        if defaults.object(forKey: leagueFeatureKey) == nil { defaults.set(true, forKey: leagueFeatureKey) }
+        defaults.set(true, forKey: automaticStartKey)
+        return true
+    }
+
     static func needsOnboarding(storedRaw: String, isDemo: Bool) -> Bool {
         !isDemo && PrivacyNetworkMode(rawValue: storedRaw) == nil
     }
@@ -486,6 +502,51 @@ struct OnboardingView: View {
             .keyboardShortcut(.defaultAction)
         }
         .padding(.top, 2)
+    }
+}
+
+// Shown on Overview after the first start: what is read without having been
+// set up, and where to change it.
+struct AutomaticStartBanner: View {
+    let openSettings: () -> Void
+    let openSources: () -> Void
+    let dismiss: () -> Void
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: PrivacyNetworkMode.localAndFeeds.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(PageTint.history)
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Your quotas are read automatically"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(tr("BurnRings uses the tools already signed in on this Mac and asks each vendor only for your quota. Claude is not asked. No usage is uploaded. Switch any of them off in Sources."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(tr("Sources"), action: openSources).controlSize(.small)
+            Button(tr("Compare modes…"), action: openSettings).controlSize(.small)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("Dismiss"))
+            .accessibilityLabel(tr("Dismiss"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
     }
 }
 

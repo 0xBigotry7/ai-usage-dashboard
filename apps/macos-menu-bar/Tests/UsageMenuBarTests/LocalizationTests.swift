@@ -216,14 +216,15 @@ final class LocalizationTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("collector")
         // Their texts go to the log, the terminal, the cloud, HTTP routes, or a web form.
-        // tool-updates.mjs holds commands, shown as they are typed.
+        // tool-updates.mjs holds commands, shown as they are typed, and
+        // discovery.mjs only looks for files.
         let elsewhere: Set = [
             "server.mjs", "muse-form.mjs", "claude-statusline.mjs", "history.mjs",
             "outbound-snapshot.mjs", "outbound-inspector.mjs", "cloud-channel.mjs",
             "cloud-sync.mjs", "sign-in-page.mjs", "codex-app-server.mjs",
             "burn-rate.mjs", "collector-lock.mjs", "exchange-rates.mjs",
             "exporter.mjs", "fleet-merge.mjs", "pricing.mjs", "subscriptions.mjs",
-            "log-cache.mjs", "codex-log-cache.mjs", "tool-updates.mjs",
+            "log-cache.mjs", "codex-log-cache.mjs", "tool-updates.mjs", "discovery.mjs",
         ]
         // How a count was made (`assumption`), which the app does not show.
         let assumptions = ["Counts ", "Estimated as ", "Past-7-day "]

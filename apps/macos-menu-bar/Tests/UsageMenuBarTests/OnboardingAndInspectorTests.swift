@@ -50,6 +50,48 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertEqual(feedStates, [false, true, true])
     }
 
+    func testTheFirstStartAsksNothingAndKeepsEarlierChoices() {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: defaults))
+        XCTAssertEqual(PrivacyNetworkMode.stored(in: defaults), .localAndFeeds)
+        XCTAssertTrue(defaults.bool(forKey: PrivacyNetworkMode.automaticStartKey))
+        XCTAssertTrue(NetworkConsent(.localAndFeeds, vendors: NetworkConsent.vendorQueries(in: defaults)).vendors)
+        XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.publicResetFeedKey), "nobody agreed to the public feed")
+        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: defaults), "only once")
+
+        // Every earlier choice stays: Local Only, provider queries off, BurnBoard hidden.
+        let (chosen, other) = freshDefaults()
+        defer { chosen.removePersistentDomain(forName: other) }
+        PrivacyNetworkMode.localOnly.apply(to: chosen) { _ in }
+        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: chosen))
+        XCTAssertEqual(PrivacyNetworkMode.stored(in: chosen), .localOnly)
+        XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.automaticStartKey))
+        chosen.removePersistentDomain(forName: other)
+        chosen.set(false, forKey: NetworkConsent.vendorKey)
+        chosen.set(false, forKey: PrivacyNetworkMode.leagueFeatureKey)
+        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: chosen))
+        XCTAssertFalse(NetworkConsent(.localAndFeeds, vendors: NetworkConsent.vendorQueries(in: chosen)).vendors)
+        XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+    }
+
+    func testAFirstReadingIsNoFault() throws {
+        let card = try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
+        {"id":"grok","name":"Grok Build","shortName":"GR","accent":"#888888","state":"waiting","updatedAt":null,
+         "sourceKind":"first_reading","windows":[],"message":"Taking the first reading…"}
+        """#.utf8))
+        XCTAssertTrue(card.isAwaited)
+        XCTAssertTrue(card.isDegraded, "it has no figures to use")
+        XCTAssertFalse(card.needsAttention)
+        XCTAssertEqual(card.awaitedText, tr("Reading…"))
+        XCTAssertEqual(providerHealthColor(card), .secondary)
+        XCTAssertFalse(try XCTUnwrap(menuBarSummary([card])).contains(tr("Unavailable")))
+        for (language, table) in [("zh-Hans", simplifiedChineseWords), ("ar", arabicWords)] {
+            XCTAssertNotNil(table[try XCTUnwrap(card.message)], language)
+        }
+    }
+
     func testDemoPlaceSupportsOnboardingAndInspectorPages() {
         let onboarding = DemoPlace("onboarding", plans: ["claude"], prepaid: ["deepseek"])
         XCTAssertEqual(onboarding?.page, .onboarding)
