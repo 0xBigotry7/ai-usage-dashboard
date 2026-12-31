@@ -27,7 +27,7 @@ import {
 } from '../league/accounts.mjs';
 import { validateDailyRow, validateQuotaRow } from '../league/sync.mjs';
 import worker from '../league/worker.mjs';
-import { sources } from '../collector/league/stats.mjs';
+import { firstSyncSources, sources } from '../collector/league/stats.mjs';
 
 const allow = { limit: async () => ({ success: true }) };
 const needsWrangler = {
@@ -1353,6 +1353,12 @@ for (const legacy of [false, true]) {
       const statements = migration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => db.prepare(sql));
       await db.batch(statements);
       for (const stmt of applySqlFile(db, 'migrations/0003_sync_partitions')) await db.prepare(stmt).run();
+      const versions = () => db.prepare('SELECT * FROM sync_partitions').all().then(r => r.results);
+      const triggers = () => db.prepare("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name").all().then(r => r.results);
+      const kept = [await versions(), await triggers()];
+      await db.batch(applySqlFile(db, 'migrations/0004_sync_grok_source').join(';\n').split(/;\n(?=CREATE|INSERT|DROP|ALTER)/)
+        .map(sql => db.prepare(sql)));
+      assert.deepEqual([await versions(), await triggers()], kept);
       assert.deepEqual(await db.prepare('SELECT * FROM sync_daily_usage').first(), before);
       assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     }
@@ -1368,9 +1374,13 @@ for (const legacy of [false, true]) {
     }
     assert.equal((await push([{ ...old, source: 'unknown' }])).status, 400);
     assert.equal((await push([old])).status, 200);
-    const pull = await reqJson(env, 'GET', '/v1/sync/pull', { token });
+    const pull = await reqJson(env, 'GET', '/v1/sync/pull?sources=' + Object.keys(sources).join(), { token });
+    assert.deepEqual(pull.json.sources, Object.keys(sources));
     assert.equal(pull.json.totals.totalTokens, dailyUsage.length * 11000);
     assert.equal(pull.json.mergedRows.length, dailyUsage.length);
+    // A client from before Grok Build refuses a pull that contains it.
+    const older = await reqJson(env, 'GET', '/v1/sync/pull?changes=1', { token });
+    assert.deepEqual(older.json.mergedRows.map(row => row.source).sort(), [...firstSyncSources].sort());
     assert.equal((await reqJson(env, 'DELETE', '/v1/auth/account', { token })).status, 200);
     assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_daily_usage').first('n'), 0);
   });

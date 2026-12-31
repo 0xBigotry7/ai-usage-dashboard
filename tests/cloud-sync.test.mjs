@@ -1837,3 +1837,44 @@ test('Replacing cloud totals needs cloud access and a trusted local request', as
   assert.equal(harness.requests.filter(r => r.method === 'DELETE').length, 1);
   assert.equal((await fetch(baseUrl + '/api/cloud-sync/replace')).status, 405);
 });
+
+test('Grok Build waits for a service that accepts it, then reaches the other device with its earlier days', async t => {
+  const { home, harness } = await isolatedCloud(t);
+  const date = new Date().toISOString().slice(0, 10);
+  const row = { date, model: 'other', key: 'one' };
+  const pushed = () => harness.requests.filter(r => r.url.endsWith('/push'))
+    .flatMap(r => JSON.parse(r.body).dailyUsage.map(x => x.source));
+  // A Worker from before this source ignores the parameter, names no sources
+  // and answers 400 to the whole batch.
+  let old = true;
+  const fetchImpl = async (url, init) => {
+    if (old && init.body?.includes('"grok"')) return Response.json({ error: 'Invalid daily usage row' }, { status: 400 });
+    const res = await harness.fetchImpl(url, init);
+    if (!old || !url.includes('/pull')) return res;
+    const data = await res.json();
+    delete data.sources;
+    return Response.json(data);
+  };
+  const a = createCloudSyncClient({ env: { HOME: home }, fetchImpl,
+    readOverviewRows: () => [{ ...row, source: 'codex', total: 5000 }, { ...row, source: 'grok', total: 3000 }] });
+  const { recoveryCode } = await a.register({ handle: 'GrokSync' });
+  for (let i = 0; i < 2; i++) assert.equal((await a.sync()).pull.totals.totalTokens, 5000);
+  assert.deepEqual(pushed(), ['codex']);
+  // The first sync after the service is upgraded learns of the source.
+  old = false;
+  await a.sync();
+  assert.equal((await a.sync()).pull.totals.bySource.grok, 3000);
+  assert.deepEqual(pushed(), ['codex', 'grok']);
+  assert.equal((await a.sync()).push.acceptedDaily, 0);
+
+  // An older collector on the second device pulled this day without Grok.
+  const env = { HOME: join(home, 'peer') };
+  const file = join(env.HOME, '.usage-hub', 'cloud-sync.json');
+  const b = createCloudSyncClient({ env, fetchImpl, readOverviewRows: () => [] });
+  await b.link({ handle: 'GrokSync', recoveryCode });
+  const state = JSON.parse(await readFile(file, 'utf8'));
+  delete state.pulledSources;
+  state.cloudRows = state.cloudRows.filter(r => r.source !== 'grok');
+  await writeFile(file, JSON.stringify(state));
+  assert.equal((await b.sync()).pull.totals.totalTokens, 8000);
+});
