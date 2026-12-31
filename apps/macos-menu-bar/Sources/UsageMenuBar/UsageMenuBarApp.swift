@@ -5179,7 +5179,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 self?.showDashboard()
             }
             // Collecting switched off stays off: the collector isn't started.
-            PrivacyNetworkMode.startAutomatically()
+            PrivacyNetworkMode.startAutomatically(policy: NetworkConsent.file)
             do {
                 try NetworkConsent(PrivacyNetworkMode.stored() ?? .localOnly,
                                    vendors: NetworkConsent.vendorQueries()).save()

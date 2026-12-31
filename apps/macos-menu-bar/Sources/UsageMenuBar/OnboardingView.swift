@@ -125,10 +125,21 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
     // Rings come before questions: a Mac on which nothing was ever chosen
     // starts with provider queries, and Overview says so until that is
     // dismissed. The public reset feed is nobody's ring, so it stays off until
-    // it is switched on. An earlier choice, Local Only included, is kept.
+    // it is switched on. An earlier choice, Local Only included, is kept. Lost
+    // preferences don't undo one: the collector's own file still has it.
     @discardableResult
-    static func startAutomatically(in defaults: UserDefaults = .standard) -> Bool {
+    static func startAutomatically(in defaults: UserDefaults = .standard, policy: URL) -> Bool {
         guard defaults.string(forKey: storageKey)?.isEmpty != false else { return false }
+        switch NetworkConsent.restricted(in: policy) {
+        case .localOnly:
+            defaults.set(PrivacyNetworkMode.localOnly.rawValue, forKey: storageKey)
+            for key in [leagueFeatureKey, publicResetFeedKey] { defaults.set(false, forKey: key) }
+            return false
+        case .localAndFeeds, .cloudSync:
+            defaults.set(false, forKey: NetworkConsent.vendorKey)
+        case nil:
+            break
+        }
         defaults.set(PrivacyNetworkMode.localAndFeeds.rawValue, forKey: storageKey)
         // Shows the page. BurnBoard asks before it downloads anything.
         if defaults.object(forKey: leagueFeatureKey) == nil { defaults.set(true, forKey: leagueFeatureKey) }

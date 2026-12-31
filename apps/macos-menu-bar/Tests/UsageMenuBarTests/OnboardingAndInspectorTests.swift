@@ -53,27 +53,57 @@ final class OnboardingAndInspectorTests: XCTestCase {
     func testTheFirstStartAsksNothingAndKeepsEarlierChoices() {
         let (defaults, suite) = freshDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
+        let policy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
-        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: defaults))
+        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: defaults, policy: policy))
         XCTAssertEqual(PrivacyNetworkMode.stored(in: defaults), .localAndFeeds)
         XCTAssertTrue(defaults.bool(forKey: PrivacyNetworkMode.automaticStartKey))
         XCTAssertTrue(NetworkConsent(.localAndFeeds, vendors: NetworkConsent.vendorQueries(in: defaults)).vendors)
         XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.publicResetFeedKey), "nobody agreed to the public feed")
-        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: defaults), "only once")
+        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: defaults, policy: policy), "only once")
 
         // Every earlier choice stays: Local Only, provider queries off, BurnBoard hidden.
         let (chosen, other) = freshDefaults()
         defer { chosen.removePersistentDomain(forName: other) }
         PrivacyNetworkMode.localOnly.apply(to: chosen) { _ in }
-        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: chosen))
+        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: chosen, policy: policy))
         XCTAssertEqual(PrivacyNetworkMode.stored(in: chosen), .localOnly)
         XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.automaticStartKey))
         chosen.removePersistentDomain(forName: other)
         chosen.set(false, forKey: NetworkConsent.vendorKey)
         chosen.set(false, forKey: PrivacyNetworkMode.leagueFeatureKey)
-        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: chosen))
+        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: chosen, policy: policy))
         XCTAssertFalse(NetworkConsent(.localAndFeeds, vendors: NetworkConsent.vendorQueries(in: chosen)).vendors)
         XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+    }
+
+    func testLostPreferencesPutNoMacOnlineThatWasKeptOff() throws {
+        let policy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: policy) }
+        func start() -> (automatic: Bool, mode: PrivacyNetworkMode?, vendors: Bool, board: Bool) {
+            let (defaults, suite) = freshDefaults()
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let automatic = PrivacyNetworkMode.startAutomatically(in: defaults, policy: policy)
+            return (automatic, PrivacyNetworkMode.stored(in: defaults), NetworkConsent.vendorQueries(in: defaults),
+                    defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+        }
+
+        // 1.4.1 wrote this before it had asked, so it is nobody's choice.
+        try Data(#"{"version":1,"mode":"localOnly","vendors":false}"#.utf8).write(to: policy)
+        XCTAssertTrue(start().automatic)
+        XCTAssertEqual(start().mode, .localAndFeeds)
+
+        try NetworkConsent(.localOnly, vendors: true).save(to: policy)
+        XCTAssertFalse(start().automatic)
+        XCTAssertEqual(start().mode, .localOnly)
+        XCTAssertFalse(start().board)
+
+        try NetworkConsent(.cloudSync, vendors: false).save(to: policy)
+        XCTAssertEqual(start().mode, .localAndFeeds, "a permission is not brought back")
+        XCTAssertFalse(start().vendors)
+
+        try NetworkConsent(.cloudSync, vendors: true).save(to: policy)
+        XCTAssertTrue(start().vendors)
     }
 
     func testAFirstReadingIsNoFault() throws {
