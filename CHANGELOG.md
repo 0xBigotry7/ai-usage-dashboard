@@ -13,6 +13,10 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
+  upload. It shows this Mac's totals in the cloud and on disk, then deletes
+  the cloud copy and uploads the current counts. Other devices and the
+  sign-in are kept. The sync service has to be updated first.
 - Cloud Sync includes Grok Build tokens, so they count on every signed-in
   device and in the League. Collectors send them only once the sync service
   accepts them. Operators apply migration 0004 before deploying the Worker.

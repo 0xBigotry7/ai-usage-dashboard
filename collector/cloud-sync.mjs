@@ -59,6 +59,7 @@ const ROUTE_METHODS = {
   '/api/cloud-sync/email/start': 'POST',
   '/api/cloud-sync/email/verify': 'POST',
   '/api/cloud-sync/sync': 'POST',
+  '/api/cloud-sync/replace': 'POST',
   '/api/cloud-sync/handle': 'POST',
   '/api/cloud-sync/settings': 'POST',
   '/api/cloud-sync/disconnect': 'POST',
@@ -1695,6 +1696,66 @@ export function createCloudSyncClient({
       });
     },
 
+    // Make this device's cloud totals equal to what it counts now, lower
+    // figures included. Without `replace` it only reports both sides.
+    // `expectedTokens` is the local total that the user agreed to.
+    async replaceUsage({ replace = false, expectedTokens, readLocalLeagueRows } = {}) {
+      const access = permission.signal;
+      const compared = await serialize(async () => {
+        const current = await readStateFile(filePath, env);
+        if (!current.enabled || !current.sessionToken || !current.accountId) {
+          throw new CloudSyncError('Cloud sync is not connected', 401, 'not_connected');
+        }
+        access.throwIfAborted();
+        requireCloud();
+        const { state } = await pullInternal(current, { includeQuota: current.includeQuota, signal: access });
+        await prepareOverview?.(now());
+        access.throwIfAborted();
+        const { dailyUsage } = await buildSyncPushPlan({
+          env, accountId: state.accountId, readLocalLeagueRows, readOverviewRows,
+          acceptedSources: state.acceptedSources, now: now(),
+        });
+        const { totalTokens, activeDays } = summarizeDailyRows(dailyUsage);
+        const stored = state.devices.find(d => d.id === state.deviceId);
+        const result = {
+          ok: true,
+          replaced: false,
+          cloud: { totalTokens: stored?.totalTokens ?? 0, activeDays: stored?.activeDays ?? 0 },
+          local: { totalTokens, activeDays },
+          status: publicSyncStatus(state),
+        };
+        if (replace !== true) return result;
+        if (!totalTokens) throw new CloudSyncError('No local token totals to upload', 409, 'nothing_to_upload');
+        if (!validTokenInt(expectedTokens, 1) || totalTokens < expectedTokens) {
+          throw new CloudSyncError('Local token totals changed since they were shown', 409, 'local_totals_changed');
+        }
+        // Forget what the service confirmed before asking it to delete. If the
+        // reply is lost, the saved error makes the next sync pull first and
+        // then upload whatever is missing.
+        await atomicWriteJson(filePath, {
+          ...state, cloudRows: [], dayCursor: null, publishedSignature: null,
+          lastError: 'Cloud totals are being replaced',
+        });
+        try {
+          await syncRequest(access, () => remoteCall(state.origin, '/v1/sync/usage', {
+            method: 'DELETE', token: state.sessionToken, signal: access,
+          }));
+        } catch (error) {
+          if (error?.status !== 404) throw error;
+          await atomicWriteJson(filePath, state);
+          throw new CloudSyncError('This sync service cannot replace totals yet', 501, 'replace_unsupported');
+        }
+        return { ...result, replaced: true };
+      });
+      if (!compared.replaced) return compared;
+      try {
+        const { status, push, publish } = await client.sync({ readLocalLeagueRows });
+        return { ...compared, status, push, publish };
+      } catch (error) {
+        throw new CloudSyncError(`Cloud totals were cleared but not fully uploaded: ${error?.message}`, 502, 'replace_incomplete');
+      }
+    },
+
     pause() {
       // Stop in-flight uploads and invalidate work already waiting on the queue.
       permission.abort();
@@ -2180,6 +2241,16 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         rooms: body.rooms,
         includeDaily: body.includeDaily === true,
         includeQuota: body.includeQuota,
+      });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/replace') {
+      const result = await client.replaceUsage({
+        readLocalLeagueRows: ctx.readLocalLeagueRows,
+        replace: body.replace === true,
+        expectedTokens: body.expectedTokens,
       });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;

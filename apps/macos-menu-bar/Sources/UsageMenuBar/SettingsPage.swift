@@ -899,6 +899,17 @@ struct CloudSyncSettingsView: View {
                 .environment(\.locale, AppLanguage.current.locale)
                 .environment(\.layoutDirection, AppLanguage.current.layoutDirection)
         }
+        .alert(tr("Replace this Mac’s cloud totals?"), isPresented: Binding(
+            get: { client.replacePreview != nil },
+            set: { if !$0 { client.replacePreview = nil } }
+        ), presenting: client.replacePreview) { preview in
+            Button(tr("Cancel"), role: .cancel) {}
+            Button(tr("Replace"), role: .destructive) {
+                Task { await client.replaceCloudTotals(preview) }
+            }
+        } message: { preview in
+            Text(Self.replacementMessage(preview))
+        }
         .alert(tr("Delete your cloud account?"), isPresented: $confirmDelete) {
             Button(tr("Cancel"), role: .cancel) {}
             Button(tr("Delete"), role: .destructive) {
@@ -907,6 +918,15 @@ struct CloudSyncSettingsView: View {
         } message: {
             Text(tr("This permanently removes your synced history and linked devices from the cloud. Local logs on this Mac are untouched."))
         }
+    }
+
+    static func replacementMessage(_ preview: CloudReplacePreview) -> String {
+        [
+            tr("In the cloud from this Mac: %@ tokens (days: %d)", formatTokens(Double(preview.cloud.totalTokens)), preview.cloud.activeDays),
+            tr("Ready to upload: %@ tokens (days: %d)", formatTokens(Double(preview.local.totalTokens)), preview.local.activeDays),
+            "",
+            tr("The cloud copy is deleted first and cannot be restored. Other devices keep theirs."),
+        ].joined(separator: "\n")
     }
 
     private func disconnectedSummaryRow(dark: Bool) -> some View {
@@ -1088,6 +1108,14 @@ struct CloudSyncSettingsView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(client.isMutating)
+
+                Button(tr("Replace cloud totals…")) {
+                    Task { await client.previewReplacement() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(client.isMutating || client.isSyncing)
+                .help(tr("Use this when the cloud shows more tokens than this Mac counts."))
 
                 Spacer()
 
