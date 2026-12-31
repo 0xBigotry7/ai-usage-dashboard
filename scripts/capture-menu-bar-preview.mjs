@@ -54,9 +54,10 @@ await Promise.all(languages.map(async ({ code, folder }) => {
   for (const { file, args } of pictures) {
     const output = resolve(folder, file);
     // Run from the repository root, where the demo finds public/brands.
-    await promisify(execFile)(resolve(bin, "UsageMenuBar"), ["--demo", ...args, output, "-appLanguage", code], {
-      cwd: root, timeout: 30_000,
-    });
+    // With a mouse attached a Mac draws scroll bars beside the content and
+    // squeezes it; the pictures are the same everywhere without them.
+    await promisify(execFile)(resolve(bin, "UsageMenuBar"), ["--demo", ...args, output, "-appLanguage", code,
+      "-AppleShowScrollBars", "WhenScrolling"], { cwd: root, timeout: 30_000 });
     writeFileSync(output, withoutMetadata(readFileSync(output)));
     console.log(`Saved ${output.slice(root.length + 1)}`);
   }

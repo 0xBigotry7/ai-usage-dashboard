@@ -20,6 +20,26 @@ the version links below resolve once their tags are pushed.
 - Cloud Sync includes Grok Build tokens, so they count on every signed-in
   device and in the League. Collectors send them only once the sync service
   accepts them. Operators apply migration 0004 before deploying the Worker.
+- Desktop widgets have rings and each provider's own mark. Small shows the
+  plan that needs a look first with all its rings, medium and large list three
+  and six plans, and large adds pay-as-you-go balances. They say when a plan
+  will run out before its reset, when a limit is used up and how old a reading
+  is, and stay readable when macOS takes their colors away. Widgets already on
+  the desktop keep their place.
+- Cards in the Mac app say in one line how a plan is doing: keeping pace,
+  running out about two days early, at the alert line, or used up and when it
+  is back.
+
+### Changed
+
+- In the Mac app a ring keeps its plan's color whatever is left. At the alert
+  line the number turns red and gets a warning sign.
+- A plan in order no longer has a green dot. The last line of a card is what
+  was used today, and an old reading says its age in the line above it.
+- The open notch panel says beside its name which plan needs a thought, and
+  nothing while all are in order. A count shows which cards are in view.
+- The Mac app's sidebar is quieter. It opens with the app's name, names and
+  icons are grey, and the open page stands out. Every page is where it was.
 
 ### Fixed
 
@@ -29,6 +49,11 @@ the version links below resolve once their tags are pushed.
 - Grok Build tokens are counted again with newer Grok versions, which keep
   their sessions in `agent-host/sessions` inside the Grok folder. The older
   place is still read, and a turn found in both counts once.
+- In Arabic, the number on an account's mark had its gap on the wrong side.
+- "Plan payback" in the overview was cut short with room to spare.
+- A desktop widget that asked while the collector was taking its first readings
+  kept a short or empty list for 15 minutes. It keeps its last answer and asks
+  again after two.
 
 ## [1.4.1] - 2026-12-31
 

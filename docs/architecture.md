@@ -125,7 +125,7 @@ a rolling seven-day total and the local calendar month are separate measures.
 | `GET /api/usage` | every client | the latest snapshot of all sources, with the computer's name. The name is removed before a snapshot is synced |
 | `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise, and only what is newer than `since` when that is given. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
 | `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
-| `GET /api/widget` | the desktop widget | a short list: name, percentage left, reset, staleness, and the language to use |
+| `GET /api/widget` | the desktop widget | a short list: each plan's name, tier, colour, limits with the percentage left and the reset, and the age of the reading; pay-as-you-go balances; the language to use; and, after a start, that the first readings are still coming in |
 | `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand; any request from a web page is refused. Returns 503 if history is unavailable |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
@@ -316,6 +316,9 @@ in `apps/macos-menu-bar/Sources/UsageMenuBar`:
 | `CollectorSupervisor.swift` | Starting, checking and restarting the bundled collector |
 | `GaugeModel.swift`, `GaugeViews.swift`, `GaugeInspection.swift` | The rings of a card: what to draw, drawing it, and hover inspection |
 | `QuotaPace.swift`, `QuotaPaceText.swift` | Time markers on quota rings and even-pace comparisons |
+| `LimitPace.swift` | Whether a limit is low, used up or runs out before its reset, and the words for it; also compiled into the widget |
+| `WidgetFeed.swift` | What the widget makes of `/api/widget` at a given moment; compiled into the widget, tested here |
+| `BrandAssets.swift` | The providers' marks and colours; also compiled into the widget |
 | `CardRail.swift`, `CardReorder.swift`, `CardStack.swift` | The row of cards, dragging them, several accounts in one place |
 | `NotchPanel.swift`, `NotchPlace.swift`, `AudioActivity.swift` | The notch panel, when it shows, and when it makes way |
 | `WindowSidebar.swift`, `SidebarWidth.swift` | The window's sidebar |
@@ -339,6 +342,10 @@ The desktop widget (`apps/macos-widget`) is a sandboxed WidgetKit extension
 inside the app. It talks to the loopback API only, and its sandbox keeps the
 app's settings, the credentials and the user's files out of its reach. Whatever
 it needs to know, such as the language, comes with `/api/widget`.
+`WidgetBoard.swift` draws the three sizes and `UsageWidget.swift` keeps the
+timeline. The files it shares with the app are listed in
+`scripts/widget-sources.mjs`, so both say the same about a limit. Its bundle has
+its own copy of `public/brands`.
 
 ### Freshness and honest absence
 

@@ -20,7 +20,7 @@
   <sub><em>BurnRings macOS app running in offline demo mode (synthetic data).</em></sub>
 </p>
 
-- **See the wall before you hit it.** One ring per limit shows what is left and turns red at the alert line you set. The Mac app can also notify you.
+- **See the wall before you hit it.** One ring per limit shows what is left, and a low one is flagged in red at the alert line you set. The Mac app can also notify you.
 - **Know when it comes back.** A reset countdown on every plan, and one calendar of upcoming resets.
 - **It looks. It never touches.** Not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
 
@@ -181,7 +181,7 @@ The macOS app bundles its own collector, restarts it automatically if it exits, 
 
 ### Cards Built Around What Can Stop You
 
-Each ring represents one active limit and shows **remaining allowance**. Plans with both weekly and 5-hour windows draw concentric rings. When a window crosses your alert threshold, its ring turns red.
+Each ring represents one active limit and shows **remaining allowance**. Plans with both weekly and 5-hour windows draw concentric rings. A ring keeps its plan's color. When a window crosses your alert threshold, its number turns red with a warning sign, and a line on the card says whether the plan lasts until its reset.
 
 - Click a ring or row to choose which reset timer the bottom bar tracks.
 - Drag rows to reorder priority — the top limit drives the big readout and primary ring.
@@ -214,7 +214,7 @@ The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-y
 ### More Native Details
 
 - **Multiple accounts per provider** — BurnRings detects common separate Codex homes. On Mac, rename and reorder individual cards under **Display → Card order**. You can also specify CLI folders or API keys ([guide](docs/configuration.md#several-accounts-of-one-source)).
-- **Desktop Widgets & Menu Bar Popover** — small, medium, and large macOS widgets plus optional menu bar icons.
+- **Desktop Widgets & Menu Bar Popover** — small, medium, and large macOS widgets with rings and provider marks, plus optional menu bar icons.
 - **Eight Languages** — English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Arabic (full RTL), Spanish, and French.
 - **Per-Source Collection Methods** — Local-only passive reads, active account queries, or local-first with refresh on staleness ([guide](apps/macos-menu-bar/README.md#choose-a-quota-method)).
 - **One-Click Updates** — get notified when a new GitHub Release drops, install with one click, auto-update, or stay manual-only. Self-built copies never self-replace.

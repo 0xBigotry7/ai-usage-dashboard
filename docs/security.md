@@ -125,7 +125,9 @@ policy can use configured vendor endpoints. See [configuration](configuration.md
   saved on `/muse` only from that page's own form, and `/api/sources`, which
   names local paths, accepts no web page at all.
 - The desktop widget runs in the App Sandbox. It reads only `/api/widget`, which
-  carries names, percentages, reset times, and the display language.
+  carries plan names and tiers, percentages, reset times, pay-as-you-go
+  balances, and the display language. It names no account beyond the alias you
+  gave it, and no paths.
 - In online modes the macOS app asks `api.github.com` for the project's latest release once a
   day, unless updates are set to **Only on request**. When GitHub refuses that
   request because too many came from the same address, the app reads the

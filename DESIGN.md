@@ -1,7 +1,7 @@
 # BurnRings design guide
 
 **Surface**  A native Mac utility and a compact web dashboard for watching subscriptions. Use quiet materials, legible type and the provider’s color for identity.
-**First glance**  The viewer should find the limiting allowance, the amount left and the next personal reset in three seconds.
+**First glance**  The viewer should find the limiting allowance, the amount left and the next personal reset in three seconds. A plan in order stays quiet: no dot, no badge, no green. What is said out loud is what needs a thought.
 **Interaction**  Select a ring or its row to focus its countdown. Compare the pace bead to the remaining arc. Keep the original deadline visible when an announcement is present.
 
 ## What the marks mean
@@ -12,15 +12,20 @@
 | Nested rings | Limits drawing on the same pool. The longest window starts on the outside. Separate pools get a smaller dial. On the web, the leading allowance and the window rows can use different layouts. |
 | Small contrasting bead | Share of time remaining in the current personal cycle. Compare the same rounded percentages as the visible numbers. Use an actual start and end when available. Flag a fallback month as approximate. Omit the bead for invalid or date-only intervals and respect the preference. |
 | Gold diamond | A qualifying, pending Codex weekly announcement earlier than the personal reset. The current code checks a score of at least 80 and at most 48 hours ahead, among other conditions. Use `ResetPeriod.swift` for eligibility and `ResetMatch.swift` for recovery. Keep the personal timer independent. Historical odds alone never earn a diamond. |
-| Alert color | Use danger for little allowance left, amber for announcements or a recoverable warning. Pair color with numbers, wording or a shape. |
+| Ring color | A ring keeps its provider’s one color in every state, also when it is low or used up. Color says whose allowance it is, length says how much is left. Never color a ring by its level and never give one provider two colors. An old reading dims its ring. This holds for the Mac window, popover, notch and desktop widget. The web dashboard still colors by level until its cards are redrawn. |
+| Alert color | At the alert line the number turns danger red and a filled triangle stands beside it (`LowMark`). Amber is for announcements, a limit spent too fast, an old reading or a recoverable warning. Pair color with numbers, wording or a shape. |
+| Pace line | One line under the reset bar says what the arc and bead show: keeping pace, runs out ≈ 2 days early, at the alert line, or used up with the time it is back. It speaks for the plan’s tightest limit and names it when that is not the first row. An old reading says its age there instead. One sentence about the tightest plan of all may stand beside the app’s name in the notch, only while there is something to say. A limit on one model or allowance is named as such: a plan whose Fable share is gone is not used up. |
+| Unlabeled controls | The reset bar and the arrow have no word before them. Their meaning is in the tooltip and the accessibility label. The small dots at the foot of a card switch the arrangement of its rings and stay wherever a card has more than one. |
 | Time and account | Preserve the reading’s own update time during retries. Distinguish accounts even when their plan and logo match. A fresh weekly reading cannot refresh an older five-hour window. |
 | Tokens and money | Keep observed log counts, official API records, quota estimates and balances separate. Indicate the period, timezone, currency and pricing coverage for a value estimate. |
 
-Canonical implementation locations are `collector/gauge.mjs`, `collector/billing-cycle.mjs`, `lib/quota-pace.ts` and the Mac files `GaugeModel.swift`, `GaugeViews.swift`, `QuotaPace.swift` and `GaugeInspection.swift`. Mac sources live under `apps/macos-menu-bar/Sources/UsageMenuBar/`. Reuse the provider and window IDs in those models. Account names are for display only.
+Canonical implementation locations are `collector/gauge.mjs`, `collector/billing-cycle.mjs`, `lib/quota-pace.ts` and the Mac files `GaugeModel.swift`, `GaugeViews.swift`, `QuotaPace.swift`, `LimitPace.swift` and `GaugeInspection.swift`. Mac sources live under `apps/macos-menu-bar/Sources/UsageMenuBar/`. Reuse the provider and window IDs in those models. Account names are for display only.
 
 ## Layout and visual tokens
 
 - Mac window, menu popover and notch share the card’s meaning. Use the existing card and gauge components. At narrow widths collapse navigation before losing the percentage, reset or account suffix. Test 680 and 1160 pt. Include a populated and an exhausted plan.
+- The Mac sidebar opens with the app’s mark and name. Names and icons are grey, the open page is the one line in full strength and lies on a plate, and only a provider’s mark takes a color, under the pointer or when open. A plan with a low limit has the triangle, an old reading the clock, and the number is red only when it is its own limit that is low. Never drop a page or the round update button to make it calmer.
+- Desktop widgets show one plan (small) or a list of three or six (medium, large), those that need a look first. With a single plan, medium shows it as small does and names its other limits beside the rings. A list row has the ring around the provider’s mark. The system can take all color away, so every state also has a sign or a sentence. Keep the kind identifier `AIUsageQuotaPools`: changing it removes widgets people have placed. Shorten a line by leaving out a whole part, never half a number.
 - Web overview uses `app/globals.css`. Existing dark colors include background `#0b0d10`, panel `#15181d`, foreground `#f4f1e8`, secondary `#8f96a0`, good `#7bf1a8`, warning `#f4ca71` and danger `#f58f83`. Use the existing variables. BurnBoard report and Atlas have their own light/dark variables in `collector/league/style.css` and `collector/league/atlas/atlas.css`.
 - Use system fonts and tabular figures. Allow growth for Arabic and German-length labels. Align columns by unit. Test Arabic direction, Chinese line breaking and English truncation. Keep icon-only controls named for accessibility.
 - Keyboard focus must survive refresh and remain visible. Escape should restore focus to the opener. Respect Reduce Motion and stop timed changes while the user is inspecting a card. Animate a state change once. Avoid idle motion behind numerical comparisons.
@@ -49,7 +54,7 @@ Canonical implementation locations are `collector/gauge.mjs`, `collector/billing
 
 ## Before a visual change ships
 
-Use synthetic fixtures only. Check empty, trouble, full and multiple-account states. Capture light, dark and narrow Mac views, both web viewports and both kiosk sizes. Check the quota threshold, pace preference, timer, focus, keyboard and reduced motion. Click every BurnBoard tab, open the scan sheet and download each PNG. Inspect the console and the rendered image. Include the exact fixture, reproduction command and screenshot in the PR. The regression checks described here are acceptance targets, not a claim that CI already enforces them.
+Use synthetic fixtures only. Check empty, trouble, full and multiple-account states. Capture light, dark and narrow Mac views, both web viewports and both kiosk sizes. `node scripts/render-widget.mjs <folder>` draws the desktop widget in every size, state and look. Check the quota threshold, pace preference, timer, focus, keyboard and reduced motion. Click every BurnBoard tab, open the scan sheet and download each PNG. Inspect the console and the rendered image. Include the exact fixture, reproduction command and screenshot in the PR. The regression checks described here are acceptance targets, not a claim that CI already enforces them.
 
 ## BurnBoard medals
 

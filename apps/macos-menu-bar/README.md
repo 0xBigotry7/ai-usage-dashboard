@@ -75,15 +75,29 @@ closed. `--uninstall` removes the app and that Node.js, and `--uninstall
 
 A card draws every limit that can stop your work as a ring, filled by what is
 left. Limits on one allowance sit inside each other, the longest outermost. A
-second allowance in the same plan, such as Claude models in Antigravity, gets
-a smaller dial. Rings keep the source's colour until a limit reaches the
-**Alert at** line, then turn red. A dot on the ring marks the share that would
-remain at an even pace. Hover over the ring to compare, or hide the dots under
-**Settings › Display › Show time markers on quota rings**. A gold diamond marks
-a Codex full reset announcement scoring at least 80% when its deadline falls
-within the next 48 hours and before this account's weekly reset. A historical
-probability alone cannot trigger it. The marker clears when the announcement
-expires, its deadline passes or this account's early recovery is confirmed.
+second allowance in the same plan, such as Claude models in Antigravity, gets a
+smaller dial. Rings keep the source's colour whatever is left. When a limit
+reaches the **Alert at** line, its number turns red and gets a warning sign. A
+dot on the ring marks the share that would remain at an even pace. Hover over
+the ring to compare, or hide the dots under **Settings › Display › Show time
+markers on quota rings**. A gold diamond marks a Codex full reset announcement
+scoring at least 80% when its deadline falls within the next 48 hours and
+before this account's weekly reset. A historical probability alone cannot
+trigger it. The marker clears when the announcement expires, its deadline
+passes or this account's early recovery is confirmed.
+
+The line under the reset bar goes by the plan's tightest limit and by how fast
+it was spent so far:
+
+| It says | When |
+| --- | --- |
+| Keeping pace | The limit lasts until its reset. |
+| Burning fast, or Runs out ≈ 2 days early | It was spent clearly faster than its window passes. The estimate needs a tenth of the window to go by, or a limit that is already low. |
+| At the alert line | Little is left, though it may well last. |
+| Used up · back in 3d | Nothing is left until the reset. |
+| Last reading, with its time | The reading is too old to say. Its numbers are grey. |
+
+Below it is what was used today. A plan in order has no status dot.
 
 | To | Do this |
 | --- | --- |
@@ -147,6 +161,11 @@ without, under **Settings › Display › Menu Bar & Notch**. Both are off to be
 With several screens connected, the panel stays on the one with the notch and
 opens on another when the pointer is pushed against the middle of its top
 edge.
+
+The open panel has its name in the top left corner. Beside it stands one
+sentence about the plan that needs a thought most, such as "Codex runs out 5
+days early · 9% left", and nothing while every plan is in order. With more
+plans than fit, a count such as 1–5 / 6 says which cards are in view.
 
 **Size** scales the panel; the window always keeps its own size. In light mode
 the open panel keeps only a strip as high as the notch black and lays the
@@ -266,15 +285,24 @@ language has an entry the others don't.
 3. Drag a small, medium, or large widget onto the desktop. Use its system
    context menu to resize or remove it.
 
-Small shows the connected quota pool with the least remaining allowance,
-prioritizing fresh readings, and its reset time when available. Medium and
-large show up to three and six pools. Click a pool to open its details in a
-small window of its own, with its product readings where available. WidgetKit schedules updates
-and may defer the requested 15-minute refresh. While the collector is stopped
-the widget keeps its last reading, marked with a clock, and leaves out limits
-that have been renewed since. Pay-as-you-go balances have no percentage and are
-not shown. Switching **Desktop widget readings** off hides readings on the
-next system reload. Placement and removal belong to macOS.
+Small shows the plan that needs a look first: its rings, what is left of its
+tightest limit, how that limit is doing and when it is renewed. Medium and
+large list up to three and six plans in the same order, each with a ring around
+its provider's mark, under a sentence about the first one. Plans that are used
+up or low come first, old readings last. Large also has the plans' other limits
+and up to three pay-as-you-go balances. Click a plan to open its details in a
+small window of its own, with its product readings where available.
+
+The widget calls a limit low at 20% left. The app's **Alert at** setting is out
+of its reach. In the background macOS can draw widgets in a single colour; the
+warning sign, the clock and the words say the same there.
+
+WidgetKit schedules updates and may defer the requested 15-minute refresh.
+Between two readings the widget moves its countdowns on by itself. While the
+collector is stopped, or takes its first readings after a start, the widget
+keeps its last reading, marked with a clock, and leaves out limits that have
+been renewed since. Switching **Desktop widget readings** off hides readings on
+the next system reload. Placement and removal belong to macOS.
 
 The widget speaks the language chosen in the app, or the system's while the
 app follows it. Its description in the widget gallery is shown by macOS, which
@@ -555,6 +583,10 @@ pointer is put back at the end, and so are the preferences a script changed,
 by the next run if this one was killed. Under a script the Display settings
 answer, which a demo opened by hand keeps disabled with the rest: the other
 groups hold the Mac's own settings and stay disabled.
+
+`node scripts/render-widget.mjs /tmp/widget zh-Hans` draws the desktop widget in
+every size and state, light, dark and in one colour. Its frame and its one
+colour come from the script and only resemble what macOS does.
 
 The capture script draws the app's pictures in `docs/images`, in English and
 Simplified Chinese, from the app's own demo; `league-cards.png` is the one
