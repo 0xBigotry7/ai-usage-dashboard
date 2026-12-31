@@ -107,6 +107,7 @@ the version links below resolve once their tags are pushed.
   sign-in was refused. Operators need to deploy the Worker for this.
 - In a narrow window, everything below the live burn rate on Overview kept
   moving up and down by a few points.
+- In Arabic, the app's mark in the sign-in and welcome windows was mirrored.
 
 ## [1.4.1] - 2026-12-31
 

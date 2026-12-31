@@ -960,8 +960,8 @@ struct CloudSyncSettingsView: View {
             text.append(tr("Automatic publishing to BurnBoard has to be turned on again."))
         }
         if mode != .cloudSync { text.append(tr("Signing in changes the network mode from %@ to Cloud Sync.", mode.shortTitle)) }
-        return summaryRow(status.signInExpired ? tr("Your sign-in has expired") : tr("Not connected"),
-                          text.joined(separator: " "),
+        return summaryRow(status.signInExpired ? tr("Your BurnRings sign-in has expired") : tr("Not connected"),
+                          sentences(text),
                           button: status.signInExpired ? tr("Sign in again") : tr("Connect account…"), dark: dark) {
             client.errorMessage = nil
             client.infoMessage = nil
@@ -975,11 +975,16 @@ struct CloudSyncSettingsView: View {
     }
 
     private var suspendedRowText: String {
-        var text = tr("You are still signed in. Resuming changes the network mode to Cloud Sync.")
+        var text = [tr("You are still signed in. Resuming changes the network mode to Cloud Sync.")]
         if !isDemo, CircleBackground.waitsForCloud() {
-            text += " " + tr("Automatic updates to your private circles resume too.")
+            text.append(tr("Automatic updates to your private circles resume too."))
         }
-        return text
+        return sentences(text)
+    }
+
+    // Chinese and Japanese put no space between them.
+    private func sentences(_ list: [String]) -> String {
+        list.joined(separator: [.simplifiedChinese, .traditionalChinese, .japanese].contains(AppLanguage.current) ? "" : " ")
     }
 
     private func summaryRow(_ title: String, _ text: String, button: String, dark: Bool,

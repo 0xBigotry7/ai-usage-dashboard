@@ -116,7 +116,7 @@ struct SignInExpiredBanner: View {
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tr("Your sign-in has expired"))
+                Text(tr("Your BurnRings sign-in has expired"))
                     .font(.system(size: 12.5, weight: .semibold))
                 Text(tr("The rings and usage of your other Macs are back as soon as you sign in again."))
                     .font(.system(size: 11))
