@@ -70,6 +70,7 @@ function verifyApp(directory, version, runtime, brands) {
     "MacOS/UsageMenuBar", "Resources/AppIcon.icns", "Resources/en.lproj/InfoPlist.strings", "Info.plist",
     "_CodeSignature/CodeResources",
     widget + "MacOS/QuotaWidget", widget + "Info.plist", widget + "_CodeSignature/CodeResources",
+    ...brands.map(file => widget + "Resources/" + file),
     ...resources.map(file => "Resources/" + file),
   ].map(name => app + name));
   for (const name of files) {
@@ -80,7 +81,8 @@ function verifyApp(directory, version, runtime, brands) {
   }
   for (const file of resources) {
     const source = file.startsWith("brands/") ? join(directory, "public", file) : join(directory, file);
-    if (!read("Resources/" + file).equals(readFileSync(source))) {
+    const copies = ["Resources/" + file, ...(brands.includes(file) ? [widget + "Resources/" + file] : [])];
+    if (!copies.every(copy => read(copy).equals(readFileSync(source)))) {
       throw new Error(`Outdated ${file} in ${zipPath}. Run npm run prebuilt:menubar`);
     }
   }

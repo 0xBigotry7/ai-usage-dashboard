@@ -50,13 +50,17 @@ final class LocalizationTests: XCTestCase {
     // The widget is built by a script, outside this package, so nothing else
     // here would notice a wording of its own that nobody translated.
     func testTheWidgetsWordsAreTranslated() throws {
-        let source = URL(fileURLWithPath: #filePath)
+        let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("macos-widget/UsageWidget.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
-        let words = text.matches(of: /tr\("([^"]+)"/).map { String($0.output.1) }
-        XCTAssertGreaterThan(words.count, 5)
-        for word in words { XCTAssertNotNil(simplifiedChineseWords[word], word) }
+            .appendingPathComponent("macos-widget")
+        let words = try ["UsageWidget.swift", "WidgetBoard.swift"].flatMap { file in
+            try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
+                .matches(of: /\btr\("([^"]+)"/).map { String($0.output.1) }
+        }
+        XCTAssertGreaterThan(words.count, 15)
+        for word in words {
+            for (language, table) in tables { XCTAssertNotNil(table[word], "\(language.rawValue): \(word)") }
+        }
     }
 
     // These texts come from a file the collector shares, so no `tr("…")` in the

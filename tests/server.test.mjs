@@ -395,9 +395,12 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
   for (let i = 0; i < 3; i++) {
     assert.equal(JSON.parse((await ask("/api/usage")).text).collector.initializing, true);
   }
+  // The widget asks rarely, so it is told that this is not all there is.
+  assert.equal(JSON.parse((await ask("/api/widget")).text).initializing, true);
   await writeFile(go, "");
   assert.deepEqual(await shown(2), ["muse", "antigravity"]);
   assert.ok(!JSON.parse((await ask("/api/usage")).text).collector.initializing);
+  assert.ok(!("initializing" in JSON.parse((await ask("/api/widget")).text)));
   assert.equal((await readFile(attempts, "utf8")).trim(), "run");
 });
 
