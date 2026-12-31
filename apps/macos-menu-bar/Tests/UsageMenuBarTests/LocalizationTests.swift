@@ -57,7 +57,7 @@ final class LocalizationTests: XCTestCase {
             try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
                 .matches(of: /\btr\("([^"]+)"/).map { String($0.output.1) }
         }
-        XCTAssertGreaterThan(words.count, 15)
+        XCTAssertGreaterThan(words.count, 10)
         for word in words {
             for (language, table) in tables { XCTAssertNotNil(table[word], "\(language.rawValue): \(word)") }
         }

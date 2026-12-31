@@ -43,6 +43,12 @@ private func widgetReset(_ value: String?, dayOnly: Bool) -> Date? {
 }
 
 struct WidgetPool: Decodable, Identifiable, Equatable {
+    // How long a reading counts that was good when the collector gave it.
+    // WidgetKit lets a widget ask again after 15 to 60 minutes, while most
+    // readings are old after ten: by that rule alone every plan would look old
+    // between two answers, with nothing wrong.
+    static let patience: TimeInterval = 5_400
+
     let id: String
     let name: String
     var plan: String?
@@ -51,7 +57,8 @@ struct WidgetPool: Decodable, Identifiable, Equatable {
     let reset: String?
     let dayOnly: Bool
     var stale: Bool
-    // When the reading turns stale by age or its date-only quota ends.
+    // When the collector calls the reading old: by its age, or once a quota
+    // that only knows its last day is over.
     var staleAt: String?
     var readAt: String?
     var limits: [WidgetLimit]?
@@ -60,11 +67,18 @@ struct WidgetPool: Decodable, Identifiable, Equatable {
     var staleDate: Date? { UsageTimestamp.parse(staleAt) }
     var readDate: Date? { UsageTimestamp.parse(readAt) }
 
+    // When a reading given at `answered` turns old here; nil for one that is
+    // old already, and for one that never is.
+    func turnsOld(given answered: Date?) -> Date? {
+        guard !stale, let staleDate else { return nil }
+        return answered.map { max(staleDate, $0.addingTimeInterval(Self.patience)) } ?? staleDate
+    }
+
     // The plan as it is at `date`: a limit renewed by then is left out, and a
     // plan with none left is gone. A reading grows old by itself.
-    func at(_ date: Date) -> WidgetPool? {
+    func at(_ date: Date, given answered: Date?) -> WidgetPool? {
         var pool = self
-        if let staleDate, staleDate <= date { pool.stale = true }
+        if let old = turnsOld(given: answered), old <= date { pool.stale = true }
         if let limits, !limits.isEmpty {
             pool.limits = limits.filter { $0.resetDate.map { $0 > date } ?? true }
             return pool.limits?.isEmpty == true ? nil : pool
@@ -72,8 +86,8 @@ struct WidgetPool: Decodable, Identifiable, Equatable {
         return expiry.map { $0 > date } ?? true ? pool : nil
     }
 
-    var changes: [Date] {
-        [expiry, stale ? nil : staleDate].compactMap { $0 } + (limits ?? []).compactMap(\.resetDate)
+    func changes(given answered: Date?) -> [Date] {
+        [expiry, turnsOld(given: answered)].compactMap { $0 } + (limits ?? []).compactMap(\.resetDate)
     }
 }
 
@@ -112,8 +126,10 @@ struct WidgetPlan: Identifiable {
 
     var id: String { pool.id }
     var stale: Bool { pool.stale }
-    // Low and out are said of a reading that still counts.
-    var state: LimitState { stale ? .steady : pace.state }
+    // Said of an old reading as well. Until its reset a limit only runs down,
+    // so one that was low, used up or spent too fast is no better now. Only
+    // that all is well can't be said of it any more.
+    var state: LimitState { pace.state }
 
     init(_ pool: WidgetPool, at date: Date) {
         let limits = pool.limits.flatMap { $0.isEmpty ? nil : $0 }
@@ -144,12 +160,11 @@ struct WidgetReading {
     var connected: Int?
     var balances: [WidgetBalance] = []
 
-    // The plans at `date`, those that need a look first. An old reading comes
-    // last: what it says may no longer be so.
+    // The plans at `date`, those that need a look first, whatever their age:
+    // see `WidgetPlan.state`. Of the others the old readings come last.
     var plans: [WidgetPlan] {
-        pools.compactMap { $0.at(date) }.map { WidgetPlan($0, at: date) }.sorted { left, right in
-            if left.stale != right.stale { return right.stale }
-            if left.stale { return left.lead.remaining < right.lead.remaining }
+        pools.compactMap { $0.at(date, given: answered) }.map { WidgetPlan($0, at: date) }.sorted { left, right in
+            if left.state == .steady, right.state == .steady, left.stale != right.stale { return right.stale }
             if left.pace.isTighter(than: right.pace) { return true }
             if right.pace.isTighter(than: left.pace) { return false }
             return left.id < right.id
@@ -157,13 +172,105 @@ struct WidgetReading {
     }
 
     // The moments at which to draw the widget again without asking anyone.
-    // WidgetKit may put the next fetch off for hours, while a countdown and a
-    // pace keep moving: every quarter of an hour at first, then every hour,
-    // and whenever a limit is renewed or a reading turns old.
+    // WidgetKit may put the next fetch off for hours, while a countdown, an
+    // age and a pace keep moving: every five minutes for the first half hour,
+    // by quarters of an hour for two, then by the hour, and whenever a limit
+    // is renewed or a reading turns old. Never less than five minutes apart,
+    // which WidgetKit asks for: what comes sooner is drawn together, late
+    // rather than early, since a limit must not look renewed before it is.
     func moments(until end: TimeInterval = 86_400) -> [Date] {
-        var steps = stride(from: 900.0, through: 7_200, by: 900).map { date.addingTimeInterval($0) }
-        steps += stride(from: 10_800.0, through: end, by: 3_600).map { date.addingTimeInterval($0) }
-        return Set(steps + pools.flatMap(\.changes).filter { $0 > date }).sorted()
+        var changes: [Date] = []
+        for change in Set(pools.flatMap { $0.changes(given: answered) }).sorted() where change > changes.last ?? date {
+            changes.append(max(change, (changes.last ?? date).addingTimeInterval(Self.apart)))
+        }
+        let steps = [stride(from: Self.apart, through: 1_800, by: Self.apart), stride(from: 2_700, through: 7_200, by: 900),
+                     stride(from: 10_800, through: end, by: 3_600)].joined().map { date.addingTimeInterval($0) }
+        return (changes + steps.filter { step in changes.allSatisfy { abs($0.timeIntervalSince(step)) >= Self.apart } }).sorted()
+    }
+
+    static let apart: TimeInterval = 300
+
+    // Whether a plan's line in a list says how old its reading is. With the
+    // collector away the line over the list says it for all, but for those
+    // that were old already when it gave its last answer.
+    func dates(_ plan: WidgetPlan) -> Bool {
+        guard plan.stale, offline else { return plan.stale }
+        guard let answered, let old = plan.pool.staleDate else { return false }
+        return old <= answered
+    }
+
+    // The line over a list: the plan it opens with, if that needs a thought.
+    // That all is well is said only when every plan was read lately and lasts
+    // until its reset.
+    var heading: WidgetHeading? {
+        let plans = plans
+        guard let first = plans.first else { return nil }
+        if first.pace.isNews {
+            // Under a long name the bare line has to do: the first row is the
+            // plan. Its own reading is what the words go by.
+            return WidgetHeading(words: first.pace.sentences(about: first.pool.name, part: first.lead.part) + [first.pace.line],
+                                 marked: first.state.marked, old: first.stale,
+                                 time: first.stale ? first.pool.readDate ?? (offline ? answered : nil) : answered)
+        }
+        // The collector's answer dates the list only while it is away. An
+        // answer of just now can be all old readings, and then they do.
+        if offline || plans.allSatisfy(\.stale) {
+            return WidgetHeading(words: [tr("Last reading")], old: true,
+                                 time: offline ? answered : plans.compactMap(\.pool.readDate).max())
+        }
+        let calm = plans.allSatisfy { !$0.stale && $0.state == .steady }
+        return WidgetHeading(words: [calm ? tr("All on pace") : tr("Quota remaining")], old: false, time: answered)
+    }
+}
+
+struct WidgetHeading: Equatable {
+    // The longest wording first; the view takes the first that fits.
+    let words: [String]
+    // Whether they are about a plan that is low or used up.
+    var marked = false
+    // Whether they go by an old reading, and the time of what they go by. An
+    // old one gives its age beside them, any other the time of day.
+    let old: Bool
+    let time: Date?
+}
+
+// What a plan has to say, in words.
+extension WidgetPlan {
+    // How old its reading is.
+    func age(at date: Date) -> String {
+        guard let read = pool.readDate, read < date else { return tr("Last reading") }
+        return readingAge(date.timeIntervalSince(read))
+    }
+
+    // The lines under the number of a plan that stands alone: how it is doing,
+    // when it is renewed and, of an old reading, how old it is. That comes
+    // first where it was in order, for nobody knows whether it still is.
+    func lines(at date: Date) -> [String] {
+        let steady = state == .steady
+        let doing = state == .out ? tr("Used up") : steady && (stale || !pace.measured) ? "" : pace.line
+        let age = stale ? age(at: date) : ""
+        return (steady ? [age, doing, resetLine(at: date)] : [doing, resetLine(at: date), age]).filter { !$0.isEmpty }
+    }
+
+    func resetLine(at date: Date) -> String {
+        guard let reset = lead.resetDate else { return lead.remaining >= 99.5 ? "" : tr("Reset time unavailable") }
+        // Only the day is known: name it, and count nothing down.
+        if lead.dayOnly { return tr("Resets %@", day(before: reset)) }
+        let left = localizedShortDuration(reset.timeIntervalSince(date))
+        return state == .out ? tr("Back in %@", left) : tr("Resets in %@", left)
+    }
+
+    // The same as short as it goes, for a column under a number.
+    func resetIn(at date: Date) -> String? {
+        guard let reset = lead.resetDate, reset > date else { return nil }
+        return lead.dayOnly ? day(before: reset) : localizedShortDuration(reset.timeIntervalSince(date))
+    }
+
+    // A limit that only knows the day of its reset counts until that day is
+    // over; its date is the day itself.
+    private func day(before end: Date) -> String {
+        (Calendar.current.date(byAdding: .day, value: -1, to: end) ?? end)
+            .formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale))
     }
 }
 

@@ -825,6 +825,26 @@ test("collector /api/cost and /api/subscriptions auto-infer payback with zero ma
   }
 });
 
+// The palette's first color is drawn on dark cards, the second on white ones.
+test("no brand color fades into the card it is drawn on", async () => {
+  const palette = JSON.parse(
+    await readFile(new URL("../public/brands/palette.json", import.meta.url), "utf8"),
+  );
+  const light = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (one, other) => {
+    const [lighter, darker] = [light(one), light(other)].sort((a, b) => b - a);
+    return (lighter + 0.05) / (darker + 0.05);
+  };
+  // Its adapter's own color is made for dark cards only.
+  assert.ok(palette["github-copilot"]);
+  for (const [id, [onDark, onWhite]] of Object.entries(palette)) {
+    assert.ok(contrast(onDark, "#1E1E1E") > 2.5, `${id} on a dark card`);
+    assert.ok(contrast(onWhite, "#FFFFFF") > 2.5, `${id} on a white card`);
+  }
+});
+
 test("palette.json and MIT third-party notices cover all Wave 2 providers and upstream projects", async () => {
   const palette = JSON.parse(
     await readFile(new URL("../public/brands/palette.json", import.meta.url), "utf8"),

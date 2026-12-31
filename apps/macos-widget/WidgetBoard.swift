@@ -3,13 +3,14 @@ import SwiftUI
 import WidgetKit
 
 // The widget's three sizes. Small is the plan that needs a look first; medium
-// and large are lists, one plan to a line. A single plan is no list: medium
-// shows it as small does. The layout is the same in every state, so nothing
-// jumps when a reading comes in.
+// and large are lists, one plan to a line. Where a list would be mostly empty
+// they show their plans as small does: a single one, and two in a large. The
+// layout is the same in every state, so nothing jumps when a reading comes in.
 //
 // A widget on the desktop loses its colours while a window is in front, and
 // the user can choose a single tint for all of them. So a low plan has a sign
-// and a sentence besides its red number, and an old one has a clock.
+// and a sentence besides its red number, and an old reading has a clock and
+// its age. A plan can be both: see `WidgetPlan.state`.
 
 enum WidgetSize {
     case small, medium, large
@@ -51,13 +52,20 @@ struct WidgetBoard: View {
 
     var body: some View {
         let plans = reading.enabled ? reading.plans : []
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
             if plans.isEmpty {
                 WidgetEmpty(reading: reading, size: size)
-            } else if size == .small || size == .medium && plans.count == 1 {
-                WidgetOne(plan: plans[0], date: reading.date, wide: size != .small)
+            } else if size == .small || plans.count == 1 {
+                WidgetOne(plan: plans[0], date: reading.date, size: size)
+            } else if size == .large, plans.count == 2 {
+                WidgetLink(plan: plans[0]) { WidgetOne(plan: plans[0], date: reading.date, size: .medium) }
+                Divider().padding(.vertical, 12)
+                WidgetLink(plan: plans[1]) { WidgetOne(plan: plans[1], date: reading.date, size: .medium) }
             } else {
                 WidgetList(reading: reading, plans: plans, size: size)
+            }
+            if size == .large, !plans.isEmpty, !reading.balances.isEmpty {
+                WidgetBalances(balances: reading.balances).padding(.top, 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -66,71 +74,101 @@ struct WidgetBoard: View {
     }
 }
 
-// MARK: - Small
+// A part of the widget that opens its own plan's page.
+private struct WidgetLink<Content: View>: View {
+    let plan: WidgetPlan
+    @ViewBuilder let content: Content
+    @Environment(\.widgetLinks) private var links
+
+    var body: some View {
+        if links { Link(destination: WidgetBoard.page(plan)) { content } } else { content }
+    }
+}
+
+// MARK: - One plan
 
 private struct WidgetOne: View {
     let plan: WidgetPlan
     let date: Date
-    // Room to name the other limits, which small has only as rings.
-    let wide: Bool
+    let size: WidgetSize
 
     var body: some View {
+        // The dial and the number are twice as large in a large widget, and
+        // the words around them grow a little with them.
+        let scale: CGFloat = size == .large ? 2 : 1
+        // Three digits beside the rings of a small widget are a little smaller.
+        let figure: CGFloat = size == .small && plan.lead.remaining >= 99.5 ? 30 : 34
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                WidgetLogo(plan: plan, size: 20)
+                WidgetLogo(plan: plan, size: type(20))
                 // The tier is the first thing to go when the name needs the
                 // room, then the provider, whose mark stands beside it.
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         title(cardShortName(plan.pool.name))
                         if let tier = plan.pool.plan, !tier.isEmpty {
-                            Text(tier).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(tier).font(.system(size: type(11))).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     title(cardShortName(plan.pool.name))
                     title(plan.pool.name.range(of: " · ").map { String(plan.pool.name[$0.upperBound...]) } ?? cardShortName(plan.pool.name))
                 }
                 Spacer(minLength: 0)
-                WidgetSign(plan: plan, size: 12)
+                WidgetSign(plan: plan, size: type(12))
             }
             Spacer(minLength: 4)
-            HStack(alignment: .center, spacing: 4) {
+            // The words may reach under the round of the rings.
+            HStack(alignment: .center, spacing: 0) {
                 VStack(alignment: .leading, spacing: 1) {
-                    WidgetPercent(plan: plan, size: 34)
+                    WidgetPercent(plan: plan, size: figure * scale)
                     // Set sizes, not a scale: a line that may shrink is drawn
                     // small here even where it has the room.
                     ViewThatFits(in: .horizontal) {
                         Text(plan.lead.left)
+                        Text(plan.lead.leftInShort)
                         Text(plan.lead.name)
                         Text(plan.lead.name).font(.system(size: 10))
                         Text(plan.lead.shortName)
                     }
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: type(11))).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if wide {
-                    VStack(alignment: .trailing, spacing: 3) {
-                        ForEach(Array(plan.others.prefix(3).enumerated()), id: \.offset) { _, limit in
-                            Text(phrases([plan.short(limit)])).lineLimit(1)
-                        }
-                    }
-                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
-                    .padding(.trailing, 10)
-                }
-                WidgetRings(plan: plan, side: 56, line: 7.25, gap: 2)
+                // Room to name the other limits, which small has only as rings.
+                if size == .medium { others.padding(.trailing, 14) }
+                WidgetRings(plan: plan, side: 56 * scale, line: 7.25 * scale, gap: 2 * scale)
             }
             Spacer(minLength: 4)
-            Text(plan.line(at: date)).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(WidgetInk.line(plan)).lineLimit(1).minimumScaleFactor(0.75)
-            Text(plan.resetLine(at: date)).font(.system(size: 11)).foregroundStyle(.secondary)
-                .lineLimit(1).minimumScaleFactor(0.75)
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(plan.lines(at: date).enumerated()), id: \.offset) { index, line in
+                        Text(line).font(.system(size: type(index == 0 ? 12 : 11), weight: index == 0 ? .semibold : .regular))
+                            .foregroundStyle(WidgetTone(tone: index == 0 ? plan.tone : .quiet))
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                }
+                if size == .large {
+                    Spacer(minLength: 0)
+                    others.fixedSize()
+                }
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(plan.spoken(at: date))
     }
 
+    private func type(_ points: CGFloat) -> CGFloat { size == .large ? points * 1.3 : points }
+
     private func title(_ words: String) -> some View {
-        Text(words).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+        Text(words).font(.system(size: type(13), weight: .semibold)).lineLimit(1)
+    }
+
+    private var others: some View {
+        VStack(alignment: .trailing, spacing: size == .large ? 1 : 3) {
+            ForEach(Array(plan.others.prefix(3).enumerated()), id: \.offset) { _, limit in
+                Text(phrases([plan.short(limit)])).lineLimit(1)
+            }
+        }
+        .font(.system(size: type(11))).monospacedDigit().foregroundStyle(.secondary)
     }
 }
 
@@ -140,68 +178,70 @@ private struct WidgetList: View {
     let reading: WidgetReading
     let plans: [WidgetPlan]
     let size: WidgetSize
-    @Environment(\.widgetLinks) private var links
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.frame(height: 20, alignment: .top)
             ForEach(plans.prefix(size.lines)) { plan in
-                let line = WidgetLine(plan: plan, date: reading.date, tall: size == .large, dated: !reading.offline)
-                Group {
-                    if links { Link(destination: WidgetBoard.page(plan)) { line } } else { line }
+                WidgetLink(plan: plan) {
+                    WidgetLine(plan: plan, date: reading.date, tall: size == .large, dated: reading.dates(plan))
                 }
                 .frame(maxHeight: size == .large ? 50 : .infinity)
             }
-            if size == .large {
-                Spacer(minLength: 0)
-                if !reading.balances.isEmpty { balances }
-            }
+            if size == .large { Spacer(minLength: 0) }
         }
         .padding(.bottom, size == .large ? 0 : -3)
     }
 
-    // The plan the list opens with, if it needs a thought. That all is well is
-    // said only when every plan was read lately and lasts until its reset.
-    private var header: some View {
-        let first = plans[0]
-        let old = reading.offline || first.stale
-        let news = !old && first.pace.isNews
-        let calm = plans.allSatisfy { !$0.stale && $0.state == .steady }
-        // Under a long name the bare line has to do: the first row is the plan.
-        let words = old ? [tr("Last reading")]
-            : news ? first.pace.sentences(about: first.pool.name, part: first.lead.part) + [first.pace.line]
-            : [calm ? tr("All on pace") : tr("Quota remaining")]
-        return HStack(spacing: 5) {
-            if news { WidgetSign(plan: first, size: 11) }
+    @ViewBuilder private var header: some View {
+        if let heading = reading.heading {
+            // A plan is named even if the age of its reading then has no room:
+            // where its own line has that too, the clock alone will do.
+            let ages = heading.old && reading.dates(plans[0]) ? [true, false] : [true]
+            let forms = heading.words.flatMap { words in ages.map { (words: words, timed: $0) } }
             ViewThatFits(in: .horizontal) {
-                ForEach(words, id: \.self) { Text($0).minimumScaleFactor(0.8) }
+                ForEach(Array(forms.enumerated()), id: \.offset) { _, form in
+                    header(heading, form.words, timed: form.timed)
+                }
             }
-            .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-            Spacer(minLength: 6)
-            if let answered = reading.answered {
-                if old { Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary).accessibilityHidden(true) }
-                Text(answered.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func header(_ heading: WidgetHeading, _ words: String, timed: Bool) -> some View {
+        HStack(spacing: 5) {
+            if heading.marked { WidgetSign.low(11) }
+            Text(words).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if heading.old { WidgetSign.old(10) }
+            if timed, let time = heading.time {
+                Text(heading.old ? readingAge(reading.date.timeIntervalSince(time))
+                    : time.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)))
                     .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
             }
         }
-        .accessibilityElement(children: .combine)
     }
+}
 
-    // As many as fit, and by their marks alone before one is left out. An
-    // amount is never cut short.
-    private var balances: some View {
+// What is left of the pay-as-you-go sources, at the foot of a large widget: as
+// many as fit, and by their marks alone before one is left out. An amount is
+// never cut short.
+private struct WidgetBalances: View {
+    let balances: [WidgetBalance]
+
+    var body: some View {
         ViewThatFits(in: .horizontal) {
-            balances(3, named: true)
-            balances(3, named: false)
-            balances(2, named: false)
-            balances(1, named: false)
+            row(3, named: true)
+            row(3, named: false)
+            row(2, named: false)
+            row(1, named: false)
         }
         .font(.system(size: 11)).foregroundStyle(.secondary)
     }
 
-    private func balances(_ count: Int, named: Bool) -> some View {
+    private func row(_ count: Int, named: Bool) -> some View {
         HStack(spacing: 12) {
-            ForEach(reading.balances.prefix(count)) { balance in
+            ForEach(balances.prefix(count)) { balance in
                 let mark = WidgetLogo.image(balance.id)
                 HStack(spacing: 4) {
                     if let mark {
@@ -221,8 +261,7 @@ private struct WidgetLine: View {
     let plan: WidgetPlan
     let date: Date
     let tall: Bool
-    // Whether an old reading is dated here: with the collector away every one
-    // is, and the line at the top has said so.
+    // Whether the reading's age is said here (see `WidgetReading.dates`).
     let dated: Bool
 
     var body: some View {
@@ -235,7 +274,7 @@ private struct WidgetLine: View {
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 1) {
                 HStack(spacing: 5) {
-                    if dated || !plan.stale { WidgetSign(plan: plan, size: 11) }
+                    WidgetSign(plan: plan, size: 11, dated: dated)
                     WidgetPercent(plan: plan, size: tall ? 15 : 16)
                 }
                 if tall, let left = plan.resetIn(at: date) {
@@ -264,14 +303,16 @@ private struct WidgetLine: View {
     }
 
     // The caption in full, then shorter and shorter. What does not fit is left
-    // out whole: half a number is a wrong one.
+    // out whole: half a number is a wrong one. The limit's name is shortened
+    // before the words that say what the time beside it is.
     private var captions: [String] {
-        let old = plan.stale && dated
-        let first = old ? plan.line(at: date) : plan.lead.name
-        let others = plan.others.prefix(2).map(plan.short)
+        let first = dated ? plan.age(at: date) : plan.lead.name
+        let others = plan.others.prefix(2).map(plan.short), reset = plan.resetLine(at: date)
         let forms: [[String]] = tall ? (0...others.count).reversed().map { [first] + others.prefix($0) }
-            : old ? [[first]] : [[first, plan.resetLine(at: date)], [first, plan.resetIn(at: date) ?? ""], [first]]
-        return forms.map { phrases($0) }.filter { !$0.isEmpty }
+            : dated ? [[first, reset], [first]]
+            : [[first, reset], [plan.lead.shortName, reset], [first, plan.resetIn(at: date) ?? ""], [first]]
+        var seen: Set<String> = [""]
+        return forms.map { phrases($0) }.filter { seen.insert($0).inserted }
     }
 }
 
@@ -324,15 +365,11 @@ private struct WidgetEmpty: View {
 enum WidgetInk {
     static func alert(dark: Bool) -> Color { dark ? Color(hex: "#FF8A8A")! : Color(hex: "#A8211A")! }
     static func warning(dark: Bool) -> Color { dark ? Color(hex: "#FFB454")! : Color(hex: "#8F4A00")! }
-
-    @MainActor static func line(_ plan: WidgetPlan) -> some ShapeStyle {
-        WidgetTone(tone: plan.stale || plan.state == .fast ? .warning : plan.state.marked ? .alert : .plain)
-    }
 }
 
 // Text in the alert or warning colour where there are colours.
 struct WidgetTone: ShapeStyle {
-    enum Tone { case plain, alert, warning, old }
+    enum Tone { case plain, alert, warning, quiet }
     let tone: Tone
 
     func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
@@ -341,7 +378,7 @@ struct WidgetTone: ShapeStyle {
         return switch tone {
         case .alert where colours: AnyShapeStyle(WidgetInk.alert(dark: dark))
         case .warning where colours: AnyShapeStyle(WidgetInk.warning(dark: dark))
-        case .old: AnyShapeStyle(.secondary)
+        case .quiet: AnyShapeStyle(.secondary)
         default: AnyShapeStyle(.primary)
         }
     }
@@ -357,23 +394,33 @@ private struct WidgetPercent: View {
         let value = Text(verbatim: "\(Int(plan.lead.remaining.rounded()))").font(.system(size: size, weight: .bold)).kerning(large ? -0.8 : 0)
         let sign = Text(verbatim: percentSign).font(.system(size: large ? size * 0.5 : size, weight: large ? .semibold : .bold))
         Text("\(value)\(sign)").monospacedDigit()
-            .foregroundStyle(WidgetTone(tone: plan.stale ? .old : plan.state.marked ? .alert : .plain))
+            .foregroundStyle(WidgetTone(tone: plan.state.marked ? .alert : plan.stale ? .quiet : .plain))
             .lineLimit(1).fixedSize()
     }
 }
 
+// The clock of an old reading, the triangle of a low plan, or both.
 private struct WidgetSign: View {
     let plan: WidgetPlan
     let size: CGFloat
+    var dated = true
 
     var body: some View {
-        if plan.stale {
-            Image(systemName: "clock").font(.system(size: size, weight: .semibold))
-                .foregroundStyle(WidgetTone(tone: .warning)).accessibilityHidden(true)
-        } else if plan.state.marked {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: size, weight: .semibold))
-                .foregroundStyle(WidgetTone(tone: .alert)).accessibilityHidden(true)
+        let old = plan.stale && dated
+        if old || plan.state.marked {
+            HStack(spacing: 4) {
+                if old { Self.old(size) }
+                if plan.state.marked { Self.low(size) }
+            }
         }
+    }
+
+    static func old(_ size: CGFloat) -> some View { sign("clock", size, .warning) }
+    static func low(_ size: CGFloat) -> some View { sign("exclamationmark.triangle.fill", size, .alert) }
+
+    private static func sign(_ symbol: String, _ size: CGFloat, _ tone: WidgetTone.Tone) -> some View {
+        Image(systemName: symbol).font(.system(size: size, weight: .semibold))
+            .foregroundStyle(WidgetTone(tone: tone)).accessibilityHidden(true)
     }
 }
 
@@ -528,6 +575,9 @@ private extension WidgetLimit {
         default: return name
         }
     }
+
+    // The same where a language needs more room for it than there is.
+    var leftInShort: String { phrases([tr("Remaining"), shortName]) }
 }
 
 extension WidgetPlan {
@@ -535,32 +585,9 @@ extension WidgetPlan {
         BrandAssets.tint(id: pool.id, fallback: pool.accent ?? "", dark: dark)
     }
 
-    // How the plan is doing, or how old its reading is.
-    func line(at date: Date) -> String {
-        guard stale else { return pace.state == .out ? tr("Used up") : pace.measured || pace.state.marked ? pace.line : tr("Remaining") }
-        guard let read = pool.readDate, read < date else { return tr("Last reading") }
-        return tr("Read %@ ago", roughDuration(date.timeIntervalSince(read)))
-    }
-
-    func resetLine(at date: Date) -> String {
-        guard let reset = lead.resetDate else { return lead.remaining >= 99.5 ? "" : tr("Reset time unavailable") }
-        // Only the day is known: name it, and count nothing down.
-        if lead.dayOnly { return tr("Resets %@", day(before: reset)) }
-        let left = localizedShortDuration(reset.timeIntervalSince(date))
-        return !stale && pace.state == .out ? tr("Back in %@", left) : tr("Resets in %@", left)
-    }
-
-    // The same as short as it goes, for a column under a number.
-    func resetIn(at date: Date) -> String? {
-        guard let reset = lead.resetDate, reset > date else { return nil }
-        return lead.dayOnly ? day(before: reset) : localizedShortDuration(reset.timeIntervalSince(date))
-    }
-
-    // A limit that only knows the day of its reset counts until that day is
-    // over; its date is the day itself.
-    private func day(before end: Date) -> String {
-        (Calendar.current.date(byAdding: .day, value: -1, to: end) ?? end)
-            .formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale))
+    // The colour of the line that says how the plan is doing.
+    var tone: WidgetTone.Tone {
+        state.marked ? .alert : state == .fast || stale ? .warning : .plain
     }
 
     // Another of the plan's limits, beside the one that speaks for it: the
@@ -572,7 +599,7 @@ extension WidgetPlan {
     func spoken(at date: Date) -> String {
         let limits = [lead] + others
         return ([pool.name] + limits.map { ($0.name.isEmpty ? "" : $0.name + " ") + tr("%@ remaining", percent($0.remaining)) }
-            + [line(at: date), resetLine(at: date)]).filter { !$0.isEmpty }.joined(separator: ", ")
+            + lines(at: date)).joined(separator: ", ")
     }
 }
 

@@ -163,3 +163,6 @@ func roughDuration(_ seconds: Double) -> String {
     }
     return formatter.string(from: max(1, (seconds / unit).rounded()) * unit) ?? shortDuration(seconds)
 }
+
+// How old a reading is, said the same way on a card and in the widget.
+func readingAge(_ seconds: Double) -> String { tr("Read %@ ago", roughDuration(seconds)) }

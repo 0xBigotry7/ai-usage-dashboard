@@ -26,16 +26,32 @@ private enum Preview {
                    stale: hoursOld > 0, readAt: now.addingTimeInterval(-hoursOld * 3_600).formatted(.iso8601), limits: limits)
     }
 
+    // Besides the plain ones: `aged` has one low plan last read 40 minutes
+    // ago, `outage` a collector that has reached no provider since then, and
+    // `stale` and `away` a collector that has been gone for three hours. The
+    // third line has a single plan each, for the words of every kind of limit.
+    static let states = ["normal", "fast", "low", "out", "worst", "aged", "outage", "stale", "away", "two",
+                         "full", "month", "session", "part", "day", "one", "starting", "setup", "offline", "disabled"]
+
     static func reading(_ state: String) -> WidgetReading {
-        let codex: Double = ["fast": 34, "low": 18, "out": 0, "stale": 40][state] ?? 63
-        let old: Double = state == "stale" ? 3 : 0
+        let codex: Double = ["fast": 34, "low": 18, "out": 0, "aged": 5, "away": 5, "outage": 40, "stale": 40][state] ?? 63
+        let away = state == "stale" || state == "away"
+        let old: Double = away ? 3 : state == "outage" ? 0.67 : 0
         if state == "setup" { return WidgetReading(date: now, answered: now, connected: 0) }
         if state == "starting" { return WidgetReading(starting: true, date: now, answered: now, connected: 0) }
         if state == "disabled" { return WidgetReading(enabled: false, date: now, answered: now) }
         if state == "offline" { return WidgetReading(offline: true, date: now) }
         if state == "worst" { return worst }
+        let single: [String: WidgetPool] = [
+            "full": plan("codex", "OpenAI Codex", "Pro", [limit("This week", "Wk", 100, 167, 168), limit("This session", "5h", 100, 4.9, 5)]),
+            "month": plan("opencode-go", "OpenCode Go", "Go", [limit("This month", "Mo", 71, 288, 720)]),
+            "session": plan("kimi", "Kimi Code", "Allegretto", [limit("This week", "Wk", 82, 130, 168), limit("This session", "5h", 12, 3.5, 5)], hoursOld: 1.6),
+            "part": plan("antigravity", "Antigravity", "Ultra", [limit("This week", "Wk", 41, 30, 168, allowance: "Gemini"), limit("This week", "Wk", 22, 60, 168, pool: 1, allowance: "Claude")]),
+            "day": worst.pools[2],
+        ]
+        if let pool = single[state] { return WidgetReading(date: now, answered: now, pools: [pool], connected: 1) }
         let pools = [
-            plan("codex", "OpenAI Codex", "Pro", [limit("This week", "Wk", codex, 74, 168), limit("This session", "5h", 72, 3.2, 5)], hoursOld: old),
+            plan("codex", "OpenAI Codex", "Pro", [limit("This week", "Wk", codex, 74, 168), limit("This session", "5h", 72, 3.2, 5)], hoursOld: state == "aged" ? 0.67 : old),
             plan("claude", "Claude Code", "Max 20x", [limit("This week", "Wk", 64, 102, 168), limit("Fable this week", "Fable", 70, 102, 168, scope: "Fable"), limit("This session", "5h", 88, 4.1, 5)], hoursOld: old),
             plan("opencode-go", "OpenCode Go", "Go", [limit("This month", "Mo", 71, 288, 720)], hoursOld: old),
             plan("kimi", "Kimi Code", "Allegretto", [limit("This week", "Wk", 82, 130, 168), limit("This session", "5h", 46, 0.6, 5)], hoursOld: old),
@@ -44,7 +60,7 @@ private enum Preview {
         ]
         if state == "one" { return WidgetReading(date: now, answered: now, pools: [pools[1]], connected: 1) }
         if state == "two" { return WidgetReading(date: now, answered: now, pools: Array(pools.prefix(2)), connected: 2) }
-        return WidgetReading(offline: old > 0, date: now, answered: now.addingTimeInterval(-old * 3_600), pools: pools, connected: 6,
+        return WidgetReading(offline: away, date: now, answered: now.addingTimeInterval(away ? -old * 3_600 : 0), pools: pools, connected: 6,
                              balances: [WidgetBalance(id: "deepseek", name: "DeepSeek", value: 8.4, unit: "USD")])
     }
 
@@ -112,8 +128,7 @@ private enum Preview {
         for (size, name, box) in sizes {
             for (look, dark, mode) in modes {
                 // Every state of one size and look, side by side.
-                let states = ["normal", "fast", "low", "out", "stale", "worst", "one", "two",
-                              "starting", "setup", "offline", "disabled"], columns = 3
+                let columns = 5
                 let grid = Grid(horizontalSpacing: 18, verticalSpacing: 18) {
                     ForEach(Array(stride(from: 0, to: states.count, by: columns)), id: \.self) { start in
                         GridRow {
