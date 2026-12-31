@@ -174,10 +174,10 @@ struct UsageProvider: Decodable, Identifiable {
     }
 
     // No reading yet, and nothing wrong: the collector is taking the first
-    // one, or a card waits for its snapshot.
-    var isAwaited: Bool { state == "waiting" }
-    var isFirstReading: Bool { isAwaited && sourceKind == "first_reading" }
-    var awaitedText: String { tr(isFirstReading ? "Reading…" : "Waiting for snapshot") }
+    // one, or a tool only has to be opened once. The card's message says so.
+    var isAwaited: Bool { state == "waiting" || (state == "needs_configuration" && sourceKind == "local_cache") }
+    var isFirstReading: Bool { state == "waiting" && sourceKind == "first_reading" }
+    var awaitedText: String { tr(isFirstReading ? "Reading…" : "No reading yet") }
 
     // Same rule as lib/provider-selectors.ts and the widget feed in
     // collector/desktop-preferences.mjs; keep the three in step.
@@ -2800,7 +2800,8 @@ private struct PlanDetail: View {
         }
         HStack(spacing: 7) {
             Circle().fill(providerHealthColor(provider)).frame(width: 7, height: 7)
-            Text(([provider.source.map { tr("Source: %@", trCollectorMessage($0)) }, provider.updatedDate.map(freshnessText)].compactMap { $0 })
+            Text(([provider.source.map { tr("Source: %@", trCollectorMessage($0)) },
+                   provider.isAwaited ? provider.awaitedText : provider.updatedDate.map(freshnessText)].compactMap { $0 })
                 .joined(separator: " · "))
                 .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 8)
@@ -3478,19 +3479,41 @@ struct GaugeCard: View {
         if inside { highlighted = row.slot } else if highlighted == row.slot { highlighted = nil }
     }
 
-    // A source with no limit to draw: its balance or token count instead.
+    // A source with no limit to draw: its balance or token count instead. One
+    // that still waits for its reading keeps the place of its ring.
     private var fallback: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Spacer(minLength: 0)
-            Text(summaryValue)
-                .font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(provider.state == "ready" ? tint : Color.secondary)
-                .lineLimit(1).minimumScaleFactor(0.6)
-            Text(summaryLabel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+            if provider.isAwaited {
+                RingMark(remaining: 0, color: tint, lineWidth: 9.5)
+                    .frame(width: 87, height: 87)
+                    .frame(maxWidth: .infinity, minHeight: 108)
+                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+            } else {
+                Spacer(minLength: 0)
+                Text(summaryValue)
+                    .font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(provider.state == "ready" ? tint : Color.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(summaryLabel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if let limitsNote {
+                Text(limitsNote)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineLimit(5).minimumScaleFactor(0.9)
+                    .padding(.top, provider.isAwaited ? 0 : 6)
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 198)
+    }
+
+    // Why there is no limit to draw, and what would bring one. It is written
+    // out here, where there is room; a line under the bar cuts it short.
+    private var limitsNote: String? {
+        guard gauge == nil, provider.state != "ready" || provider.sourceKind == "session_logs" else { return nil }
+        // A command such as /usage stays in one piece at the end of a line.
+        return provider.message.map { trCollectorMessage($0).replacing(#/\/(?=[a-z])/#, with: "/\u{2060}") }
     }
 
     private var summaryValue: String {
@@ -3501,7 +3524,6 @@ struct GaugeCard: View {
     }
 
     private var summaryLabel: String {
-        if provider.isAwaited { return provider.isFirstReading ? tr("Taking the first reading…") : provider.awaitedText }
         guard provider.state == "ready" else { return tr(provider.sourceKind == "manual" ? "Awaiting entry" : "No reading") }
         if provider.balance != nil { return tr("balance") }
         if provider.tokenUsage != nil { return tr("tokens") }
@@ -3513,13 +3535,13 @@ struct GaugeCard: View {
             Group {
                 if let (gauge, rows) = arrangedGauge {
                     resetMeter(gauge, currentRow(rows, reading: reading) ?? rows[0], reading: reading)
-                } else if provider.isFirstReading {
-                    // Said under the dash already.
+                } else if provider.isAwaited || limitsNote != nil {
+                    // Said above already.
                     Color.clear
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
-                        Text(provider.state == "ready" ? quotaResetCaption(provider) : provider.message.map(trCollectorMessage) ?? tr("No reading yet"))
+                        Text(provider.state == "ready" ? quotaResetCaption(provider) : tr("No reading yet"))
                             .font(.system(size: 11.5)).lineLimit(1).minimumScaleFactor(0.82)
                     }
                 }
@@ -3612,6 +3634,9 @@ struct GaugeCard: View {
     }
 
     private var detailLine: String {
+        // Saved figures grow old until their own tool is opened. That is worth
+        // more here than today's tokens, which the source's page has as well.
+        if provider.sourceKind == "local_cache", provider.isStale, let message = provider.message { return trCollectorMessage(message) }
         var parts: [String] = []
         if let token = provider.tokenUsage ?? provider.tokenEstimates?.first(where: { $0.periodId == "today" }), let total = token.totalTokens {
             let lead = menuTokenCaption(basis: token.basis, period: token.periodId, say: tr)
@@ -3673,7 +3698,10 @@ struct GaugeCard: View {
     }
 
     private func spokenSummary(_ reading: GaugeReading) -> String {
-        guard let gauge else { return "\(summaryValue) \(summaryLabel), \(cardFreshness(provider))" }
+        guard let gauge else {
+            return [provider.isAwaited ? nil : "\(summaryValue) \(summaryLabel)", limitsNote, cardFreshness(provider)]
+                .compactMap { $0 }.joined(separator: ", ")
+        }
         let limits = gauge.pools.enumerated().flatMap { poolIndex, pool in
             pool.rings.enumerated().map { index, ring in
                 let pace = reading.markers["\(poolIndex)-\(index)"]
@@ -3993,15 +4021,17 @@ struct ProviderRow: View {
                 Text(primaryValue)
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                Text(provider.updatedDate.map { date in
-                    provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
-                } ?? tr("update time unknown"))
-                    .font(.system(size: 8))
-                    .foregroundStyle(
-                        provider.isAwaited ? Color.secondary
-                            : provider.state != "ready" ? Color.red
-                            : provider.isStale ? Color.orange : Color.secondary
-                    )
+                // Without a reading there is no time to give.
+                if !provider.isAwaited {
+                    Text(provider.updatedDate.map { date in
+                        provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
+                    } ?? tr("update time unknown"))
+                        .font(.system(size: 8))
+                        .foregroundStyle(
+                            provider.state != "ready" ? Color.red
+                                : provider.isStale ? Color.orange : Color.secondary
+                        )
+                }
             }
         }
     }
@@ -4017,10 +4047,10 @@ struct ProviderRow: View {
     }
 
     private var stateLabel: String {
+        if provider.isAwaited { return provider.awaitedText }
         switch provider.state {
-        case "waiting": return provider.awaitedText
         case "ready": return provider.lastObservation ? tr("Last reading") : tr("Live")
-        case "needs_configuration": return tr(provider.sourceKind == "local_cache" ? "Waiting for snapshot" : "Needs setup")
+        case "needs_configuration": return tr("Needs setup")
         case "auth_error": return tr("Sign-in required")
         default: return tr("Connection error")
         }

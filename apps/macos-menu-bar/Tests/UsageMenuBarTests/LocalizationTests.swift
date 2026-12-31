@@ -236,7 +236,7 @@ final class LocalizationTests: XCTestCase {
             "Referral token balance", "Key credit remaining", "Gemini models", "Claude and GPT models",
             "Unattributed model", "Codex subscription (combined)", "Kimi Code subscription (combined)",
             // Replaced by the source's sign-in message, or kept in the collector.
-            "Missing GITHUB_COPILOT_TOKEN or GITHUB_COPILOT_USERNAME", "Missing long-lived Kimi Code API key",
+            "Missing GITHUB_COPILOT_TOKEN or GITHUB_COPILOT_USERNAME",
             "not a plain HTTPS address", "no reading", "Zstandard unavailable", "Rollout exceeds 2 GiB",
             "Expected a regular log file", "Expected a regular WAL file", "Reading the hosted dashboard",
             "Unsupported extra CLI source: %@",

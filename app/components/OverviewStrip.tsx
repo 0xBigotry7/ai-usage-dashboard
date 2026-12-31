@@ -61,6 +61,7 @@ export const OverviewStrip = memo(function OverviewStrip({
   // restart the old cards stay, with the time they were read.
   const firstRound = waiting && data?.generatedAt === null && providers.length > 0;
   const troubled = health.stale > 0 || health.unavailable > 0 || riskCount > 0;
+  const live = health.live + health.remote > 0;
   // Each count is its own fact: one source that cannot be read must not hide
   // two that are about to run out.
   // A failed load leads with its cause, the same words as the alert below;
@@ -77,16 +78,22 @@ export const OverviewStrip = memo(function OverviewStrip({
         ? [health.text, riskCount ? `${riskCount} low on quota` : ""]
             .filter(Boolean)
             .join(" · ")
-        : providers.length
-          ? "Collecting live"
-          : "Nothing to show";
+        : health.reading
+          ? "Taking the first readings…"
+          : live
+            ? "Collecting live"
+            : providers.length
+              ? "No reading yet"
+              : "Nothing to show";
   const tone = failure
     ? "danger"
-    : waiting || !providers.length
+    : waiting
       ? "idle"
       : troubled
         ? "warning"
-        : "live";
+        : live && !health.reading
+          ? "live"
+          : "idle";
   const names = [
     // First, where the line's cut-off end cannot swallow it.
     hiddenCount && providers.length ? `${hiddenCount} hidden` : "",

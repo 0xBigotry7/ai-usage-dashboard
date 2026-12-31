@@ -19,6 +19,7 @@ import {
   getPreferredTokenUsage,
   getPrimaryWindow,
   getTokenEstimates,
+  isAwaited,
   isRelayed,
   describeTrend,
   lookupReset,
@@ -76,7 +77,7 @@ export const ProviderCard = memo(function ProviderCard({
   const logsOnly = provider.sourceKind === "session_logs" && !provider.windows.length;
   const device = isRelayed(provider) && provider.sourceName ? provider.accountAlias : null;
   const title = device ? provider.sourceName : provider.name;
-  const isWaiting = provider.state === "waiting";
+  const isWaiting = isAwaited(provider);
   const planLabel = device || provider.plan || (isWaiting ? "This computer" : logsOnly ? "Local session logs" : "Plan unknown");
   const isAntigravity = sourceOf(provider.id) === "antigravity";
   const usageDetails = provider.usageDetails;
@@ -89,7 +90,7 @@ export const ProviderCard = memo(function ProviderCard({
   const tokenEstimates = getTokenEstimates(provider);
   const isNeedsConfig = provider.state === "needs_configuration";
   const configureCommand =
-    isNeedsConfig && provider.sourceKind !== "local_cache" && !remote ? getConfigureCommand(provider.id) : null;
+    isNeedsConfig && !isWaiting && !remote ? getConfigureCommand(provider.id) : null;
   const [cmdCopyState, setCmdCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );
@@ -153,7 +154,7 @@ export const ProviderCard = memo(function ProviderCard({
           </div>
         </div>
         <span
-          className={`state-pill state-pill--${provider.state} state-pill--risk-${risk} ${stale ? "state-pill--stale" : ""}`}
+          className={`state-pill state-pill--${isWaiting ? "waiting" : provider.state} state-pill--risk-${risk} ${stale ? "state-pill--stale" : ""}`}
           title={pillLabel}
         >
           <i />

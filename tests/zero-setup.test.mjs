@@ -373,7 +373,7 @@ test("an old Claude reading keeps its ring and says what renews it", async t => 
     return card.message;
   };
   assert.equal(await read(40), null);
-  assert.match(await read(50), /last saved\. Open \/usage there/);
+  assert.match(await read(50), /^Open \/usage in Claude Code to update/);
 });
 
 test("the Kimi sign-in goes to Kimi's own addresses only", async t => {

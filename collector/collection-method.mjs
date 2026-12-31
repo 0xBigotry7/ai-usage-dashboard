@@ -72,7 +72,7 @@ export const CLAUDE_NO_LIMITS =
   "Open /usage once in Claude Code and the remaining quota appears here. BurnRings never asks Claude by itself.";
 // Said on the saved figures once they are old, as nothing here renews them.
 export const CLAUDE_OLD_LIMITS =
-  "These are the figures Claude Code last saved. Open /usage there to bring them up to date.";
+  "Open /usage in Claude Code to update.";
 
 // Reading quotas and counting tokens are independent. Never give an extra
 // account the default account's logs. Codex already reads both in one pass.

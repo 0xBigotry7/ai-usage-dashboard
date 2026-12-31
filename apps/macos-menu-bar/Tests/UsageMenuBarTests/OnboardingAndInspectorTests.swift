@@ -92,6 +92,29 @@ final class OnboardingAndInspectorTests: XCTestCase {
         }
     }
 
+    // Kimi Code after its short sign-in ran out, before any reading was kept.
+    func testAToolThatOnlyHasToBeOpenedIsNoFault() throws {
+        func card(_ kind: String) throws -> UsageProvider {
+            try JSONDecoder().decode(UsageProvider.self, from: Data("""
+            {"id":"kimi","name":"Kimi Code","shortName":"KM","accent":"#888888","state":"needs_configuration",
+             "updatedAt":"2027-01-01T00:00:00Z","sourceKind":"\(kind)","windows":[],
+             "message":"Open Kimi Code once and the remaining quota appears here."}
+            """.utf8))
+        }
+        let calm = try card("local_cache")
+        XCTAssertTrue(calm.isAwaited)
+        XCTAssertFalse(calm.isFirstReading)
+        XCTAssertFalse(calm.needsAttention)
+        XCTAssertEqual(calm.awaitedText, tr("No reading yet"))
+        XCTAssertEqual(providerHealthColor(calm), .secondary)
+        XCTAssertFalse(try XCTUnwrap(menuBarSummary([calm])).contains(tr("Unavailable")))
+        // The same state with something to repair is one.
+        let broken = try card("cli_session")
+        XCTAssertFalse(broken.isAwaited)
+        XCTAssertTrue(broken.needsAttention)
+        XCTAssertEqual(providerHealthColor(broken), .red)
+    }
+
     func testDemoPlaceSupportsOnboardingAndInspectorPages() {
         let onboarding = DemoPlace("onboarding", plans: ["claude"], prepaid: ["deepseek"])
         XCTAssertEqual(onboarding?.page, .onboarding)

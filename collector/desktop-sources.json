@@ -21,7 +21,7 @@
     "id": "claude",
     "name": "Claude Code",
     "method": "CLI executable / CLI logs",
-    "help": "Nothing to set up: this shows the usage figures Claude Code last saved for itself, and opening /usage there brings them up to date. Choosing the executable or the stored token asks Claude instead, which uses your sign-in and, with the executable, can renew it. Local Claude Code logs give token totals. Select the Claude Code executable and it fetches the plan quotas itself, with no token handled here and no model request. A sign-in folder of its own keeps that sign-in apart from other Claude Code sessions: sign in once with CLAUDE_CONFIG_DIR set to that folder. The stored-token option and the status-line snapshot are older fallbacks.",
+    "help": "Nothing to set up: this shows the usage figures Claude Code last saved for itself, and opening /usage there brings them up to date. A status-line snapshot stays current during terminal sessions and asks Claude nothing either. The executable and the stored token do ask Claude, with your sign-in, which the executable can also renew; neither sends a model request. A sign-in folder of its own keeps that sign-in apart from other Claude Code sessions: sign in once with CLAUDE_CONFIG_DIR set to that folder. Token totals come from the local Claude Code logs.",
     "fields": [
       {
         "key": "CLAUDE_CONFIG_DIR",
@@ -108,7 +108,7 @@
     "id": "kimi",
     "name": "Kimi Code",
     "method": "API key",
-    "help": "Automatically uses the Kimi Code sign-in on this Mac: read only, and sent to Kimi alone. A Kimi Code key goes on working when that sign-in has expired.",
+    "help": "Automatically uses the Kimi Code sign-in on this Mac: read only, and sent to Kimi alone. Kimi Code renews that sign-in only while it is open. Once it has expired, the last figures stay, with their time, until you open Kimi Code again. A Kimi Code key works all the time.",
     "fields": [
       {
         "key": "KIMI_CODE_API_KEY",
@@ -152,7 +152,7 @@
     "id": "opencode-go",
     "name": "OpenCode Go",
     "method": "API key",
-    "help": "Automatically uses the Go key OpenCode keeps on this Mac, or the one entered here, with OpenCode's own usage endpoint.",
+    "help": "Automatically uses the Go key OpenCode keeps on this Mac, or the one entered here, with OpenCode's own usage endpoint. If you connected OpenCode by signing in to an account and not with a key, enter a key here.",
     "fields": [
       {
         "key": "OPENCODE_GO_API_KEY",

@@ -21,10 +21,9 @@ func tokenLayers(_ provider: UsageProvider) -> [TokenEstimate] {
 // Claude Code, Codex, Kimi Code, Antigravity, Grok Build, OpenCode, Gemini CLI,
 // Qwen Code, Command Code and MiniMax Code are the sources whose tokens come from this Mac's local logs.
 // An account signed in here only to read its limits has no logs here, so its
-// missing tokens say nothing about what the account can report.
-// Left out are readings that may never have looked at those logs: a status line
-// or a local quota file holds only limits, and a remote snapshot's logs would be
-// on the other machine.
+// missing tokens say nothing about what the account can report. The logs are
+// read beside every kind of reading; only a remote snapshot's are elsewhere, on
+// the other machine.
 private let localLogTokenSources: Set<String> = [
     "claude",
     "codex",
@@ -39,12 +38,12 @@ private let localLogTokenSources: Set<String> = [
 ]
 
 func countsTokensFromLocalLogs(_ provider: UsageProvider) -> Bool {
-    localLogTokenSources.contains(accountBaseID(provider.id))
-        && !["status_line", "local_cache", "remote_snapshot"].contains(provider.sourceKind)
+    localLogTokenSources.contains(accountBaseID(provider.id)) && provider.sourceKind != "remote_snapshot"
 }
 
 // Why a source shows no tokens.
 func noTokensText(_ provider: UsageProvider) -> String {
+    if provider.isFirstReading { return tr("Taking the first reading…") }
     if provider.isCloudCard { return tr("Quota synced. No recent token records from this device yet.") }
     return countsTokensFromLocalLogs(provider)
         ? tr("No recent tokens for %@ in this Mac's logs. Limits cover the whole account, wherever it is used; tokens are counted only from logs on this Mac.", provider.cardTitle)
@@ -73,7 +72,7 @@ func quotaOnlyExcludedFromTokenSpend(
 
 // The note under the token breakdown: which sources have no entry in it, and why.
 func tokenTableNote(plans: [UsageProvider], prepaid: [UsageProvider]) -> String? {
-    let silent = plans.filter { tokenLayers($0).isEmpty }
+    let silent = plans.filter { !$0.isFirstReading && tokenLayers($0).isEmpty }
     let unlogged = silent.filter(countsTokensFromLocalLogs)
     let percentOnly = silent.filter { !countsTokensFromLocalLogs($0) }
     func names(_ plans: [UsageProvider]) -> String {

@@ -40,7 +40,7 @@ const NOT_SIGNED_IN = "Kimi Code is not signed in. Open it and sign in with /log
 const SIGN_IN_REFUSED = "Kimi did not accept the saved sign-in. Open Kimi Code once to renew it.";
 const KEY_REFUSED = "Kimi Code API key is not usable. Check KIMI_CODE_API_KEY.";
 const OPEN_ONCE = "Open Kimi Code once and the remaining quota appears here.";
-const OLD_FIGURES = "These are the figures from when Kimi Code was last open. Open it again to bring them up to date.";
+const OLD_FIGURES = "Open Kimi Code again to update.";
 
 const DEFAULT_BASE_URL = "https://api.kimi.com";
 

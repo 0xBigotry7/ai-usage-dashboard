@@ -188,6 +188,7 @@ export function DedicatedDisplay({
   }
 
   const health = healthSummary(displayProviders, now);
+  const liveCount = health.live + health.remote;
   const problem = failure ? describeLoadFailure(failure, hosted) : null;
   // With a failed load, the tiles show the snapshot from before it.
   const unreachable = Boolean(failure) && Boolean(data);
@@ -245,7 +246,11 @@ export function DedicatedDisplay({
                     ? "Nothing to show"
                     : health.stale || health.unavailable
                       ? health.text
-                      : `${displayProviders.length} ${displayProviders.length === 1 ? "source" : "sources"} live`}
+                      : health.reading
+                        ? "Taking the first readings…"
+                        : liveCount
+                          ? `${liveCount} ${liveCount === 1 ? "source" : "sources"} live`
+                          : "No reading yet"}
             </small>
           </div>
         </div>

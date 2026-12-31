@@ -12,6 +12,7 @@ import {
   getPeakWindow,
   getPreferredTokenUsage,
   getTightestWindows,
+  isAwaited,
   isWindowExpired,
   lookupReset,
   providerHealth,
@@ -97,9 +98,10 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
   // also has a spending limit.
   const balance =
     provider.billing === "prepaid" || !windows.length ? provider.balance : null;
+  const awaited = isAwaited(provider);
   // One word for the tile, worst news first.
   const [state, tone] =
-    provider.state === "waiting" ? ["READING", "manual"] :
+    awaited ? [provider.state === "waiting" ? "READING" : "NO READING", "manual"] :
     health === "unavailable"
       ? ["UNAVAILABLE", "danger"]
       : health === "stale"
@@ -188,7 +190,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
         </div>
       ) : (
         <div className="display-no-metric">
-          <strong>{provider.state === "waiting" ? "—" : providerStateLabel(provider, now)}</strong>
+          <strong>{awaited ? "—" : providerStateLabel(provider, now)}</strong>
           <span>
             {provider.message || "No displayable metrics from this source"}
           </span>
@@ -217,7 +219,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
           {/* Which period the token figures cover: the collector falls back
               from today to the week, and the number jumps with it. */}
           {models.length && usage ? <b>{tokenPeriodLabel(usage)}</b> : null}
-          {provider.state === "waiting" ? null : formatAge(provider.updatedAt, now)}
+          {awaited ? null : formatAge(provider.updatedAt, now)}
         </span>
       </footer>
     </article>

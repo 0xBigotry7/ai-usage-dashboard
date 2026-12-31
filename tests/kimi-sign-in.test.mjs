@@ -18,7 +18,7 @@ const COM = "kimi-code.json";
 const AI = `kimi-code-env-${createHash("sha256").update(JSON.stringify({
   oauthHost: "https://auth.kimi.ai", baseUrl: "https://api.kimi.ai/coding/v1",
 })).digest("hex").slice(0, 16)}.json`;
-const OLD = "These are the figures from when Kimi Code was last open. Open it again to bring them up to date.";
+const OLD = "Open Kimi Code again to update.";
 const OPEN_ONCE = "Open Kimi Code once and the remaining quota appears here.";
 const SIGN_IN = "Kimi Code is not signed in. Open it and sign in with /login, or enter a Kimi Code API key.";
 
