@@ -648,21 +648,21 @@ test("Codex shows a recent quota while older logs load and later uses the newest
     fixtureHome: home, desktop: { sources: { codex: { mode: "on", method: "passive" } } },
     env: { TEST_PAUSED_ROLLOUT: paused, USAGE_HUB_PROVIDERS: "codex" },
   });
-  const read = async expected => {
+  // The newest card is out a moment before the round it belongs to is over.
+  const read = async (expected, initializing) => {
     for (const deadline = Date.now() + 6000; Date.now() < deadline;) {
       const data = JSON.parse((await ask("/api/usage")).text);
       const codex = data.providers.find(p => p.id === "codex");
-      if (codex?.windows[0]?.usedPercent === expected) return { codex, data };
+      if (codex?.windows[0]?.usedPercent === expected &&
+        Boolean(data.collector.initializing) === initializing) return { codex, data };
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.fail("Missing Codex reading " + expected);
   };
-  const preview = await read(25);
-  assert.equal(preview.data.collector.initializing, true);
+  const preview = await read(25, true);
   assert.equal(preview.codex.updatedAt, new Date(now - 5000).toISOString());
   assert.deepEqual(JSON.parse((await ask("/api/history?provider=codex")).text).points, []);
   await writeFile(paused + ".continue", "");
-  const final = await read(26);
-  assert.ok(!final.data.collector.initializing);
+  const final = await read(26, false);
   assert.equal(final.codex.updatedAt, new Date(now - 1000).toISOString());
 });
