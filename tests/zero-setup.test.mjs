@@ -53,7 +53,8 @@ const savedUsage = (now, extra = {}) => ({
 });
 
 // A Mac on which every tool was installed and signed in, before BurnRings.
-async function furnished(HOME, { slow = 0 } = {}) {
+// With a gate, agy answers only once that file is there.
+async function furnished(HOME, { gate = null } = {}) {
   const now = Date.now();
   const calls = join(HOME, "calls");
   await put(join(HOME, ".claude.json"), {
@@ -70,7 +71,7 @@ async function furnished(HOME, { slow = 0 } = {}) {
   await put(join(HOME, ".local/bin/agy"), `#!/bin/sh
 echo "agy $*" >> "${calls}"
 env >> "${calls}.env"
-sleep ${slow}
+${gate ? `while [ ! -e "${gate}" ]; do sleep 0.1; done` : ""}
 printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t${new Date(now + 50 * 3600_000).toISOString()}\\n'
 `, 0o755);
   await put(join(HOME, ".grok/auth.json"), { token: SECRETS.grok });
@@ -183,14 +184,17 @@ test("the first start on a furnished Mac shows a ring for every signed-in tool, 
 
 test("a slow tool shows that its first reading is on its way, without holding the others back", { skip }, async t => {
   const HOME = await home(t);
-  await furnished(HOME, { slow: 3 });
+  const gate = join(HOME, "agy-may-answer");
+  await furnished(HOME, { gate });
   const run = await start(t, HOME);
-  const { cards } = await run.until(list => list.some(ringed));
+  const others = EVERY_RING.filter(id => id !== "antigravity");
+  const { cards } = await run.until(list => others.every(id => list.some(card => card.id === id && ringed(card))));
   const slow = cards.find(card => card.id === "antigravity");
   assert.equal(slow.state, "waiting");
   assert.equal(slow.message, "Taking the first reading…");
-  const done = await run.until(list => list.some(card => card.id === "antigravity" && ringed(card)));
-  assert.ok(!done.cards.some(card => card.state === "waiting"));
+  await writeFile(gate, "");
+  const done = await run.until(list => !list.some(card => card.state === "waiting"));
+  assert.ok(ringed(done.cards.find(card => card.id === "antigravity")));
 });
 
 test("a source that was switched off stays off, and Local Only looks for nothing", { skip }, async t => {
