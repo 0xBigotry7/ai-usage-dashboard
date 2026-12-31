@@ -219,8 +219,8 @@ struct WindowSidebar: View {
     }
 
     // Calm live status on the left (click to refresh, or open Sources if paused
-    // or errored), and a sleek update pill beside the GitHub icon on the right
-    // whenever a newer release is available.
+    // or errored), and a compact circular update icon beside the GitHub icon on
+    // the right whenever a newer release is available.
     private var footer: some View {
         let health = CollectorHealth(store: store)
         let updatePill = UpdatePillState(updater: updates)
@@ -233,10 +233,10 @@ struct WindowSidebar: View {
                 VStack(spacing: 6) {
                     statusButton
                     if let pill = updatePill {
-                        FooterUpdatePill(state: pill, rail: true) {
+                        FooterUpdatePill(state: pill) {
                             triggerUpdate(pill)
                         }
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.86).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
                     }
                     githubButton
                 }
@@ -246,10 +246,10 @@ struct WindowSidebar: View {
                     statusButton
                     Spacer(minLength: 4)
                     if let pill = updatePill {
-                        FooterUpdatePill(state: pill, rail: false) {
+                        FooterUpdatePill(state: pill) {
                             triggerUpdate(pill)
                         }
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.88).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
                     }
                     githubButton
                 }
@@ -257,7 +257,7 @@ struct WindowSidebar: View {
                 .frame(minHeight: 34)
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: updatePill != nil)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85), value: updatePill != nil)
         .frame(maxWidth: .infinity)
     }
 
@@ -620,10 +620,10 @@ struct PrepaidPage: View {
 }
 
 // Pure decision model for surfacing an available update across the sidebar,
-// notch panel, menu bar popover and settings tabs. Official release builds
-// with a valid checksum and no prior error offer one-click install; local
-// builds (where auto-replacing the bundle would drop local modifications) and
-// error states route safely to Settings › General instead.
+// notch panel, menu bar popover and settings tabs. Any bundled `.app` with a
+// verified checksum and trusted GitHub URL installs in one click without
+// detouring through Settings › General; source runs, checksum-less demo offers
+// and failed installs route safely to Settings › General for diagnostics.
 struct UpdatePillState: Equatable {
     enum Action: Equatable {
         case install
@@ -635,6 +635,7 @@ struct UpdatePillState: Equatable {
     let phase: Updater.Phase
     let downloadProgress: Double?
     let hasIssue: Bool
+    let issueDetail: String?
     let action: Action
 
     var isBusy: Bool { phase == .downloading || phase == .installing }
@@ -643,7 +644,7 @@ struct UpdatePillState: Equatable {
     init?(
         offer: UpdateOffer?,
         phase: Updater.Phase,
-        released: Bool,
+        canInstall: Bool,
         downloadProgress: Double? = nil,
         problem: String?,
         failedVersion: String?
@@ -659,7 +660,8 @@ struct UpdatePillState: Equatable {
         }
         let issue = problem != nil || failedVersion == offer.version
         self.hasIssue = issue
-        self.action = (released && offer.checksum != nil && UpdateCheck.isTrustedOffer(offer) && !issue) ? .install : .openSettings
+        self.issueDetail = problem
+        self.action = (canInstall && offer.checksum != nil && UpdateCheck.isTrustedOffer(offer) && !issue) ? .install : .openSettings
     }
 
     @MainActor
@@ -667,9 +669,9 @@ struct UpdatePillState: Equatable {
         self.init(
             offer: updater.offer,
             phase: updater.phase,
-            released: updater.released && updater.canInstallDirectly,
+            canInstall: updater.canInstallDirectly,
             downloadProgress: updater.downloadProgress,
-            problem: updater.problem,
+            problem: updater.installProblem,
             failedVersion: updater.failedVersion
         )
     }
@@ -713,7 +715,12 @@ struct UpdatePillState: Equatable {
 
     var helpText: String {
         if isBusy { return "\(title) · \(tr("Version %@", version))" }
-        if hasIssue { return "\(title) · \(tr("Open General in Settings to update."))" }
+        if hasIssue {
+            if let issueDetail, !issueDetail.isEmpty {
+                return "\(title)\n\(issueDetail)"
+            }
+            return "\(title) · \(tr("Open General in Settings to update."))"
+        }
         if canDirectInstall {
             return tr("Version %@ is available", version) + "\n" + tr("Updating quits the app, replaces it and opens it again. Your settings stay.")
         }
@@ -727,16 +734,16 @@ struct UpdatePressStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(enabled && !reduceMotion && configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(enabled && !reduceMotion && configuration.isPressed ? 0.96 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
-// Sleek ChatGPT/Grok-style glass capsule update pill anchored in the sidebar
-// footer beside the GitHub icon. Hidden completely when up to date.
+// Compact circular one-click update icon anchored in the sidebar footer beside
+// the GitHub icon. Omits version text to keep the corner quiet; full version
+// and progress details remain in the tooltip and VoiceOver label.
 struct FooterUpdatePill: View {
     let state: UpdatePillState
-    let rail: Bool
     let action: () -> Void
     @State private var pointed = false
     @Environment(\.colorScheme) private var colorScheme
@@ -750,7 +757,7 @@ struct FooterUpdatePill: View {
         if state.isBusy {
             return dark ? Color(red: 0.33, green: 0.85, blue: 0.57) : Color(red: 0.07, green: 0.52, blue: 0.32)
         }
-        // Solar-amber glass capsule for a newly available release.
+        // Solar-amber glass circle for a newly available release.
         return dark ? Color(red: 1.0, green: 0.80, blue: 0.36) : Color(red: 0.66, green: 0.37, blue: 0.02)
     }
 
@@ -759,7 +766,7 @@ struct FooterUpdatePill: View {
         let base: Color = state.isBusy
             ? Color(red: 0.22, green: 0.78, blue: 0.50)
             : Color(red: 0.96, green: 0.66, blue: 0.14)
-        let opacity = dark ? (pointed && !state.isBusy ? 0.25 : 0.16) : (pointed && !state.isBusy ? 0.20 : 0.13)
+        let opacity = dark ? (pointed && !state.isBusy ? 0.26 : 0.16) : (pointed && !state.isBusy ? 0.22 : 0.13)
         return base.opacity(opacity)
     }
 
@@ -768,66 +775,41 @@ struct FooterUpdatePill: View {
         let base: Color = state.isBusy
             ? Color(red: 0.30, green: 0.84, blue: 0.56)
             : Color(red: 0.96, green: 0.72, blue: 0.24)
-        let opacity = dark ? (pointed && !state.isBusy ? 0.52 : 0.34) : (pointed && !state.isBusy ? 0.44 : 0.28)
+        let opacity = dark ? (pointed && !state.isBusy ? 0.56 : 0.36) : (pointed && !state.isBusy ? 0.48 : 0.30)
         return base.opacity(opacity)
-    }
-
-    private var badgeLabel: String {
-        switch state.phase {
-        case .downloading:
-            if let progress = state.downloadProgress {
-                return formatPercent(progress * 100)
-            }
-            return "…"
-        case .installing:
-            return "…"
-        default:
-            return "v\(state.version)"
-        }
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: rail ? 0 : 4) {
-                if state.isBusy {
+            ZStack {
+                Circle()
+                    .fill(fillColor)
+                Circle()
+                    .strokeBorder(strokeColor, lineWidth: 1)
+                if let progress = state.downloadProgress {
+                    Circle()
+                        .inset(by: 0.9)
+                        .trim(from: 0, to: progress)
+                        .stroke(accentColor, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: progress)
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(accentColor)
+                } else if state.isBusy {
                     ProgressView()
                         .controlSize(.mini)
                         .frame(width: 10, height: 10)
                 } else {
                     Image(systemName: state.hasIssue ? "exclamationmark.triangle.fill" : "arrow.up")
-                        .font(.system(size: rail ? 10 : 9.5, weight: .bold))
+                        .font(.system(size: state.hasIssue ? 9.5 : 10, weight: .bold))
                         .foregroundStyle(accentColor)
-                }
-                if !rail {
-                    Text(badgeLabel)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .foregroundStyle(accentColor)
-                        .lineLimit(1)
+                        .offset(y: state.hasIssue ? -0.5 : 0)
                 }
             }
-            .padding(.horizontal, rail ? 0 : 7.5)
-            .frame(minWidth: rail ? 26 : nil, minHeight: 22)
-            .background {
-                Capsule()
-                    .fill(fillColor)
-                    .overlay(alignment: .leading) {
-                        if let progress = state.downloadProgress {
-                            GeometryReader { proxy in
-                                Rectangle()
-                                    .fill(accentColor.opacity(colorScheme == .dark ? 0.24 : 0.16))
-                                    .frame(width: proxy.size.width * progress)
-                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: progress)
-                            }
-                        }
-                    }
-                    .clipShape(Capsule())
-            }
-            .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
-            .contentShape(Capsule())
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
         }
-        .fixedSize(horizontal: true, vertical: false)
         .buttonStyle(UpdatePressStyle(enabled: !state.isBusy))
         .disabled(state.isBusy)
         .onHover { pointed = $0 }

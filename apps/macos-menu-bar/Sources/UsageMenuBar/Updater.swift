@@ -494,6 +494,9 @@ final class Updater: ObservableObject {
     @Published private(set) var latest: UpdateOffer?
     @Published private(set) var lastChecked: Date?
     @Published private(set) var problem: String?
+    // An error from an attempted install (distinct from transient background
+    // check errors, which must not block a user clicking to install a cached offer).
+    @Published private(set) var installProblem: String?
     // Download fraction in 0...1 while `phase == .downloading`, nil when unknown or idle.
     @Published private(set) var downloadProgress: Double?
     // The version whose install didn't take. Kept apart from `problem`, which
@@ -580,7 +583,11 @@ final class Updater: ObservableObject {
         let trusted = found.flatMap { UpdateCheck.isTrustedOffer($0) ? $0 : nil }
         latest = trusted
         // A copy run from source can't be replaced by a release.
-        offer = fromSource ? nil : UpdateCheck.offer(of: trusted, current: current, skipped: defaults.string(forKey: Self.skippedKey))
+        let nextOffer = fromSource ? nil : UpdateCheck.offer(of: trusted, current: current, skipped: defaults.string(forKey: Self.skippedKey))
+        if nextOffer?.version != offer?.version {
+            installProblem = nil
+        }
+        offer = nextOffer
     }
 
     private func storeCachedOffer(_ found: UpdateOffer?) {
@@ -798,6 +805,7 @@ final class Updater: ObservableObject {
         guard NetworkConsent.allowsFeeds else { return }
         guard phase == .idle else { return }
         problem = nil
+        installProblem = nil
         downloadProgress = nil
         phase = .downloading
         var staged: URL?
@@ -829,7 +837,9 @@ final class Updater: ObservableObject {
             if let staged { Self.discard(staged) }
             downloadProgress = nil
             phase = .idle
-            problem = (error as? UpdateFailure)?.message ?? error.localizedDescription
+            let message = (error as? UpdateFailure)?.message ?? error.localizedDescription
+            problem = message
+            installProblem = message
             // Not tried again every hour; Update now still tries.
             if byItself { noteFailed(offer.version) }
         }
@@ -1065,6 +1075,7 @@ final class Updater: ObservableObject {
         defaults.removeObject(forKey: Self.installingKey)
         if version == current {
             failedVersion = nil
+            installProblem = nil
             defaults.removeObject(forKey: Self.failedKey)
             if defaults.string(forKey: Self.skippedKey) == version {
                 defaults.removeObject(forKey: Self.skippedKey)

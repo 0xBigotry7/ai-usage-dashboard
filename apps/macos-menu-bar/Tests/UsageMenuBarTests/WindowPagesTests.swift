@@ -391,77 +391,82 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertNotNil(pace(30))
     }
 
-    func testUpdatePillOffersDirectInstallOnlyForCleanOfficialReleases() {
+    func testUpdatePillOffersDirectInstallForBundledAppsWithTrustedChecksum() {
         let page = URL(string: "https://github.com/0xBigotry7/burnrings/releases/tag/v1.0.0")!
         let checksum = URL(string: "https://github.com/0xBigotry7/burnrings/releases/download/v1.0.0/app.zip.sha256")!
         let fullOffer = UpdateOffer(version: "1.0.0", publishedAt: nil, notes: [], page: page, archive: page, checksum: checksum)
         let demoOffer = UpdateOffer(version: "9.9.9", publishedAt: nil, notes: [], page: page, archive: page, checksum: nil)
 
-        XCTAssertNil(UpdatePillState(offer: nil, phase: .idle, released: true, problem: nil, failedVersion: nil))
+        XCTAssertNil(UpdatePillState(offer: nil, phase: .idle, canInstall: true, problem: nil, failedVersion: nil))
 
         speaking("en") {
-            let releasePill = UpdatePillState(offer: fullOffer, phase: .idle, released: true, problem: nil, failedVersion: nil)
-            XCTAssertEqual(releasePill?.action, .install)
-            XCTAssertEqual(releasePill?.canDirectInstall, true)
-            XCTAssertEqual(releasePill?.isBusy, false)
-            XCTAssertEqual(releasePill?.title, "Update to 1.0.0")
-            XCTAssertEqual(releasePill?.subtitle, "Click to install and reopen")
+            let bundledPill = UpdatePillState(offer: fullOffer, phase: .idle, canInstall: true, problem: nil, failedVersion: nil)
+            XCTAssertEqual(bundledPill?.action, .install)
+            XCTAssertEqual(bundledPill?.canDirectInstall, true)
+            XCTAssertEqual(bundledPill?.isBusy, false)
+            XCTAssertEqual(bundledPill?.title, "Update to 1.0.0")
+            XCTAssertEqual(bundledPill?.subtitle, "Click to install and reopen")
 
-            // Local builds never overwrite themselves on one click; they route safely to Settings.
-            let localPill = UpdatePillState(offer: fullOffer, phase: .idle, released: false, problem: nil, failedVersion: nil)
-            XCTAssertEqual(localPill?.action, .openSettings)
-            XCTAssertEqual(localPill?.canDirectInstall, false)
-            XCTAssertEqual(localPill?.title, "Version 1.0.0 is available")
-            XCTAssertEqual(localPill?.subtitle, "View in Settings")
-            XCTAssertEqual(localPill?.compactTitle, "Update 1.0.0 available")
+            // Source builds (`swift run`) cannot replace themselves on disk; they route to Settings.
+            let sourcePill = UpdatePillState(offer: fullOffer, phase: .idle, canInstall: false, problem: nil, failedVersion: nil)
+            XCTAssertEqual(sourcePill?.action, .openSettings)
+            XCTAssertEqual(sourcePill?.canDirectInstall, false)
+            XCTAssertEqual(sourcePill?.title, "Version 1.0.0 is available")
+            XCTAssertEqual(sourcePill?.subtitle, "View in Settings")
+            XCTAssertEqual(sourcePill?.compactTitle, "Update 1.0.0 available")
 
             // Demo or checksum-less offers also route to Settings rather than attempting staging.
-            let demoPill = UpdatePillState(offer: demoOffer, phase: .idle, released: true, problem: nil, failedVersion: nil)
+            let demoPill = UpdatePillState(offer: demoOffer, phase: .idle, canInstall: true, problem: nil, failedVersion: nil)
             XCTAssertEqual(demoPill?.canDirectInstall, false)
 
-            // Prior failure surfaces warning state and routes to Settings diagnostics.
-            let failedPill = UpdatePillState(offer: fullOffer, phase: .idle, released: true, problem: nil, failedVersion: "1.0.0")
+            // Prior install failure or install problem surfaces warning state and routes to Settings diagnostics.
+            let failedPill = UpdatePillState(offer: fullOffer, phase: .idle, canInstall: true, problem: nil, failedVersion: "1.0.0")
             XCTAssertEqual(failedPill?.hasIssue, true)
             XCTAssertEqual(failedPill?.canDirectInstall, false)
             XCTAssertEqual(failedPill?.title, "Update 1.0.0 failed")
 
+            let installProblemPill = UpdatePillState(offer: fullOffer, phase: .idle, canInstall: true, problem: "Read-only folder", failedVersion: nil)
+            XCTAssertEqual(installProblemPill?.hasIssue, true)
+            XCTAssertEqual(installProblemPill?.canDirectInstall, false)
+            XCTAssertTrue(installProblemPill?.helpText.contains("Read-only folder") == true)
+
             // Live download & install phases disable interaction and report progress.
-            let downloading = UpdatePillState(offer: fullOffer, phase: .downloading, released: true, problem: nil, failedVersion: nil)
+            let downloading = UpdatePillState(offer: fullOffer, phase: .downloading, canInstall: true, problem: nil, failedVersion: nil)
             XCTAssertEqual(downloading?.isBusy, true)
             XCTAssertNil(downloading?.downloadProgress)
             XCTAssertEqual(downloading?.title, "Downloading…")
             XCTAssertEqual(downloading?.compactTitle, "Downloading…")
 
-            let liveProgress = UpdatePillState(offer: fullOffer, phase: .downloading, released: true, downloadProgress: 0.42, problem: nil, failedVersion: nil)
+            let liveProgress = UpdatePillState(offer: fullOffer, phase: .downloading, canInstall: true, downloadProgress: 0.42, problem: nil, failedVersion: nil)
             XCTAssertEqual(liveProgress?.downloadProgress, 0.42)
             XCTAssertEqual(liveProgress?.title, "Downloading 42%")
             XCTAssertEqual(liveProgress?.compactTitle, "Downloading 42%")
 
             // Out-of-range fractions clamp cleanly; non-finite fractions fall back to indeterminate.
-            let clampedHigh = UpdatePillState(offer: fullOffer, phase: .downloading, released: true, downloadProgress: 1.35, problem: nil, failedVersion: nil)
+            let clampedHigh = UpdatePillState(offer: fullOffer, phase: .downloading, canInstall: true, downloadProgress: 1.35, problem: nil, failedVersion: nil)
             XCTAssertEqual(clampedHigh?.downloadProgress, 1.0)
             XCTAssertEqual(clampedHigh?.title, "Downloading 100%")
-            let nanProgress = UpdatePillState(offer: fullOffer, phase: .downloading, released: true, downloadProgress: .nan, problem: nil, failedVersion: nil)
+            let nanProgress = UpdatePillState(offer: fullOffer, phase: .downloading, canInstall: true, downloadProgress: .nan, problem: nil, failedVersion: nil)
             XCTAssertNil(nanProgress?.downloadProgress)
             XCTAssertEqual(nanProgress?.title, "Downloading…")
 
             // Untrusted offers never offer one-click direct installation.
             let untrusted = UpdateOffer(version: "1.0.0", publishedAt: nil, notes: [],
                                         page: URL(string: "https://example.com/release")!, archive: page, checksum: checksum)
-            let untrustedPill = UpdatePillState(offer: untrusted, phase: .idle, released: true, problem: nil, failedVersion: nil)
+            let untrustedPill = UpdatePillState(offer: untrusted, phase: .idle, canInstall: true, problem: nil, failedVersion: nil)
             XCTAssertEqual(untrustedPill?.canDirectInstall, false)
 
-            let installing = UpdatePillState(offer: fullOffer, phase: .installing, released: true, downloadProgress: 0.9, problem: nil, failedVersion: nil)
+            let installing = UpdatePillState(offer: fullOffer, phase: .installing, canInstall: true, downloadProgress: 0.9, problem: nil, failedVersion: nil)
             XCTAssertEqual(installing?.isBusy, true)
             XCTAssertNil(installing?.downloadProgress)
             XCTAssertEqual(installing?.title, "Installing…")
         }
         speaking("fr") {
-            let liveFrench = UpdatePillState(offer: fullOffer, phase: .downloading, released: true, downloadProgress: 0.42, problem: nil, failedVersion: nil)
+            let liveFrench = UpdatePillState(offer: fullOffer, phase: .downloading, canInstall: true, downloadProgress: 0.42, problem: nil, failedVersion: nil)
             XCTAssertEqual(liveFrench?.title, "Téléchargement 42\u{202F}%")
         }
         speaking("ar") {
-            let liveArabic = UpdatePillState(offer: fullOffer, phase: .downloading, released: true, downloadProgress: 0.42, problem: nil, failedVersion: nil)
+            let liveArabic = UpdatePillState(offer: fullOffer, phase: .downloading, canInstall: true, downloadProgress: 0.42, problem: nil, failedVersion: nil)
             XCTAssertEqual(liveArabic?.title.replacingOccurrences(of: "\u{2068}", with: "").replacingOccurrences(of: "\u{2069}\u{2069}", with: "\u{2069}"),
                            "جارٍ التنزيل \u{2066}42%\u{2069}")
         }
