@@ -2694,7 +2694,7 @@ struct CloudSyncConnectSheet: View {
                     promise("checkmark", PageTint.payAsYouGo,
                             tr("Syncs: daily token counts by tool and model, remaining quotas, prepaid balances and reset times (up to the last 31 days), and this Mac’s model name."))
                     promise("lock.fill", PageTint.payAsYouGo,
-                            tr("Never leaves this Mac: prompts, sign-in tokens, API keys and file names."))
+                            tr("Never uploaded to BurnRings: prompts, file names, API keys and your tools’ sign-in tokens."))
                     promise("trophy", .secondary, resumesCircles
                             ? tr("Signing in puts nothing on the public board. Automatic updates to your private circles resume.")
                             : tr("BurnBoard is separate. Signing in does not join or publish anything."))

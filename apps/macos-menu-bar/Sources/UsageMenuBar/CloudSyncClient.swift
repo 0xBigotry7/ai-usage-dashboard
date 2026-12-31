@@ -5,7 +5,7 @@ import IOKit
 // Multi-device sync client talking strictly to the local collector's loopback
 // `/api/cloud-sync/*` endpoints. Signing in is the choice to sync: daily token
 // totals and hourly quota readings, until paused or signed out. Prompts, file
-// paths, and API keys never leave this Mac. BurnBoard is a separate choice.
+// paths and API keys are never uploaded. BurnBoard is a separate choice.
 
 struct CloudSyncDevice: Identifiable, Equatable, Sendable {
     let id: String

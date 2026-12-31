@@ -37,8 +37,8 @@ the version links below resolve once their tags are pushed.
   this month, in UTC days, below this Mac's own figures. The web dashboard has
   the same line.
 - Sign-in is offered in every network mode. The sheet says what syncs,
-  including prepaid balances and up to 31 days of readings, and what never
-  leaves the Mac. The preview linked there is the first upload. The network
+  including prepaid balances and up to 31 days of readings, and what is never
+  uploaded. The preview linked there is the first upload. The network
   mode changes only when you press a sign-in button, and comes back if you do
   not finish.
 - An expired sign-in is reported, on Overview too. Before, sync stopped while
@@ -84,6 +84,9 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- The app, the web dashboard and the command line say that keys and sign-in
+  tokens are never uploaded to BurnRings. They said that these never leave the
+  computer, but each goes to its own provider to ask for the quota.
 - A session whose replies all have zero counters no longer discards the whole
   report of its tool. One such day in the Claude Code logs left BurnBoard,
   the saved history and Cloud Sync without any Claude usage from that device.

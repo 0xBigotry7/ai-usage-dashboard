@@ -109,8 +109,8 @@ Environment:
   USAGE_HUB_ENV_FILE      File that holds your keys (default ~/.usage-hub/env).
   USAGE_HUB_DB            History database (default ~/.usage-hub/usage.db).
 
-Credentials never leave this machine; the collector and dashboard bind to
-localhost by default.`;
+Credentials are never uploaded to BurnRings. A key or sign-in goes only to the
+provider it belongs to. The collector and dashboard bind to localhost by default.`;
 
 function openBrowser(url) {
   const [command, args] =
