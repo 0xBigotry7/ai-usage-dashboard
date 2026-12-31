@@ -33,9 +33,17 @@ the version links below resolve once their tags are pushed.
 - After GitHub or Google approves a sign-in, the browser returns to the Mac app
   by itself. Pasting a code remains available. This works with the sync service
   as it is deployed today.
-- Sign-in is offered in every network mode, and the sheet says what syncs and
-  what never leaves the Mac. An expired sign-in is now reported. Before, sync
-  stopped while the page still said connected.
+- Overview adds up all your linked devices: tokens and API value for today and
+  this month, in UTC days, below this Mac's own figures. The web dashboard has
+  the same line.
+- Sign-in is offered in every network mode. The sheet says what syncs,
+  including prepaid balances and up to 31 days of readings, and what never
+  leaves the Mac. The preview linked there is the first upload. The network
+  mode changes only when you press a sign-in button, and comes back if you do
+  not finish.
+- An expired sign-in is reported, on Overview too. Before, sync stopped while
+  the page still said connected.
+- This Mac can be renamed under **Linked devices**.
 
 ### Changed
 
@@ -60,6 +68,9 @@ the version links below resolve once their tags are pushed.
   well as daily token totals, so the other Macs' rings appear with no further
   step. One switch, **Sync across my devices**, pauses this Mac. Joining or
   publishing to BurnBoard is still a separate choice.
+- A plan used on two computers is one card with the newer reading. With quota
+  sharing on, Claude plans always showed twice, and Codex plans came and went.
+  Two accounts are told apart by their reset times and by usage that goes back.
 - Existing connections keep their settings. A Mac that synced tokens without
   quota is asked once whether to add it. A paused Mac stays paused, also when
   signing in to the same account again.
@@ -94,6 +105,8 @@ the version links below resolve once their tags are pushed.
 - Refusing access on GitHub or Google no longer looks like an expired sign-in.
   The browser goes back to an app that waits for it, and otherwise says that the
   sign-in was refused. Operators need to deploy the Worker for this.
+- In a narrow window, everything below the live burn rate on Overview kept
+  moving up and down by a few points.
 
 ## [1.4.1] - 2026-12-31
 

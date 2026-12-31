@@ -104,8 +104,9 @@ A server may already have received a request before consent changed. To
 remove previous uploads, use the account controls while connected. For
 [quota sharing](cloud-sync.md), review device labels, hourly readings and
 daily Overview counters. A new cloud login starts background sync of
-tokens and quota readings, even if BurnBoard history is off. The sync path reuses the primary local
-session counters. Local-only mode blocks uploads. Use an anonymous label. The operator can see the
+tokens, quota readings and prepaid balances, even if BurnBoard history is off.
+The preview linked in the sign-in shows that first upload beforehand. The sync
+path reuses the primary local session counters. Local-only mode blocks uploads. Use an anonymous label. The operator can see the
 submitted counters and connection metadata. A standalone CLI without a Mac
 policy can use configured vendor endpoints. See [configuration](configuration.md).
 
