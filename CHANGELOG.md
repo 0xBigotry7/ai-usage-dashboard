@@ -16,6 +16,9 @@ the version links below resolve once their tags are pushed.
 - A session whose replies all have zero counters no longer discards the whole
   report of its tool. One such day in the Claude Code logs left BurnBoard,
   the saved history and Cloud Sync without any Claude usage from that device.
+- Grok Build tokens are counted again with newer Grok versions, which keep
+  their sessions in `agent-host/sessions` inside the Grok folder. The older
+  place is still read, and a turn found in both counts once.
 
 ## [1.4.1] - 2026-12-31
 
