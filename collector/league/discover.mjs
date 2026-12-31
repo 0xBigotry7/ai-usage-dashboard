@@ -2,7 +2,7 @@
 // No CLI, credential, vendor request, transcript parse or directory creation.
 import { lstat, opendir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openReadOnlyDb } from '../cli-log-parsers.mjs';
 import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import {
@@ -63,6 +63,9 @@ async function mcodeHasReplies(path) {
 
 async function hasSession(source, root, home) {
   if (!patterns[source] || !await directory(root, home)) return false;
+  // Grok's agent host keeps its sessions without a folder per project.
+  const pattern = source === 'grok' && basename(dirname(root)) === 'agent-host'
+    ? /^[^/]+\/usage\.json$/ : patterns[source];
   const pending = [root];
   let remaining = 4096;
   while (pending.length && remaining > 0) {
@@ -82,7 +85,7 @@ async function hasSession(source, root, home) {
         } else if (entry.isFile()) {
           if (source === 'opencode' && /^opencode(?:-[a-zA-Z0-9._-]+)?\.db$/.test(name)) {
             if (await openCodeHasMessages(path).catch(() => false)) return true;
-          } else if (patterns[source].test(name)) {
+          } else if (pattern.test(name)) {
             if (source === 'mcode') return await mcodeHasReplies(path).catch(() => false);
             const info = await lstat(path).catch(() => null);
             if (info?.isFile() && info.size > 0) return true;

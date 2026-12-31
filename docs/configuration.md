@@ -285,7 +285,9 @@ Grok homes. Passive mode and Local Only never start a CLI for this check.
 
 Grok Build keeps the counters of every finished turn in
 `sessions/<directory>/<session>/usage.json` under `$GROK_HOME`, `~/.grok` by
-default. The Grok Build card shows these tokens beside the limit, for today and
+default. Newer versions run sessions through an agent host and write
+`agent-host/sessions/<session>/usage.json` in the same folder. Both places are
+read, and a turn found in both counts once. The Grok Build card shows these tokens beside the limit, for today and
 for the current period. BurnRings reads the numbers, the model name and the time
 of each turn, never the conversation. An additional account shows the sessions
 in its own Grok folder.

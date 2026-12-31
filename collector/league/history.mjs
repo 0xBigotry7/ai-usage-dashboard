@@ -8,7 +8,7 @@ import { accountEnvironment, accountSettings, extraAccounts } from '../accounts.
 import {
   commandCodeProjectsDir,
   geminiCliTmpDir,
-  grokSessionsDir,
+  grokSessionRoots,
   mcodeDatabaseDir,
   opencodeDataDirs,
   qwenCodeProjectsDir,
@@ -181,7 +181,7 @@ export function sourceLogDirs(source, env = process.env) {
     return [join(home, '.gemini', 'antigravity-cli', 'conversations')];
   }
   if (source === 'zcode') return [join(home, '.zcode', 'cli', 'db')];
-  if (source === 'grok') return [grokSessionsDir(env)];
+  if (source === 'grok') return grokSessionRoots(env);
   if (source === 'mcode') return [mcodeDatabaseDir(env)];
   if (source === 'opencode') {
     return opencodeDataDirs(env);
