@@ -1166,9 +1166,9 @@ private struct MenuBarPanel: View {
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @ObservedObject private var signInNotices = SignInNotices.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
+    @AppStorage("sync.signInExpiredDismissed") private var signInExpiredDismissed = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
     @AppStorage(PrivacyNetworkMode.cloudSyncBannerDismissedKey) private var cloudSyncBannerDismissed = false
-    @AppStorage("sync.signInExpiredDismissed") private var signInExpiredDismissed = false
     @State private var leagueReport = LeagueReport()
     @State private var page: PanelPage
     @State private var showPrivacyModeSheet = false
