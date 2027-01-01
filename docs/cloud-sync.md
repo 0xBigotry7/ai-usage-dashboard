@@ -152,7 +152,7 @@ Sign-in has a separate data flow. GitHub and Google use a stable provider ID and
 | `sync_devices` | `id`, `account_id`, `label`, `platform`, `created_at`, `last_seen_at` | User-chosen display labels for linked machines (max 20 active devices per account). `last_seen_at` is written at most once an hour, so it can be an hour too early. |
 | `sync_sessions` | `token_hash`, `account_id`, `device_id`, `created_at`, `expires_at`, `last_used_at` | Device bearer sessions stored **only** as SHA-256 digests. They end `90` days after the last use, see [How long a sign-in lasts](#how-long-a-sign-in-lasts). |
 | `sync_email_otps` | `email_hash`, `code_hash`, `code_salt`, `requested_handle`, `attempts`, `send_count`, `window_started_at`, `last_sent_at`, `created_at`, `expires_at` | Ephemeral 6-digit Email OTP challenges (`10`-minute TTL, max `5` attempts before lockout, per-email send rate limit). **Never stores plaintext email addresses or plaintext OTP codes.** |
-| `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code\|grok`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
+| `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code\|grok`; `model` is a public name, `other`, or `other:` and a [later public name](#adding-model-names); bounds `0 <= tokens <= 1e12`). |
 | `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Hourly downsampled quota/balance snapshots, unless switched off (`0 <= used_percent <= 100`; primary account only). Deleted at the age of 32 to 33 days. |
 | `sync_partitions` | `account_id`, `kind`, `bucket`, `revision`, `rollup` | Migration 0003. One version per changed UTC date or hour. A daily rollup stores deduplicated source/model totals and device totals. Empty buckets let peers apply removals. Account deletion removes them. Versions of hours go together with their readings, except the newest of the account. |
 
@@ -167,6 +167,7 @@ The same job deletes quota readings older than 32 days from all accounts, also f
   - A **mirrored session** synced between two machines shares the same `(utc_date, source, model, session_hash)` and is deduplicated via `ROW_NUMBER() ... ORDER BY total_tokens DESC` so only the largest reading counts.
   - Apps leave out the rows of a device that is gone. A pull with `changes=1` therefore gives a linked device's row of a mirrored session before that of one that is gone, and removing or signing out a device gives the days it shared with a linked one a new version, so that the others load these days again. The leaderboard keeps the largest reading of all.
   - **Distinct sessions** on different machines produce distinct `session_hash` digests and are summed cleanly.
+  - A row whose model starts with `other:` names a part of the row `other` with the same key. No total, rollup or score counts it again. See [Adding model names](#adding-model-names).
 - **Persistent Leaderboard Identity**: Every `sync_accounts` row has a deterministic server-derived `member_digest`. Publishing via `POST /v1/sync/leaderboard/publish` computes the account's true deduplicated cross-device total directly in D1 and upserts `(room, member_digest, period)` in `league_results`. Switching devices or clearing browser storage never creates duplicate entries.
 
 ---
@@ -323,6 +324,22 @@ wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remot
 Apply [0004_sync_grok_source.sql](../league/migrations/0004_sync_grok_source.sql) **as one transaction, after 0003 and before deploying the Worker** that accepts `grok`. It rebuilds `sync_daily_usage` with the wider constraint, copies every row and creates the index and the four `sync_day_*` triggers again. Day versions and rollups are kept, so clients do not pull their history again. Compare the row count before and after. A database created from the current `sync.sql` already accepts `grok`.
 
 Clients and service can be updated in either order. `GET /v1/sync/pull` takes `sources`, the comma-separated sources the client knows, and answers with the `sources` the service accepts. Without the parameter it leaves out Grok Build rows, which older clients would refuse. Such a client therefore shows a smaller merged total than the device totals and the League, which count every source. Rolling back is not free once Grok Build rows are stored: the previous Worker returns them to every client, older clients then reject the whole pull, and publishing an account that has them fails. Prefer a fix that keeps the `sources` handling, or remove the `grok` rows first.
+
+### Adding model names
+
+This needs no migration. Apps and services up to 1.5.1 share one fixed list of model names and count every other model as `other`. Such a service refuses a whole upload over a name that it does not know. Such an app stops its sync if a session has both a row `other` and one with such a name. And a row that changes its name counts twice. So a model that gets its name later still counts in the row `other`, and a second row says how much of that goes by which name. Its `model` is `other:` and the public name, such as `other:gpt-6-luna`. Totals are therefore the same in every version.
+
+Clients and service can be updated in either order. `GET /v1/sync/pull` takes `names=1`. The answer then lists the later `names` that the service accepts, and has the rows with such a name apart from `mergedRows`, as `namedRows`. Without the parameter they are left out. A client uploads names only once it has had such an answer, and no later name that is missing there. So after an update the second sync sends them. The first one loads all days once more. In an account with more than 80,000 rows the names of the oldest days stay out, as a client reads answers up to 32 MB.
+
+A new name goes into `laterNames` in [stats.mjs](../collector/league/stats.mjs), never into the list above it. List only names that the vendor publishes. A name with something around it, such as `openai/gpt-6.3-astra`, is sent only if it is in the price list.
+
+Rolling back the Worker is not free once names are stored. For each day that changes after that, the version before returns their rows to every client and refuses to publish a score. The clients then keep the totals they have and report "Incomplete daily snapshot", and the League keeps its last score. Deploy the earlier Worker first, then delete these rows:
+
+```sql
+DELETE FROM sync_daily_usage WHERE model LIKE 'other:%';
+```
+
+The clients go on by themselves with their next syncs. Only the names are lost, and clients send them again once the service accepts them. If this version is deployed again, everything is right again even without that statement.
 
 ### Existing database with the first eight sources and handle preferences
 

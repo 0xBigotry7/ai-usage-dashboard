@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { setImmediate } from 'node:timers/promises';
-import { reportModel } from './stats.mjs';
+import { publicName } from './stats.mjs';
 import { keepLeagueCacheWhileUsed } from '../shared.mjs';
 import { canResume, checkpoint, digest, logCache, rolloutMetadata, sharedFileReader, unchanged } from '../log-cache.mjs';
 
@@ -96,7 +96,7 @@ function record(result, ms, model, counts, extra) {
 const productLabel = /^(?:Gemini \d+(?:\.\d+)? (?:Flash|Pro)(?: Lite)?|Claude (?:Sonnet|Opus|Haiku) \d+(?:\.\d+)?|Kimi K\d+(?:\.\d+)?(?: (?:Pro|Flash))?)(?: \((?:Thinking|High|Medium|Low)\))?$/i;
 function safeModel(model) {
   return typeof model === 'string' && model.length <= 90 &&
-    (!model || reportModel(model) !== 'other' || productLabel.test(model));
+    (!model || publicName(model) !== null || productLabel.test(model));
 }
 
 function safeResult(result, db) {

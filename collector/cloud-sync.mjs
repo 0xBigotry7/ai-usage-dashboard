@@ -13,7 +13,7 @@ import { attachCloudUsage, cloudUsageRange } from './cloud-usage.mjs';
 import { API, currentAddress } from './league/addresses.mjs';
 import { combineReportRows } from './league/combined.mjs';
 import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.mjs';
-import { day, firstSyncSources, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
+import { day, firstSyncSources, isPart, laterNames, modelBucket, partMark, periods as leaguePeriods, sources } from './league/stats.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 import { isNewer, ownReading, samePlan, syncedReading } from './same-plan.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
@@ -65,6 +65,7 @@ const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/i;
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const WINDOW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
 const UNIT_RE = /^[A-Za-z0-9$€£¥%/_-]{1,16}$/;
+const PART_RE = /^other:[a-z0-9.-]{1,50}$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const FORBIDDEN_LABEL_RE = /(?:\/|\\|@|\.local\b|\b(?:sk-|gh[pousr]_|github_pat_|AIza|ya29\.|eyJ|bearer\s+))/i;
 const EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
@@ -218,8 +219,9 @@ export function deriveSessionHash(accountId, source, utcDate, keyOrSession) {
  * Strict allowlist sanitizer for daily token usage rows.
  * Accepts local League rows ({ date, source, key, model, total, cache, output, write, reasoning })
  * or normalized sync rows, and strips all prompts, paths, keys, hostnames, and raw session IDs.
+ * With `named`, only rows that name a part of a row "other" (see `partMark`).
  */
-export function sanitizeDailyUsageRow(row, accountId, now = Date.now(), { requireSplit = false } = {}) {
+export function sanitizeDailyUsageRow(row, accountId, now = Date.now(), { requireSplit = false, named = false } = {}) {
   if (!isPlainObject(row)) return null;
   const maxDate = day(now);
   const utcDate = typeof row.utcDate === 'string' ? row.utcDate : row.date;
@@ -232,7 +234,9 @@ export function sanitizeDailyUsageRow(row, accountId, now = Date.now(), { requir
     .trim()
     .toLowerCase()
     .replace(/-(?:20\d{6}|20\d\d-\d\d-\d\d)$/, '');
-  const model = modelBucket(rawModel);
+  const model = named ? String(row.model) : modelBucket(rawModel);
+  // A name that only a later app knows is kept for it.
+  if (named && !PART_RE.test(model)) return null;
 
   let sessionHash = null;
   if (typeof row.sessionHash === 'string' && /^[a-f0-9]{16,64}$/.test(row.sessionHash)) {
@@ -305,11 +309,11 @@ function dailyKey(row) {
   return [row.utcDate, row.source, row.model, row.sessionHash].join('|');
 }
 
-export function sanitizeDailyUsageRows(rows, accountId, now = Date.now(), { retainDevice = false } = {}) {
+export function sanitizeDailyUsageRows(rows, accountId, now = Date.now(), { retainDevice = false, named = false } = {}) {
   if (!Array.isArray(rows)) return [];
   const deduped = new Map();
   for (const raw of rows) {
-    const clean = sanitizeDailyUsageRow(raw, accountId, now, { requireSplit: retainDevice });
+    const clean = sanitizeDailyUsageRow(raw, accountId, now, { requireSplit: retainDevice, named });
     if (!clean) continue;
     // Only pull responses and their local card projection keep the winning
     // device. Never partition the session key by device or emit it on push.
@@ -616,7 +620,7 @@ function receipt(row) {
 function acknowledgedDaily(state) {
   const known = new Map();
   if (state.enabled && state.deviceId && state.accountId && state.sessionToken) {
-    for (const row of state.cloudRows) {
+    for (const row of [...state.cloudRows, ...(state.namedRows ?? [])]) {
       if (!row?.deviceId) continue;
       const counts = row.deviceId === state.deviceId ? receipt(row) : row.localReceipt;
       if (Array.isArray(counts) && counts.length === 3 && counts.every(n => validTokenInt(n)) &&
@@ -653,6 +657,7 @@ function syncReceipts(state) {
     acknowledged: acknowledgedDaily(state),
     acknowledgedQuota,
     acceptedSources: state.acceptedSources,
+    acceptedNames: state.acceptedNames,
     confirmedLabel: state.devices.find(d => d?.id === state.deviceId)?.label,
   };
 }
@@ -668,19 +673,33 @@ function syncedSources(accepted) {
   return new Set([...firstSyncSources, ...(accepted ?? [])]);
 }
 
+// The parts of local rows 'other' as rows of their own. Only with names that
+// the service knows, as another one costs the whole upload. A service that
+// takes such rows at all knows every name from before the later ones.
+function partRows(rows, accepted) {
+  if (!accepted) return [];
+  return rows.flatMap(({ date, source, key, parts }) => (Array.isArray(parts) ? parts : [])
+    .filter(part => isPart(partMark + part?.model) && (!laterNames.has(part.model) || accepted.includes(part.model)))
+    .map(part => ({ date, source, key, ...part, model: partMark + part.model })));
+}
+
 // Share the serialized POST bodies with the inspector. With no changes the
 // pull doubles as a heartbeat and there is no POST body to send.
 export async function buildSyncPushPlan({
   env = process.env, accountId, deviceLabel, includeQuota = false,
-  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, acknowledgedQuota, acceptedSources, confirmedLabel, now = Date.now(),
+  readLocalLeagueRows, readOverviewRows, readLocalQuotaHourly, acknowledged, acknowledgedQuota, acceptedSources, acceptedNames, confirmedLabel, now = Date.now(),
 } = {}) {
   const rawQuota = includeQuota === true
     ? await (readLocalQuotaHourly?.() ?? readLocalQuotaHourlyRows(env, now))
     : [];
   const { rows, quotas, daily } = await localCounters(env, readLocalLeagueRows, readOverviewRows, now);
   const accepted = syncedSources(acceptedSources);
-  const dailyUsage = pendingDaily(sanitizeDailyUsageRows(rows, accountId, now), acknowledged)
-    .filter(row => accepted.has(row.source));
+  const dailyUsage = pendingDaily([
+    ...sanitizeDailyUsageRows(rows, accountId, now),
+    ...sanitizeDailyUsageRows(partRows(rows, acceptedNames), accountId, now, { named: true }),
+  ], acknowledged).filter(row => accepted.has(row.source))
+    // A long upload shows how many days are done, so a day's names go with its rows.
+    .sort((a, b) => a.utcDate < b.utcDate ? -1 : a.utcDate > b.utcDate ? 1 : 0);
   const quotaHourly = sanitizeQuotaHourlyRows(rawQuota, now)
     .filter(row => quotas.has(row.providerId) && changedQuota(row, acknowledgedQuota));
   const label = sanitizeDeviceLabel(deviceLabel) || defaultDeviceLabel();
@@ -913,9 +932,10 @@ function withRemote(state, allowed, now, local, providers = local) {
   const { cards, shared, holders } = remoteProjection(state, allowed, now, local);
   if (holders.size && Array.isArray(state.cloudRows) && state.cloudRows.length) {
     const range = cloudUsageRange(now);
-    const recent = state.cloudRows.filter(row => typeof row?.utcDate === 'string' && row.utcDate >= range.from);
-    const rows = sanitizeDailyUsageRows(recent, state.accountId, now, { retainDevice: true });
-    attachCloudUsage(holders, rows, range, state.lastSyncAt);
+    const recent = rows => (rows ?? []).filter(row => typeof row?.utcDate === 'string' && row.utcDate >= range.from);
+    const rows = sanitizeDailyUsageRows(recent(state.cloudRows), state.accountId, now, { retainDevice: true });
+    const named = sanitizeDailyUsageRows(recent(state.namedRows), state.accountId, now, { named: true });
+    attachCloudUsage(holders, rows, range, state.lastSyncAt, named);
   }
   const remote = withGauges([...cards.values()]);
   const own = providers.map(card => shared.has(card?.id) ? withSharedReadings(card, shared.get(card.id), now) : card);
@@ -989,6 +1009,9 @@ function emptyState(env = process.env) {
     lastError: null,
     devices: [],
     cloudRows: [],
+    // The rows of a pull that name a part of a row "other". They stand apart,
+    // as an older app would count them. Null until the first pull with names.
+    namedRows: null,
     cloudQuotaHourly: [],
     dayCursor: null,
     hourCursor: null,
@@ -996,6 +1019,7 @@ function emptyState(env = process.env) {
     // service said it accepts.
     pulledSources: null,
     acceptedSources: null,
+    acceptedNames: null,
     publishedSignature: null,
     mergedSummary: null,
   };
@@ -1056,11 +1080,13 @@ async function readStateFile(filePath, env) {
       lastProblem: ['offline', 'service'].includes(raw.lastProblem) ? raw.lastProblem : null,
       devices: Array.isArray(raw.devices) ? raw.devices : [],
       cloudRows: Array.isArray(raw.cloudRows) ? raw.cloudRows : [],
+      namedRows: Array.isArray(raw.namedRows) ? raw.namedRows : null,
       cloudQuotaHourly: Array.isArray(raw.cloudQuotaHourly) ? raw.cloudQuotaHourly : [],
       dayCursor: Array.isArray(raw.cloudRows) && validCursor(raw.dayCursor) ? raw.dayCursor : null,
       hourCursor: Array.isArray(raw.cloudQuotaHourly) && validCursor(raw.hourCursor) ? raw.hourCursor : null,
       pulledSources: typeof raw.pulledSources === 'string' ? raw.pulledSources : null,
       acceptedSources: Array.isArray(raw.acceptedSources) ? raw.acceptedSources : null,
+      acceptedNames: Array.isArray(raw.acceptedNames) ? raw.acceptedNames : null,
       publishedSignature: typeof raw.publishedSignature === 'string' ? raw.publishedSignature : null,
       mergedSummary: isPlainObject(raw.mergedSummary) ? raw.mergedSummary : null,
     };
@@ -1195,12 +1221,13 @@ function replaceBuckets(cached, clean, raw, changed, field) {
 // Internal metadata for the dry run. Keep the hashing salt out of the local API.
 // Signed out, it describes the first upload after signing in: all of it, since
 // a new session has no receipts, with the quota that comes with the sign-in.
-// Which sources the service accepts is known only then, so none is left out.
+// Which sources and names the service accepts is known only then, so none is left out.
 export async function readSyncPreviewSettings(env = process.env, stateFile = null) {
   const state = await readStateFile(resolveStatePath(env, stateFile), env);
   const status = publicSyncStatus(state);
   return { ...status, accountId: state.accountId, ...(status.connected ? syncReceipts(state)
-    : { includeQuota: choicesAtSignIn(state, state.accountId).includeQuota, acceptedSources: Object.keys(sources) }) };
+    : { includeQuota: choicesAtSignIn(state, state.accountId).includeQuota,
+      acceptedSources: Object.keys(sources), acceptedNames: [...laterNames] }) };
 }
 
 export function createCloudSyncClient({
@@ -1291,7 +1318,7 @@ export function createCloudSyncClient({
     return {
       ...state, enabled: false, sessionToken: null, signedOut,
       ...(signedOut ? {
-        devices: [], cloudRows: [], cloudQuotaHourly: [], dayCursor: null, hourCursor: null,
+        devices: [], cloudRows: [], namedRows: null, cloudQuotaHourly: [], dayCursor: null, hourCursor: null,
         mergedSummary: null, publishedSignature: null,
       } : {}),
     };
@@ -1420,12 +1447,15 @@ export function createCloudSyncClient({
 
   async function pullInternal(state, { since = null, includeQuota = false, accepted = [], signal, persist = true } = {}) {
     const knownSources = Object.keys(sources).join(',');
-    const params = new URLSearchParams({ sources: knownSources });
+    const params = new URLSearchParams({ sources: knownSources, names: '1' });
     if (since) params.set('since', since);
     else {
       params.set('changes', '1');
-      // Days pulled before an update could name a source came without its rows.
-      if (validCursor(state.dayCursor) && state.pulledSources === knownSources) params.set('dayCursor', String(state.dayCursor));
+      // Days pulled before an update could name a source came without its rows,
+      // and days pulled by an app without model names came without those.
+      if (validCursor(state.dayCursor) && state.pulledSources === knownSources && state.namedRows) {
+        params.set('dayCursor', String(state.dayCursor));
+      }
       if (includeQuota && validCursor(state.hourCursor)) params.set('hourCursor', String(state.hourCursor));
     }
     if (includeQuota) {
@@ -1458,11 +1488,20 @@ export function createCloudSyncClient({
       throw new CloudSyncError('Incomplete daily snapshot', 502, 'invalid_response');
     }
     const cleanRows = replaceBuckets(state.cloudRows, daily, pulled.mergedRows, days, 'utcDate');
-    const confirmed = daily.length || accepted.length ? acknowledgedDaily(state) : new Map();
+    // A missing name leaves a part of a row without a value. No total hangs on it.
+    const named = sanitizeDailyUsageRows(pulled.namedRows, state.accountId, latest, { retainDevice: true, named: true });
+    const pulledNames = replaceBuckets(state.namedRows ?? [], named, named, days, 'utcDate');
+    // For a large account the service leaves out the oldest names. One that was
+    // just sent stays known here, or every sync would send it again.
+    const returned = new Set(pulledNames.map(dailyKey));
+    const namedRows = [...pulledNames, ...accepted
+      .filter(row => row.model.startsWith(partMark) && !returned.has(dailyKey(row)))
+      .map(row => ({ ...row, deviceId: state.deviceId }))];
+    const confirmed = daily.length || named.length || accepted.length ? acknowledgedDaily(state) : new Map();
     for (const row of accepted) confirmed.set(dailyKey(row), receipt(row));
     // A retry after a lost push response may confirm a smaller local
     // mirror without changing the winning row, or even its day revision.
-    for (const row of accepted.length ? cleanRows : daily) {
+    for (const row of accepted.length ? [...cleanRows, ...namedRows] : [...daily, ...named]) {
       if (!row.deviceId || row.deviceId === state.deviceId) continue;
       const prior = confirmed.get(dailyKey(row));
       if (prior && prior[0] <= row.totalTokens) row.localReceipt = prior;
@@ -1500,9 +1539,11 @@ export function createCloudSyncClient({
       pulledSources: knownSources,
       acceptedSources: Array.isArray(pulled.sources)
         ? pulled.sources.filter(id => typeof id === 'string' && Object.hasOwn(sources, id)) : null,
+      acceptedNames: Array.isArray(pulled.names) ? pulled.names.filter(name => laterNames.has(name)) : null,
       dayCursor: changes?.dayRevision ?? null,
       hourCursor: includeQuota ? changes?.hourRevision ?? null : null,
       cloudRows: cleanRows,
+      namedRows,
       cloudQuotaHourly: cleanQuota,
       mergedSummary: days?.size === 0 && state.mergedSummary ? state.mergedSummary : summarizeDailyRows(cleanRows),
       lastSyncAt: new Date(currentNow).toISOString(),
@@ -1735,8 +1776,10 @@ export function createCloudSyncClient({
           linked.has(row?.deviceId) && (everySource || allowed.has(row.source)) && row.utcDate >= since &&
           typeof row.sessionHash === 'string' && /^[a-f0-9]{16,64}$/.test(row.sessionHash)), state.accountId, at);
         if (!remote.length) return;
+        const named = sanitizeDailyUsageRows((state.namedRows ?? []).filter(row => row?.utcDate >= since),
+          state.accountId, at, { named: true });
         const result = combineReportRows(rows, remote,
-          (source, date, key) => deriveSessionHash(state.accountId, source, date, key));
+          (source, date, key) => deriveSessionHash(state.accountId, source, date, key), named);
         if (result && canReadPull(state, signal)) return {
           version: 1, rows: result, combined: true, partial: false,
           lastSyncAt: ISO_UTC_RE.test(state.lastSyncAt) ? state.lastSyncAt : null,
@@ -2083,10 +2126,10 @@ export function createCloudSyncClient({
         // reply is lost, the saved error makes the next sync pull first and
         // then upload whatever is missing. The other devices' rows stay: the
         // total of all devices would otherwise read as this one's until then.
-        const others = state.cloudRows.filter(row => row.deviceId && row.deviceId !== state.deviceId)
+        const others = rows => rows.filter(row => row.deviceId && row.deviceId !== state.deviceId)
           .map(row => ({ ...row, localReceipt: undefined }));
         await save({
-          ...state, cloudRows: others, dayCursor: null, publishedSignature: null,
+          ...state, cloudRows: others(state.cloudRows), namedRows: others(state.namedRows), dayCursor: null, publishedSignature: null,
           lastError: 'Cloud totals are being replaced',
           lastProblem: null,
         });

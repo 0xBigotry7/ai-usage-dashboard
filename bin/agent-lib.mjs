@@ -32,7 +32,7 @@ import {
 } from "../collector/fleet-merge.mjs";
 import { claudeProjectsDir } from "../collector/claude-session-log.mjs";
 import { scan as scanLeagueClient } from "../collector/league/route.mjs";
-import { firstSyncSources, priceRow } from "../collector/league/stats.mjs";
+import { firstSyncSources, pieces, priceRow } from "../collector/league/stats.mjs";
 import { commandCodeProjectsDir, geminiCliTmpDir, opencodePrimaryDataDir, qwenCodeProjectsDir } from "../collector/cli-log-parsers.mjs";
 import { antigravityConversationsDir, kimiSessionsDir } from "../collector/local-token-logs.mjs";
 import { withoutLocalDetails } from "../collector/outbound-snapshot.mjs";
@@ -681,7 +681,7 @@ export async function buildAgentSnapshot(options = {}) {
     try {
       const result = await scanClient(client, safeEnv, nowMs);
       const rows = Array.isArray(result?.rows) ? result.rows : [];
-      for (const row of rows) {
+      for (const row of rows.flatMap(pieces)) {
         if (!row || typeof row !== "object" || typeof row.date !== "string") continue;
         const costUsd = priceRow(row)?.costUsd ?? 0;
         addRowToPeriod(allTime, row, costUsd, allTimeSessions);

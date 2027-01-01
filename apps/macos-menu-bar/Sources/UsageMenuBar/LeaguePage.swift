@@ -3,15 +3,65 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LeagueRow: Codable, Sendable {
-    let date, source, model: String
-    let total: Int
-    let cache: Int?
+    let date, source: String
+    var model: String
+    var total: Int
+    var cache: Int?
     var reasoning: Int?
     var check: [String:Int]?
     var device: String?
     var observed: Double?
     var output, write: Int?
     var key: String?
+    /// The models of a row "other" that have a public name. The row counts them already.
+    var parts: [Part]?
+
+    struct Part: Codable, Sendable {
+        let model: String
+        let total: Int
+        var cache, output, write, reasoning: Int?
+    }
+
+    /// The row as it is shown and priced: one for each of its names and one for the
+    /// rest, as in `pieces` of collector/league/stats.mjs. Two readings can know the
+    /// same name: the largest part that fits counts, and what doesn't stays in the rest.
+    var pieces: [LeagueRow] {
+        var rest = self
+        (rest.parts, rest.check) = (nil, nil)
+        var pieces: [LeagueRow] = []
+        for part in (parts ?? []).sorted(by: { ($1.total, $0.model) < ($0.total, $1.model) }) {
+            guard !pieces.contains(where: { $0.model == part.model }), let left = rest.without(part) else { continue }
+            var piece = rest
+            (piece.model, piece.total, piece.cache) = (part.model, part.total, part.cache)
+            (piece.output, piece.write, piece.reasoning) = (part.output, part.write, reasoning == nil ? nil : part.reasoning)
+            pieces.append(piece)
+            rest = left
+        }
+        if rest.total > 0 || pieces.isEmpty { pieces.append(rest) }
+        // The check of a Codex session stays whole, at one of them.
+        pieces[0].check = check
+        return pieces
+    }
+
+    private func without(_ part: Part) -> LeagueRow? {
+        func fits(_ total: Int, _ cache: Int, _ output: Int, _ write: Int, _ reasoning: Int) -> Bool {
+            min(cache, output, write, reasoning) >= 0 && cache <= total && output <= total - cache &&
+                write <= total - cache - output && reasoning <= output
+        }
+        // What the row knows, the part has to know too.
+        guard part.total > 0, part.total <= total, cache == nil || part.cache != nil, output == nil || part.output != nil,
+              min(cache ?? 0, output ?? 0, write ?? 0, reasoning ?? 0) >= 0,
+              fits(part.total, part.cache ?? 0, part.output ?? 0, part.write ?? 0, part.reasoning ?? 0) else { return nil }
+        var left = self
+        left.total -= part.total
+        left.cache = cache.map { $0 - (part.cache ?? 0) }
+        left.output = output.map { $0 - (part.output ?? 0) }
+        left.reasoning = reasoning.map { $0 - (part.reasoning ?? 0) }
+        // A row without a split can hold a part whose split is known.
+        let written = (write ?? 0) - (part.write ?? 0)
+        left.write = cache == nil && output == nil ? max(0, written) : written
+        return fits(left.total, left.cache ?? 0, left.output ?? 0, left.write ?? 0, left.reasoning ?? 0) ? left : nil
+    }
 }
 
 struct LeagueReport: Decodable, Sendable {
@@ -258,24 +308,38 @@ enum LeaguePricing {
         "claude-sonnet-4.5": "claude-sonnet-4-5",
         "claude-haiku-4.5": "claude-haiku-4-5",
         "gpt-5.6": "gpt-5.6-sol",
+        "gpt-daybreak-blue-latest": "gpt-5.6-sol",
+        "gpt-daybreak-red-latest": "gpt-5.6-cyber",
         "k3.1-pro": "kimi-k3.1-pro",
         "k3.2-flash": "kimi-k3.2-flash",
+        "kimi-code": "kimi-k2.7-code",
+        "kimi-for-coding": "kimi-k2.7-code",
+        "kimi-for-coding-highspeed": "kimi-k2.7-code-highspeed",
         "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
         "gemini-4-neon-tiered-high": "gemini-4-neon",
         "gemini-4-pro-tiered-high": "gemini-4-pro",
         "gemini-4-flash-tiered-high": "gemini-4-flash",
         "grok-4.7-build": "grok-4.7",
+        "grok-build-latest": "grok-4.5",
+        "big-pickle": "glm-4.7",
         "grok-4.1-fast": "grok-4-1-fast",
         "doubao-seed-2.0-code": "seed-2-0-code-preview",
         "doubao-seed-2.0-pro": "seed-2-0-pro",
         "doubao-seed-2.0-lite": "seed-2-0-lite",
+        "doubao-seed-2.0-mini": "seed-2-0-mini",
+        "dola-seed-2.0-code": "seed-2-0-code-preview",
+        "dola-seed-2.0-pro": "seed-2-0-pro",
+        "dola-seed-2.0-lite": "seed-2-0-lite",
     ]
 
     // The figures of collector/league/pricing-core.mjs. A test compares the two lists.
     private static let rates: [String: Rate] = [
         "claude-fable-5-2": Rate(input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10),
+        "claude-mythos-5-2": Rate(input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10),
         "claude-fable-5-1": Rate(input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5),
+        "claude-mythos-5-1": Rate(input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5),
         "claude-fable-5": Rate(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5),
+        "claude-mythos-5": Rate(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5),
         "claude-opus-5-6": Rate(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5),
         "claude-opus-5-5": Rate(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5),
         "claude-opus-5": Rate(input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25),
@@ -326,21 +390,32 @@ enum LeaguePricing {
         "gpt-5.5": Rate(input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0),
         "gpt-5.5-codex": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
         "gpt-5.5-pro": Rate(input: 30, output: 180, cacheRead: 30, cacheWrite: 0),
+        "gpt-5.5-cyber-preview": Rate(input: 12.5, output: 75, cacheRead: 1.25, cacheWrite: 0),
         "gpt-5.6-sol": Rate(input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25),
+        "gpt-5.6-terra": Rate(input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5),
+        "gpt-5.6-luna": Rate(input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25),
+        "gpt-5.6-cyber": Rate(input: 12.5, output: 75, cacheRead: 1.25, cacheWrite: 15.625),
         "gpt-6": Rate(input: 3, output: 18, cacheRead: 0.3, cacheWrite: 0),
         "gpt-6-mini": Rate(input: 0.6, output: 3.6, cacheRead: 0.06, cacheWrite: 0),
         "gpt-6-astra": Rate(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5),
         "gpt-6-sol": Rate(input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5),
+        "gpt-6-luna": Rate(input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125),
+        "gpt-6-rosalind": Rate(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5),
+        "gpt-6-cyber": Rate(input: 20, output: 100, cacheRead: 2, cacheWrite: 25),
         "gpt-6-codex": Rate(input: 3, output: 18, cacheRead: 0.3, cacheWrite: 0),
         "gpt-6.1-sol": Rate(input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5),
+        "gpt-6.1-terra": Rate(input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25),
         "gpt-6.2-sol": Rate(input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5),
         "gpt-6.1-astra": Rate(input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0),
         "gpt-6.2-astra": Rate(input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10),
+        "gpt-6.2-cyber": Rate(input: 40, output: 200, cacheRead: 2, cacheWrite: 50),
         "gpt-6.3-astra": Rate(input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10),
         "o3": Rate(input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0),
         "o3-mini": Rate(input: 1.1, output: 4.4, cacheRead: 0.55, cacheWrite: 0),
         "o3-pro": Rate(input: 20, output: 80, cacheRead: 20, cacheWrite: 0),
         "o4-mini": Rate(input: 1.1, output: 4.4, cacheRead: 0.275, cacheWrite: 0),
+        "codex-auto-review": Rate(input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0),
+        "codex-mini-latest": Rate(input: 1.5, output: 6, cacheRead: 0.375, cacheWrite: 0),
         "gemini-2.5-pro": Rate(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25),
         "gemini-2.5-flash": Rate(input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3),
         "gemini-2.5-flash-lite": Rate(input: 0.1, output: 0.4, cacheRead: 0.01, cacheWrite: 0.1),
@@ -362,14 +437,23 @@ enum LeaguePricing {
         "gemini-4-flash-lite": Rate(input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0),
         "gemini-4-neon": Rate(input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3),
         "gemini-4-carbon": Rate(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4),
+        "gemini-4-argon": Rate(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4),
         "gemini-4-helium": Rate(input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5),
+        "gemini-helium": Rate(input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5),
         "gemini-4-hydrogen": Rate(input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5),
         "kimi-k2": Rate(input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0.6),
+        "kimi-k2-0711-preview": Rate(input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0.6),
+        "kimi-k2-0905-preview": Rate(input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0.6),
+        "kimi-k2-turbo-preview": Rate(input: 1.15, output: 8, cacheRead: 0.15, cacheWrite: 1.15),
+        "kimi-k2-thinking": Rate(input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0.6),
+        "kimi-k2-thinking-turbo": Rate(input: 1.15, output: 8, cacheRead: 0.15, cacheWrite: 1.15),
         "kimi-k2.5": Rate(input: 0.6, output: 3, cacheRead: 0.1, cacheWrite: 0.6),
         "kimi-k2.6": Rate(input: 0.95, output: 4, cacheRead: 0.16, cacheWrite: 0.95),
         "kimi-k2.7-code": Rate(input: 0.95, output: 4, cacheRead: 0.19, cacheWrite: 0.95),
+        "kimi-k2.7-code-highspeed": Rate(input: 1.9, output: 8, cacheRead: 0.38, cacheWrite: 1.9),
         "kimi-k3": Rate(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3),
         "kimi-k3.1-pro": Rate(input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2),
+        "kimi-k3.1-pro-highspeed": Rate(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4),
         "kimi-k3.2-flash": Rate(input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3),
         "deepseek-chat": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0.28),
         "deepseek-reasoner": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0.28),
@@ -378,17 +462,25 @@ enum LeaguePricing {
         "deepseek-v3.2": Rate(input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0.28),
         "deepseek-r1": Rate(input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0.55),
         "deepseek-v4-pro": Rate(input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0.66),
+        "deepseek-v4-flash": Rate(input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0.15),
+        "deepseek-v4.1-flash": Rate(input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0.15),
+        "deepseek-flash": Rate(input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0.15),
         "glm-4.5": Rate(input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0.6),
         "glm-4.5-x": Rate(input: 2.2, output: 8.9, cacheRead: 0.45, cacheWrite: 2.2),
         "glm-4.5-air": Rate(input: 0.2, output: 1.1, cacheRead: 0.03, cacheWrite: 0.2),
         "glm-4.5-airx": Rate(input: 1.1, output: 4.5, cacheRead: 0.22, cacheWrite: 1.1),
         "glm-4.5-flash": Rate(input: 0, output: 0, cacheRead: 0, cacheWrite: 0),
+        "glm-4.5v": Rate(input: 0.6, output: 1.8, cacheRead: 0.11, cacheWrite: 0.6),
         "glm-4.6": Rate(input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0.6),
+        "glm-4.6v": Rate(input: 0.3, output: 0.9, cacheRead: 0.05, cacheWrite: 0.3),
+        "glm-4.6v-flash": Rate(input: 0, output: 0, cacheRead: 0, cacheWrite: 0),
+        "glm-4.6v-flashx": Rate(input: 0.04, output: 0.4, cacheRead: 0.004, cacheWrite: 0.04),
         "glm-4.7": Rate(input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0.6),
         "glm-4.7-flash": Rate(input: 0, output: 0, cacheRead: 0, cacheWrite: 0),
         "glm-4.7-flashx": Rate(input: 0.07, output: 0.4, cacheRead: 0.01, cacheWrite: 0.07),
         "glm-5": Rate(input: 1, output: 3.2, cacheRead: 0.2, cacheWrite: 1),
         "glm-5-turbo": Rate(input: 1.2, output: 4, cacheRead: 0.24, cacheWrite: 1.2),
+        "glm-5v-turbo": Rate(input: 1.2, output: 4, cacheRead: 0.24, cacheWrite: 1.2),
         "glm-5.1": Rate(input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 1.4),
         "glm-5.2": Rate(input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 1.4),
         "glm-5.3": Rate(input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 1.4),
@@ -411,7 +503,12 @@ enum LeaguePricing {
         "qwen3-coder": Rate(input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0),
         "qwen3-coder-plus": Rate(input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25),
         "qwen3-coder-flash": Rate(input: 0.3, output: 1.5, cacheRead: 0.03, cacheWrite: 0.375),
+        "qwen3-coder-next": Rate(input: 0.3, output: 1.5, cacheRead: 0.3, cacheWrite: 0.3),
+        "qwen3-coder-480b-a35b-instruct": Rate(input: 1.5, output: 7.5, cacheRead: 1.5, cacheWrite: 1.5),
+        "qwen3-coder-30b-a3b-instruct": Rate(input: 0.45, output: 2.25, cacheRead: 0.45, cacheWrite: 0.45),
         "qwen3-235b-a22b": Rate(input: 0.7, output: 2.8, cacheRead: 0.7, cacheWrite: 0.7),
+        "qwen3-235b-a22b-instruct-2507": Rate(input: 0.23, output: 0.92, cacheRead: 0.23, cacheWrite: 0.23),
+        "qwen3-235b-a22b-thinking-2507": Rate(input: 0.23, output: 2.3, cacheRead: 0.23, cacheWrite: 0.23),
         "qwq-32b": Rate(input: 0.15, output: 0.4, cacheRead: 0.03, cacheWrite: 0),
         "qwen3-max": Rate(input: 1.2, output: 6, cacheRead: 0.12, cacheWrite: 1.5),
         "qwen3.5-plus": Rate(input: 0.4, output: 2.4, cacheRead: 0.04, cacheWrite: 0.5),
@@ -430,6 +527,8 @@ enum LeaguePricing {
         "seed-2-0-code-preview": Rate(input: 0.5, output: 3, cacheRead: 0.1, cacheWrite: 0.5),
         "seed-2-0-pro": Rate(input: 0.5, output: 3, cacheRead: 0.1, cacheWrite: 0.5),
         "seed-2-0-lite": Rate(input: 0.25, output: 2, cacheRead: 0.05, cacheWrite: 0.25),
+        "seed-2-0-mini": Rate(input: 0.1, output: 0.4, cacheRead: 0.02, cacheWrite: 0.1),
+        "dola-seed-2-1-turbo": Rate(input: 0.5, output: 2.5, cacheRead: 0.1, cacheWrite: 0.5),
         "grok-3": Rate(input: 3, output: 15, cacheRead: 0.75, cacheWrite: 3),
         "grok-3-mini": Rate(input: 0.3, output: 0.5, cacheRead: 0.075, cacheWrite: 0.3),
         "grok-4": Rate(input: 3, output: 15, cacheRead: 0.75, cacheWrite: 3),
@@ -441,6 +540,7 @@ enum LeaguePricing {
         "grok-4.6": Rate(input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2),
         "grok-4.7": Rate(input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2),
         "grok-code-fast-1": Rate(input: 0.2, output: 1.5, cacheRead: 0.02, cacheWrite: 0.2),
+        "grok-build-0.1": Rate(input: 1, output: 2, cacheRead: 0.2, cacheWrite: 1),
     ]
 
     static func price(_ row: LeagueRow) -> (costUsd: Double, netCacheSavingsUsd: Double)? {
@@ -1395,7 +1495,7 @@ struct LeaguePage: View {
 
     @ViewBuilder private var reportBody: some View {
         let report = displayed
-        let rows = report.rows.filter { $0.date.hasPrefix(period) }
+        let rows = report.rows.filter { $0.date.hasPrefix(period) }.flatMap(\.pieces)
         let total = rows.reduce(0) { $0 + $1.total }
         let groups = Dictionary(grouping: rows) { models ? $0.model : (LeagueReader.labels[$0.source] ?? $0.source) }
             .mapValues { $0.reduce(0) { $0 + $1.total } }
@@ -1493,6 +1593,7 @@ struct LeaguePage: View {
             var merged=report.rows
             var known=[String:Int]()
             func identity(_ x:LeagueRow)->String { [x.date,x.source,x.model,x.key ?? ""].joined(separator:"/") }
+            func isName(_ model:String)->Bool { model.range(of:#"^[a-zA-Z0-9._-]{1,80}$"#,options:.regularExpression) != nil }
             for (i,x) in merged.enumerated() {known[identity(x)]=i}
             let today=String(Date().ISO8601Format().prefix(10))
             let parser=ISO8601DateFormatter()
@@ -1506,14 +1607,18 @@ struct LeaguePage: View {
                       nums[1]+nums[2]+nums[3]<=x.total,
                       x.reasoning == nil || (x.output != nil && nums[4] <= nums[2]),
                       x.key?.range(of:#"^[a-f0-9]{32}$"#,options:.regularExpression) != nil,
-                      x.model.range(of:#"^[a-zA-Z0-9._-]{1,80}$"#,options:.regularExpression) != nil
+                      isName(x.model)
                 else {throw URLError(.cannotDecodeContentData)}
                 x.device=tr("Import %d",index)
                 x.observed=nil
                 x.check=nil
+                x.parts=x.model == "other" ? x.parts?.filter {isName($0.model)} : nil
                 let id=identity(x)
                 if let pos=known[id] {
+                    // Either file can know names that the app behind the other one did not.
+                    let parts=(merged[pos].parts ?? [])+(x.parts ?? [])
                     if merged[pos].total<x.total {merged[pos]=x}
+                    merged[pos].parts=parts.isEmpty ? nil : parts
                 } else {known[id]=merged.count;merged.append(x)}
             }
             report.rows=merged

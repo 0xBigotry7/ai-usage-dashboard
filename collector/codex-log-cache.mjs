@@ -1,17 +1,25 @@
 import { lstat, mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { reportModel } from "./league/stats.mjs";
+import { nameRules, partMark, publicName, reportModel } from "./league/stats.mjs";
 import { digest, logCache, safeLabel } from "./log-cache.mjs";
+
+// Saved counts say which public name a model has that counts as "other". A log
+// with an unknown one is read again once an app with more names finds it.
+const names = digest(nameRules);
+function savedModel(raw) {
+  const model = reportModel(raw), name = model === "other" ? publicName(raw) : null;
+  return name ? partMark + name : model;
+}
 
 function serialize(key, entry, countsOnly = false) {
   const { result } = entry;
   if (!countsOnly && (!safeLabel(result.model) || !result.records.every(r => safeLabel(r.model)) ||
       !result.quotaReadings.every(r => safeLabel(r.planType)))) return null;
   const parent = result.parentRolloutId ? digest(result.parentRolloutId) : null;
-  return JSON.stringify({ key, parent, entry }, (field, value) =>
+  return JSON.stringify({ key, parent, entry, ...(countsOnly ? { names } : {}) }, (field, value) =>
     countsOnly && field === "quotaReadings" ? [] :
     countsOnly && field === "rateLimitWindow" ? undefined :
-    countsOnly && field === "model" ? reportModel(value) :
+    countsOnly && field === "model" ? savedModel(value) :
     field === "sessionId" || field === "rolloutId" || field === "parentRolloutId" ? undefined : value);
 }
 
@@ -39,6 +47,7 @@ export function codexLogCache(env, codexHome, rollouts, { readOnly = false, mont
     if (data.parent && !parentRolloutId) return null;
     const { result } = data.entry;
     if (!validResult(result)) return null;
+    if ((board || month) && data.names !== names && [result, ...result.records].some(row => row.model === "other")) return null;
     result.rolloutId = rolloutId;
     result.parentRolloutId = parentRolloutId;
     for (const row of result.records) {

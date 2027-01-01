@@ -3,7 +3,7 @@ import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import { achievementWords, awards, showAwards } from './awards.mjs';
 import { sourcePicker } from './source-picker.mjs';
-import { compact, boardSources as labels, merge, summarize, submission, periods, rates } from './stats.mjs';
+import { compact, boardSources as labels, merge, pieces, summarize, submission, periods, rates } from './stats.mjs';
 import { cardWords, drawCard, valueNote } from './card.mjs';
 import { median, titlesOf, titleWords, unread, withImports } from './titles.mjs';
 import { canCopy, canShare, copyPicture, savePicture, sharePicture } from './share.mjs';
@@ -307,8 +307,8 @@ function render() {
   if (sample || period !== report?.period) resetBoard();
   const file = sample ? example() : combinedView() ?? merge([local, imported]);
   report = summarize(file, period);
-  report.awards = awards(file.rows, report.period);
-  report.rows = file.rows;
+  report.rows = file.rows.flatMap(pieces);
+  report.awards = awards(report.rows, report.period);
   offerTitles();
   const { total, cache, unknown, known, output, priced, value, days, partial } =
     report;
@@ -629,7 +629,7 @@ async function readLogs(automatic = false) {
         files.push(file);
         completeSince[source] = file.completeSince;
         if (opening && !previewRows.length && file.rows?.length && source !== sources.at(-1)) {
-          previewRows = merge([file]).rows.map(displayRow);
+          previewRows = merge([file]).rows.flatMap(pieces).map(displayRow);
           updateAtlas();
         }
       } else if (automatic && res.status === 403) {
@@ -1031,9 +1031,9 @@ function updateAtlas() {
   const id=x=>[x.source,x.key,x.date,x.model].join('/');
   const originals=new Map(local.rows.map(x=>[id(x),x.total]));
   const imports=new Map(imported.rows.map(x=>[id(x),originOf.get(x)]));
-  const rows=result.rows.map(x=>{
-    return {...displayRow(x),
-      device:x.device==='cloud'?'cloud':originals.get(id(x))===x.total?'local':imports.get(id(x))};
+  const rows=result.rows.flatMap(x=>{
+    const device=x.device==='cloud'?'cloud':originals.get(id(x))===x.total?'local':imports.get(id(x));
+    return pieces(x).map(piece=>({...displayRow(piece),device}));
   });
   target.atlasReceive({rows,circleEnabled:!sample,loading:reading || automaticRead,previewSources,previewRows,previewAll,
     retainedDates:local.retainedDates,partial:result.partial,since:local.since,

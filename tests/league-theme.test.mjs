@@ -256,6 +256,7 @@ test('usage charts colour every model as its maker does', async () => {
   assert.equal(of('gpt-6.3-astra'), 'codex');
   assert.equal(of('gemini-4-neon'), 'gemini');
   assert.equal(of('glm-5.3'), 'zai');
+  for (const name of ['doubao-seed-2.0-code', 'seed-2-0-pro', 'dola-seed-2-1-turbo']) assert.equal(of(name), 'volcengine', name);
   assert.equal(of('other'), null);
   assert.equal(makerOf('antigravity', 'source'), 'gemini');
   assert.equal(makerOf('claude-fable', 'source'), 'claude');

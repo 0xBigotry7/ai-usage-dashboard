@@ -35,6 +35,7 @@ export async function readChanges(db, account, params, quota) {
 // Device coverage counts each device's own sessions, including mirrors.
 // Recompute a dirty day once, atomically with the read, even when two devices
 // publish at once. An old client, a correction or a purge dirties the same day.
+// A row 'other:<name>' names a part of a row 'other' and is counted there.
 export async function dayRollups(db, account) {
   // Re-tag subquery results with json(). SQLite can otherwise quote
   // aggregated arrays as strings at a subquery boundary.
@@ -46,7 +47,7 @@ export async function dayRollups(db, account) {
             SELECT source, model, SUM(winner) AS total FROM (
               SELECT source, model, MAX(total_tokens) AS winner
               FROM sync_daily_usage INDEXED BY sync_daily_usage_account_date
-              WHERE account_id = p.account_id AND utc_date = p.bucket
+              WHERE account_id = p.account_id AND utc_date = p.bucket AND model NOT LIKE 'other:%'
               GROUP BY source, model, session_hash
             ) GROUP BY source, model ORDER BY source, model
           )
@@ -55,7 +56,7 @@ export async function dayRollups(db, account) {
           SELECT json_group_array(json_array(device_id, total)) FROM (
             SELECT device_id, SUM(total_tokens) AS total
             FROM sync_daily_usage INDEXED BY sync_daily_usage_account_date
-            WHERE account_id = p.account_id AND utc_date = p.bucket
+            WHERE account_id = p.account_id AND utc_date = p.bucket AND model NOT LIKE 'other:%'
             GROUP BY device_id
           )
         ))
@@ -64,6 +65,12 @@ export async function dayRollups(db, account) {
     db.prepare(`SELECT bucket, revision, rollup FROM sync_partitions
       WHERE account_id = ? AND kind = 'day' ORDER BY bucket`).bind(account),
   ]);
+  // A Worker from before names counted them too, if it was back for a while.
+  if (days.results.some(({ rollup }) => rollup.includes('"other:'))) {
+    await db.prepare(`UPDATE sync_partitions SET rollup = NULL
+      WHERE account_id = ? AND kind = 'day' AND rollup LIKE '%"other:%'`).bind(account).run();
+    return dayRollups(db, account);
+  }
   return days.results.map(({ bucket, revision, rollup }) => ({ date: bucket, revision, ...JSON.parse(rollup) }));
 }
 

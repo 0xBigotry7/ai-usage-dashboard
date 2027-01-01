@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { summarizeProvidersCost } from "./pricing.mjs";
-import { modelBucket } from "./league/stats.mjs";
+import { publicName } from "./league/stats.mjs";
 import { normalizeLimitProvider, toLocalCalendarDate } from "./subscriptions.mjs";
 
 export const EXPORT_FILES = Object.freeze({
@@ -568,13 +568,13 @@ function buildDailyAndMonthlyFromHistory(historyPoints = []) {
     if (point.perModel && typeof point.perModel === "object") {
       for (const [modelKey, entry] of Object.entries(point.perModel)) {
         const sanitized = sanitizeBreakdownEntry(entry);
-        addEntryToBreakdown(day.perModel, modelBucket(modelKey), sanitized);
-        addEntryToBreakdown(mon.perModel, modelBucket(modelKey), sanitized);
+        addEntryToBreakdown(day.perModel, publicName(modelKey) ?? "other", sanitized);
+        addEntryToBreakdown(mon.perModel, publicName(modelKey) ?? "other", sanitized);
       }
     } else if (typeof point.model === "string" && point.model.trim()) {
       const sanitized = sanitizeBreakdownEntry(point);
-      addEntryToBreakdown(day.perModel, modelBucket(point.model.trim()), sanitized);
-      addEntryToBreakdown(mon.perModel, modelBucket(point.model.trim()), sanitized);
+      addEntryToBreakdown(day.perModel, publicName(point.model) ?? "other", sanitized);
+      addEntryToBreakdown(mon.perModel, publicName(point.model) ?? "other", sanitized);
     }
   }
 
@@ -613,7 +613,7 @@ export function buildExportFromCollector({
       todayPeriod.tokens += prov.today.totalTokens;
       todayPeriod.cost = roundCost(todayPeriod.cost + prov.today.costUsd);
       for (const m of prov.today.models || []) {
-        addEntryToBreakdown(todayPeriod.perModel, modelBucket(m.canonicalId || m.model), {
+        addEntryToBreakdown(todayPeriod.perModel, publicName(m.canonicalId || m.model) ?? "other", {
           tokens: m.totalTokens,
           cost: m.costUsd ?? 0,
           input: m.inputTokens,

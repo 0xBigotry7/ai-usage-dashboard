@@ -1,4 +1,5 @@
-import { day, priceRow } from './league/stats.mjs';
+import { namedParts, reportCounts } from './league/combined.mjs';
+import { day, pieces, priceRow } from './league/stats.mjs';
 
 const DAY_MS = 86_400_000;
 
@@ -17,16 +18,18 @@ function counters() {
     outputTokens: 0, reasoningOutputTokens: 0, complete: true };
 }
 
-function add(counter, row, complete) {
-  counter.totalTokens += row.totalTokens;
-  counter.complete &&= complete;
+function add(counter, row) {
+  counter.totalTokens += row.total;
+  // Some devices know only the total. A missing split must never become
+  // uncached input or generate a zero-cost estimate.
+  counter.complete &&= row.cache !== null;
   // The card schema includes cached reads and writes within input, and
-  // reasoning within output. Sync transmits the input components separately.
-  counter.inputTokens += row.inputTokens + row.cachedTokens + row.cacheWriteTokens;
-  counter.cachedInputTokens += row.cachedTokens;
-  counter.cacheWriteTokens += row.cacheWriteTokens;
-  counter.outputTokens += row.outputTokens;
-  counter.reasoningOutputTokens += row.reasoningTokens;
+  // reasoning within output.
+  counter.inputTokens += row.total - row.output;
+  counter.cachedInputTokens += row.cache;
+  counter.cacheWriteTokens += row.write;
+  counter.outputTokens += row.output;
+  counter.reasoningOutputTokens += row.reasoning ?? 0;
 }
 
 function breakdown(counter) {
@@ -41,19 +44,13 @@ function summarize(rows, start, periodId) {
   let cost, partial = false;
   for (const row of rows) {
     if (row.utcDate < start) continue;
-    // Some devices know only the total. A missing split must never become
-    // uncached input or generate a zero-cost estimate.
-    const complete = row.inputTokens + row.cachedTokens + row.cacheWriteTokens + row.outputTokens === row.totalTokens;
-    const price = complete && priceRow({
-      model: row.model, total: row.totalTokens, cache: row.cachedTokens,
-      write: row.cacheWriteTokens, output: row.outputTokens,
-    });
+    const price = priceRow(row);
     if (Number.isFinite(price?.costUsd)) cost = (cost ?? 0) + price.costUsd;
     else partial = true;
     if (!periodId) continue;
     if (!models.has(row.model)) models.set(row.model, counters());
-    add(models.get(row.model), row, complete);
-    add(all, row, complete);
+    add(models.get(row.model), row);
+    add(all, row);
   }
   const estimate = all.totalTokens ? {
     basis: 'synced_logs', scope: 'synced_device', periodId, periodStartAt: start + 'T00:00:00.000Z',
@@ -69,15 +66,16 @@ function summarize(rows, start, periodId) {
 // attributable. Device-less legacy rows remain useful in the combined report,
 // but cannot be assigned to a particular card. Never expose device/session IDs.
 // Devices that share one entry of `cards` use one plan, and their tokens add up.
-export function attachCloudUsage(cards, rows, range, lastSyncAt) {
+export function attachCloudUsage(cards, rows, range, lastSyncAt, namedRows = []) {
   const groups = new Map();
+  const named = namedParts(namedRows);
   for (const row of rows) {
     if (!row.deviceId) continue;
     const id = row.source === 'opencode' ? 'opencode-local' : row.source;
     const card = cards.get(id + '|' + row.deviceId);
     if (!card) continue;
     if (!groups.has(card)) groups.set(card, []);
-    groups.get(card).push(row);
+    groups.get(card).push(...pieces({ utcDate: row.utcDate, model: row.model, ...reportCounts(row), parts: named(row) }));
   }
   const syncTime = Date.parse(lastSyncAt);
   for (const [card, records] of groups) {

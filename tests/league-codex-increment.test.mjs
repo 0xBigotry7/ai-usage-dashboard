@@ -4,8 +4,9 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { clearBoardCodexCache } from "../collector/codex-log-cache.mjs";
+import { digest } from "../collector/log-cache.mjs";
 
 const estimator = new URL("../collector/session-log-estimate.mjs", import.meta.url).href;
 const now = Date.now();
@@ -22,12 +23,12 @@ const event = (total, time = old) => JSON.stringify({
 
 // Each scan starts with empty memory. Observe the actual JSONL offsets
 // alongside the report, rather than relying on cache hit counters.
-function scan(home, { retain = true, since = 0, profile, weekly = false } = {}) {
+function scan(home, { retain = true, since = 0, profile, weekly = false, names = false } = {}) {
   const script = `
     import fs from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
     import { estimateCodexSessionLogTokenEstimates as estimate } from ${JSON.stringify(estimator)};
-    const original = fs.createReadStream, reads = [], deltas = [], quota = {};
+    const original = fs.createReadStream, reads = [], deltas = [], models = [], quota = {};
     fs.createReadStream = (path, options) => {
       const file = original(path, options);
       if (path.endsWith(".jsonl")) reads.push(file);
@@ -35,9 +36,9 @@ function scan(home, { retain = true, since = 0, profile, weekly = false } = {}) 
     };
     syncBuiltinESMExports();
     const board = { retainedBoard: ${retain}, since: ${since},
-      add(_id, ms, _model, total) { deltas.push([ms, total]); } };
+      add(_id, ms, model, total) { deltas.push([ms, total]); models.push(model); } };
     await estimate(process.env, ${now}, ${weekly} ? quota : null, ${weekly} ? null : board);
-    console.log(JSON.stringify({ deltas, used: quota.latest?.windows[0].usedPercent,
+    console.log(JSON.stringify({ deltas, ...(${names} ? { models } : {}), used: quota.latest?.windows[0].usedPercent,
       reads: reads.map(file => [file.start ?? 0, file.bytesRead]) }));
   `;
   return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], {
@@ -91,6 +92,42 @@ test("retained BurnBoard reuses only old Codex counts across restarts and resume
   assert.equal(scan(home).reads[0][0], 0);
   await assert.rejects(stat(entry), { code: "ENOENT" });
   assert.equal(scan(home, { weekly: true }).used, 30);
+});
+
+test("counts saved before an app knew a model's name are read once more, other counts are not", async t => {
+  const { home, root, file } = await fixture(t);
+  const context = model => JSON.stringify({ type: "turn_context", payload: { model } }) + "\n";
+  const write = async text => {
+    await writeFile(file, text);
+    await utimes(file, new Date(old), new Date(old));
+  };
+  const entry = async () => {
+    const folder = join(root, (await readdir(root))[0]);
+    return join(folder, (await readdir(folder))[0]);
+  };
+  const saved = async () => gunzipSync(await readFile(await entry())).toString().slice(65);
+  // As an app up to 1.5.1 saved it: the model as it counts there, and no mark of its rules.
+  const age = async () => {
+    const data = JSON.parse((await saved()).replaceAll(/"other:[^"]+"/g, '"other"'));
+    delete data.names;
+    const text = JSON.stringify(data);
+    await writeFile(await entry(), gzipSync(digest(text) + "\n" + text));
+  };
+  await write(context("gpt-6-luna") + event(10) + context("acme-private") + event(20));
+  const models = ["other:gpt-6-luna", "other"];
+  const cold = scan(home, { names: true });
+  assert.deepEqual([cold.models, cold.reads.length], [["gpt-6-luna", "acme-private"], 1]);
+  assert.match(await saved(), /"other:gpt-6-luna"/);
+  assert.doesNotMatch(await saved(), /acme/);
+  for (let i = 0; i < 2; i++) assert.deepEqual(scan(home, { names: true }), { ...cold, models, reads: [] });
+  await age();
+  assert.deepEqual(scan(home, { names: true }), cold);
+  assert.deepEqual(scan(home, { names: true }), { ...cold, models, reads: [] });
+  // Whatever older apps had a name for needs no second look.
+  await write(context("gpt-5.5") + event(10));
+  assert.equal(scan(home).reads.length, 1);
+  await age();
+  assert.deepEqual(scan(home, { names: true }), { deltas: [[old, 10]], models: ["gpt-5.5"], reads: [] });
 });
 
 test("history removal and file deletion prune only the intended Codex profile", async t => {

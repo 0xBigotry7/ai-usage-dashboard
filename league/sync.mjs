@@ -1,5 +1,5 @@
 import { readChanges, dayRollups, deviceCoverage, periodScores } from './sync-partitions.mjs';
-import { day, firstSyncSources, modelBucket, sources } from '../collector/league/stats.mjs';
+import { day, firstSyncSources, isPart, laterNames, modelBucket, partMark, sources } from '../collector/league/stats.mjs';
 import { readJsonBody, validEntry, validRange } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
 import { authenticateSession, sanitizeDeviceLabel, sessionHeaders } from './accounts.mjs';
@@ -13,6 +13,9 @@ const EARLIEST_HOUR_BUCKET = Math.floor(Date.UTC(2020, 0, 1) / 3_600_000);
 const MAX_LEADERBOARD_PERIODS = 12;
 const MAX_LEADERBOARD_ROOMS = 10;
 const ROOM_WINDOWS_LIMIT = 120;
+// An app reads answers up to 32 MB, which is some 100,000 rows. No total hangs on
+// a name, so in a larger account the names of the oldest days stay out.
+const MAX_ROWS_WITH_NAMES = 80_000;
 const D1_BATCH_CHUNK = 80;
 
 const ALLOWED_PUSH_KEYS = new Set(['dailyUsage', 'quotaHourly', 'deviceLabel']);
@@ -87,7 +90,8 @@ export function validateDailyRow(row, now) {
 
   if (!validUtcDate(utcDate, maxDate)) return null;
   if (typeof source !== 'string' || !Object.hasOwn(sources, source)) return null;
-  if (typeof model !== 'string' || model.length === 0 || model.length >= 60 || modelBucket(model) !== model) return null;
+  if (typeof model !== 'string' || model.length === 0 || model.length >= 60 ||
+      (modelBucket(model) !== model && !isPart(model))) return null;
   if (typeof sessionHash !== 'string' || !SESSION_HASH_RE.test(sessionHash)) return null;
   if (!validTokenInt(totalTokens, 1)) return null;
   if (
@@ -184,7 +188,9 @@ async function runBatched(db, statements) {
 
 // `linkedFirst`: today's apps leave out the rows of a device that is gone. A
 // session that a linked one has too must therefore come as that one's row.
-async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArgs = [], linkedFirst = false) {
+// Rows that name a part of a row "other" come only on request (`named`): that row
+// counts them already, and an app up to 1.5.1 would stop its sync over them.
+async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArgs = [], linkedFirst = false, named = false) {
   const sql = `
     WITH ranked AS (
       SELECT
@@ -201,7 +207,7 @@ async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArg
             updated_at DESC
         ) AS rn
       FROM sync_daily_usage ${filterClause ? 'INDEXED BY sync_daily_usage_account_date' : ''}
-      WHERE account_id = ?${filterClause}
+      WHERE account_id = ?${filterClause}${named ? '' : " AND model NOT LIKE 'other:%'"}
     )
     SELECT
       utc_date, source, model, session_hash,
@@ -560,9 +566,11 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       filterClause = ` AND utc_date IN (${changes.days.map(() => '?').join(',')})`;
       filterArgs.push(...changes.days);
     }
-    const rawRows = changes?.days?.length === 0 ? [] : await queryDeduplicatedRows(db, session.account.id, filterClause, filterArgs, Boolean(changes));
+    const withNames = url.searchParams.get('names') === '1';
+    const rawRows = changes?.days?.length === 0 ? [] : await queryDeduplicatedRows(
+      db, session.account.id, filterClause, filterArgs, Boolean(changes), withNames);
     const known = new Set([...firstSyncSources, ...(url.searchParams.get('sources') || '').split(',')]);
-    const mergedRows = rawRows.filter((row) => known.has(row.source)).map((row) => ({
+    const rows = rawRows.filter((row) => known.has(row.source)).map((row) => ({
       utcDate: row.utc_date,
       source: row.source,
       model: row.model,
@@ -576,6 +584,12 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       deviceId: row.device_id,
       updatedAt: row.updated_at,
     }));
+    const isNamed = ({ model }) => model.startsWith(partMark);
+    const mergedRows = rows.filter((row) => !isNamed(row));
+    const namedRows = rows.filter(isNamed);
+    const names = withNames ? {
+      names: [...laterNames], namedRows: namedRows.slice(Math.max(0, rows.length - MAX_ROWS_WITH_NAMES)),
+    } : {};
 
     const summary = changes ? { changes } : summarizeMerged(mergedRows);
 
@@ -590,7 +604,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
              MAX(u.utc_date) AS last_date
            FROM sync_devices d
            LEFT JOIN sync_daily_usage u
-             ON u.account_id = d.account_id AND u.device_id = d.id${filterClause ? ' AND u.utc_date >= ?' : ''}
+             ON u.account_id = d.account_id AND u.device_id = d.id AND u.model NOT LIKE 'other:%'${filterClause ? ' AND u.utc_date >= ?' : ''}
            WHERE d.account_id = ?
            GROUP BY d.id
            ORDER BY d.created_at ASC`,
@@ -674,6 +688,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       serverTime: now,
       sources: Object.keys(sources),
       mergedRows,
+      ...names,
       ...summary,
       devices,
       ...(includeQuota ? { quotaHourly } : {}),

@@ -9,7 +9,7 @@ import { OPENCODE_GO_TOKENS } from '../shared.mjs';
 import { shiftCalendarDate, toLocalCalendarDate } from '../subscriptions.mjs';
 import { dailySessionKey } from './combined.mjs';
 import { allowsLogSource, logReaderEnabled } from './history.mjs';
-import { boardSources as sources, sources as syncSources, day, merge, priceRow } from './stats.mjs';
+import { boardSources as sources, sources as syncSources, day, merge, pieces, priceRow } from './stats.mjs';
 
 const maxAge = 5 * 60_000;
 const rolloverAge = maxAge + 15 * 60_000;
@@ -38,7 +38,8 @@ function primaryScope(source, desktop, env, scannedSettings) {
 
 // The local billing calendar and UTC day can group the same turns
 // differently. Both must preserve the same unknown counters and splits.
-export function addCounts(row, total, cache, output, write = 0, reasoning) {
+// `name` is the public name of a model that counts as 'other'.
+export function addCounts(row, total, cache, output, write = 0, reasoning, name) {
   row.total += total;
   row.cache = cache == null || row.cache === null ? null : row.cache + cache;
   row.output = output == null || row.output === null ? null : row.output + output;
@@ -46,6 +47,14 @@ export function addCounts(row, total, cache, output, write = 0, reasoning) {
   if (output != null && Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output) {
     row.reasoning = (row.reasoning ?? 0) + reasoning;
   }
+  if (name) addCounts(partOf(row, name), total, cache, output, write, reasoning);
+}
+
+function partOf(row, name) {
+  row.parts ??= [];
+  let part = row.parts.find(({ model }) => model === name);
+  if (!part) row.parts.push(part = { model: name, total: 0, cache: 0, output: 0, write: 0 });
+  return part;
 }
 
 export function finishCounts(row) {
@@ -54,6 +63,7 @@ export function finishCounts(row) {
     row.write = 0;
   }
   if (row.output === null) delete row.reasoning;
+  row.parts?.forEach(finishCounts);
 }
 
 function groupAccounts(providers, desktop, env) {
@@ -106,7 +116,7 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
     // Mirror merge() on the UTC day, not the local billing day. A copied
     // session in another profile contributes only the larger daily count.
     const counters = new Map();
-    const onUsage = (session, ms, model, total, utcKey, cache, output, write, reasoning) => {
+    const onUsage = (session, ms, model, total, utcKey, cache, output, write, reasoning, name) => {
       if (ms < utcSince || ms > now || !Number.isSafeInteger(total) || total <= 0) return;
       const id = Math.floor(ms / 86400000) + '/' + model + '/' + session;
       let row = counters.get(id);
@@ -116,7 +126,7 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
           total: 0, cache: 0, output: 0, write: 0 };
         counters.set(id, row);
       }
-      addCounts(row, total, cache, output, write, reasoning);
+      addCounts(row, total, cache, output, write, reasoning, name);
     };
     try {
       reports.push(await scan(source, account.env, now, false, {
@@ -142,7 +152,7 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
   const points = new Map();
   let cost = 0, incomplete = report.partial;
   let rolling30dCost = 0, rolling30dIncomplete = report.partial;
-  for (const row of report.rows) {
+  for (const row of report.rows.flatMap(pieces)) {
     const inMonth = row.date.startsWith(monthPrefix) && row.date <= today;
     const inRolling30d = row.date >= rollingFrom && row.date <= today;
     if (!inMonth && !inRolling30d) continue;
@@ -190,9 +200,12 @@ function appendRows(target, rows, split) {
     const previous = split.get(key);
     if (previous) {
       addCounts(previous, row.total, row.cache, row.output, row.write, row.reasoning);
+      for (const part of row.parts ?? []) {
+        addCounts(partOf(previous, part.model), part.total, part.cache, part.output, part.write, part.reasoning);
+      }
       finishCounts(previous);
     } else {
-      const copy = { ...row };
+      const copy = structuredClone(row);
       split.set(key, copy);
       target.push(copy);
     }
@@ -256,7 +269,7 @@ export function createMonthReader(scan) {
     if (!current) return;
     const rows = (await combined({ rows: current.rows, currentMonth: true, everySource: true }))?.rows ?? current.rows;
     const [today, month] = [0, 0].map(() => ({ totalTokens: 0, costUsd: 0, unpriced: false }));
-    for (const row of rows) {
+    for (const row of rows.flatMap(pieces)) {
       if (row.date > current.date || !row.date.startsWith(current.date.slice(0, 7))) continue;
       const price = priceRow(row);
       for (const period of row.date === current.date ? [today, month] : [month]) {
@@ -328,7 +341,7 @@ export function createMonthReader(scan) {
         unpriced: acc.unpriced,
       };
     };
-    for (const row of rows) {
+    for (const row of rows.flatMap(pieces)) {
       if (row.date > current.date || row.date < sinceDate) continue;
       const inToday = row.date === current.date;
       const inWeek = row.date >= utcWeekFrom;

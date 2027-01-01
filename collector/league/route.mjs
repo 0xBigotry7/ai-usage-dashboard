@@ -22,7 +22,7 @@ import { estimateCodexSessionLogTokenEstimates, recordTurnCheck } from '../sessi
 import { antigravity, kimi } from './local-logs.mjs';
 import { discoverLogSources } from './discover.mjs';
 import { zcode } from './zcode.mjs';
-import { boardSources as sources, reportModel, day, periods, merge } from './stats.mjs';
+import { boardSources as sources, reportModel, publicName, day, periods, merge } from './stats.mjs';
 
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
@@ -31,6 +31,8 @@ export async function scan(source, env, now = Date.now(), history = false, {
   dashboardMonth = false, retainedBoard = false, only = null,
 } = {}) {
   const rows = new Map();
+  // A log repeats a few names many times.
+  const names = new Map();
   const league = {
     dashboardMonth, retainedBoard,
     // The local range and UTC range can start on different dates.
@@ -41,8 +43,10 @@ export async function scan(source, env, now = Date.now(), history = false, {
       if (ms > now) return;
       // The readers of cli-log-parsers.mjs describe each reply here.
       if (only && !only(last)) return;
-      const model = reportModel(raw);
-      onUsage?.(session, ms, model, total, utcKey, cache, output, write, reasoning);
+      if (!names.has(raw)) names.set(raw, [reportModel(raw), publicName(raw)]);
+      const [model, known] = names.get(raw);
+      const name = model === 'other' ? known : null;
+      onUsage?.(session, ms, model, total, utcKey, cache, output, write, reasoning, name);
       if (ms < since) return;
       const date = calendar(ms);
       const key = dailySessionKey(source, date, session, calendar === day ? utcKey : undefined);
@@ -58,7 +62,7 @@ export async function scan(source, env, now = Date.now(), history = false, {
         write: 0,
       };
       if (source === 'codex') row.check = recordTurnCheck(row.check, total, last, reset);
-      addCounts(row, total, cache, output, write, reasoning);
+      addCounts(row, total, cache, output, write, reasoning, name);
       rows.set(id, row);
     },
   };

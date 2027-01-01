@@ -159,7 +159,7 @@ struct LeagueExplorer: NSViewRepresentable {
         // Use the same allowlist for previews and finished reports. Session
         // keys stay on the native side for local import deduplication.
         private static func rows(_ rows: [LeagueRow]) -> [[String: Any]] {
-            rows.map { [
+            rows.flatMap(\.pieces).map { [
                 "date": $0.date, "source": $0.source, "model": $0.model, "total": $0.total,
                 "device": $0.device ?? "local", "check": ($0.check as Any?) ?? NSNull(),
                 "observed": ($0.observed as Any?) ?? NSNull(), "reasoning": ($0.reasoning as Any?) ?? NSNull(),

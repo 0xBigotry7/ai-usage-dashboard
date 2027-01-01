@@ -121,6 +121,13 @@ test('Kimi isolates matching session names by profile and keeps free-form labels
   for (const file of await checkpoints(env)) {
     assert.doesNotMatch(gunzipSync(await readFile(file)).toString(), /private account label|private-route/);
   }
+  // A product name or a later public name is saved, with or without a price.
+  for (const model of ['Kimi K9 Pro (High)', 'kimi-code/kimi-for-coding']) {
+    await writeFile(wire, usage(6).replace('kimi-code/k3.1-pro', model));
+    assert.equal((await week('kimi', env)).totalTokens, 6);
+    const saved = await Promise.all((await checkpoints(env)).map(async file => gunzipSync(await readFile(file)).toString()));
+    assert.ok(saved.join().includes(model), model);
+  }
 });
 
 const varint = n => n < 128 ? [n] : [128 + n % 128, ...varint(Math.floor(n / 128))];
