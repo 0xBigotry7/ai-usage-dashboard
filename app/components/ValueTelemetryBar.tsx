@@ -147,7 +147,7 @@ function devicesPeriodToCostMetrics(
   return {
     apiEquivalentUsd: period.apiEquivalentUsd,
     apiEquivalentDisplay:
-      period.display || formatMoney(period.apiEquivalentUsd * rate, currency, symbol),
+      period.display || (period.unpriced ? "—" : formatMoney(period.apiEquivalentUsd * rate, currency, symbol)),
     grossCacheSavingsUsd: period.grossCacheSavingsUsd ?? netCache,
     netCacheSavingsUsd: netCache,
     netCacheSavingsDisplay:

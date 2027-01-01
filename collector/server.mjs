@@ -476,16 +476,20 @@ function formatAllDevicesPayload(multi, currency, rates) {
     // Some of these tokens have no public price: the value is a lower bound.
     unpriced,
   });
-  const detailedPeriod = ({ totalTokens, costUsd, grossCacheSavingsUsd, netCacheSavingsUsd, cacheHitRate, unpriced }) => ({
-    totalTokens,
-    apiEquivalentUsd: costUsd,
-    apiEquivalentDisplay: formatCurrency(costUsd, currency, rates),
-    grossCacheSavingsUsd: grossCacheSavingsUsd ?? 0,
-    netCacheSavingsUsd: netCacheSavingsUsd ?? 0,
-    netCacheSavingsDisplay: formatCurrency(netCacheSavingsUsd ?? 0, currency, rates),
-    cacheHitRate: cacheHitRate ?? null,
-    unpriced,
-  });
+  const detailedPeriod = ({ totalTokens, costUsd, grossCacheSavingsUsd, netCacheSavingsUsd, cacheHitRate, unpriced }) => {
+    // None of it has a known price: unknown, not zero.
+    const unknown = unpriced && !(costUsd > 0);
+    return {
+      totalTokens,
+      apiEquivalentUsd: costUsd,
+      apiEquivalentDisplay: unknown ? "—" : formatCurrency(costUsd, currency, rates),
+      grossCacheSavingsUsd: grossCacheSavingsUsd ?? 0,
+      netCacheSavingsUsd: netCacheSavingsUsd ?? 0,
+      netCacheSavingsDisplay: unknown ? "—" : formatCurrency(netCacheSavingsUsd ?? 0, currency, rates),
+      cacheHitRate: cacheHitRate ?? null,
+      unpriced,
+    };
+  };
   return {
     utcDate: summary.date,
     deviceCount: sync.devices.length,
