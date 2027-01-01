@@ -264,6 +264,24 @@ test('A changed ring reaches a peer that looks at it, with the time it was read'
   assert.ok(Date.parse(ring.updatedAt) >= Math.floor(clock.at / HOUR) * HOUR);
 });
 
+test('A clock that is behind does not stop the download when a new day begins', async t => {
+  const { harness, clock, device } = await setup(t);
+  const a = device('a', 10, 1000), b = device('b', 50, 500);
+  const { recoveryCode } = await a.client.register({ handle: 'Yesterday' });
+  await a.client.sync(a.ctx);
+  // For this computer, what A used today is from tomorrow.
+  clock.at -= DAY;
+  const linked = await b.client.link({ handle: 'Yesterday', recoveryCode });
+  assert.equal(linked.status.lastError, null);
+  await b.client.sync(b.ctx);
+  assert.equal((await b.client.getStatus()).mergedSummary.totalTokens, 1500);
+  // It is not counted before its day has begun here.
+  assert.equal(await b.client.readCombinedLeague({ rows: [] }), undefined);
+  clock.at += DAY;
+  assert.equal((await b.client.readCombinedLeague({ rows: [] })).rows[0].total, 1000);
+  assert.ok(harness.requests.slice(-2).every(r => !r.url.includes('/pull') || r.url.includes('dayCursor')), 'only changes');
+});
+
 test('Offline at sign-in and after it: signed in stays signed in, and it recovers', async t => {
   const { device } = await setup(t);
   const a = device('a', 10, 1000), b = device('b', 20, 500);

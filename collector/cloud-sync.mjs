@@ -1378,6 +1378,9 @@ export function createCloudSyncClient({
     const pulled = signal ? await syncRequest(signal, read) : await read();
     signal?.throwIfAborted();
     const currentNow = now();
+    // Whether a day or an hour can have begun is for the service's clock to
+    // say: behind it, another computer's rows of today look like tomorrow's.
+    const latest = Math.max(currentNow, Number.isSafeInteger(pulled.serverTime) ? pulled.serverTime : 0);
     const changes = pulled.changes;
     if (!Array.isArray(pulled.mergedRows) || (changes && (
         pulled.account?.id !== state.accountId || !Array.isArray(pulled.devices) ||
@@ -1388,7 +1391,7 @@ export function createCloudSyncClient({
       key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)) : null;
     const hours = changes && includeQuota
       ? changedSet(changes.hours, changes.hourRevision, state.hourCursor, validCursor) : null;
-    const daily = sanitizeDailyUsageRows(pulled.mergedRows, state.accountId, currentNow, { retainDevice: true });
+    const daily = sanitizeDailyUsageRows(pulled.mergedRows, state.accountId, latest, { retainDevice: true });
     if (changes && daily.length !== pulled.mergedRows.length) {
       throw new CloudSyncError('Incomplete daily snapshot', 502, 'invalid_response');
     }
@@ -1403,7 +1406,7 @@ export function createCloudSyncClient({
       if (prior && prior[0] <= row.totalTokens) row.localReceipt = prior;
     }
     const quota = includeQuota
-      ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], currentNow, { byDevice: true })
+      ? sanitizeQuotaHourlyRows(pulled.quotaHourly ?? [], latest, { byDevice: true })
       : [];
     if (changes && includeQuota && quota.length !== pulled.quotaHourly.length) {
       throw new CloudSyncError('Incomplete hourly snapshot', 502, 'invalid_response');
