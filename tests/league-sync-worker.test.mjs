@@ -739,6 +739,7 @@ test('Worker sync enforces batch limits, streaming byte cap, device purgeData, l
   assert.equal(cbHtml.status, 200);
   assert.match(cbHtml.headers.get('Content-Type'), /^text\/html/);
   assert.match(cbHtml.headers.get('Content-Security-Policy'), /default-src 'none'/);
+  assert.equal(cbHtml.headers.get('Cache-Control'), 'no-store, no-transform');
   const html = await cbHtml.text();
   const codeMatch = /aiud_gh_[a-f0-9]{48}/.exec(html);
   assert.ok(codeMatch, 'Expected one-time handoff code in HTML page');
@@ -1318,7 +1319,9 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
   assert.equal(capturedFetches[0].headers.Authorization, 'Bearer re_test_123456');
   assert.equal(capturedFetches[0].body.from, 'BurnRings <sync@sailinglabs.ai>');
   assert.deepEqual(capturedFetches[0].body.to, ['resend.user@gmail.com']);
-  assert.match(capturedFetches[0].body.subject, /^\d{6} /);
+  // Resend keeps the subjects of sent mails in its log too.
+  assert.doesNotMatch(capturedFetches[0].body.subject, /\d/);
+  assert.match(capturedFetches[0].body.text, /\b\d{6}\b/);
 
   const webhookEnv = {
     LEAGUE: db,

@@ -1,4 +1,4 @@
-import { authenticateSession, handleAuthRequest } from './accounts.mjs';
+import { authenticateSession, fixedOrigin, handleAuthRequest } from './accounts.mjs';
 import { circles, readJsonBody } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
 import { handleSyncRequest } from './sync.mjs';
@@ -154,6 +154,24 @@ function syncAuthenticator(limit, network) {
   };
 }
 
+const pages = { '/': notice, '/join': invitationPage };
+
+// A page for people. With PAGES_ORIGIN every other host leads there, and the
+// browser carries the invitation after # along. For an hour only, so that the
+// move can be taken back.
+function page(url, env) {
+  const origin = fixedOrigin(env?.PAGES_ORIGIN);
+  if (!origin || origin === url.origin) return pages[url.pathname]();
+  return new Response(null, {
+    status: 301,
+    headers: {
+      Location: origin + url.pathname + url.search,
+      'Cache-Control': 'max-age=3600',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+}
+
 const leagueWorker = {
   async scheduled(_, env) {
     // Standings first: a database from before the circles has no league_results,
@@ -188,9 +206,8 @@ const leagueWorker = {
     }
   },
   async fetch(req, env) {
-    const reads = ['GET', 'HEAD'].includes(req.method);
-    if (reads && new URL(req.url).pathname === '/') return notice();
-    if (reads && new URL(req.url).pathname === '/join') return invitationPage();
+    const url = new URL(req.url);
+    if (['GET', 'HEAD'].includes(req.method) && Object.hasOwn(pages, url.pathname)) return page(url, env);
     const origin = req.headers.get('Origin');
     const headers = {
       'Cache-Control': 'no-store',
@@ -199,7 +216,6 @@ const leagueWorker = {
     };
     const reply = (payload, status = 200, more) =>
       new Response(JSON.stringify(payload), { status, headers: { ...headers, ...more } });
-    const url = new URL(req.url);
     const isAuth = url.pathname.startsWith('/v1/auth/');
     const isSync = url.pathname.startsWith('/v1/sync/');
     if (isAuth || isSync) {
