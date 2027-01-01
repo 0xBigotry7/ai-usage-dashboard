@@ -94,6 +94,8 @@ struct CloudSyncStatus: Equatable, Sendable {
     var signIn: String? = nil
     let lastSyncedAt: String?
     let lastError: String?
+    // Why, where the app has words for it: `offline` or `service`.
+    var lastProblem: String? = nil
 
     var lastSyncedDate: Date? { UsageTimestamp.parse(lastSyncedAt) }
     var paused: Bool { connected && !autoSync }
@@ -158,7 +160,7 @@ extension CloudSyncStatus: Decodable {
         case autoPublishLeaderboard, auto_publish_leaderboard
         case autoPublishLeague, auto_publish_league, publishToLeague, autoPublishToLeague
         case lastSyncAt, last_sync_at, lastSyncedAt, last_synced_at
-        case lastError, last_error, error
+        case lastError, last_error, error, lastProblem
     }
 
     init(from decoder: Decoder) throws {
@@ -196,6 +198,7 @@ extension CloudSyncStatus: Decodable {
         ]) ?? false
         self.lastSyncedAt = container.decodeFirstTimestamp(forKeys: [.lastSyncAt, .last_sync_at, .lastSyncedAt, .last_synced_at])
         self.lastError = try container.decodeFirst(String.self, forKeys: [.lastError, .last_error, .error])
+        self.lastProblem = try container.decodeIfPresent(String.self, forKey: .lastProblem)
     }
 }
 
@@ -438,7 +441,7 @@ final class CloudSyncClient: ObservableObject {
     // The service's own word for it adds nothing.
     private func show(_ latest: CloudSyncStatus) {
         status = latest
-        errorMessage = latest.signInExpired ? nil : latest.lastError
+        errorMessage = latest.signInExpired ? nil : Self.sentence(for: latest.lastProblem) ?? latest.lastError
     }
 
     func refreshStatus() async {
@@ -1123,12 +1126,22 @@ final class CloudSyncClient: ObservableObject {
         return (data, http)
     }
 
+    nonisolated private static func sentence(for problem: String?) -> String? {
+        switch problem {
+        case "offline": tr("The sync service cannot be reached. Check your internet connection.")
+        case "service": tr("The sync service has a problem right now. Please try again later.")
+        default: nil
+        }
+    }
+
     nonisolated static func decodeErrorMessage(from data: Data) -> String? {
         struct ErrorPayload: Decodable {
             let error: String?
             let message: String?
+            let problem: String?
         }
         guard let payload = try? JSONDecoder().decode(ErrorPayload.self, from: data) else { return nil }
+        if let known = sentence(for: payload.problem) { return known }
         let raw = (payload.message ?? payload.error)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return raw?.isEmpty == false ? raw : nil
     }

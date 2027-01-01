@@ -341,6 +341,31 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(paused.staysPaused)
     }
 
+    func testKnownSyncTroubleIsSaidInTheAppsOwnWords() async {
+        let sentences = [
+            "offline": "The sync service cannot be reached. Check your internet connection.",
+            "service": "The sync service has a problem right now. Please try again later.",
+        ]
+        for (problem, sentence) in sentences {
+            for language in AppLanguage.allCases where language != .english && language != .system {
+                XCTAssertNotNil(translation(sentence, in: language), "\(language)")
+            }
+            let client = client(CallRecorder()) { path, _ in
+                path.hasSuffix("/status")
+                    ? (200, #"{"connected":true,"autoSync":true,"lastError":"fetch failed","lastProblem":"\#(problem)"}"#)
+                    : (502, #"{"error":"network_error","message":"fetch failed","problem":"\#(problem)"}"#)
+            }
+            await client.refreshStatus()
+            XCTAssertEqual(client.errorMessage, tr(sentence))
+            client.errorMessage = nil
+            await client.syncNow()
+            XCTAssertEqual(client.errorMessage, tr(sentence))
+        }
+        let other = client(CallRecorder()) { _, _ in (200, #"{"connected":true,"lastError":"Something else"}"#) }
+        await other.refreshStatus()
+        XCTAssertEqual(other.errorMessage, "Something else")
+    }
+
     func testRenamingThisMacSendsOnlyTheNameAndThenUploadsItUnlessPaused() async {
         for paused in [false, true] {
             let calls = CallRecorder()

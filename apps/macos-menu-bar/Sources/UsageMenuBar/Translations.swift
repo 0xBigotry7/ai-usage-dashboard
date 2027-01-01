@@ -1050,6 +1050,8 @@ let simplifiedChineseWords: [String: String] = [
     "Enter a handle to continue.": "请输入账号名以继续。",
     "Enter your handle and recovery sync code to continue.": "请输入账号名和恢复同步码以继续。",
     "Could not reach the local collector.": "无法连接到本地采集器。",
+    "The sync service cannot be reached. Check your internet connection.": "无法连接同步服务，请检查网络连接。",
+    "The sync service has a problem right now. Please try again later.": "同步服务暂时出现问题，请稍后再试。",
     "Just now": "刚刚",
     "Last seen %@": "最近活跃 %@",
 
@@ -2558,6 +2560,8 @@ let traditionalChineseWords: [String: String] = [
     "Enter a handle to continue.": "請輸入帳號名稱以繼續。",
     "Enter your handle and recovery sync code to continue.": "請輸入帳號名稱和復原同步碼以繼續。",
     "Could not reach the local collector.": "無法連線到本機採集器。",
+    "The sync service cannot be reached. Check your internet connection.": "無法連線到同步服務，請檢查網路連線。",
+    "The sync service has a problem right now. Please try again later.": "同步服務暫時出現問題，請稍後再試。",
     "Just now": "剛剛",
     "Last seen %@": "最近活躍 %@",
 
@@ -4066,6 +4070,8 @@ let japaneseWords: [String: String] = [
     "Enter a handle to continue.": "続行するにはハンドル名を入力してください。",
     "Enter your handle and recovery sync code to continue.": "続行するにはハンドル名と復元用同期コードを入力してください。",
     "Could not reach the local collector.": "ローカルコレクターに接続できませんでした。",
+    "The sync service cannot be reached. Check your internet connection.": "同期サービスに接続できません。インターネット接続を確認してください。",
+    "The sync service has a problem right now. Please try again later.": "現在、同期サービスで問題が発生しています。しばらくしてからもう一度お試しください。",
     "Just now": "たった今",
     "Last seen %@": "最終確認 %@",
 
@@ -5574,6 +5580,8 @@ let koreanWords: [String: String] = [
     "Enter a handle to continue.": "계속하려면 핸들을 입력하세요.",
     "Enter your handle and recovery sync code to continue.": "계속하려면 핸들과 복구 동기화 코드를 입력하세요.",
     "Could not reach the local collector.": "로컬 컬렉터에 연결할 수 없습니다.",
+    "The sync service cannot be reached. Check your internet connection.": "동기화 서비스에 연결할 수 없습니다. 인터넷 연결을 확인하세요.",
+    "The sync service has a problem right now. Please try again later.": "현재 동기화 서비스에 문제가 있습니다. 나중에 다시 시도하세요.",
     "Just now": "방금 전",
     "Last seen %@": "최근 접속 %@",
 
@@ -7082,6 +7090,8 @@ let arabicWords: [String: String] = [
     "Enter a handle to continue.": "أدخل اسم حساب للمتابعة.",
     "Enter your handle and recovery sync code to continue.": "أدخل اسم الحساب ورمز الاسترداد للمتابعة.",
     "Could not reach the local collector.": "تعذر الاتصال بالجامع المحلي.",
+    "The sync service cannot be reached. Check your internet connection.": "تعذر الوصول إلى خدمة المزامنة. تحقق من اتصالك بالإنترنت.",
+    "The sync service has a problem right now. Please try again later.": "تواجه خدمة المزامنة مشكلة حاليًا. يرجى المحاولة لاحقًا.",
     "Just now": "الآن",
     "Last seen %@": "آخر ظهور %@",
 
@@ -8590,6 +8600,8 @@ let spanishWords: [String: String] = [
     "Enter a handle to continue.": "Introduce un usuario para continuar.",
     "Enter your handle and recovery sync code to continue.": "Introduce tu usuario y código de recuperación para continuar.",
     "Could not reach the local collector.": "No se pudo conectar con el colector local.",
+    "The sync service cannot be reached. Check your internet connection.": "No se puede conectar con el servicio de sincronización. Comprueba tu conexión a internet.",
+    "The sync service has a problem right now. Please try again later.": "El servicio de sincronización tiene un problema en este momento. Inténtalo más tarde.",
     "Just now": "Ahora mismo",
     "Last seen %@": "Última vez %@",
 
@@ -10098,6 +10110,8 @@ let frenchWords: [String: String] = [
     "Enter a handle to continue.": "Saisissez un identifiant pour continuer.",
     "Enter your handle and recovery sync code to continue.": "Saisissez votre identifiant et votre code de récupération pour continuer.",
     "Could not reach the local collector.": "Impossible de joindre le collecteur local.",
+    "The sync service cannot be reached. Check your internet connection.": "Impossible de joindre le service de synchronisation. Vérifiez votre connexion internet.",
+    "The sync service has a problem right now. Please try again later.": "Le service de synchronisation rencontre un problème en ce moment. Réessayez plus tard.",
     "Just now": "À l’instant",
     "Last seen %@": "Vu %@",
 

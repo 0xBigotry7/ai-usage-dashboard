@@ -194,6 +194,13 @@ export class CloudSyncError extends Error {
   }
 }
 
+// What an app can say in its own language instead of the raw error.
+function problemOf(error) {
+  if (!(error instanceof CloudSyncError)) return null;
+  if (error.code === 'network_error') return 'offline';
+  return (error.status >= 500 && error.status !== 501) || error.message === 'Too many requests' ? 'service' : null;
+}
+
 export function deriveSessionHash(accountId, source, utcDate, keyOrSession) {
   const salt = typeof accountId === 'string' && accountId ? accountId : 'local';
   return createHash('sha256')
@@ -1026,6 +1033,7 @@ async function readStateFile(filePath, env) {
         ? { autoSync: raw.suspended.autoSync === true, includeQuota: raw.suspended.includeQuota === true } : null,
       lastSyncAt: typeof raw.lastSyncAt === 'string' ? raw.lastSyncAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+      lastProblem: ['offline', 'service'].includes(raw.lastProblem) ? raw.lastProblem : null,
       devices: Array.isArray(raw.devices) ? raw.devices : [],
       cloudRows: Array.isArray(raw.cloudRows) ? raw.cloudRows : [],
       cloudQuotaHourly: Array.isArray(raw.cloudQuotaHourly) ? raw.cloudQuotaHourly : [],
@@ -1120,6 +1128,7 @@ export function publicSyncStatus(state, now = Date.now()) {
     autoPublishLeaderboard: Boolean(state.autoPublishLeaderboard),
     lastSyncAt: state.lastSyncAt,
     lastError: state.lastError,
+    lastProblem: state.lastError ? state.lastProblem ?? null : null,
     devices: Array.isArray(state.devices) ? state.devices : [],
     mergedSummary: state.mergedSummary ?? null,
     syncedSources: [...syncedSources(state.acceptedSources)],
@@ -1237,7 +1246,7 @@ export function createCloudSyncClient({
       return await run();
     } catch (error) {
       if (error?.status === 401) {
-        await save({ ...await load(), enabled: false, sessionToken: null, lastError: withoutLocalDetails(error.message) });
+        await save({ ...await load(), enabled: false, sessionToken: null, lastError: withoutLocalDetails(error.message), lastProblem: null });
       }
       throw error;
     }
@@ -1514,7 +1523,7 @@ export function createCloudSyncClient({
       return await pullInternal(state, { includeQuota: state.includeQuota });
     } catch (error) {
       if (permission.signal.aborted || canUseCloud() !== true) throw error;
-      const failed = { ...state, lastError: withoutLocalDetails(error?.message || 'Sync failed') };
+      const failed = { ...state, lastError: withoutLocalDetails(error?.message || 'Sync failed'), lastProblem: problemOf(error) };
       await save(failed);
       return { state: failed };
     }
@@ -1964,6 +1973,7 @@ export function createCloudSyncClient({
             ...(revoked ? { enabled: false, sessionToken: null } : {}),
             ...(error?.code === 'invalid_response' ? { dayCursor: null, hourCursor: null, publishedSignature: null } : {}),
             lastError: sanitizedMsg,
+            lastProblem: problemOf(error),
           };
           await save(failedState);
           throw error;
@@ -2015,6 +2025,7 @@ export function createCloudSyncClient({
         await save({
           ...state, cloudRows: others, dayCursor: null, publishedSignature: null,
           lastError: 'Cloud totals are being replaced',
+          lastProblem: null,
         });
         try {
           await endsWithSession(() => syncRequest(access, () => remoteCall(state.origin, '/v1/sync/usage', {
@@ -2726,7 +2737,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
     const code = error instanceof CloudSyncError ? error.code : 'cloud_sync_error';
     const message = withoutLocalDetails(error?.message || 'Cloud sync operation failed');
     const extra = error instanceof CloudSyncError && error.details ? error.details : {};
-    sendJson(res, status, { error: code, message, ...extra }, origin, allowedOrigins);
+    sendJson(res, status, { error: code, message, problem: problemOf(error) ?? undefined, ...extra }, origin, allowedOrigins);
     return true;
   }
 }

@@ -332,6 +332,27 @@ test('Offline at sign-in and after it: signed in stays signed in, and it recover
   assert.equal((await b.client.getStatus()).lastError, null);
 });
 
+test('The app learns what kind of trouble there is, and can say it in its own language', async t => {
+  const { device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.register({ handle: 'Trouble' });
+  const { post } = await loopback(t, a.client, a.ctx);
+  const kinds = async () => [(await post('sync')).json.problem, (await a.client.getStatus()).lastProblem];
+  a.offline = true;
+  assert.deepEqual(await kinds(), ['offline', 'offline']);
+  a.offline = false;
+  for (const [status, error] of [[503, 'Cloud sync unavailable'], [500, 'HTTP 500'], [429, 'Too many requests']]) {
+    a.answer = () => Response.json({ error }, { status });
+    assert.deepEqual(await kinds(), ['service', 'service'], error);
+  }
+  // What the service explains itself is not covered up.
+  a.answer = () => Response.json({ error: 'Too many failed verification attempts. Please request a new code.' }, { status: 429 });
+  assert.deepEqual(await kinds(), [undefined, null]);
+  a.answer = null;
+  assert.deepEqual(await kinds(), [undefined, null]);
+  assert.equal((await a.client.getStatus()).lastError, null);
+});
+
 test('Signing out ends the session and the data; signing in again starts with everything on', async t => {
   const { harness, device } = await setup(t);
   const a = device('a', 10, 1000);
