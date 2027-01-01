@@ -219,11 +219,12 @@ export function createMonthReader(scan) {
   };
   // All linked computers for the value strip, which has just had this month
   // read. It opens no log and, unlike a circle poll, asks for no further reads.
-  // A month that has only begun is zero, not a missing total.
+  // A month that has only begun is zero, not a missing total. A tool switched
+  // off here still counts where it is used: the total is the same on each.
   readMonth.allDevices = async (combined, now = Date.now()) => {
     const current = reading;
     if (!current || current.at > now || now - current.at > 90_000 || current.date !== day(now)) return;
-    const rows = (await combined({ rows: current.rows, currentMonth: true }))?.rows ?? current.rows;
+    const rows = (await combined({ rows: current.rows, currentMonth: true, everySource: true }))?.rows ?? current.rows;
     const [today, month] = [0, 0].map(() => ({ totalTokens: 0, costUsd: 0, unpriced: false }));
     for (const row of rows) {
       if (row.date > current.date || !row.date.startsWith(current.date.slice(0, 7))) continue;

@@ -280,6 +280,19 @@ test('the total of all computers opens no log, asks for no reads and says what h
   assert.equal(read.requested(now), false, 'the value strip does not keep the logs being read');
 });
 
+test('a tool switched off here is in the total of all computers, and nowhere else', async () => {
+  const handlers = await fixture([remote({ source: 'kimi', model: 'other', total: 700 })]);
+  await writeFile(handlers.desktop, JSON.stringify({ version: 1, sources: { kimi: { mode: 'off' } } }));
+  const read = createMonthReader(async (source, env, at, history, { onUsage }) => {
+    onUsage('mine', now, 'gpt-5.4', 300, undefined, 0, 0);
+    return { version: 1, rows: [], partial: false };
+  });
+  await read([{ id: 'codex' }], {}, handlers.env, now);
+  assert.equal((await read.allDevices(handlers.combined, now)).month.totalTokens, 1000);
+  assert.equal((await read.combinedOverview(handlers.combined, now)).month, 300);
+  assert.equal(await handlers.combined({ rows: [local] }), undefined);
+});
+
 test('the total of all computers is there on the first day of a month and without any log here', async () => {
   // Ten minutes into the new UTC month, nothing used in it yet.
   const start = Date.parse('2025-08-01T00:10Z');
