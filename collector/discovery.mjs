@@ -112,7 +112,7 @@ async function openCodeGoKey(env) {
   let db;
   try {
     const path = join(folder, "opencode.db");
-    if (existsSync(path)) {
+    if (statSync(path, { throwIfNoEntry: false })?.isFile()) {
       db = await openReadOnlyDb(path);
       // Once this table exists it is the only place OpenCode itself looks.
       const rows = db.prepare("SELECT * FROM credential WHERE integration_id = 'opencode-go'").all();

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
@@ -140,7 +140,14 @@ export function usagePercent({ used, limit, remaining }) {
   return null;
 }
 
+// Far more than a sign-in or a saved reading can be. What is no regular file,
+// such as a pipe, could keep its reader waiting for ever.
+const MAX_JSON_FILE_BYTES = 16 * 1024 * 1024;
+
 export async function readJson(path) {
+  const info = await stat(path);
+  // A directory is refused by readFile, with a code its callers know.
+  if (!info.isDirectory() && (!info.isFile() || info.size > MAX_JSON_FILE_BYTES)) throw new Error("unreadable");
   return JSON.parse(await readFile(path, "utf8"));
 }
 

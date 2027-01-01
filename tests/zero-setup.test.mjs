@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -317,6 +317,23 @@ test("the OpenCode Go key comes from OpenCode's own store, and an account sign-i
   assert.equal(await key(), "chosen");
   db.exec("UPDATE credential SET value = '{\"type\":\"oauth\",\"access\":\"no\"}'");
   assert.equal(await key(), undefined);
+});
+
+test("a pipe or a huge file in the place of a sign-in holds nobody up", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const pipes = [".kimi-code/credentials/kimi-code.json", ".codex/auth.json", ".local/share/opencode/opencode.db"].map(path => join(HOME, path));
+  for (const path of pipes) {
+    await rm(path, { force: true });
+    execFileSync("mkfifo", [path]);
+  }
+  await writeFile(join(HOME, ".kimi-code/credentials/kimi-code-env-0e4f99c69cc27850.json"), "");
+  await truncate(join(HOME, ".kimi-code/credentials/kimi-code-env-0e4f99c69cc27850.json"), 64 * 1024 * 1024);
+  const run = await start(t, HOME);
+  const { cards } = await run.until(list => EVERY_RING.filter(id => !["codex", "kimi"].includes(id))
+    .every(id => list.some(card => card.id === id && ringed(card))) && !list.some(card => card.state === "waiting"));
+  assert.equal(cards.find(card => card.id === "kimi").state, "needs_configuration");
+  assert.equal(cards.find(card => card.id === "codex").message, "Could not read the Codex sign-in file.");
 });
 
 test("a found key that is refused leaves no broken card behind, and no token uncounted", { skip }, async t => {
