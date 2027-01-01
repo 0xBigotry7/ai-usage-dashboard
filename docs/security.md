@@ -37,13 +37,16 @@ search the disk. These rules hold for everything it finds:
   Neither do lost preferences: the [policy file](configuration.md#choose-network-access)
   keeps a chosen restriction as well.
 
-One thing is written into a tool's own settings, and only after a press on
-**Keep it current** or `burnrings claude-statusline on`: a status line for
-Claude Code, which [Undo](configuration.md#claude-keep-current) takes out again.
-Of what Claude Code hands to it, only the limits and the time are kept.
+One thing is written into a tool's own settings: a status line for Claude Code,
+which [Undo](configuration.md#claude-keep-current) takes out again. The Mac app
+adds it by itself only where there is none, after a note on the screen has said
+so, and never a second time. It extends a status line of your own only after a
+press, and the collector alone writes nothing. Of what Claude Code hands over,
+only the limits and the time are kept.
 
 `tests/zero-setup.test.mjs` starts a real collector on a computer with
-fabricated sign-ins and checks each of these rules.
+fabricated sign-ins and checks each of these rules, also that `claude` is never
+started and nothing is sent to Anthropic.
 
 ## Credential handling
 

@@ -11,6 +11,17 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- The Claude ring stays current by itself. If Claude Code has no status line,
+  the Mac app adds one to its settings, and Claude Code then hands over its
+  remaining limits while you use it in a terminal. A note on **Overview** says so
+  first and has **Undo**; once undone, it is never added by itself again. A
+  status line of your own stays: **Keep it current**, on the card and under
+  **Sources**, can extend it. Without the app: `burnrings claude-statusline on`.
+  No sign-in is read and Claude is not asked. See
+  [what it does](docs/configuration.md#claude-keep-current).
+
 ### Changed
 
 - Sync service: the privacy page and invitations to circles are now at
@@ -33,6 +44,10 @@ the version links below resolve once their tags are pushed.
   reports use no other list, so usage of those models had no API value there.
   Claude Haiku 5.5 was listed at twelve times its price, and long prompts of
   Claude Opus 4.6 and Sonnet 4.6 at a surcharge that does not exist.
+- Adding a second Claude Code account in the Mac app no longer has Claude asked
+  for its limits. The figures Claude Code leaves in the account's folder are
+  read. An account added with 1.5.0 or 1.5.1 is still asked until you empty
+  **Claude Code executable** under **Sources**.
 - OpenCode installs, updates and starts nothing while it is asked for its limits.
   Its plugins and MCP servers from the settings were loaded for each question.
 
@@ -92,13 +107,6 @@ the version links below resolve once their tags are pushed.
 - The Claude Code card shows the plan's limits without asking Claude: it reads
   the figures Claude Code saved for its own `/usage`. Open `/usage` there once if
   the ring is missing or old. Asking Claude directly stays a choice.
-- **Keep it current** on the Claude Code card and under **Sources** adds one
-  line to Claude Code's settings. Claude Code then hands over its remaining
-  limits while you use it in a terminal. No sign-in is read and Claude is not
-  asked. It is off until you press it, keeps a status line of your own, and
-  **Undo** takes it out again. Without the app:
-  `burnrings claude-statusline on`. See
-  [what it does](docs/configuration.md#claude-keep-current).
 - The Kimi Code card keeps its last figures, with their time, once the short
   sign-in of Kimi Code has run out, and says that opening Kimi Code updates them.
   A sign-in made at kimi.ai is read too, and sent to kimi.ai only.

@@ -99,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 
 **首次打开**无需任何设置。BurnRings 会[找到这台 Mac 上已登录的工具](docs/configuration.md#automatic-discovery)，先读它们留在本机的数据，再只向对应服务商查询你的额度，读到一个就显示一个圆环。有两个圆环，要打开对应的工具才会更新：
 
-- **Claude Code**：BurnRings 不会自行向 Claude 查询。圆环显示的是 Claude Code 上次为自己保存的用量，在它里面打开 `/usage` 就会存下新的读数。超过 45 分钟，卡片会标为旧读数。点卡片上的**保持最新**，你在终端里使用 Claude Code 时，它就会[交出剩余额度](docs/configuration.md#claude-keep-current)。
+- **Claude Code**：BurnRings 不会自行向 Claude 查询。圆环显示的是 Claude Code 上次为自己保存的用量，在它里面打开 `/usage` 就会存下新的读数。超过 45 分钟，卡片会标为旧读数。如果 Claude Code 还没有状态行，Mac 应用会加上一行，你在终端里使用它时，它就会[交出剩余额度](docs/configuration.md#claude-keep-current)。应用会先说明，并可随时**撤销**。已有自己的状态行，或不用应用时，由你决定。
 - **Kimi Code**：关闭后，它的登录往往几分钟内就会过期，BurnRings 不会替它续期。卡片会保留上次的读数和时间，再次打开 Kimi Code 就会更新。
 
 应用以「本地 + 实时动态」模式启动，总览页会说明这一点。不想查询服务商时，可在「来源」关闭单个来源、关闭「允许查询服务商额度」，或在「设置 › 同步与隐私」选择「纯净本地」。更新前做过的选择会保留。AGY 和 Grok 默认账号的原生读数即将过期时，可通过官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。没有读数不代表登录失效。
