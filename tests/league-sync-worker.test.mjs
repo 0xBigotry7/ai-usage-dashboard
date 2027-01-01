@@ -1319,7 +1319,9 @@ test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-
   assert.equal(capturedFetches[0].headers.Authorization, 'Bearer re_test_123456');
   assert.equal(capturedFetches[0].body.from, 'BurnRings <sync@sailinglabs.ai>');
   assert.deepEqual(capturedFetches[0].body.to, ['resend.user@gmail.com']);
-  assert.match(capturedFetches[0].body.subject, /^\d{6} /);
+  // Resend keeps the subjects of sent mails in its log too.
+  assert.doesNotMatch(capturedFetches[0].body.subject, /\d/);
+  assert.match(capturedFetches[0].body.text, /\b\d{6}\b/);
 
   const webhookEnv = {
     LEAGUE: db,

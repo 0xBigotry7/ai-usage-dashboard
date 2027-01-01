@@ -669,7 +669,7 @@ async function deliverEmailOtpOtherwise({ to, code, expiresInSeconds, env, fetch
       body: JSON.stringify({
         from: emailFrom,
         to: [to],
-        subject: `${code} is your BurnRings verification code / 验证码`,
+        subject: SUBJECT,
         ...codeMail(code, expiresInSeconds),
       }),
     });
