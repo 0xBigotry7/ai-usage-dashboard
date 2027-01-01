@@ -78,16 +78,16 @@ final class OnboardingAndInspectorTests: XCTestCase {
     }
 
     func testTheNoteOfTheFirstStartIsThereOnlyWhileItIsTrue() throws {
-        func claude(_ kind: String) throws -> UsageProvider {
+        func claude(_ kind: String, state: String = "ready") throws -> UsageProvider {
             try JSONDecoder().decode(UsageProvider.self, from: Data("""
-            {"id":"claude","name":"Claude Code","shortName":"CC","accent":"#888888","state":"ready",
+            {"id":"claude","name":"Claude Code","shortName":"CC","accent":"#888888","state":"\(state)",
              "updatedAt":"2027-01-01T00:00:00Z","sourceKind":"\(kind)","windows":[]}
             """.utf8))
         }
         func due(started: Bool = true, mode: PrivacyNetworkMode = .localAndFeeds, asksVendors: Bool = true,
-                 signedIn: Bool = false, claude kind: String = "local_cache") throws -> Bool {
+                 signedIn: Bool = false, claude kind: String = "local_cache", state: String = "ready") throws -> Bool {
             AutomaticStartBanner.isDue(started: started, mode: mode, asksVendors: asksVendors,
-                                       signedIn: signedIn, sources: [try claude(kind)])
+                                       signedIn: signedIn, sources: [try claude(kind, state: state)])
         }
         XCTAssertTrue(try due())
         XCTAssertFalse(try due(started: false), "dismissed, or a mode was chosen")
@@ -96,7 +96,13 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertFalse(try due(mode: .localOnly))
         XCTAssertFalse(try due(asksVendors: false), "no vendor is asked")
         for kind in ["cli", "oauth_usage"] { XCTAssertFalse(try due(claude: kind), "Claude is asked") }
+        for state in ["error", "auth_error", "needs_configuration"] {
+            XCTAssertFalse(try due(claude: "session_logs", state: state), "Claude was asked and the question failed")
+        }
         XCTAssertTrue(try due(claude: "status_line"))
+        XCTAssertTrue(try due(claude: "session_logs"))
+        XCTAssertTrue(try due(claude: "first_reading", state: "waiting"))
+        XCTAssertTrue(try due(claude: "local_cache", state: "needs_configuration"))
     }
 
     func testLostPreferencesPutNoMacOnlineThatWasKeptOff() throws {

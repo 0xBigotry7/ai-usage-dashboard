@@ -528,7 +528,13 @@ struct AutomaticStartBanner: View {
     // not, and nobody is signed in to sync.
     static func isDue(started: Bool, mode: PrivacyNetworkMode, asksVendors: Bool, signedIn: Bool, sources: [UsageProvider]) -> Bool {
         started && mode == .localAndFeeds && asksVendors && !signedIn
-            && !sources.contains { $0.id.hasPrefix("claude") && ["cli", "oauth_usage"].contains($0.sourceKind) }
+            && !sources.contains { $0.id.hasPrefix("claude") && asked($0) }
+    }
+
+    // A question that failed leaves its error on the card of the local logs.
+    // What is only read from this Mac is there or still awaited.
+    private static func asked(_ claude: UsageProvider) -> Bool {
+        ["cli", "oauth_usage"].contains(claude.sourceKind) || (claude.state != "ready" && !claude.isAwaited)
     }
 
     var body: some View {
