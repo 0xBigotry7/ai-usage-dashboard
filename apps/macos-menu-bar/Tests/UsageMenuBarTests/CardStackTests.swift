@@ -178,11 +178,14 @@ final class CardStackTests: XCTestCase {
         for behind in 1...9 {
             for before in stride(from: CGFloat(0), through: room, by: room / 4) {
                 let hand = HandLayout(behind: behind, scale: 1, before: before, after: room - before)
-                XCTAssertGreaterThanOrEqual(hand.x(behind, scrolled: 0), -before)
-                XCTAssertLessThanOrEqual(hand.x(0, scrolled: 0), room - before)
+                // Piled cards reach a few points further.
+                for end in [0, behind] {
+                    XCTAssertGreaterThanOrEqual(hand.x(end, scrolled: 0), -before - 6)
+                    XCTAssertLessThanOrEqual(hand.x(end, scrolled: 0), room - before + 6)
+                }
                 for depth in 0...behind {
-                    // The strip that shows, with the mark on it, once scrolled to.
-                    let scrolled = max(0, min(hand.scrollLimit, CGFloat(depth - hand.shown) * HandLayout.step))
+                    // The strip that shows, once scrolled to.
+                    let scrolled = max(0, min(hand.scrollLimit, CGFloat(depth - hand.shown) * hand.step))
                     let at = CGPoint(x: hand.x(depth, scrolled: scrolled) + 26, y: gaugeCardHeight * 0.6)
                     XCTAssertEqual(hand.depth(at: at, scrolled: scrolled, standing: nil), depth, "\(behind) \(before) \(depth)")
                 }
@@ -192,6 +195,26 @@ final class CardStackTests: XCTestCase {
         let narrow = HandLayout(behind: 8, scale: 1, before: 0, after: width)
         XCTAssertLessThan(narrow.shown, 8)
         XCTAssertGreaterThan(narrow.scrollLimit, 0)
+    }
+
+    func testAHandAlwaysOpensToTheSideOfTheMarks() {
+        let width = gaugeCardWidth
+        for behind in 1...4 {
+            for before in [CGFloat(14), 90, 250, 900] {
+                let hand = HandLayout(behind: behind, scale: 1, before: before, after: 900)
+                for depth in 1...behind {
+                    XCTAssertLessThan(hand.x(depth, scrolled: 0), hand.x(depth - 1, scrolled: 0))
+                    XCTAssertLessThan(hand.tilt(depth, scrolled: 0), hand.tilt(depth - 1, scrolled: 0))
+                }
+                // A card is drawn to that side too, never off the window, and
+                // clear of the one it goes over.
+                XCTAssertLessThan(hand.drawn, 0)
+                XCTAssertGreaterThanOrEqual(hand.drawn, -before)
+                XCTAssertGreaterThan(hand.aside - hand.drawn, 0.9 * width)
+            }
+        }
+        // With room for it the card in front stays where it is.
+        XCTAssertEqual(HandLayout(behind: 2, scale: 1, before: 900, after: width).x(0, scrolled: 0), 0)
     }
 
     func testACardStandingOutKeepsThePointer() {

@@ -263,8 +263,9 @@ to set a name for this Mac, or clear it to restore the default. Local names
 stay out of sync payloads and shared cards. Adjacent accounts of the same
 source stack by default. Drag another source between them to separate them.
 The card in front is read as usual, and the others show their top edge behind
-it. Point at the edge to open the stack: sideways like a hand of cards in the
-window, downwards in the notch and menu bar panels. Click a card to bring it to
+it. Point at the edge to open the stack. In the window it opens like a hand of
+cards, to the side of the cards' marks and over the sidebar if need be; in the
+notch and menu bar panels it opens downwards. Click a card to bring it to
 the front. A click on the one in front opens its account in the window, and
 closes the stack elsewhere. Scroll when there are more cards than fit. A number
 on the source's mark tells the accounts apart.

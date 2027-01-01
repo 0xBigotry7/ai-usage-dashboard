@@ -64,6 +64,8 @@ struct CardRail<Content: View>: View {
     // The stack that is open, which needs the pointer in that room too:
     // nothing in the row gets any outside the row's own shape.
     var moving: Binding<String?> = .constant(nil)
+    // Room before the row's leading end for an open stack that lies past it.
+    var beside: CGFloat = 0
     // Leaves scrolling up and down to the page the row is on.
     var sidewaysOnly = false
     @Binding var offset: CGFloat
@@ -100,14 +102,15 @@ struct CardRail<Content: View>: View {
                 .frame(width: proxy.size.width + 2 * cardLiftRoom, alignment: .leading)
                 .coordinateSpace(.named(cardRailSpace))
                 .mask {
-                    RailEdges(before: offset > 2, after: offset < limit - 2,
+                    RailEdges(before: offset > 2 && beside == 0, after: offset < limit - 2,
                               beforeWidth: railFadeWidth(edgeAt: shown, card: card, step: step, leading: true),
                               afterWidth: railFadeWidth(edgeAt: shown + proxy.size.width, card: card, step: step, leading: false))
                         .padding(.top, -headroom)
                         .padding(.bottom, -footroom)
+                        .padding(.leading, -beside)
                 }
                 .background(NoWindowDrag())
-                .modifier(RailReach(moving: moving, above: headroom, below: footroom))
+                .modifier(RailReach(moving: moving, above: headroom, below: footroom, beside: beside))
                 .gesture(
                     DragGesture(minimumDistance: 8)
                         .onChanged { value in
@@ -146,9 +149,10 @@ private struct RailReach: ViewModifier {
     @Binding var moving: String?
     let above: CGFloat
     let below: CGFloat
+    let beside: CGFloat
 
     func body(content: Content) -> some View {
-        content.contentShape(StackReach(above: moving == nil ? 0 : above, below: moving == nil ? 0 : below))
+        content.contentShape(StackReach(above: moving == nil ? 0 : above, below: moving == nil ? 0 : below, beside: moving == nil ? 0 : beside))
     }
 }
 

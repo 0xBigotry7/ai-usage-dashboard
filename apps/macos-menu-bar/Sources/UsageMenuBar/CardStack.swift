@@ -123,15 +123,22 @@ enum StackFront {
 
 // Where the cards of an open hand lie, in the direction the row reads and
 // measured from the stack's place. The card in front is the last one of the
-// hand and covers the one before it, and so on: of every other card the
-// leading strip shows, which has its mark. Depth 0 is the card in front.
+// hand and covers the one before it, and so on: of every other card a strip
+// shows. Depth 0 is the card in front.
+//
+// The others always come out on its leading side, and a card is drawn to that
+// side too: a card's mark is at its leading edge, and the strip that shows is
+// what tells the cards apart.
 struct HandLayout: Equatable {
-    static let step: CGFloat = 48
+    // How much of a card shows: its mark.
+    private static let stepWidth: CGFloat = 48
     // How far the card under the pointer stands out, and how much larger it is.
     static let pop: CGFloat = 32
     static let growth: CGFloat = 1.045
     // The room that takes above the stack.
     static let headroom: CGFloat = 62
+    // How far to the side a card is drawn, in card widths.
+    static let draw: CGFloat = 0.9
     private static let turnPerCard = 2.6
     private static let widestTurn = 9.0
     private static let pile: CGFloat = 3
@@ -139,12 +146,16 @@ struct HandLayout: Equatable {
     let scale: CGFloat
     let behind: Int
     // How many of the cards behind show a full strip. Those further back lie
-    // on top of each other at the leading end until they are scrolled to.
+    // on top of each other at the far end until they are scrolled to.
     let shown: Int
     // Where the card in front goes.
     private let lead: CGFloat
+    // Where a card goes that is drawn.
+    let drawn: CGFloat
+    // And the card in front meanwhile, which has to be clear of it.
+    var aside: CGFloat { drawn + (Self.draw + 0.07) * width }
 
-    private var step: CGFloat { Self.step * scale }
+    var step: CGFloat { Self.stepWidth * scale }
     private var width: CGFloat { gaugeCardWidth * scale }
     private var height: CGFloat { gaugeCardHeight * scale }
     // From the first card of the hand to the last, in degrees.
@@ -152,19 +163,21 @@ struct HandLayout: Equatable {
 
     private static func turn(_ shown: Int) -> Double { min(widestTurn, turnPerCard * Double(shown)) }
 
-    // `before` and `after` are the room in the row on the leading side of the
-    // stack's place and on the other.
+    // `before` and `after` are the room on the leading side of the stack's place
+    // and on the other.
     init(behind: Int, scale: CGFloat, before: CGFloat, after: CGFloat) {
         self.behind = behind
         self.scale = scale
+        let step = Self.stepWidth * scale
         // A turned card reaches out at its top corner.
         func overhang(_ shown: Int) -> CGFloat { gaugeCardHeight * scale * sin(Self.turn(shown) / 2 * .pi / 180) }
         var shown = behind
-        while shown > 1, CGFloat(shown) * Self.step * scale + 2 * overhang(shown) > before + after { shown -= 1 }
+        while shown > 1, CGFloat(shown) * step + 2 * overhang(shown) > before + after { shown -= 1 }
         self.shown = shown
-        let reach = CGFloat(shown) * Self.step * scale, over = overhang(shown)
-        // Towards the side with more room; the other way only as far as needed.
-        lead = after >= before ? min(reach + over, max(0, after - over)) : max(0, reach + over - before)
+        let over = overhang(shown)
+        // The card in front stays where it is, or makes way only as far as needed.
+        lead = max(0, CGFloat(shown) * step + over - before) - max(0, over - after)
+        drawn = -max(0, min(Self.draw * gaugeCardWidth * scale, before))
     }
 
     var scrollLimit: CGFloat { CGFloat(behind - shown) * step }
@@ -265,9 +278,25 @@ struct StackCut: Shape {
 struct StackReach: Shape {
     let above: CGFloat
     var below: CGFloat = 0
+    var beside: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX, y: rect.minY - above, width: rect.width, height: rect.height + above + below))
+        Path(CGRect(x: rect.minX - beside, y: rect.minY - above, width: rect.width + 2 * beside, height: rect.height + above + below))
+    }
+}
+
+// While a hand lies past the row's leading end the row isn't cut there, so the
+// cards that have slid out at that end stay out of sight by themselves.
+struct StaysInRow: ViewModifier {
+    let hides: Bool
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        content.visualEffect { [hides, mirrored = layoutDirection == .rightToLeft] content, proxy in
+            let row = hides ? proxy.bounds(of: .named(cardRailSpace)) : nil
+            let past = row.map { mirrored ? proxy.size.width - $0.maxX : $0.minX } ?? 0
+            return content.opacity(past > 1 ? 0 : 1)
+        }
     }
 }
 
@@ -289,8 +318,6 @@ private final class StackState {
     var hand = HandLayout(behind: 0, scale: 1, before: 0, after: 0)
     // How far an open hand makes way downwards, with the page scrolled up.
     var drop: CGFloat = 0
-    // Which side of the row has more room, 1 for the trailing one.
-    var side: CGFloat = 1
 
     // The room around the stack. It moves with every step of an animation, so
     // it is only looked at when the stack opens.
@@ -328,6 +355,9 @@ struct CardStack<Card: View>: View {
     // The stack that is open or changing cards, shared by the stacks of one
     // row, so that it is drawn over its neighbours and lies flat.
     @Binding var moving: String?
+    // How far past the row's leading end a hand may lie, and whether one does.
+    var beside: CGFloat = 0
+    var spills: Binding<Bool> = .constant(false)
     // A click on the card in front while the hand is open.
     var openFront: () -> Void = {}
     @ViewBuilder let card: (UsageProvider) -> Card
@@ -339,11 +369,13 @@ struct CardStack<Card: View>: View {
     @State private var state = StackState()
 
     init(group: CardStackGroup, motion: StackMotion, scale: CGFloat = 1, moving: Binding<String?>,
-         openFront: @escaping () -> Void = {}, @ViewBuilder card: @escaping (UsageProvider) -> Card) {
+         beside: CGFloat = 0, spills: Binding<Bool> = .constant(false), openFront: @escaping () -> Void = {}, @ViewBuilder card: @escaping (UsageProvider) -> Card) {
         self.group = group
         self.motion = motion
         self.scale = scale
         _moving = moving
+        self.beside = beside
+        self.spills = spills
         self.openFront = openFront
         self.card = card
         _storedFront = AppStorage(wrappedValue: "", StackFront.key(group.id))
@@ -370,7 +402,7 @@ struct CardStack<Card: View>: View {
             }
             .frame(width: gaugeCardWidth * scale, height: gaugeCardHeight * scale, alignment: .top)
             .modifier(StackHandling(id: group.id, fan: fan, motion: motion, scale: scale, state: state, moving: $moving,
-                                    openFront: openFront) { id in
+                                    beside: beside, spills: spills, openFront: openFront) { id in
                 broughtFront = id
                 // Out of the animation this is called in.
                 Task { storedFront = id }
@@ -445,8 +477,8 @@ private struct StackLayer: ViewModifier {
         // Offsets go the way the row reads; a tilt does not.
         let reading: Double = layoutDirection == .rightToLeft ? -1 : 1
         if motion == .draw, !reduceMotion, let coming = state.coming {
-            if id == coming { return StackPose(x: state.side * width * 0.9, y: -26 * scale, tilt: reading * state.side * 7, shadow: 0.45) }
-            if depth == 0 { return StackPose(x: -state.side * width * 0.07, tilt: -reading * state.side * 1.2) }
+            if id == coming { return StackPose(x: state.hand.drawn, y: -26 * scale, tilt: -reading * 7, shadow: 0.45) }
+            if depth == 0 { return StackPose(x: state.hand.aside, tilt: reading * 1.2) }
         } else if motion == .draw, state.open {
             let hand = state.hand, scrolled = state.scrolled
             return StackPose(x: hand.x(depth, scrolled: scrolled),
@@ -479,6 +511,8 @@ private struct StackHandling: ViewModifier {
     let scale: CGFloat
     let state: StackState
     @Binding var moving: String?
+    let beside: CGFloat
+    @Binding var spills: Bool
     let openFront: () -> Void
     let bring: (String) -> Void
     @StateObject private var scroll = FanScroll()
@@ -524,7 +558,7 @@ private struct StackHandling: ViewModifier {
                 if !Task.isCancelled { fold() }
             }
             .onChange(of: state.open || state.lively) { _, busy in
-                if busy { moving = id } else if moving == id { moving = nil }
+                if busy { moving = id } else { release() }
             }
             // An account came or went, or the cards changed size: the hand was
             // laid out for what was there before.
@@ -545,8 +579,14 @@ private struct StackHandling: ViewModifier {
             .onDisappear {
                 scroll.stop()
                 state.reset()
-                if moving == id { moving = nil }
+                release()
             }
+    }
+
+    private func release() {
+        guard moving == id else { return }
+        moving = nil
+        if spills { spills = false }
     }
 
     private func leave() {
@@ -665,15 +705,20 @@ private struct StackHandling: ViewModifier {
         }
     }
 
+    private func layHand() {
+        let room = state.room, mirrored = layoutDirection == .rightToLeft
+        let before = mirrored ? room.right : room.left
+        state.hand = HandLayout(behind: fan.count - 1, scale: scale, before: before + beside, after: mirrored ? room.left : room.right)
+        let out = motion == .draw && -min(state.hand.ends.lowerBound, state.hand.drawn) > before + cardLiftRoom
+        if spills != out { spills = out }
+    }
+
     private func unfold() {
         guard !state.open, state.coming == nil else { return }
-        let room = state.room, mirrored = layoutDirection == .rightToLeft
-        let before = mirrored ? room.right : room.left, after = mirrored ? room.left : room.right
-        state.hand = HandLayout(behind: fan.count - 1, scale: scale, before: before, after: after)
-        state.side = after >= before ? 1 : -1
+        layHand()
         // The row has no more room than this below it.
         let most = HandLayout.headroom * scale
-        state.drop = motion == .draw ? max(0, min(most, most + 4 - room.above)) : 0
+        state.drop = motion == .draw ? max(0, min(most, most + 4 - state.room.above)) : 0
         state.movements += 1
         state.lively = true
         withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) { state.open = true }
@@ -737,6 +782,8 @@ private struct StackHandling: ViewModifier {
 
     // Out of the hand to the side, and on top of the others.
     private func drawOut(_ id: String) {
+        // Asked for without the pointer, the hand isn't open.
+        if !state.open { layHand() }
         state.lively = true
         let movement = state.movements
         Task {
