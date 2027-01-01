@@ -1,4 +1,5 @@
-// Static notice. No analytics, third-party assets or data access.
+// Static notice. No analytics, third-party assets or data access. no-transform,
+// because Cloudflare otherwise puts its own statistics script into a page.
 export function notice() {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -21,7 +22,7 @@ b,a{color:#afffe1}small{letter-spacing:.1em;color:#afffe1}
 <p>Publishing synced totals is a separate choice. Automatic publication sends your merged results to Open League under the account alias. A device stays signed in until about 90 days after it last contacted the service. Signing out on it, removing it on another device, or deleting the cloud account ends that at once. Removing a device keeps its synced history too. Signing out keeps synced history. To remove the account and its associated synced data, use Delete cloud account while connected.</p>
 <h2>Leaving the board</h2><p>Use <b>Withdraw</b> in the same client before clearing local data. Switching off stops future requests but retains existing entries. Daily cleanup removes live records after roughly 62–93 days. Provider backups may persist longer.</p>
 <p><a href="https://github.com/0xBigotry7/burnrings/issues">Report a problem</a> · Never post credentials, logs or personal data.</p></main></html>`,
-    {headers:{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer',
+    {headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-transform','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 
@@ -53,6 +54,6 @@ const code=location.hash.slice(1),box=document.querySelector('textarea'),button=
 if(/^[a-f0-9]{32}[.][a-f0-9]{64}$/.test(code)){
  box.value=code;button.disabled=false;button.onclick=async()=>{try{await navigator.clipboard.writeText(code);button.textContent='Copied'}catch{box.select()}};
 }else document.querySelector('[role=alert]').hidden=false;
-</script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+</script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store, no-transform','Referrer-Policy':'no-referrer',
     'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
 }

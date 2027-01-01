@@ -739,6 +739,7 @@ test('Worker sync enforces batch limits, streaming byte cap, device purgeData, l
   assert.equal(cbHtml.status, 200);
   assert.match(cbHtml.headers.get('Content-Type'), /^text\/html/);
   assert.match(cbHtml.headers.get('Content-Security-Policy'), /default-src 'none'/);
+  assert.equal(cbHtml.headers.get('Cache-Control'), 'no-store, no-transform');
   const html = await cbHtml.text();
   const codeMatch = /aiud_gh_[a-f0-9]{48}/.exec(html);
   assert.ok(codeMatch, 'Expected one-time handoff code in HTML page');

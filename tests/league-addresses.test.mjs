@@ -97,7 +97,12 @@ test('Pages lead to their own address, and requests of apps never do', async t =
     assert.deepEqual([answer.status, answer.headers.get('Location')], [301, BOARD + path]);
     assert.equal(answer.headers.get('Cache-Control'), 'max-age=3600');
   }
-  for (const path of ['/', '/join']) assert.equal((await ask(env, BOARD + path)).status, 200);
+  for (const path of ['/', '/join']) {
+    const answer = await ask(env, BOARD + path);
+    assert.equal(answer.status, 200);
+    // Otherwise Cloudflare puts its statistics script into the page.
+    assert.match(answer.headers.get('Cache-Control'), /\bno-transform$/);
+  }
   const headers = { Origin: 'http://127.0.0.1:4317' };
   for (const [path, status] of [['/v1/auth/providers', 200], ['/v1/sync/pull', 401], ['/v1/league', 400], ['/join/', 404]]) {
     assert.equal((await ask(env, OLD + path, { headers })).status, status, path);
