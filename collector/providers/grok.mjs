@@ -29,8 +29,12 @@ function failure(message, said) {
   );
 }
 
+const METHOD_NOT_FOUND = -32601;
+
 // The local ACP billing extension is the same read-only request used by the
 // official /usage panel. Grok manages login and sends the upstream request.
+// Resolves to null when this version has no such extension: Grok Build 2.0
+// dropped it.
 function getBilling(binary, env) {
   return runJsonRpcLineProcess(binary, ["agent", "stdio"], {
     // GROK_HOME picks the sign-in when a second account has its own.
@@ -58,7 +62,9 @@ function getBilling(binary, env) {
         return;
       }
       if (reply?.id !== 1 && reply?.id !== 2) return;
-      if (reply.error || !reply.result) {
+      if (reply.id === 2 && reply.error?.code === METHOD_NOT_FOUND) {
+        finish(null, null);
+      } else if (reply.error || !reply.result) {
         finish(failure("Grok Build could not return subscription usage.", reply.error?.message ?? reply.error));
       } else if (reply.id === 1) {
         send({ jsonrpc: "2.0", id: 2, method: "_x.ai/billing", params: {} });
@@ -70,6 +76,46 @@ function getBilling(binary, env) {
       return failure("Grok Build exited before returning usage.", complaint);
     },
   });
+}
+
+// What replaced the extension. Asked only once the extension is known to be
+// gone: an older version would take these words as something else.
+async function getUsage(binary, env) {
+  let said = "";
+  const usage = await runJsonRpcLineProcess(binary, ["usage", "--json"], {
+    provider: "grok",
+    env: clientEnvironment(env, ["GROK_HOME"]),
+    timeoutMs: 12_000,
+    timeoutMessage: "Grok Build usage request timed out.",
+    // One object, printed over several lines.
+    onLine(line, { finish }) {
+      said += `${line}\n`;
+      let reply;
+      try {
+        reply = JSON.parse(said);
+      } catch {
+        return;
+      }
+      finish(null, reply);
+    },
+    onExit({ complaint }) {
+      return failure("Grok Build exited before returning usage.", complaint || said);
+    },
+  });
+  if (usage?.status !== "ok") {
+    throw failure("Grok Build could not return subscription usage.", usage?.status);
+  }
+  return {
+    config: {
+      // Here a zero is written out, so a missing figure is a failed reading.
+      creditUsagePercent: usage.usedPercent ?? null,
+      currentPeriod: {
+        type: `USAGE_PERIOD_TYPE_${String(usage.period).toUpperCase()}`,
+        end: usage.resetsAt,
+      },
+    },
+    subscription_tier: usage.plan,
+  };
 }
 
 // The CLI still reports the name a plan was bought under. Since October 2026
@@ -156,7 +202,8 @@ export async function collectGrokUsage(env = process.env) {
   const binary = env.USAGE_HUB_GROK_BIN?.trim();
   if (!binary) return needsSetup("Grok Build is not configured.", updatedAt);
   try {
-    return await withLocalTokens(normalizeGrokBilling(await getBilling(binary, env), updatedAt), env);
+    const billing = await getBilling(binary, env) ?? await getUsage(binary, env);
+    return await withLocalTokens(normalizeGrokBilling(billing, updatedAt), env);
   } catch (error) {
     const wrongPath = notAProgram(error, "USAGE_HUB_GROK_BIN");
     return withLocalTokens(wrongPath ? needsSetup(wrongPath, updatedAt)

@@ -50,6 +50,8 @@ the version links below resolve once their tags are pushed.
 - A session whose replies all have zero counters no longer discards the whole
   report of its tool. One such day in the Claude Code logs left BurnBoard,
   the saved history and Cloud Sync without any Claude usage from that device.
+- The Grok Build card shows its limit again with Grok 2.0, which dropped the
+  request it was read with. Such versions are asked with `grok usage --json`.
 - Grok Build tokens are counted again with newer Grok versions, which keep
   their sessions in `agent-host/sessions` inside the Grok folder. The older
   place is still read, and a turn found in both counts once.
