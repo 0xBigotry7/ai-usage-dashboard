@@ -274,7 +274,7 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | **Grok Build** | `grok` CLI, found automatically, or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | Local session records | Grok CLI or Grok Bot |
 | **Antigravity** | `agy usage`, found automatically, or the [AGY status line](docs/configuration.md#passive-antigravity) for Gemini | Local session logs | Antigravity CLI |
 | **Kimi Code** | CLI sign-in, with its [last figures](docs/configuration.md#kimi-code) once it has run out; or an API key | Local logs; optional quota conversion | Kimi CLI (read-only) or your key (`0600` file) |
-| **OpenCode Go** | [Documented usage endpoint](https://opencode.ai/docs/console/go/) | [Go plan use in local OpenCode logs](docs/configuration.md#opencode-local-logs) | OpenCode's saved key (read-only; an account sign-in is not used) or your key (`0600` file) |
+| **OpenCode Go** | OpenCode's own usage limits, or the [documented usage endpoint](https://opencode.ai/docs/console/go/) | [Go plan use in local OpenCode logs](docs/configuration.md#opencode-local-logs) | Managed by OpenCode, OpenCode's saved key (read-only), or your key (`0600` file) |
 | **GitHub Copilot** | Documented AI Credits billing endpoint | Monthly credits vs configured cap | Fine-grained token (`Plan: read`) |
 | **OpenRouter** | Documented current-key endpoint | Spend, limit, and reset period | Your key (`0600` file) |
 | **DeepSeek API** | Documented balance endpoint | Balance only (no invented window) | Your key (`0600` file) |

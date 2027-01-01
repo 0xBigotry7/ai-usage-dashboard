@@ -151,12 +151,12 @@
   {
     "id": "opencode-go",
     "name": "OpenCode Go",
-    "method": "API key",
-    "help": "Automatically uses the Go key OpenCode keeps on this Mac, or the one entered here, with OpenCode's own usage endpoint. If you connected OpenCode by signing in to an account and not with a key, enter a key here.",
+    "method": "OpenCode sign-in or API key",
+    "help": "OpenCode 2 reports the limits of the Go plan it is signed in to, and its key stays with it. Leave the key empty to use that sign-in. If you enter a key from the OpenCode console, that account is read instead.",
     "fields": [
       {
         "key": "OPENCODE_GO_API_KEY",
-        "label": "Go API key",
+        "label": "Go API key (optional)",
         "kind": "secret"
       }
     ]

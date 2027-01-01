@@ -69,7 +69,8 @@ fabricated sign-ins and checks each of these rules.
 - Where a vendor's own CLI can report usage, the collector asks that CLI
   instead of handling a token: Claude Code (`get_usage`), Codex
   (`codex app-server`, rate-limit read), Grok Build (its billing request over
-  ACP, or `grok usage --json` in versions without it) and Antigravity (`agy usage`).
+  ACP, or `grok usage --json` in versions without it), Antigravity
+  (`agy usage`) and OpenCode Go (`opencode api`, usage limits read).
   Each CLI owns its sign-in and renews it. The CLI is started with only
   `HOME`, `PATH`, the user name, `TMPDIR`, locale and proxy variables, plus
   the folder that holds its sign-in when one is set, so keys from the private

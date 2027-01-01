@@ -26,6 +26,10 @@ the version links below resolve once their tags are pushed.
   A sign-in made at kimi.ai is read too, and sent to kimi.ai only.
 - A source without a reading yet has a card with an empty ring. It says whether
   the first reading is under way or a tool has to be opened once.
+- The OpenCode Go card needs no key with OpenCode 2. Where OpenCode is signed
+  in to an account with the plan, it reports the 5-hour, weekly and monthly
+  limits itself and the card appears on its own. A key that was entered is used
+  as before.
 - **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
   upload. It shows this Mac's totals in the cloud and on disk, then deletes
   the cloud copy and uploads the current counts. Other devices and the
