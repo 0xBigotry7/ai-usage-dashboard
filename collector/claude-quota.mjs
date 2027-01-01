@@ -30,11 +30,23 @@ export function claudeSubscriptionLimits(rateLimits, now = Date.now()) {
   return limits;
 }
 
+// What cksum(1) prints for a text: its CRC and its length.
+function cksum(text) {
+  const bytes = Buffer.from(text);
+  const ending = [];
+  for (let length = bytes.length; length; length = Math.floor(length / 256)) ending.push(length % 256);
+  let crc = 0;
+  for (const byte of [...bytes, ...ending]) {
+    crc ^= byte << 24;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
+  }
+  return `${~crc >>> 0}-${bytes.length}`;
+}
+
 // Where claude-statusline.sh keeps the limits of a Claude folder. It works the
 // name out by itself, from inside Claude Code, and in the same way.
 export async function claudeLimitsFile(env = process.env) {
-  const folder = Buffer.from(await realpath(claudeConfigDir(env))).toString("latin1");
-  return join(env.HOME || homedir(), ".usage-hub", "claude-limits", `${folder.replace(/[^A-Za-z0-9]/g, "-")}.json`);
+  return join(env.HOME || homedir(), ".usage-hub", "claude-limits", `${cksum(await realpath(claudeConfigDir(env)))}.json`);
 }
 
 export async function readClaudeQuota(path, now = Date.now()) {

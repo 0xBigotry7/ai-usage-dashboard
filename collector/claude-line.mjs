@@ -45,18 +45,19 @@ class Refusal extends Error {}
 // our file their input comes from `cat`, and no fault of ours is ever printed.
 const PASS = `if [ -r ~/.usage-hub/${HELPER} ]; then sh ~/.usage-hub/${HELPER}; else cat; fi 2>/dev/null`;
 const ALONE = `${PASS} >/dev/null`;
-const BEFORE = `${PASS} | {\n`;
-const AFTER = "\n}";
+// With `eval` the shell reads their command as it did before, whatever it ends
+// in; the parentheses let it tidy up after itself (trap … EXIT).
+const BEFORE = `${PASS} | (eval '`;
+const AFTER = "')";
 
-const wrapped = own => own === null ? ALONE : BEFORE + own + AFTER;
+const wrapped = own => own === null ? ALONE : BEFORE + own.replaceAll("'", "'\\''") + AFTER;
 
 // The user's own command inside ours; null without one, undefined when the
 // command is not ours, or no longer as we wrote it.
 function ownCommand(command) {
   if (command === ALONE) return null;
-  return typeof command === "string" && command.length >= BEFORE.length + AFTER.length &&
-    command.startsWith(BEFORE) && command.endsWith(AFTER)
-    ? command.slice(BEFORE.length, -AFTER.length) : undefined;
+  const own = String(command).slice(BEFORE.length, -AFTER.length).replaceAll("'\\''", "'");
+  return wrapped(own) === command ? own : undefined;
 }
 
 // --- The text of the settings -----------------------------------------------
@@ -139,9 +140,7 @@ function withLine(text) {
       : replace(text, start, end + 1, `{${member}${lineEnd}}`);
   } else {
     const line = settings.statusLine;
-    // A backslash at the very end would swallow the line break after it.
-    if (line?.type !== "command" || typeof line.command !== "string" || !line.command.trim() ||
-        line.command.endsWith("\\")) throw new Refusal(UNKNOWN_LINE);
+    if (line?.type !== "command" || typeof line.command !== "string" || !line.command.trim()) throw new Refusal(UNKNOWN_LINE);
     const { from, to } = commandToken(text);
     entry.command = wrapped(line.command);
     changed = replace(text, from, to, JSON.stringify(entry.command));
@@ -285,8 +284,16 @@ async function locked(env, work) {
 // Puts `text` in the place of the settings `file` names, all of it or nothing.
 // null takes the file away.
 async function put(file, text, write) {
-  const staging = `${file.path}.${randomUUID()}.tmp`;
+  const folder = dirname(file.path);
+  const ownFiles = `${basename(file.path)}.burnrings-`;
+  const staging = join(folder, `${ownFiles}${randomUUID()}.tmp`);
   try {
+    // It could not be read again, and so not be undone.
+    if (text !== null && Buffer.byteLength(text) > MAX_SETTINGS_BYTES) throw new Refusal(NOT_OURS_TO_WRITE);
+    // Left by a process that was cut off.
+    for (const name of await readdir(folder).catch(() => [])) {
+      if (name.startsWith(ownFiles) && name.endsWith(".tmp")) await rm(join(folder, name), { force: true });
+    }
     if (text !== null) {
       const handle = await open(staging, "wx", 0o600);
       try {

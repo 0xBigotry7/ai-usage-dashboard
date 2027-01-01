@@ -252,7 +252,6 @@ test("nothing is changed where it must not be, and the reason is given", { skip:
     ["a byte order mark", '\ufeff{"a":1}', /not valid JSON/],
     ["an unknown kind of line", '{"statusLine":{"type":"widget","command":"x"}}', /does not know/],
     ["a line without a command", '{"statusLine":null}', /does not know/],
-    ["a command that runs on", '{"statusLine":{"type":"command","command":"echo \\\\"}}', /does not know/],
     ["hooks switched off", '{"disableAllHooks":true}', /switch off hooks/],
     ["a read-only file", '{"a":1}', /cannot be changed/, () => chmod(settings, 0o444), () => chmod(settings, 0o644)],
     ["a read-only folder", '{"a":1}', /cannot be changed/, () => chmod(folder, 0o555), () => chmod(folder, 0o755)],
@@ -402,11 +401,16 @@ test("an own status line gets the same input and shows the same, with its exit c
     "fails": "cat; exit 3",
     "writes errors": "echo oops >&2; echo fine; false",
     "a comment at the end": "echo one; echo two # the end",
-    "a pipe and quotes": `head -c 20 | tr '{' '\\''; echo "$COLUMNS"`,
+    "a pipe and quotes": `head -c 20 | tr '{' "'"; echo "$COLUMNS" '\\'`,
     "several lines": "if true; then\n  echo yes\nfi\n",
     "text after the command": "cat <<'END' | wc -l\na\nb\nEND",
     "a program that is missing": "no-such-program-here",
     "broken": "echo 'unfinished",
+    "a text without its end": "cat <<END\nhello",
+    "only a comment": "# later",
+    "a backslash at the end": "echo a\\\\",
+    "a word of its own": "alias burnrings-mine=\"printf ok\"\nburnrings-mine",
+    "tidying up at the end": "t=x\ntrap 'echo \"$t\"' EXIT\necho hi; exit 4",
   })) {
     await writeFile(settings, JSON.stringify({ statusLine: { type: "command", command: own } }));
     assert.equal((await turnOn(env, free)).state, "on");
@@ -603,6 +607,65 @@ test("each Claude account of this computer has a line of its own", { skip }, asy
   assert.deepEqual(await claudeLines({}, { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "/x.json" }, free), {});
   await rm(join(env.HOME, ".claude"), { recursive: true });
   assert.deepEqual(await claudeLines({}, env, free), {});
+});
+
+test("accounts whose folders are named alike stay apart, and one folder is one however it is written", { skip }, async t => {
+  const { env } = await home(t);
+  const limit = used => session({ five_hour: { used_percentage: used, resets_at: 4_000_000_000 }, seven_day: undefined });
+  const accounts = [".claude-工作", ".claude-个人", ".claude-a", ".claude_a"].map((name, at) =>
+    ({ at, env: { ...env, CLAUDE_CONFIG_DIR: join(env.HOME, name) }, settings: join(env.HOME, name, "settings.json") }));
+  for (const account of accounts) {
+    await mkdir(account.env.CLAUDE_CONFIG_DIR);
+    await turnOn(account.env, free);
+    draw(await command(account.settings), account.env, limit(account.at));
+    await saved(account.env);
+  }
+  for (const account of accounts) assert.equal((await saved(account.env)).rateLimits.five_hour.used_percentage, account.at);
+  await turnOff(accounts[0].env, free);
+  assert.equal((await claudeLine(accounts[1].env, free)).heard, true, "Undo for one is not Undo for another");
+
+  // macOS finds the folder by either way to write the accent.
+  const app = { ...env, CLAUDE_CONFIG_DIR: join(env.HOME, "Caf\u00e9") };
+  const terminal = { ...env, CLAUDE_CONFIG_DIR: join(env.HOME, "Cafe\u0301") };
+  await mkdir(app.CLAUDE_CONFIG_DIR);
+  if (!(await exists(terminal.CLAUDE_CONFIG_DIR))) return;
+  await turnOn(app, free);
+  draw(await command(join(app.CLAUDE_CONFIG_DIR, "settings.json")), terminal, limit(7));
+  assert.equal((await saved(app))?.rateLimits.five_hour.used_percentage, 7);
+});
+
+test("cut off in the middle, the settings are whole and the next press clears up", { skip }, async t => {
+  const { env, settings } = await home(t);
+  const text = '{"env":{"KEY":"x"},"statusLine":{"type":"command","command":"mine"}}';
+  await writeFile(settings, text);
+  const source = new URL("../collector/claude-line.mjs", import.meta.url).href;
+  // It dies with the new settings written beside the old ones.
+  const cut = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { writeFile } from "node:fs/promises";
+    import { turnOn } from ${JSON.stringify(source)};
+    await turnOn(process.env, { ...${JSON.stringify(free)}, write: async (to, ...rest) => {
+      await writeFile(to, ...rest);
+      if (typeof to !== "string") process.kill(process.pid, "SIGKILL");
+    } });`], { env });
+  assert.equal(cut.signal, "SIGKILL");
+  assert.equal(await readFile(settings, "utf8"), text);
+  assert.equal((await readdir(dirname(settings))).length, 4, "the copy it left");
+  const lock = join(env.HOME, ".usage-hub/claude-line.lock");
+  await utimes(lock, seconds() - 60, seconds() - 60);
+  assert.equal((await turnOn(env, free)).state, "on");
+  assert.deepEqual(await readdir(dirname(settings)), ["projects", "settings.json", "settings.json.burnrings-backup"]);
+  await turnOff(env, free);
+  assert.equal(await readFile(settings, "utf8"), text);
+  assert.deepEqual(await readdir(dirname(settings)), ["projects", "settings.json"]);
+});
+
+test("settings are not made too large to be read again", { skip }, async t => {
+  const { env, settings } = await home(t);
+  const text = '{"a":1}'.padEnd(8 * 1024 * 1024);
+  await writeFile(settings, text);
+  const answer = await turnOn(env, free);
+  assert.match(answer.message, /cannot be changed/);
+  assert.ok(await readFile(settings, "utf8") === text);
 });
 
 test("the collector answers the app alone, and never writes on its own", { skip }, async t => {

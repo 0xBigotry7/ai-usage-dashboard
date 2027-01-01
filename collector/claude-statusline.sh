@@ -11,9 +11,10 @@
 input=$(cat; echo .)
 
 keep() {
-  # Several accounts mean several folders; each has a file of its own.
-  folder=$(cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && pwd -P) || return
-  file=$HOME/.usage-hub/claude-limits/$(printf %s "$folder" | LC_ALL=C tr -c 'A-Za-z0-9' '-').json
+  # Several accounts mean several folders; each has a file of its own. The pwd
+  # within bash repeats how the folder was typed, `env pwd` says its name.
+  folder=$(cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && env pwd -P) || return
+  file=$HOME/.usage-hub/claude-limits/$(printf %s "$folder" | cksum | tr ' ' -).json
   now=$(date +%s)
   # A bare "key": is only ever a key: within a text, JSON writes \"key\":.
   new=$(printf '%s\n' "$input" | LC_ALL=C awk -v now="$now" '
