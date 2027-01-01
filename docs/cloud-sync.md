@@ -262,7 +262,7 @@ Enable email sign-in by configuring Cloudflare Email Service, Resend or a custom
   2. Turn **Email preview** off in the domain's settings. It is on for a new domain and keeps whole messages, code included, for about seven days.
   3. Cloudflare's activity log keeps sender, recipient and subject for about a month. The code is therefore not in the subject.
 
-  A new account may send only a limited number of mails a day. When the service refuses a mail, fails or has not answered after 4 seconds, the Worker uses B or C if one of them is configured. It logs the error code only. A mail that was accepted and then bounced is not sent again.
+  A new account may send only a limited number of mails a day. When the service refuses a mail, fails or has not answered after 4 seconds, the Worker uses B or C if one of them is configured. Without them, or when they fail too, it waits up to 12 seconds for that answer. It logs the error code only. A mail that was accepted and then bounced is not sent again.
 - **Option B — Resend REST API**:
   ```bash
   wrangler secret put RESEND_API_KEY

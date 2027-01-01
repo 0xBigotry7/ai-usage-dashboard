@@ -16,8 +16,10 @@ const EMAIL_OTP_MAX_ATTEMPTS = 5;
 const EMAIL_OTP_RATE_WINDOW_MS = 15 * 60_000;
 const EMAIL_OTP_MAX_SENDS_PER_WINDOW = 5;
 const OUTBOUND_AUTH_TIMEOUT_MS = 10_000;
-// Apps wait 15 seconds, and another way to send may have to follow.
+// Apps wait 15 seconds in all. After the first time another way to send follows.
+// Where none of them sends, a late answer still counts until the second.
 const EMAIL_SERVICE_TIMEOUT_MS = 4_000;
+const EMAIL_SERVICE_LAST_MS = 12_000;
 const PBKDF2_ITERATIONS = 100_000;
 const MAX_DEVICES_PER_ACCOUNT = 20;
 const MAX_AUTH_BODY_BYTES = 2048;
@@ -593,21 +595,29 @@ function emailServiceSender(env) {
 }
 
 async function sendWithEmailService({ from, to, code, expiresInSeconds, env }) {
-  let timer;
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('timeout')), EMAIL_SERVICE_TIMEOUT_MS);
-  });
   try {
-    await Promise.race([
-      env.EMAIL.send({
-        from: { email: from, name: 'BurnRings' },
-        to,
-        subject: SUBJECT,
-        ...codeMail(code, expiresInSeconds),
-        headers: { 'Auto-Submitted': 'auto-generated' },
-      }),
-      late,
-    ]);
+    await env.EMAIL.send({
+      from: { email: from, name: 'BurnRings' },
+      to,
+      subject: SUBJECT,
+      ...codeMail(code, expiresInSeconds),
+      headers: { 'Auto-Submitted': 'auto-generated' },
+    });
+    return { ok: true };
+  } catch (error) {
+    // Only the code of the error: its text can repeat the address.
+    const reason = /^E_[A-Z_]{1,60}$/.test(error?.code) ? error.code : 'an error without a code';
+    console.warn(`Email Service did not take a mail: ${reason}`);
+    return { ok: false };
+  }
+}
+
+// Undefined when the answer takes longer.
+async function within(ms, answer) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  try {
+    return await Promise.race([answer, late]);
   } finally {
     clearTimeout(timer);
   }
@@ -618,16 +628,16 @@ async function sendWithEmailService({ from, to, code, expiresInSeconds, env }) {
 async function deliverEmailOtp(mail) {
   const from = emailServiceSender(mail.env);
   if (!from) return deliverEmailOtpOtherwise(mail);
-  try {
-    await sendWithEmailService({ ...mail, from });
-    return { ok: true };
-  } catch (error) {
-    // Only the code of the error: its text can repeat the address.
-    const reason = /^E_[A-Z_]{1,60}$/.test(error?.code) ? error.code : 'an error without a code';
-    console.warn(`Email Service did not take a mail: ${reason}`);
-  }
-  const { ok } = await deliverEmailOtpOtherwise(mail);
-  return { ok };
+  const started = Date.now();
+  const answer = sendWithEmailService({ ...mail, from });
+  const inTime = await within(EMAIL_SERVICE_TIMEOUT_MS, answer);
+  if (inTime?.ok) return inTime;
+  if (!inTime) console.warn('Email Service has not answered in time');
+  const other = await deliverEmailOtpOtherwise(mail).catch(() => null);
+  if (other?.ok) return { ok: true };
+  // A mail on its way must not arrive with a code that is refused.
+  const last = await within(Math.max(0, started + EMAIL_SERVICE_LAST_MS - Date.now()), answer);
+  return last ?? { ok: false };
 }
 
 async function deliverEmailOtpOtherwise({ to, code, expiresInSeconds, env, fetchImpl, sendEmail }) {

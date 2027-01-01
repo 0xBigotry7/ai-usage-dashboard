@@ -170,6 +170,27 @@ test('An Email Service that does not answer leaves time for the other way', asyn
   assert.equal(other.length, 1);
 });
 
+test('A mail that the Email Service takes late brings a code that works, unless another way was faster', async t => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  webhook(t, 500);
+  for (const [other, answers] of [[HOOK, true], [{}, true], [HOOK, false]]) {
+    const asked = Promise.withResolvers(), taken = Promise.withResolvers();
+    const env = service(t, { ...other, EMAIL_SENDER: 'login@example.com', EMAIL: { send: mail => { asked.resolve(mail); return taken.promise; } } });
+    const answer = mailRequest(env, 'reader@example.net');
+    const [code] = /\b\d{6}\b/.exec((await asked.promise).text);
+    t.mock.timers.tick(4000);
+    await new Promise(setImmediate); // The other way has failed by now.
+    if (answers) taken.resolve({ messageId: 'x' });
+    else t.mock.timers.tick(12_000);
+    assert.equal((await answer).status, answers ? 200 : 502);
+    const verified = await ask(env, `${OLD}/v1/auth/email/verify`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'reader@example.net', code }),
+    });
+    assert.equal(verified.status, answers ? 200 : 401);
+  }
+});
+
 test('A code that nobody sent is not stored, and a binding without a sender is not used', async t => {
   t.mock.method(console, 'warn', () => {});
   const send = async () => { throw new Error('no'); };
