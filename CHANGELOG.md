@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-01
+
 ### Added
 
 - Rings appear after the first launch with nothing set up. The collector finds
@@ -1057,7 +1059,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.5.0
 [1.4.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.1
 [1.4.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.0
 [1.3.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.3.1
