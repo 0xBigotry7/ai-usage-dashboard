@@ -287,7 +287,7 @@ Enable email sign-in by configuring Cloudflare Email Service, Resend or a custom
 
 ## Addresses of the service
 
-The hosted service answers at two addresses for apps, `https://league-api.sailinglabs.ai` and `https://api.burnrings.com`, with the same accounts. Installed versions go on using the one they know.
+The hosted service answers apps at `https://api.burnrings.com`. Versions up to 1.5.1 go on using its former address, with the same accounts.
 
 Its pages, the privacy notice at `/` and invitations at `/join`, are at `https://burnboard.burnrings.com`. With `PAGES_ORIGIN` set to an `https` address without a path, a Worker answers `/` and `/join` at every other address with a redirect to it. The browser carries the invitation after `#` along, and no server sees it. Requests under `/v1/` are never redirected, because apps refuse redirects. Without the setting, the pages are shown at every address.
 
