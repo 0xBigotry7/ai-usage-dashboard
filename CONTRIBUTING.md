@@ -26,6 +26,10 @@ following stages in order.
    and Worker preview, then exercises the installed CLI in a temporary home.
    Use `*.built.test.mjs` for new tests that need build output.
 
+Tests run with an empty home folder, so they never read your own sign-ins or
+usage. Run single files the same way, not with `node --test`:
+`node scripts/run-tests.mjs unit tests/release.test.mjs`.
+
 Keep fixtures synthetic. Add every public runtime file in `bin/` or
 `collector/` to `package.json`’s `files` list. Work from a clean public
 checkout when testing a package. The macOS app embeds the entire collector
