@@ -38,9 +38,9 @@ the version links below resolve once their tags are pushed.
   the same line.
 - Sign-in is offered in every network mode. The sheet says what syncs,
   including saved history, prepaid balances and up to 31 days of readings, and
-  what is never uploaded. The preview linked there is the first upload. The network
-  mode changes only when you press a sign-in button, and comes back if you do
-  not finish.
+  what is never uploaded. The preview linked there is the first upload. The
+  network mode changes only when you press a sign-in button, and comes back if
+  you do not finish.
 - An expired sign-in is reported, on Overview too. Before, sync stopped while
   the page still said connected.
 - Without a connection, or while the sync service has a problem, the app says so
@@ -116,6 +116,8 @@ the version links below resolve once their tags are pushed.
 - In a narrow window, everything below the live burn rate on Overview kept
   moving up and down by a few points.
 - In Arabic, the app's mark in the sign-in and welcome windows was mirrored.
+- On a computer whose clock is some hours behind, Cloud Sync stopped
+  downloading at midnight UTC until its own clock got there.
 
 ## [1.4.1] - 2026-12-31
 
