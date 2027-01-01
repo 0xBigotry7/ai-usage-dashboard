@@ -1510,7 +1510,7 @@ export function createCloudSyncClient({
     }
   }
 
-  function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}, restore = true) {
+  function exchangeOAuth(provider, { handoffCode, deviceLabel, origin, includeQuota } = {}, restore = true, wanted = () => true) {
     return serialize(async () => {
       const current = await load();
       const safeOrigin = normalizeCloudSyncOrigin(origin ?? current.origin, { env, allowLocalHttp });
@@ -1523,6 +1523,11 @@ export function createCloudSyncClient({
         method: 'POST',
         body: { handoffCode: handoffCode.trim(), deviceLabel: label, platform: runtimePlatform() },
       });
+      if (!wanted()) {
+        // Cancelled while the service was answering: leave no session behind.
+        await remoteCall(safeOrigin, '/v1/auth/logout', { method: 'POST', token: result.sessionToken }).catch(() => {});
+        throw new CloudSyncError('This sign-in is no longer open', 400, 'invalid_sign_in');
+      }
       return connect(result, { origin: safeOrigin, label, provider, includeQuota, restore });
     });
   }
@@ -1581,7 +1586,7 @@ export function createCloudSyncClient({
       try {
         const result = await exchangeOAuth(provider, {
           handoffCode: code, deviceLabel: waiting.label, origin: waiting.origin, includeQuota: waiting.includeQuota,
-        }, 'after');
+        }, 'after', () => signIn === waiting);
         if (signIn === waiting) signIn = null;
         return result;
       } catch (error) {

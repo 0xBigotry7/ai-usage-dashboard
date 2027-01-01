@@ -604,6 +604,25 @@ test('Only the page this computer asked for can finish a sign-in', async t => {
   assert.equal((await post('oauth/start', { provider: 'github' })).status, 403, 'needs cloud access');
 });
 
+test('Cancelling while the service is still answering signs nobody in and sends nothing', async t => {
+  const { harness, device } = await setup(t);
+  mockIdentity(t, { id: 6, login: 'cancelled' });
+  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const a = device('a', 10, 1000);
+  await a.client.startAutoSync(a.ctx);
+  const { post } = await loopback(t, a.client);
+  a.answer = async (answer, url) => {
+    if (url.includes('/exchange')) await post('oauth/cancel');
+    return answer;
+  };
+  const { text } = await browse((await post('oauth/start', { provider: 'github' })).json.url, service);
+  assert.match(text, /Sign-in didn’t finish/);
+  const status = await a.client.getStatus();
+  assert.deepEqual([status.connected, status.signIn], [false, null]);
+  assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM sync_sessions').get().n, 0);
+  assert.ok(!paths(harness.requests).some(path => path.includes('/v1/sync/')));
+});
+
 test('A service that shows a code still works: the pasted code signs in the same way', async t => {
   const { harness, device } = await setup(t);
   mockIdentity(t, { id: 9, login: 'paste' });
