@@ -4,6 +4,15 @@ BurnRings includes and references open-source software. The lockfile
 is the authoritative record for installed package versions and transitive
 dependencies; each dependency remains subject to its own license.
 
+## Simple Icons
+
+The marks of Linux, Debian, Ubuntu, Fedora, Arch Linux, Linux Mint, NixOS and
+Raspberry Pi (`public/brands/os-*.svg`) are from
+[Simple Icons](https://github.com/simple-icons/simple-icons), released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The Windows mark
+was drawn for BurnRings. They only identify the system of a synced computer.
+The logos and trademarks belong to their respective owners.
+
 ## Lobe Icons
 
 Provider SVG artwork under `public/brands/` was sourced from

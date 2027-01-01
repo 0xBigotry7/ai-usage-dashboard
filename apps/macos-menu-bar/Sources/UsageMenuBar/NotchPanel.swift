@@ -87,7 +87,7 @@ struct NotchIsland: View {
     private var tickerPlans: [UsageProvider] {
         plans.filter { $0.state == "ready" && $0.gauge?.value != nil }
     }
-    private var prepaid: [UsageProvider] { store.providers.filter { $0.isPrepaid && $0.state == "ready" } }
+    private var prepaid: [UsageProvider] { store.presentedProviders.filter { $0.isPrepaid && $0.state == "ready" } }
     private var openHeight: CGFloat { NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) }
     private var alertAtUsed: Double { Double(store.notificationThreshold) }
 
@@ -190,6 +190,7 @@ struct NotchIsland: View {
                 if let image = BrandAssets.image(for: provider.id) {
                     Image(nsImage: image).resizable().renderingMode(.template).scaledToFit().frame(width: 15, height: 15)
                         .accountBadge(provider.accountNumber, size: 9, fill: tint, overhang: 2)
+                        .deviceBadge(provider.deviceMark, size: 9.5, fill: tint, overhang: 2.5)
                 }
                 Text(earName(provider)).lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -227,7 +228,7 @@ struct NotchIsland: View {
     // local or remote slot the source's initials and the slot's name.
     private func earName(_ provider: UsageProvider) -> String {
         if let name = provider.localCardName { return name }
-        return accountBaseID(provider.id) == provider.id || provider.accountNumber != nil ? gaugeShortName(provider.plainName)
+        return accountBaseID(provider.id) == provider.id || provider.accountNumber != nil || provider.deviceMark != nil ? gaugeShortName(provider.plainName)
             : provider.shortName + "·" + (provider.name.components(separatedBy: " · ").last ?? "")
     }
 
@@ -347,7 +348,7 @@ struct NotchIsland: View {
                     Button { openWindow(.prepaid) } label: {
                         HStack(spacing: 6) {
                             GlassLogo(provider: provider, size: 22 * state.scale, playing: pointedBalance == provider.id)
-                            Text(provider.name).fontWeight(.semibold).lineLimit(1)
+                            Text(provider.cardTitle).fontWeight(.semibold).lineLimit(1)
                             Text(provider.balance.map { formatBalance($0) } ?? "—")
                                 .fontWeight(.semibold).monospacedDigit()
                                 .foregroundStyle(BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: !byDay))
@@ -359,8 +360,8 @@ struct NotchIsland: View {
                     .onHover { inside in
                         if inside { pointedBalance = provider.id } else if pointedBalance == provider.id { pointedBalance = nil }
                     }
-                    .help(tr("View %@ balance and collection details", provider.name))
-                    .accessibilityLabel("\(provider.name), \(provider.balance.map { formatBalance($0) } ?? "—")")
+                    .help(tr("View %@ balance and collection details", provider.cardTitle))
+                    .accessibilityLabel("\(provider.cardTitle), \(provider.balance.map { formatBalance($0) } ?? "—")")
                 }
             }
             Spacer()

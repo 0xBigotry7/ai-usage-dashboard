@@ -25,6 +25,9 @@ struct CardNames {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // A device's name is kept beside the cards', and every card of it has it.
+    static func key(device: String) -> String { "device:" + device }
+
     mutating func set(_ name: String, for id: String) {
         let clean = Self.cleaned(name)
         values[id] = clean.isEmpty ? nil : clean
@@ -34,12 +37,13 @@ struct CardNames {
     func presenting(_ provider: UsageProvider) -> UsageProvider {
         var copy = provider
         copy.localCardName = values[provider.id]
+        copy.localDeviceName = provider.deviceID.flatMap { values[Self.key(device: $0)] }
         return copy
     }
 }
 
 extension UsageProvider {
-    var cardTitle: String { localCardName ?? name }
+    var cardTitle: String { localCardName ?? localDeviceName.map { plainName + " · " + $0 } ?? name }
 
     // The source's name, whichever of its accounts this is.
     var plainName: String { sourceName ?? name }
@@ -47,19 +51,20 @@ extension UsageProvider {
     // The name to print beside a mark that carries the account's number.
     var nameBesideMark: String {
         if let localCardName { return localCardName }
-        guard accountNumber != nil else { return name }
-        if let alias = accountAlias, !alias.isEmpty { return plainName + " · " + alias }
+        guard accountNumber != nil else { return cardTitle }
+        if let alias = accountLabel, !alias.isEmpty { return plainName + " · " + alias }
         return plainName
     }
 }
 
-// The mark's own area less a disc at its bottom trailing corner. A mask, not
+// The mark's own area less a disc at one of its trailing or leading corners. A mask, not
 // a blend mode: that one reached through the window in an exported picture
 // and left the ring see-through.
 private struct BadgeCut: Shape {
     let disc: CGFloat
     let offset: CGFloat
     let mirrored: Bool
+    var top = false
 
     // SwiftUI would turn the shape around once more right to left.
     var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed }
@@ -67,7 +72,7 @@ private struct BadgeCut: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path(rect)
         let x = mirrored ? rect.minX - offset : rect.maxX - disc + offset
-        path.addEllipse(in: CGRect(x: x, y: rect.maxY - disc + offset, width: disc, height: disc))
+        path.addEllipse(in: CGRect(x: x, y: top ? rect.minY - offset : rect.maxY - disc + offset, width: disc, height: disc))
         return path
     }
 }
@@ -103,8 +108,40 @@ private struct AccountBadge: ViewModifier {
     }
 }
 
+// The device a cloud account was read on, in the opposite corner. No disc: at
+// this size a laptop or a penguin is told by its outline.
+private struct DeviceBadge: ViewModifier {
+    @Environment(\.layoutDirection) private var layoutDirection
+    let mark: DeviceMark?
+    let size: CGFloat
+    let fill: AnyShapeStyle
+    let overhang: CGFloat
+
+    func body(content: Content) -> some View {
+        if let mark {
+            content
+                .mask {
+                    BadgeCut(disc: size + 3, offset: overhang + 1.5, mirrored: layoutDirection == .leftToRight, top: true)
+                        .fill(style: FillStyle(eoFill: true))
+                }
+                .overlay(alignment: .topLeading) {
+                    DeviceGlyph(mark: mark, size: size)
+                        .foregroundStyle(fill)
+                        .offset(x: -overhang, y: -overhang)
+                        .accessibilityHidden(true)
+                }
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     func accountBadge(_ number: Int?, size: CGFloat, fill: some ShapeStyle, overhang: CGFloat) -> some View {
         modifier(AccountBadge(number: number, size: size, fill: AnyShapeStyle(fill), overhang: overhang))
+    }
+
+    func deviceBadge(_ mark: DeviceMark?, size: CGFloat, fill: some ShapeStyle, overhang: CGFloat) -> some View {
+        modifier(DeviceBadge(mark: mark, size: size, fill: AnyShapeStyle(fill), overhang: overhang))
     }
 }

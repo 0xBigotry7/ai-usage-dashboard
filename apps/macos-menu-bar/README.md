@@ -254,6 +254,11 @@ usual, and the others show their top edge behind it. Point at an edge to see
 which account it is, and click to bring it to the front. A number on the
 source's mark tells the accounts apart.
 
+Right-click an account in the window's sidebar or on its card to rename it, or
+use the pencil at the top of its page. The cards synced from another computer
+carry its mark. The page of such an account names the computer, for all its
+cards, and sets the mark: a cloud, a kind of computer or the logo of its system.
+
 To add a Claude Code, Codex or Grok account, choose it under **Sources → Add
 source → Another account**, or open the source's details and choose **Add
 account…**. Each account signs in to a folder of its own. Copy the command into

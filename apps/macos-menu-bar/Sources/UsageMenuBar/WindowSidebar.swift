@@ -70,6 +70,8 @@ struct WindowSidebar: View {
                         item(.detail(provider.id), Self.planName(provider), full: provider.cardTitle, trailing: left(provider)) {
                             SidebarMark(provider: provider, lit: $0)
                         }
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { store.renaming = Renaming(provider) })
+                        .contextMenu { AccountMenu(store: store, provider: provider) }
                     }
                     if !prepaid.isEmpty {
                         item(.prepaid, tr("Pay-as-you-go"), trailing: Self.balance(prepaid)) { SidebarSymbol(symbol: "creditcard", tint: .primary, lit: $0) }
@@ -432,6 +434,7 @@ struct SidebarMark: View {
 
     var body: some View {
         let brand = BrandAssets.tint(id: provider.id, fallback: provider.accent, dark: colorScheme == .dark)
+        let badge = lit ? brand : Color(white: colorScheme == .dark ? 0.66 : 0.45)
         Group {
             if let image = BrandAssets.image(for: provider.id) {
                 Image(nsImage: image).resizable().renderingMode(.template).scaledToFit().frame(width: 15, height: 15)
@@ -441,7 +444,8 @@ struct SidebarMark: View {
         }
         .foregroundStyle(lit ? AnyShapeStyle(brand) : AnyShapeStyle(.secondary))
         .frame(width: 20, height: 20)
-        .accountBadge(provider.accountNumber, size: 11, fill: lit ? brand : Color(white: colorScheme == .dark ? 0.66 : 0.45), overhang: 1.5)
+        .accountBadge(provider.accountNumber, size: 11, fill: badge, overhang: 1.5)
+        .deviceBadge(provider.deviceMark, size: 12, fill: badge, overhang: 2.5)
         .animation(.easeOut(duration: 0.12), value: lit)
     }
 }
