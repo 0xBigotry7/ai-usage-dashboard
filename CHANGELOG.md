@@ -83,6 +83,16 @@ the version links below resolve once their tags are pushed.
   other computers' changes. Their cards show when a reading changed instead of
   the start of its hour.
 - The Mac app proposes the model, such as "Mac mini", as the device name.
+- The first upload of a long history no longer waits for the sync service's
+  rate limit. A signed-in device may send 120 requests a minute instead of 30.
+  Sign-in, e-mail codes and circles keep their limits. Operators need to deploy
+  the Worker. Its settings stay as they are.
+- The sync service writes once an hour when a device was last seen, not every
+  five minutes. **Linked devices** in the Mac app therefore shows hours or days
+  for the other devices, not a minute.
+- The sync service deletes hourly quota readings after about a month. It used to
+  keep them, although no app reads more than 31 days. The privacy notice says
+  so.
 - The app, the web dashboard and the command line say that keys and sign-in
   tokens are never uploaded to BurnRings. They said that these never leave the
   computer, but each goes to its own provider to ask for the quota.

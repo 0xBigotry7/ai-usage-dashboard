@@ -1135,7 +1135,7 @@ struct CloudSyncSettingsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 if let seen = device.lastSeenDate {
-                                    Text(tr("Last seen %@", relativeDeviceTime(seen)))
+                                    Text(tr("Last seen %@", device.isCurrent ? relativeDeviceTime(seen) : coarseAge(since: seen)))
                                         .font(.system(size: 10.5))
                                         .monospacedDigit()
                                         .foregroundStyle(.secondary)

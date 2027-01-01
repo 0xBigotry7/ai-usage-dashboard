@@ -2,6 +2,7 @@ import { authenticateSession, handleAuthRequest } from './accounts.mjs';
 import { circles, readJsonBody } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
 import { handleSyncRequest } from './sync.mjs';
+import { deleteOldReadings } from './sync-partitions.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
 const minimum = 20;
@@ -119,8 +120,8 @@ export function isAllowedLoopbackOrigin(origin) {
 class RateLimitExceeded extends Error {}
 
 // Use fixed overflow keys so existing deployments need only their LIMIT
-// binding. A shared network can carry two accounts backfilling two devices
-// each. No part of the Authorization header can create a new budget.
+// binding, and sign-in keeps its strict limit next to it. No part of the
+// Authorization header can create a new budget.
 async function takeBudget(limit, key, slots = 1) {
   for (let i = 0; i < slots; i++) {
     if ((await limit.limit({ key: i === 0 ? key : `${key}/${i}` })).success) return;
@@ -128,13 +129,27 @@ async function takeBudget(limit, key, slots = 1) {
   throw new RateLimitExceeded();
 }
 
+// The first upload of a long history takes about 100 requests in a row. Two
+// devices of an account can do that at once, and a shared network carries two
+// such accounts.
+const DEVICE_BUDGETS = 4;
+const ACCOUNT_BUDGETS = 2 * DEVICE_BUDGETS;
+const NETWORK_BUDGETS = 4 * DEVICE_BUDGETS;
+// What an unknown session takes from its network in all, so that guessing one
+// after another stays at 120 tries a minute. It is known only after the lookup,
+// so 480 tries at once all get one. A session is 256 random bits.
+const UNKNOWN_SESSION_COST = 4;
+
 function syncAuthenticator(limit, network) {
   return async (req, db, now) => {
     const session = await authenticateSession(req, db, now, async (accountId, deviceId) => {
-      await takeBudget(limit, `sync:device:${accountId}:${deviceId}`);
-      await takeBudget(limit, `sync:account:${accountId}`, 2);
+      await takeBudget(limit, `sync:device:${accountId}:${deviceId}`, DEVICE_BUDGETS);
+      await takeBudget(limit, `sync:account:${accountId}`, ACCOUNT_BUDGETS);
     });
-    if (!session) await takeBudget(limit, `sync:invalid:${network}`);
+    if (!session) {
+      for (let i = 1; i < UNKNOWN_SESSION_COST; i++) await takeBudget(limit, `sync:network:${network}`, NETWORK_BUDGETS);
+      await takeBudget(limit, `sync:invalid:${network}`);
+    }
     return session;
   };
 }
@@ -165,6 +180,11 @@ const leagueWorker = {
         .run();
     } catch {
       // Optional email OTP table may not be applied on legacy deployments.
+    }
+    try {
+      await deleteOldReadings(env.LEAGUE, Date.now());
+    } catch {
+      // Optional cloud-sync migration may not be applied on legacy deployments.
     }
   },
   async fetch(req, env) {
@@ -214,7 +234,7 @@ const leagueWorker = {
         }
         // Bound session lookups before touching D1. Successful syncs never
         // consume the IP budget used by sign-in and circle updates.
-        await takeBudget(env.LIMIT, `sync:network:${network}`, 4);
+        await takeBudget(env.LIMIT, `sync:network:${network}`, NETWORK_BUDGETS);
         return await handleSyncRequest({
           req, url, db: env.LEAGUE, now, reply, authenticate: syncAuthenticator(env.LIMIT, network),
         });

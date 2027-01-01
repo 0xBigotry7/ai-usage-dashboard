@@ -95,3 +95,42 @@ export function periodScores(days, period) {
     .flatMap(({ date, scores }) => scores.map(([source, model, total_tokens]) =>
       ({ utc_date: date, source, model, total_tokens })));
 }
+
+// Apps read 31 days. One day more is for a computer whose clock is behind.
+const READING_HOURS = 32 * 24;
+// What one transaction takes on, so that requests never wait long for it.
+const ACCOUNTS_AT_ONCE = 50;
+const READINGS_AT_ONCE = 1_000;
+
+// Each deleted reading gives its hour a new version, and more than 64 changed
+// hours would make every device download all readings again. So the versions of
+// these hours go in the same transaction. Only the account's newest stays, even
+// on an hour without readings: versions count on from it, and a cursor ahead of
+// them would miss what comes next. A device sees one changed, empty hour.
+export async function deleteOldReadings(db, now) {
+  const before = Math.floor(now / 3_600_000) - READING_HOURS;
+  const { results: accounts } = await db.prepare(`SELECT id FROM sync_accounts AS a WHERE EXISTS (
+    SELECT 1 FROM sync_quota_hourly INDEXED BY sync_quota_hourly_account_bucket WHERE account_id = a.id AND hour_bucket < ?)`)
+    .bind(before).all();
+  for (let i = 0; i < accounts.length; i += ACCOUNTS_AT_ONCE) {
+    const ids = JSON.stringify(accounts.slice(i, i + ACCOUNTS_AT_ONCE).map(account => account.id));
+    try {
+      for (let deleted = READINGS_AT_ONCE; deleted === READINGS_AT_ONCE;) {
+        const [{ results }] = await db.batch([
+          db.prepare(`DELETE FROM sync_quota_hourly WHERE (account_id, device_id, provider_id, window_id, hour_bucket) IN (
+            SELECT account_id, device_id, provider_id, window_id, hour_bucket
+            FROM sync_quota_hourly INDEXED BY sync_quota_hourly_account_bucket
+            WHERE account_id IN (SELECT value FROM json_each(?)) AND hour_bucket < ? LIMIT ?) RETURNING 1`)
+            .bind(ids, before, READINGS_AT_ONCE),
+          db.prepare(`DELETE FROM sync_partitions AS p
+            WHERE account_id IN (SELECT value FROM json_each(?)) AND kind = 'hour' AND bucket < ?
+              AND revision < (SELECT MAX(revision) FROM sync_partitions WHERE account_id = p.account_id AND kind = 'hour')`)
+            .bind(ids, String(before)),
+        ]);
+        deleted = results.length;
+      }
+    } catch {
+      // The next night tries these accounts again.
+    }
+  }
+}

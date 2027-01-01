@@ -79,7 +79,7 @@ apply. The first download and recovery still need room for a full snapshot.
 
 ### First sync on a busy device
 
-A large backlog may take several minutes. Leave BurnRings running. The
+A large backlog may take a few minutes. Leave BurnRings running. The
 collector sends up to 400 daily counters at a time. If the service asks it
 to wait, it retries the rejected request up to twice and rechecks the
 source settings before resending a batch. After a recorded sync failure,
@@ -123,7 +123,7 @@ Desktop sources set to **Off**, sources excluded via `USAGE_HUB_PROVIDERS`, and 
 
 ### Data sent to the service
 
-Usage pushes contain a device label on the first batch, sanitized daily counters and, unless switched off, hourly samples of quota percentages, prepaid balances and reset times. The counters are this UTC month's and, if you let BurnBoard save history on this computer, all saved days. The samples reach back up to 31 days. Each session is represented by an account-specific digest. The collector excludes prompts, transcript text, paths, raw session IDs and provider credentials from usage pushes. The Worker rejects unrecognized fields. The Mac app proposes the model, such as "Mac mini", as the device label, never the computer's own name. Labels and explicitly chosen handles can be edited text. Avoid anything identifying. The service receives your IP address and can read the stored counters.
+Usage pushes contain a device label on the first batch, sanitized daily counters and, unless switched off, hourly samples of quota percentages, prepaid balances and reset times. The counters are this UTC month's and, if you let BurnBoard save history on this computer, all saved days. The samples reach back up to 31 days, and the service deletes them after about a month. Each session is represented by an account-specific digest. The collector excludes prompts, transcript text, paths, raw session IDs and provider credentials from usage pushes. The Worker rejects unrecognized fields. The Mac app proposes the model, such as "Mac mini", as the device label, never the computer's own name. Labels and explicitly chosen handles can be edited text. Avoid anything identifying. The service receives your IP address and can read the stored counters.
 
 Sign-in has a separate data flow. GitHub and Google use a stable provider ID and may supply an avatar URL. Email sign-in sends the address to the Worker and mail service to deliver a code. New OAuth accounts and email accounts without an explicit handle receive a random `Ringer-` alias by default (`handle_custom = 0`) so profile names are never published without consent. After linking, owners can switch to their suggested account username, set a moderated custom display name, or revert to an anonymous alias via `PATCH /v1/auth/handle` (`POST /api/cloud-sync/handle` locally); all custom and account-name handles are checked against `league_words` and Open League uniqueness. Existing pre-upgrade OAuth accounts (`handle_custom = 0`) still upgrade old auto-generated handles on authenticated access. An existing Open League alias stays aligned with the account handle. Review any previously supplied email or recovery-code handle before publishing.
 
@@ -132,14 +132,16 @@ Sign-in has a separate data flow. GitHub and Google use a stable provider ID and
 | Table | Stored Columns | Purpose |
 | --- | --- | --- |
 | `sync_accounts` | `id`, `handle`, `provider`, `provider_sub`, `provider_handle`, `handle_custom`, `avatar_url`, `recovery_hash`, `recovery_salt`, `member_digest`, `created_at`, `updated_at` | Persistent account identity (`provider` in `recovery \| github \| google \| email`, unique `(provider, provider_sub)`). `provider_handle` holds an optional moderated account-name suggestion shown only to the authenticated owner; `handle_custom` distinguishes explicitly chosen names from default anonymous aliases. Recovery codes stored only as PBKDF2-SHA256 (100,000 iterations + 128-bit salt); email accounts store only salted SHA-256 `email_hash` in `provider_sub`. |
-| `sync_devices` | `id`, `account_id`, `label`, `platform`, `created_at`, `last_seen_at` | User-chosen display labels for linked machines (max 20 active devices per account). |
+| `sync_devices` | `id`, `account_id`, `label`, `platform`, `created_at`, `last_seen_at` | User-chosen display labels for linked machines (max 20 active devices per account). `last_seen_at` is written at most once an hour, so it can be an hour too early. |
 | `sync_sessions` | `token_hash`, `account_id`, `device_id`, `created_at`, `expires_at`, `last_used_at` | Device bearer sessions stored **only** as SHA-256 digests. They end `90` days after the last use, see [How long a sign-in lasts](#how-long-a-sign-in-lasts). |
 | `sync_email_otps` | `email_hash`, `code_hash`, `code_salt`, `requested_handle`, `attempts`, `send_count`, `window_started_at`, `last_sent_at`, `created_at`, `expires_at` | Ephemeral 6-digit Email OTP challenges (`10`-minute TTL, max `5` attempts before lockout, per-email send rate limit). **Never stores plaintext email addresses or plaintext OTP codes.** |
 | `sync_daily_usage` | `account_id`, `device_id`, `utc_date`, `source`, `model`, `session_hash`, `total_tokens`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`, `updated_at` | Sanitized daily token counters (`source` allowlist: `codex\|claude\|kimi\|antigravity\|opencode\|gemini-cli\|qwen-code\|command-code\|grok`; `model` passed through `modelBucket()`; bounds `0 <= tokens <= 1e12`). |
-| `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Hourly downsampled quota/balance snapshots, unless switched off (`0 <= used_percent <= 100`; primary account only). |
-| `sync_partitions` | `account_id`, `kind`, `bucket`, `revision`, `rollup` | Migration 0003. One version per changed UTC date or hour. A daily rollup stores deduplicated source/model totals and device totals. Empty buckets let peers apply removals. Account deletion removes them. |
+| `sync_quota_hourly` | `account_id`, `device_id`, `provider_id`, `window_id`, `hour_bucket`, `used_percent`, `remaining_value`, `unit`, `resets_at`, `updated_at` | Hourly downsampled quota/balance snapshots, unless switched off (`0 <= used_percent <= 100`; primary account only). Deleted at the age of 32 to 33 days. |
+| `sync_partitions` | `account_id`, `kind`, `bucket`, `revision`, `rollup` | Migration 0003. One version per changed UTC date or hour. A daily rollup stores deduplicated source/model totals and device totals. Empty buckets let peers apply removals. Account deletion removes them. Versions of hours go together with their readings, except the newest of the account. |
 
-The Worker also uses short-lived `sync_oauth_states` and `sync_oauth_handoffs` for single-use sign-in state and handoff codes. Expired sessions, OAuth state, handoffs and OTP challenges are pruned by the scheduled job. Expired device slots are reclaimed on relink.
+The Worker also uses short-lived `sync_oauth_states` and `sync_oauth_handoffs` for single-use sign-in state and handoff codes. Expired sessions, OAuth state, handoffs and OTP challenges are pruned by the scheduled job.
+
+The same job deletes quota readings older than 32 days from all accounts, also from those that nobody uses any more. No app reads more than 31 days. It works in transactions of at most 50 accounts and 1,000 readings, so that sync requests in between do not wait long. Devices download nothing again for it: they see one changed hour without readings. Expired device slots are reclaimed on relink.
 
 ### How token totals are combined
 
@@ -245,10 +247,11 @@ Enable email sign-in by configuring Resend or a custom mailer webhook on the Wor
 
 See [cost monitoring](cloud-costs.md) for a read-only usage and growth check.
 The existing rate-limit binding covers sync, sign-in and circle requests.
-After authentication, each device has one budget and its account has two.
-Before authentication a shared network has up to four sync budgets per
-interval, separate from sign-in and circles. Invalid sessions share a
-failure budget. The example uses 30 requests per 60 seconds per budget.
+The example sets one budget to 30 requests per 60 seconds. Sign-in and
+circles share one budget per network, and each email address has one more.
+A signed-in device has four budgets, so 120 sync requests a minute, its
+account has eight and a network has sixteen. Invalid sessions share one failure
+budget, and each costs as much of the network's budget as four valid ones.
 
 Sessions that end after 90 days without use need no migration. Once the
 Worker is deployed, a session that is still valid gets its new end with its
