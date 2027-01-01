@@ -319,6 +319,41 @@ final class CollectorSupervisorTests: XCTestCase {
         supervisor.stop()
     }
 
+    // Node.js was missing and has been fetched: the wait for the next try ends,
+    // and so does the failure, without waiting for the timer.
+    func testStartingAgainDoesNotWaitForTheNextTry() async {
+        let harness = CollectorHarness(healthResults: [false, false, false, true])
+        let sleeper = HeldSleep()
+        var hasNode = false
+        var failures: [CollectorFailure] = []
+        var recoveries = 0
+        let supervisor = CollectorSupervisor(
+            healthCheck: harness.nextHealthResult,
+            prepareLaunch: {
+                { id, onExit in
+                    guard hasNode else { throw CollectorFailure.nodeMissing(newest: nil) }
+                    return harness.launch(id: id, onExit: onExit)
+                }
+            },
+            restartDelays: [60],
+            restartSleep: { delay in if delay >= 60 { await sleeper.wait() } },
+            onFailure: { failures.append($0) },
+            onRecovery: { recoveries += 1 }
+        )
+        await supervisor.start()
+        XCTAssertEqual(failures, [.nodeMissing(newest: nil)])
+        hasNode = true
+        await supervisor.startAgain()
+        XCTAssertEqual(harness.launches.count, 1)
+        XCTAssertEqual(recoveries, 1)
+        XCTAssertEqual(failures.count, 1)
+        // The wait that was given up starts nothing.
+        await sleeper.release()
+        await drainTasks()
+        XCTAssertEqual(harness.launches.count, 1)
+        supervisor.stop()
+    }
+
     func testQuittingWaitsForACollectorThatIsFinishingAndKillsOneThatIsNot() async {
         let harness = CollectorHarness(healthResults: [false])
         harness.ignoresTerminate = true

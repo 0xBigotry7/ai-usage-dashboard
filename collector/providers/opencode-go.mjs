@@ -255,8 +255,10 @@ export async function collectOpenCodeGoWithKey(env = process.env) {
       updatedAt,
     );
     result.state = "needs_configuration";
-    result.message =
-      "Add your OpenCode Go key with: npx burnrings configure opencode-go";
+    // The Mac app takes the key itself, and its Mac may have no npx.
+    result.message = process.env.USAGE_HUB_DESKTOP === "1"
+      ? "Add your OpenCode Go key under Sources in the Mac app."
+      : "Add your OpenCode Go key with: npx burnrings configure opencode-go";
     result.tokenUsage = null;
     return result;
   }

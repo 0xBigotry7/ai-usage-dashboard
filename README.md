@@ -30,7 +30,7 @@ Works with **Claude Code, OpenAI Codex, Grok Build, Antigravity, Kimi Code, GitH
 npx burnrings@latest menubar
 ```
 
-<sub>Needs an Apple-silicon Mac, macOS 14+ and Node.js 22.13+. Free, MIT, and ad-hoc signed for now ([signing notes](docs/macos-release.md)). On Linux or another Mac, `npx burnrings@latest` opens the same rings in your browser ([Quick Start](#quick-start)).</sub>
+<sub>Needs an Apple-silicon Mac and macOS 14+. This command needs Node.js 22.13+; [without it](#1-native-macos-app-recommended-on-apple-silicon) the app gets its own. Free, MIT, and ad-hoc signed for now ([signing notes](docs/macos-release.md)). On Linux or another Mac, `npx burnrings@latest` opens the same rings in your browser ([Quick Start](#quick-start)).</sub>
 
 <div align="center">
   <p>
@@ -81,7 +81,7 @@ Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity,
 
 ### 1. Native macOS App (Recommended on Apple Silicon)
 
-Requires **macOS 14+** and **Node.js 22.13+**:
+Requires **macOS 14+**. With Node.js 22.13+ on the Mac:
 
 ```bash
 npx burnrings@latest menubar
@@ -95,7 +95,9 @@ This opens an existing copy in `/Applications`, or installs/updates BurnRings in
 curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
 ```
 
-[`install.sh`](install.sh) downloads the latest release, checks its SHA-256 and puts the app in `/Applications` (or `~/Applications`). If the Mac has no Node.js 22.13+, it also downloads the official Node.js 24 from nodejs.org, checks its SHA-256 and keeps it in `~/.usage-hub/node` for BurnRings alone: no `sudo`, no change to your `PATH` or shell profile. The app uses that copy from the release after 1.3.1. To remove both: `curl -fsSL …/install.sh | sh -s -- --uninstall` (add `--purge` to delete settings and history too).
+[`install.sh`](install.sh) downloads the latest release, checks its SHA-256 and puts the app in `/Applications` (or `~/Applications`). To remove it and its Node.js: `curl -fsSL …/install.sh | sh -s -- --uninstall` (add `--purge` to delete settings and history too).
+
+However the app was installed, it needs Node.js to read your usage. If the Mac has none, or an older one, the app downloads the official Node.js 24 from nodejs.org at its first start (28 MB), checks its SHA-256 and keeps it in `~/.usage-hub/node` for itself: no click, no password, no change to your `PATH` or shell profile. Overview shows how far it is. In **Local Only**, or without a network, a button asks first. A Node.js 22.13+ of your own is always used instead, also when you install it later.
 
 **First launch.** There is nothing to set up. BurnRings [finds the tools already signed in on this Mac](docs/configuration.md#automatic-discovery), reads what they left on disk, and asks their vendors only for your quota. Each ring appears as soon as it is read. Two rings update only when you open their tool:
 

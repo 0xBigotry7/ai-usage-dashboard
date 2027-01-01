@@ -9,6 +9,14 @@ import {
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 
 export const CLI_INSPECT_COMMAND = 'npx burnrings inspect-outbound';
+
+// The Mac app's private Node.js comes without npx, and is in use only where the
+// Mac has none that could run BurnRings. There the running collector is asked.
+export function inspectCommand(host, execPath = process.execPath) {
+  return execPath.endsWith('/.usage-hub/node/bin/node')
+    ? `curl -s http://${host}/api/outbound-inspector`
+    : CLI_INSPECT_COMMAND;
+}
 export const MAX_RECENT_UPLOADS = 20;
 export const MAX_PREVIEW_ROWS = 100;
 export const MAX_PREVIEW_BYTES = 200 * 1024;
@@ -542,6 +550,7 @@ export async function buildOutboundInspection({
   recentUploads = null,
   now = Date.now(),
   localHostname = hostname(),
+  cliCommand = CLI_INSPECT_COMMAND,
 } = {}) {
   const currentNow = typeof now === 'function' ? now() : now;
   const safeNow = Number.isFinite(currentNow) ? currentNow : Date.now();
@@ -615,7 +624,7 @@ export async function buildOutboundInspection({
 
   return {
     generatedAt: new Date(safeNow).toISOString(),
-    cliCommand: CLI_INSPECT_COMMAND,
+    cliCommand,
     cloudSync: {
       connected,
       origin,
@@ -744,6 +753,7 @@ export async function handleOutboundInspectorRequest(req, res, ctx = {}) {
         typeof ctx.getRecentUploads === 'function' ? ctx.getRecentUploads() : (ctx.recentUploads ?? null),
       now: ctx.now ?? Date.now(),
       localHostname: ctx.localHostname ?? hostname(),
+      cliCommand: inspectCommand(url.host),
     });
 
     if (req.method === 'HEAD') {

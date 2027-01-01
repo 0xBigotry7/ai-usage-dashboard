@@ -120,6 +120,7 @@ enum ProblemReport {
     @MainActor
     static func collectorState(_ store: UsageStore) -> String {
         if store.collectionStopped { return "stopped by the user" }
+        if let setup = store.nodeSetup { return setup.isWorking ? "getting Node.js" : "without Node.js" }
         if store.collectorNotAnswering { return "not answering" }
         if store.awaitingCollector || store.lastUpdated == nil { return "starting" }
         if store.collectorIsStalled { return "stalled" }

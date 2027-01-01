@@ -60,9 +60,32 @@ test("the names and versions it shares with the app are the app's", async () => 
   );
   const [major, minor, patch] = setting("NODE_FLOOR").split(".");
   assert.ok(swift.includes(`NodeVersion(major: ${major}, minor: ${minor}, patch: ${patch})`));
-  // Where the app looks for the Node.js this script fetches.
-  assert.ok(swift.includes('"\\(home)/.usage-hub/node/bin/node"'));
+  // The app fetches the same Node.js to the same place when it is opened first.
+  const own = await readFile(
+    path.join(root, "apps/macos-menu-bar/Sources/UsageMenuBar/PrivateNode.swift"),
+    "utf8",
+  );
+  assert.ok(own.includes('"\\(home)/.usage-hub/node"') && own.includes('privateNodeFolder(home: home) + "/bin/node"'));
   assert.match(source, /^ {2}data="\$home\/\.usage-hub"\n {2}private_node="\$data\/node"$/m);
+  const releases = [...own.matchAll(/version: "([^"]+)", platform: "([^"]+)",\s+sha256: "([0-9a-f]{64})", bytes: ([0-9_]+)\)/g)]
+    .map(([, version, platform, sum]) => ({ version, platform, sum }));
+  assert.deepEqual(releases.map(({ platform }) => platform), ["darwin-arm64", "darwin-x64"]);
+  assert.ok(releases.every(({ version }) => version === setting("NODE_VERSION")));
+  assert.equal(releases[0].sum, setting("NODE_SHA256"));
+  assert.notEqual(releases[1].sum, releases[0].sum);
+  assert.ok(own.includes('URL(string: "https://nodejs.org/dist/")'));
+  // A Node.js one of them finds and the other does not would be fetched for nothing.
+  const looked = source.match(/for candidate in \\\n([\s\S]*?); do/)[1].replace(/["\\]/g, "").replaceAll("/*/", "/").replaceAll("node@*", "node@");
+  for (const place of [
+    "/opt/homebrew/bin/node", "/usr/local/bin/node", "/opt/local/bin/node", "/opt/homebrew/opt/node@", "/usr/local/opt/node@",
+    "$home/.nvm/versions/node", "$home/.local/share/mise/installs/node", "$home/.asdf/installs/nodejs",
+    "$home/.volta/tools/image/node", "$home/.nodenv/versions", "$home/.local/share/fnm/node-versions",
+    "$home/Library/Application Support/fnm/node-versions",
+  ]) {
+    assert.ok(looked.includes(place), `install.sh does not look in ${place}`);
+    const inSwift = place.includes("/opt/node@") ? place.replace("/node@", "") : place.replace("$home", "\\(home)");
+    assert.ok(swift.includes(`"${inSwift}"`), `the app does not look in ${place}`);
+  }
 
   // The pinned Node.js can run the collector, and its sum is a SHA-256.
   const pinned = setting("NODE_VERSION").split(".").map(Number);

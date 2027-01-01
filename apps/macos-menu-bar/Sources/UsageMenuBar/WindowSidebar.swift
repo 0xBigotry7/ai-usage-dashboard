@@ -320,6 +320,7 @@ struct WindowSidebar: View {
         let demo = ProcessInfo.processInfo.arguments.contains("--demo")
         let starting = !demo && !store.collectionStopped && (store.lastUpdated == nil || store.awaitingCollector)
         let dotColor: Color? = {
+            if store.nodeSetup != nil { return health.color }
             if store.collectorNotAnswering { return .red }
             if store.collectionStopped || store.errorMessage != nil || store.collectorIsStalled { return .orange }
             if starting { return .secondary }
@@ -329,6 +330,7 @@ struct WindowSidebar: View {
         let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
         let labelText: String = {
             if store.collectionStopped { return tr("Paused") }
+            if store.nodeSetup != nil { return health.word }
             if store.collectorNotAnswering { return tr("Not answering") }
             if let time { return tr("Updated %@", time) }
             return tr("Starting")
@@ -336,10 +338,14 @@ struct WindowSidebar: View {
         let actionHint = store.collectionStopped
             ? tr("Click to open Sources and resume.")
             : (opensSources ? tr("Click to inspect in Sources.") : tr("Click to refresh now."))
-        let tooltip = health.long + "\n" + actionHint
+        // A missing Node.js is dealt with on Overview, and only there.
+        let setsUpNode = store.nodeSetup != nil && !store.collectionStopped
+        let tooltip = setsUpNode ? health.long : health.long + "\n" + actionHint
 
         return Button {
-            if opensSources {
+            if setsUpNode {
+                page = .overview
+            } else if opensSources {
                 section = .sources
                 page = .settings
             } else if !store.isRefreshing {
@@ -373,7 +379,7 @@ struct WindowSidebar: View {
         .buttonStyle(.plain)
         .help(tooltip)
         .accessibilityLabel("\(health.word), \(labelText)")
-        .accessibilityHint(actionHint)
+        .accessibilityHint(setsUpNode ? health.long : actionHint)
         .onHover { pointed = $0 ? id : (pointed == id ? nil : pointed) }
     }
 
@@ -490,8 +496,10 @@ struct CollectorHealth {
             return
         }
         let demo = ProcessInfo.processInfo.arguments.contains("--demo")
-        let starting = !demo && (store.lastUpdated == nil || store.awaitingCollector)
-        if demo {
+        let starting = (!demo && (store.lastUpdated == nil || store.awaitingCollector)) || store.nodeSetup != nil
+        if let setup = store.nodeSetup {
+            (color, word, long) = (setup.isWorking ? .secondary : .orange, tr(setup.isWorking ? "Starting" : "Needs attention"), setup.message)
+        } else if demo {
             (color, word, long) = (.green, tr("Collecting normally"), tr("Offline demo · synthetic data"))
         } else if store.collectorNotAnswering {
             (color, word, long) = (.red, tr("Not answering"),
@@ -508,7 +516,9 @@ struct CollectorHealth {
             (color, word, long) = (.green, tr("Collecting normally"), tr("Collector running"))
         }
         // The sidebar's line is about the switch; each card shows its own trouble.
-        if !switchedOn {
+        if store.nodeSetup != nil {
+            short = word
+        } else if !switchedOn {
             short = tr("Not answering")
         } else if starting {
             short = tr("Starting")

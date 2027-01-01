@@ -9,7 +9,7 @@ import { DISCOVERED } from "../collector/shared.mjs";
 import { createMonthReader } from "../collector/league/month.mjs";
 import { scan } from "../collector/league/route.mjs";
 import { collectLocalProviders, isCollected, shownLocalProviders } from "../collector/providers/index.mjs";
-import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage } from "../collector/providers/opencode-go.mjs";
+import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage, collectOpenCodeGoWithKey } from "../collector/providers/opencode-go.mjs";
 import { describeSources } from "../collector/source-inventory.mjs";
 import { computePaybackSummary, toLocalCalendarDate } from "../collector/subscriptions.mjs";
 
@@ -433,6 +433,16 @@ test("a saved key that is refused is hidden with OpenCode installed too, and its
   assert.equal(chosen.state, "auth_error");
   assert.match(chosen.message, /key saved in OpenCode/);
   assert.doesNotMatch(chosen.message, /OPENCODE_GO_API_KEY/);
+});
+
+test("in the Mac app, where the key goes is a page and not a command", async () => {
+  assert.match((await collectOpenCodeGoWithKey({})).message, /with: npx burnrings configure opencode-go$/);
+  process.env.USAGE_HUB_DESKTOP = "1";
+  try {
+    assert.match((await collectOpenCodeGoWithKey({})).message, /under Sources in the Mac app\.$/);
+  } finally {
+    delete process.env.USAGE_HUB_DESKTOP;
+  }
 });
 
 test("with OpenCode off or read from files alone, only the saved key is left to ask with", async (t) => {

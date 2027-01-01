@@ -11,8 +11,20 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Added
+
+- A Mac without Node.js gets its rings too. The app fetches the official Node.js
+  24 from nodejs.org by itself (28 MB), checks it and keeps it in
+  `~/.usage-hub/node`; Overview shows how far it is. In **Local Only** or
+  without a network a button asks first. A Node.js of your own is always used
+  instead. See [Node.js](apps/macos-menu-bar/README.md#nodejs).
+
 ### Changed
 
+- The app finds a Node.js from MacPorts, Volta, nodenv and Homebrew's `node@24`
+  too, and so does `install.sh`.
+- The outbound inspector and the OpenCode Go card no longer name an `npx`
+  command on a Mac that has no `npx`.
 - Sync service: the privacy page and invitations to circles are now at
   `burnboard.burnrings.com`. Earlier links lead there and keep their code.
 - Sync service: sign-in codes by email come from `login@burnrings.com` and read

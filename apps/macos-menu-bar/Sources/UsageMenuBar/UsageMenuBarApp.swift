@@ -411,6 +411,9 @@ final class UsageStore: ObservableObject {
         didSet { if oldValue == nil, collectorFailure != nil { collectorFailedAt = Date() } }
     }
     private var collectorFailedAt: Date?
+    // What is done about a missing Node.js; see PrivateNode.swift.
+    @Published var nodeSetup: NodeSetup?
+    var startNodeDownload: () -> Void = {}
     // The switch at the bottom of the sidebar. Off stops the collector this
     // app started, not only the reads, and stays off across launches. One
     // started another way, such as `npm run collector`, is left running.
@@ -457,6 +460,7 @@ final class UsageStore: ObservableObject {
     // data on the same port; only surface the bundled-runtime failure while
     // nothing is answering there.
     var activeCollectorFailure: String? {
+        if let nodeSetup, !collectionStopped { return nodeSetup.message }
         guard let collectorFailure, !collectionStopped else { return nil }
         return awaitingCollector || providers.isEmpty || errorMessage != nil ? collectorFailure.message : nil
     }
@@ -464,7 +468,8 @@ final class UsageStore: ObservableObject {
     // Collecting is on but nothing is answering: the sidebar's switch shows
     // off until the collector is back.
     var collectorNotAnswering: Bool {
-        !collectionStopped && (activeCollectorFailure != nil || (!awaitingCollector && collectorUnreachable))
+        !collectionStopped && nodeSetup == nil
+            && (activeCollectorFailure != nil || (!awaitingCollector && collectorUnreachable))
     }
 
     // Several missed cycles mean the collector is stuck, even though it still
@@ -600,6 +605,10 @@ final class UsageStore: ObservableObject {
         awaitingCollector = false
         // `--demo-state full` shows another set of sources; see DemoData.
         let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of: "--demo-node"), arguments.indices.contains(flag + 1) {
+            nodeSetup = NodeSetup(demo: arguments[flag + 1])
+            if nodeSetup != nil { return }
+        }
         let state = arguments.firstIndex(of: "--demo-state").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData(state: state, linked: CloudSyncClient.demoShowsOtherMac, say: tr)) {
             providers = payload.providers
@@ -647,6 +656,16 @@ final class UsageStore: ObservableObject {
         guard !collectionStopped else { return }
         waitForFirstRound(since: collectorFailedAt ?? Date())
         collectorFailedAt = nil
+    }
+
+    // Node.js is there: fetched, or found after all. The time of the failure is kept: a
+    // round that is in by then needs no second one.
+    func nodeIsReady() {
+        guard !collectionStopped else { return }
+        collectorFailure = nil
+        collectorUnreachable = false
+        errorMessage = nil
+        waitForFirstRound(since: collectorFailedAt ?? Date())
     }
 
     // The sidebar's switch. Off stops the collector and keeps the last
@@ -1605,6 +1624,7 @@ private struct MenuBarPanel: View {
     // as a plan's name, keeps its colour whatever the collector does.
     private var subtitleWarns: Bool {
         subtitle == statusText
+            && store.nodeSetup?.isWorking != true
             && (store.errorMessage != nil || store.activeCollectorFailure != nil || store.collectorIsStalled)
     }
 
@@ -1742,7 +1762,7 @@ private struct MenuBarPanel: View {
         if store.providers.isEmpty {
             // The window centers it in the room under the header.
             emptyState
-                .frame(maxWidth: .infinity, minHeight: 220, maxHeight: style == .window ? .infinity : 220)
+                .frame(maxWidth: .infinity, minHeight: 220, maxHeight: style == .window ? .infinity : nil)
         } else if style == .popover {
             VStack(spacing: 14) {
                 if !planProviders.isEmpty {
@@ -1875,7 +1895,15 @@ private struct MenuBarPanel: View {
         if let provider = StackFront.card(in: group) { page = .detail(provider.id) }
     }
 
-    private var emptyState: some View {
+    @ViewBuilder private var emptyState: some View {
+        if let setup = store.nodeSetup, !store.collectionStopped {
+            NodeSetupView(setup: setup, why: (store.collectorFailure ?? .nodeMissing(newest: nil)).message, start: store.startNodeDownload)
+        } else {
+            nothingToShow
+        }
+    }
+
+    private var nothingToShow: some View {
         VStack(spacing: 9) {
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
                 .font(.system(size: 24))
@@ -4821,10 +4849,17 @@ struct NodeDiscovery {
     let nodeURL: URL?
     let nodeVersion: NodeVersion?
     let bestRejectedVersion: NodeVersion?
+
+    // The private copy, from before this version of the app. It does for now,
+    // but nobody else would ever update it.
+    func isOutdatedCopy(path: String = privateNodePath(), release: PrivateNodeRelease = .forThisMac) -> Bool {
+        guard let nodeVersion, nodeURL?.path == path, let current = NodeVersion.parse(release.version) else { return false }
+        return nodeVersion < current
+    }
 }
 
-// Without Node.js the search is repeated every minute for as long as the app
-// runs. Its last step starts a login shell, which loads the user's whole
+// Without Node.js the search is repeated every minute for as long as there is
+// none. Its last step starts a login shell, which loads the user's whole
 // profile, so once that has come up empty it is taken again only every ten
 // minutes. Node.js installed where the other steps look is found at once.
 struct LoginShellPace {
@@ -4852,16 +4887,11 @@ func findNodeRuntime(
     }
 }
 
-// Where install.sh puts a Node.js for this app alone when the Mac has none
-// that will do. Nothing else is told about it: it is in no PATH and no profile.
-func privateNodePath(home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> String {
-    "\(home)/.usage-hub/node/bin/node"
-}
-
 /// Locates a Node.js runtime able to run the bundled collector. Probes, in
 /// order: the USAGE_HUB_NODE override, Homebrew and system paths, nvm,
-/// mise, asdf, and fnm installs (newest first), then the login shell's PATH,
-/// and last the private copy install.sh may have fetched.
+/// mise, asdf, Volta, nodenv and fnm installs (newest first), then the login
+/// shell's PATH, and last the private copy this app or install.sh fetched.
+/// install.sh looks in the same places.
 /// The first candidate whose `--version` meets the floor wins; the best
 /// rejected version is kept for the failure message.
 private func discoverNodeRuntime(
@@ -4875,10 +4905,14 @@ private func discoverNodeRuntime(
                 .trimmingCharacters(in: .whitespaces) ?? ""
             return override.isEmpty ? [] : [override]
         },
-        { ["/opt/homebrew/bin/node", "/usr/local/bin/node"] },
+        { ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/opt/local/bin/node"] },
+        // Homebrew's node@24 and the like are in no PATH unless linked.
+        { ["/opt/homebrew/opt", "/usr/local/opt"].flatMap { versionManagerNodeCandidates(installRoot: $0, prefix: "node@") } },
         { versionManagerNodeCandidates(installRoot: "\(home)/.nvm/versions/node") },
         { versionManagerNodeCandidates(installRoot: "\(home)/.local/share/mise/installs/node") },
         { versionManagerNodeCandidates(installRoot: "\(home)/.asdf/installs/nodejs") },
+        { versionManagerNodeCandidates(installRoot: "\(home)/.volta/tools/image/node") },
+        { versionManagerNodeCandidates(installRoot: "\(home)/.nodenv/versions") },
         // fnm keeps each install under <version>/installation and hands
         // shells a per-session symlink directory that is deleted later, so
         // its installs are probed directly rather than through the shell.
@@ -4932,8 +4966,9 @@ private func discoverNodeRuntime(
 /// Lists a version manager's Node installs (for example
 /// ~/.nvm/versions/node/v22.13.0/bin/node) newest first, so the
 /// accept-first probe prefers the latest install.
-private func versionManagerNodeCandidates(
+func versionManagerNodeCandidates(
     installRoot: String,
+    prefix: String = "",
     binaryPath: String = "bin/node"
 ) -> [String] {
     guard
@@ -4944,7 +4979,10 @@ private func versionManagerNodeCandidates(
     }
     return entries
         .compactMap { entry -> (version: NodeVersion, path: String)? in
-            guard let version = NodeVersion.parse(entry) else { return nil }
+            guard entry.hasPrefix(prefix) else { return nil }
+            // "node@24" names a line, and a line alone is no version.
+            let number = entry.dropFirst(prefix.count)
+            guard let version = NodeVersion.parse(prefix.isEmpty ? entry : number + ".0") else { return nil }
             return (version, "\(installRoot)/\(entry)/\(binaryPath)")
         }
         .sorted { $0.version > $1.version }
@@ -5073,9 +5111,9 @@ extension CollectorFailure {
         let floor = "\(minimumNodeVersion.major).\(minimumNodeVersion.minor)"
         switch self {
         case .nodeMissing(nil):
-            return tr("Node.js %@ or newer was not found. Install it from nodejs.org or with Homebrew; the app looks again every minute.", floor)
+            return tr("BurnRings needs Node.js %@ or newer, and this Mac has none.", floor)
         case .nodeMissing(let newest?):
-            return tr("Node.js %@ or newer is needed and the newest found is %@. Update it from nodejs.org or with Homebrew; the app looks again every minute.", floor, newest)
+            return tr("BurnRings needs Node.js %@ or newer. The newest on this Mac is %@.", floor, newest)
         case .launchFailed:
             return tr("The collector could not be started. See %@", collectorLogDisplayPath)
         case .exited(let status):
@@ -5336,6 +5374,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private var activeObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
+    private let networkWatch = NetworkWatch()
+    private lazy var nodeFetcher = makeNodeFetcher()
     private var collectorHealthTimer: Timer?
     private var collectorStart: Task<Void, Never>?
     private var collectorStoppedAt: Date?
@@ -5396,6 +5436,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             // Quit in the middle of a sign-in: back to the mode before it.
             SignInConsent.shared.restore()
             store.collectorSwitch = { [weak self] on in self?.setBundledCollector(running: on) }
+            store.startNodeDownload = { [weak self] in self?.nodeFetcher.start() }
+            networkWatch.start { [weak self] in self?.nodeFetcher.networkIsBack() }
             store.showWindow = { [weak self] in
                 self?.popover?.performClose(nil)
                 self?.showDashboard()
@@ -5424,6 +5466,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     self?.store.circleBackground.stopIfChanged()
+                    self?.nodeFetcher.settingsChanged()
                     AppAppearance.applyStored()
                     self?.updateMenuVisibility()
                     // The order of the cards is one of the settings.
@@ -5840,6 +5883,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         collectorStart = nil
         collectorHealthTimer?.invalidate()
         collectorHealthTimer = nil
+        nodeFetcher.stop()
         Updater.shared.stop()
         ResetFeed.shared.setPaused(true)
         store.shutdown()
@@ -5858,6 +5902,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             collectorStoppedAt = Date()
         }
         collectorSupervisor = nil
+        nodeFetcher.stop()
         guard running else { return }
         let recentlyStopped = collectorStoppedAt.map { (0..<10).contains(Date().timeIntervalSince($0)) } ?? false
         collectorStart = Task { @MainActor [weak self] in
@@ -5871,6 +5916,27 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             guard let self, !Task.isCancelled, !self.store.collectionStopped else { return }
             self.configureBundledCollector(reportingTo: self.store)
         }
+    }
+
+    private func makeNodeFetcher() -> PrivateNodeFetcher {
+        PrivateNodeFetcher(
+            mayDownload: { NetworkConsent.allowsFeeds },
+            isOnline: { [networkWatch] in await networkWatch.isOnline() },
+            install: { resuming, report in
+                try await PrivateNodeInstall.run(
+                    .forThisMac, from: PrivateNodeRelease.site, home: FileManager.default.homeDirectoryForCurrentUser,
+                    resuming: resuming, report: report
+                )
+            },
+            onChange: { [weak self] in
+                self?.store.nodeSetup = $0
+                if $0 == nil { self?.store.nodeIsReady() }
+            },
+            onReady: { [weak self] in
+                guard let collectorSupervisor = self?.collectorSupervisor else { return }
+                Task { await collectorSupervisor.startAgain() }
+            }
+        )
     }
 
     private func configureBundledCollector(reportingTo store: UsageStore) {
@@ -5888,10 +5954,15 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             healthCheck: bundledCollectorIsHealthy,
             // Looked for on every launch: Node.js may have been installed or
             // updated since the last one.
-            prepareLaunch: {
+            prepareLaunch: { [nodeFetcher] in
                 let askingLoginShell = loginShell.isDue()
                 let discovery = await findNodeRuntime(askingLoginShell: askingLoginShell)
                 if askingLoginShell { loginShell.asked(found: discovery.nodeURL != nil) }
+                if discovery.nodeURL == nil {
+                    await nodeFetcher.needed()
+                } else {
+                    nodeFetcher.found(outdatedCopy: discovery.isOutdatedCopy())
+                }
                 // The health check has just failed, so whatever answers there
                 // is not a collector.
                 let portTaken = await Task.detached { loopbackPortIsTaken(collectorPort) }.value
@@ -5909,7 +5980,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 store.collectorFailure = failure
                 NSLog("Bundled collector unavailable: %@", String(describing: failure))
             },
-            onRecovery: {
+            onRecovery: { [nodeFetcher] in
+                nodeFetcher.collectorAnswers()
                 store.collectorFailure = nil
                 store.collectorCameBack()
             }

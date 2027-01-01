@@ -56,8 +56,8 @@ example, is not the app's to stop: the app only stops reading it.
 
 The app on the [release page](https://github.com/0xBigotry7/burnrings/releases/latest)
 is `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip`. It runs on a Mac with
-Apple silicon, macOS 14 or later and **Node.js 22.13+** installed. Building
-from source requires Node.js 22.19+.
+Apple silicon and macOS 14 or later. Node.js need not be installed: see
+[below](#nodejs). Building from source requires Node.js 22.19+.
 
 1. Unzip it and move the app to **Applications**.
 2. Open it. The app is not signed with an Apple developer certificate, so
@@ -77,12 +77,35 @@ A file downloaded by `curl` or `npm` carries no quarantine mark, and macOS
 asks only about files that carry it. [`install.sh`](../../install.sh) checks the
 release's SHA-256 and puts the app in `/Applications`, or in `~/Applications`
 when it cannot write there; a copy that is already installed keeps its place.
-When the Mac has no Node.js 22.13 or newer it downloads the official Node.js 24
-from nodejs.org, checks it against `SHASUMS256.txt` and the sum written in the
-script, and unpacks the `node` program into `~/.usage-hub/node`. It asks for no
+When the Mac has no Node.js 22.13 or newer it fetches the one the app would
+fetch. It asks for no
 password and changes no `PATH` or shell profile. `--no-open` leaves the app
 closed. `--uninstall` removes the app and that Node.js, and `--uninstall
 --purge` also removes `~/.usage-hub`, the logs and the app's preferences.
+
+### Node.js
+
+The app reads your usage with a collector that needs Node.js 22.13 or newer. It
+looks for one of yours first, and uses it whenever there is one. If there is
+none, or only an older one, the app fetches the official Node.js 24 by itself:
+
+- from `https://nodejs.org/dist/`, 28 MB on Apple silicon and 29 MB on Intel.
+  Overview shows how far it is.
+- The archive has to match the SHA-256 written in the app. If it does not, it is
+  deleted and never started.
+- Only the `node` program and its licence are kept, in `~/.usage-hub/node`.
+  There is no password, no change to `PATH`, and no `npm` or `npx`.
+- In **Local Only**, in Low Data Mode, and when the app was opened without a
+  network, a button on Overview asks first.
+- If the download fails, Overview says why. It goes on when the network is back.
+- A Node.js you install yourself is found within a minute while there is none.
+  With the copy already in use, yours takes over at the next start of the app.
+  One that is too old is left as it is.
+- An update of the app can bring a newer Node.js. It then replaces the copy, also
+  one that `install.sh` put there, and removes the old one. This happens only in
+  an online mode, as long as the old copy still runs the collector.
+
+To remove the copy, delete `~/.usage-hub/node`.
 
 ## Cards
 
@@ -487,15 +510,15 @@ collector and SVG provider logos, and applies an ad-hoc signature so native
 login-item registration can work for local builds. The packaged app bundles the
 collector's JavaScript but not a Node.js runtime: it starts the collector with
 your installed Node.js 22.13 or newer, searched in `USAGE_HUB_NODE` (if set),
-the Homebrew and `/usr/local` paths, nvm, mise, asdf, and fnm installs, the
-login shell's `PATH`, and last `~/.usage-hub/node/bin/node`, the private copy
-`install.sh` fetches for a Mac without Node.js. That copy runs the collector
+the Homebrew, MacPorts and `/usr/local` paths, nvm, mise, asdf, Volta, nodenv
+and fnm installs, the login shell's `PATH`, and last
+`~/.usage-hub/node/bin/node`, the [private copy](#nodejs). That copy runs the collector
 only: its folder goes last in the `PATH` of the tools the collector starts, so
 `codex` or `gemini` keep the Node.js they would find without this app. A login
 shell reads `~/.zshenv`,
 `~/.zprofile` and `~/.zlogin` but not `~/.zshrc`: if Node is added to `PATH`
-only there, set `USAGE_HUB_NODE` or move the line to `~/.zprofile`. If none
-qualifies, the window and the popover explain what to install, and the menu bar
+only there, set `USAGE_HUB_NODE` or move the line to `~/.zprofile`. Until
+there is one, Overview and the popover show what is being done, and the menu bar
 item shows only `AI`; collector output is logged to
 `~/Library/Logs/AIUsageDashboard/collector.log`. Keep the app in
 `/Applications` before enabling **Launch at login**. macOS may ask you to
@@ -527,6 +550,7 @@ account settings. More flags help when checking a layout:
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (nothing found yet), `first` (two sources still taking their first reading), `unopened` (tools that only have to be opened once), `old` (saved figures from a while ago), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |
+| `--demo-node downloading` | With `--demo-state empty`, draws Overview of a Mac without Node.js: `asking`, `downloading`, `unpacking`, or why it waits: `offline`, `unreachable`, `refused`, `mismatch`, `noRoom`, `unusable` |
 | `--demo-appearance light` | Draws it `light` or `dark`, whatever the Mac is set to |
 | `--demo-export /tmp/shot.png` | Writes the window to a PNG and quits |
 | `--demo-menu-bar all` | With `--demo-export`, the picture is of the menu bar item instead; `notched` draws the one plan it shows beside a notch |

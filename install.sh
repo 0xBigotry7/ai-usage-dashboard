@@ -42,8 +42,9 @@ ASSET_SUFFIX="-adhoc.zip"
 # The collector needs node:sqlite without a flag (package.json "engines").
 NODE_FLOOR="22.13.0"
 # The Node.js fetched when the Mac has none: the 24 "Krypton" LTS line, one of
-# the lines CI runs the tests on. To move it, change the version and take the
-# new sum from https://nodejs.org/dist/v<version>/SHASUMS256.txt.
+# the lines CI runs the tests on. The app fetches the same one by itself when it
+# is opened without (PrivateNode.swift). To move it, change the version in both
+# and take the new sums from https://nodejs.org/dist/v<version>/SHASUMS256.txt.
 NODE_VERSION="24.24.0"
 NODE_ARCHIVE="node-v${NODE_VERSION}-darwin-arm64.tar.xz"
 NODE_SHA256="b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960"
@@ -266,9 +267,14 @@ find_node() {
   for candidate in \
     /opt/homebrew/bin/node \
     /usr/local/bin/node \
+    /opt/local/bin/node \
+    /opt/homebrew/opt/node@*/bin/node \
+    /usr/local/opt/node@*/bin/node \
     "$home"/.nvm/versions/node/*/bin/node \
     "$home"/.local/share/mise/installs/node/*/bin/node \
     "$home"/.asdf/installs/nodejs/*/bin/node \
+    "$home"/.volta/tools/image/node/*/bin/node \
+    "$home"/.nodenv/versions/*/bin/node \
     "$home"/.local/share/fnm/node-versions/*/installation/bin/node \
     "$home/Library/Application Support/fnm/node-versions"/*/installation/bin/node; do
     if node_version=$(usable_node "$candidate"); then

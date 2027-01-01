@@ -3,7 +3,8 @@
 ## Requirements
 
 - macOS or Linux;
-- Node.js 22.13+ for the published CLI and packaged macOS collector
+- Node.js 22.13+ for the published CLI; the macOS app
+  [fetches its own](../apps/macos-menu-bar/README.md#nodejs) when the Mac has none
 - Node.js 22.19+ for the development and build tools in the lockfile
 - logins or keys only for the providers you enable.
 
@@ -138,7 +139,7 @@ A collector that the Mac app was already running stays up.
 | Port 3000 is busy | Stop the other dashboard, or run `PORT=3100 npx burnrings@latest` and use the new URL. A collector started for another dashboard origin may need to be stopped first. |
 | Collector unavailable | Check <http://127.0.0.1:4317/healthz> locally for `ok` and `version`. The reply can include this computer's name. Keep port 4317 for the built-in clients. Check which copy of the app is running before starting another one. |
 | A card is empty | Check that the vendor's tool is signed in under the same user, then check **Sources** in the Mac app. A source may need an executable or key. A missing reading gives no evidence of a zero balance. |
-| Mac app cannot find Node | Check `node --version` and `command -v node`. The app supports an explicit executable path through `USAGE_HUB_NODE`. |
+| Mac app waits for Node.js | Overview says why and what it does. The app needs to reach `https://nodejs.org`, or a Node.js 22.13+ of your own; check `node --version` and `command -v node`. It supports an explicit executable path through `USAGE_HUB_NODE`. |
 
 **Updating.** Stop a CLI instance, then run `npx burnrings@latest` again.
 On an Apple silicon Mac with macOS 14+, `npx burnrings@latest menubar`
@@ -151,8 +152,8 @@ signature and the limits of automatic updates.
 **Removing.** Stop the terminal command. For an app, turn off **Launch at
 login**, quit it and move its installed copy to the Trash. Running via `npx`
 needs no global npm uninstall. The private files in `~/.usage-hub/` remain.
-`install.sh --uninstall` removes the app and the Node.js it fetched into
-`~/.usage-hub/node`; with `--purge` it removes `~/.usage-hub/` as well.
+`install.sh --uninstall` removes the app and the Node.js that it or the app
+fetched into `~/.usage-hub/node`; with `--purge` it removes `~/.usage-hub/` as well.
 Keep them if you plan to reuse your settings and history. If you choose to
 remove that data too, review the contents first. A configured Muse file,
 provider sign-ins, hosted data and scores submitted to a community service
@@ -358,7 +359,8 @@ refreshed is marked stale instead of looking current.
    Code's `statusLine` command at `node <collector>/claude-statusline.mjs`
    and set `USAGE_HUB_CLAUDE_QUOTA_FILE` to the snapshot path. The script
    reads that same setting, so it always writes where the collector reads. It
-   only runs during terminal sessions.
+   only runs during terminal sessions. On a Mac without Node.js of its own, write
+   `~/.usage-hub/node/bin/node` in place of `node`, [the app's copy](../apps/macos-menu-bar/README.md#nodejs).
 
 ### Grok Build and Antigravity
 
@@ -452,6 +454,7 @@ entries.
 If you only installed the Mac app, use `node "<collector>/agy-statusline.mjs"`
 as the command, replacing `<collector>` with the absolute path to the app's
 `Contents/Resources/collector` directory. Escape the inner quotes in JSON.
+Without Node.js on the Mac, write `~/.usage-hub/node/bin/node` in place of `node`.
 For a custom location, run
 `node "<collector>/agy-statusline.mjs" /absolute/path/reading.json`
 as the status command and select the same file in **Local usage snapshot

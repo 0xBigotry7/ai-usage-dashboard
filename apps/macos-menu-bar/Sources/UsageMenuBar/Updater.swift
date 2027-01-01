@@ -946,7 +946,7 @@ final class Updater: ObservableObject {
         return (details as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
-    nonisolated private static func runAsync(_ tool: String, _ arguments: [String], timeout: TimeInterval = 120) async throws {
+    nonisolated static func runAsync(_ tool: String, _ arguments: [String], timeout: TimeInterval = 120) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)

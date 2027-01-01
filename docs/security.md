@@ -142,7 +142,13 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 On a new Mac the app starts in **Local + Live Feeds**: from the first launch,
 before any question is put, it asks the vendors of the tools it finds for your
 quota, which a note on Overview says. It also asks GitHub whether a newer version
-is out, which **General** can turn off. Nothing is uploaded before you sign in, and
+is out, which **General** can turn off. A Mac without Node.js 22.13 or newer
+gets one from `nodejs.org`: the only program the app downloads besides its own
+updates. The archive has to match the SHA-256 written in the app before anything in it is
+unpacked or started, and a redirect to another host is refused. It is asked for
+once, and again after a failure or when an update of the app names a newer one;
+the request carries no account, device name or usage. In **Local Only** this
+waits for a click. Nothing is uploaded before you sign in, and
 the public reset feed and BurnBoard's downloads wait until you turn them on.
 **Sync & Privacy** controls
 public feeds, provider queries and the cloud service. Online modes allow
