@@ -31,6 +31,8 @@ const PULL_TIMEOUT_MS = 60_000;
 const REMOTE_TIMEOUT_MS = 15_000;
 const PROVIDERS_TIMEOUT_MS = 5_000;
 const PUSH_BATCH_SIZE = 400;
+// Shorter uploads are over before anybody could read how far they are.
+const LONG_UPLOAD_BATCHES = 10;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 // An end further ahead than this is a mistake, not a long session.
@@ -88,6 +90,7 @@ const ROUTE_METHODS = {
   '/api/cloud-sync/refresh': 'POST',
   '/api/cloud-sync/handle': 'POST',
   '/api/cloud-sync/settings': 'POST',
+  '/api/cloud-sync/devices/remove': 'POST',
   '/api/cloud-sync/disconnect': 'POST',
 };
 
@@ -691,6 +694,18 @@ export async function buildSyncPushPlan({
   return { dailyUsage, quotaHourly, batches, dailyScopes: daily };
 }
 
+// The days that are complete once each batch has arrived. A day whose rows are
+// spread over several batches counts with the last of them.
+function uploadDays(batches) {
+  const last = new Map();
+  for (const [index, { body }] of batches.entries()) {
+    for (const row of body.dailyUsage) last.set(row.utcDate, index);
+    for (const row of body.quotaHourly) last.set(day(row.hourBucket * HOUR_MS), index);
+  }
+  const ends = [...last.values()];
+  return { totalDays: ends.length, doneAfter: index => ends.filter(end => end <= index).length };
+}
+
 // Rebuild public display metadata from stable IDs. No account labels, group
 // names or styling are accepted from a remote snapshot. Monthly duration is
 // intentionally omitted: the hourly contract does not include the cycle start.
@@ -959,6 +974,8 @@ function emptyState(env = process.env) {
     deviceLabel: defaultDeviceLabel(),
     sessionToken: null,
     expiresAt: null,
+    // The session was ended on another computer, before its time was up.
+    signedOut: false,
     autoSync: false,
     includeQuota: false,
     autoPublishLeaderboard: false,
@@ -1025,6 +1042,7 @@ async function readStateFile(filePath, env) {
       deviceLabel: sanitizeDeviceLabel(raw.deviceLabel) || base.deviceLabel,
       sessionToken: typeof raw.sessionToken === 'string' ? raw.sessionToken : null,
       expiresAt: Number.isSafeInteger(raw.expiresAt) ? raw.expiresAt : null,
+      signedOut: raw.signedOut === true,
       autoSync: raw.autoSync === true,
       includeQuota: raw.includeQuota === true,
       autoPublishLeaderboard: raw.autoPublishLeaderboard === true,
@@ -1108,6 +1126,9 @@ export function publicSyncStatus(state, now = Date.now()) {
     // elsewhere. Say so: sync that stops while the settings still read
     // "connected" looks like a fault.
     signInExpired: Boolean(state.accountId) && !connected,
+    // The same, but ended on another computer: this one was removed there, or
+    // the whole account was deleted. The service answers both alike.
+    signedOut: Boolean(state.accountId) && !connected && state.signedOut === true,
     paused: connected && !state.autoSync,
     // Paused by hand before the session ended: signing in will not undo it.
     staysPaused: Boolean(state.accountId) && !connected && !choicesAtSignIn(state, state.accountId).autoSync,
@@ -1202,7 +1223,16 @@ export function createCloudSyncClient({
     scopes = { ...scopes, [scope]: new AbortController() };
   }
 
-  const publicStatus = state => publicSyncStatus(state, now());
+  // Computers removed here. A sync under way may still hold or fetch the list
+  // from before, so they are left out of whatever it reads, shows and saves.
+  const removed = new Set();
+  const withoutRemoved = state => removed.size && state.devices.some(d => removed.has(d?.id))
+    ? { ...state, devices: state.devices.filter(d => !removed.has(d?.id)) } : state;
+
+  // How far a long upload is, while it runs.
+  let upload = null;
+
+  const publicStatus = state => publicSyncStatus(withoutRemoved(state), now());
 
   // The service moves the end of a session while it is used, and says so with
   // each answer. Kept here, and saved once it is a day ahead of the file.
@@ -1214,7 +1244,7 @@ export function createCloudSyncClient({
   }
 
   async function load() {
-    const state = await readStateFile(filePath, env);
+    const state = withoutRemoved(await readStateFile(filePath, env));
     if (!state.sessionToken || state.expiresAt === null) return state;
     if (extended?.token !== state.sessionToken || extended.saved !== state.expiresAt) {
       extended = { token: state.sessionToken, saved: state.expiresAt, expiresAt: state.expiresAt };
@@ -1222,7 +1252,8 @@ export function createCloudSyncClient({
     return { ...state, expiresAt: extended.expiresAt };
   }
 
-  function save(state) {
+  function save(given) {
+    const state = withoutRemoved(given);
     if (!state.sessionToken || extended?.token !== state.sessionToken) return atomicWriteJson(filePath, state);
     if (extended.expiresAt - extended.saved >= DAY_MS) extended.saved = extended.expiresAt;
     return atomicWriteJson(filePath, { ...state, expiresAt: extended.saved });
@@ -1240,13 +1271,27 @@ export function createCloudSyncClient({
     }
   }
 
+  // What is left once the service refuses the session. If that comes before its
+  // time was up, somebody ended it on another computer. This one may be in other
+  // hands by now, so what the others had sent goes too.
+  function ended(state) {
+    const signedOut = state.expiresAt === null || state.expiresAt > now();
+    return {
+      ...state, enabled: false, sessionToken: null, signedOut,
+      ...(signedOut ? {
+        devices: [], cloudRows: [], cloudQuotaHourly: [], dayCursor: null, hourCursor: null,
+        mergedSummary: null, publishedSignature: null,
+      } : {}),
+    };
+  }
+
   // The service no longer knows this session: say so from now on.
   async function endsWithSession(run) {
     try {
       return await run();
     } catch (error) {
       if (error?.status === 401) {
-        await save({ ...await load(), enabled: false, sessionToken: null, lastError: withoutLocalDetails(error.message), lastProblem: null });
+        await save({ ...ended(await load()), lastError: withoutLocalDetails(error.message), lastProblem: null });
       }
       throw error;
     }
@@ -1560,6 +1605,7 @@ export function createCloudSyncClient({
       return {
         ...publicStatus(state),
         cloudAllowed: canUseCloud() === true,
+        upload,
         // What the app waits for while the browser is open.
         signIn: signIn && signIn.state !== 'exchanging' ? signIn.state : signIn ? 'waiting' : null,
       };
@@ -1895,6 +1941,8 @@ export function createCloudSyncClient({
           }
           let acceptedDaily = 0;
           let acceptedQuota = 0;
+          const days = batches.length >= LONG_UPLOAD_BATCHES ? uploadDays(batches) : null;
+          if (days?.totalDays > 1) upload = { doneDays: 0, totalDays: days.totalDays };
           for (const [index, { body, serialized }] of batches.entries()) {
             const pushed = await syncRequest(signal, async attempt => {
               if (index > 0 || attempt > 0) {
@@ -1912,7 +1960,9 @@ export function createCloudSyncClient({
             });
             acceptedDaily += pushed.acceptedDaily ?? 0;
             acceptedQuota += pushed.acceptedQuota ?? 0;
+            if (upload) upload = { ...upload, doneDays: days.doneAfter(index) };
           }
+          upload = null;
 
           signal.throwIfAborted();
           const pulled = await pullInternal(latestState, {
@@ -1965,12 +2015,12 @@ export function createCloudSyncClient({
             publish: publishResult,
           };
         } catch (error) {
+          upload = null;
           if (signal.aborted) throw new CloudSyncError('Cloud sync was paused', 403, 'cloud_disabled');
           const sanitizedMsg = withoutLocalDetails(error?.message || 'Sync failed');
           const revoked = error instanceof CloudSyncError && error.status === 401;
           const failedState = {
-            ...latestState,
-            ...(revoked ? { enabled: false, sessionToken: null } : {}),
+            ...(revoked ? ended(latestState) : latestState),
             ...(error?.code === 'invalid_response' ? { dayCursor: null, hourCursor: null, publishedSignature: null } : {}),
             lastError: sanitizedMsg,
             lastProblem: problemOf(error),
@@ -2118,11 +2168,11 @@ export function createCloudSyncClient({
           }
           body = { handle: clean };
         }
-        const result = await remoteCall(current.origin, '/v1/auth/handle', {
+        const result = await endsWithSession(() => remoteCall(current.origin, '/v1/auth/handle', {
           method: 'PATCH',
           token: current.sessionToken,
           body,
-        });
+        }));
         const nextState = {
           ...current,
           handle: typeof result?.account?.handle === 'string' ? result.account.handle : current.handle,
@@ -2216,6 +2266,45 @@ export function createCloudSyncClient({
       });
     },
 
+    // Signs another computer of this account out. It does not wait its turn
+    // behind a running upload, which can take minutes: a lost computer should
+    // not stay signed in that long. Works during a pause and does not end it.
+    async removeDevice({ deviceId } = {}) {
+      requireCloud();
+      const current = await load();
+      if (!current.enabled || !current.sessionToken || !current.accountId) {
+        throw new CloudSyncError('Cloud sync is not connected', 401, 'not_connected');
+      }
+      requireOpenSession(current);
+      if (typeof deviceId !== 'string' || !/^[a-f0-9]{32}$/.test(deviceId)) {
+        throw new CloudSyncError('Invalid device id', 400, 'invalid_device');
+      }
+      if (deviceId === current.deviceId) {
+        throw new CloudSyncError('Use Disconnect to sign out this computer', 400, 'own_device');
+      }
+      if (!removed.has(deviceId)) {
+        if (!current.devices.some(d => d?.id === deviceId)) {
+          throw new CloudSyncError('This computer is not in the device list', 404, 'device_not_found');
+        }
+        try {
+          await remoteCall(current.origin, `/v1/auth/devices/${deviceId}`, { method: 'DELETE', token: current.sessionToken });
+        } catch (error) {
+          if (error?.status === 401) {
+            await serialize(() => endsWithSession(async () => {
+              // Signed in anew while the service was answering.
+              if ((await load()).sessionToken === current.sessionToken) throw error;
+            }));
+          }
+          // Removed on another computer in the meantime: that is what was asked for.
+          if (!(error?.status === 404 && error.message === 'Device not found')) throw error;
+        }
+        removed.add(deviceId);
+        // For the next start. Until then `removed` keeps it out of sight.
+        void serialize(async () => save(await load())).catch(() => {});
+      }
+      return { ok: true, status: publicStatus(current) };
+    },
+
     disconnect({ deleteCloudAccount = false } = {}) {
       permission.abort();
       permission = new AbortController();
@@ -2225,10 +2314,10 @@ export function createCloudSyncClient({
         let deletedCloudAccount = false;
         if (current.enabled && current.sessionToken) {
           if (deleteCloudAccount === true) {
-            await remoteCall(current.origin, '/v1/auth/account', {
+            await endsWithSession(() => remoteCall(current.origin, '/v1/auth/account', {
               method: 'DELETE',
               token: current.sessionToken,
-            });
+            }));
             deletedCloudAccount = true;
           } else {
             // Best-effort remote session revoke; local disconnect always proceeds.
@@ -2718,6 +2807,12 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
         deviceLabel: body.deviceLabel ?? body.deviceName,
         suspend: body.suspend === true,
       });
+      sendJson(res, 200, result, origin, allowedOrigins);
+      return true;
+    }
+
+    if (pathname === '/api/cloud-sync/devices/remove') {
+      const result = await client.removeDevice({ deviceId: body.deviceId });
       sendJson(res, 200, result, origin, allowedOrigins);
       return true;
     }

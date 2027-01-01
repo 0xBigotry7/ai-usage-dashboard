@@ -15,6 +15,8 @@ On **Overview**, the other computers' rings join your own, and **All my devices*
 
 Two Macs of one model start out with the same name. The pencil beside this Mac in **Linked devices** renames it, for the other computers too.
 
+For a computer that was lost or sold, see [Remove a computer](#remove-a-computer).
+
 A sign-in lasts as long as this computer syncs, and ends after 90 days without a sync. The collector takes the new end from the header `X-Session-Expires-At`, in milliseconds since 1970, that the service sends with each answer, if it is later than the known one and at most 400 days ahead. It is saved when it has moved by a day. A service that does not send the header ends the session 90 days after the sign-in. The other computers' rings and the total then leave the Overview, which says why and offers to sign in again. What was synced is kept.
 
 ### Computers connected before this version
@@ -83,7 +85,9 @@ A large backlog may take a few minutes. Leave BurnRings running. The
 collector sends up to 400 daily counters at a time. If the service asks it
 to wait, it retries the rejected request up to twice and rechecks the
 source settings before resending a batch. After a recorded sync failure,
-the next sync pulls confirmed counters first. The full cloud history response
+the next sync pulls confirmed counters first. While an upload of ten requests
+or more runs, **Settings › Sync & Privacy** says how many of its days are
+complete, in the place of the last sync. The full cloud history response
 is capped at 32 MiB. Other responses retain the 8 MiB limit.
 
 ### A linked device shows quota but no tokens
@@ -94,6 +98,19 @@ sending device to a build with automatic Overview sync. Check that its
 Overview has usage from a supported primary tool and that sync is not paused.
 A quota percentage alone cannot establish a token count. BurnBoard history
 can stay off. The receiving Mac picks up counters on its next sync.
+
+## Remove a computer
+
+Each other computer under **Settings › Sync & Privacy › Linked devices** has **Remove…**. Use it for one that was lost or sold. This computer has **Disconnect** instead.
+
+- The service ends the session at once. Whoever has the computer can neither upload with it nor read what the others sent.
+- Here, its row, its rings and its tokens are gone at once, in **All my devices** and in **My usage**. Your other computers follow with their next sync.
+- What it uploaded stays with the account. A **combined ranking** on BurnBoard goes on counting it, and circle scores are never lowered. A circle counts on from the computers that are left, so a score of the running day or month stands still until they have passed it. Deleting the cloud account is the only way to delete the uploads.
+- It works during a pause and while an upload runs. It needs the **Cloud Sync** mode, a connection and an open sign-in. Without a connection nothing changes, and the computer stays in the list.
+
+The removed computer learns of it with its next request, normally within 15 minutes while BurnRings runs there, or when it is opened. It then says that it was signed out on another computer, deletes what it had downloaded from the others and contacts the service no more. While it is off, offline or paused it cannot find out, and keeps what it had downloaded until then. Updates to its private circles stop as well, although circles have keys of their own. Its own usage stays on it. It gets back in only when somebody signs in there, as a new entry in the list. Sessions that it uploads again are counted once.
+
+The provider logins on that computer have nothing to do with BurnRings. End them with each provider.
 
 ## Correct a wrong upload
 
@@ -173,7 +190,7 @@ A device stays signed in while it is used. Its session ends after 90 days withou
 - The service moves the end of a session on an authenticated request, at most once a day, so the session ends 89 to 90 days after the last request. A request refused by the rate limit does not count.
 - A session that has expired or was removed never comes back. The device signs in again and gets a new one.
 - Every successful answer to a request with a session carries `X-Session-Expires-At`, the end in milliseconds since 1970. It is missing when the request itself ended the session: signing out, removing the own device or deleting the account.
-- There is no upper limit on the age of a session in use. `DELETE /v1/auth/devices/<device id>` ends the session of another device of the account. The app and the dashboard have no button for it yet. There, sign out on that device or delete the cloud account.
+- There is no upper limit on the age of a session in use. `DELETE /v1/auth/devices/<device id>` ends the session of another device of the account. In the Mac app this is [**Remove…**](#remove-a-computer). Its history stays unless the request has `?purgeData=1`, which the app does not use. The web dashboard does not list the devices. The collector has the same under `POST /api/cloud-sync/devices/remove` with `{ "deviceId": "…" }`.
 - A device without a valid session stops counting towards the limit of 20 at the next sign-in to the account. It then leaves the list, and its history stays.
 
 Clients up to v1.4.1 do not read the header. They sign out 90 days after the sign-in, whatever the service says. After the next sign-in the same computer is in the device list twice. The older entry goes at the first sign-in to the account after its session has ended, which takes up to 90 days.

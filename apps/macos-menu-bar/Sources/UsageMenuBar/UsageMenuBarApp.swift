@@ -1748,7 +1748,7 @@ private struct MenuBarPanel: View {
                             )
                         }
                         if currentPrivacyMode == .cloudSync, cloudSync.status.signInExpired, !signInExpiredDismissed {
-                            SignInExpiredBanner(signIn: openSignIn, dismiss: { signInExpiredDismissed = true })
+                            SignInExpiredBanner(signedOut: cloudSync.status.signedOut, signIn: openSignIn, dismiss: { signInExpiredDismissed = true })
                         }
                         if count > 0 {
                             CardRail(count: count, scale: scale, headroom: StackFront.reveal * scale, sidewaysOnly: true,
@@ -1771,7 +1771,7 @@ private struct MenuBarPanel: View {
                         if cloudSync.status.connected { signInExpiredDismissed = false }
                     }
                     // The total of all devices comes with the cost summary.
-                    .onChange(of: cloudSync.status.lastSyncedAt) { Task { await costModel.refreshCost() } }
+                    .onChange(of: cloudSync.status.shared) { Task { await costModel.refreshCost() } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -5149,9 +5149,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                     DesktopPreferences.shared.shareLanguageWithWidget()
                 }
             }
-            // Whatever synced, by hand, in the background or by signing in: the
-            // cards of the other Macs come from the collector's next answer.
-            syncObserver = CloudSyncClient.shared.$status.map(\.lastSyncedAt).removeDuplicates().dropFirst().sink { [weak self] _ in
+            // Whatever synced, by hand, in the background or by signing in, and
+            // whoever was removed: the cards of the other Macs come from the collector's next answer.
+            syncObserver = CloudSyncClient.shared.$status.map(\.shared).removeDuplicates().dropFirst().sink { [weak self] _ in
                 Task { @MainActor in await self?.store.refresh() }
             }
             activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

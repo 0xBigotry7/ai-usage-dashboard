@@ -886,7 +886,10 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/league" || url.pathname.startsWith("/league/")) {
       await serveLeague(request, response, url, {
         combined: cloudSync.readCombinedLeague,
-        overview: () => readMonth.combinedOverview(cloudSync.readCombinedLeague),
+        // Circles have keys of their own. A computer that was signed out from
+        // another one sends them nothing either, until it signs in again.
+        overview: async () => (await cloudSync.getStatus().catch(() => null))?.signedOut ? null
+          : readMonth.combinedOverview(cloudSync.readCombinedLeague),
       });
       return;
     }

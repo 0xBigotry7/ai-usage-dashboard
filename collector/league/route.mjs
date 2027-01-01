@@ -306,7 +306,7 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
     // The collector supplies this snapshot. No user-provided or imported
     // rows from the display endpoint may enter live scores.
     const snapshot = await overview?.();
-    if (!networkPolicy().cloud) return fail(403);
+    if (!networkPolicy().cloud || snapshot === null) return fail(403);
     if (!snapshot) {
       res.writeHead(204);
       return res.end();

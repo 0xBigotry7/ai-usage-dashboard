@@ -393,6 +393,255 @@ test('An ended session says so instead of reading as connected', async t => {
   assert.equal(publicSyncStatus({ expiresAt: null }).signInExpired, false);
 });
 
+// A registers, B and C link: every one of them knows the others.
+async function three(t, handle) {
+  const world = await setup(t);
+  const a = world.device('a', 22, 1000), b = world.device('b', 84, 500), c = world.device('c', 41, 70);
+  const { recoveryCode } = await a.client.register({ handle, deviceLabel: 'MacBook Pro' });
+  await a.client.sync(a.ctx);
+  await b.client.link({ handle, recoveryCode, deviceLabel: 'Mac mini' });
+  await b.client.sync(b.ctx);
+  await c.client.link({ handle, recoveryCode, deviceLabel: 'Mac Studio' });
+  await c.client.sync(c.ctx);
+  await a.client.sync(a.ctx);
+  const names = async mac => (await mac.client.getStatus()).devices.map(d => d.label);
+  const rings = async mac => (await mac.client.withRemoteQuotas([])).map(card => card.windows[0].usedPercent).sort();
+  // The tokens of the other computers, as "All my devices", "My usage" and circles count them.
+  const others = async mac => ((await mac.client.readCombinedLeague({ rows: [], currentMonth: true, everySource: true }))?.rows ?? [])
+    .reduce((sum, row) => sum + row.total, 0);
+  return { ...world, a, b, c, recoveryCode, names, rings, others, id: async mac => (await mac.client.getStatus()).deviceId };
+}
+const board = harness => harness.sqlite.prepare('SELECT thousands FROM league_results ORDER BY period').all().map(r => r.thousands);
+
+test('Removing a computer signs it out at once and takes its rings and tokens off the others', async t => {
+  const { harness, a, b, c, names, rings, others, id } = await three(t, 'SoldMac');
+  a.total = 3000;
+  b.total = 9000;
+  await b.client.sync(b.ctx);
+  await a.client.sync({ ...a.ctx, publishLeaderboard: true });
+  assert.deepEqual(await names(a), ['MacBook Pro', 'Mac mini', 'Mac Studio']);
+  assert.deepEqual(await rings(a), [41, 84]);
+  assert.equal(await others(a), 9070);
+  assert.deepEqual(board(harness), [12, 12]);
+
+  const before = harness.requests.length;
+  const answer = await a.client.removeDevice({ deviceId: await id(b) });
+  assert.deepEqual(paths(harness.requests, before), [`DELETE /v1/auth/devices/${await id(b)}`], 'one request, no sync');
+  assert.deepEqual(answer.status.devices.map(d => d.label), ['MacBook Pro', 'Mac Studio']);
+  assert.deepEqual(await rings(a), [41]);
+  assert.equal(await others(a), 70);
+  await until(async () => JSON.parse(await readFile(a.file, 'utf8')).devices.length === 2, 'the file follows');
+  a.restart();
+  assert.deepEqual(await names(a), ['MacBook Pro', 'Mac Studio']);
+
+  // The third computer finds out with its next look.
+  assert.equal((await names(c)).length, 3);
+  await c.client.sync(c.ctx);
+  assert.deepEqual(await names(c), ['MacBook Pro', 'Mac Studio']);
+  assert.deepEqual(await rings(c), [22]);
+  assert.equal(await others(c), 3000);
+
+  // What it uploaded stays with the account, and so does the score it is part of.
+  assert.equal(harness.sqlite.prepare('SELECT MAX(total_tokens) AS n FROM sync_daily_usage').get().n, 9000);
+  await a.client.sync({ ...a.ctx, publishLeaderboard: true });
+  assert.deepEqual(board(harness), [12, 12]);
+});
+
+test('A circle keeps the score that a removed computer helped to reach', async t => {
+  const { harness } = await setup(t);
+  const circle = (action, body) => harness.fetchImpl(`https://example.org/v1/circles/${'a'.repeat(32)}/${action}`, {
+    method: 'PUT', body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${'1'.repeat(64)}`, 'content-type': 'application/json', origin: 'http://localhost:4317' },
+  }).then(answer => answer.json());
+  const period = new Date().toISOString().slice(0, 7);
+  await circle('create', { alias: 'Earth', listed: false, title: 'Pair' });
+  const score = async tokens => {
+    await circle('live', { scores: [{ period, tokens }] });
+    return harness.sqlite.prepare("SELECT json_extract(dimensions, '$.tokens') AS n FROM league_results").get().n;
+  };
+  assert.equal(await score(12_070), 12_070, 'three computers');
+  assert.equal(await score(3070), 12_070, 'two are left');
+  assert.equal(await score(13_000), 13_000, 'until they have passed it');
+});
+
+test('A removed computer says so, forgets the others, sends nothing more and stays out', async t => {
+  const { harness, clock, a, b, rings, recoveryCode, id } = await three(t, 'RemovedMac');
+  await a.client.removeDevice({ deviceId: await id(b) });
+  clock.at += 10 * 60_000;
+  b.total = 800;
+  await assert.rejects(b.client.refresh(b.ctx), { status: 401 });
+  const status = await b.client.getStatus();
+  assert.deepEqual([status.connected, status.signInExpired, status.signedOut], [false, true, true]);
+  assert.deepEqual(status.devices, []);
+  assert.deepEqual(await rings(b), []);
+  const saved = await readFile(b.file, 'utf8');
+  assert.equal(JSON.parse(saved).sessionToken, null);
+  assert.doesNotMatch(saved, /MacBook|Studio|usedPercent|totalTokens/);
+
+  const before = harness.requests.length;
+  b.restart();
+  await b.client.startAutoSync(b.ctx, 5);
+  await b.client.refresh(b.ctx);
+  await b.client.sync(b.ctx);
+  await b.client.pause();
+  await b.client.resume();
+  await b.client.updateSettings({ autoSync: true, includeQuota: true });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  b.client.stopAutoSync();
+  assert.equal(harness.requests.length, before, 'no request of any kind');
+  assert.equal((await b.client.getStatus()).signedOut, true, 'also after a restart');
+
+  // Only a person can bring it back, as a new entry and without counting twice.
+  const { status: back } = await b.client.link({ handle: 'RemovedMac', recoveryCode });
+  assert.deepEqual([back.connected, back.signedOut], [true, false]);
+  await b.client.sync(b.ctx);
+  assert.equal((await b.client.getStatus()).mergedSummary.totalTokens, 1870);
+});
+
+test('Any request that finds the session gone says so: a new name, and deleting the account', async t => {
+  for (const act of [m => m.updateHandle({ handle: 'NewName' }), m => m.disconnect({ deleteCloudAccount: true })]) {
+    const { a, b, id } = await three(t, 'AnyRequest');
+    await a.client.removeDevice({ deviceId: await id(b) });
+    await assert.rejects(act(b.client), { status: 401 });
+    assert.equal((await b.client.getStatus()).signedOut, true);
+  }
+});
+
+test('A sign-in that ran out is not called signed out', async t => {
+  const { clock, a } = await three(t, 'RanOut');
+  clock.at += 91 * DAY;
+  await assert.rejects(a.client.sync(a.ctx), { code: 'session_expired' });
+  const status = await a.client.getStatus();
+  assert.deepEqual([status.signInExpired, status.signedOut], [true, false]);
+});
+
+test('Removing handles a computer that is gone, unknown or this one, no connection and no sign-in', async t => {
+  const { harness, clock, a, b, c, names, id } = await three(t, 'Awkward');
+  const [idA, idB, idC] = [await id(a), await id(b), await id(c)];
+  let before = harness.requests.length;
+  await assert.rejects(a.client.removeDevice({ deviceId: idA }), { status: 400, code: 'own_device' });
+  await assert.rejects(a.client.removeDevice({ deviceId: '../account' }), { status: 400, code: 'invalid_device' });
+  await assert.rejects(a.client.removeDevice(), { status: 400, code: 'invalid_device' });
+  await assert.rejects(a.client.removeDevice({ deviceId: 'f'.repeat(32) }), { status: 404, code: 'device_not_found' });
+  a.cloud = false;
+  await assert.rejects(a.client.removeDevice({ deviceId: idB }), { status: 403, code: 'cloud_disabled' });
+  a.cloud = true;
+  assert.equal(harness.requests.length, before, 'none of them asks the service');
+
+  a.offline = true;
+  await assert.rejects(a.client.removeDevice({ deviceId: idB }), { code: 'network_error' });
+  assert.equal((await names(a)).length, 3, 'still listed: it is still signed in');
+  a.offline = false;
+
+  // C was faster. For A the outcome is the one it asked for, also when asked twice.
+  await c.client.removeDevice({ deviceId: idB });
+  assert.deepEqual((await a.client.removeDevice({ deviceId: idB })).status.devices.map(d => d.label), ['MacBook Pro', 'Mac Studio']);
+  before = harness.requests.length;
+  await a.client.removeDevice({ deviceId: idB });
+  assert.equal(harness.requests.length, before);
+
+  // Another 404 is no proof that the computer is signed out.
+  const service = harness.fetchImpl;
+  harness.fetchImpl = async () => Response.json({ error: 'Not found' }, { status: 404 });
+  await assert.rejects(a.client.removeDevice({ deviceId: idC }), { status: 404 });
+  assert.equal((await names(a)).length, 2);
+  harness.fetchImpl = service;
+
+  // This computer was removed itself, or its own sign-in has run out.
+  await c.client.removeDevice({ deviceId: idA });
+  await assert.rejects(a.client.removeDevice({ deviceId: idC }), { status: 401 });
+  assert.equal((await a.client.getStatus()).signedOut, true);
+  await assert.rejects(a.client.removeDevice({ deviceId: idC }), { status: 401, code: 'not_connected' });
+  clock.at += 91 * DAY;
+  await assert.rejects(c.client.removeDevice({ deviceId: idB }), { status: 401, code: 'session_expired' });
+});
+
+test('Removing works during a pause and does not end it', async t => {
+  const { a, b, names, id } = await three(t, 'PausedRemoval');
+  await a.client.updateSettings({ autoSync: false });
+  const { status } = await a.client.removeDevice({ deviceId: await id(b) });
+  assert.equal(status.paused, true);
+  assert.equal((await names(a)).length, 2);
+});
+
+test('Removing does not wait for a running upload, which cannot bring the computer back', async t => {
+  const { harness, a } = await three(t, 'NoWaiting');
+  for (const held of ['/v1/sync/push', '/v1/sync/pull']) {
+    const deviceId = (await a.client.getStatus()).devices.find(d => !d.current).id;
+    a.total += 1000;
+    let release, reached;
+    const arrived = new Promise(resolve => { reached = resolve; });
+    a.answer = async (answer, url) => {
+      if (url.includes(held)) { reached(); await new Promise(resolve => { release = resolve; }); }
+      return answer;
+    };
+    const syncing = a.client.sync(a.ctx);
+    await arrived;
+    const { status } = await a.client.removeDevice({ deviceId });
+    assert.ok(!status.devices.some(d => d.id === deviceId));
+    a.answer = undefined;
+    release();
+    const done = await syncing;
+    assert.ok(!done.status.devices.some(d => d.id === deviceId), 'not in the answer of the sync');
+    assert.ok(!JSON.parse(await readFile(a.file, 'utf8')).devices.some(d => d.id === deviceId), 'nor in the file');
+  }
+  assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM sync_sessions').get().n, 1);
+});
+
+test('The local route for removing has the guards of its neighbours', async t => {
+  const { harness, a, b, id } = await three(t, 'RouteGuards');
+  const server = createServer((req, res) => handleCloudSyncRequest(req, res, { client: a.client, allowedOrigins: new Set(['http://127.0.0.1:3000']) }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/cloud-sync/devices/remove`;
+  const deviceId = await id(b);
+  const send = (headers, init = {}) => fetch(url, { method: 'POST', headers, body: JSON.stringify({ deviceId }), ...init });
+  const before = harness.requests.length;
+  assert.equal((await send({})).status, 403, 'neither the header nor the same origin');
+  assert.equal((await send({ origin: 'https://example.org', 'x-usage-hub-local': 'sync' })).status, 403);
+  assert.equal((await send({ 'sec-fetch-site': 'cross-site', 'x-usage-hub-local': 'sync' })).status, 403);
+  assert.equal((await fetch(url)).status, 405);
+  a.cloud = false;
+  assert.equal((await (await send({ 'x-usage-hub-local': 'sync' })).json()).error, 'cloud_disabled');
+  a.cloud = true;
+  a.offline = true;
+  const offline = await send({ 'x-usage-hub-local': 'sync' });
+  assert.deepEqual([offline.status, (await offline.json()).problem], [502, 'offline']);
+  a.offline = false;
+  assert.equal(harness.requests.length, before);
+  const done = await send({ 'x-usage-hub-local': 'sync' });
+  assert.equal(done.status, 200);
+  assert.equal((await done.json()).status.devices.length, 2);
+});
+
+test('A long upload says how many days are done; a short one says nothing', async t => {
+  const { harness, clock, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.register({ handle: 'LongUpload' });
+  const rows = days => Array.from({ length: days * 400 }, (_, n) => ({
+    date: new Date(clock.at - (days - 1 - Math.floor(n / 400)) * DAY).toISOString().slice(0, 10),
+    source: 'codex', model: 'gpt-5.4', key: `s${n}`, total: 10, cache: 0, output: 0, write: 0 }));
+  const seen = [];
+  a.answer = async (answer, url) => {
+    if (url.endsWith('/push')) seen.push((await a.client.getStatus()).upload);
+    return answer;
+  };
+  await a.client.sync({ readLocalLeagueRows: () => rows(8) });
+  assert.ok(seen.length >= 8 && seen.every(upload => upload === null), 'short');
+  seen.length = 0;
+  harness.sqlite.exec('DELETE FROM sync_daily_usage');
+  await a.client.sync({ readLocalLeagueRows: () => rows(31) });
+  assert.deepEqual(seen[0], { doneDays: 0, totalDays: 31 });
+  assert.deepEqual(seen[12], { doneDays: 12, totalDays: 31 });
+  assert.ok(seen.every((upload, n) => !n || upload.doneDays >= seen[n - 1].doneDays));
+  assert.equal((await a.client.getStatus()).upload, null, 'over');
+
+  // An upload that breaks off says nothing more either.
+  a.answer = (answer, url) => url.endsWith('/push') ? Response.json({ error: 'down' }, { status: 503 }) : answer;
+  await assert.rejects(a.client.sync({ readLocalLeagueRows: () => rows(31).map(row => ({ ...row, total: 20 })) }));
+  assert.equal((await a.client.getStatus()).upload, null);
+});
+
 // The service says with each answer when the session ends, and moves that
 // while it is used. `null`: a service from before it did.
 async function signedIn(t) {
@@ -868,7 +1117,8 @@ async function machines(t, id) {
       headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
     await until(() => get('/api/usage').then(r => r.generatedAt && r, () => null), `${name} starts`);
     const cards = async () => (await get('/api/usage')).providers;
-    return { get, post, policy, status: () => get('/api/cloud-sync/status'), cards,
+    const circles = () => fetch(base + '/league/overview', { method: 'POST', headers: { origin: base, 'x-league-local': 'scan' } });
+    return { get, post, circles, policy, status: () => get('/api/cloud-sync/status'), cards,
       add: (percent, tokens) => appendFile(log, report(percent, tokens)),
       rings: async () => (await cards()).filter(p => /--cloud/.test(p.id)) };
   }
@@ -936,6 +1186,35 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
   const sent = harness.requests.map(r => (r.url.includes('/v1/auth/') ? '' : r.body ?? '')).join('');
   assert.doesNotMatch(sent, /secret-project|session-a|session-b|rollout|prompt/);
   assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM league_members').get().n, 0);
+});
+
+test('Two running collectors: a removed one leaves Overview at once and stops feeding circles', { timeout: 60_000 }, async t => {
+  const { harness, machine, signIn } = await machines(t, 78);
+  const a = await machine('a', 22, 12_000, inThreeDays());
+  const b = await machine('b', 84, 5_000, inThreeDays() + 3600);
+  await signIn(a, 'MacBook Pro');
+  await signIn(b, 'Mac mini');
+  await until(async () => (await b.status()).mergedSummary?.totalTokens === 17_000, 'B uploads');
+  await a.post('/api/cloud-sync/sync');
+  assert.equal((await a.rings()).length, 1);
+  assert.equal((await a.get('/api/cost')).allDevices.today.totalTokens, 17_000);
+  assert.equal((await b.circles()).status, 200);
+
+  const { deviceId } = await b.status();
+  assert.equal((await a.post('/api/cloud-sync/devices/remove', { deviceId })).ok, true);
+  assert.deepEqual(await a.rings(), []);
+  assert.equal((await a.get('/api/cost')).allDevices, null);
+  const circles = await a.circles();
+  assert.equal((await circles.json()).today, 12_000);
+
+  await b.post('/api/cloud-sync/sync');
+  assert.equal((await b.status()).signedOut, true);
+  assert.deepEqual(await b.rings(), []);
+  assert.equal((await b.circles()).status, 403);
+  const before = harness.requests.length;
+  await b.post('/api/cloud-sync/refresh');
+  await b.post('/api/cloud-sync/sync');
+  assert.equal(harness.requests.length, before);
 });
 
 // Before anything is allowed, and with nothing sent, the preview is already

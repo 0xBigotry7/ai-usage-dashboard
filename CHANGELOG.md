@@ -46,6 +46,12 @@ the version links below resolve once their tags are pushed.
 - Without a connection, or while the sync service has a problem, the app says so
   in your language instead of showing the raw error.
 - This Mac can be renamed under **Linked devices**.
+- **Remove…** under **Linked devices** signs out a lost or sold computer. Its
+  rings and tokens leave your other computers, its uploads and scores stay. The
+  removed computer says so, deletes what it had from the others and sends
+  nothing more, not even to private circles.
+- A long upload, such as the first one with a saved history, says how many days
+  are done.
 
 ### Changed
 

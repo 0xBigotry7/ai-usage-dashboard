@@ -358,6 +358,85 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(paused.staysPaused)
     }
 
+    private nonisolated static let twoMacs = #""connected":true,"autoSync":true,"deviceId":"a","devices":[{"id":"a","label":"MacBook Pro"},{"id":"b","label":"Mac mini"}]"#
+
+    func testRemovingAComputerSendsOnlyItsIdAndDropsItsRowFromTheAnswer() async {
+        let calls = CallRecorder()
+        let client = client(calls) { path, _ in
+            path.hasSuffix("/status") ? (200, "{\(Self.twoMacs)}")
+                : (200, #"{"ok":true,"status":{"connected":true,"autoSync":true,"deviceId":"a","devices":[{"id":"a","label":"MacBook Pro"}]}}"#)
+        }
+        await client.refreshStatus()
+        let before = client.status.shared
+        // This Mac has Disconnect.
+        await client.removeDevice(client.status.devices[0])
+        await client.removeDevice(client.status.devices[1])
+        XCTAssertEqual(Array(calls.values.dropFirst()), [#"POST /api/cloud-sync/devices/remove {"deviceId":"b"}"#])
+        XCTAssertEqual(client.status.devices.map(\.name), ["MacBook Pro"])
+        // Overview and the cards ask again when this changes.
+        XCTAssertNotEqual(client.status.shared, before)
+        XCTAssertNil(client.errorMessage)
+    }
+
+    func testRemovingSaysWhyItFailedOrLooksAgain() async {
+        let gone = #"{"connected":false,"signInExpired":true,"signedOut":true}"#
+        let cases: [(Int, String, String, String?, Int)] = [
+            (502, #"{"error":"network_error","problem":"offline"}"#, "{\(Self.twoMacs)}",
+             "The sync service cannot be reached. Check your internet connection.", 2),
+            (404, #"{"error":"device_not_found"}"#, #"{"connected":true,"devices":[{"id":"a","label":"MacBook Pro"}]}"#, nil, 1),
+            (401, #"{"error":"remote_error","message":"Unauthorized"}"#, gone, nil, 0),
+        ]
+        for (code, answer, after, message, left) in cases {
+            let calls = CallRecorder()
+            let client = client(calls) { path, _ in
+                if path.hasSuffix("/remove") { return (code, answer) }
+                return (200, calls.values.contains { $0.contains("/remove") } ? after : "{\(Self.twoMacs)}")
+            }
+            await client.refreshStatus()
+            await client.removeDevice(client.status.devices[1])
+            XCTAssertEqual(client.errorMessage, message.map { tr($0) })
+            XCTAssertEqual(client.status.devices.count, left)
+            XCTAssertEqual(client.status.signedOut, code == 401)
+            XCTAssertFalse(client.isMutating)
+        }
+    }
+
+    func testARemovedMacSaysSoAtTheFirstLook() async {
+        let calls = CallRecorder()
+        let client = client(calls) { path, _ in
+            path.hasSuffix("/refresh") ? (401, #"{"error":"remote_error","message":"Unauthorized"}"#)
+                : (200, #"{"connected":false,"signInExpired":true,"signedOut":true,"lastError":"Unauthorized"}"#)
+        }
+        await client.catchUp()
+        XCTAssertTrue(client.status.signedOut)
+        XCTAssertNil(client.errorMessage)
+    }
+
+    func testThePageFollowsALongUploadAndNoticesItsEnd() async {
+        let calls = CallRecorder()
+        let client = client(calls) { _, _ in
+            switch calls.values.count {
+            case 1: (200, "{\(Self.twoMacs)}")
+            case 2, 3: (200, "{\(Self.twoMacs),\"upload\":{\"doneDays\":12,\"totalDays\":31}}")
+            case 4: (200, "{\(Self.twoMacs),\"lastSyncAt\":\"2027-01-01T01:00:00Z\"}")
+            default: (200, #"{"connected":false,"signInExpired":true,"signedOut":true}"#)
+            }
+        }
+        await client.refreshStatus()
+        XCTAssertNil(client.status.upload)
+        var seen: [String] = []
+        let sink = client.$status.sink { status in
+            let word = status.signedOut ? "signed out" : status.upload?.text ?? status.lastSyncedAt ?? "nothing"
+            if seen.last != word { seen.append(word) }
+        }
+        let watching = Task { await client.watch(every: .milliseconds(5)) }
+        for _ in 0..<200 where !client.status.signedOut { try? await Task.sleep(for: .milliseconds(10)) }
+        watching.cancel()
+        await watching.value
+        sink.cancel()
+        XCTAssertEqual(seen, ["nothing", tr("Uploading your history · %d of %d days", 12, 31), "2027-01-01T01:00:00Z", "signed out"])
+    }
+
     // The collector gives the service 15 seconds to answer and then 60 for the
     // first download. Giving up earlier would take a finished sign-in for a
     // failed one, and hand the network mode back.

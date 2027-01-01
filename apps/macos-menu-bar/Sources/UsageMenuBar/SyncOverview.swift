@@ -122,6 +122,7 @@ struct AllDevicesLine: View {
 // A session ends after 90 days without a sync, or when this Mac is removed on
 // another. The other Macs' rings go with it.
 struct SignInExpiredBanner: View {
+    let signedOut: Bool
     let signIn: () -> Void
     let dismiss: () -> Void
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
@@ -134,9 +135,10 @@ struct SignInExpiredBanner: View {
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tr("Your BurnRings sign-in has expired"))
+                Text(signedOut ? tr("This Mac was signed out on another computer") : tr("Your BurnRings sign-in has expired"))
                     .font(.system(size: 12.5, weight: .semibold))
-                Text(tr("The rings and usage of your other Macs are back as soon as you sign in again."))
+                Text(signedOut ? tr("Nothing syncs until you sign in again.")
+                     : tr("The rings and usage of your other Macs are back as soon as you sign in again."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

@@ -178,7 +178,7 @@ codex-reset.com 的核对公告，以及未来 24／48 小时的历史基线概�
 | 来源 | 每个来源读什么、怎么读、现在是否正常 |
 
 在两台 Mac 的「同步与隐私」里点**连接账号…**，登录同一个 BurnRings 账号即可。用 GitHub 或 Google 授权后，浏览器会自动回到应用。
-之后每日 Token 统计、剩余额度和预付余额自动同步，两边都能看到对方的圆环，总览里的**所有设备合计**给出两台一共的今日和本月用量。关闭**多设备同步**即可暂停这台 Mac。打开登录窗口本身不会改动任何设置；在其他网络模式下，按下登录按钮才会切换到「云端同步」，没有登录成功就恢复原来的模式。从菜单栏弹窗登录时，会在主窗口里打开。首次下载后，如果服务端支持增量同步，Mac 只更新有变化的日期和额度小时记录。
+之后每日 Token 统计、剩余额度和预付余额自动同步，两边都能看到对方的圆环，总览里的**所有设备合计**给出两台一共的今日和本月用量。关闭**多设备同步**即可暂停这台 Mac。电脑丢失或卖掉后，可以在**已关联设备**里[移除它](../../docs/cloud-sync.md#remove-a-computer)，让它退出登录。打开登录窗口本身不会改动任何设置；在其他网络模式下，按下登录按钮才会切换到「云端同步」，没有登录成功就恢复原来的模式。从菜单栏弹窗登录时，会在主窗口里打开。首次下载后，如果服务端支持增量同步，Mac 只更新有变化的日期和额度小时记录。
 保持应用运行即可，无需打开 BurnBoard 或勾选本机历史留存。用旧版本连接的设备[保留原设置](../../docs/cloud-sync.md#computers-connected-before-this-version)。
 每台设备各自读取本机来源，保留各自的账号凭据和设置，
 无需互相复制。两台 Mac 共用的套餐只显示[一张卡片](../../docs/cloud-sync.md#what-the-cards-mean)，并采用较新的读数。
@@ -371,7 +371,7 @@ node scripts/capture-menu-bar-preview.mjs
 | 参数 | 作用 |
 | --- | --- |
 | `--demo-page settings` | 可打开 `overview`、`tokens`、`history`、`resets`、`prepaid`、`settings`、`general`、`display`、`sync`、`sources`、`onboarding`、`inspector`、`connect` 或来源 id 对应的页面。无效名称会提示并以退出码 2 结束。BurnBoard 依赖采集器，没有离线演示页 |
-| `--demo-sync connected` | 与 `--demo-page sync` 一起用，把账号部分画成 `connected`（已连接）、`paused`（已暂停）、`offer`（询问是否同步额度）或 `expired`（登录过期）。再加上 `-onboarding.mode.v1 cloudSync`，总览会显示另一台 Mac 的卡片和两台的合计，或登录过期的提示。与 `--demo-page connect` 一起用时，`waiting` 画出等待浏览器授权的登录窗口 |
+| `--demo-sync connected` | 与 `--demo-page sync` 一起用，把账号部分画成 `connected`（已连接）、`paused`（已暂停）、`uploading`（首次上传较长）、`offer`（询问是否同步额度）、`expired`（登录过期）或 `removed`（在另一台电脑上被退出登录）。`removing` 画出移除另一台 Mac 前的确认框。再加上 `-onboarding.mode.v1 cloudSync`，总览会显示另一台 Mac 的卡片和所有设备的合计，或登录失效的提示。与 `--demo-page connect` 一起用时，`waiting` 画出等待浏览器授权的登录窗口 |
 | `--demo-updates` | 为 Claude Code 和 OpenCode 标出一个新版本 |
 | `--demo-reset-feed` | 在演示模式中为**重置日历**和配额环注入模拟的公共重置公告与预测数据，不发起网络请求 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |
