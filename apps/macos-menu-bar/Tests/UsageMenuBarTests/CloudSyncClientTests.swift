@@ -341,6 +341,23 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(paused.staysPaused)
     }
 
+    // The collector gives the service 15 seconds to answer and then 60 for the
+    // first download. Giving up earlier would take a finished sign-in for a
+    // failed one, and hand the network mode back.
+    func testSigningInWithACodeWaitsForTheFirstDownload() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            calls.record("\(request.url!.lastPathComponent) \(request.timeoutInterval > 75)")
+            return (Data(#"{"connected":true,"handle":"A"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.link(handle: "A", recoveryCode: "synthetic", deviceName: "Mac mini")
+        await client.exchangeGitHub(handoffCode: "synthetic", deviceName: "Mac mini")
+        await client.exchangeGoogle(handoffCode: "synthetic", deviceName: "Mac mini")
+        await client.verifyEmailOtp(email: "person@example.com", code: "123456", deviceName: "Mac mini")
+        XCTAssertEqual(calls.values, ["link true", "exchange true", "exchange true", "verify true"])
+    }
+
     func testKnownSyncTroubleIsSaidInTheAppsOwnWords() async {
         let sentences = [
             "offline": "The sync service cannot be reached. Check your internet connection.",

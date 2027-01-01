@@ -1117,7 +1117,13 @@ final class CloudSyncClient: ObservableObject {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         // The first sync can span multiple minute-long server rate windows.
         // Allow the collector to finish the batches and return the actual result.
-        request.timeoutInterval = ["/api/cloud-sync/sync", "/api/cloud-sync/replace"].contains(path) ? 600 : 15
+        // Signing in with a code is answered after the first download.
+        request.timeoutInterval = switch path {
+        case "/api/cloud-sync/sync", "/api/cloud-sync/replace": 600
+        case "/api/cloud-sync/link", "/api/cloud-sync/email/verify",
+             "/api/cloud-sync/github/exchange", "/api/cloud-sync/google/exchange": 90
+        default: 15
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")
         request.httpBody = try JSONEncoder().encode(body)
