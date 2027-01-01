@@ -154,6 +154,8 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
     reading = await withPassiveLogs(adapter, reading, env, now, extraAccount, accountEnv).catch(() => reading);
   }
   if (includePlan && reading) reading = { ...reading, plan: await claudePlanName(accountEnv) };
+  // Only the tool itself brings a newer one, so its age is no fault.
+  if (method === "passive" && reading) reading = { ...reading, passive: true };
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   const fresh = readAt <= now && now - readAt <= ttl;

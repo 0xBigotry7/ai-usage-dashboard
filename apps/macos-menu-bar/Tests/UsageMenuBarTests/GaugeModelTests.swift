@@ -32,6 +32,16 @@ final class GaugeModelTests: XCTestCase {
         XCTAssertEqual(decoded.pools[0].rings[0].remainingPercent, 63.7, accuracy: 0.001)
     }
 
+    // "At the alert line" puts it after the plan's name: "Claude Code Fable this week at 63% used".
+    func testAModelKeepsItsCapitalInASentence() {
+        let all = ring("weekly", tag: "Wk", used: 41)
+        let fable = GaugeRing(id: "claude-fable:weekly", source: "claude-fable", windowId: "weekly", scope: "Fable", caption: "Fable this week",
+                              tag: "Fable", long: "Fable weekly", durationSeconds: 604_800, usedPercent: 63, resetsAt: nil, resetDate: nil)
+        let plan = gauge([[all, fable]], views: ["concentric"], defaultView: "concentric")
+        XCTAssertEqual(gaugeCaptionInSentence(plan, pool: 0, ring: all), "this week")
+        XCTAssertEqual(gaugeCaptionInSentence(plan, pool: 0, ring: fable), "Fable this week")
+    }
+
     func testStoredArrangementIsUsedOnlyWhileTheCardOffersIt() {
         let two = gauge([[ring("a", tag: "Wk", used: 10), ring("b", tag: "5h", used: 20)]], views: ["concentric", "inside"], defaultView: "inside")
         XCTAssertEqual(gaugeArrangement(two, stored: nil), .inside)

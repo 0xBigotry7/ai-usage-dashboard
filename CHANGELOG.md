@@ -118,6 +118,28 @@ the version links below resolve once their tags are pushed.
   signed in or was removed show within about two minutes. It took up to fifteen.
 - Overview no longer falls back from **All devices** to this Mac's own figures
   for a minute when two parts of the app ask for the costs at once.
+- NextReset lists a limit whose reading is old too, as Overview does. Claude was
+  missing there until Claude Code had replied once.
+- A first start no longer says "1 needs attention" when nothing is wrong.
+  BurnRings doesn't ask Claude Code by itself, and can't ask Kimi Code once its
+  sign-in has run out, so their figures grow old. Clock and hint are grey then,
+  also in the menu bar, the notch, the widget and on the web page.
+- `install.sh` goes on where the line broke, or starts that file again where the
+  server can't. One break during a download ended it, with the words that
+  BurnRings was not installed, even when the app was in place and only its
+  Node.js was missing.
+- `install.sh` as an update leaves the copy that is still running alone and says
+  to quit it and open BurnRings again. It brought that older copy to the front
+  and said that BurnRings is open.
+- `install.sh --uninstall --purge` waits for the collector. That could write
+  figures into the folder just after it was removed. The script now also says
+  when the app's line stays in Claude Code's settings.
+- An update asked for from a copy that was never moved out of Downloads says to
+  quit BurnRings and move it to Applications first. It named a hidden folder and
+  sent people to download the app again, which doesn't help.
+- The network mode of the first start has one name in every language. Its button
+  under **Sync & Privacy** had another one in Chinese, Japanese, Korean and
+  Arabic.
 - An upload the network cut off goes on with the first contact after it. The
   page said "Last synced" while the rest waited for up to fifteen minutes.
 - Opened right after launch, Sync & Privacy said that Cloud Sync is not

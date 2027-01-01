@@ -167,6 +167,7 @@ func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -
             }
             func lastRead(hoursAgo hours: Double, _ message: String) {
                 provider["sourceKind"] = "local_cache"
+                provider["passive"] = true
                 provider["updatedAt"] = iso.string(from: now.addingTimeInterval(-hours * 3_600))
                 provider["message"] = message
             }

@@ -373,6 +373,7 @@ export async function collectKimiUsage(env = process.env, { extraAccount = false
         plan: "Kimi Code",
         source: "Local usage snapshot",
         sourceKind: "local_cache",
+        passive: true,
         host: hostname(),
         updatedAt: last.updatedAt,
         windows: last.windows,

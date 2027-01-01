@@ -265,7 +265,7 @@ export async function collectClaudeCodeUsage(env = process.env) {
 // the account's plan usage, never by the status line.
 export function fableFromClaude(card) {
   const fable = card[FABLE_READING];
-  return fable ? [{ ...fable, plan: fable.plan ?? card.plan ?? null }] : [];
+  return fable ? [{ ...fable, plan: fable.plan ?? card.plan ?? null, ...(card.passive ? { passive: true } : {}) }] : [];
 }
 
 export async function collectClaudeFableUsage(env = process.env) {

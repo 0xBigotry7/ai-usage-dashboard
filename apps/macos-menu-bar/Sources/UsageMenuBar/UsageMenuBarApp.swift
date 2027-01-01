@@ -140,6 +140,8 @@ struct UsageProvider: Decodable, Identifiable {
     let accountAlias: String?
     let attentionAfterSeconds: Double?
     let historyOnly: Bool?
+    // Nobody here asks for this reading; its own tool brings the next one.
+    let passive: Bool?
     let syncedCost: LossyDecodable<SyncedCost>?
 
     // A local card name is never part of the wire format.
@@ -147,7 +149,7 @@ struct UsageProvider: Decodable, Identifiable {
         case id, name, shortName, accent, state, billing, plan, sourceKind, source, updatedAt
         case windows, balance, spend, usageDetails, readings, message, tokenUsage, tokenEstimates
         case gauge, mergedInto, sourceName, accountNumber, accountAlias, attentionAfterSeconds
-        case historyOnly, syncedCost
+        case historyOnly, passive, syncedCost
     }
 
     var lastObservation: Bool { isStale || olderReading }
@@ -209,8 +211,9 @@ struct UsageProvider: Decodable, Identifiable {
         state != "ready" || isStale(at: now)
     }
 
-    // A reading that is still on its way is missing, but nothing to act on.
-    var needsAttention: Bool { isDegraded && !isAwaited }
+    // A reading that is still on its way is missing, but nothing to act on. Nor
+    // is the age of one that only its own tool can renew.
+    var needsAttention: Bool { isDegraded && !isAwaited && !(state == "ready" && passive == true) }
 
     var effectiveTokenEstimates: [TokenEstimate] {
         if let tokenEstimates, !tokenEstimates.isEmpty {
@@ -4246,7 +4249,7 @@ struct ProviderRow: View {
                     .foregroundStyle(
                         provider.isAwaited ? Color.secondary
                             : provider.state != "ready" ? Color.red
-                            : provider.isStale ? Color.orange : Color.secondary
+                            : provider.needsAttention ? Color.orange : Color.secondary
                     )
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -4333,7 +4336,7 @@ struct ProviderRow: View {
                         .font(.system(size: 8))
                         .foregroundStyle(
                             provider.state != "ready" ? Color.red
-                                : provider.isStale ? Color.orange : Color.secondary
+                                : provider.needsAttention ? Color.orange : Color.secondary
                         )
                 }
             }
@@ -4749,11 +4752,12 @@ func localDateTime(_ date: Date) -> String {
     }
 }
 
-// The dot on a card: red can't be read, orange is old, green is current.
+// The dot on a card: red can't be read, orange is old, green is current. Grey is
+// on its way, or old with nothing wrong.
 func providerHealthColor(_ provider: UsageProvider) -> Color {
     if provider.isAwaited { return .secondary }
     if provider.state != "ready" { return .red }
-    if provider.isStale { return .orange }
+    if provider.needsAttention { return .orange }
     if provider.lastObservation { return .secondary }
     return .green
 }
@@ -6227,7 +6231,8 @@ func menuBarImage(_ plans: [UsageProvider]) -> NSImage {
         }
         x += 22
         let color: NSColor = provider.isAwaited ? .secondaryLabelColor
-            : provider.state != "ready" ? .systemRed : provider.isStale ? .systemOrange : .labelColor
+            : provider.state != "ready" ? .systemRed : provider.needsAttention ? .systemOrange
+            : provider.isStale ? .secondaryLabelColor : .labelColor
         (value as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: color])
         x += (value as NSString).size(withAttributes: [.font: font]).width + 10
     }

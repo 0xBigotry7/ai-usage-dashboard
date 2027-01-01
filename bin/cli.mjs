@@ -506,9 +506,8 @@ function runMenubar() {
     process.exit(1);
   }
   console.log(
-    "The app is open. Check Settings › Sources for detected logs and quotas. " +
-      "Enable menu bar icons under Settings › Display. To allow provider queries, " +
-      "select a network mode with live feeds under Settings › Sync & Privacy, then enable Allow provider queries.",
+    "The app is open and reads the quotas of the tools signed in on this Mac. " +
+      "Settings › Sources lists them all. Menu bar icons are under Settings › Display.",
   );
 }
 

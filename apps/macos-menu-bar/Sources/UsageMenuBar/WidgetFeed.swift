@@ -62,6 +62,8 @@ struct WidgetPool: Decodable, Identifiable, Equatable {
     var staleAt: String?
     var readAt: String?
     var limits: [WidgetLimit]?
+    // Nobody here asks for this reading; its own tool brings the next one.
+    var passive: Bool?
 
     var expiry: Date? { widgetReset(reset, dayOnly: dayOnly) }
     var staleDate: Date? { UsageTimestamp.parse(staleAt) }
@@ -210,13 +212,15 @@ struct WidgetReading {
             // plan. Its own reading is what the words go by.
             return WidgetHeading(words: first.pace.sentences(about: first.pool.name, part: first.lead.part) + [first.pace.line],
                                  marked: first.state.marked, old: first.stale,
-                                 time: first.stale ? first.pool.readDate ?? (offline ? answered : nil) : answered)
+                                 time: first.stale ? first.pool.readDate ?? (offline ? answered : nil) : answered,
+                                 passive: first.pool.passive == true)
         }
         // The collector's answer dates the list only while it is away. An
         // answer of just now can be all old readings, and then they do.
         if offline || plans.allSatisfy(\.stale) {
             return WidgetHeading(words: [tr("Last reading")], old: true,
-                                 time: offline ? answered : plans.compactMap(\.pool.readDate).max())
+                                 time: offline ? answered : plans.compactMap(\.pool.readDate).max(),
+                                 passive: plans.allSatisfy { $0.pool.passive == true })
         }
         let calm = plans.allSatisfy { !$0.stale && $0.state == .steady }
         return WidgetHeading(words: [calm ? tr("All on pace") : tr("Quota remaining")], old: false, time: answered)
@@ -232,6 +236,8 @@ struct WidgetHeading: Equatable {
     // old one gives its age beside them, any other the time of day.
     let old: Bool
     let time: Date?
+    // Whether nobody here asks for that reading. Then its age is no warning.
+    var passive = false
 }
 
 // What a plan has to say, in words.
@@ -285,12 +291,13 @@ extension WidgetReading {
         else { self.init(offline: true, date: now) }
     }
 
-    // An answer kept from earlier is old whatever its plans say.
+    // An answer kept from earlier is old whatever its plans say, and never calm:
+    // the collector is away.
     init(_ snapshot: WidgetSnapshot, answered: Date?, offline: Bool = false, now: Date = Date()) {
         self.init(enabled: snapshot.enabled, offline: offline, starting: snapshot.initializing == true, date: now, answered: answered,
                   pools: snapshot.pools.map { pool in
                       var pool = pool
-                      if offline { pool.stale = true }
+                      if offline { (pool.stale, pool.passive) = (true, nil) }
                       return pool
                   },
                   connected: snapshot.plans, balances: snapshot.balances ?? [])

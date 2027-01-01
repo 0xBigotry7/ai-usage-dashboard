@@ -31,3 +31,18 @@ test("Mac translation tables cover literal tr calls and agree on their keys", as
     assert.deepEqual(keys, reference, language);
   }
 });
+
+// The mode's button under Sync & Privacy is short. The sentences beside it, such
+// as "Signing in changes the network mode from ...", have its whole name.
+test("the button of the starting mode is part of the mode's name in every language", async () => {
+  const words = (table, key) => table.match(new RegExp(`^\\s*"${key.replace("+", "\\+")}": "(.*)",?$`, "m"))?.[1];
+  const tables = [...(await swift("Translations.swift")).matchAll(/^let (\w+)Words: \[String: String\] = \[([\s\S]*?)^\]/gm)];
+  assert.equal(tables.length, 7);
+  for (const [, language, table] of tables) {
+    const button = words(table, "Live Feeds");
+    const name = words(table, "Local + Live Feeds");
+    assert.ok(button && name?.endsWith(button), `${language}: the button says "${button}", the mode is called "${name}"`);
+  }
+  const chinese = await readFile(new URL("../README.zh-CN.md", import.meta.url), "utf8");
+  assert.ok(chinese.includes(words(tables[0][2], "Local + Live Feeds")), "the Chinese README calls the mode something else");
+});

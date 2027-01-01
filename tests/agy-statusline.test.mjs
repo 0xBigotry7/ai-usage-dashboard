@@ -114,8 +114,9 @@ test("the installed command feeds Passive and Hybrid without a vendor executable
   const never = () => assert.fail("unexpected account query");
   const adapter = { id: "antigravity" };
   const fresh = Date.parse(card.updatedAt) + 1000;
+  // The same card, but for the mark that only Passive has: nobody asks here.
   const [hybrid] = await collectByMethod(adapter, "hybrid", env, never, fresh);
-  assert.deepEqual(hybrid, card);
+  assert.deepEqual({ ...hybrid, passive: true }, card);
   const [extra] = await collectByMethod(adapter, "passive", env, never, fresh, true);
   assert.equal(extra.state, "needs_configuration");
   const [missing] = await collectByMethod(adapter, "passive",

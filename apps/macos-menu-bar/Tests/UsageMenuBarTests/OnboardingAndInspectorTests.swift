@@ -184,6 +184,35 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertEqual(providerHealthColor(broken), .red)
     }
 
+    // Claude Code hands over its figures while it is used. Between two uses
+    // they grow old, and there is nothing to repair.
+    func testAnOldReadingThatNobodyAsksForIsNoFault() throws {
+        let read = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3 * 3_600))
+        func card(_ mark: String, state: String = "ready") throws -> UsageProvider {
+            try JSONDecoder().decode(UsageProvider.self, from: Data("""
+            {"id":"claude","name":"Claude Code","shortName":"CL","accent":"#d97757","state":"\(state)","updatedAt":"\(read)",
+             "sourceKind":"local_cache","windows":[{"id":"weekly","label":"Weekly","durationSeconds":604800,"usedPercent":41}]\(mark)}
+            """.utf8))
+        }
+        let calm = try card(#","passive":true"#)
+        XCTAssertTrue(calm.isStale, "it keeps its clock and its pale ring")
+        XCTAssertFalse(calm.needsAttention)
+        XCTAssertEqual(CollectorHealth.attention([calm]), 0)
+        XCTAssertEqual(providerHealthColor(calm), .secondary)
+        // Where BurnRings asks by itself, nobody has answered for that long.
+        for mark in ["", #","passive":false"#] {
+            let old = try card(mark)
+            XCTAssertEqual(CollectorHealth.attention([old]), 1)
+            XCTAssertEqual(providerHealthColor(old), .orange)
+        }
+        // A fault is one, whoever brings the figures.
+        for state in ["auth_error", "error"] {
+            let broken = try card(#","passive":true"#, state: state)
+            XCTAssertEqual(CollectorHealth.attention([broken]), 1, state)
+            XCTAssertEqual(providerHealthColor(broken), .red, state)
+        }
+    }
+
     func testDemoPlaceSupportsOnboardingAndInspectorPages() {
         let onboarding = DemoPlace("onboarding", plans: ["claude"], prepaid: ["deepseek"])
         XCTAssertEqual(onboarding?.page, .onboarding)

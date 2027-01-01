@@ -23,6 +23,7 @@ import {
   isRelayed,
   describeTrend,
   lookupReset,
+  needsAttention,
   providerHealth,
   providerRisk,
   providerStateLabel,
@@ -73,6 +74,9 @@ export const ProviderCard = memo(function ProviderCard({
   const peakWindow = getPeakWindow(provider, now);
   // Only a ready source can be stale; a failed one says why it failed.
   const stale = providerHealth(provider, now) === "stale";
+  // Old although somebody asks. Any other old card is only dimmed: there is
+  // nothing to repair.
+  const overdue = stale && needsAttention(provider, now);
   const isManual = provider.sourceKind === "manual";
   const logsOnly = provider.sourceKind === "session_logs" && !provider.windows.length;
   const device = isRelayed(provider) && provider.sourceName ? provider.accountAlias : null;
@@ -140,7 +144,7 @@ export const ProviderCard = memo(function ProviderCard({
 
   return (
     <article
-      className={`provider-card provider-card--${provider.id} provider-card--risk-${risk} ${stale ? "provider-card--stale" : ""}`}
+      className={`provider-card provider-card--${provider.id} provider-card--risk-${risk} ${stale ? "provider-card--stale" : ""} ${overdue ? "provider-card--overdue" : ""}`}
       aria-label={provider.name}
       data-provider={provider.id}
       style={{ "--provider-accent": brandAccent(provider) } as React.CSSProperties}
@@ -154,7 +158,7 @@ export const ProviderCard = memo(function ProviderCard({
           </div>
         </div>
         <span
-          className={`state-pill state-pill--${isWaiting ? "waiting" : provider.state} state-pill--risk-${risk} ${stale ? "state-pill--stale" : ""}`}
+          className={`state-pill state-pill--${isWaiting || (stale && !overdue) ? "waiting" : provider.state} state-pill--risk-${risk} ${overdue ? "state-pill--stale" : ""}`}
           title={pillLabel}
         >
           <i />

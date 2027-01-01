@@ -411,6 +411,11 @@ enum UpdateFailure: Error, Equatable {
         case .rateLimited: return tr("GitHub rate limit reached. Try again in a few minutes.")
         case .untrustedSource: return tr("This update points to an untrusted address, so it wasn't downloaded.")
         case .serverError(let code): return tr("GitHub returned status %d. Try again later.", code)
+        // macOS runs an app that is still where the browser put it from a
+        // hidden copy, which can't be changed. Opening the moved app only
+        // brings that copy forward, so it has to quit first.
+        case .readOnly(let folder) where folder.contains("/AppTranslocation/"):
+            return tr("Quit BurnRings, move it to the Applications folder and open it there. Then it can update itself.")
         case .readOnly(let folder): return tr("Can't replace the app in %@. Download the new version from the release page.", folder)
         }
     }

@@ -505,7 +505,7 @@ test("provider refresh coordinator keeps last-good data through two failed cycle
     name: "Synthetic AI",
     collect: async () => {
       calls += 1;
-      if (calls === 1) return syntheticProvider();
+      if (calls === 1) return { ...syntheticProvider(), passive: true };
       return syntheticProvider({
         state: "error",
         updatedAt: new Date(now).toISOString(),
@@ -527,6 +527,8 @@ test("provider refresh coordinator keeps last-good data through two failed cycle
   assert.equal(firstFailure[0].windows[0].usedPercent, 42);
   assert.equal(firstFailure[0].tokenUsage.totalTokens, 4_200_000);
   assert.match(firstFailure[0].message, /Stale data · retrying/);
+  // Nobody had to ask for the first one. Now somebody did, in vain.
+  assert.deepEqual([initial[0].passive, firstFailure[0].passive], [true, undefined]);
   assert.equal(duringBackoff[0], firstFailure[0]);
   assert.equal(secondFailure[0].state, "ready");
   assert.equal(calls, 5);

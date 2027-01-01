@@ -102,13 +102,15 @@ test("widget follows the shared staleness rule for old readings and manual snaps
     pool("codex", hoursAgo(0.1)),
     pool("grok", hoursAgo(0.5)),
     pool("claude", hoursAgo(0.5)),
-    pool("claude-fable", hoursAgo(2)),
+    pool("claude-fable", hoursAgo(2), { passive: true }),
     pool("manual-open", hoursAgo(30), { sourceKind: "manual", windows: dayOnly("2030-01-03") }),
     pool("manual-ended", hoursAgo(30), { sourceKind: "manual", windows: dayOnly("2030-01-02") }),
   ] }, true, now);
   assert.deepEqual(Object.fromEntries(pools.map(({ id, stale }) => [id, stale])), {
     codex: false, claude: false, "manual-open": false, grok: true, "claude-fable": true,
   });
+  // Old as well, but nobody asks for it, and the widget is told so.
+  assert.deepEqual(pools.filter((pool) => pool.passive).map((pool) => pool.id), ["claude-fable"]);
   const staleAt = Object.fromEntries(pools.map((pool) => [pool.id, pool.staleAt]));
   assert.equal(staleAt.claude, new Date(now + 15 * 60_000).toISOString());
   assert.equal(staleAt["manual-open"], new Date("2030-01-04T00:00:00").toISOString());

@@ -79,6 +79,18 @@ struct UpcomingReset: Identifiable {
     let window: UsageWindow
     let date: Date
     var id: String { "\(provider.id)/\(window.id)" }
+
+    // An old reading counts until the reset, as on its card and in Overview.
+    // An account that is signed out or broken shows no limits there either.
+    static func all(of providers: [UsageProvider], at now: Date) -> [UpcomingReset] {
+        let all = providers.filter { $0.state == "ready" && !$0.isPrepaid }.flatMap { provider in
+            provider.windows.compactMap { window -> UpcomingReset? in
+                guard let date = parseISO8601(window.resetsAt), date > now, window.usedPercent != nil else { return nil }
+                return UpcomingReset(provider: provider, window: window, date: date)
+            }
+        }
+        return all.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+    }
 }
 
 func meterName(_ id: String, label: String? = nil) -> String {
@@ -190,13 +202,7 @@ struct ResetCalendarPage: View {
     }
 
     private func accountTimes(_ now: Date) -> [UpcomingReset] {
-        guard !store.collectionStopped else { return [] }
-        return store.presentedProviders.filter { !$0.isDegraded && !$0.isPrepaid }.flatMap { provider in
-            provider.windows.compactMap { window -> UpcomingReset? in
-                guard let date = parseISO8601(window.resetsAt), date > now, window.usedPercent != nil else { return nil }
-                return UpcomingReset(provider: provider, window: window, date: date)
-            }
-        }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+        store.collectionStopped ? [] : UpcomingReset.all(of: store.presentedProviders, at: now)
     }
 
     private func upcoming(_ items: [UpcomingReset], now: Date) -> some View {

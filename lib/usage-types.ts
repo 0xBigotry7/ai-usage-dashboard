@@ -101,6 +101,8 @@ export type Provider = {
   accountAlias?: string;
   historyOnly?: boolean;
   attentionAfterSeconds?: number;
+  /** Nobody here asks for this reading; its own tool brings the next one. */
+  passive?: boolean;
   /**
    * When the reading was taken, never when it was last polled or relayed.
    * Every client decides staleness from this, so a fallback or cached

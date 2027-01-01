@@ -64,11 +64,18 @@ is `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip`. It runs on a Mac with
 Apple silicon and macOS 14 or later. Node.js need not be installed: see
 [below](#nodejs). Building from source requires Node.js 22.19+.
 
-1. Unzip it and move the app to **Applications**.
+1. Unzip it and move the app to **Applications**. It is called BurnRings there.
 2. Open it. The app is not signed with an Apple developer certificate, so
-   macOS refuses the first time.
-3. Open **System Settings › Privacy & Security**, scroll down to the line that
-   names the app, and click **Open Anyway**. This is needed once.
+   macOS refuses the first time. Click **Done**. The blue button, **Move to
+   Trash**, would throw the app away.
+3. Open **System Settings › Privacy & Security** and scroll down to
+   **Security**, to the line that names BurnRings. Click **Open Anyway**.
+4. macOS asks once more. Click **Open Anyway** again, not the blue button, and
+   enter your Mac's password. The app opens.
+
+Get later versions [in the app](#updates). They open without these steps. macOS
+refuses each new copy from a browser again, and the app's widgets leave the
+desktop.
 
 `npx burnrings menubar` installs and opens the same app without that step.
 
@@ -87,6 +94,8 @@ fetch. It asks for no
 password and changes no `PATH` or shell profile. `--no-open` leaves the app
 closed. `--uninstall` removes the app and that Node.js, and `--uninstall
 --purge` also removes `~/.usage-hub`, the logs and the app's preferences.
+If BurnRings is running while the script updates it, quit it and open it again
+to use the new version.
 
 ### Node.js
 
@@ -139,6 +148,10 @@ it was spent so far:
 | Read 3 hours ago | The reading is too old to say. A number that was in order is grey. A low one stays red with its sign: until the reset there can only be less. |
 | Updates from a Claude Code terminal | The reading is old and **Keep it current** is on. |
 | Open /usage in Claude Code to update, or Open Kimi Code again to update | The same, for figures the tool saved itself. Their age is in the line below. |
+
+BurnRings doesn't ask Claude Code by itself, and can't ask Kimi Code once that
+sign-in has run out. When their figures are old, nothing is wrong: the line is
+grey, and **Collector** at the top still says "Collecting normally".
 
 Below it is what was used today. A plan in order has no status dot.
 

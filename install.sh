@@ -12,7 +12,7 @@
 #      there is none, downloads the official Node.js from nodejs.org, checks
 #      its SHA-256, and unpacks the one `node` program into ~/.usage-hub/node
 #      for this app alone.
-#   4. Opens the app.
+#   4. Opens the app, unless an older copy of it is still running.
 #
 # What it does not do: it never asks for a password, never writes outside the
 # two folders above, never changes PATH or a shell profile, and talks to
@@ -55,8 +55,9 @@ work=""
 stage=""
 
 say() { printf '%s\n' "$*"; }
+failed="BurnRings was not installed"
 fail() {
-  printf 'BurnRings was not installed: %s\n' "$*" >&2
+  printf '%s: %s\n' "$failed" "$*" >&2
   exit 1
 }
 cleanup() {
@@ -116,9 +117,22 @@ check_this_mac() {
     fail "the app needs macOS 14 or later; this Mac has macOS $macos."
 }
 
+# Goes on where the line broke, at most nine times; --retry leaves that case out.
 download() {
-  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-    --retry 2 --output "$2" "$1"
+  tries=0
+  until curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+    --retry 2 --continue-at - --output "$2" "$1"; do
+    case "$?" in
+      # 22: the server has answered, for example that there is no such file.
+      # 28: it can't be reached, and --retry has waited for it three times.
+      22 | 28) return 1 ;;
+      # 33: it only gives the whole file, so the next try starts from zero.
+      33) rm -f "$2" ;;
+    esac
+    [ "$tries" -lt 9 ] || return 1
+    tries=$((tries + 1))
+    sleep 1
+  done
 }
 
 sha256_of() {
@@ -135,6 +149,16 @@ app_version() {
 app_pids() {
   ps -A -ww -o pid= -o comm= | awk -v exe="$1/Contents/MacOS/$APP_EXECUTABLE" '
     { pid = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == exe) print pid }'
+}
+
+# The process ids of its collector: what ends with the words the app starts it
+# with, so not an editor that has the same file open. They reach awk through the
+# environment, because ps would find them on awk's own command line.
+collector_pids() {
+  ps -A -ww -o pid= -o args= |
+    WORDS=" --enable-source-maps $1/Contents/Resources/collector/server.mjs" awk '
+      { at = length($0) - length(ENVIRON["WORDS"])
+        if (at > 0 && substr($0, at + 1) == ENVIRON["WORDS"]) print $1 }'
 }
 
 latest_version() {
@@ -223,9 +247,6 @@ install_app() {
   rm -rf "$stage"
   stage=""
   say "Installed BurnRings $version in $folder."
-  if [ -n "$running" ]; then
-    say "The older copy is still running. Quit it and open BurnRings again to use $version."
-  fi
 }
 
 # Prints the version when $1 is a Node.js that can run the collector.
@@ -329,6 +350,7 @@ install_private_node() {
 }
 
 uninstall() {
+  failed="BurnRings was not removed"
   purge=$1
   removed=""
   if [ -n "${BURNRINGS_INSTALL_DIR:-}" ]; then
@@ -340,9 +362,15 @@ uninstall() {
     app="$folder/$APP_NAME"
     [ -e "$app" ] || [ -L "$app" ] || continue
     [ -w "$folder" ] || fail "$folder cannot be written by this user, so $app stays."
-    # Only a copy running from this very place is asked to stop.
-    for pid in $(app_pids "$app"); do
+    # Only a copy running from this very place is asked to stop. Its collector
+    # writes its cache as it ends, so nothing is deleted before that.
+    for pid in $(app_pids "$app") $(collector_pids "$app"); do
       kill "$pid" 2>/dev/null || true
+    done
+    waited=0
+    while [ "$waited" -lt 50 ] && [ -n "$(app_pids "$app")$(collector_pids "$app")" ]; do
+      sleep 0.1
+      waited=$((waited + 1))
     done
     rm -rf "$app"
     removed=yes
@@ -360,6 +388,12 @@ uninstall() {
     say "Removed settings and history in $data, the logs and the app's preferences."
   elif [ -d "$data" ]; then
     say "Settings and history stay in $data. To remove them too: --uninstall --purge"
+  fi
+  # The app adds this entry by itself, and only its own Undo takes it out.
+  claude="$home/.claude/settings.json"
+  if grep -qs '/\.usage-hub/claude-statusline\.sh' "$claude"; then
+    say "One entry of BurnRings stays in $claude: statusLine."
+    say "A status line of your own in it still works. Without one, you can delete it."
   fi
 }
 
@@ -401,6 +435,7 @@ main() {
   folder=$(choose_app_folder)
   app="$folder/$APP_NAME"
   installed=$(app_version "$app")
+  running=""
   if [ -n "$installed" ] && version_at_least "$installed" "$version"; then
     say "BurnRings $installed is already in $folder."
   else
@@ -413,6 +448,7 @@ main() {
   if find_node; then
     say "BurnRings will use the Node.js $node_version at $node_path."
   else
+    failed="BurnRings is in $folder, but the Node.js it needs is missing"
     install_private_node
     if version_at_least "$LAST_WITHOUT_PRIVATE_NODE" "$installed"; then
       say "Note: BurnRings $installed does not look there yet. It will say that Node.js is missing"
@@ -420,7 +456,10 @@ main() {
     fi
   fi
 
-  if [ "$open_app" = "yes" ]; then
+  if [ -n "$running" ]; then
+    # Opened now, it would only bring the older copy to the front.
+    say "An older copy is still running: quit BurnRings and open it again to use $installed."
+  elif [ "$open_app" = "yes" ]; then
     /usr/bin/open "$app"
     say "BurnRings is open. Its window lists the accounts it found on this Mac."
   else

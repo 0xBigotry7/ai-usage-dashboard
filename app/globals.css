@@ -1543,8 +1543,11 @@ kbd {
 }
 
 .provider-card--stale {
-  border-color: rgba(244, 202, 113, 0.24);
   filter: saturate(0.72);
+}
+
+.provider-card--overdue {
+  border-color: rgba(244, 202, 113, 0.24);
 }
 
 .provider-card--risk-warning::before {

@@ -105,7 +105,7 @@ export const DisplayProviderTile = memo(function DisplayProviderTile({
     health === "unavailable"
       ? ["UNAVAILABLE", "danger"]
       : health === "stale"
-        ? ["STALE", "warning"]
+        ? ["STALE", provider.passive ? "manual" : "warning"]
         : unreachable
           ? ["LAST KNOWN", "warning"]
           : risk !== "normal" && peakWindow
