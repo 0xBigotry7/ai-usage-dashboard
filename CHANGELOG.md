@@ -26,6 +26,12 @@ the version links below resolve once their tags are pushed.
   A sign-in made at kimi.ai is read too, and sent to kimi.ai only.
 - A source without a reading yet has a card with an empty ring. It says whether
   the first reading is under way or a tool has to be opened once.
+- A second or third Claude Code, Codex or Grok account can be added in the Mac
+  app: **Add source** lists them under **Another account**, and a source's
+  details have **Add account…**. The app gives the account a folder and shows
+  the command that signs in to it, or takes a folder that is signed in already.
+  Accounts can be removed there too. Until now this took editing
+  `desktop-connections.json` by hand.
 - The OpenCode Go card needs no key with OpenCode 2. Where OpenCode is signed
   in to an account with the plan, it reports the 5-hour, weekly and monthly
   limits itself and the card appears on its own. A key that was entered is used
