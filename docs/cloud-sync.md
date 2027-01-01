@@ -79,7 +79,7 @@ apply. The first download and recovery still need room for a full snapshot.
 
 ### First sync on a busy device
 
-A large backlog may take several minutes. Leave BurnRings running. The
+A large backlog may take a few minutes. Leave BurnRings running. The
 collector sends up to 400 daily counters at a time. If the service asks it
 to wait, it retries the rejected request up to twice and rechecks the
 source settings before resending a batch. After a recorded sync failure,
@@ -245,10 +245,11 @@ Enable email sign-in by configuring Resend or a custom mailer webhook on the Wor
 
 See [cost monitoring](cloud-costs.md) for a read-only usage and growth check.
 The existing rate-limit binding covers sync, sign-in and circle requests.
-After authentication, each device has one budget and its account has two.
-Before authentication a shared network has up to four sync budgets per
-interval, separate from sign-in and circles. Invalid sessions share a
-failure budget. The example uses 30 requests per 60 seconds per budget.
+The example sets one budget to 30 requests per 60 seconds. Sign-in and
+circles share one budget per network, and each email address has one more.
+A signed-in device has four budgets, so 120 sync requests a minute, its
+account has eight and a network has sixteen. Invalid sessions share one failure
+budget, and each costs as much of the network's budget as four valid ones.
 
 Sessions that end after 90 days without use need no migration. Once the
 Worker is deployed, a session that is still valid gets its new end with its
