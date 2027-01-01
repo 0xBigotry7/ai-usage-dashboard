@@ -327,6 +327,33 @@ test('two readers at once both get the total of all computers', async () => {
   assert.equal((await read.allDevices(combined, now + 1))?.month.totalTokens, 5300);
 });
 
+test('a reader that is done first gets the total while another one is still reading', async () => {
+  const { combined, env } = await fixture([remote({ total: 5000 })]);
+  const scans = [];
+  const read = createMonthReader((source, env, at, history, { onUsage }) => new Promise(resolve => {
+    scans.push(() => { onUsage('mine', now, 'gpt-5.4', 300, undefined, 0, 0); resolve({ version: 1, rows: [], partial: false }); });
+  }));
+  const later = read([{ id: 'codex' }], {}, env, now + 1);
+  while (scans.length < 1) await new Promise(setImmediate);
+  // Asked for earlier, but held up by something else first.
+  const earlier = read([{ id: 'codex' }], {}, env, now);
+  while (scans.length < 2) await new Promise(setImmediate);
+  scans[0]();
+  await later;
+  assert.equal((await read.allDevices(combined, now + 1))?.month.totalTokens, 5300);
+  scans[1]();
+  await earlier;
+  assert.equal((await read.allDevices(combined, now))?.month.totalTokens, 5300);
+  // Nothing of it is left once the permission to read is gone.
+  read.clearOverview();
+  const stopped = read([{ id: 'codex' }], {}, env, now);
+  while (scans.length < 3) await new Promise(setImmediate);
+  read.clearOverview();
+  scans[2]();
+  await stopped;
+  assert.equal(await read.allDevices(combined, now), undefined);
+});
+
 test('a completed empty local read can show a remote-only circle score, never a missing desktop configuration', async () => {
   const { combined } = await fixture([remote()]);
   const read = createMonthReader(() => assert.fail('no additional scan'));

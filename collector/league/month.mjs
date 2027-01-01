@@ -474,6 +474,9 @@ export function createMonthReader(scan) {
       utc.tail = monthTail(snapshot, utc);
       reading = desktop ? utc : undefined;
       snapshot = desktop && (utc.local || !utc.rows.length) ? utc : undefined;
+    // Somebody else is still reading. This one has its figures all the same.
+    } else if (desktop && entries === cache && !(reading?.at >= now)) {
+      reading = utc;
     }
     return {
       usageByProviderUsd,
