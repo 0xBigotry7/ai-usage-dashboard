@@ -144,6 +144,22 @@ if(typeof window!=='undefined'&&typeof document!=='undefined'){
     setAtlasTheme(VALID_THEMES.has(e.newValue)?e.newValue:'system',{persist:false,redraw:true});
   });
 }
+const localDate=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+// Records are kept by UTC day, so in the evening west of Greenwich the newest
+// one already carries tomorrow's date. Your own usage is read by the calendar
+// on the wall: no day after today here, and what was recorded under one counts
+// as today. East of Greenwich a new day waits for its first UTC hour, or each
+// morning would begin with an empty one.
+export function ownDay(now) {
+  const local=localDate(new Date(now));
+  return local<day(now)?local:day(now);
+}
+export function ownDays(data,today) {
+  const fold=d=>d>today?today:d;
+  const dated=list=>list?.some(x=>x.date>today)?list.map(x=>x.date>today?{...x,date:today}:x):list;
+  return {...data,ownDay:today,rows:dated(data.rows),
+    ...(data.retainedDates&&{retainedDates:[...new Set(data.retainedDates.map(fold))]})};
+}
 export function rangeFor(id,now,from,to) {
   const today=day(now), midnight=Date.parse(today), month=today.slice(0,7)+'-01';
   const monday=midnight-((new Date(midnight).getUTCDay()+6)%7)*unit;
@@ -825,7 +841,8 @@ export function breakdown(rows,r,expected){
 }
 const rate=(v,n)=>n?(v/n*100).toFixed(1)+'%':'—';
 const sourceName=s=>Object.hasOwn(agents,s)?agents[s]:s;
-const stamp=d=>d&&Number.isFinite(+new Date(d))?new Date(d).toISOString().slice(0,16).replace('T',' ')+' UTC':'—';
+// A moment, unlike a day of records, is told by the clock here.
+const stamp=d=>d&&Number.isFinite(+new Date(d))?localDate(new Date(d))+' '+new Date(d).toTimeString().slice(0,5):'—';
 const amount=(n,metric)=>metric==='cost'?'$'+short(n):short(n);
 const messageWord=(count,t)=>single(count)?t(' message',' 条消息'):t(' messages',' 条消息');
 export function achievements(s){
@@ -916,12 +933,13 @@ function statsLine(parent,items){
     if(sub)el(cell,'small',sub);
   }
 }
-function periodLabel(r,first,language){
+function periodLabel(r,first,language,own){
+  const zone=own?'':' · UTC';
   // Latin digits everywhere: the totals beside the date have them too.
   const write=(date,options)=>new Date(date).toLocaleDateString(language,{...options,timeZone:'UTC',numberingSystem:'latn'});
-  if(['month','previous'].includes(r.id))return write(r.start,{year:'numeric',month:'long'})+' · UTC';
+  if(['month','previous'].includes(r.id))return write(r.start,{year:'numeric',month:'long'})+zone;
   const start=r.id==='all'?first:r.start;
-  return (start===r.end?start:start+' — '+r.end)+' · UTC';
+  return (start===r.end?start:start+' — '+r.end)+zone;
 }
 function shareCard(s,r,ctx,t){
   const language=document.documentElement.lang,start=r.id==='all'?s.days[0][0]:r.start,legacy=achievements(s);
@@ -929,7 +947,7 @@ function shareCard(s,r,ctx,t){
   const badgeText=achievementWords(t);
   const rich=ctx.self?computeAwards(ctx.local.rows,r):null;
   const data={
-    title:ctx.self?'BurnBoard':'Tokscale / '+ctx.name,period:periodLabel(r,start,language),
+    title:ctx.self?'BurnBoard':'Tokscale / '+ctx.name,period:periodLabel(r,start,language,ctx.self&&!!ctx.local.ownDay),
     start,span:(Date.parse(r.end)-Date.parse(start))/unit+1,total:s.total,days:s.days,
     models:s.models.map(x=>({name:x.name,tokens:x.value})),
     badges:rich
@@ -938,7 +956,7 @@ function shareCard(s,r,ctx,t){
     activeDays:s.days.length,run:rich?rich.longest:legacy.best,partial:ctx.self&&ctx.local.partial,
   };
   // A title is a remark about oneself: a public profile gets none.
-  const words=cardWords(t),titles=ctx.self?titlesOf(ctx.local.rows,{start,end:r.end},day(Date.now()),
+  const words=cardWords(t),titles=ctx.self?titlesOf(ctx.local.rows,{start,end:r.end},ctx.local.ownDay??day(Date.now()),
     {completeSince:ctx.local.completeSince,race:ctx.race}).map(x=>({...titleWords(x,t,language),optional:x.optional})):[];
   // Missing logs only make a total smaller, so this holds for them too.
   const compared=ctx.self&&medianLine(s.total,data.span,r.end,t,language);
@@ -1377,7 +1395,7 @@ function dayDetails(box,input,d,t,readCatalog){
   const head=div(box,'line');
   const headLeft=div(head);
   el(headLeft,'h3',t('Day Breakdown','单日明细'));
-  el(headLeft,'small',d+' UTC');
+  el(headLeft,'small',d);
   const daily=input.mix?.find(x=>x.date===d);
   const messages=daily?.messages??(rows.length&&rows.every(x=>Number.isFinite(x.messages))?rows.reduce((a,x)=>a+x.messages,0):null);
   const kpis=div(box,'day-kpi-row');
@@ -2121,7 +2139,7 @@ function profileView(root,input,r,t,mode,s,ctx){
   if(mode==='models'){
     modelPanel(root,rows,t,'model',50,ctx.readCatalog);modelPanel(root,rows,t,'source',50);return;
   }
-  const open=d=>dayDetails(modal(d+' UTC'),input,d,t,ctx.readCatalog);
+  const open=d=>dayDetails(modal(d),input,d,t,ctx.readCatalog);
   if(mode==='history'){
     const box=div(root,'block'),top=div(box,'line');
     el(top,'h3',t('Daily history','每日用量记录'));
@@ -2280,13 +2298,19 @@ export function mount(data,db,service) {
   let language=data.language?pickLanguage([data.language]):chosenLanguage()??pickLanguage(navigator.languages);
   const t=(a,b)=>translator(language)(a,b);
   // The day is read whenever it is needed: a view left open over midnight UTC moves on with it.
-  const today=()=>day(Date.now());
+  const today=()=>byCalendar()?ownDay(Date.now()):day(Date.now());
   // The app opens the card of a period straight away; otherwise the month comes first.
   let tab=['boards','circles'].includes(data.initialTab)?data.initialTab:'tracker';
+  // Only your own usage follows the calendar here. Boards, circles and the
+  // public profiles compared with it are all by UTC day.
+  // So are the counters, which are checked against a graph kept that way.
+  let person,mode='usage';
+  const byCalendar=()=>tab==='tracker'&&!person&&mode!=='audit';
   let preset=data.card??'month',start=today().slice(0,7)+'-01',end=today();
   // Profiles have their own temporary range. Each main view remembers its last selection.
   const periods={tracker:'month',boards:'month',circles:'month'};
   let usageMode=data.initialTab==='history'?'history':'usage';
+  mode=usageMode;
   function navigate(next){
     if(tab===next)return;
     periods[tab]=preset;
@@ -2347,7 +2371,7 @@ export function mount(data,db,service) {
   const audit={filter:''};
   let saved={},savedRange;
   const portraitsUI=portraits(service),profiles=new Map(),races=new Map();
-  let refreshCircle,person=null,mode=usageMode;
+  let refreshCircle;
   function switchMode(next){
     if(!person&&tab!=='tracker'){
       usageMode=next;
@@ -2444,8 +2468,12 @@ export function mount(data,db,service) {
     const boardTab=!person&&tab==='boards';
     scope.className=boardTab?'board-range':tab==='circles'&&!person?'circle-range':'';
     const ownTab=!person&&tab==='tracker';
+    const wall=byCalendar();
+    // A range up to the UTC day that has not begun here ends today.
+    if(wall&&end===day(Date.now())&&end>today()){if(start===end)start=today();end=today();}
     const preview=ownTab && data.loading && !data.rows.length && data.previewRows?.length>0;
-    const visible=preview ? {...data,rows:data.previewRows,retainedDates:data.previewDates,partial:true} : data;
+    const read=preview ? {...data,rows:data.previewRows,retainedDates:data.previewDates,partial:true} : data;
+    const visible=wall?ownDays(read,today()):read;
     if(ownTab&&!visible.rows.length&&data.readLogs)return firstRead(root,data,t);
     const presets=[['today',t('Today','今天')],['yesterday',t('Yesterday','昨天')],['week',t('This week','本周')],['lastWeek',t('Last week','上周')],
       ['seven',t('Last 7 days','近 7 天')],['thirty',t('Last 30 days','近 30 天')],['month',t('This month','本月')],
@@ -2470,12 +2498,18 @@ export function mount(data,db,service) {
       const input=el(scope,'input');input.type='date';input.max=today();input.min='1970-01-01';input.value=side==='from'?start:end;
       input.setAttribute('aria-label',side==='from'?t('Start date','开始日期'):t('End date','结束日期'));input.onchange=()=>{if(side==='from')start=input.value;else end=input.value;render();};
     }
-    const r=rangeFor(preset,Date.now(),start,end);
+    const r=rangeFor(preset,wall?Date.parse(today()):Date.now(),start,end);
     if(!r){el(root,'p',t('Choose a valid date range ending today or earlier.','请检查起止日期，结束日期不能晚于今天。'));return;}
     const stats=countRows(visible,r);
     const {total,days}=stats;
     const coverage=days.length?t('Observed dates ','实际记录 ')+days[0][0]+' → '+days.at(-1)[0]:t('No records','暂无记录');
-    el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+' UTC');
+    el(scope,'small',(preset==='all'?t('All observed dates','全部已读日期'):r.start+' → '+r.end)+(wall?'':' UTC'));
+    // The next change, as the clocks may be set forward or back before it.
+    const turn=new Date(Date.parse(day(Date.now()))+unit),west=turn.getTimezoneOffset()>0;
+    if(wall&&turn.getTimezoneOffset())el(scope,'small',t('Daily records change over at ','每日记录在本地时间 ')+
+      turn.toLocaleTimeString(document.documentElement.lang,{hour:'numeric',minute:'2-digit',numberingSystem:'latn'})+
+      (west?t(' here. What comes after that still counts as today.',' 换日，之后的用量当天仍算在今天。')
+        :t(' here. Until then, new usage counts as the day before.',' 换日，在此之前的新用量算在前一天。')),'advice');
     // The names in quotation marks are controls of the report page, which is in English.
     if((!person||person.local)&&data.since&&r.start<data.since)el(scope,'small',t('Local logs were read from ','本地日志从 ')+data.since+t(' on. For earlier days, read them again with “Include all retained logs”.',' 起读取。要看更早的日期，请勾选“Include all retained logs”后重新读取。'),'advice');
     const note=(visible.retainedDates?.some(d=>d>=r.start&&d<=r.end)?t('Includes saved days · ','含历史留存 · '):'')+((preview&&data.previewSaved?data.previewPartial:data.partial)?t('Partial logs · ','部分记录 · '):'')+coverage;
@@ -2637,7 +2671,7 @@ export function mount(data,db,service) {
         }
         el(controls,'small',t('Tokscale sees the selected handle and IP.','查看公开资料时，Tokscale 可见所选昵称与 IP。'));
         show(saved.near&&rank?nearby():filtered());
-        el(root,'p',t('Snapshot · ','快照 · ')+new Date(b.fetched).toISOString().slice(0,16).replace('T',' ')+' UTC');
+        el(root,'p',t('Snapshot · ','快照 · ')+stamp(b.fetched));
       }
       return;
     }

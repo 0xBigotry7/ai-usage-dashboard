@@ -21,6 +21,9 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- **My usage** in BurnBoard goes by your own calendar. West of Greenwich an
+  evening's usage was shown under tomorrow's date. Leaderboards and circles keep
+  UTC days.
 - Sync service: the privacy page and invitations to circles are now at
   `burnboard.burnrings.com`. Earlier links lead there and keep their code.
 - Sync service: sign-in codes by email come from `login@burnrings.com` and read

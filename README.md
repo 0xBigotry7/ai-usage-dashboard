@@ -251,7 +251,7 @@ Open **BurnBoard** from the Mac sidebar or web dashboard. To show it, use **Sett
 
 | Tab | What you can do |
 | --- | --- |
-| **My usage** | Compare UTC periods, review daily records and select a model to check its prices and capabilities in the bundled catalog. |
+| **My usage** | Compare periods by your own calendar, review daily records and select a model to check its prices and capabilities in the bundled catalog. |
 | **Leaderboards** | Start with **This month**. With public downloads enabled, **Today**, **This month** and **Last month** use Tokscale snapshots. **This week** automatically loads all pages from Monday UTC through today. All four periods support a local trial rank and **Near me** on a complete snapshot. Select a handle to open its [public profile](docs/league.md#tokscale-public-standings). |
 | **My circles** | Create or join a circle to start automatic ranking. Two scores unlock the comparison. You can pause updates or withdraw a score. |
 
