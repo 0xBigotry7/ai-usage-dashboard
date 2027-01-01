@@ -553,7 +553,9 @@ what is saved, and `none` removes it.
      where OpenCode is used and signed in to an account with the plan. OpenCode
      is not run while its source is off or Passive.
   3. The Go key OpenCode saved on this machine, with the same endpoint as in 1.
-     This is for an older OpenCode, and for one that answers without a Go plan.
+     This is for an older OpenCode, for one that answers without a Go plan, and
+     for an outage while OpenCode has not reported a plan since BurnRings was
+     started. OpenCode is then asked first again after 15 minutes.
 
   Someone without the plan gets no card and is asked about again every 15 minutes
   at most. The plan's tokens come from the

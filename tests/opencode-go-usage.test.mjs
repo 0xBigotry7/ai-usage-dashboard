@@ -472,6 +472,21 @@ test("the saved key stays here when the source is switched off while OpenCode is
   assert.equal(sent, 0);
 });
 
+test("a retry that is due after the source was switched off sends nothing", async (t) => {
+  const { env, answer } = await signedIn(t);
+  await answer(null, 'console.log(JSON.stringify({ data: null }));');
+  let sent = 0;
+  let failed;
+  const first = new Promise((resolve) => { failed = resolve; });
+  globalThis.fetch = async () => { sent += 1; failed(); return new Response("", { status: 503 }); };
+  const read = (desktop) => collectLocalProviders({ ...env, ...SAVED }, { quiet: true, desktop });
+  const round = read({});
+  await first;
+  await read(setting("opencode-go", { mode: "off" }));
+  await round;
+  assert.equal(sent, 1);
+});
+
 test("without automatic discovery OpenCode is neither looked for nor started", async (t) => {
   const { env, read, answer, asked } = await signedIn(t);
   await answer(plan);

@@ -366,7 +366,7 @@ export function firstReadings(desktop) {
 // Unless a key was entered, OpenCode is asked about the Go plan. It is not
 // started when it is switched off or to be read from its files alone, or when
 // nothing is to be looked for.
-function mayAskOpenCode(desktop, env) {
+export function mayAskOpenCode(desktop, env) {
   const { mode, method } = sourceConfiguration("opencode-local", desktop, env);
   return discoveryEnabled(env) && mode !== "off" && method === "default" &&
     !parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS")?.has("opencode-local");
@@ -516,7 +516,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
         const again = Boolean(options.force) && !implicit.has(adapter.id);
         reader = { ...adapter, collect: own => {
           const clock = coordinators.get(adapter.id);
-          return collect(own, { askOpenCode, again, wanted: () => coordinators.get(adapter.id) === clock });
+          return collect(own, { askOpenCode, again, wanted: () => clock !== undefined && coordinators.get(adapter.id) === clock });
         } };
         const entered = source.env.OPENCODE_GO_API_KEY?.trim() && !wasDiscovered(source.env, "OPENCODE_GO_API_KEY");
         if (!askOpenCode && !entered) revision += ":without-opencode";
