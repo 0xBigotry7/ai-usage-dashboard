@@ -315,6 +315,18 @@ test('the total of all computers is there on the first day of a month and withou
   assert.equal(await empty.allDevices(combined, now), undefined, 'gone with the permission to read');
 });
 
+test('two readers at once both get the total of all computers', async () => {
+  const { combined, env } = await fixture([remote({ total: 5000 })]);
+  const read = createMonthReader(async (source, env, at, history, { onUsage }) => {
+    onUsage('mine', now, 'gpt-5.4', 300, undefined, 0, 0);
+    return { version: 1, rows: [], partial: false };
+  });
+  const first = read([{ id: 'codex' }], {}, env, now);
+  await Promise.all([first, read([{ id: 'codex' }], {}, env, now + 1)]);
+  assert.equal((await read.allDevices(combined, now))?.month.totalTokens, 5300);
+  assert.equal((await read.allDevices(combined, now + 1))?.month.totalTokens, 5300);
+});
+
 test('a completed empty local read can show a remote-only circle score, never a missing desktop configuration', async () => {
   const { combined } = await fixture([remote()]);
   const read = createMonthReader(() => assert.fail('no additional scan'));

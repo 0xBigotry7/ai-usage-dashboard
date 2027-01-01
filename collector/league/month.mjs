@@ -249,7 +249,8 @@ export function createMonthReader(scan) {
   // off here still counts where it is used: the total is the same on each.
   readMonth.allDevices = async (combined, now = Date.now()) => {
     const current = reading;
-    if (!current || current.at > now || now - current.at > 90_000 || current.date !== day(now)) return;
+    // Of two readers at once, the one that started first finds the other's reading.
+    if (!current || Math.abs(now - current.at) > 90_000 || current.date !== day(now)) return;
     const rows = (await combined({ rows: current.rows, currentMonth: true, everySource: true }))?.rows ?? current.rows;
     const [today, month] = [0, 0].map(() => ({ totalTokens: 0, costUsd: 0, unpriced: false }));
     for (const row of rows) {
