@@ -131,6 +131,9 @@ the version links below resolve once their tags are pushed.
 - In Arabic, the app's mark in the sign-in and welcome windows was mirrored.
 - On a computer whose clock is some hours behind, Cloud Sync stopped
   downloading at midnight UTC until its own clock got there.
+- When a computer is disconnected or removed, the others keep counting the
+  sessions that a linked computer has too, such as one that was set up from it.
+  Operators need to deploy the Worker for this.
 
 ## [1.4.1] - 2026-12-31
 

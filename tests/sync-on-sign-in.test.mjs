@@ -447,6 +447,27 @@ test('Removing a computer signs it out at once and takes its rings and tokens of
   assert.deepEqual(board(harness), [12, 12]);
 });
 
+// A new computer that was set up from the old one has its logs. The service
+// gives the others one row for such a session, and it may be the old one's.
+for (const [how, leave] of [
+  ['is removed', async (old, next) => next.client.removeDevice({ deviceId: (await old.client.getStatus()).deviceId })],
+  ['disconnects', old => old.client.disconnect()],
+]) test(`The others go on counting a computer when the one it was set up from ${how}`, async t => {
+  const { a: next, b: old, c, others } = await three(t, 'SetUpFrom');
+  const day = new Date(Date.now() - 40 * DAY).toISOString().slice(0, 10);
+  const logs = counts => ({ readLocalLeagueRows: () => counts.map((total, n) => (
+    { date: day, source: 'codex', model: 'gpt-5.4', key: `log${n}`, total, cache: 0, output: 0, write: 0 })) });
+  await next.client.sync({ ...next.ctx, ...logs([5000, 300]) });
+  await old.client.sync({ ...old.ctx, ...logs([5000, 700, 20]) });
+  await c.client.sync(c.ctx);
+  const all = async () => ((await c.client.readCombinedLeague({ rows: [], all: true }))?.rows ?? []).reduce((sum, row) => sum + row.total, 0);
+  assert.equal(await all(), 1000 + 500 + 5720);
+  await leave(old, next);
+  await c.client.sync(c.ctx);
+  assert.equal(await all(), 1000 + 5300);
+  assert.equal(await others(c), 1000);
+});
+
 test('A circle keeps the score that a removed computer helped to reach', async t => {
   const { harness } = await setup(t);
   const circle = (action, body) => harness.fetchImpl(`https://example.org/v1/circles/${'a'.repeat(32)}/${action}`, {
