@@ -332,6 +332,29 @@ test('Offline at sign-in and after it: signed in stays signed in, and it recover
   assert.equal((await b.client.getStatus()).lastError, null);
 });
 
+test('An upload the network cut off goes on with the first contact after it', async t => {
+  const { device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.startAutoSync(a.ctx);
+  a.offline = /\/push/;
+  await a.client.register({ handle: 'CutOff' });
+  await until(async () => (await a.client.getStatus()).lastProblem === 'offline', 'the upload is cut off');
+  a.offline = false;
+  // Somebody looks at the window. This asks for the others, and sends only rings.
+  await a.client.refresh(a.ctx);
+  await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 1000, 'the rest is sent', 2000);
+
+  // A service in trouble is left alone, as before.
+  a.total = 2000;
+  a.answer = (answer, url) => url.endsWith('/push') ? Response.json({ error: 'Cloud sync unavailable' }, { status: 503 }) : answer;
+  await assert.rejects(a.client.sync({ ...a.ctx, automatic: true }), { status: 503 });
+  a.answer = null;
+  const scans = a.scans;
+  await a.client.refresh(a.ctx);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(a.scans, scans);
+});
+
 test('The app learns what kind of trouble there is, and can say it in its own language', async t => {
   const { device } = await setup(t);
   const a = device('a', 10, 1000);

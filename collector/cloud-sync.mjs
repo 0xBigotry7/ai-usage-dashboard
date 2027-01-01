@@ -1231,6 +1231,8 @@ export function createCloudSyncClient({
 
   // How far a long upload is, while it runs.
   let upload = null;
+  // A full sync that the network cut off. Light rounds do not send the rest.
+  let cutOff = false;
 
   const publicStatus = state => publicSyncStatus(withoutRemoved(state), now());
 
@@ -1925,6 +1927,8 @@ export function createCloudSyncClient({
           if (current.lastError) {
             latestState = (await pullInternal(current, { includeQuota: syncQuota, signal })).state;
           }
+          if (light && cutOff) void runAutoSync?.();
+          cutOff = false;
           // One shared Overview read even with the dashboard window closed.
           // The inspector only reads its cached projection.
           if (!light) await prepareOverview?.(now());
@@ -2021,6 +2025,7 @@ export function createCloudSyncClient({
           if (signal.aborted) throw new CloudSyncError('Cloud sync was paused', 403, 'cloud_disabled');
           const sanitizedMsg = withoutLocalDetails(error?.message || 'Sync failed');
           const revoked = error instanceof CloudSyncError && error.status === 401;
+          cutOff ||= !light && problemOf(error) === 'offline';
           const failedState = {
             ...(revoked ? ended(latestState) : latestState),
             ...(error?.code === 'invalid_response' ? { dayCursor: null, hourCursor: null, publishedSignature: null } : {}),
