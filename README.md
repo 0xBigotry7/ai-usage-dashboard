@@ -6,7 +6,7 @@
   <h3>Hit an AI limit mid-task, with no warning?</h3>
 
   <p>You pay for several AI plans and still can't say what each has left, or when it resets.<br />
-  <strong>BurnRings is a local, read-only meter that shows both for every plan</strong>, in your Mac menu bar, the notch or a browser.</p>
+  <strong>BurnRings is a local meter that shows both for every plan</strong>, in your Mac menu bar, the notch or a browser.</p>
 
   <p><sub><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></sub></p>
 </div>
@@ -22,15 +22,17 @@
 
 - **See the wall before you hit it.** One ring per limit shows what is left, and the card warns you at the alert line you set. The Mac app can also notify you.
 - **Know when it comes back.** A reset countdown on every plan, and one calendar of upcoming resets.
-- **It looks. It never touches.** Not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
+- **Read-only, with one exception.** If Claude Code has no status line yet, the Mac app [adds one line to its settings](docs/configuration.md#claude-keep-current), so that the Claude ring stays current. It tells you first, and **Undo** takes the line out. BurnRings is not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
 
 Works with **Claude Code, OpenAI Codex, Grok Build, Antigravity, Kimi Code, GitHub Copilot, OpenCode Go** and pay-as-you-go balances ([full list](#supported-sources)).
 
 ```bash
-npx burnrings@latest menubar
+curl -fsSL https://burnrings.com/install.sh | sh
 ```
 
-<sub>Needs an Apple-silicon Mac and macOS 14+. This command needs Node.js 22.13+; [without it](#1-native-macos-app-recommended-on-apple-silicon) the app gets its own. Free, MIT, and ad-hoc signed for now ([signing notes](docs/macos-release.md)). On Linux or another Mac, `npx burnrings@latest` opens the same rings in your browser ([Quick Start](#quick-start)).</sub>
+The app opens in a window. The menu bar icons and the notch panel are off at first: turn them on under **Settings › Display**.
+
+<sub>Needs an Apple-silicon Mac and macOS 14+, nothing else. With Node.js 22.13+ installed, `npx burnrings@latest menubar` gets the same app. On Linux or another Mac, `npx burnrings@latest` opens the same rings in your browser ([Quick Start](#quick-start)). Free, MIT, and ad-hoc signed for now ([signing notes](docs/macos-release.md)).</sub>
 
 <div align="center">
   <p>
@@ -82,21 +84,21 @@ Out of the box it supports **OpenAI Codex, Claude Code, Grok Build, Antigravity,
 
 ### 1. Native macOS App (Recommended on Apple Silicon)
 
-Requires **macOS 14+**. With Node.js 22.13+ on the Mac:
+Requires **macOS 14+**. One line installs the app and opens it, with or without Node.js on the Mac:
+
+```bash
+curl -fsSL https://burnrings.com/install.sh | sh
+```
+
+That address serves a copy of [`install.sh`](install.sh). The script downloads the latest release, checks its SHA-256 and puts the app in `/Applications` (or `~/Applications`). To remove it and its Node.js, press **Undo** under **Sources** if the line in Claude Code is on, then run `curl -fsSL https://burnrings.com/install.sh | sh -s -- --uninstall` (add `--purge` to delete settings and history too).
+
+With Node.js 22.13+ on the Mac, this gets the same app:
 
 ```bash
 npx burnrings@latest menubar
 ```
 
-This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed, so macOS blocks the first start of a downloaded copy; [these clicks](apps/macos-menu-bar/README.md#download-the-app) allow it.
-
-**No Node.js on this Mac?** Install the same app with one line:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
-```
-
-[`install.sh`](install.sh) downloads the latest release, checks its SHA-256 and puts the app in `/Applications` (or `~/Applications`). To remove it and its Node.js: `curl -fsSL …/install.sh | sh -s -- --uninstall` (add `--purge` to delete settings and history too).
+It opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed, so macOS blocks the first start of a downloaded copy; [these clicks](apps/macos-menu-bar/README.md#download-the-app) allow it.
 
 However the app was installed, it needs Node.js to read your usage. If the Mac has none, or an older one, the app downloads the official Node.js 24 from nodejs.org at its first start (28 MB), checks its SHA-256 and keeps it in `~/.usage-hub/node` for itself: no click, no password, no change to your `PATH` or shell profile. Overview shows how far it is. In **Local Only**, or without a network, a button asks first. A Node.js 22.13+ of your own is always used instead, also when you install it later.
 
@@ -203,12 +205,12 @@ Each ring represents one active limit and shows **remaining allowance**. Plans w
   <img src="docs/images/notch-panel.png" alt="BurnRings notch panel hovering open with five quota cards and pay-as-you-go balance" width="880">
 </p>
 
-Rest your pointer on the MacBook notch to drop every card down smoothly — even over full-screen apps. When closed, the panel can rotate active plans on either side of the notch. Non-notch displays have their own placement setting. Enable under **Settings › Display › Notch panel**.
+Rest your pointer on the MacBook notch to drop every card down smoothly — even over full-screen apps. When closed, the panel can rotate active plans on either side of the notch. Non-notch displays have their own placement setting. It is off at first: turn it on under **Settings › Display › Menu Bar & Notch**.
 
 ### Per-Source Detail, Token Usage & History
 
 <p align="center">
-  <img src="docs/images/source-detail.png" alt="Claude Code detail page showing quota rings, reset countdowns, 7-day trend, and today's tokens" width="880">
+  <img src="docs/images/source-detail.png" alt="Claude Code detail page showing quota rings, reset countdowns, where the card appears, and the 7-day trend" width="880">
 </p>
 
 The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-you-go**, **History**, **NextReset**, **BurnBoard**, and **Settings**.

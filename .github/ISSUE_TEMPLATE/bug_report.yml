@@ -30,6 +30,7 @@ body:
     attributes:
       label: Install method
       options:
+        - "`curl -fsSL https://burnrings.com/install.sh | sh`"
         - "`npx burnrings`"
         - "`npx burnrings menubar`"
         - macOS app from a GitHub release

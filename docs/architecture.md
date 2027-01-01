@@ -137,7 +137,7 @@ seven-day total and the local calendar month are separate measures.
 | `GET /api/usage` | every client | the latest snapshot of all sources, with the computer's name. The name is removed before a snapshot is synced |
 | `GET /api/history` | charts | percentage history, seven days unless `hours` says otherwise, and only what is newer than `since` when that is given. The hosted route of the same name defaults to 24 hours, and marks an answer it had to cut short with `truncated` |
 | `POST /api/refresh` | every client | a snapshot after a manual refresh, within each source's own limits |
-| `GET /api/widget` | the desktop widget | a short list: each plan's name, tier, colour, limits with the percentage left and the reset, and the age of the reading; pay-as-you-go balances; the language to use; and, after a start, that the first readings are still coming in |
+| `GET /api/widget` | the desktop widget | a short list, without the accounts hidden there: each plan's name, tier, colour, limits with the percentage left and the reset, and the age of the reading; pay-as-you-go balances; the language to use; and, after a start, that the first readings are still coming in |
 | `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand; any request from a web page is refused. Returns 503 if history is unavailable |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
 | `GET` and `POST /api/claude-line` | the macOS app | says how [Keep it current](configuration.md#claude-keep-current) stands for each Claude card and turns it on or off for one. With `byItself`, it adds the line only where nobody has to be asked. Any request from a web page is refused, and a `POST` without the [key](security.md#network-boundaries) too |
@@ -154,14 +154,22 @@ Every `POST /league/…` request is refused unless it comes from this computer,
 names the collector's own address as its `Origin`, and carries
 `X-League-Local: scan`. A web page elsewhere can do none of that, with one
 exception: the dashboard's own page may ask for `tokscale/off`, so that switching
-the League off there also stops its downloads.
+BurnBoard off there also stops its downloads.
 
-No route changes a connection setting. Three change what the collector keeps:
-the Muse form saves a reading, the League's switches turn the public downloads
-on or off and keep the handle marked as the user's own, and a scan can keep or erase its daily counters. The macOS app writes
-`~/.usage-hub/desktop-connections.json` itself, and the collector reads it at
-the start of every cycle. If that file is broken, collection stops with an error
-rather than falling back to defaults that might contact an account.
+No route changes how a source is connected. Some change what the collector
+keeps: the Muse form saves a reading, `/api/subscriptions` what plans cost,
+BurnBoard's switches turn the public downloads on or off and keep the handle
+marked as the user's own, and a scan can keep or erase its daily counters.
+`/api/claude-line` changes Claude Code's settings, and the
+[sync routes](cloud-sync.md#local-collector-loopback-api-apicloud-sync) the
+sign-in, the sync settings and the account. A change through
+`/api/subscriptions`, `/api/claude-line` or the sync routes needs the
+[key](security.md#network-boundaries), the others need none.
+
+The macOS app writes `~/.usage-hub/desktop-connections.json` itself, and the
+collector reads it at the start of every cycle. If that file is broken,
+collection stops with an error rather than falling back to defaults that might
+contact an account.
 
 Providers read back from the cloud are tagged `remote_snapshot` and excluded
 from the next outbound push, preventing loops.

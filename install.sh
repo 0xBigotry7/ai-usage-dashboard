@@ -1,7 +1,7 @@
 #!/bin/sh
-# BurnRings installer for Apple-silicon Macs with macOS 14 or later.
-#
-#   curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
+# BurnRings installer for Apple-silicon Macs with macOS 14 or later. Run it with
+#   curl -fsSL https://burnrings.com/install.sh | sh
+# The website serves a copy of this file, taken from the latest release.
 #
 # What it does, in order:
 #   1. Checks that this is an Apple-silicon Mac with macOS 14 or later.

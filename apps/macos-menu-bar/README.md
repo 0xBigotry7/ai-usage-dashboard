@@ -77,18 +77,20 @@ Get later versions [in the app](#updates). They open without these steps. macOS
 refuses each new copy from a browser again, and the app's widgets leave the
 desktop.
 
-`npx burnrings menubar` installs and opens the same app without that step.
-
-So does this line, which needs no Node.js on the Mac:
+This line installs and opens the same app without these steps, and needs no
+Node.js on the Mac:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
+curl -fsSL https://burnrings.com/install.sh | sh
 ```
 
+`npx burnrings menubar` does the same where Node.js 22.13 or newer is installed.
+
 A file downloaded by `curl` or `npm` carries no quarantine mark, and macOS
-asks only about files that carry it. [`install.sh`](../../install.sh) checks the
-release's SHA-256 and puts the app in `/Applications`, or in `~/Applications`
-when it cannot write there; a copy that is already installed keeps its place.
+asks only about files that carry it. The address above serves a copy of
+[`install.sh`](../../install.sh). The script checks the release's SHA-256 and
+puts the app in `/Applications`, or in `~/Applications` when it cannot write
+there; a copy that is already installed keeps its place.
 When the Mac has no Node.js 22.13 or newer it fetches the one the app would
 fetch. It asks for no
 password and changes no `PATH` or shell profile. `--no-open` leaves the app
@@ -173,7 +175,7 @@ Grok Build, Antigravity and OpenCode the way they do in their own products, and
 DeepSeek's whale with a swim of ours. **Reduce motion** in System Settings keeps
 every mark still.
 
-<img src="../../docs/images/source-detail.png" alt="A source's page: rings, limits and reset times, a seven-day trend and today's tokens" width="880">
+<img src="../../docs/images/source-detail.png" alt="A source's page: rings, limits and reset times, where its card appears, and a seven-day trend" width="880">
 
 A source's page adds the pace you are on, its trend over 24 hours, 7 days or
 30 days, and the tokens recorded on this Mac. **Overview** shows token totals and **History**

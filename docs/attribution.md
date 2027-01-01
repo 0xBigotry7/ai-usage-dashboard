@@ -79,7 +79,7 @@ theirs is included. The app's own icon is drawn in code as well
 
 ## BurnBoard
 
-The League page carries a vendored QR code library and reference data from
+The BurnBoard page carries a vendored QR code library and reference data from
 other projects. They are shipped in the npm package and the macOS app with
 their notices beside them in `collector/league/atlas/`.
 
