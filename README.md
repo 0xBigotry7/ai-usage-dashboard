@@ -20,7 +20,7 @@
   <sub><em>BurnRings macOS app running in offline demo mode (synthetic data).</em></sub>
 </p>
 
-- **See the wall before you hit it.** One ring per limit shows what is left, and its number turns red at the alert line you set. The Mac app can also notify you.
+- **See the wall before you hit it.** One ring per limit shows what is left, and the card warns you at the alert line you set. The Mac app can also notify you.
 - **Know when it comes back.** A reset countdown on every plan, and one calendar of upcoming resets.
 - **It looks. It never touches.** Not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
 
