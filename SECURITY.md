@@ -21,9 +21,10 @@ audit gate.
   were found. Do not run the collector on a multi-user host shared with
   untrusted local users.
 - **Credentials and logs.** Vendor CLIs (`codex`, `claude`, `grok`, `agy`,
-  `kimi`) keep and renew their own sign-ins. Those of Codex and Kimi, and the Go
-  key OpenCode saved, are read in place, sent only to their own vendor, and never
-  renewed, rewritten or copied. Claude's is not read unless you choose that.
+  `opencode`, `kimi`) keep and renew their own sign-ins. Those of Codex and Kimi,
+  and the Go key OpenCode saved, are read in place, sent only to their own vendor,
+  and never renewed, rewritten or copied. The Go key is sent only if OpenCode
+  can't report the plan itself. Claude's is not read unless you choose that.
   Optional API keys live in `0600` files you own (`~/.usage-hub/env` and
   `~/.usage-hub/desktop-connections.json`, plaintext on disk) and never enter
   the browser, SQLite, or cloud sync. Session logs are parsed for numeric

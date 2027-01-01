@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import sources from "./desktop-sources.json" with { type: "json" };
 import { sourceConfiguration } from "./desktop-preferences.mjs";
 import { wasDiscovered } from "./discovery.mjs";
+import { mayAskOpenCode } from "./providers/index.mjs";
 import { agyEnvironment, clientEnvironment } from "./shared.mjs";
 import { findOpenCode } from "./tool-updates.mjs";
 
@@ -111,7 +112,7 @@ export async function describeSources(desktop, env = process.env, { ask = askVer
     let version = executable && mode !== "off" && mayRun ? await versionOf(executable, source.id) : null;
     // OpenCode is read from its records alone, so its program has to be looked
     // for. Its Go plan's card shows the same update.
-    if (updates && source.id === "opencode-local" && ((mayRun && inUse(source.id)) || inUse("opencode-go"))) {
+    if (updates && source.id === "opencode-local" && mayAskOpenCode(desktop, sourceEnv) && (inUse(source.id) || inUse("opencode-go"))) {
       executable = await findOpenCode(sourceEnv);
       version = executable && await versionOf(executable, source.id);
     }

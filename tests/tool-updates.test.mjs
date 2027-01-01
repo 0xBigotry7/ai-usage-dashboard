@@ -298,7 +298,7 @@ test("the sources report the update only for what is collected", async (t) => {
   assert.deepEqual(asked.toSorted(), [["claude", claude, "2.1.299"], ["claude-fable", claude, "2.1.299"], ["opencode-local", path, "2.5.1"]]);
   assert.equal(all["opencode-go"].update, undefined);
 
-  // With OpenCode's own records off, its Go plan's card can still show it.
+  // Without records of OpenCode's own, its Go plan's card can still show it.
   const go = await report({ inUse: (id) => id === "opencode-go" });
   assert.deepEqual(asked, [["opencode-local", path, "2.5.1"]]);
   assert.deepEqual(go["opencode-local"].update, { latest: "9.0.0" });
@@ -308,15 +308,17 @@ test("the sources report the update only for what is collected", async (t) => {
   assert.equal(none["opencode-local"].version, null);
   assert.equal((await report({ updates: null }))["opencode-local"].version, null);
 
-  // Read from local files alone, no program is run for it.
-  const passive = { sources: { "opencode-local": { mode: "on", method: "passive" } } };
-  const run = [];
-  await describeSources(passive, env, {
-    ask: async (program) => { run.push(program); return "opencode v2.5.1\n"; },
-    updates: async () => null,
-    inUse: (id) => id === "opencode-local",
-  });
-  assert.ok(!run.includes(path));
+  // Switched off, or read from local files alone, no program is run for it,
+  // not for the Go plan's card either.
+  for (const [choice, more] of [[{ mode: "on", method: "passive" }, {}], [{ mode: "off" }, {}],
+    [undefined, { USAGE_HUB_DISABLE_PROVIDERS: "opencode-local" }]]) {
+    const run = [];
+    await describeSources({ sources: { "opencode-local": choice } }, { ...env, ...more }, {
+      ask: async (program) => { run.push(program); return "opencode v2.5.1\n"; },
+      updates: async () => null,
+    });
+    assert.ok(!run.includes(path), JSON.stringify([choice, more]));
+  }
 });
 
 test("each source is looked up with its own settings", async (t) => {

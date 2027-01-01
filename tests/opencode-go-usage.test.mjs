@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +10,7 @@ import { createMonthReader } from "../collector/league/month.mjs";
 import { scan } from "../collector/league/route.mjs";
 import { collectLocalProviders, isCollected, shownLocalProviders } from "../collector/providers/index.mjs";
 import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage } from "../collector/providers/opencode-go.mjs";
+import { describeSources } from "../collector/source-inventory.mjs";
 import { computePaybackSummary, toLocalCalendarDate } from "../collector/subscriptions.mjs";
 
 const MINUTE = 60_000;
@@ -295,7 +296,7 @@ test("an OpenCode user without a Go plan gets no card and loses no tokens", asyn
     assert.equal(chosen.state, "needs_configuration", name);
     assert.match(chosen.message, message);
     await answer(plan);
-    assert.equal((await collectDetectedOpenCodeGo(env, Date.now() + 16 * MINUTE)).state, "ready", name);
+    assert.equal((await collectDetectedOpenCodeGo(env, { now: Date.now() + 16 * MINUTE })).state, "ready", name);
   }
 });
 
@@ -327,4 +328,197 @@ test("OpenCode is not run when it is off, read from files alone, or a key was en
   const second = await read(setting("opencode-go", { mode: "off", accounts: [{ key: "b2", values: {} }] }));
   assert.notEqual(second["opencode-go--b2"]?.state, "ready");
   assert.deepEqual(await asked(), []);
+});
+
+const OLDER = [null, 'console.error("HTTP 404 Not Found"); process.exitCode = 1;'];
+const OUTAGE = [null, 'console.error("HTTP 503 Service Unavailable"); process.exitCode = 1;'];
+// The key OpenCode saved, as the collector's search hands it over.
+const SAVED = { ...KEY, [DISCOVERED]: KEY };
+const ENDPOINT = "OpenCode Go usage endpoint";
+
+test("OpenCode is asked before the key it saved is sent anywhere", async (t) => {
+  const made = await signedIn(t);
+  const { env, answer, asked } = made;
+  let sent = 0;
+  globalThis.fetch = async () => { sent += 1; return Response.json({ usage: LIMITS }); };
+  await answer(plan);
+  for (const collect of [collectDetectedOpenCodeGo, collectOpenCodeGoUsage]) {
+    assert.equal((await collect({ ...env, ...SAVED })).source, "OpenCode sign-in");
+  }
+  assert.deepEqual([sent, (await asked()).length], [0, 2]);
+  // OpenCode is not given the key either.
+  assert.ok((await asked()).every((line) => !line.includes(KEY.OPENCODE_GO_API_KEY)));
+  // A key that was entered names the account, also where OpenCode saved the same one.
+  assert.equal((await collectDetectedOpenCodeGo({ ...env, ...KEY })).source, ENDPOINT);
+  assert.equal((await collectOpenCodeGoUsage({ ...env, ...KEY, [DISCOVERED]: {} })).source, ENDPOINT);
+  assert.deepEqual([sent, (await asked()).length], [2, 2]);
+});
+
+test("the saved key is used where OpenCode can't report, which is not started for it on every round", async (t) => {
+  for (const [name, ...reply] of [["an older version", ...OLDER], ["no plan", { data: { budgets: [] } }],
+    ["signed out", { data: null }], ["an outage at the start", ...OUTAGE]]) {
+    for (const collect of [collectDetectedOpenCodeGo, collectOpenCodeGoUsage]) {
+      const { env, answer, asked } = await signedIn(t);
+      const saved = { ...env, ...SAVED }, now = Date.now();
+      await answer(...reply);
+      for (const minute of [0, 5, 10]) {
+        const card = await collect(saved, { now: now + minute * MINUTE });
+        assert.deepEqual([card.state, card.source], ["ready", ENDPOINT], name);
+      }
+      assert.equal((await asked()).length, 1, name);
+      await answer(plan);
+      assert.equal((await collect(saved, { now: now + 16 * MINUTE })).source, "OpenCode sign-in", name);
+    }
+  }
+});
+
+test("a start without a network does not put the saved key before OpenCode", async (t) => {
+  // That key can belong to another account.
+  for (const collect of [collectDetectedOpenCodeGo, collectOpenCodeGoUsage]) {
+    const { env, answer } = await signedIn(t);
+    const saved = { ...env, ...SAVED }, now = Date.now();
+    await answer(...OUTAGE);
+    globalThis.fetch = async () => { throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }); };
+    assert.equal((await collect(saved, { now })).state, "error");
+    let sent = 0;
+    globalThis.fetch = async () => { sent += 1; return Response.json({ usage: LIMITS }); };
+    await answer(plan);
+    assert.equal((await collect(saved, { now: now + MINUTE })).source, "OpenCode sign-in");
+    assert.equal(sent, 0);
+  }
+});
+
+test("an outage of a plan OpenCode reported is not filled in from the saved key", async (t) => {
+  // That key can belong to another account.
+  const { env, answer } = await signedIn(t);
+  const saved = { ...env, ...SAVED };
+  await answer(plan);
+  await collectDetectedOpenCodeGo(saved);
+  await answer(...OUTAGE);
+  const card = await collectDetectedOpenCodeGo(saved);
+  assert.deepEqual([card.state, card.source], ["error", "OpenCode sign-in"]);
+  await answer({ data: null });
+  assert.equal((await collectDetectedOpenCodeGo(saved)).source, ENDPOINT);
+});
+
+test("a source switched on without a plan doesn't start OpenCode on every round, only on a refresh", async (t) => {
+  const { env, answer, asked } = await signedIn(t);
+  await answer(...OLDER);
+  for (const minute of [0, 5, 10]) {
+    const card = await collectOpenCodeGoUsage(env, { now: Date.now() + minute * MINUTE });
+    assert.match(card.message, /version cannot report/);
+  }
+  assert.equal((await asked()).length, 1);
+  await answer(plan);
+  assert.equal((await collectOpenCodeGoUsage(env, { again: true })).state, "ready");
+
+  // The same through a round of the collector, as the Refresh button makes it.
+  const other = await signedIn(t);
+  const on = setting("opencode-go", { mode: "on" });
+  await other.answer({ data: null });
+  assert.equal((await other.read(on))["opencode-go"].state, "needs_configuration");
+  await other.answer(plan);
+  assert.equal((await other.read(on, { force: true }))["opencode-go"].state, "ready");
+});
+
+test("a saved key that is refused is hidden with OpenCode installed too, and its tokens stay", async (t) => {
+  const { env, answer, asked } = await signedIn(t);
+  await answer({ data: { budgets: [] } });
+  globalThis.fetch = async () => new Response(null, { status: 401 });
+  const read = (desktop) => collectLocalProviders({ ...env, ...SAVED }, { quiet: true, desktop });
+  assert.deepEqual((await read({})).map((card) => [card.id, card.state, total(card)]), [["opencode-local", "ready", 5000]]);
+  assert.equal((await asked()).length, 1);
+  // Whoever switched the source on is told, and not about a setting they never made.
+  const chosen = (await read(setting("opencode-go", { mode: "on" }))).find(({ id }) => id === "opencode-go");
+  assert.equal(chosen.state, "auth_error");
+  assert.match(chosen.message, /key saved in OpenCode/);
+  assert.doesNotMatch(chosen.message, /OPENCODE_GO_API_KEY/);
+});
+
+test("with OpenCode off or read from files alone, only the saved key is left to ask with", async (t) => {
+  for (const change of [{ mode: "off" }, { mode: "on", method: "passive" }]) {
+    const { env, answer, asked } = await signedIn(t);
+    await answer(plan);
+    globalThis.fetch = async () => Response.json({ usage: LIMITS });
+    const read = async (from, go) => (await collectLocalProviders(from, { quiet: true,
+      desktop: { sources: { "opencode-local": change, ...(go ? { "opencode-go": go } : {}) } } })).find(({ id }) => id === "opencode-go");
+    assert.equal((await read({ ...env, ...SAVED })).source, ENDPOINT);
+    // Switching the Go card on doesn't start a program that was switched off.
+    assert.match((await read(env, { mode: "on" })).message, /Add your OpenCode Go key/);
+    assert.deepEqual(await asked(), []);
+  }
+});
+
+test("switching OpenCode off takes away at once what it reported", async (t) => {
+  const { env, answer } = await signedIn(t);
+  await answer(plan);
+  globalThis.fetch = async () => Response.json({ usage: LIMITS });
+  const go = async (desktop) => (await collectLocalProviders({ ...env, ...SAVED }, { quiet: true, desktop })).find(({ id }) => id === "opencode-go");
+  assert.equal((await go({})).source, "OpenCode sign-in");
+  assert.equal((await go(setting("opencode-local", { mode: "off" }))).source, ENDPOINT);
+  assert.equal((await go({})).source, "OpenCode sign-in");
+});
+
+test("the saved key stays here when the source is switched off while OpenCode is still answering", async (t) => {
+  const { env, answer, asked } = await signedIn(t);
+  await answer(null, 'setTimeout(() => console.log(JSON.stringify({ data: null })), 400);');
+  let sent = 0;
+  globalThis.fetch = async () => { sent += 1; return Response.json({ usage: LIMITS }); };
+  const read = (desktop) => collectLocalProviders({ ...env, ...SAVED }, { quiet: true, desktop });
+  const round = read({});
+  while (!(await asked()).length) await new Promise((resolve) => setTimeout(resolve, 20));
+  await read(setting("opencode-go", { mode: "off" }));
+  await round;
+  assert.equal(sent, 0);
+});
+
+test("a retry that is due after the source was switched off sends nothing", async (t) => {
+  const { env, answer } = await signedIn(t);
+  await answer(null, 'console.log(JSON.stringify({ data: null }));');
+  let sent = 0;
+  let failed;
+  const first = new Promise((resolve) => { failed = resolve; });
+  globalThis.fetch = async () => { sent += 1; failed(); return new Response("", { status: 503 }); };
+  const read = (desktop) => collectLocalProviders({ ...env, ...SAVED }, { quiet: true, desktop });
+  const round = read({});
+  await first;
+  await read(setting("opencode-go", { mode: "off" }));
+  await round;
+  assert.equal(sent, 1);
+});
+
+test("without automatic discovery OpenCode is neither looked for nor started", async (t) => {
+  const { env, read, answer, asked } = await signedIn(t);
+  await answer(plan);
+  env.USAGE_HUB_AUTO_DISCOVERY = "0";
+  const cards = await read();
+  assert.deepEqual([cards["opencode-go"], total(cards["opencode-local"])], [undefined, 5000]);
+  assert.equal(isCollected("opencode-go", {}, env), false);
+  assert.match((await read(setting("opencode-go", { mode: "on" })))["opencode-go"].message, /Add your OpenCode Go key/);
+  const program = [];
+  await describeSources({}, env, { ask: async (path) => { program.push(path); return "2.7.0"; }, updates: async () => null });
+  assert.deepEqual([await asked(), program], [[], []]);
+  // What was set by hand still counts.
+  assert.equal((await collectOpenCodeGoUsage({ ...env, ...KEY })).source, ENDPOINT);
+});
+
+test("a reading gives OpenCode nothing to update, install or start", async (t) => {
+  const { env, answer } = await signedIn(t);
+  const seen = join(env.HOME, "seen");
+  await answer(null, `
+const fs = require("node:fs"), folder = process.env.OPENCODE_CONFIG_DIR;
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ folder, files: fs.readdirSync(folder),
+  set: Object.entries(process.env).filter(([name]) => name.startsWith("OPENCODE_DISABLE_")) }));
+fs.writeFileSync(folder + "/left-behind", "");
+console.log(${JSON.stringify(JSON.stringify(plan))});`);
+  // The user's own choices on this are not handed on.
+  const card = await collectOpenCodeGoUsage({ ...env, OPENCODE_DISABLE_AUTOUPDATE: "0", OPENCODE_CONFIG_DIR: "/mine" });
+  assert.equal(card.state, "ready");
+  const { folder, files, set } = JSON.parse(await readFile(seen, "utf8"));
+  assert.deepEqual(Object.fromEntries(set), {
+    OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  });
+  // An empty folder in place of the settings that name plugins and MCP servers.
+  assert.deepEqual(files, []);
+  await assert.rejects(stat(folder), { code: "ENOENT" });
 });

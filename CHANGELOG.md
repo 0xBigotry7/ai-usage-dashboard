@@ -11,12 +11,21 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- OpenCode Go: OpenCode's own report now comes before the Go key it saved. That
+  key is sent only where OpenCode can't report a plan. A key that was
+  entered still comes first. `USAGE_HUB_AUTO_DISCOVERY=0` and **OpenCode**
+  switched off keep its program from being started for this card too.
+
 ### Fixed
 
 - The built-in price list knows the current Claude models. BurnBoard and the
   reports use no other list, so usage of those models had no API value there.
   Claude Haiku 5.5 was listed at twelve times its price, and long prompts of
   Claude Opus 4.6 and Sonnet 4.6 at a surcharge that does not exist.
+- OpenCode installs, updates and starts nothing while it is asked for its limits.
+  Its plugins and MCP servers from the settings were loaded for each question.
 
 ## [1.5.1] - 2027-01-01
 

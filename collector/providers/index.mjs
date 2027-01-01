@@ -37,7 +37,7 @@ import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage, collectOpenCodeGoWit
 import { collectRelayUsage, isRelayConfigured } from "./relay.mjs";
 import { collectVolcengineUsage, isVolcengineConfigured } from "./volcengine.mjs";
 import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
-import { wasDiscovered } from "../discovery.mjs";
+import { discoveryEnabled, wasDiscovered } from "../discovery.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
@@ -363,11 +363,12 @@ export function firstReadings(desktop) {
   });
 }
 
-// Without a key the Go plan is found through OpenCode. Nobody is asked about it
-// that way when OpenCode is switched off or to be read from its files alone.
-function mayDetectGoPlan(desktop, env) {
+// Unless a key was entered, OpenCode is asked about the Go plan. It is not
+// started when it is switched off or to be read from its files alone, or when
+// nothing is to be looked for.
+export function mayAskOpenCode(desktop, env) {
   const { mode, method } = sourceConfiguration("opencode-local", desktop, env);
-  return mode !== "off" && method === "default" &&
+  return discoveryEnabled(env) && mode !== "off" && method === "default" &&
     !parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS")?.has("opencode-local");
 }
 
@@ -381,7 +382,7 @@ export function isCollected(id, desktop, env = process.env) {
   if (mode === "off" || disabled?.has(id) || disabled?.has(accountOwner(id))) return false;
   return mode === "on" || extraAccounts(id, desktop).length > 0 ||
     (enabledAdapters(env).some((adapter) => adapter.id === id) &&
-      (!isDetectedOnly(id, env) || mayDetectGoPlan(desktop, env)));
+      (!isDetectedOnly(id, env) || mayAskOpenCode(desktop, env)));
 }
 
 // This view is only for loopback clients. History, exports and uploads use
@@ -415,7 +416,7 @@ export async function collectLocalProviders(env = process.env, options = {}) {
   const registerRollouts = extraAccounts("codex", options.desktop).some(account => account[discoveredCodex])
     ? createRolloutIndex() : null;
   const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
-  if (isDetectedOnly("opencode-go", env) && !mayDetectGoPlan(options.desktop, env)) automatic.delete("opencode-go");
+  if (isDetectedOnly("opencode-go", env) && !mayAskOpenCode(options.desktop, env)) automatic.delete("opencode-go");
   const runs = new Map();
   const implicit = new Set();
   // A projects directory or an empty database is enough to keep checking,
@@ -503,11 +504,24 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       const alias = defaultAlias(adapter.id, options.desktop);
       if (isImplicit(adapter.id, source)) implicit.add(adapter.id);
       // A card read the other way must not be shown again from the cache.
-      const answer = goPlanApart && adapter.collectBesideGo
-        ? run({ ...adapter, collect: adapter.collectBesideGo }, adapter.id, { ...source, revision: `${source.revision}:beside-go` })
-        : run(implicit.has(adapter.id) && adapter.collectDetected
-          ? { ...adapter, collect: adapter.collectDetected } : adapter, adapter.id, source);
-      runs.set(adapter.id, answer.then(cards =>
+      let reader = adapter;
+      let { revision } = source;
+      if (goPlanApart && adapter.collectBesideGo) {
+        reader = { ...adapter, collect: adapter.collectBesideGo };
+        revision += ":beside-go";
+      } else if (adapter.collectDetected) {
+        const askOpenCode = mayAskOpenCode(options.desktop, env);
+        const collect = implicit.has(adapter.id) ? adapter.collectDetected : adapter.collect;
+        // A refresh asks again at once only for somebody who wants this card.
+        const again = Boolean(options.force) && !implicit.has(adapter.id);
+        reader = { ...adapter, collect: own => {
+          const clock = coordinators.get(adapter.id);
+          return collect(own, { askOpenCode, again, wanted: () => clock !== undefined && coordinators.get(adapter.id) === clock });
+        } };
+        const entered = source.env.OPENCODE_GO_API_KEY?.trim() && !wasDiscovered(source.env, "OPENCODE_GO_API_KEY");
+        if (!askOpenCode && !entered) revision += ":without-opencode";
+      }
+      runs.set(adapter.id, run(reader, adapter.id, { ...source, revision }).then(cards =>
         extras.length ? cards.map(card => withAccount(card, 1, alias)) : cards));
     }
     for (const account of extras) {

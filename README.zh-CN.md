@@ -173,7 +173,7 @@ BurnRings 坚持**本地优先**：除非使用云端同步，读数和历史都
 
 - **出站预览**可在「设置 › 同步与隐私 › 查看出站数据」或 `npx burnrings inspect-outbound --json` 查看同步目标、请求样本和各批次字节数。预览仅覆盖相应的同步操作。
 - **纯本机回环采集器。** 仅绑定 `127.0.0.1:4317`，拦截非本机 `Host` 头并对敏感路由校验 `Origin` / `Sec-Fetch-Site`（`collector/server.mjs`），无任何遥测埋点。*（本机回环接口不设密码；共用多用户电脑请先阅读[本机 API 访问边界](docs/security.md#network-boundaries)。）*
-- **登录留在各家工具里。** Grok Build 和 Antigravity 通过各自的命令行查询，查询时不会让它们自动更新。Codex、Kimi Code 的登录和 OpenCode Go 的 Key 从这些工具自己的存放位置读取，只发送给对应的服务商；BurnRings 从不续期、改写、复制或上传它们。不发提示词、不消耗额度。只有你[主动选择](docs/configuration.md#subscription-quota-opt-in)时才会用到 Claude 的登录。
+- **登录留在各家工具里。** Grok Build、Antigravity 和 OpenCode 通过各自的命令行查询，查询时不会让它们自动更新。Codex、Kimi Code 的登录和 OpenCode 保存的 Go Key 从这些工具自己的存放位置读取，只发送给对应的服务商；Go Key 只有在 OpenCode 自己报告不了套餐时才会发送。BurnRings 从不续期、改写、复制或上传它们。不发提示词、不消耗额度。只有你[主动选择](docs/configuration.md#subscription-quota-opt-in)时才会用到 Claude 的登录。
 - **本地密钥**保存在仅自己可读的私有文件中，向指定的服务商认证时使用。请妥善保管 `~/.usage-hub/env`、`desktop-connections.json` 和 `cloud-sync.json`。
 - **会话日志**在本机解析，提取 Token 计数、模型和会话关系。同步报表不含提示词或回复正文。
 - **云端严格字段白名单。** 云端接收端只放行数值用量、重置时间与展示元数据（`lib/remote-usage.ts`，单元测试强制守护）；报错文本出站前会自动剔除本机路径与邮箱地址（`collector/outbound-snapshot.mjs`）。
