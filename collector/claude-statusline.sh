@@ -67,4 +67,6 @@ keep() {
 }
 
 keep < /dev/null > /dev/null 2>&1 &
-printf %s "${input%.}"
+# In a shell of its own: where sh is bash, the end of the work above breaks off
+# a printf that waits for a slow reader.
+(printf %s "${input%.}")

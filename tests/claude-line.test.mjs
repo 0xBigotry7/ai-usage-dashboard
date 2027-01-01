@@ -434,6 +434,14 @@ test("an own status line gets the same input and shows the same, with its exit c
   }
 });
 
+test("an own status line that reads late gets all of a large input", { skip }, async t => {
+  const { env, settings } = await home(t);
+  await writeFile(settings, JSON.stringify({ statusLine: { type: "command", command: "sleep 0.5; wc -c" } }));
+  await turnOn(env, free);
+  const input = session({}, { padding: "x".repeat(600_000) });
+  assert.equal(Number(draw(await command(settings), env, input).out), Buffer.byteLength(input));
+});
+
 test("Undo right after a reply leaves nothing behind", { skip }, async t => {
   const { env, settings } = await home(t);
   await writeFile(settings, "{}");
