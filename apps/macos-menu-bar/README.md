@@ -108,6 +108,7 @@ it was spent so far:
 | At the alert line | Little is left, though it may well last. |
 | Used up · back in 3d | Nothing is left until the reset. |
 | Read 3 hours ago | The reading is too old to say. A number that was in order is grey. A low one stays red with its sign: until the reset there can only be less. |
+| Open /usage in Claude Code to update, or Open Kimi Code again to update | The same, for figures the tool saved itself. Their age is in the line below. |
 
 Below it is what was used today. A plan in order has no status dot.
 

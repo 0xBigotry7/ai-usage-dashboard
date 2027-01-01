@@ -10103,7 +10103,7 @@ let frenchWords: [String: String] = [
     "First reading": "Premier relevé",
     "Usage saved by Claude Code": "Utilisation enregistrée par Claude Code",
     "Open /usage once in Claude Code and the remaining quota appears here. BurnRings never asks Claude by itself.": "Ouvrez /usage une fois dans Claude Code et le quota restant s’affichera ici. BurnRings n’interroge jamais Claude de lui-même.",
-    "Open /usage in Claude Code to update.": "Actualisez avec /usage dans Claude Code.",
+    "Open /usage in Claude Code to update.": "Ouvrez /usage dans Claude Code.",
     "Kimi Code is not signed in. Open it and sign in with /login, or enter a Kimi Code API key.": "Kimi Code n’est pas connecté. Ouvrez-le et connectez-vous avec /login, ou saisissez une clé d’API Kimi Code.",
     "Kimi did not accept the saved sign-in. Open Kimi Code once to renew it.": "Kimi n’a pas accepté la connexion enregistrée. Ouvrez Kimi Code une fois pour la renouveler.",
     "Kimi Code API key is not usable. Check KIMI_CODE_API_KEY.": "La clé d’API Kimi Code est inutilisable. Vérifiez KIMI_CODE_API_KEY.",

@@ -3565,7 +3565,7 @@ struct GaugeCard: View {
             HStack(spacing: 4) {
                 // Without a reading the line above has the clock.
                 if gauge != nil { Image(systemName: "clock").font(.system(size: 10)) }
-                Text(cardFreshness(provider))
+                Text(savedHint ?? cardFreshness(provider))
             }
             .foregroundStyle(provider.needsAttention ? AnyShapeStyle(warningText) : AnyShapeStyle(.secondary))
         } else if let (row, pace) = speaker(reading) {
@@ -3633,10 +3633,16 @@ struct GaugeCard: View {
         .accessibilityLabel(detail.joined(separator: ", "))
     }
 
+    // Saved figures grow old until their own tool is opened. What to do has the
+    // wide line then, and their age the one with the dots. Today's tokens are
+    // worth less here, and the source's page has them as well.
+    private var savedHint: String? {
+        guard provider.sourceKind == "local_cache", provider.isStale else { return nil }
+        return provider.message.map(trCollectorMessage)
+    }
+
     private var detailLine: String {
-        // Saved figures grow old until their own tool is opened. That is worth
-        // more here than today's tokens, which the source's page has as well.
-        if provider.sourceKind == "local_cache", provider.isStale, let message = provider.message { return trCollectorMessage(message) }
+        if savedHint != nil { return cardFreshness(provider) }
         var parts: [String] = []
         if let token = provider.tokenUsage ?? provider.tokenEstimates?.first(where: { $0.periodId == "today" }), let total = token.totalTokens {
             let lead = menuTokenCaption(basis: token.basis, period: token.periodId, say: tr)
