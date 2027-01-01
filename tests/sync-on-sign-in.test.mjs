@@ -498,6 +498,28 @@ test('Replacing cloud totals works while this Mac is paused, and leaves it pause
   assert.deepEqual([status.paused, status.mergedSummary.totalTokens], [true, 3500]);
 });
 
+test('Replacing cloud totals also lowers what this Mac sent before signing in again', async t => {
+  const { harness, device } = await setup(t);
+  const a = device('a', 10, 100), b = device('b', 20, 9000), c = device('c', 30, 700);
+  const { recoveryCode } = await a.client.register({ handle: 'ComeBack' });
+  await a.client.sync(a.ctx);
+  for (const one of [b, c]) {
+    await one.client.link({ handle: 'ComeBack', recoveryCode });
+    await one.client.sync(one.ctx);
+    await one.client.disconnect();
+  }
+  b.total = 6000;
+  await b.client.link({ handle: 'ComeBack', recoveryCode });
+  await b.client.sync(b.ctx);
+  await b.client.replaceUsage({ ...b.ctx, replace: true, expectedTokens: 6000 });
+  await a.client.sync(a.ctx);
+  const others = await a.client.readCombinedLeague({ rows: [] });
+  assert.deepEqual(others.rows.map(row => row.total), [6000]);
+  // What another signed-out computer counted is not this one's to delete.
+  const stored = harness.sqlite.prepare('SELECT total_tokens AS n FROM sync_daily_usage ORDER BY n').all();
+  assert.deepEqual(stored.map(row => row.n), [100, 700, 6000]);
+});
+
 test('Replacing cloud totals on a paused Mac sends no quota readings', async t => {
   const { home, harness, clock, device } = await setup(t);
   const a = device('a', 0, 9000);
