@@ -5,7 +5,7 @@ import WebKit
 /// and the decision to send a score both stay inside WebKit.
 @MainActor
 final class CircleBackground: NSObject, WKNavigationDelegate {
-    static let home = URL(string: "http://127.0.0.1:4317/league/atlas/circle-background.html")!
+    static let home = URL(string: "\(collectorOrigin)/league/atlas/circle-background.html")!
 
     static func enabled(in defaults: UserDefaults = .standard,
                         demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) -> Bool {

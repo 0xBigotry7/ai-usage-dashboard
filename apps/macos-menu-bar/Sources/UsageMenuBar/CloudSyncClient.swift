@@ -369,7 +369,7 @@ final class CloudSyncClient: ObservableObject {
     @Published var errorMessage: String?
 
     init(
-        baseURL: URL = URL(string: "http://127.0.0.1:4317")!,
+        baseURL: URL = URL(string: collectorOrigin)!,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
         consent: SignInConsent? = nil,
         fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }

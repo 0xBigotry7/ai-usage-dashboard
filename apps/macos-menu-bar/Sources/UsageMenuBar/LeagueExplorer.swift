@@ -76,7 +76,7 @@ struct LeagueExplorer: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
-        static let home = URL(string: "http://127.0.0.1:4317/league/atlas/index.html")!
+        static let home = URL(string: "\(collectorOrigin)/league/atlas/index.html")!
         static let allowedThemes: Set<String> = ["light", "dark"]
         var page: LeagueExplorer
         private var ready = false

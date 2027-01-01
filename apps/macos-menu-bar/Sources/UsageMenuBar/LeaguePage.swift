@@ -97,7 +97,7 @@ enum LeagueReader {
         var skippedDisabled: [String]
     }
 
-    private static let origin = "http://127.0.0.1:4317"
+    private static let origin = collectorOrigin
 
     private final class LocalOnly: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask,

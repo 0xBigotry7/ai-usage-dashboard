@@ -619,6 +619,13 @@ by the next run if this one was killed. Under a script the Display settings
 answer, which a demo opened by hand keeps disabled with the rest: the other
 groups hold the Mac's own settings and stay disabled.
 
+Two computers on one Mac: a debug build started with `--live-scripts folder`, and
+without `--demo`, runs with its own collector and real data, and plays each
+script that is put into the folder as `next.json`. It stays open; `kill` quits it.
+The page a sign-in would open is written to `browser.txt`. `USAGE_HUB_PORT` gives
+app and collector another port than 4317. Give each one a `HOME` of its own, and
+keep it away from this Mac's preferences and login items with `sandbox-exec`.
+
 `node scripts/render-widget.mjs /tmp/widget zh-Hans` draws the desktop widget in
 every size and state, light, dark and in one colour. Its frame and its one
 colour come from the script and only resemble what macOS does.

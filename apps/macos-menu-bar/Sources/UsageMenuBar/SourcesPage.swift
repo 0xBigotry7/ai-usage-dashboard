@@ -90,7 +90,7 @@ final class SourcesModel: ObservableObject {
     }
 
     private func readReport() async throws -> Data {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/sources")!)
+        var request = URLRequest(url: URL(string: "\(collectorOrigin)/api/sources")!)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 20
         let (data, response) = try await URLSession.shared.data(for: request)

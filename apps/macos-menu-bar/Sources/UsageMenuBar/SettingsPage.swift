@@ -2111,7 +2111,12 @@ struct CloudSyncConnectSheet: View {
         Task {
             let outcome = await client.signInWithBrowser(
                 provider: provider.rawValue, deviceName: deviceName,
-                open: { NSWorkspace.shared.open($0) },
+                open: { url in
+                    #if DEBUG
+                    if DemoDriver.takesPage(url) { return }
+                    #endif
+                    NSWorkspace.shared.open(url)
+                },
                 connected: Self.comeForward
             )
             if outcome == .unsupported { pasteCode(from: provider) }

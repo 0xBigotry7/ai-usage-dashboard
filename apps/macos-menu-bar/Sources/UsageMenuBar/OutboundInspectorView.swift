@@ -264,7 +264,7 @@ final class OutboundInspectorClient: ObservableObject {
     @Published private(set) var errorMessage: String?
 
     init(
-        baseURL: URL = URL(string: "http://127.0.0.1:4317")!,
+        baseURL: URL = URL(string: collectorOrigin)!,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
         deviceName: String = "",
         fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }

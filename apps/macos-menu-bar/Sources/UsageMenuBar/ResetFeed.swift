@@ -9,7 +9,7 @@ struct ResetEvent: Decodable, Identifiable, Sendable {
 
     static func read(recentWeekly: Bool = false) async throws -> [ResetEvent] {
         struct Response: Decodable { let events: [ResetEvent] }
-        let endpoint = "http://127.0.0.1:4317/api/resets"
+        let endpoint = "\(collectorOrigin)/api/resets"
         let url = URL(string: recentWeekly ? endpoint + "?recent=weekly" : endpoint)!
         let data = try await ResetRequest.read(url)
         return try JSONDecoder().decode(Response.self, from: data).events

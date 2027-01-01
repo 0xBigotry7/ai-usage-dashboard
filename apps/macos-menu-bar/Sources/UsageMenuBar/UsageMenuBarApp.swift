@@ -354,7 +354,7 @@ enum CollectorRead {
 
     var request: URLRequest {
         let path = self == .manual ? "refresh" : "usage"
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/\(path)")!)
+        var request = URLRequest(url: URL(string: "\(collectorOrigin)/api/\(path)")!)
         request.httpMethod = self == .manual ? "POST" : "GET"
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = self == .manual ? 90 : 8
@@ -414,7 +414,7 @@ final class UsageStore: ObservableObject {
     // delegate; nil in `swift run`, where the collector runs on its own.
     var collectorSwitch: ((Bool) -> Void)?
 
-    private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
+    private let museEndpoint = URL(string: "\(collectorOrigin)/muse")!
     fileprivate let circleBackground = CircleBackground()
     private var refreshTimer: Timer?
     private var firstRound: Task<Void, Never>?
@@ -4733,7 +4733,6 @@ private func basisColor(_ basis: String) -> Color {
 private let minimumNodeVersion = NodeVersion(major: 22, minor: 13, patch: 0)
 private let collectorLogDisplayPath =
     "~/Library/Logs/AIUsageDashboard/collector.log"
-private let collectorPort: UInt16 = 4317
 private let collectorLogMaxBytes = 5 * 1024 * 1024
 private let collectorHealthCheckInterval: TimeInterval = 15
 // Per probe. Generous, because nothing waits on it but the collector's start:
@@ -5090,7 +5089,7 @@ func loopbackPortIsTaken(_ port: UInt16) -> Bool {
 
 // Whether a collector answers on the port, whoever started it.
 private func bundledCollectorIsHealthy() async -> Bool {
-    guard let url = URL(string: "http://127.0.0.1:4317/healthz") else {
+    guard let url = URL(string: "\(collectorOrigin)/healthz") else {
         return false
     }
     var request = URLRequest(url: url)
@@ -5347,6 +5346,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         // The dashboard window is opened on every launch; do not also bring
         // back whatever windows were open at the last quit.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+        #if DEBUG
+        DemoDriver.keepLivePreferences()
+        #endif
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -5373,6 +5375,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             AppAppearance.applyStored()
             UNUserNotificationCenter.current().delegate = self
             if !Updater.shared.reopenedByItself { showDashboard() }
+            #if DEBUG
+            if let folder = DemoDriver.liveFolder, let dashboardWindow { DemoDriver.follow(folder, window: dashboardWindow) }
+            #endif
             updateMenuVisibility()
             DesktopPreferences.shared.shareLanguageWithWidget()
             if NetworkConsent.allowsFeeds { Updater.shared.start() }
