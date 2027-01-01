@@ -29,7 +29,8 @@ On first launch there is nothing to choose. The app starts in
 [already signed in on this Mac](../../docs/configuration.md#automatic-discovery)
 and shows each ring as soon as it is read. A card says **Reading…** until then.
 A note on Overview explains this and leads to **Sources**, where any source can
-be turned off, and to the other modes. **Local Only** blocks provider requests.
+be turned off, and to the other modes. It is gone once you sign in to sync.
+**Local Only** blocks provider requests.
 A source set to **Passive** keeps using local files. **Reset news and
 forecasts** stays off until you turn it on. Upgrades keep the mode you had,
 sources you turned off and a decision to turn queries off.

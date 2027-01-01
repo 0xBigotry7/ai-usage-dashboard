@@ -524,6 +524,13 @@ struct AutomaticStartBanner: View {
     let dismiss: () -> Void
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
 
+    // Only while every sentence in it is true: vendors are asked, Claude is
+    // not, and nobody is signed in to sync.
+    static func isDue(started: Bool, mode: PrivacyNetworkMode, asksVendors: Bool, signedIn: Bool, sources: [UsageProvider]) -> Bool {
+        started && mode == .localAndFeeds && asksVendors && !signedIn
+            && !sources.contains { $0.id.hasPrefix("claude") && ["cli", "oauth_usage"].contains($0.sourceKind) }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: PrivacyNetworkMode.localAndFeeds.symbol)

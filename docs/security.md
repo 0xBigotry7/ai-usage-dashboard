@@ -136,8 +136,8 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 On a new Mac the app starts in **Local + Live Feeds**: from the first launch,
 before any question is put, it asks the vendors of the tools it finds for your
 quota, which a note on Overview says. It also asks GitHub whether a newer version
-is out, which **General** can turn off. Nothing is uploaded, and the public reset
-feed and BurnBoard's downloads wait until you turn them on.
+is out, which **General** can turn off. Nothing is uploaded before you sign in, and
+the public reset feed and BurnBoard's downloads wait until you turn them on.
 **Sync & Privacy** controls
 public feeds, provider queries and the cloud service. Online modes allow
 queries by default. **Local Only** and per-source **Passive** block active

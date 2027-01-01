@@ -77,6 +77,28 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
     }
 
+    func testTheNoteOfTheFirstStartIsThereOnlyWhileItIsTrue() throws {
+        func claude(_ kind: String) throws -> UsageProvider {
+            try JSONDecoder().decode(UsageProvider.self, from: Data("""
+            {"id":"claude","name":"Claude Code","shortName":"CC","accent":"#888888","state":"ready",
+             "updatedAt":"2027-01-01T00:00:00Z","sourceKind":"\(kind)","windows":[]}
+            """.utf8))
+        }
+        func due(started: Bool = true, mode: PrivacyNetworkMode = .localAndFeeds, asksVendors: Bool = true,
+                 signedIn: Bool = false, claude kind: String = "local_cache") throws -> Bool {
+            AutomaticStartBanner.isDue(started: started, mode: mode, asksVendors: asksVendors,
+                                       signedIn: signedIn, sources: [try claude(kind)])
+        }
+        XCTAssertTrue(try due())
+        XCTAssertFalse(try due(started: false), "dismissed, or a mode was chosen")
+        XCTAssertFalse(try due(signedIn: true), "usage is uploaded")
+        XCTAssertFalse(try due(mode: .cloudSync), "a sign-in is under way or done")
+        XCTAssertFalse(try due(mode: .localOnly))
+        XCTAssertFalse(try due(asksVendors: false), "no vendor is asked")
+        for kind in ["cli", "oauth_usage"] { XCTAssertFalse(try due(claude: kind), "Claude is asked") }
+        XCTAssertTrue(try due(claude: "status_line"))
+    }
+
     func testLostPreferencesPutNoMacOnlineThatWasKeptOff() throws {
         let policy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: policy) }

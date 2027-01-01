@@ -1747,7 +1747,10 @@ private struct MenuBarPanel: View {
                                 }
                             )
                         }
-                        if startedAutomatically, style == .window, currentPrivacyMode == .localAndFeeds {
+                        if style == .window, AutomaticStartBanner.isDue(
+                            started: startedAutomatically, mode: currentPrivacyMode, asksVendors: vendorQueries,
+                            signedIn: cloudSync.status.connected, sources: store.providers
+                        ) {
                             AutomaticStartBanner(
                                 openSettings: { showPrivacyModeSheet = true },
                                 openSources: {
