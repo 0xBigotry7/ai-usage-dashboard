@@ -135,8 +135,9 @@ async function takeBudget(limit, key, slots = 1) {
 const DEVICE_BUDGETS = 4;
 const ACCOUNT_BUDGETS = 2 * DEVICE_BUDGETS;
 const NETWORK_BUDGETS = 4 * DEVICE_BUDGETS;
-// What an unknown session takes from its network in all, so that guessing
-// stays at 120 tries a minute.
+// What an unknown session takes from its network in all, so that guessing one
+// after another stays at 120 tries a minute. It is known only after the lookup,
+// so 480 tries at once all get one. A session is 256 random bits.
 const UNKNOWN_SESSION_COST = 4;
 
 function syncAuthenticator(limit, network) {

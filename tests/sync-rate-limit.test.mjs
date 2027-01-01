@@ -93,7 +93,7 @@ test('Changing network addresses or switching sync routes does not reset the dev
   assert.equal((await push(2)).status, 200);
 });
 
-test('Nobody can try more sessions than 120 a minute from one network', async t => {
+test('One network can try 120 sessions a minute one after another, and never more than 480', async t => {
   const { lookups, push } = fixture(t, 30);
   const answers = {};
   for (let i = 0; i < 200; i++) {
@@ -102,6 +102,10 @@ test('Nobody can try more sessions than 120 a minute from one network', async t 
   }
   assert.deepEqual(answers, { 401: 30, 429: 170 });
   assert.equal(lookups(), 120);
+
+  const burst = fixture(t, 30);
+  await Promise.all(Array.from({ length: 1000 }, (_, i) => burst.push(1000 + i)));
+  assert.ok(burst.lookups() > 120 && burst.lookups() <= 480, `${burst.lookups()} at once`);
 });
 
 test('Expired and invented sessions share an IP failure budget and bounded session lookups', async t => {
