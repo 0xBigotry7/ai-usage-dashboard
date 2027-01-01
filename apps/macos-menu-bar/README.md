@@ -209,9 +209,16 @@ source stack by default. Drag another source between them to separate them.
  The card in front is read as
 usual, and the others show their top edge behind it. Point at an edge to see
 which account it is, and click to bring it to the front. A number on the
-source's mark tells the accounts apart. See
-[configuration](../../docs/configuration.md#several-accounts-of-one-source)
-for how to add one.
+source's mark tells the accounts apart.
+
+To add a Claude Code, Codex or Grok account, choose it under **Sources → Add
+source → Another account**, or open the source's details and choose **Add
+account…**. Each account signs in to a folder of its own. Copy the command into
+Terminal, sign in, then choose **Add account**. If an account is already signed
+in to another folder, choose that folder instead. The details also list the
+added accounts and can remove one. Its folder, sign-in and history stay. For
+other sources and layouts see
+[configuration](../../docs/configuration.md#several-accounts-of-one-source).
 
 ## Settings in the app
 
