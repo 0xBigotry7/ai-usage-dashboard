@@ -128,19 +128,20 @@ final class CollectorSupervisorTests: XCTestCase {
     }
 
     func testConcurrentChecksShareOneProbe() async {
-        let harness = CollectorHarness(
-            healthResults: [true],
-            healthDelayYields: 10
-        )
+        let harness = CollectorHarness(healthResults: [true])
+        harness.holdsHealthAnswer = true
         let supervisor = makeSupervisor(harness: harness)
 
         let start = Task { @MainActor in
             await supervisor.start()
         }
-        await Task.yield()
+        await waitUntil { harness.healthCheckCount == 1 }
         let periodicCheck = Task { @MainActor in
             await supervisor.checkHealth()
         }
+        // The check is queued before this pause and joins the open probe in it.
+        await drainTasks()
+        harness.holdsHealthAnswer = false
         await start.value
         await periodicCheck.value
 
@@ -522,20 +523,20 @@ private final class CollectorHarness {
     }
 
     private var healthResults: [Bool]
-    private let healthDelayYields: Int
+    // While set, a probe stays open.
+    var holdsHealthAnswer = false
     private(set) var healthCheckCount = 0
     private(set) var launches: [Launch] = []
     var ignoresTerminate = false
 
-    init(healthResults: [Bool], healthDelayYields: Int = 0) {
+    init(healthResults: [Bool]) {
         self.healthResults = healthResults
-        self.healthDelayYields = healthDelayYields
     }
 
     func nextHealthResult() async -> Bool {
         healthCheckCount += 1
-        for _ in 0..<healthDelayYields {
-            await Task.yield()
+        while holdsHealthAnswer {
+            try? await Task.sleep(nanoseconds: 1_000_000)
         }
         guard !healthResults.isEmpty else { return false }
         return healthResults.removeFirst()
