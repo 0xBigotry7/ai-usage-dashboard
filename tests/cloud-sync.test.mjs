@@ -178,9 +178,9 @@ test('Strict allowlist sanitizer strips prompts, paths, keys, hostnames, and pri
   assert.ok(!JSON.stringify(quota).includes('leak'));
 
   // Origin validator refuses plaintext HTTP to remote hosts and embedded credentials.
-  assert.equal(normalizeCloudSyncOrigin('https://league-api.sailinglabs.ai'), 'https://league-api.sailinglabs.ai');
-  assert.throws(() => normalizeCloudSyncOrigin('http://league-api.sailinglabs.ai'), /HTTPS/);
-  assert.throws(() => normalizeCloudSyncOrigin('https://user:pass@league-api.sailinglabs.ai'), /credentials/);
+  assert.equal(normalizeCloudSyncOrigin('https://api.burnrings.com'), 'https://api.burnrings.com');
+  assert.throws(() => normalizeCloudSyncOrigin('http://api.burnrings.com'), /HTTPS/);
+  assert.throws(() => normalizeCloudSyncOrigin('https://user:pass@api.burnrings.com'), /credentials/);
 });
 
 test('Multi-device cloud sync lifecycle via loopback HTTP handler + real Worker + 0600 file + CSRF guards', async (t) => {
@@ -605,13 +605,13 @@ test('4-channel auth loopback routes: providers discovery + offline fallback, Go
   const providersResp = await fetch(`${srv1.baseUrl}/api/cloud-sync/providers`);
   assert.equal(providersResp.status, 200);
   assert.deepEqual(await providersResp.json(), {
-    origin: 'https://league-api.sailinglabs.ai',
+    origin: 'https://api.burnrings.com',
     recoveryCode: true,
     github: true,
     google: true,
     emailOtp: true,
-    githubStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/github/start',
-    googleStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/google/start',
+    githubStartUrl: 'https://api.burnrings.com/v1/auth/github/start',
+    googleStartUrl: 'https://api.burnrings.com/v1/auth/google/start',
   });
   assert.equal((await fetch(`${srv1.baseUrl}/api/cloud-sync/providers`, { method: 'HEAD' })).status, 200);
 
@@ -619,13 +619,13 @@ test('4-channel auth loopback routes: providers discovery + offline fallback, Go
   const offlineProviders = await fetch(`${srvOffline.baseUrl}/api/cloud-sync/providers`);
   assert.equal(offlineProviders.status, 200);
   assert.deepEqual(await offlineProviders.json(), {
-    origin: 'https://league-api.sailinglabs.ai',
+    origin: 'https://api.burnrings.com',
     recoveryCode: true,
     github: false,
     google: false,
     emailOtp: false,
-    githubStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/github/start',
-    googleStartUrl: 'https://league-api.sailinglabs.ai/v1/auth/google/start',
+    githubStartUrl: 'https://api.burnrings.com/v1/auth/github/start',
+    googleStartUrl: 'https://api.burnrings.com/v1/auth/google/start',
   });
 
   // 3) CSRF protection applies to all new POST auth routes.

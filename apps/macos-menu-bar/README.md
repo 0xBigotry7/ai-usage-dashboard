@@ -174,7 +174,7 @@ needs no network access of its own.
 Choose a network mode with public feeds to see **Settings › Sync & Privacy ›
 Online features › Reset news and forecasts**. Local Only hides online features.
 While the feed is enabled and collecting, the app requests
-`https://ai-resets.sailinglabs.ai/v1/resets.json` roughly every five minutes.
+`https://resets.burnrings.com/v1/resets.json` roughly every five minutes.
 The service sees your IP address and receives no accounts, usage, or
 credentials. It adds corroborated announcements (from SI Resets, AI Resets, and
 codex-reset.com) and 24- or 48-hour historical baseline probabilities without

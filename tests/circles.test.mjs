@@ -11,6 +11,7 @@ import {register} from 'node:module';
 import {rangeFor,countRows,boardPlaces,modelLines} from '../collector/league/atlas/atlas.mjs';
 import {validRange,validEntry} from '../league/circles.mjs';
 import {label} from '../collector/league/stats.mjs';
+import {API,INVITATIONS} from '../collector/league/addresses.mjs';
 
 test('UTC periods distinguish calendar and rolling weeks, leap days, incomplete coverage and exact bounds',()=>{
   const now=Date.parse('2024-03-04T23:59:59Z');
@@ -854,6 +855,23 @@ test('Removing a member tells the owner that the invitation goes too, and forget
   assert.ok(page.dialog.all().some(x=>/invitation is revoked as well/.test(x.text)));
   await page.press('Confirm once');
   assert.deepEqual(page.saved()[id],{title:'Alpha',key:'k'});
+});
+
+test('New invitations carry the new address, and an open one from before is shown with it',async t=>{
+  const id='a'.repeat(32),code=id+'.'+'c'.repeat(64);
+  const former='https://league-api.sailinglabs.ai/join#'+code;
+  const page=await circlesPage(t,{rooms:{[id]:{title:'Alpha',key:'k',inviteUrl:former}}});
+  page.answer(json({title:'Alpha',alias:'Sun',admin:true,limited:true,minimum:3,members:2,size:0,thousands:null,
+    remaining:3,expires:Date.now()+86400000,roster:['Sun','Mars']}));
+  await page.open();
+  assert.ok(page.root.all().some(x=>x.text===INVITATIONS+'#'+code));
+  assert.ok(!page.root.all().some(x=>x.text?.includes('sailinglabs')));
+  assert.equal(page.saved()[id].inviteUrl,former);
+  assert.ok(page.sent.length>0&&page.sent.every(x=>new URL(x.url).origin===API));
+  page.press('New invitation');
+  for(const input of page.dialog.querySelectorAll('input'))input.checkValidity=()=>true;
+  await page.press('Generate').catch(()=>{}); // The card needs a real canvas.
+  assert.match(page.saved()[id].inviteUrl,new RegExp('^'+INVITATIONS.replaceAll('.','\\.')+'#'+id+'\\.[a-f0-9]{64}$'));
 });
 
 test('A circle without a name is refused with the rule for names',async t=>{

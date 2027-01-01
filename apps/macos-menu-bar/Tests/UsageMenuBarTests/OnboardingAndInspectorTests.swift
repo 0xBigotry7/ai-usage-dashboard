@@ -326,7 +326,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
           "cliCommand": "npx burnrings inspect-outbound",
           "cloudSync": {
             "connected": true,
-            "origin": "https://league-api.sailinglabs.ai",
+            "origin": "https://api.burnrings.com",
             "handle": "gary"
           },
           "audit": {
@@ -339,7 +339,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
             "checkedBytes": 1420
           },
           "dryRunPayload": {
-            "destination": "https://league-api.sailinglabs.ai/v1/sync/push",
+            "destination": "https://api.burnrings.com/v1/sync/push",
             "bytes": 1420,
             "dailyUsageCount": 12,
             "quotaHourlyCount": 4,
@@ -351,7 +351,7 @@ final class OnboardingAndInspectorTests: XCTestCase {
           "recentUploads": [
             {
               "at": "2026-12-27T08:30:00Z",
-              "destination": "https://league-api.sailinglabs.ai/v1/sync/push",
+              "destination": "https://api.burnrings.com/v1/sync/push",
               "kind": "sync",
               "bytes": 1420,
               "status": 200,
@@ -405,9 +405,9 @@ final class OnboardingAndInspectorTests: XCTestCase {
             {
               "generatedAt": "2026-12-27T08:45:00Z",
               "cliCommand": "npx burnrings inspect-outbound",
-              "cloudSync": {"connected": false, "origin": "https://league-api.sailinglabs.ai", "handle": null},
+              "cloudSync": {"connected": false, "origin": "https://api.burnrings.com", "handle": null},
               "audit": {"passed": true, "prompts": 0, "apiKeys": 0, "filePaths": 0, "hostnames": 0, "rawSessionIds": 0, "checkedBytes": 512},
-              "dryRunPayload": {"destination": "https://league-api.sailinglabs.ai/v1/sync/push", "bytes": 512, "dailyUsageCount": 3, "quotaHourlyCount": 2, "body": {"dailyUsage": []}},
+              "dryRunPayload": {"destination": "https://api.burnrings.com/v1/sync/push", "bytes": 512, "dailyUsageCount": 3, "quotaHourlyCount": 2, "body": {"dailyUsage": []}},
               "recentUploads": []
             }
             """

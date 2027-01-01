@@ -291,7 +291,7 @@ final class ResetFeed: ObservableObject {
         request = Task {
             defer { if requestGeneration == token { request = nil } }
             do {
-                let data = try await ResetRequest.read(URL(string: "https://ai-resets.sailinglabs.ai/v1/resets.json")!)
+                let data = try await ResetRequest.read(URL(string: ServiceAddress.resets + "/v1/resets.json")!)
                 let snapshot = try ResetNotice.decode(data, at: Date())
                 guard !Task.isCancelled, requestGeneration == token, enabled, !paused else { return }
                 updated = snapshot.date

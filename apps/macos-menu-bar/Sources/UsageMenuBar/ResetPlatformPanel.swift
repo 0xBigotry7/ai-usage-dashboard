@@ -24,7 +24,7 @@ struct ResetPlatformPanel: View {
     private var blue: Color { scheme == .dark ? PageTint.history : Color(red: 0.03, green: 0.36, blue: 0.59) }
     private var green: Color { scheme == .dark ? PageTint.payAsYouGo : Color(red: 0, green: 0.41, blue: 0.28) }
     private var amber: Color { scheme == .dark ? Color(red: 1, green: 0.77, blue: 0.42) : Color(red: 0.56, green: 0.31, blue: 0.04) }
-    private var privacy: String { tr("Every 5 minutes, ai-resets.sailinglabs.ai receives a request from your IP. No accounts, usage or credentials are sent.") }
+    private var privacy: String { tr("Every 5 minutes, %@ receives a request from your IP. No accounts, usage or credentials are sent.", ServiceAddress.host(ServiceAddress.resets)) }
     private var motion: Animation? { reduced ? nil : .easeOut(duration: 0.16) }
 
     private struct Row: Identifiable {

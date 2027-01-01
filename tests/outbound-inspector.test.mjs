@@ -210,7 +210,7 @@ test('recordOutboundUpload ring buffer caps at 20 entries and strips all secrets
   for (let i = 1; i <= 25; i += 1) {
     recordOutboundUpload({
       at: new Date(Date.UTC(2026, 11, 27, 0, i, 0)).toISOString(),
-      destination: `https://user:secretpass@league-api.sailinglabs.ai/v1/sync/push?token=leaked${i}`,
+      destination: `https://user:secretpass@api.burnrings.com/v1/sync/push?token=leaked${i}`,
       kind: 'cloud_sync_push',
       bytes: 100 + i,
       status: 200,
@@ -231,7 +231,7 @@ test('recordOutboundUpload ring buffer caps at 20 entries and strips all secrets
   assert.equal(uploads.length, MAX_RECENT_UPLOADS);
   assert.equal(uploads[0].payload.seq, 25, 'newest entry is first');
   assert.equal(uploads[19].payload.seq, 6, 'oldest retained entry is #6');
-  assert.equal(uploads[0].destination, 'https://league-api.sailinglabs.ai/v1/sync/push');
+  assert.equal(uploads[0].destination, 'https://api.burnrings.com/v1/sync/push');
 
   const serialized = JSON.stringify(uploads);
   for (const forbidden of [
@@ -264,23 +264,23 @@ test('wrapCloudSyncFetch logs only sync/publish uploads and never auth bodies or
   });
 
   // Auth calls must NOT be recorded (carry recoveryCode / handoffCode).
-  await wrapped('https://league-api.sailinglabs.ai/v1/auth/link', {
+  await wrapped('https://api.burnrings.com/v1/auth/link', {
     method: 'POST',
     headers: { Authorization: 'Bearer should-never-appear' },
     body: JSON.stringify({ handle: 'gary', recoveryCode: 'SUPER-SECRET-RECOVERY-CODE' }),
   });
-  await wrapped('https://league-api.sailinglabs.ai/v1/auth/github/exchange', {
+  await wrapped('https://api.burnrings.com/v1/auth/github/exchange', {
     method: 'POST',
     body: JSON.stringify({ handoffCode: 'SUPER-SECRET-HANDOFF-CODE' }),
   });
-  await wrapped('https://league-api.sailinglabs.ai/v1/sync/pull', {
+  await wrapped('https://api.burnrings.com/v1/sync/pull', {
     method: 'GET',
     headers: { Authorization: 'Bearer should-never-appear' },
   });
   assert.equal(getRecentOutboundUploads().length, 0);
 
   // Sync push IS recorded without Authorization header.
-  await wrapped('https://league-api.sailinglabs.ai/v1/sync/push', {
+  await wrapped('https://api.burnrings.com/v1/sync/push', {
     method: 'POST',
     headers: { Authorization: 'Bearer top-secret-bearer-token-999' },
     body: JSON.stringify({
@@ -288,7 +288,7 @@ test('wrapCloudSyncFetch logs only sync/publish uploads and never auth bodies or
       quotaHourly: [],
     }),
   });
-  await wrapped('https://league-api.sailinglabs.ai/v1/sync/leaderboard/publish', {
+  await wrapped('https://api.burnrings.com/v1/sync/leaderboard/publish', {
     method: 'POST',
     headers: { Authorization: 'Bearer top-secret-bearer-token-999' },
     body: JSON.stringify({ periods: ['2026-12'], rooms: ['open'], includeDaily: false }),
@@ -330,7 +330,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
   const emptyReport = await buildOutboundInspection({ env: { HOME: emptyHome }, now });
   assert.equal(emptyReport.cliCommand, CLI_INSPECT_COMMAND);
   assert.equal(emptyReport.cloudSync.connected, false);
-  assert.equal(emptyReport.cloudSync.origin, 'https://league-api.sailinglabs.ai');
+  assert.equal(emptyReport.cloudSync.origin, 'https://api.burnrings.com');
   assert.equal(emptyReport.cloudSync.handle, null);
   assert.equal(emptyReport.audit.passed, true);
   assert.equal(emptyReport.dryRunPayload.dailyUsageCount, 0);
@@ -414,7 +414,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
   assert.equal(report.generatedAt, '2026-12-27T09:00:00.000Z');
   assert.deepEqual(report.cloudSync, {
     connected: true,
-    origin: 'https://league-api.sailinglabs.ai',
+    origin: 'https://api.burnrings.com',
     handle: 'gary',
   });
   assert.equal(report.audit.passed, true);
@@ -423,7 +423,7 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
   assert.equal(report.audit.filePaths, 0);
   assert.equal(report.audit.hostnames, 0);
   assert.equal(report.audit.rawSessionIds, 0);
-  assert.equal(report.dryRunPayload.destination, 'https://league-api.sailinglabs.ai/v1/sync/push');
+  assert.equal(report.dryRunPayload.destination, 'https://api.burnrings.com/v1/sync/push');
   assert.equal(report.dryRunPayload.dailyUsageCount, 1);
   assert.equal(report.dryRunPayload.body.dailyUsage[0].utcDate, '2025-12-27');
   assert.equal(report.dryRunPayload.quotaHourlyCount, 1);
@@ -501,7 +501,7 @@ test('handleOutboundInspectorRequest enforces loopback-only, Origin, method, and
     readLocalQuotaHourly: () => [],
     getCloudSyncStatus: async () => ({
       connected: false,
-      origin: 'https://league-api.sailinglabs.ai',
+      origin: 'https://api.burnrings.com',
       handle: null,
     }),
     recentUploads: [],
@@ -678,11 +678,11 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   const formattedConnected = formatOutboundInspection(
     {
       ...parsedOffline,
-      cloudSync: { connected: true, origin: 'https://league-api.sailinglabs.ai', handle: 'gary' },
+      cloudSync: { connected: true, origin: 'https://api.burnrings.com', handle: 'gary' },
       recentUploads: [
         {
           at: '2026-12-27T08:55:00.000Z',
-          destination: 'https://league-api.sailinglabs.ai/v1/sync/push',
+          destination: 'https://api.burnrings.com/v1/sync/push',
           kind: 'cloud_sync_push',
           bytes: 512,
           status: 200,

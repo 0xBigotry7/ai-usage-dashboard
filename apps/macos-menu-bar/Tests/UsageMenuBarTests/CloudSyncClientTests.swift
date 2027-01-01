@@ -54,7 +54,7 @@ final class CloudSyncClientTests: XCTestCase {
         {
           "connected": true,
           "enabled": true,
-          "origin": "https://league-api.sailinglabs.ai",
+          "origin": "https://api.burnrings.com",
           "handle": "gary",
           "deviceId": "dev-1",
           "deviceLabel": "Gary's MacBook Pro",
@@ -255,7 +255,7 @@ final class CloudSyncClientTests: XCTestCase {
         }
     }
 
-    private nonisolated static let startAnswer = #"{"ok":true,"url":"https://league-api.sailinglabs.ai/v1/auth/github/start?callbackUrl=x","expiresInSeconds":600}"#
+    private nonisolated static let startAnswer = #"{"ok":true,"url":"https://api.burnrings.com/v1/auth/github/start?callbackUrl=x","expiresInSeconds":600}"#
 
     func testBrowserSignInWaitsForTheCollectorAndStaysForTheFirstDownload() async {
         let calls = CallRecorder()
@@ -271,7 +271,7 @@ final class CloudSyncClientTests: XCTestCase {
         let outcome = await client.signInWithBrowser(provider: "github", deviceName: "Mac mini", every: .milliseconds(1),
                                                      open: { opened.append($0) }, connected: { returned += 1 })
         XCTAssertEqual(outcome, .connected)
-        XCTAssertEqual(opened.map(\.host), ["league-api.sailinglabs.ai"])
+        XCTAssertEqual(opened.map(\.host), ["api.burnrings.com"])
         XCTAssertEqual(returned, 1)
         XCTAssertNil(client.browserSignInURL)
         XCTAssertNil(client.errorMessage)
@@ -614,12 +614,12 @@ final class CloudSyncClientTests: XCTestCase {
     func testProvidersDecodingAndTrustedURLFiltering() throws {
         let json = """
         {
-          "origin": "https://league-api.sailinglabs.ai",
+          "origin": "https://api.burnrings.com",
           "recoveryCode": true,
           "github": true,
           "google": true,
           "emailOtp": true,
-          "githubStartUrl": "https://league-api.sailinglabs.ai/v1/auth/github/start",
+          "githubStartUrl": "https://api.burnrings.com/v1/auth/github/start",
           "googleStartUrl": "javascript:alert(1)"
         }
         """
@@ -628,7 +628,7 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(decoded.github)
         XCTAssertTrue(decoded.google)
         XCTAssertTrue(decoded.emailOtp)
-        XCTAssertEqual(decoded.githubStartUrl?.absoluteString, "https://league-api.sailinglabs.ai/v1/auth/github/start")
+        XCTAssertEqual(decoded.githubStartUrl?.absoluteString, "https://api.burnrings.com/v1/auth/github/start")
         // Unsafe scheme is rejected.
         XCTAssertNil(decoded.googleStartUrl)
         XCTAssertTrue(decoded.hasOAuthProviders)
@@ -675,13 +675,13 @@ final class CloudSyncClientTests: XCTestCase {
             case "GET /api/cloud-sync/providers":
                 let body = """
                 {
-                  "origin": "https://league-api.sailinglabs.ai",
+                  "origin": "https://api.burnrings.com",
                   "recoveryCode": true,
                   "github": true,
                   "google": true,
                   "emailOtp": true,
-                  "githubStartUrl": "https://league-api.sailinglabs.ai/v1/auth/github/start",
-                  "googleStartUrl": "https://league-api.sailinglabs.ai/v1/auth/google/start"
+                  "githubStartUrl": "https://api.burnrings.com/v1/auth/github/start",
+                  "googleStartUrl": "https://api.burnrings.com/v1/auth/google/start"
                 }
                 """
                 return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)

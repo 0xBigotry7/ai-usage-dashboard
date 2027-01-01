@@ -208,7 +208,7 @@ final class SignInConsentTests: XCTestCase {
     }
 
     func testTheBrowserSignInHoldsTheModeWhileItWaitsAndGivesItBack() async {
-        let start = #"{"ok":true,"url":"https://league-api.sailinglabs.ai/v1/auth/github/start?callbackUrl=x"}"#
+        let start = #"{"ok":true,"url":"https://api.burnrings.com/v1/auth/github/start?callbackUrl=x"}"#
         for joins in [true, false] {
             let place = Place(.localOnly), log = Log()
             defer { place.remove() }
@@ -231,7 +231,7 @@ final class SignInConsentTests: XCTestCase {
         let place = Place(.localOnly), log = Log()
         defer { place.remove() }
         let client = client(place, log) { _ in
-            (200, #"{"github":true,"google":true,"githubStartUrl":"https://league-api.sailinglabs.ai/v1/auth/github/start"}"#)
+            (200, #"{"github":true,"google":true,"githubStartUrl":"https://api.burnrings.com/v1/auth/github/start"}"#)
         }
         let github = await client.codePage(for: "github")
         XCTAssertEqual(github?.path, "/v1/auth/github/start")

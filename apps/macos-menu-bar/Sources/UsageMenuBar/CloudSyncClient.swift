@@ -257,13 +257,13 @@ struct CloudSyncProviders: Equatable, Sendable {
     )
 
     static let demo = CloudSyncProviders(
-        origin: "https://league-api.sailinglabs.ai",
+        origin: ServiceAddress.api,
         recoveryCode: true,
         github: true,
         google: true,
         emailOtp: true,
-        githubStartUrl: URL(string: "https://league-api.sailinglabs.ai/v1/auth/github/start"),
-        googleStartUrl: URL(string: "https://league-api.sailinglabs.ai/v1/auth/google/start")
+        githubStartUrl: URL(string: ServiceAddress.api + "/v1/auth/github/start"),
+        googleStartUrl: URL(string: ServiceAddress.api + "/v1/auth/google/start")
     )
 
     static func trustedStartURL(_ raw: String?) -> URL? {
