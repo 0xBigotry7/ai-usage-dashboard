@@ -249,6 +249,7 @@ export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = n
       remaining: Math.round(Math.max(0, Math.min(100, 100 - window.usedPercent))),
       reset: window.resetDate || window.resetsAt || null, dayOnly: Boolean(window.resetDate),
       stale: ages && (!Number.isFinite(readAt) || now - readAt > staleAfter),
+      ...(provider.passive ? { passive: true } : {}),
       // WidgetKit may not ask again for a long time, so the widget is told
       // when this reading turns stale and can mark it by itself.
       staleAt: Number.isFinite(staleAt) ? new Date(staleAt).toISOString() : null,

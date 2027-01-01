@@ -60,8 +60,8 @@ export const OverviewStrip = memo(function OverviewStrip({
   // The collector answered, and its first round is still under way. After a
   // restart the old cards stay, with the time they were read.
   const firstRound = waiting && data?.generatedAt === null && providers.length > 0;
-  const troubled = health.stale > 0 || health.unavailable > 0 || riskCount > 0;
-  const live = health.live + health.remote > 0;
+  const troubled = health.attention > 0 || riskCount > 0;
+  const live = health.live + health.remote + health.stale > 0;
   // Each count is its own fact: one source that cannot be read must not hide
   // two that are about to run out.
   // A failed load leads with its cause, the same words as the alert below;

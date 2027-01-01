@@ -213,7 +213,7 @@ private struct WidgetList: View {
             if heading.marked { WidgetSign.low(11) }
             Text(words).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
-            if heading.old { WidgetSign.old(10) }
+            if heading.old { WidgetSign.old(10, passive: heading.passive) }
             if timed, let time = heading.time {
                 Text(heading.old ? readingAge(reading.date.timeIntervalSince(time))
                     : time.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)))
@@ -409,13 +409,13 @@ private struct WidgetSign: View {
         let old = plan.stale && dated
         if old || plan.state.marked {
             HStack(spacing: 4) {
-                if old { Self.old(size) }
+                if old { Self.old(size, passive: plan.pool.passive == true) }
                 if plan.state.marked { Self.low(size) }
             }
         }
     }
 
-    static func old(_ size: CGFloat) -> some View { sign("clock", size, .warning) }
+    static func old(_ size: CGFloat, passive: Bool) -> some View { sign("clock", size, passive ? .quiet : .warning) }
     static func low(_ size: CGFloat) -> some View { sign("exclamationmark.triangle.fill", size, .alert) }
 
     private static func sign(_ symbol: String, _ size: CGFloat, _ tone: WidgetTone.Tone) -> some View {
@@ -587,7 +587,7 @@ extension WidgetPlan {
 
     // The colour of the line that says how the plan is doing.
     var tone: WidgetTone.Tone {
-        state.marked ? .alert : state == .fast || stale ? .warning : .plain
+        state.marked ? .alert : state == .fast || stale && pool.passive != true ? .warning : stale ? .quiet : .plain
     }
 
     // Another of the plan's limits, beside the one that speaks for it: the

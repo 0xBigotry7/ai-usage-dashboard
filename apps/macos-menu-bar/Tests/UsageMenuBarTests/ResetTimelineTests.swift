@@ -48,9 +48,9 @@ final class ResetTimelineTests: XCTestCase {
     // Claude's figures are as old as its last use in a terminal. Overview names
     // its weekly reset all the same, and so does this page.
     func testAnOldReadingCountsUntilItsReset() throws {
-        func plan(_ id: String, readAgo: TimeInterval, resetIn: TimeInterval) throws -> UsageProvider {
+        func plan(_ id: String, readAgo: TimeInterval, resetIn: TimeInterval, state: String = "ready") throws -> UsageProvider {
             let data = Data("""
-            {"id":"\(id)","name":"\(id)","shortName":"PL","accent":"#7864ff","state":"ready",
+            {"id":"\(id)","name":"\(id)","shortName":"PL","accent":"#7864ff","state":"\(state)",
              "updatedAt":"\(now.addingTimeInterval(-readAgo).formatted(.iso8601))",
              "windows":[{"id":"weekly","label":"Week","usedPercent":41,"resetsAt":"\(now.addingTimeInterval(resetIn).formatted(.iso8601))"}]}
             """.utf8)
@@ -58,7 +58,8 @@ final class ResetTimelineTests: XCTestCase {
         }
         let old = try plan("claude", readAgo: 4 * 3600, resetIn: 86_400)
         XCTAssertTrue(old.isDegraded(at: now))
-        let plans = try [plan("codex", readAgo: 60, resetIn: 2 * 86_400), old, plan("kimi", readAgo: 4 * 3600, resetIn: -60)]
+        let plans = try [plan("codex", readAgo: 60, resetIn: 2 * 86_400), old, plan("kimi", readAgo: 4 * 3600, resetIn: -60),
+                         plan("grok", readAgo: 60, resetIn: 3600, state: "auth_error"), plan("zai", readAgo: 60, resetIn: 3600, state: "error")]
         XCTAssertEqual(UpcomingReset.all(of: plans, at: now).map(\.id), ["claude/weekly", "codex/weekly"])
     }
 

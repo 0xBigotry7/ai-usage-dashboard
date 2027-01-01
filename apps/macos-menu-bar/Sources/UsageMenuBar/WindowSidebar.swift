@@ -176,10 +176,11 @@ struct WindowSidebar: View {
         var color: Color = .secondary
         var low = false
         var old = false
+        var clock: Color = warningText
 
         @ViewBuilder var sign: some View {
             if low { LowMark(size: 9) }
-            else if old { Image(systemName: "clock").font(.system(size: 9, weight: .semibold)).foregroundStyle(warningText) }
+            else if old { Image(systemName: "clock").font(.system(size: 9, weight: .semibold)).foregroundStyle(clock) }
         }
 
         var spoken: String {
@@ -255,7 +256,8 @@ struct WindowSidebar: View {
         let line = Double(store.notificationThreshold), own = headlineIsLow(provider, alertAtUsed: line)
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
         return Trailing(text: formatPercent(headlineRemaining(provider)), color: own ? alertText : .secondary,
-                        low: own || rows.contains { $0.ring.isLow(at: line) }, old: provider.isStale)
+                        low: own || rows.contains { $0.ring.isLow(at: line) }, old: provider.isStale,
+                        clock: provider.needsAttention ? warningText : .secondary)
     }
 
     private static func balance(_ prepaid: [UsageProvider]) -> Trailing? {

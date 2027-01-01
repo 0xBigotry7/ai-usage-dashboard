@@ -728,7 +728,7 @@ struct SourcesPage: View {
         switch provider.state {
         case "ready":
             let read = provider.updatedDate.map { freshnessText($0) }
-            if provider.isStale {
+            if provider.needsAttention {
                 return Condition(color: .orange, text: tr("Stale · read %@", provider.updatedDate.map(shortDateTime) ?? "—"),
                                  attention: true, fix: .checkAgain)
             }

@@ -227,6 +227,16 @@ test("waiting for passive data is not a request to sign in or reconfigure", () =
   assert.equal(providerStateLabel({ ...card, sourceKind: "cli" }, now), "Needs setup");
 });
 
+test("an old reading that only its own tool can renew is nothing to act on", () => {
+  const claude = provider("claude", { passive: true, updatedAt: minutesAgo(3 * 60) });
+  const summary = healthSummary([provider("codex"), claude], now);
+  assert.deepEqual([summary.text, summary.attention], ["1 live · 1 stale", 0]);
+  // It is where somebody asks, or asked in vain, and where something is broken.
+  for (const change of [{ passive: undefined }, { passive: false }, { state: "auth_error" }, { state: "error" }]) {
+    assert.equal(healthSummary([provider("codex"), { ...claude, ...change }], now).attention, 1, JSON.stringify(change));
+  }
+});
+
 test("a source that is not ready is never counted or labelled as live", () => {
   const broken = provider("cursor", { state: "error", windows: [], updatedAt: minutesAgo(1) });
   const waiting = provider("claude-fable", { state: "auth_error", windows: [], updatedAt: minutesAgo(40 * 60) });

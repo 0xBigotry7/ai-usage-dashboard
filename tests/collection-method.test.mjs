@@ -56,9 +56,14 @@ test("hybrid checks local freshness first and keeps a stale reading if a query f
   await writeFile(file, JSON.stringify({ capturedAt, report: { usage: { used: 20, limit: 100 } } }));
   assert.equal((await read(forbidden))[0].windows[0].usedPercent, 20);
   assert.equal(await read(() => active, now + 601000), active);
-  assert.equal((await read(() => [{ state: "error" }], now + 601000))[0].updatedAt, capturedAt);
+  const [unanswered] = await read(() => [{ state: "error" }], now + 601000);
+  assert.equal(unanswered.updatedAt, capturedAt);
   assert.equal(await collectByMethod(adapter, "active", env, () => active), active);
-  assert.equal((await collectByMethod(adapter, "passive", env, forbidden, now + 601000))[0].updatedAt, capturedAt);
+  const [onlyRead] = await collectByMethod(adapter, "passive", env, forbidden, now + 601000);
+  assert.equal(onlyRead.updatedAt, capturedAt);
+  // The same old reading. That nobody asked is no fault, that nobody answered is.
+  assert.deepEqual([unanswered.sourceKind, unanswered.passive], ["local_cache", undefined]);
+  assert.deepEqual([onlyRead.sourceKind, onlyRead.passive], ["local_cache", true]);
 });
 
 test("a weekly percentage read without a query is converted to tokens like any other", async t => {
@@ -206,7 +211,8 @@ test("early AGY fallback preserves native timestamps and excludes file-only and 
   const adapter = providerAdapters.find(a => a.id === "antigravity");
   const env = { HOME: home, USAGE_HUB_AGY_BIN: "mock" };
   const file = { ...env, USAGE_HUB_ANTIGRAVITY_QUOTA_FILE: path };
-  const [native] = await collectByMethod(adapter, "passive", env, forbidden, now);
+  const [{ passive, ...native }] = await collectByMethod(adapter, "passive", env, forbidden, now);
+  assert.equal(passive, true);
   const failed = t.mock.fn(() => [{ state: "error" }]);
   assert.deepEqual(await collectByMethod(adapter, "default", env, failed, now), [native]);
   assert.equal(failed.mock.callCount(), 1);

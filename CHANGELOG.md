@@ -120,9 +120,17 @@ the version links below resolve once their tags are pushed.
   for a minute when two parts of the app ask for the costs at once.
 - NextReset lists a limit whose reading is old too, as Overview does. Claude was
   missing there until Claude Code had replied once.
-- `install.sh` goes on where the line broke. One break during a download ended
-  it, with the words that BurnRings was not installed, even when the app was in
-  place and only its Node.js was missing.
+- A first start no longer says "1 needs attention" when nothing is wrong.
+  BurnRings doesn't ask Claude Code by itself, and can't ask Kimi Code once its
+  sign-in has run out, so their figures grow old. Clock and hint are grey then,
+  also in the menu bar, the notch, the widget and on the web page.
+- `install.sh` goes on where the line broke, or starts that file again where the
+  server can't. One break during a download ended it, with the words that
+  BurnRings was not installed, even when the app was in place and only its
+  Node.js was missing.
+- `install.sh` as an update leaves the copy that is still running alone and says
+  to quit it and open BurnRings again. It brought that older copy to the front
+  and said that BurnRings is open.
 - `install.sh --uninstall --purge` waits for the collector. That could write
   figures into the folder just after it was removed. The script now also says
   when the app's line stays in Claude Code's settings.

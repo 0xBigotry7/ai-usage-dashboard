@@ -81,8 +81,9 @@ struct UpcomingReset: Identifiable {
     var id: String { "\(provider.id)/\(window.id)" }
 
     // An old reading counts until the reset, as on its card and in Overview.
+    // An account that is signed out or broken shows no limits there either.
     static func all(of providers: [UsageProvider], at now: Date) -> [UpcomingReset] {
-        let all = providers.filter { !$0.isPrepaid }.flatMap { provider in
+        let all = providers.filter { $0.state == "ready" && !$0.isPrepaid }.flatMap { provider in
             provider.windows.compactMap { window -> UpcomingReset? in
                 guard let date = parseISO8601(window.resetsAt), date > now, window.usedPercent != nil else { return nil }
                 return UpcomingReset(provider: provider, window: window, date: date)

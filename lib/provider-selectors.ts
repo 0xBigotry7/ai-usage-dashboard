@@ -101,6 +101,17 @@ export function isAwaited(provider: Provider) {
   );
 }
 
+/**
+ * Something to act on. That is no reading still on its way, nor the age of one
+ * that only its own tool can renew. Same rule as `needsAttention` in the menu
+ * bar app.
+ */
+export function needsAttention(provider: Provider, now = Date.now()) {
+  if (isAwaited(provider)) return false;
+  const health = providerHealth(provider, now);
+  return health === "unavailable" || (health === "stale" && !provider.passive);
+}
+
 /** "4 live · 1 stale · 2 unavailable", leaving out the empty groups. */
 export function healthSummary(providers: Provider[], now = Date.now()) {
   const counts = { live: 0, remote: 0, stale: 0, unavailable: 0 };
@@ -111,6 +122,7 @@ export function healthSummary(providers: Provider[], now = Date.now()) {
   }
   return {
     ...counts,
+    attention: providers.filter((provider) => needsAttention(provider, now)).length,
     /** A slow tool's first reading can still be on its way after the others. */
     reading: providers.some((provider) => provider.state === "waiting"),
     text: (["live", "remote", "stale", "unavailable"] as const)

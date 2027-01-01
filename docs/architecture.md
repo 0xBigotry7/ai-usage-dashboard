@@ -382,6 +382,12 @@ its age beside them. One that was in order turns grey, since nobody knows
 whether it still is, and one from before the reset says nothing about the limit
 any more.
 
+An old reading is a fault only where the collector asks. Claude Code is not
+asked by default, and Kimi Code can't be once its short sign-in has run out.
+Such a reading, and that of any source on **Passive**, is marked `passive`: it
+says how old it is, without a warning colour, and doesn't count as needing
+attention. A reading kept after a question that failed has no such mark.
+
 Risk is derived from the highest available quota window, not only the weekly
 window. If there are not enough real history points to draw a trend, the
 dashboard says that history is still accumulating instead of fabricating a
@@ -507,10 +513,10 @@ A minimal provider looks like:
 ```
 
 Prepaid sources add `"billing": "prepaid"` and `spend`. The local collector also
-adds `gauge` (the rings) and, for extra accounts, `accountKey`, `accountNumber`
-and `accountAlias`. Those fields are for clients on this Mac and are not sent to
-the cloud. [`lib/usage-types.ts`](../lib/usage-types.ts) describes the synced
-shape in full.
+adds `gauge` (the rings), `passive` (nobody here asks for this reading) and, for
+extra accounts, `accountKey`, `accountNumber` and `accountAlias`. Those fields
+are for clients on this Mac and are not sent to the cloud.
+[`lib/usage-types.ts`](../lib/usage-types.ts) describes the synced shape in full.
 
 Around the providers, the local `/api/usage` answer carries `generatedAt`,
 `collector` (host, version, state) and, once the first round has finished,

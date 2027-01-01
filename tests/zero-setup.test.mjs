@@ -34,7 +34,8 @@ const SECRETS = {
 
 async function home(t) {
   const folder = await mkdtemp(join(tmpdir(), "burnrings-first-run-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  // A collector may be saving there. If this failed, it would never be stopped.
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return folder;
 }
 
@@ -156,6 +157,8 @@ test("the first start on a furnished Mac shows a ring for every signed-in tool, 
   const used = id => all.cards.find(card => card.id === id).windows.find(window => window.id === "weekly")?.usedPercent;
   assert.deepEqual(["claude", "claude-fable", "codex", "grok", "kimi", "opencode-go"].map(used), [41, 63, 34, 30, 45, 21]);
   assert.equal(all.cards.find(card => card.id === "claude").sourceKind, "local_cache");
+  // Nobody asks for these two. When they grow old, that is no fault.
+  assert.deepEqual(all.cards.filter(card => card.passive).map(card => card.id).sort(), ["claude", "claude-fable"]);
 
   const sources = await run.ask("/api/sources");
   const snapshot = await run.ask("/api/usage");
@@ -663,6 +666,7 @@ test("a Kimi sign-in that has run out needs Kimi Code opened once, and the ring 
   const again = await start(t, HOME);
   const last = kimi((await again.until(list => kimi(list) && ringed(kimi(list)))).cards);
   assert.deepEqual([last.updatedAt, last.windows.map(({ usedPercent }) => usedPercent)], [ring.updatedAt, ring.windows.map(({ usedPercent }) => usedPercent)]);
+  assert.deepEqual([ring.passive, last.passive], [undefined, true]);
   assert.equal(await kimiAsked(again), 0);
 });
 

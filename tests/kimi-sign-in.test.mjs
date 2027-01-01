@@ -81,7 +81,7 @@ test("when the sign-in has run out, the last figures stay, with their own time a
   const live = await mac.read();
   assert.deepEqual(used(live), [["five_hour", 10], ["weekly", 45]]);
   // A sign-in that works is nothing to warn about.
-  assert.equal(live.message, null);
+  assert.deepEqual([live.message, live.passive], [null, undefined]);
 
   // Kimi Code was closed; nobody is asked. Every reading below is made from
   // the disk alone, as it is after BurnRings was started again.
@@ -89,6 +89,8 @@ test("when the sign-in has run out, the last figures stay, with their own time a
   for (const [minutes, message] of [[5, null], [20, OLD]]) {
     const card = await mac.read(minutes);
     assert.deepEqual([card.state, card.sourceKind, card.updatedAt, card.message], ["ready", "local_cache", live.updatedAt, message]);
+    // Nobody asks now, so their age is no fault.
+    assert.equal(card.passive, true);
     assert.deepEqual(used(card), used(live));
     assert.equal(total(card), 1_200);
   }

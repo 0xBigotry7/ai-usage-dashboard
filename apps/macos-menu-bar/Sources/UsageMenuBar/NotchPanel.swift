@@ -203,7 +203,7 @@ struct NotchIsland: View {
             HStack(spacing: 5) {
                 if stale || provider.olderReading {
                     Image(systemName: "clock").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(stale ? Color.orange : Color.secondary)
+                        .foregroundStyle(stale && provider.passive != true ? Color.orange : Color.secondary)
                 }
                 if low { LowMark(size: 10) }
                 // Dimmed as on its card, and so is the number unless it is low.

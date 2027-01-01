@@ -94,6 +94,8 @@ fetch. It asks for no
 password and changes no `PATH` or shell profile. `--no-open` leaves the app
 closed. `--uninstall` removes the app and that Node.js, and `--uninstall
 --purge` also removes `~/.usage-hub`, the logs and the app's preferences.
+If BurnRings is running while the script updates it, quit it and open it again
+to use the new version.
 
 ### Node.js
 
@@ -146,6 +148,10 @@ it was spent so far:
 | Read 3 hours ago | The reading is too old to say. A number that was in order is grey. A low one stays red with its sign: until the reset there can only be less. |
 | Updates from a Claude Code terminal | The reading is old and **Keep it current** is on. |
 | Open /usage in Claude Code to update, or Open Kimi Code again to update | The same, for figures the tool saved itself. Their age is in the line below. |
+
+BurnRings doesn't ask Claude Code by itself, and can't ask Kimi Code once that
+sign-in has run out. When their figures are old, nothing is wrong: the line is
+grey, and **Collector** at the top still says "Collecting normally".
 
 Below it is what was used today. A plan in order has no status dot.
 

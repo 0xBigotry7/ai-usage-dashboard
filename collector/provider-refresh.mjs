@@ -283,6 +283,8 @@ function staleResult(lastReady, failedResult, failureCount, failureThreshold) {
   }`;
   return {
     ...lastReady,
+    // This time it was asked for, so its age counts.
+    passive: undefined,
     message: [lastReady.message, retryMessage].filter(Boolean).join(" · "),
   };
 }

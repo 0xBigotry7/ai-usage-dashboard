@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 校验发布包的 SHA-256，把应用放进 `/Applications`，写不进去时放进 `~/Applications`；已经装好的那份留在原位。
 这台 Mac 没有 Node.js 22.13 或更新版本时，它会下载与应用相同的那一份。脚本不要密码，不改 `PATH`，不改 shell 配置。
 `--no-open` 装完不打开。`--uninstall` 删除应用和这份 Node.js，`--uninstall --purge` 还会删除
-`~/.usage-hub`、日志和应用的偏好设置。
+`~/.usage-hub`、日志和应用的偏好设置。用它更新时，如果 BurnRings 正在运行，请退出后重新打开，才会用上新版本。
 
 ### Node.js
 
@@ -110,6 +110,9 @@ Claude 模型）单独画一个小表盘。环始终用来源自己的颜色，�
 | 3 小时前读取 | 读数太旧，不能下判断。原本正常的数字变灰；偏低的仍是红色，警示标记也还在，因为重置之前只会更少 |
 | 在终端里使用 Claude Code 时更新 | 读数旧了，而**保持最新**已经开启 |
 | 在 Claude Code 里打开 /usage，或再次打开 Kimi Code | 同上，读数是工具自己保存的；读取时间写在下面一行 |
+
+BurnRings 不会自行查询 Claude Code；Kimi Code 的登录过期后，也无法再查询。它们的读数旧了并不是故障：
+那一行是灰色的，最上面的**采集器**仍写着「采集正常」。
 
 再下面一行是今天用了多少。套餐一切正常时没有状态圆点。
 

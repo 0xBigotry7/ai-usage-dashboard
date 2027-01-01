@@ -12,7 +12,7 @@
 #      there is none, downloads the official Node.js from nodejs.org, checks
 #      its SHA-256, and unpacks the one `node` program into ~/.usage-hub/node
 #      for this app alone.
-#   4. Opens the app.
+#   4. Opens the app, unless an older copy of it is still running.
 #
 # What it does not do: it never asks for a password, never writes outside the
 # two folders above, never changes PATH or a shell profile, and talks to
@@ -122,8 +122,14 @@ download() {
   tries=0
   until curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
     --retry 2 --continue-at - --output "$2" "$1"; do
-    # 22: the server has answered, for example that there is no such file.
-    if [ "$?" -eq 22 ] || [ "$tries" -ge 9 ]; then return 1; fi
+    case "$?" in
+      # 22: the server has answered, for example that there is no such file.
+      # 28: it can't be reached, and --retry has waited for it three times.
+      22 | 28) return 1 ;;
+      # 33: it only gives the whole file, so the next try starts from zero.
+      33) rm -f "$2" ;;
+    esac
+    [ "$tries" -lt 9 ] || return 1
     tries=$((tries + 1))
     sleep 1
   done
@@ -145,11 +151,14 @@ app_pids() {
     { pid = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == exe) print pid }'
 }
 
-# The process ids of its collector. The path reaches awk through the environment,
-# because ps would find it on awk's own command line.
+# The process ids of its collector: what ends with the words the app starts it
+# with, so not an editor that has the same file open. They reach awk through the
+# environment, because ps would find them on awk's own command line.
 collector_pids() {
   ps -A -ww -o pid= -o args= |
-    SCRIPT="$1/Contents/Resources/collector/server.mjs" awk 'index($0, ENVIRON["SCRIPT"]) { print $1 }'
+    WORDS=" --enable-source-maps $1/Contents/Resources/collector/server.mjs" awk '
+      { at = length($0) - length(ENVIRON["WORDS"])
+        if (at > 0 && substr($0, at + 1) == ENVIRON["WORDS"]) print $1 }'
 }
 
 latest_version() {
@@ -238,9 +247,6 @@ install_app() {
   rm -rf "$stage"
   stage=""
   say "Installed BurnRings $version in $folder."
-  if [ -n "$running" ]; then
-    say "The older copy is still running. Quit it and open BurnRings again to use $version."
-  fi
 }
 
 # Prints the version when $1 is a Node.js that can run the collector.
@@ -344,6 +350,7 @@ install_private_node() {
 }
 
 uninstall() {
+  failed="BurnRings was not removed"
   purge=$1
   removed=""
   if [ -n "${BURNRINGS_INSTALL_DIR:-}" ]; then
@@ -428,6 +435,7 @@ main() {
   folder=$(choose_app_folder)
   app="$folder/$APP_NAME"
   installed=$(app_version "$app")
+  running=""
   if [ -n "$installed" ] && version_at_least "$installed" "$version"; then
     say "BurnRings $installed is already in $folder."
   else
@@ -448,7 +456,10 @@ main() {
     fi
   fi
 
-  if [ "$open_app" = "yes" ]; then
+  if [ -n "$running" ]; then
+    # Opened now, it would only bring the older copy to the front.
+    say "An older copy is still running: quit BurnRings and open it again to use $installed."
+  elif [ "$open_app" = "yes" ]; then
     /usr/bin/open "$app"
     say "BurnRings is open. Its window lists the accounts it found on this Mac."
   else

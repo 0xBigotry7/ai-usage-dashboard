@@ -33,7 +33,7 @@ final class WidgetFeedTests: XCTestCase {
         {"enabled": true, "language": "fr", "plans": 2,
          "balances": [{"id": "deepseek", "name": "DeepSeek", "value": 8.4, "unit": "USD"}],
          "pools": [{"id": "codex", "name": "OpenAI Codex", "plan": "Pro", "accent": "#7095FE", "remaining": 18, "reset": "2026-01-04T02:00:00Z",
-                    "dayOnly": false, "stale": false, "staleAt": "2026-01-01T00:10:00.000Z", "readAt": "2026-01-01T00:00:00.000Z",
+                    "dayOnly": false, "stale": false, "passive": true, "staleAt": "2026-01-01T00:10:00.000Z", "readAt": "2026-01-01T00:00:00.000Z",
                     "limits": [{"pool": 0, "caption": "This week", "tag": "Wk", "remaining": 18, "reset": "2026-01-04T02:00:00Z", "dayOnly": false, "seconds": 604800},
                                {"pool": 1, "allowance": "Claude", "scope": "Fable", "caption": "This month", "tag": "Mo", "remaining": 72, "reset": "2026-01-31", "dayOnly": true}]}]}
         """#
@@ -50,6 +50,7 @@ final class WidgetFeedTests: XCTestCase {
         XCTAssertTrue(plan.others[0].shortName.hasPrefix("Claude "))
         XCTAssertNil(plan.lead.part)
         XCTAssertEqual(plan.others[0].part, "Claude Fable")
+        XCTAssertEqual(plan.pool.passive, true)
     }
 
     // An app updated before its collector restarts, or the other way round.
@@ -155,6 +156,21 @@ final class WidgetFeedTests: XCTestCase {
                                 lastAt: three, now: now)
         XCTAssertEqual(low.heading?.marked, true)
         XCTAssertEqual(low.heading?.time, three)
+    }
+
+    // Claude Code brings its own figures, so their age is no warning.
+    func testAnOldReadingThatNobodyAsksForIsNoWarning() {
+        var claude = pool("claude", [limit("This week", 64, 102)], read: 180, good: 45)
+        claude.passive = true
+        let codex = pool("codex", [limit("This week", 63, 74)], read: 40)
+        XCTAssertEqual(answer([claude]).heading, WidgetHeading(words: [tr("Last reading")], old: true, time: now.addingTimeInterval(-3 * 3_600), passive: true))
+        XCTAssertEqual(answer([claude, codex]).heading?.passive, false)
+        claude.limits = [limit("This week", 5, 102)]
+        XCTAssertEqual(answer([claude, codex]).heading?.passive, true, "the words are about Claude")
+        // With the collector away something is wrong, whoever brings the figures.
+        let away = WidgetReading(answer: nil, last: WidgetSnapshot(enabled: true, language: nil, pools: [claude]), lastAt: now, now: now)
+        XCTAssertEqual(away.heading?.passive, false)
+        XCTAssertNil(away.plans.first?.pool.passive)
     }
 
     func testTheLinesUnderANumberSayWhatIsKnown() throws {
