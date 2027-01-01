@@ -52,7 +52,7 @@ export function parseRetryAfterMs(headerValue, nowMs = Date.now()) {
 const TERMINAL_ESCAPES = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]/g;
 const LOCAL_PATH = /(?:file:\/\/|(?<![\w./~-]))(?:~|\/(?:Users|home|root|private|var|tmp|opt|usr|mnt|Volumes|Applications|Library|System))\/[^\s"'`,;:)]*|\b[A-Za-z]:\\[^\s"'`,;)]*/g;
 const EMAIL_ADDRESS = /[^\s"'<>(=:/]+@[^\s"'<>)=:/]+\.[A-Za-z]{2,}/g;
-const CREDENTIAL_TOKEN = /\b(?:sk-|ghp_|gho_|github_pat_)[\w-]{8,}|\bBearer\s+[\w.~+/=-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
+const CREDENTIAL_TOKEN = /\b(?:sk-|xai-|gh[pousr]_|github_pat_)[\w-]{8,}|\bAIza[\w-]{20,}|\bya29\.[\w.-]{16,}|\b1\/\/[\w-]{16,}|\bBearer\s+[\w.~+/=-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
 
 export function stripTerminalStyling(text) {
   return String(text ?? "").replace(/\r\n?/g, "\n").replace(TERMINAL_ESCAPES, "");

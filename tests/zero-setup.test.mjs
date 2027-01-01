@@ -336,6 +336,18 @@ test("a pipe or a huge file in the place of a sign-in holds nobody up", { skip }
   assert.equal(cards.find(card => card.id === "codex").message, "Could not read the Codex sign-in file.");
 });
 
+test("what agy says about a failure never shows a key or a token", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const agy = join(HOME, ".local/bin/agy");
+  for (const secret of ["ya29.synthetic-access-token-0123456789", "1//0gSyntheticRefreshToken0123456789", "xai-synthetic-key-0123456789",
+    "AIzaSyntheticKey0123456789012345678901", "ghs_syntheticSyntheticSynthetic"]) {
+    await writeFile(agy, `#!/bin/sh\necho 'quota request failed: token=${secret} was refused' >&2\nexit 3\n`);
+    const card = await collectAntigravityUsage({ HOME, PATH, USAGE_HUB_AGY_BIN: agy });
+    assert.equal(card.message, "agy usage failed: quota request failed: token=[credential] was refused");
+  }
+});
+
 test("a found key that is refused leaves no broken card behind, and no token uncounted", { skip }, async t => {
   const HOME = await home(t);
   await furnished(HOME);
