@@ -46,6 +46,9 @@ const EARLIEST_HOUR_BUCKET = Math.floor(Date.UTC(2020, 0, 1) / 3_600_000);
 // month's logs and pulls, as often as before.
 const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
 const FULL_SYNC_EVERY = 3;
+// A service that is down or overloaded is asked again after 15 and 30 minutes,
+// then once an hour, until it has answered.
+const LONGEST_REST_TICKS = 12;
 // Opening a window asks for the other computers' latest. Not more often than
 // this, however often it is opened.
 const REFRESH_MIN_MS = 60_000;
@@ -1178,6 +1181,9 @@ export function createCloudSyncClient({
   let signIn = null;
   let lastRefresh = -Infinity;
   let runAutoSync;
+  // How often in a row the service had no answer, and the ticks left to skip.
+  let troubles = 0;
+  let resting = 0;
   let permission = new AbortController();
   // Capture scopes before queueing. Revocation must stop a delayed retry
   // without cancelling a concurrent login or a sync outside that scope.
@@ -1438,6 +1444,7 @@ export function createCloudSyncClient({
       lastError: null,
     };
     if (persist) await save(nextState);
+    troubles = resting = 0;
     return {
       state: nextState,
       pull: {
@@ -2243,8 +2250,11 @@ export function createCloudSyncClient({
           const state = await load();
           if (runAutoSync !== start || !state.autoSync || !canReadPull(state, permission.signal)) return;
           await client.sync({ ...ctx, automatic: true, light: !full });
-        } catch {
+        } catch (error) {
           // Recorded in state.lastError; never crash background loop.
+          if (error?.code !== 'network_error' && (error?.status === 429 || error?.status >= 500)) {
+            resting = Math.min(FULL_SYNC_EVERY * 2 ** troubles++, LONGEST_REST_TICKS) - 1;
+          }
         } finally {
           running = false;
           if (again) {
@@ -2260,7 +2270,11 @@ export function createCloudSyncClient({
         return run(true);
       };
       runAutoSync = start;
-      timer = setInterval(() => { void run(++ticks % FULL_SYNC_EVERY === 0); }, intervalMs);
+      timer = setInterval(() => {
+        ticks++;
+        if (resting > 0) resting--;
+        else void run(ticks % FULL_SYNC_EVERY === 0);
+      }, intervalMs);
       timer.unref?.();
       return start();
     },

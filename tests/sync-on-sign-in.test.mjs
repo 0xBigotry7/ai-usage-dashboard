@@ -206,6 +206,46 @@ test('Between full syncs only a changed quota contacts the service, without a lo
   assert.equal((await a.client.sync({ ...a.ctx, automatic: true })).pull.totals.totalTokens, 9000);
 });
 
+test('A service in trouble is asked less and less often, and at once by somebody who looks', async t => {
+  const { harness, clock, device } = await setup(t);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const a = device('a', 10, 1000);
+  await a.client.register({ handle: 'Patient' });
+  await a.client.startAutoSync(a.ctx, 1000);
+  let trouble;
+  a.answer = () => trouble?.();
+  const start = clock.at;
+  // Ticks of five minutes, each with another ring. At which did it ask?
+  const asked = async ticks => {
+    const at = [];
+    for (let tick = 1; tick <= ticks; tick++) {
+      const before = harness.requests.length;
+      clock.at += 5 * 60_000;
+      a.used = (clock.at - start) / HOUR;
+      t.mock.timers.tick(1000);
+      // It reads its settings and then waits its turn. So do these.
+      await new Promise(resolve => setTimeout(resolve, 15));
+      for (let turn = 0; turn < 3; turn++) await a.client.resume();
+      if (harness.requests.length > before) at.push(tick);
+    }
+    return at;
+  };
+  assert.deepEqual(await asked(3), [1, 2, 3]);
+  for (const status of [503, 429]) {
+    trouble = () => Response.json({ error: 'Not now' }, { status });
+    assert.deepEqual(await asked(34), [1, 4, 10, 22, 34], `after ${status}`);
+    trouble = null;
+    await a.client.refresh(a.ctx);
+    assert.equal((await a.client.getStatus()).lastError, null);
+    assert.deepEqual(await asked(2), [1, 2], 'back to normal');
+  }
+  // Without a connection nobody is asked, so the next tick tries again.
+  a.offline = true;
+  await asked(2);
+  a.offline = false;
+  assert.deepEqual(await asked(1), [1]);
+});
+
 test('A changed ring reaches a peer that looks at it, with the time it was read', async t => {
   const { clock, device } = await setup(t);
   const a = device('a', 10, 1000), b = device('b', 50, 500);

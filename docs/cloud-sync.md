@@ -48,12 +48,14 @@ This path uses no private dashboard URL, view code, fleet secret, shared folders
 After the first download, the collector checks for changes every 15 minutes.
 In between, every 5 minutes, it compares only this computer's quota readings
 with the last confirmation, without reading session logs. An unchanged
-reading contacts nobody. A changed one is sent and the other devices'
-changes are fetched along with it. Opening the Mac window, the menu bar
-popover or the notch panel, or waking the computer, also fetches changes, at
-most once a minute. A ring that changes on one computer is therefore usually
+reading contacts nobody until the next hour begins, which has a sample of its
+own. A changed one is sent and the other devices' changes are fetched along
+with it. Opening the Mac window, the menu bar popover or the notch panel, or
+waking the computer, also fetches changes, at most once a minute. A ring that changes on one computer is therefore usually
 sent within about 6 minutes and appears elsewhere when somebody looks, or
 within 15 minutes otherwise. Token totals leave at most every 15 minutes.
+A service that is down or overloaded is asked again after 15 and 30 minutes,
+then once an hour. Opening a window still asks at once.
 A quiet check sends one authenticated pull. It skips the upload when its label,
 daily counters and shared hourly readings already match the last confirmation.
 It also skips automatic publication when the same account, period and token
