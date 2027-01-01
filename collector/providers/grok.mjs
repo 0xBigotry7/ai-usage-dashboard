@@ -31,28 +31,33 @@ function failure(message, said) {
 
 const METHOD_NOT_FOUND = -32601;
 
-// The local ACP billing extension is the same read-only request used by the
-// official /usage panel. Grok manages login and sends the upstream request.
-// Resolves to null when this version has no such extension: Grok Build 2.0
-// dropped it.
-//
 // Asked in the background, the program must not take the chance to update
 // itself (docs.grok.com/build/cli/headless-scripting). A version from before
 // that option names it in its complaint and is asked the way it knows.
 const NO_UPDATE = "--no-auto-update";
 
-async function getBilling(binary, env) {
+const UNKNOWN_OPTION = Symbol("unknownOption");
+
+async function withoutUpdate(ask, binary, env, args) {
   try {
-    return await askBilling(binary, env, [NO_UPDATE, "agent", "stdio"]);
+    return await ask(binary, env, [NO_UPDATE, ...args]);
   } catch (error) {
     if (!error?.[UNKNOWN_OPTION]) throw error;
-    return askBilling(binary, env, ["agent", "stdio"]);
+    return ask(binary, env, args);
   }
 }
 
-const UNKNOWN_OPTION = Symbol("unknownOption");
+function exited(complaint, said = complaint) {
+  return Object.assign(failure("Grok Build exited before returning usage.", said), {
+    [UNKNOWN_OPTION]: String(complaint ?? "").includes(NO_UPDATE),
+  });
+}
 
-function askBilling(binary, env, args) {
+// The local ACP billing extension is the same read-only request used by the
+// official /usage panel. Grok manages login and sends the upstream request.
+// Resolves to null when this version has no such extension: Grok Build 2.0
+// dropped it.
+function getBilling(binary, env, args) {
   return runJsonRpcLineProcess(binary, args, {
     // GROK_HOME picks the sign-in when a second account has its own.
     provider: "grok",
@@ -90,18 +95,16 @@ function askBilling(binary, env, args) {
       }
     },
     onExit({ complaint }) {
-      return Object.assign(failure("Grok Build exited before returning usage.", complaint), {
-        [UNKNOWN_OPTION]: String(complaint ?? "").includes(NO_UPDATE),
-      });
+      return exited(complaint);
     },
   });
 }
 
 // What replaced the extension. Asked only once the extension is known to be
 // gone: an older version would take these words as something else.
-async function getUsage(binary, env) {
+async function getUsage(binary, env, args) {
   let said = "";
-  const usage = await runJsonRpcLineProcess(binary, ["usage", "--json"], {
+  const usage = await runJsonRpcLineProcess(binary, args, {
     provider: "grok",
     env: clientEnvironment(env, ["GROK_HOME"]),
     timeoutMs: 12_000,
@@ -118,7 +121,7 @@ async function getUsage(binary, env) {
       finish(null, reply);
     },
     onExit({ complaint }) {
-      return failure("Grok Build exited before returning usage.", complaint || said);
+      return exited(complaint, complaint || said);
     },
   });
   if (usage?.status !== "ok") {
@@ -221,7 +224,8 @@ export async function collectGrokUsage(env = process.env) {
   const binary = env.USAGE_HUB_GROK_BIN?.trim();
   if (!binary) return needsSetup("Grok Build is not configured.", updatedAt);
   try {
-    const billing = await getBilling(binary, env) ?? await getUsage(binary, env);
+    const billing = await withoutUpdate(getBilling, binary, env, ["agent", "stdio"])
+      ?? await withoutUpdate(getUsage, binary, env, ["usage", "--json"]);
     return await withLocalTokens(normalizeGrokBilling(billing, updatedAt), env);
   } catch (error) {
     const wrongPath = notAProgram(error, "USAGE_HUB_GROK_BIN");
