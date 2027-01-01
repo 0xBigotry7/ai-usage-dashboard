@@ -46,6 +46,12 @@ the version links below resolve once their tags are pushed.
 - Without a connection, or while the sync service has a problem, the app says so
   in your language instead of showing the raw error.
 - This Mac can be renamed under **Linked devices**.
+- **Remove…** under **Linked devices** signs out a lost or sold computer. Its
+  rings and tokens leave your other computers, its uploads and scores stay. The
+  removed computer says so, deletes what it had from the others and sends
+  nothing more, not even to private circles.
+- A long upload, such as the first one with a saved history, says how many days
+  are done.
 
 ### Changed
 
@@ -125,6 +131,9 @@ the version links below resolve once their tags are pushed.
 - In Arabic, the app's mark in the sign-in and welcome windows was mirrored.
 - On a computer whose clock is some hours behind, Cloud Sync stopped
   downloading at midnight UTC until its own clock got there.
+- When a computer is disconnected or removed, the others keep counting the
+  sessions that a linked computer has too, such as one that was set up from it.
+  Operators need to deploy the Worker for this.
 
 ## [1.4.1] - 2026-12-31
 

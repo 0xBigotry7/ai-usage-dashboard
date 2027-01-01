@@ -95,6 +95,8 @@ struct CloudSyncStatus: Equatable, Sendable {
     var autoPublishLeague: Bool
     // The account is known but its session ended; signing in again resumes.
     var signInExpired = false
+    // The same, but ended on another computer, where this Mac was removed.
+    var signedOut = false
     // Not connected, and paused by hand before that: a sign-in leaves it so.
     var staysPaused = false
     // Connected before quota readings synced by default, and never asked.
@@ -105,6 +107,16 @@ struct CloudSyncStatus: Equatable, Sendable {
     let lastError: String?
     // Why, where the app has words for it: `offline` or `service`.
     var lastProblem: String? = nil
+    // Only while a long upload runs.
+    var upload: Upload? = nil
+
+    struct Upload: Equatable, Sendable, Decodable {
+        let doneDays, totalDays: Int
+        var text: String { tr("Uploading your history · %d of %d days", doneDays, totalDays) }
+    }
+
+    // What the other Macs' rings and the total of all devices depend on.
+    var shared: [String] { [connected ? "connected" : "", lastSyncedAt ?? ""] + devices.map(\.id) }
 
     var lastSyncedDate: Date? { UsageTimestamp.parse(lastSyncedAt) }
     var paused: Bool { connected && !autoSync }
@@ -165,7 +177,7 @@ extension CloudSyncStatus: Decodable {
         case deviceLabel, device_label, deviceName, device_name, currentDeviceName
         case devices, linkedDevices, linked_devices
         case autoSync, auto_sync, includeQuota
-        case signInExpired, staysPaused, quotaOffer, signIn
+        case signInExpired, signedOut, upload, staysPaused, quotaOffer, signIn
         case autoPublishLeaderboard, auto_publish_leaderboard
         case autoPublishLeague, auto_publish_league, publishToLeague, autoPublishToLeague
         case lastSyncAt, last_sync_at, lastSyncedAt, last_synced_at
@@ -198,6 +210,8 @@ extension CloudSyncStatus: Decodable {
         self.includeQuota = try container.decodeIfPresent(Bool.self, forKey: .includeQuota) ?? false
         self.autoSync = try container.decodeFirst(Bool.self, forKeys: [.autoSync, .auto_sync]) ?? false
         self.signInExpired = try container.decodeIfPresent(Bool.self, forKey: .signInExpired) ?? false
+        self.signedOut = try container.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
+        self.upload = try? container.decodeIfPresent(Upload.self, forKey: .upload)
         self.staysPaused = try container.decodeIfPresent(Bool.self, forKey: .staysPaused) ?? false
         self.quotaOffer = try container.decodeIfPresent(Bool.self, forKey: .quotaOffer) ?? false
         self.signIn = try container.decodeIfPresent(String.self, forKey: .signIn)
@@ -372,9 +386,10 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
-    // `--demo-sync` draws the page signed in: connected, paused, offer (from
-    // before quota synced by default) or expired; `waiting` is the sign-in
-    // sheet while the browser is open. Nothing is read or sent.
+    // `--demo-sync` draws the page signed in: connected, paused, uploading,
+    // offer (from before quota synced by default), expired or removed.
+    // `removing` asks about another Mac, `waiting` is the sign-in sheet while
+    // the browser is open. Nothing is read or sent.
     nonisolated static let demoSync: String? = {
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: "--demo-sync"), arguments.indices.contains(flag + 1) else { return nil }
@@ -384,16 +399,17 @@ final class CloudSyncClient: ObservableObject {
     // What the collector would show on Overview: the total of both Macs, and
     // the other one's cards once quota syncs. Neither outside Cloud Sync mode.
     nonisolated static var demoIsLinked: Bool {
-        ["connected", "paused", "offer"].contains(demoSync) && PrivacyNetworkMode.stored() == .cloudSync
+        ["connected", "paused", "uploading", "removing", "offer"].contains(demoSync) && PrivacyNetworkMode.stored() == .cloudSync
     }
     nonisolated static var demoShowsOtherMac: Bool { demoIsLinked && demoSync != "offer" }
 
     private static var demoStatus: CloudSyncStatus {
         var status = CloudSyncStatus.disconnected
         switch demoSync {
-        case "connected", "paused", "offer":
+        case "connected", "paused", "uploading", "removing", "offer":
             let now = Date(), stamp = ISO8601DateFormatter()
             let today = String(stamp.string(from: now).prefix(10))
+            let before = stamp.string(from: now.addingTimeInterval(-19 * 86400))
             status = CloudSyncStatus(
                 connected: true, handle: "SolarOtter-4821", deviceId: "a", deviceName: "MacBook Pro",
                 devices: [
@@ -401,11 +417,17 @@ final class CloudSyncClient: ObservableObject {
                                     isCurrent: true, activeDays: 12, lastTokenDay: today),
                     CloudSyncDevice(id: "b", name: "Mac mini", platform: "darwin", lastSeenAt: stamp.string(from: now),
                                     isCurrent: false, activeDays: 9, lastTokenDay: today),
+                    CloudSyncDevice(id: "c", name: "MacBook Air", platform: "darwin", lastSeenAt: before,
+                                    isCurrent: false, activeDays: 31, lastTokenDay: String(before.prefix(10))),
                 ],
                 autoSync: demoSync != "paused", includeQuota: demoSync != "offer", autoPublishLeague: false,
-                quotaOffer: demoSync == "offer", lastSyncedAt: stamp.string(from: now), lastError: nil
+                quotaOffer: demoSync == "offer", lastSyncedAt: demoSync == "uploading" ? nil : stamp.string(from: now), lastError: nil,
+                upload: demoSync == "uploading" ? .init(doneDays: 12, totalDays: 31) : nil
             )
         case "expired": status.signInExpired = true
+        case "removed":
+            status.signInExpired = true
+            status.signedOut = true
         default: break
         }
         return status
@@ -696,8 +718,11 @@ final class CloudSyncClient: ObservableObject {
     // at all while sync is paused.
     func catchUp() async {
         struct Answer: Decodable { let status: CloudSyncStatus? }
-        guard !isDemo, let (data, http) = try? await perform(method: "POST", path: "/api/cloud-sync/refresh", body: [String: String]()),
-              http.statusCode == 200, let fresh = (try? JSONDecoder().decode(Answer.self, from: data))?.status,
+        guard !isDemo, let (data, http) = try? await perform(method: "POST", path: "/api/cloud-sync/refresh", body: [String: String]())
+        else { return }
+        // This Mac was removed on another one: say so at the first look.
+        if http.statusCode == 401, !isMutating { return await refreshStatus() }
+        guard http.statusCode == 200, let fresh = (try? JSONDecoder().decode(Answer.self, from: data))?.status,
               !isMutating else { return }
         status = fresh
     }
@@ -877,6 +902,52 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
+    // While the page is open: how far a long upload is, and that the sign-in
+    // has ended. Everything else waits for its own answer, so that a switch
+    // somebody just pressed does not jump back.
+    func watch(every interval: Duration? = nil) async {
+        guard !isDemo else { return }
+        while true {
+            do { try await Task.sleep(for: interval ?? .seconds(status.upload != nil || isSyncing ? 2 : 5)) } catch { return }
+            guard status.connected, let (data, http) = try? await perform(method: "GET", path: "/api/cloud-sync/status"),
+                  http.statusCode == 200, let now = try? JSONDecoder().decode(CloudSyncStatus.self, from: data),
+                  !isMutating, !Task.isCancelled else { continue }
+            if now.connected, now.upload != nil || isSyncing {
+                if status.upload != now.upload { status.upload = now.upload }
+            } else if status.upload != nil || !now.connected {
+                show(now)
+            }
+        }
+    }
+
+    // Signs another computer out. Possible while an upload runs, which can
+    // take minutes.
+    func removeDevice(_ device: CloudSyncDevice) async {
+        guard !isDemo, status.connected, !isMutating, !device.isCurrent else { return }
+        isMutating = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isMutating = false }
+        do {
+            let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/devices/remove", body: ["deviceId": device.id])
+            if (200..<300).contains(http.statusCode),
+               let updated = (try? JSONDecoder().decode(CloudSyncRegisterResponse.self, from: data))?.status {
+                let upload = status.upload
+                status = updated
+                status.upload = upload
+                return
+            }
+            // No longer signed in here, or the list on screen was an old one.
+            struct Failure: Decodable { let error: String? }
+            if http.statusCode == 401 || (try? JSONDecoder().decode(Failure.self, from: data))?.error == "device_not_found" {
+                return await refreshStatus()
+            }
+            errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
+        } catch {
+            errorMessage = tr("Could not reach the local collector.")
+        }
+    }
+
     // Counts both sides again on each request. Nothing changes until the
     // user has seen them and confirmed.
     func previewReplacement() async {
@@ -1030,6 +1101,10 @@ final class CloudSyncClient: ObservableObject {
         defer { isMutating = false }
         do {
             let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/handle", body: body)
+            if http.statusCode == 401 {
+                await refreshStatus()
+                return false
+            }
             guard (200..<300).contains(http.statusCode) else {
                 errorMessage = Self.localizedHandleError(from: data) ?? tr("Could not reach the local collector.")
                 return false
@@ -1094,6 +1169,7 @@ final class CloudSyncClient: ObservableObject {
         do {
             let body: [String: Bool] = ["deleteCloudAccount": true]
             let (data, http) = try await perform(method: "POST", path: "/api/cloud-sync/disconnect", body: body)
+            if http.statusCode == 401 { return await refreshStatus() }
             guard (200..<300).contains(http.statusCode) else {
                 errorMessage = Self.decodeErrorMessage(from: data) ?? tr("Could not reach the local collector.")
                 return
@@ -1131,6 +1207,8 @@ final class CloudSyncClient: ObservableObject {
         case "/api/cloud-sync/sync", "/api/cloud-sync/replace": 600
         case "/api/cloud-sync/link", "/api/cloud-sync/email/verify",
              "/api/cloud-sync/github/exchange", "/api/cloud-sync/google/exchange": 90
+        // The collector gives the service 15 seconds to answer.
+        case "/api/cloud-sync/devices/remove": 30
         default: 15
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

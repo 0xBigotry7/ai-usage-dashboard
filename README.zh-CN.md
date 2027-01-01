@@ -101,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 
 启动时，各账号读完就能显示，慢一些的来源会自动补齐。重启后，Codex、Claude Code、Kimi Code 和 Antigravity 可以[复用本机缓存](docs/configuration.md#local-log-caches)。BurnBoard 也能复用解析结果，无需开启历史保存。
 
-**两台 Mac** 分别在「设置 › 同步与隐私」登录同一 BurnRings 账号即可。登录后自动同步每日 Token 用量、剩余额度和预付余额，两边都能看到对方的圆环，总览里的「所有设备合计」把两台加在一起，一个开关即可暂停。无需打开 BurnBoard 或保存本机历史，登录也不会在 BurnBoard 公开任何内容。首次同步后，支持增量同步的客户端和服务端只传回有变化的日期和额度小时记录。用旧版本连接的 Mac 保留原设置，只会询问一次是否同步额度。两台 Mac 共用的套餐只显示一张卡片，并采用较新的读数。每台电脑升级后都要先读取一次本机额度。每个服务商仅同步本机主账号的额度。无需私有仪表盘、SSH 或复制服务商登录凭据。[版本要求与限制](docs/cloud-sync.md)
+**两台 Mac** 分别在「设置 › 同步与隐私」登录同一 BurnRings 账号即可。登录后自动同步每日 Token 用量、剩余额度和预付余额，两边都能看到对方的圆环，总览里的「所有设备合计」把两台加在一起，一个开关即可暂停。丢失或卖掉的电脑可以[从另一台上移除](docs/cloud-sync.md#remove-a-computer)。无需打开 BurnBoard 或保存本机历史，登录也不会在 BurnBoard 公开任何内容。首次同步后，支持增量同步的客户端和服务端只传回有变化的日期和额度小时记录。用旧版本连接的 Mac 保留原设置，只会询问一次是否同步额度。两台 Mac 共用的套餐只显示一张卡片，并采用较新的读数。每台电脑升级后都要先读取一次本机额度。每个服务商仅同步本机主账号的额度。无需私有仪表盘、SSH 或复制服务商登录凭据。[版本要求与限制](docs/cloud-sync.md)
 
 ### 2. 浏览器仪表盘与命令行（macOS / Linux）
 

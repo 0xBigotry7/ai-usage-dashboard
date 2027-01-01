@@ -1,6 +1,7 @@
 import { label } from '../collector/league/stats.mjs';
 import { readJsonBody } from './circles.mjs';
 import { blockedWords, refuses } from './names.mjs';
+import { renewSharedDays } from './sync-partitions.mjs';
 
 // Counted from the last use, not from the sign-in.
 const SESSION_TTL_MS = 90 * 86_400_000;
@@ -1582,6 +1583,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
     const session = await authenticateSession(req, db, now);
     if (!session) return reply({ error: 'Unauthorized' }, 401);
     await db.batch([
+      renewSharedDays(db, session.account.id, session.device.id),
       db.prepare('DELETE FROM sync_sessions WHERE token_hash = ?').bind(session.tokenHash),
       db.prepare(`DELETE FROM sync_devices WHERE id = ? AND account_id = ? AND NOT EXISTS (
         SELECT 1 FROM sync_sessions WHERE device_id = sync_devices.id AND expires_at > ?
@@ -1606,6 +1608,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
 
     const purgeData = url.searchParams.get('purgeData') === '1';
     const statements = [
+      renewSharedDays(db, session.account.id, targetDeviceId),
       db.prepare('DELETE FROM sync_sessions WHERE device_id = ? AND account_id = ?').bind(targetDeviceId, session.account.id),
       db.prepare('DELETE FROM sync_devices WHERE id = ? AND account_id = ?').bind(targetDeviceId, session.account.id),
     ];

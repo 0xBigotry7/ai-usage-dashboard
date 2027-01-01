@@ -832,6 +832,7 @@ struct CloudSyncSettingsView: View {
     @State private var showConnectSheet = false
     @State private var showOptions = false
     @State private var confirmDelete = false
+    @State private var removing: CloudSyncDevice?
     @State private var isEditingHandle = false
     @State private var handleDraft = ""
     // What is typed as this Mac's new name, while it is being changed.
@@ -906,6 +907,8 @@ struct CloudSyncSettingsView: View {
         }
         .task {
             await client.refreshStatus()
+            if isDemo, CloudSyncClient.demoSync == "removing" { removing = client.status.devices.last }
+            await client.watch()
         }
         .onChange(of: client.signInRequested, initial: true) {
             guard client.signInRequested, signInInWindow == nil else { return }
@@ -930,6 +933,14 @@ struct CloudSyncSettingsView: View {
         } message: { preview in
             Text(Self.replacementMessage(preview))
         }
+        .alert(tr("Remove %@?", removing?.name ?? ""), isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), presenting: removing) { device in
+            Button(tr("Cancel"), role: .cancel) {}
+            Button(tr("Remove"), role: .destructive) { Task { await client.removeDevice(device) } }
+        } message: { _ in
+            Text(tr("It is signed out at once, and its rings and tokens disappear from your other computers. What it uploaded stays in the cloud, and scores on BurnBoard and in circles do not go down."))
+        }
         .alert(tr("Delete your cloud account?"), isPresented: $confirmDelete) {
             Button(tr("Cancel"), role: .cancel) {}
             Button(tr("Delete"), role: .destructive) {
@@ -938,6 +949,9 @@ struct CloudSyncSettingsView: View {
         } message: {
             Text(tr("This permanently removes your synced history and linked devices from the cloud. Local logs on this Mac are untouched."))
         }
+        // A demo disables this page, and a question with disabled answers gets
+        // an "OK" that the real one does not have.
+        .transformEnvironment(\.isEnabled) { if CloudSyncClient.demoSync == "removing" { $0 = true } }
     }
 
     static func replacementMessage(_ preview: CloudReplacePreview) -> String {
@@ -951,7 +965,7 @@ struct CloudSyncSettingsView: View {
 
     private func disconnectedSummaryRow(dark: Bool) -> some View {
         let status = client.status
-        var text = [status.signInExpired
+        var text = [status.signedOut ? tr("Nothing syncs until you sign in again.") : status.signInExpired
             ? tr("Sign in again to continue. What was synced is kept.")
             : tr("Sign in and your Macs sync by themselves: usage adds up, and each shows the others’ rings.")]
         if status.staysPaused { text.append(tr("This Mac was paused and stays paused until you turn sync on.")) }
@@ -960,7 +974,8 @@ struct CloudSyncSettingsView: View {
             text.append(tr("Automatic publishing to BurnBoard has to be turned on again."))
         }
         if mode != .cloudSync { text.append(tr("Signing in changes the network mode from %@ to Cloud Sync.", mode.shortTitle)) }
-        return summaryRow(status.signInExpired ? tr("Your BurnRings sign-in has expired") : tr("Not connected"),
+        return summaryRow(status.signedOut ? tr("This Mac was signed out on another computer")
+                          : status.signInExpired ? tr("Your BurnRings sign-in has expired") : tr("Not connected"),
                           sentences(text),
                           button: status.signInExpired ? tr("Sign in again") : tr("Connect account…"), dark: dark) {
             client.errorMessage = nil
@@ -1018,6 +1033,7 @@ struct CloudSyncSettingsView: View {
 
     private func connectedView(dark: Bool) -> some View {
         let status = client.status
+        let syncing = client.isSyncing || status.upload != nil
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle().fill(status.autoSync ? Color.green : Color.secondary).frame(width: 7, height: 7)
@@ -1036,7 +1052,7 @@ struct CloudSyncSettingsView: View {
                                 .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
                         }
                     }
-                    Text((status.paused ? tr("Paused") + " · " : "") + syncSubtitle(for: status.lastSyncedDate))
+                    Text(status.upload?.text ?? (status.paused ? tr("Paused") + " · " : "") + syncSubtitle(for: status.lastSyncedDate))
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -1046,18 +1062,18 @@ struct CloudSyncSettingsView: View {
                     Task { await client.syncNow() }
                 } label: {
                     HStack(spacing: 5) {
-                        if client.isSyncing {
+                        if syncing {
                             ProgressView().controlSize(.mini)
                         } else {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
-                        Text(client.isSyncing ? tr("Syncing…") : tr("Sync now"))
+                        Text(syncing ? tr("Syncing…") : tr("Sync now"))
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(client.isSyncing || client.isMutating)
+                .disabled(syncing || client.isMutating)
             }
 
             Divider().opacity(0.45)
@@ -1091,56 +1107,7 @@ struct CloudSyncSettingsView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(status.devices.enumerated()), id: \.element.id) { index, device in
                             if index > 0 { Divider().opacity(0.45) }
-                            HStack(spacing: 8) {
-                                Image(systemName: deviceSymbol(for: device.platform))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(device.isCurrent ? Color.accentColor : Color.secondary)
-                                    .frame(width: 16)
-                                if device.isCurrent, nameDraft != nil {
-                                    nameEditor
-                                } else {
-                                    // The list is the service's, which learns a new name a little later.
-                                    let name = device.isCurrent ? status.deviceName ?? device.name : device.name
-                                    Text(name)
-                                        .font(.system(size: 12, weight: device.isCurrent ? .semibold : .regular))
-                                        .lineLimit(1)
-                                    if device.isCurrent {
-                                        Text(tr("This Mac"))
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundStyle(Color.accentColor)
-                                            .padding(.horizontal, 5.5)
-                                            .padding(.vertical, 1.5)
-                                            .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.18 : 0.12)))
-                                        Button { nameDraft = name } label: {
-                                            Image(systemName: "pencil")
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 20, height: 18)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(client.isMutating || client.isSyncing)
-                                        .help(tr("Rename %@", name))
-                                        .accessibilityLabel(tr("Rename %@", name))
-                                    }
-                                }
-                                Spacer(minLength: 8)
-                                if device.activeDays == 0 {
-                                    Text(tr("No synced tokens yet"))
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                } else if let day = device.lastTokenDay {
-                                    Text(tr("Latest tokens · %@ UTC", day))
-                                        .font(.system(size: 10.5)).monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                                if let seen = device.lastSeenDate {
-                                    Text(tr("Last seen %@", device.isCurrent ? relativeDeviceTime(seen) : coarseAge(since: seen)))
-                                        .font(.system(size: 10.5))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            deviceRow(device, status: status, dark: dark)
                             .padding(.vertical, 6)
                             .padding(.horizontal, 8)
                         }
@@ -1216,6 +1183,83 @@ struct CloudSyncSettingsView: View {
                 .disabled(client.isMutating)
             }
         }
+    }
+
+    // The dates go below the name where both do not fit.
+    private func deviceRow(_ device: CloudSyncDevice, status: CloudSyncStatus, dark: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                deviceName(device, status: status, dark: dark).layoutPriority(1)
+                Spacer(minLength: 8)
+                deviceDates(device)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                deviceName(device, status: status, dark: dark)
+                HStack(spacing: 8) { deviceDates(device) }.padding(.leading, 24)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func deviceName(_ device: CloudSyncDevice, status: CloudSyncStatus, dark: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: deviceSymbol(for: device.platform))
+                .font(.system(size: 11.5))
+                .foregroundStyle(device.isCurrent ? Color.accentColor : Color.secondary)
+                .frame(width: 16)
+            if device.isCurrent, nameDraft != nil {
+                nameEditor
+            } else {
+                // The list is the service's, which learns a new name a little later.
+                let name = device.isCurrent ? status.deviceName ?? device.name : device.name
+                Text(name)
+                    .font(.system(size: 12, weight: device.isCurrent ? .semibold : .regular))
+                    .lineLimit(1)
+                if device.isCurrent {
+                    Text(tr("This Mac"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.accentColor.opacity(dark ? 0.18 : 0.12)))
+                    Button { nameDraft = name } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(client.isMutating || client.isSyncing)
+                    .help(tr("Rename %@", name))
+                    .accessibilityLabel(tr("Rename %@", name))
+                } else {
+                    QuietLink(tr("Remove…")) { removing = device }
+                        .font(.system(size: 10.5))
+                        .fixedSize()
+                        .disabled(client.isMutating)
+                        .accessibilityLabel(tr("Remove %@", name))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func deviceDates(_ device: CloudSyncDevice) -> some View {
+        Group {
+            if device.activeDays == 0 {
+                Text(tr("No synced tokens yet")).fontWeight(.medium)
+            } else if let day = device.lastTokenDay {
+                Text(tr("Latest tokens · %@ UTC", day))
+            }
+            if let seen = device.lastSeenDate {
+                Text(tr("Last seen %@", device.isCurrent ? relativeDeviceTime(seen) : coarseAge(since: seen)))
+            }
+        }
+        .font(.system(size: 10.5))
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
     }
 
     // Two Macs of one model start out with the same name.

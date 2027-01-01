@@ -182,7 +182,9 @@ async function runBatched(db, statements) {
   }
 }
 
-async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArgs = []) {
+// `linkedFirst`: today's apps leave out the rows of a device that is gone. A
+// session that a linked one has too must therefore come as that one's row.
+async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArgs = [], linkedFirst = false) {
   const sql = `
     WITH ranked AS (
       SELECT
@@ -192,6 +194,7 @@ async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArg
         ROW_NUMBER() OVER (
           PARTITION BY utc_date, source, model, session_hash
           ORDER BY
+            ${linkedFirst ? 'device_id IN (SELECT id FROM sync_devices WHERE account_id = ?) DESC,' : ''}
             total_tokens DESC,
             (input_tokens + cached_tokens + cache_write_tokens + output_tokens) DESC,
             reasoning_tokens DESC,
@@ -208,7 +211,7 @@ async function queryDeduplicatedRows(db, accountId, filterClause = '', filterArg
     WHERE rn = 1
     ORDER BY utc_date ASC, source ASC, model ASC, session_hash ASC
   `;
-  return (await db.prepare(sql).bind(accountId, ...filterArgs).all()).results;
+  return (await db.prepare(sql).bind(...(linkedFirst ? [accountId] : []), accountId, ...filterArgs).all()).results;
 }
 
 function summarizeMerged(rows) {
@@ -557,7 +560,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       filterClause = ` AND utc_date IN (${changes.days.map(() => '?').join(',')})`;
       filterArgs.push(...changes.days);
     }
-    const rawRows = changes?.days?.length === 0 ? [] : await queryDeduplicatedRows(db, session.account.id, filterClause, filterArgs);
+    const rawRows = changes?.days?.length === 0 ? [] : await queryDeduplicatedRows(db, session.account.id, filterClause, filterArgs, Boolean(changes));
     const known = new Set([...firstSyncSources, ...(url.searchParams.get('sources') || '').split(',')]);
     const mergedRows = rawRows.filter((row) => known.has(row.source)).map((row) => ({
       utcDate: row.utc_date,
