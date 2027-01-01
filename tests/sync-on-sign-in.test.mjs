@@ -10,6 +10,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCloudSyncClient, handleCloudSyncRequest, publicSyncStatus } from '../collector/cloud-sync.mjs';
 import { createHistoryStore } from '../collector/history.mjs';
+import { retainHistory } from '../collector/league/history.mjs';
+import { buildOutboundInspection } from '../collector/outbound-inspector.mjs';
 import { pageLanguage } from '../collector/sign-in-page.mjs';
 import { createWorkerFetchHarness, mockIdentity, serveWorker } from './cloud-service.mjs';
 
@@ -93,6 +95,24 @@ test('Two devices: signing in is the only step, and the board is never joined', 
   assert.equal(harness.sqlite.prepare('SELECT COUNT(*) AS n FROM league_results').get().n, 0);
   const sent = harness.requests.filter(r => r.url.endsWith('/push')).map(r => r.body).join('');
   assert.doesNotMatch(sent, /prompt|path|\/Users|hostname|"key"/i);
+});
+
+test('Days saved for BurnBoard go out with the first upload, as the preview and the sheet say', async t => {
+  const { home, harness, clock, device } = await setup(t);
+  const a = device('a', 10, 1000);
+  const env = { HOME: join(home, 'a') };
+  const date = new Date(clock.at - 60 * DAY).toISOString().slice(0, 10);
+  await retainHistory('codex', env, { version: 1, rows: [
+    { date, source: 'codex', model: 'other', key: '0'.repeat(32), total: 50, cache: 0, output: 0, write: 0 },
+  ] }, clock.at, true, join(env.HOME, '.usage-hub', 'league-history'));
+  const dates = body => body.dailyUsage.map(row => row.utcDate);
+  const preview = await buildOutboundInspection({ env, stateFile: a.file, now: clock.at, readLocalQuotaHourly: () => [] });
+  assert.deepEqual(dates(preview.dryRunPayload.body), [date]);
+  await a.client.register({ handle: 'SavedDays' });
+  await a.client.sync(a.ctx);
+  assert.ok(dates(JSON.parse(harness.requests.find(r => r.url.endsWith('/push')).body)).includes(date));
+  const sheet = await readFile(new URL('../apps/macos-menu-bar/Sources/UsageMenuBar/SettingsPage.swift', import.meta.url), 'utf8');
+  assert.match(sheet, /daily token counts by tool and model \(this month and any saved history\)/);
 });
 
 test('Pause stops both directions, survives a restart and a new sign-in; resume catches up', async t => {

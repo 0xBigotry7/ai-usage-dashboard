@@ -2692,7 +2692,7 @@ struct CloudSyncConnectSheet: View {
             VStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 6) {
                     promise("checkmark", PageTint.payAsYouGo,
-                            tr("Syncs: daily token counts by tool and model, remaining quotas, prepaid balances and reset times (up to the last 31 days), and this Mac’s model name."))
+                            tr("Syncs: daily token counts by tool and model (this month and any saved history), remaining quotas, prepaid balances and reset times (up to the last 31 days), and this Mac’s model name."))
                     promise("lock.fill", PageTint.payAsYouGo,
                             tr("Never uploaded to BurnRings: prompts, file names, API keys and your tools’ sign-in tokens."))
                     promise("trophy", .secondary, resumesCircles

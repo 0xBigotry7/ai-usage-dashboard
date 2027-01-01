@@ -37,8 +37,8 @@ the version links below resolve once their tags are pushed.
   this month, in UTC days, below this Mac's own figures. The web dashboard has
   the same line.
 - Sign-in is offered in every network mode. The sheet says what syncs,
-  including prepaid balances and up to 31 days of readings, and what is never
-  uploaded. The preview linked there is the first upload. The network
+  including saved history, prepaid balances and up to 31 days of readings, and
+  what is never uploaded. The preview linked there is the first upload. The network
   mode changes only when you press a sign-in button, and comes back if you do
   not finish.
 - An expired sign-in is reported, on Overview too. Before, sync stopped while
