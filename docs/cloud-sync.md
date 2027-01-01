@@ -102,7 +102,7 @@ A sync only raises the counts stored for a session. When this device counts less
 - The deleted copy cannot be restored. Days that this device can no longer count are gone, so compare the day counts first. With saved BurnBoard history off, only the current month is uploaded again.
 - A session that another device also uploaded stays at that device's count.
 - Totals uploaded before signing out and in again belong to an earlier device entry and are not covered.
-- If the upload stops halfway, the next sync completes it. While sync is paused, that is **Sync now**. Replacing works during a pause and does not end it.
+- If the upload stops halfway, the next sync completes it. While sync is paused, that is **Sync now**. Replacing works during a pause, sends token totals only and does not end the pause.
 - It needs an open sign-in. Once that has expired, nothing is compared or deleted until you sign in again.
 - Published scores follow with the next publication of each period. Replacing does not turn publication on.
 

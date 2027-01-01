@@ -1818,6 +1818,8 @@ export function createCloudSyncClient({
       light = false,
       // With `light`: ask for the other computers' data in any case.
       fetchPeers = false,
+      // Off: token totals go out, quota readings only come in.
+      sendQuota = true,
     } = {}) {
       const granted = scopes;
       return serialize(async (access) => {
@@ -1863,7 +1865,7 @@ export function createCloudSyncClient({
           requireCloud();
           const currentNow = now();
           const { dailyUsage, quotaHourly, batches, dailyScopes } = await buildSyncPushPlan({
-            env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota,
+            env, accountId: current.accountId, deviceLabel: current.deviceLabel, includeQuota: syncQuota && sendQuota,
             readLocalLeagueRows: light ? () => [] : readLocalLeagueRows,
             readOverviewRows: light ? null : readOverviewRows,
             readLocalQuotaHourly, now: currentNow,
@@ -2017,7 +2019,8 @@ export function createCloudSyncClient({
       });
       if (!compared.replaced) return compared;
       try {
-        const { status, push, publish } = await client.sync({ readLocalLeagueRows });
+        // Token totals were agreed to. What this Mac read during a pause was not.
+        const { status, push, publish } = await client.sync({ readLocalLeagueRows, sendQuota: compared.status.autoSync });
         return { ...compared, status, push, publish };
       } catch (error) {
         throw new CloudSyncError(`Cloud totals were cleared but not fully uploaded: ${error?.message}`, 502, 'replace_incomplete');

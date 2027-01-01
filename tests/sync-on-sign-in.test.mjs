@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCloudSyncClient, handleCloudSyncRequest, publicSyncStatus } from '../collector/cloud-sync.mjs';
+import { createHistoryStore } from '../collector/history.mjs';
 import { pageLanguage } from '../collector/sign-in-page.mjs';
 import { createWorkerFetchHarness, mockIdentity, serveWorker } from './cloud-service.mjs';
 
@@ -417,6 +418,32 @@ test('Replacing cloud totals works while this Mac is paused, and leaves it pause
   a.total = 3000;
   const { status } = await a.client.replaceUsage({ replace: true, expectedTokens: 3000 });
   assert.deepEqual([status.paused, status.mergedSummary.totalTokens], [true, 3500]);
+});
+
+test('Replacing cloud totals on a paused Mac sends no quota readings', async t => {
+  const { home, harness, clock, device } = await setup(t);
+  const a = device('a', 0, 9000);
+  const store = createHistoryStore(join(home, 'a', '.usage-hub', 'usage.db'));
+  t.after(() => store.close());
+  const read = used => store.save([{ id: 'codex', state: 'ready', windows: [
+    { id: 'weekly', usedPercent: used, resetsAt: new Date(clock.at + 48 * HOUR).toISOString() },
+  ] }], new Date(clock.at));
+  const sent = from => harness.requests.slice(from).filter(r => r.url.endsWith('/push'))
+    .flatMap(r => JSON.parse(r.body).quotaHourly.map(row => row.usedPercent));
+  read(20);
+  await a.client.register({ handle: 'QuietOne' });
+  await a.client.sync();
+  assert.deepEqual(sent(0), [20]);
+  await a.client.updateSettings({ autoSync: false });
+  clock.at += 30 * 60_000;
+  read(35);
+  a.total = 4000;
+  const before = harness.requests.length;
+  const { push, status } = await a.client.replaceUsage({ replace: true, expectedTokens: 4000 });
+  assert.deepEqual([push.acceptedDaily, status.paused, sent(before)], [1, true, []]);
+  await a.client.updateSettings({ autoSync: true });
+  await a.client.sync();
+  assert.deepEqual(sent(before), [35], 'resuming catches up');
 });
 
 test('Replacing cloud totals needs an open sign-in, and says when it has ended', async t => {
