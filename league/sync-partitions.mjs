@@ -93,13 +93,13 @@ export async function deviceCoverage(db, account, unchanged) {
 // the days on which this can be get a new version.
 export const renewSharedDays = (db, account, device) => db.prepare(`
   UPDATE sync_partitions
-  SET revision = (SELECT MAX(revision) + 1 FROM sync_partitions WHERE account_id = ?1 AND kind = 'day')
-  WHERE account_id = ?1 AND kind = 'day' AND bucket IN (
-    SELECT utc_date FROM sync_daily_usage AS gone WHERE account_id = ?1 AND device_id = ?2 AND EXISTS (
-      SELECT 1 FROM sync_daily_usage WHERE account_id = ?1
-        AND device_id IN (SELECT id FROM sync_devices WHERE account_id = ?1 AND id <> ?2)
+  SET revision = (SELECT MAX(revision) + 1 FROM sync_partitions WHERE account_id = ? AND kind = 'day')
+  WHERE account_id = ? AND kind = 'day' AND bucket IN (
+    SELECT utc_date FROM sync_daily_usage AS gone WHERE account_id = ? AND device_id = ? AND EXISTS (
+      SELECT 1 FROM sync_daily_usage WHERE account_id = ?
+        AND device_id IN (SELECT id FROM sync_devices WHERE account_id = ? AND id <> ?)
         AND utc_date = gone.utc_date AND source = gone.source AND model = gone.model AND session_hash = gone.session_hash))`)
-  .bind(account, device);
+  .bind(account, account, account, device, account, account, device);
 
 export function periodScores(days, period) {
   const [start, end] = period.split('..');
