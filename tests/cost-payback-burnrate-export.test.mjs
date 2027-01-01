@@ -272,6 +272,106 @@ describe("collector/pricing.mjs", () => {
     }
   });
 
+  it("knows the current prices of the other vendors without a network", () => {
+    // The vendors' own pages on 2027-01-01, standard tier, outside China, per million tokens:
+    // input, output, cache read, cache write. Where a vendor lists no price for writing to the
+    // cache, those tokens cost what input does. OpenAI takes nothing for it before GPT-5.6.
+    const listed = {
+      // developers.openai.com/api/docs/pricing
+      "gpt-6.3-astra": [8, 40, 0.4, 10],
+      "gpt-6.2-astra": [8, 40, 0.4, 10],
+      "gpt-6.2-sol": [2, 10, 0.1, 2.5],
+      "gpt-6.1-sol": [2, 10, 0.1, 2.5],
+      "gpt-6.1-terra": [1, 5, 0.05, 1.25],
+      "gpt-6-luna": [0.1, 0.5, 0.01, 0.125],
+      "gpt-5.6-sol": [5, 30, 0.5, 6.25],
+      "gpt-5.5": [5, 30, 0.5, 0],
+      "gpt-5.4": [2.5, 15, 0.25, 0],
+      "gpt-5.4-mini": [0.75, 4.5, 0.075, 0],
+      "gpt-5.3-codex": [1.75, 14, 0.175, 0],
+      // ai.google.dev/gemini-api/docs/pricing
+      "gemini-4-carbon": [4, 20, 0.2, 4],
+      "gemini-4-neon": [3, 15, 0.15, 3],
+      "gemini-4-hydrogen": [1.5, 7.5, 0.075, 1.5],
+      "gemini-helium": [1.5, 7.5, 0.075, 1.5],
+      "gemini-3.8-flash": [1.5, 7.5, 0.15, 1.5],
+      "gemini-3.5-flash-lite": [0.3, 2.5, 0.03, 0.3],
+      "gemini-3.1-pro-preview": [2, 12, 0.2, 2],
+      "gemini-3-flash-preview": [0.5, 3, 0.05, 0.5],
+      // platform.kimi.ai/docs/pricing/chat
+      "kimi-k3.1-pro": [2, 10, 0.2, 2],
+      "kimi-k3.1-pro-highspeed": [4, 20, 0.2, 4],
+      "kimi-k3.2-flash": [0.3, 1.2, 0.006, 0.3],
+      "kimi-k3": [3, 15, 0.3, 3],
+      "kimi-k2.7-code": [0.95, 4, 0.19, 0.95],
+      // api-docs.deepseek.com/quick_start/pricing, the off-peak price
+      "deepseek-v4-pro": [0.66, 1.98, 0.022, 0.66],
+      "deepseek-flash": [0.15, 0.6, 0.003, 0.15],
+      // docs.z.ai/guides/overview/pricing
+      "glm-5.4": [1.4, 4.4, 0.26, 1.4],
+      "glm-5.3-flash": [0.15, 0.5, 0.03, 0.15],
+      "glm-5": [1, 3.2, 0.2, 1],
+      "glm-4.7": [0.6, 2.2, 0.11, 0.6],
+      "glm-4.7-flash": [0, 0, 0, 0],
+      // platform.minimax.io/docs/pricing/overview
+      "minimax-m4": [0.8, 3.1, 0.05, 0.8],
+      "minimax-m4-highspeed": [1.6, 6.2, 0.1, 1.6],
+      "minimax-m3.1-flash": [0.15, 0.6, 0.015, 0.15],
+      // alibabacloud.com/help/en/model-studio/model-pricing, Singapore
+      "qwen4-max": [1.5, 4.5, 0.075, 1.875],
+      "qwen3.8-max": [2, 6, 0.17, 2.5],
+      "qwen3.8-flash": [0.15, 0.47, 0.016, 0.2],
+      "qwen3-coder-flash": [0.3, 1.5, 0.03, 0.375],
+      // docs.byteplus.com/en/docs/ModelArk/1544106
+      "seed-2-0-code-preview": [0.5, 3, 0.1, 0.5],
+      "dola-seed-2-1-turbo": [0.5, 2.5, 0.1, 0.5],
+      // docs.x.ai/developers/models
+      "grok-4.7": [2, 6, 0.5, 2],
+      "grok-4.5": [2, 6, 0.3, 2],
+      "grok-4.3": [1.25, 2.5, 0.2, 1.25],
+    };
+    for (const [model, prices] of Object.entries(listed)) {
+      const { source, canonicalId, pricing } = resolveModelPricing(model);
+      assert.deepEqual([source, canonicalId], ["baseline", model]);
+      assert.deepEqual([pricing.input, pricing.output, pricing.cacheRead, pricing.cacheWrite], prices, model);
+    }
+    // Names as the tools write them: with a provider, a date, an effort or a short form.
+    for (const [name, model] of Object.entries({
+      "openai/gpt-6.3-astra": "gpt-6.3-astra",
+      "gpt-6.2-sol-2026-11-10": "gpt-6.2-sol",
+      "gpt-5.6": "gpt-5.6-sol",
+      "gemini-4-neon-xhigh": "gemini-4-neon",
+      "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
+      "kimi-code/k3": "kimi-k3",
+      "k3.1-pro": "kimi-k3.1-pro",
+      "deepseek/deepseek-v4-pro": "deepseek-v4-pro",
+      "zai-coding-plan/glm-5.4": "glm-5.4",
+      "glm-5.4[1m]": "glm-5.4",
+      "MiniMax-M4": "minimax-m4",
+      "qwen3.8-max-0902": "qwen3.8-max",
+      "dola-seed-2.0-code": "seed-2-0-code-preview",
+      "grok-4.7-build": "grok-4.7",
+    })) assert.equal(resolveModelPricing(name).canonicalId, model, name);
+    // Above the threshold the whole request costs more.
+    for (const [model, threshold, input] of [
+      ["gpt-6.3-astra", 272_000, 16],
+      ["gemini-3.1-pro-preview", 200_000, 4],
+      ["minimax-m3", 512_000, 0.6],
+      ["qwen3-coder-flash", 32_000, 0.5],
+      ["qwen3-coder-flash", 256_000, 1.6],
+      ["seed-2-0-code-preview", 128_000, 1],
+      ["grok-4.7", 200_000, 4],
+    ]) {
+      const long = computeTokenCost({ model, input: threshold + 1_000, output: 0 });
+      assertNear(long.costUsd, ((threshold + 1_000) / 1e6) * input, 1e-9);
+    }
+    // These have no such step.
+    for (const model of ["gpt-5.3-codex", "gemini-4-neon", "kimi-k3.1-pro", "deepseek-v4-pro", "glm-5.4", "minimax-m4", "qwen4-max"]) {
+      const long = computeTokenCost({ model, input: 900_000, output: 0 });
+      assertNear(long.costUsd, 0.9 * listed[model][0], 1e-9);
+    }
+  });
+
   it("prefers LiteLLM over OpenRouter when OpenRouter lacks long-context tiers, and filters github_copilot/* $0 rows", () => {
     const litellm = parseLitellmCatalog({
       "github_copilot/claude-sonnet-4-6": {

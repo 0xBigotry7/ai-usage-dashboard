@@ -530,7 +530,7 @@ test('Kimi and Antigravity count real components once and keep local labels off 
   assert.equal(combined.cache,1900);
   assert.equal(combined.output,320);
   assert.equal(combined.write,140);
-  assert.equal(combined.priced,0);
+  assert.equal(combined.priced,2210);
   assert.deepEqual(submission(combined,'Private'),{period:month,thousands:2,tier:'Private'});
   await writeFile(join(agy,'bad.db'),'corrupt');
   assert.equal((await scan('antigravity',{HOME},now)).partial,true);

@@ -1049,7 +1049,7 @@ function speak() {
   $('language').setAttribute('aria-label', t('Language', '语言'));
   $('rates').textContent = [
     t('Model · input / read / output / write', '模型 · 输入 / 读取 / 输出 / 写入'),
-    ...Array.from(rates, ([k, v]) => k + '  ' + v.map((rate) => rate || '—').join(' / ')),
+    ...Array.from(rates, ([k, [input, read, output, write]]) => k + '  ' + [input, read, output, write || '—'].join(' / ')),
   ].join('\n');
 }
 function changeLanguage(code) {
