@@ -1491,19 +1491,22 @@ struct PlanCostsSheet: View {
 
     private var unpricedActiveProviders: [ProviderPaybackEntry] {
         let pricedProviders = Set((draftEntries + visibleInferredEntries).map { normalizeLimitProvider($0.provider) })
-        return (costModel.cost?.payback.byProvider ?? [])
-            .filter { $0.monthlyUsageUsd > 0 && $0.monthlyPaidUsd <= 0 && !pricedProviders.contains(normalizeLimitProvider($0.provider)) }
-            .sorted { $0.monthlyUsageUsd > $1.monthlyUsageUsd }
+        let rows = costModel.cost?.payback.byProvider ?? []
+        return rows
+            .filter { row in
+                row.usageCostUsd > 0 && row.monthlyPaidUsd <= 0 && !pricedProviders.contains(normalizeLimitProvider(row.provider))
+            }
+            .sorted { $0.usageCostUsd > $1.usageCostUsd }
     }
 
     private func usageHint(for providerId: String) -> String? {
         let norm = normalizeLimitProvider(providerId)
         guard let row = costModel.cost?.payback.byProvider.first(where: { normalizeLimitProvider($0.provider) == norm }),
-              row.monthlyUsageUsd > 0 else { return nil }
+              row.usageCostUsd > 0 else { return nil }
         let code = costModel.currency
         let rate = costModel.cost?.rate ?? CostFormatting.floorRates[code] ?? 1.0
         let symbol = costModel.cost?.currencySymbol ?? CostFormatting.currencySymbol(for: code)
-        let usage = CostFormatting.formatCurrency(row.monthlyUsageUsd * rate, currency: code, symbol: symbol)
+        let usage = CostFormatting.formatCurrency(row.usageCostUsd * rate, currency: code, symbol: symbol)
         if let multiple = CostFormatting.formatPaybackMultiple(row.valueMultiple) {
             return tr("30d %@", usage) + " · " + multiple
         }
@@ -1699,7 +1702,7 @@ struct PlanCostsSheet: View {
         let code = costModel.currency
         let rate = costModel.cost?.rate ?? CostFormatting.floorRates[code] ?? 1.0
         let symbol = costModel.cost?.currencySymbol ?? CostFormatting.currencySymbol(for: code)
-        let usage = CostFormatting.formatCurrency(row.monthlyUsageUsd * rate, currency: code, symbol: symbol)
+        let usage = CostFormatting.formatCurrency(row.usageCostUsd * rate, currency: code, symbol: symbol)
 
         return HStack(spacing: 10) {
             ProviderLogo(

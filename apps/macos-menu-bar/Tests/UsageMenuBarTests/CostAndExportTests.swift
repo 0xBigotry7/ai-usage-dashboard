@@ -679,7 +679,7 @@ final class CostAndExportTests: XCTestCase {
           "valueMultiple": 6.4,
           "positiveRoi": true,
           "byProvider": [
-            {"provider": "codex", "monthlyPaidUsd": 100.0, "monthlyUsageUsd": 640.0, "valueMultiple": 6.4, "positiveRoi": true}
+            {"provider": "codex", "monthlyPaidUsd": 100.0, "usageCostUsd": 640.0, "valueMultiple": 6.4, "positiveRoi": true}
           ],
           "local": {
             "scope": "local_rolling_30d",
@@ -691,7 +691,7 @@ final class CostAndExportTests: XCTestCase {
             "valueMultiple": 1.8,
             "positiveRoi": true,
             "byProvider": [
-              {"provider": "codex", "monthlyPaidUsd": 100.0, "monthlyUsageUsd": 180.0, "valueMultiple": 1.8, "positiveRoi": true}
+              {"provider": "codex", "monthlyPaidUsd": 100.0, "usageCostUsd": 180.0, "valueMultiple": 1.8, "positiveRoi": true}
             ]
           }
         }
