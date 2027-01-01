@@ -1267,6 +1267,8 @@ private struct MenuBarPanel: View {
     @State private var pointedCard: String?
     @State private var cardLanding: Landing?
     @State private var movingStack: String?
+    // An open stack lies past the row, over the sidebar.
+    @State private var stackSpills = false
     @State private var settingsSection: SettingsSection
     @State private var settingsWidth: CGFloat = 0
     @State private var windowWidth: CGFloat = 0
@@ -1523,6 +1525,7 @@ private struct MenuBarPanel: View {
                             paged { settings.disabled(isDemo && !(isPlayedByScript && settingsSection == .display)) }
                         }
                     }
+                    .zIndex(stackSpills ? 2 : 0)
                 }
             }
         }
@@ -1803,6 +1806,9 @@ private struct MenuBarPanel: View {
                 let count = planStacks.count
                 let scale = fittedRailScale(cards: count, available: viewport.size.width - 28)
                 let handRoom = HandLayout.headroom
+                // The page goes on under the sidebar: a scroll view draws nothing
+                // past its bounds, and gets no pointer there.
+                let under = showsSidebar ? sidebarWidth : 0
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
@@ -1860,8 +1866,8 @@ private struct MenuBarPanel: View {
                         }
                         if count > 0 {
                             CardRail(count: count, scale: scale, headroom: handRoom * scale, footroom: handRoom * scale,
-                                     moving: $movingStack, sidewaysOnly: true,
-                                     offset: $railOffset, maxOffset: $railMax) { cards(scale: scale) }
+                                     moving: $movingStack, beside: stackSpills ? under + 14 : 0, sidewaysOnly: true,
+                                     offset: $railOffset, maxOffset: $railMax) { cards(scale: scale, beside: under + 14) }
                                 .onChange(of: scale, initial: true) { overviewScale = scale }
                                 .zIndex(1)
                         }
@@ -1885,7 +1891,9 @@ private struct MenuBarPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
+                    .padding(.leading, under)
                 }
+                .padding(.leading, -under)
                 .task {
                     await costModel.refreshAll()
                 }
@@ -1901,11 +1909,11 @@ private struct MenuBarPanel: View {
     }
 
     // Each visible stack can be dragged as a unit.
-    private func cards(scale: CGFloat) -> some View {
+    private func cards(scale: CGFloat, beside: CGFloat = 0) -> some View {
         let stacks = planStacks
         return ForEach(stacks) { group in
             CardStack(group: group, motion: style == .window ? .draw : .fan, scale: scale, moving: $movingStack,
-                      openFront: { openFront(of: group) }) { provider in
+                      beside: beside, spills: $stackSpills, openFront: { openFront(of: group) }) { provider in
                 GaugeCard(
                     provider: provider,
                     merged: store.mergedSources(into: provider.id),
@@ -1921,6 +1929,7 @@ private struct MenuBarPanel: View {
                                landing: $cardLanding, moving: $movingStack, open: { openFront(of: group) }) {
                 cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
             })
+            .modifier(StaysInRow(hides: stackSpills && movingStack != group.id))
         }
     }
 

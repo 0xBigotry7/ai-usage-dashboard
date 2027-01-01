@@ -29,8 +29,9 @@ the version links below resolve once their tags are pushed.
 - **My usage** in BurnBoard goes by your own calendar. West of Greenwich an
   evening's usage was shown under tomorrow's date. Leaderboards and circles keep
   UTC days.
-- In the window a stack of accounts opens sideways like a hand of cards. The
-  card under the pointer stands out, and a click brings it to the front. In the
+- In the window a stack of accounts opens sideways like a hand of cards, always
+  to the side of the cards' marks, over the sidebar if need be. The card under
+  the pointer stands out, and a click brings it to the front. In the
   notch panel and the menu bar panel it opens downwards within its own place.
 - Sync service: the privacy page and invitations to circles are now at
   `burnboard.burnrings.com`. Earlier links lead there and keep their code.
