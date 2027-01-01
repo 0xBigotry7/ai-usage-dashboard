@@ -6,15 +6,23 @@ import { formatTokens } from "./format";
  */
 export interface DevicesPeriod {
   totalTokens: number;
+  apiEquivalentUsd: number;
   display: string;
+  grossCacheSavingsUsd?: number;
+  netCacheSavingsUsd?: number;
+  netCacheSavingsDisplay?: string;
+  cacheHitRate?: number | null;
   /** Some of these tokens have no public price. */
   unpriced: boolean;
 }
 
 export interface AllDevices {
   utcDate: string;
+  deviceCount?: number;
   today: DevicesPeriod;
+  weekly?: DevicesPeriod | null;
   month: DevicesPeriod;
+  rolling30d?: DevicesPeriod | null;
   partial: boolean;
   paused: boolean;
   /** Tools that count only for this computer: their tokens do not sync. */
@@ -23,12 +31,36 @@ export interface AllDevices {
 
 function parsePeriod(value: unknown): DevicesPeriod | null {
   const period = value as Record<string, unknown> | null | undefined;
-  const { totalTokens, apiEquivalentUsd, apiEquivalentDisplay, unpriced } = period ?? {};
+  const {
+    totalTokens,
+    apiEquivalentUsd,
+    apiEquivalentDisplay,
+    grossCacheSavingsUsd,
+    netCacheSavingsUsd,
+    netCacheSavingsDisplay,
+    cacheHitRate,
+    unpriced,
+  } = period ?? {};
   if (typeof totalTokens !== "number" || !Number.isFinite(totalTokens) || totalTokens < 0) return null;
-  const priced = typeof apiEquivalentUsd === "number" && apiEquivalentUsd > 0;
+  const costUsd = typeof apiEquivalentUsd === "number" && Number.isFinite(apiEquivalentUsd) && apiEquivalentUsd > 0
+    ? apiEquivalentUsd
+    : 0;
   return {
     totalTokens,
-    display: priced && typeof apiEquivalentDisplay === "string" ? apiEquivalentDisplay : "",
+    apiEquivalentUsd: costUsd,
+    display: costUsd > 0 && typeof apiEquivalentDisplay === "string" ? apiEquivalentDisplay : "",
+    grossCacheSavingsUsd:
+      typeof grossCacheSavingsUsd === "number" && Number.isFinite(grossCacheSavingsUsd)
+        ? grossCacheSavingsUsd
+        : undefined,
+    netCacheSavingsUsd:
+      typeof netCacheSavingsUsd === "number" && Number.isFinite(netCacheSavingsUsd)
+        ? netCacheSavingsUsd
+        : undefined,
+    netCacheSavingsDisplay:
+      typeof netCacheSavingsDisplay === "string" ? netCacheSavingsDisplay : undefined,
+    cacheHitRate:
+      typeof cacheHitRate === "number" && Number.isFinite(cacheHitRate) ? cacheHitRate : null,
     unpriced: unpriced === true,
   };
 }
@@ -41,8 +73,14 @@ export function parseAllDevices(value: unknown): AllDevices | null {
   if (!today || !month) return null;
   return {
     utcDate: typeof totals?.utcDate === "string" ? totals.utcDate : "",
+    deviceCount:
+      typeof totals?.deviceCount === "number" && Number.isInteger(totals.deviceCount) && totals.deviceCount > 0
+        ? totals.deviceCount
+        : undefined,
     today,
+    weekly: parsePeriod(totals?.weekly),
     month,
+    rolling30d: parsePeriod(totals?.rolling30d),
     partial: totals?.partial === true,
     paused: totals?.paused === true,
     notSynced: Array.isArray(totals?.notSynced) ? totals.notSynced.filter((name) => typeof name === "string") : [],

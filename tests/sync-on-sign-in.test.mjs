@@ -1174,10 +1174,22 @@ test('Two running collectors: browser sign-in on each shows merged usage and the
   const cost = await b.get('/api/cost?currency=CNY');
   assert.equal(cost.today.totalTokens, 5_000);
   assert.equal(cost.allDevices.today.totalTokens, 17_000);
+  assert.equal(cost.allDevices.weekly.totalTokens, 17_000);
   assert.equal(cost.allDevices.month.totalTokens, 17_000);
+  assert.equal(cost.allDevices.rolling30d.totalTokens, 17_000);
+  assert.equal(cost.allDevices.deviceCount, 2);
   assert.ok(Math.abs(cost.allDevices.today.apiEquivalentUsd / cost.today.apiEquivalentUsd - 17 / 5) < 1e-6);
   assert.match(cost.allDevices.month.apiEquivalentDisplay, /¥/);
   assert.deepEqual([cost.allDevices.today.unpriced, cost.allDevices.partial, cost.allDevices.paused], [false, false, false]);
+  assert.equal(cost.payback.scope, 'all_devices_rolling_30d');
+  assert.equal(cost.payback.windowDays, 30);
+  assert.equal(cost.payback.includesCloudDevices, true);
+  assert.equal(cost.payback.deviceCount, 2);
+  assert.equal(cost.payback.local.scope, 'local_rolling_30d');
+  assert.equal(cost.payback.local.includesCloudDevices, false);
+  const bCombinedCodex = cost.payback.byProvider.find(p => p.provider === 'codex')?.monthlyUsageUsd ?? 0;
+  const bLocalCodex = cost.payback.local.byProvider.find(p => p.provider === 'codex')?.monthlyUsageUsd ?? 0;
+  assert.ok(bCombinedCodex > bLocalCodex && Math.abs(bCombinedCodex / bLocalCodex - 17 / 5) < 1e-6);
 
   // A looks: B's ring and tokens arrive without waiting for a timer.
   await a.post('/api/cloud-sync/sync');

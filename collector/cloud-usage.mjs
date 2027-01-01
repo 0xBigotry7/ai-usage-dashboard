@@ -7,8 +7,9 @@ const DAY_MS = 86_400_000;
 export function cloudUsageRange(now) {
   const today = day(now);
   const week = day(now - 6 * DAY_MS);
+  const rolling30d = day(now - 29 * DAY_MS);
   const month = today.slice(0, 7) + '-01';
-  return { today, week, month, from: week < month ? week : month };
+  return { today, week, rolling30d, month, from: rolling30d < month ? rolling30d : month };
 }
 
 function counters() {
@@ -83,6 +84,7 @@ export function attachCloudUsage(cards, rows, range, lastSyncAt) {
     const today = summarize(records, range.today, 'today');
     const week = summarize(records, range.week, 'rolling_7d');
     const month = summarize(records, range.month);
+    const rolling30d = range.rolling30d ? summarize(records, range.rolling30d) : month;
     const estimates = [today.estimate, week.estimate].filter(Boolean);
     if (estimates.length) {
       card.tokenEstimates = estimates;
@@ -90,7 +92,9 @@ export function attachCloudUsage(cards, rows, range, lastSyncAt) {
     }
     card.syncedCost = {
       todayUsd: today.cost, weeklyUsd: week.cost, monthlyUsageUsd: month.cost,
+      rolling30dUsageUsd: rolling30d.cost,
       partial: week.partial, monthlyPartial: month.partial,
+      rolling30dPartial: rolling30d.partial,
       latestUsageDate: records.at(-1).utcDate,
       ...(Number.isFinite(syncTime) ? { asOf: new Date(syncTime).toISOString() } : {}),
     };

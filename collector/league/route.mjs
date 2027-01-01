@@ -25,15 +25,16 @@ import { boardSources as sources, reportModel, day, periods, merge } from './sta
 
 export async function scan(source, env, now = Date.now(), history = false, {
   since = history ? 0 : Date.parse(periods(now)[2] + '-01'),
+  utcSince = Date.parse(day(now).slice(0, 7) + '-01'),
   calendar = day, onUsage,
   dashboardMonth = false, retainedBoard = false, only = null,
 } = {}) {
   const rows = new Map();
   const league = {
     dashboardMonth, retainedBoard,
-    // The local month and the UTC month can start on different dates.
+    // The local range and UTC range can start on different dates.
     // One pass covers their union. Only the local range is priced below.
-    since: onUsage ? Math.min(since, Date.parse(day(now).slice(0, 7) + '-01')) : since,
+    since: onUsage ? Math.min(since, utcSince) : since,
     partial: false,
     add(session, ms, raw, total, cache, output, write, reasoning, last, reset, utcKey) {
       if (ms > now) return;

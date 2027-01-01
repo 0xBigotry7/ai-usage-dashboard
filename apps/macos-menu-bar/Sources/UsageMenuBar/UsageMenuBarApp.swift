@@ -2253,12 +2253,45 @@ struct OverviewValueStrip: View {
     var mergedFor: (String) -> [UsageProvider] = { _ in [] }
 
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+    @AppStorage("cost.scope") private var costScopeRaw = "all"
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showPlanCosts = false
 
+    private var canToggleScope: Bool {
+        snapshot.allDevices != nil
+    }
+
+    private var showingAllDevices: Bool {
+        canToggleScope && costScopeRaw != "local"
+    }
+
+    private var activeToday: CostPeriodMetrics {
+        if showingAllDevices, let devices = snapshot.allDevices {
+            return devices.today.asCostPeriodMetrics(currency: snapshot.currency, symbol: snapshot.currencySymbol, rate: snapshot.rate)
+        }
+        return snapshot.today
+    }
+
+    private var activeWeekly: CostPeriodMetrics {
+        if showingAllDevices, let weekly = snapshot.allDevices?.weekly {
+            return weekly.asCostPeriodMetrics(currency: snapshot.currency, symbol: snapshot.currencySymbol, rate: snapshot.rate)
+        }
+        return snapshot.weekly
+    }
+
+    private var activePayback: PaybackSummary {
+        snapshot.payback.resolved(allDevices: showingAllDevices)
+    }
+
     private var excludedQuotaOnly: [UsageProvider] {
-        quotaOnlyExcludedFromTokenSpend(plans: plans, mergedFor: mergedFor)
+        let syncedSources = Set((snapshot.allDevices?.activeSources ?? []).map(normalizeLimitProvider))
+        return quotaOnlyExcludedFromTokenSpend(
+            plans: plans,
+            mergedFor: mergedFor,
+            includeSyncedLogs: showingAllDevices,
+            activeSyncedSources: syncedSources
+        )
     }
 
     private var isBurning: Bool {
@@ -2269,6 +2302,10 @@ struct OverviewValueStrip: View {
         let excluded = excludedQuotaOnly
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 11) {
+                if let devices = snapshot.allDevices {
+                    scopeHeaderBar(devices: devices)
+                    Divider().opacity(0.45)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 14) {
                         metricsRow
@@ -2296,10 +2333,6 @@ struct OverviewValueStrip: View {
                         }
                     }
                 }
-                if let devices = snapshot.allDevices {
-                    Divider().opacity(0.45)
-                    AllDevicesLine(usage: devices)
-                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -2324,7 +2357,7 @@ struct OverviewValueStrip: View {
 
             if !excluded.isEmpty {
                 let names = excluded.map(\.cardTitle).formatted(.list(type: .and).locale(AppLanguage.current.locale))
-                let note = excluded.contains(where: \.isCloudCard)
+                let note = (!showingAllDevices && excluded.contains(where: \.isCloudCard))
                     ? tr("Excluded from this Mac’s cost total: %@", names)
                     : tr("Quota-only sources excluded from token spend: %@", names)
                 HStack(spacing: 6) {
@@ -2348,6 +2381,126 @@ struct OverviewValueStrip: View {
         }
     }
 
+    private func scopeHeaderBar(devices: AllDevicesUsage) -> some View {
+        let dark = colorScheme == .dark
+        let summaryPeriod = devices.rolling30d ?? devices.month
+        let summaryLabel = devices.rolling30d != nil ? tr("Last 30 days") : devices.monthName()
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                scopeTogglePill(dark: dark)
+                scopeContextBadge(devices: devices)
+                Spacer(minLength: 6)
+                allDevicesRollingPill(label: summaryLabel, period: summaryPeriod, partial: devices.partial)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    scopeTogglePill(dark: dark)
+                    scopeContextBadge(devices: devices)
+                }
+                allDevicesRollingPill(label: summaryLabel, period: summaryPeriod, partial: devices.partial)
+            }
+        }
+        .help(devices.explanation)
+    }
+
+    private func scopeTogglePill(dark: Bool) -> some View {
+        HStack(spacing: 2) {
+            scopeOptionButton(
+                title: tr("All devices"),
+                symbol: "icloud.fill",
+                selected: showingAllDevices,
+                tint: PageTint.sync,
+                dark: dark
+            ) {
+                costScopeRaw = "all"
+            }
+            scopeOptionButton(
+                title: tr("This Mac"),
+                symbol: "laptopcomputer",
+                selected: !showingAllDevices,
+                tint: .primary,
+                dark: dark
+            ) {
+                costScopeRaw = "local"
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Color.primary.opacity(dark ? 0.09 : 0.06)))
+    }
+
+    private func scopeOptionButton(
+        title: String,
+        symbol: String,
+        selected: Bool,
+        tint: Color,
+        dark: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(selected ? tint : .secondary)
+                Text(title)
+                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? .primary : .secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background {
+                if selected {
+                    Capsule().fill(dark ? Color.white.opacity(0.14) : Color.white.opacity(0.88))
+                        .shadow(color: Color.black.opacity(dark ? 0.25 : 0.07), radius: 2, y: 1)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+
+    private func scopeContextBadge(devices: AllDevicesUsage) -> some View {
+        HStack(spacing: 4) {
+            if let count = devices.deviceCount, count >= 2, showingAllDevices {
+                Text(tr("%d devices", count) + " · UTC")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else if showingAllDevices {
+                Text("UTC")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+            if devices.paused {
+                Text("· " + tr("Paused"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(warningText)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func allDevicesRollingPill(label: String, period: AllDevicesUsage.Period, partial: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(period.tokensText(partial: partial))
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            if let value = period.valueText(partial: partial) {
+                Text(value)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+
     private var metricsRow: some View {
         HStack(alignment: .center, spacing: 16) {
             todayValueMetric
@@ -2369,7 +2522,9 @@ struct OverviewValueStrip: View {
     }
 
     private var todayValueMetric: some View {
-        VStack(alignment: .leading, spacing: 2.5) {
+        let today = activeToday
+        let weekly = activeWeekly
+        return VStack(alignment: .leading, spacing: 2.5) {
             HStack(spacing: 4) {
                 Image(systemName: "dollarsign.circle.fill")
                     .font(.system(size: 10, weight: .semibold))
@@ -2379,13 +2534,13 @@ struct OverviewValueStrip: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Text(snapshot.today.apiEquivalentDisplay)
+            Text(today.apiEquivalentDisplay)
                 .font(.system(size: 16.5, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .tracking(-0.3)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            Text(tr("7d %@", snapshot.weekly.apiEquivalentDisplay))
+            Text(tr("7d %@", weekly.apiEquivalentDisplay))
                 .font(.system(size: 10.5))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -2397,11 +2552,12 @@ struct OverviewValueStrip: View {
 
     private var cacheSavedMetric: some View {
         let dark = colorScheme == .dark
-        let period = snapshot.today
+        let period = activeToday
+        let weekly = activeWeekly
         let hasCacheData = period.cacheHitRate != nil || period.netCacheSavingsUsd > 0
         let hitRate = period.cacheHitRate.map { min(1, max(0, $0)) }
-        let subline = snapshot.weekly.netCacheSavingsUsd > 0
-            ? tr("7d %@", snapshot.weekly.netCacheSavingsDisplay)
+        let subline = weekly.netCacheSavingsUsd > 0
+            ? tr("7d %@", weekly.netCacheSavingsDisplay)
             : (hasCacheData ? tr("Net prompt cache savings") : tr("No cache usage reported"))
 
         return VStack(alignment: .leading, spacing: 2.5) {
@@ -2445,13 +2601,16 @@ struct OverviewValueStrip: View {
 
     private var paybackMetric: some View {
         let dark = colorScheme == .dark
-        let payback = snapshot.payback
+        let payback = activePayback
         let hasPlan = payback.monthlyPaidUsd > 0
         let showsAutoBadge = hasPlan && (payback.autoDetectedCount ?? 0) > 0 && costModel.manualSubscriptions.isEmpty
         let multipleText = CostFormatting.formatPaybackMultiple(payback.valueMultiple)
         let badgeTint = payback.positiveRoi ? PageTint.payAsYouGo : warningText
         let usageText = CostFormatting.formatCurrency(payback.monthlyUsageUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
         let paidText = CostFormatting.formatCurrency(payback.monthlyPaidUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let subline = payback.isRolling30d
+            ? tr("30d %@ vs %@/mo", usageText, paidText)
+            : tr("%@ value vs %@/mo", usageText, paidText)
 
         return Button {
             showPlanCosts = true
@@ -2484,7 +2643,7 @@ struct OverviewValueStrip: View {
                         .foregroundStyle(badgeTint)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                    Text(tr("%@ value vs %@/mo", usageText, paidText))
+                    Text(subline)
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -2831,7 +2990,9 @@ private struct PlanDetail: View {
                     if let weekly = cost.weeklyUsd {
                         costPill(symbol: "calendar", tint: PageTint.history, text: tr("7d %@", money(weekly)), dark: dark)
                     }
-                    if let value = cost.monthlyUsageUsd {
+                    if let value = cost.rolling30dUsageUsd {
+                        costPill(symbol: "calendar.circle", tint: PageTint.history, text: tr("30d %@", money(value)), dark: dark)
+                    } else if let value = cost.monthlyUsageUsd {
                         costPill(symbol: "calendar.circle", tint: PageTint.history, text: tr("This month") + " " + money(value), dark: dark)
                     }
                     if syncedMonthlyUSD > 0 {
@@ -2842,7 +3003,7 @@ private struct PlanDetail: View {
                     }
                 }
             }
-            if cost.partial || cost.monthlyPartial {
+            if cost.partial || (cost.rolling30dPartial ?? cost.monthlyPartial) {
                 Text(tr("Only priced usage is included.")).font(.caption).foregroundStyle(.secondary)
             }
             if let date = parseISO8601(cost.asOf) {

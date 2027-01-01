@@ -1,13 +1,15 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { type AllDevices, devicesExplanation, devicesMonthName, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
+import { type AllDevices, type DevicesPeriod, devicesExplanation, devicesMonthName, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
 import { formatTokens } from "../../lib/format";
 import { getLocalCollectorUrl } from "../../lib/usage-load";
 
 const CURRENCY_STORAGE_KEY = "dashboard.costCurrency";
+const SCOPE_STORAGE_KEY = "dashboard.costScope";
 const CURRENCY_OPTIONS = ["USD", "CNY", "JPY", "SGD", "HKD", "EUR", "GBP"] as const;
 type DisplayCurrency = (typeof CURRENCY_OPTIONS)[number];
+type CostScope = "all" | "local";
 
 const EXPORT_OPTIONS = [
   { format: "json", label: "Export JSON", fileName: "burnrings-export.json" },
@@ -41,10 +43,15 @@ interface CostPeriodMetrics {
 }
 
 interface PaybackSummary {
+  scope?: string;
+  windowDays?: number;
+  includesCloudDevices?: boolean;
+  deviceCount?: number;
   monthlyPaidUsd: number;
   monthlyUsageUsd: number;
   valueMultiple?: number | null;
   positiveRoi: boolean;
+  local?: PaybackSummary | null;
 }
 
 interface BurnRateSnapshot {
@@ -97,11 +104,63 @@ function isCostPeriod(value: unknown): value is CostPeriodMetrics {
   );
 }
 
+function parsePayback(raw: unknown): PaybackSummary {
+  const paybackRaw = isRecord(raw) ? raw : {};
+  return {
+    scope: typeof paybackRaw.scope === "string" ? paybackRaw.scope : undefined,
+    windowDays:
+      typeof paybackRaw.windowDays === "number" && Number.isFinite(paybackRaw.windowDays)
+        ? paybackRaw.windowDays
+        : undefined,
+    includesCloudDevices: paybackRaw.includesCloudDevices === true,
+    deviceCount:
+      typeof paybackRaw.deviceCount === "number" && Number.isFinite(paybackRaw.deviceCount)
+        ? paybackRaw.deviceCount
+        : undefined,
+    monthlyPaidUsd:
+      typeof paybackRaw.monthlyPaidUsd === "number" &&
+      Number.isFinite(paybackRaw.monthlyPaidUsd)
+        ? paybackRaw.monthlyPaidUsd
+        : 0,
+    monthlyUsageUsd:
+      typeof paybackRaw.monthlyUsageUsd === "number" &&
+      Number.isFinite(paybackRaw.monthlyUsageUsd)
+        ? paybackRaw.monthlyUsageUsd
+        : 0,
+    valueMultiple:
+      typeof paybackRaw.valueMultiple === "number" &&
+      Number.isFinite(paybackRaw.valueMultiple)
+        ? paybackRaw.valueMultiple
+        : null,
+    positiveRoi: paybackRaw.positiveRoi === true,
+    local: isRecord(paybackRaw.local) ? parsePayback(paybackRaw.local) : null,
+  };
+}
+
+function devicesPeriodToCostMetrics(
+  period: DevicesPeriod,
+  currency: string,
+  symbol: string,
+  rate: number,
+): CostPeriodMetrics {
+  const netCache = period.netCacheSavingsUsd ?? 0;
+  return {
+    apiEquivalentUsd: period.apiEquivalentUsd,
+    apiEquivalentDisplay:
+      period.display || formatMoney(period.apiEquivalentUsd * rate, currency, symbol),
+    grossCacheSavingsUsd: period.grossCacheSavingsUsd ?? netCache,
+    netCacheSavingsUsd: netCache,
+    netCacheSavingsDisplay:
+      period.netCacheSavingsDisplay ?? formatMoney(netCache * rate, currency, symbol),
+    cacheHitRate: period.cacheHitRate ?? null,
+    totalTokens: period.totalTokens,
+  };
+}
+
 function parseCostPayload(value: unknown): CostSummaryPayload | null {
   if (!isRecord(value) || !isCostPeriod(value.today) || !isCostPeriod(value.weekly)) {
     return null;
   }
-  const paybackRaw = isRecord(value.payback) ? value.payback : {};
   const burnRaw = isRecord(value.burnRate) ? value.burnRate : {};
   return {
     generatedAt: typeof value.generatedAt === "string" ? value.generatedAt : "",
@@ -114,24 +173,7 @@ function parseCostPayload(value: unknown): CostSummaryPayload | null {
         : 1,
     today: value.today,
     weekly: value.weekly,
-    payback: {
-      monthlyPaidUsd:
-        typeof paybackRaw.monthlyPaidUsd === "number" &&
-        Number.isFinite(paybackRaw.monthlyPaidUsd)
-          ? paybackRaw.monthlyPaidUsd
-          : 0,
-      monthlyUsageUsd:
-        typeof paybackRaw.monthlyUsageUsd === "number" &&
-        Number.isFinite(paybackRaw.monthlyUsageUsd)
-          ? paybackRaw.monthlyUsageUsd
-          : 0,
-      valueMultiple:
-        typeof paybackRaw.valueMultiple === "number" &&
-        Number.isFinite(paybackRaw.valueMultiple)
-          ? paybackRaw.valueMultiple
-          : null,
-      positiveRoi: paybackRaw.positiveRoi === true,
-    },
+    payback: parsePayback(value.payback),
     allDevices: parseAllDevices(value.allDevices),
     burnRate: {
       tokensPerMinute:
@@ -211,6 +253,7 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
   const [currency, setCurrency] = useState<DisplayCurrency>("USD");
   const [currencyReady, setCurrencyReady] = useState(false);
   const [period, setPeriod] = useState<"today" | "weekly">("today");
+  const [costScope, setCostScope] = useState<CostScope>("all");
   const [cost, setCost] = useState<CostSummaryPayload | null>(null);
   const [fleet, setFleet] = useState<FleetSummaryPayload | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
@@ -225,8 +268,11 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
         if (isDisplayCurrency(stored)) {
           setCurrency(stored.toUpperCase() as DisplayCurrency);
         }
+        if (localStorage.getItem(SCOPE_STORAGE_KEY) === "local") {
+          setCostScope("local");
+        }
       } catch {
-        /* Storage unavailable; default to USD. */
+        /* Storage unavailable; default to USD / all devices. */
       }
       setCurrencyReady(true);
     }, 0);
@@ -370,8 +416,21 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
 
   if (hosted || !cost) return null;
 
-  const active = period === "today" ? cost.today : cost.weekly;
-  const secondary = period === "today" ? cost.weekly : cost.today;
+  const canToggleScope = Boolean(cost.allDevices);
+  const showingAllDevices = canToggleScope && costScope !== "local";
+  const effectiveToday =
+    showingAllDevices && cost.allDevices
+      ? devicesPeriodToCostMetrics(cost.allDevices.today, cost.currency, cost.currencySymbol, cost.rate)
+      : cost.today;
+  const effectiveWeekly =
+    showingAllDevices && cost.allDevices?.weekly
+      ? devicesPeriodToCostMetrics(cost.allDevices.weekly, cost.currency, cost.currencySymbol, cost.rate)
+      : cost.weekly;
+  const activePayback =
+    !showingAllDevices && cost.payback.local ? cost.payback.local : cost.payback;
+
+  const active = period === "today" ? effectiveToday : effectiveWeekly;
+  const secondary = period === "today" ? effectiveWeekly : effectiveToday;
   const hasCache =
     (typeof active.cacheHitRate === "number" &&
       Number.isFinite(active.cacheHitRate)) ||
@@ -383,18 +442,30 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
       ? `${Math.round(Math.min(1, Math.max(0, active.cacheHitRate)) * 100)}% hit`
       : null;
 
-  const paybackMultiple = formatPayback(cost.payback.valueMultiple);
-  const hasPayback = cost.payback.monthlyPaidUsd > 0 && paybackMultiple !== null;
+  const paybackMultiple = formatPayback(activePayback.valueMultiple);
+  const hasPayback = activePayback.monthlyPaidUsd > 0 && paybackMultiple !== null;
   const usageDisplay = formatMoney(
-    cost.payback.monthlyUsageUsd * cost.rate,
+    activePayback.monthlyUsageUsd * cost.rate,
     cost.currency,
     cost.currencySymbol,
   );
   const paidDisplay = formatMoney(
-    cost.payback.monthlyPaidUsd * cost.rate,
+    activePayback.monthlyPaidUsd * cost.rate,
     cost.currency,
     cost.currencySymbol,
   );
+  const isRolling30d =
+    activePayback.windowDays === 30 ||
+    activePayback.scope === "local_rolling_30d" ||
+    activePayback.scope === "all_devices_rolling_30d";
+  const selectScope = (next: CostScope) => {
+    setCostScope(next);
+    try {
+      window.localStorage.setItem(SCOPE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage quota / privacy mode restrictions.
+    }
+  };
 
   const burnActive =
     !cost.burnRate.idle && cost.burnRate.tokensPerMinute > 0;
@@ -433,6 +504,30 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
               7d
             </button>
           </div>
+          {canToggleScope ? (
+            <div
+              className="value-telemetry__period"
+              role="group"
+              aria-label="Device scope"
+            >
+              <button
+                type="button"
+                className={showingAllDevices ? "is-active" : undefined}
+                aria-pressed={showingAllDevices}
+                onClick={() => selectScope("all")}
+              >
+                All devices
+              </button>
+              <button
+                type="button"
+                className={!showingAllDevices ? "is-active" : undefined}
+                aria-pressed={!showingAllDevices}
+                onClick={() => selectScope("local")}
+              >
+                This computer
+              </button>
+            </div>
+          ) : null}
           {fleetDevices.length > 1 ? (
             <span className="value-telemetry__fleet" title={fleetTitle}>
               <i
@@ -544,7 +639,11 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
 
         <article
           className="value-telemetry__tile value-telemetry__tile--payback"
-          title="This calendar month on this device. Only plans with a known fee and fully priced logs count."
+          title={
+            showingAllDevices
+              ? "Rolling 30 days across all linked devices (UTC). Only plans with a known fee and priced logs count."
+              : "Rolling 30 days on this device. Only plans with a known fee and priced logs count."
+          }
         >
           <div className="value-telemetry__tile-head">
             <span>Plan payback</span>
@@ -552,7 +651,7 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
           <strong
             className={
               hasPayback
-                ? cost.payback.positiveRoi
+                ? activePayback.positiveRoi
                   ? "is-positive"
                   : "is-warning"
                 : "is-muted"
@@ -562,8 +661,10 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
           </strong>
           <small>
             {hasPayback
-              ? `${usageDisplay} value vs ${paidDisplay}/mo`
-              : "No plan with priced usage this month"}
+              ? isRolling30d
+                ? `30d ${usageDisplay} vs ${paidDisplay}/mo`
+                : `${usageDisplay} value vs ${paidDisplay}/mo`
+              : "No plan with priced usage in 30d"}
           </small>
         </article>
 
@@ -608,7 +709,13 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
             Today (UTC) <strong>{devicesPeriodText(cost.allDevices.today, cost.allDevices.partial)}</strong>
           </span>
           <span>
-            {devicesMonthName(cost.allDevices.utcDate)} <strong>{devicesPeriodText(cost.allDevices.month, cost.allDevices.partial)}</strong>
+            {cost.allDevices.rolling30d ? "Last 30 days" : devicesMonthName(cost.allDevices.utcDate)}{" "}
+            <strong>
+              {devicesPeriodText(
+                cost.allDevices.rolling30d ?? cost.allDevices.month,
+                cost.allDevices.partial,
+              )}
+            </strong>
           </span>
         </p>
       ) : null}

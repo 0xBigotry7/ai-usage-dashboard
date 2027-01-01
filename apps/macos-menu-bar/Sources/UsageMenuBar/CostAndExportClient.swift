@@ -133,7 +133,11 @@ struct ProviderPaybackEntry: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct PaybackSummary: Codable, Equatable, Sendable {
+struct LocalPaybackSnapshot: Codable, Equatable, Sendable {
+    let scope: String?
+    let windowDays: Int?
+    let windowFrom: String?
+    let windowTo: String?
     let monthlyPaidUsd: Double
     let monthlyUsageUsd: Double
     let valueMultiple: Double?
@@ -143,6 +147,10 @@ struct PaybackSummary: Codable, Equatable, Sendable {
     let inferredEntries: [SubscriptionEntry]?
 
     init(
+        scope: String? = nil,
+        windowDays: Int? = nil,
+        windowFrom: String? = nil,
+        windowTo: String? = nil,
         monthlyPaidUsd: Double,
         monthlyUsageUsd: Double,
         valueMultiple: Double?,
@@ -151,6 +159,10 @@ struct PaybackSummary: Codable, Equatable, Sendable {
         autoDetectedCount: Int? = nil,
         inferredEntries: [SubscriptionEntry]? = nil
     ) {
+        self.scope = scope
+        self.windowDays = windowDays
+        self.windowFrom = windowFrom
+        self.windowTo = windowTo
         self.monthlyPaidUsd = monthlyPaidUsd
         self.monthlyUsageUsd = monthlyUsageUsd
         self.valueMultiple = valueMultiple
@@ -162,6 +174,10 @@ struct PaybackSummary: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        scope = try? container.decodeIfPresent(String.self, forKey: .scope)
+        windowDays = try? container.decodeIfPresent(Int.self, forKey: .windowDays)
+        windowFrom = try? container.decodeIfPresent(String.self, forKey: .windowFrom)
+        windowTo = try? container.decodeIfPresent(String.self, forKey: .windowTo)
         monthlyPaidUsd = (try? container.decodeIfPresent(Double.self, forKey: .monthlyPaidUsd)) ?? 0
         monthlyUsageUsd = (try? container.decodeIfPresent(Double.self, forKey: .monthlyUsageUsd)) ?? 0
         valueMultiple = try? container.decodeIfPresent(Double.self, forKey: .valueMultiple)
@@ -173,6 +189,103 @@ struct PaybackSummary: Codable, Equatable, Sendable {
         } else {
             inferredEntries = nil
         }
+    }
+}
+
+struct PaybackSummary: Codable, Equatable, Sendable {
+    let scope: String?
+    let windowDays: Int?
+    let windowFrom: String?
+    let windowTo: String?
+    let includesCloudDevices: Bool?
+    let deviceCount: Int?
+    let monthlyPaidUsd: Double
+    let monthlyUsageUsd: Double
+    let valueMultiple: Double?
+    let positiveRoi: Bool
+    let byProvider: [ProviderPaybackEntry]
+    let autoDetectedCount: Int?
+    let inferredEntries: [SubscriptionEntry]?
+    let local: LocalPaybackSnapshot?
+
+    init(
+        scope: String? = nil,
+        windowDays: Int? = nil,
+        windowFrom: String? = nil,
+        windowTo: String? = nil,
+        includesCloudDevices: Bool? = nil,
+        deviceCount: Int? = nil,
+        monthlyPaidUsd: Double,
+        monthlyUsageUsd: Double,
+        valueMultiple: Double?,
+        positiveRoi: Bool,
+        byProvider: [ProviderPaybackEntry],
+        autoDetectedCount: Int? = nil,
+        inferredEntries: [SubscriptionEntry]? = nil,
+        local: LocalPaybackSnapshot? = nil
+    ) {
+        self.scope = scope
+        self.windowDays = windowDays
+        self.windowFrom = windowFrom
+        self.windowTo = windowTo
+        self.includesCloudDevices = includesCloudDevices
+        self.deviceCount = deviceCount
+        self.monthlyPaidUsd = monthlyPaidUsd
+        self.monthlyUsageUsd = monthlyUsageUsd
+        self.valueMultiple = valueMultiple
+        self.positiveRoi = positiveRoi
+        self.byProvider = byProvider
+        self.autoDetectedCount = autoDetectedCount
+        self.inferredEntries = inferredEntries
+        self.local = local
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        scope = try? container.decodeIfPresent(String.self, forKey: .scope)
+        windowDays = try? container.decodeIfPresent(Int.self, forKey: .windowDays)
+        windowFrom = try? container.decodeIfPresent(String.self, forKey: .windowFrom)
+        windowTo = try? container.decodeIfPresent(String.self, forKey: .windowTo)
+        includesCloudDevices = try? container.decodeIfPresent(Bool.self, forKey: .includesCloudDevices)
+        deviceCount = try? container.decodeIfPresent(Int.self, forKey: .deviceCount)
+        monthlyPaidUsd = (try? container.decodeIfPresent(Double.self, forKey: .monthlyPaidUsd)) ?? 0
+        monthlyUsageUsd = (try? container.decodeIfPresent(Double.self, forKey: .monthlyUsageUsd)) ?? 0
+        valueMultiple = try? container.decodeIfPresent(Double.self, forKey: .valueMultiple)
+        positiveRoi = (try? container.decodeIfPresent(Bool.self, forKey: .positiveRoi)) ?? false
+        byProvider = (try? container.decodeIfPresent([ProviderPaybackEntry].self, forKey: .byProvider)) ?? []
+        autoDetectedCount = try? container.decodeIfPresent(Int.self, forKey: .autoDetectedCount)
+        if let decodedInferred = try? container.decodeIfPresent([LossyDecodable<SubscriptionEntry>].self, forKey: .inferredEntries) {
+            inferredEntries = decodedInferred.compactMap(\.value)
+        } else {
+            inferredEntries = nil
+        }
+        local = try? container.decodeIfPresent(LocalPaybackSnapshot.self, forKey: .local)
+    }
+
+    var isRolling30d: Bool {
+        if let windowDays { return windowDays == 30 }
+        if let scope { return scope.contains("rolling_30d") }
+        return true
+    }
+
+    func resolved(allDevices: Bool) -> PaybackSummary {
+        guard !allDevices, let local else { return self }
+        return PaybackSummary(
+            scope: local.scope,
+            windowDays: local.windowDays,
+            windowFrom: local.windowFrom,
+            windowTo: local.windowTo,
+            includesCloudDevices: false,
+            deviceCount: 1,
+            monthlyPaidUsd: local.monthlyPaidUsd,
+            monthlyUsageUsd: local.monthlyUsageUsd,
+            valueMultiple: local.valueMultiple,
+            positiveRoi: local.positiveRoi,
+            byProvider: local.byProvider,
+            autoDetectedCount: local.autoDetectedCount,
+            inferredEntries: local.inferredEntries,
+            local: nil
+        )
     }
 }
 
@@ -982,13 +1095,31 @@ enum CostFormatting {
     // With `--demo-sync`, where another Mac is linked.
     private static func demoAllDevices(currency: String, symbol: String, rate: Double) -> AllDevicesUsage? {
         guard CloudSyncClient.demoIsLinked else { return nil }
-        func period(_ tokens: Double, _ usd: Double) -> AllDevicesUsage.Period {
-            .init(totalTokens: tokens, apiEquivalentUsd: usd,
-                  apiEquivalentDisplay: formatCurrency(usd * rate, currency: currency, symbol: symbol), unpriced: false)
+        func period(_ tokens: Double, _ usd: Double, cacheUsd: Double? = nil, hitRate: Double? = nil) -> AllDevicesUsage.Period {
+            .init(
+                totalTokens: tokens,
+                apiEquivalentUsd: usd,
+                apiEquivalentDisplay: formatCurrency(usd * rate, currency: currency, symbol: symbol),
+                unpriced: false,
+                grossCacheSavingsUsd: cacheUsd,
+                netCacheSavingsUsd: cacheUsd,
+                netCacheSavingsDisplay: cacheUsd.map { formatCurrency($0 * rate, currency: currency, symbol: symbol) },
+                cacheHitRate: hitRate
+            )
         }
         let now = ISO8601DateFormatter().string(from: Date())
-        return AllDevicesUsage(utcDate: String(now.prefix(10)), today: period(21_600_000, 29.85), month: period(486_000_000, 648.2),
-                               partial: false, paused: CloudSyncClient.demoSync == "paused", lastSyncAt: now)
+        return AllDevicesUsage(
+            utcDate: String(now.prefix(10)),
+            today: period(21_600_000, 29.85, cacheUsd: 62.4, hitRate: 0.76),
+            month: period(486_000_000, 648.2),
+            partial: false,
+            paused: CloudSyncClient.demoSync == "paused",
+            lastSyncAt: now,
+            deviceCount: 2,
+            weekly: period(138_400_000, 192.6, cacheUsd: 398.5, hitRate: 0.74),
+            rolling30d: period(542_000_000, 742.8),
+            activeSources: ["codex", "claude"]
+        )
     }
 
     static func demoFleetSummary(multiMachine: Bool) -> FleetSummarySnapshot {

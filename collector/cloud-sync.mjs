@@ -1706,7 +1706,7 @@ export function createCloudSyncClient({
     // Project an existing scan against *other* linked devices. This is not
     // the retained-history API: neither it nor the circle poll reads logs,
     // persists rows, triggers a network request or replays our own uploads.
-    async readCombinedLeague({ rows, all = false, sources: selected, currentMonth = false, everySource = false }) {
+    async readCombinedLeague({ rows, all = false, sources: selected, currentMonth = false, sinceDate = null, everySource = false }) {
       if (canUseCloud() !== true) return;
       const { signal } = permission;
       try {
@@ -1718,7 +1718,9 @@ export function createCloudSyncClient({
         if (!linked.size) return;
         const desktop = await readDesktopPreferences(join(env.HOME || homedir(), '.usage-hub', 'desktop-connections.json'));
         const allowed = new Set(Array.from(enabledHistorySources(env, desktop, selected), entry => entry.source));
-        const since = currentMonth ? day(at).slice(0, 7) + '-01' : all ? '' : leaguePeriods(at)[2] + '-01';
+        const since = typeof sinceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(sinceDate)
+          ? sinceDate
+          : currentMonth ? day(at).slice(0, 7) + '-01' : all ? '' : leaguePeriods(at)[2] + '-01';
         // Old caches lack provenance. Wait for a normal pull instead of
         // guessing whether their pre-merged winner is local or remote.
         const remote = sanitizeDailyUsageRows(state.cloudRows.filter(row =>

@@ -162,3 +162,47 @@ test('exported model buckets never reveal private model aliases in any period', 
   assert.equal(payload.snapshot.month.perModel.other.tokens, 5000);
   assert.doesNotMatch(JSON.stringify(payload), /customer-private|--work/);
 });
+
+test('rolling 30-day payback spans month and year boundaries without dropping to zero on day 1 while keeping calendar-month exports intact', async t => {
+  const jan1 = new Date(2027, 0, 1, 12).getTime();
+  const home = await mkdtemp(join(tmpdir(), 'burnrings-rolling30d-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const folder = join(home, '.claude', 'projects', 'synthetic');
+  await mkdir(folder, { recursive: true });
+  const dec2 = new Date(2026, 11, 2, 12).getTime();   // 30 days before Jan 1 -> outside 30-day inclusive window [Dec 3..Jan 1]
+  const dec3 = new Date(2026, 11, 3, 12).getTime();   // first day inside rolling 30d
+  const dec20 = new Date(2026, 11, 20, 12).getTime(); // mid-December
+  const turns = [dec2, dec3, dec20, jan1].map((timestamp, i) =>
+    JSON.stringify({
+      type: 'assistant', timestamp: new Date(timestamp).toISOString(), sessionId: 'rolling-session', requestId: 'req' + i,
+      message: { id: 'msg' + i, model: 'claude-sonnet-4-6', usage: { input_tokens: 10_000_000, output_tokens: 0 } },
+    }));
+  await writeFile(join(folder, 'log.jsonl'), turns.join('\n') + '\n');
+
+  const result = await createMonthReader(scan)([{ id: 'claude' }], {}, {
+    HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'),
+  }, jan1);
+  // Calendar month (2027-01) keeps only Jan 1 ($30) so monthly exports stay exact.
+  assert.deepEqual(result.usageByProviderUsd, { claude: 30 });
+  assert.deepEqual(result.historyPoints.map(p => p.date), ['2027-01-01']);
+  // Rolling 30d (2026-12-03..2027-01-01) includes Dec 3 + Dec 20 + Jan 1 ($90), excluding Dec 2.
+  assert.equal(result.rolling30dWindowFrom, '2026-12-03');
+  assert.equal(result.rolling30dWindowTo, '2027-01-01');
+  assert.deepEqual(result.rolling30dUsageByProviderUsd, { claude: 90 });
+
+  const payback = computePaybackSummary({
+    now: jan1,
+    scope: 'rolling_30d',
+    subscriptions: { version: 1, entries: [{
+      id: 'claude', provider: 'claude', kind: 'subscription', currency: 'USD',
+      periods: [{ startDate: '2026-12-01', endDate: null, amountMinor: 10000, interval: 'month', intervalCount: 1 }],
+    }] },
+    usageByProviderUsd: result.rolling30dUsageByProviderUsd,
+  });
+  assert.equal(payback.scope, 'rolling_30d');
+  assert.equal(payback.windowFrom, '2026-12-03');
+  assert.equal(payback.windowTo, '2027-01-01');
+  assert.equal(payback.totals.pairedUsageCostUsd, 90);
+  assert.equal(payback.totals.pairedPaidUsd, 100);
+  assert.equal(payback.totals.valueMultiple, 0.9);
+});

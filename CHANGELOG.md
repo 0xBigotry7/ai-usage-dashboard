@@ -11,6 +11,16 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Changed
+
+- Plan payback now compares a rolling 30-day window of API-equivalent usage
+  against your monthly plan fee, avoiding a reset to `0.0×` on the first day of
+  a calendar month.
+- When Cloud Sync links two or more devices, Overview cost metrics, cache
+  savings, and rolling 30-day plan payback unify across all linked devices by
+  default, with a one-click `All devices` / `This Mac` switch and active
+  30-day usage hints in Plan Costs.
+
 ## [1.5.0] - 2027-01-01
 
 ### Added

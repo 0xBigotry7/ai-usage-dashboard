@@ -49,6 +49,10 @@ final class SyncedUsageTests: XCTestCase {
         let partial = SyncedCost(todayUsd: nil, weeklyUsd: nil, monthlyUsageUsd: 100,
                                  partial: true, monthlyPartial: true, asOf: nil, latestUsageDate: nil)
         XCTAssertNil(partial.payback(monthlyUSD: 20))
+        let rolling = SyncedCost(todayUsd: 5, weeklyUsd: 40, monthlyUsageUsd: 5, rolling30dUsageUsd: 240,
+                                 partial: false, monthlyPartial: false, rolling30dPartial: false,
+                                 asOf: nil, latestUsageDate: nil)
+        XCTAssertEqual(rolling.payback(monthlyUSD: 100), 2.4)
         XCTAssertEqual(SyncedPlanPrice.parsed(" 19,50 "), 19.5)
         XCTAssertEqual(SyncedPlanPrice.parsed(""), 0)
         XCTAssertNil(SyncedPlanPrice.parsed("-1"))

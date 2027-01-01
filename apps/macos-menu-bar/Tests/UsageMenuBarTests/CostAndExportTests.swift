@@ -655,5 +655,56 @@ final class CostAndExportTests: XCTestCase {
         }
         let excluded = quotaOnlyExcludedFromTokenSpend(plans: plans)
         XCTAssertEqual(excluded.map(\.id), ["codex--remote", "grok"])
+
+        // When viewing all linked devices, synced remote cards backed by active synced sources are included.
+        let excludedAllDevices = quotaOnlyExcludedFromTokenSpend(
+            plans: plans,
+            includeSyncedLogs: true,
+            activeSyncedSources: ["codex"]
+        )
+        XCTAssertEqual(excludedAllDevices.map(\.id), ["grok"])
+    }
+
+    func testPaybackSummaryDecodesRolling30dAndSwitchesBetweenAllDevicesAndLocal() throws {
+        let json = """
+        {
+          "scope": "all_devices_rolling_30d",
+          "windowDays": 30,
+          "windowFrom": "2026-12-03",
+          "windowTo": "2027-01-01",
+          "includesCloudDevices": true,
+          "deviceCount": 2,
+          "monthlyPaidUsd": 100.0,
+          "monthlyUsageUsd": 640.0,
+          "valueMultiple": 6.4,
+          "positiveRoi": true,
+          "byProvider": [
+            {"provider": "codex", "monthlyPaidUsd": 100.0, "monthlyUsageUsd": 640.0, "valueMultiple": 6.4, "positiveRoi": true}
+          ],
+          "local": {
+            "scope": "local_rolling_30d",
+            "windowDays": 30,
+            "windowFrom": "2026-12-03",
+            "windowTo": "2027-01-01",
+            "monthlyPaidUsd": 100.0,
+            "monthlyUsageUsd": 180.0,
+            "valueMultiple": 1.8,
+            "positiveRoi": true,
+            "byProvider": [
+              {"provider": "codex", "monthlyPaidUsd": 100.0, "monthlyUsageUsd": 180.0, "valueMultiple": 1.8, "positiveRoi": true}
+            ]
+          }
+        }
+        """
+        let payback = try JSONDecoder().decode(PaybackSummary.self, from: Data(json.utf8))
+        XCTAssertTrue(payback.isRolling30d)
+        XCTAssertEqual(payback.includesCloudDevices, true)
+        XCTAssertEqual(payback.deviceCount, 2)
+        XCTAssertEqual(payback.resolved(allDevices: true).valueMultiple ?? 0, 6.4, accuracy: 0.001)
+        let localOnly = payback.resolved(allDevices: false)
+        XCTAssertEqual(localOnly.scope, "local_rolling_30d")
+        XCTAssertEqual(localOnly.includesCloudDevices, false)
+        XCTAssertEqual(localOnly.valueMultiple ?? 0, 1.8, accuracy: 0.001)
+        XCTAssertEqual(localOnly.monthlyUsageUsd, 180.0, accuracy: 0.001)
     }
 }

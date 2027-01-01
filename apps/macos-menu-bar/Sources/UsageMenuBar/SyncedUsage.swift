@@ -3,12 +3,42 @@ import SwiftUI
 // Cloud rows have daily UTC counters. They cannot identify the remote
 // subscription price, and a second local plan can have the same provider.
 struct SyncedCost: Decodable {
-    let todayUsd, weeklyUsd, monthlyUsageUsd: Double?
+    let todayUsd, weeklyUsd, monthlyUsageUsd, rolling30dUsageUsd: Double?
     let partial, monthlyPartial: Bool
+    let rolling30dPartial: Bool?
     let asOf, latestUsageDate: String?
 
+    init(
+        todayUsd: Double?,
+        weeklyUsd: Double?,
+        monthlyUsageUsd: Double?,
+        rolling30dUsageUsd: Double? = nil,
+        partial: Bool,
+        monthlyPartial: Bool,
+        rolling30dPartial: Bool? = nil,
+        asOf: String?,
+        latestUsageDate: String?
+    ) {
+        self.todayUsd = todayUsd
+        self.weeklyUsd = weeklyUsd
+        self.monthlyUsageUsd = monthlyUsageUsd
+        self.rolling30dUsageUsd = rolling30dUsageUsd
+        self.partial = partial
+        self.monthlyPartial = monthlyPartial
+        self.rolling30dPartial = rolling30dPartial
+        self.asOf = asOf
+        self.latestUsageDate = latestUsageDate
+    }
+
+    var paybackUsageUsd: Double? {
+        if rolling30dUsageUsd != nil {
+            return rolling30dPartial == true ? nil : rolling30dUsageUsd
+        }
+        return monthlyPartial ? nil : monthlyUsageUsd
+    }
+
     func payback(monthlyUSD: Double) -> Double? {
-        guard !monthlyPartial, let value = monthlyUsageUsd, value.isFinite, value > 0,
+        guard let value = paybackUsageUsd, value.isFinite, value > 0,
               monthlyUSD.isFinite, monthlyUSD > 0 else { return nil }
         return value / monthlyUSD
     }
