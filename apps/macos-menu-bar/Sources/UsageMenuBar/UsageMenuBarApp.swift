@@ -1849,7 +1849,8 @@ private struct MenuBarPanel: View {
                     ?? store.errorMessage
                     ?? (store.lastUpdated == nil
                         ? preferences.issue ?? tr("Waiting for the collector’s first reading…")
-                        : tr("Turn on a source on the Sources page"))
+                        : nothingToShowHint(preferences.choices.sources,
+                                            asksVendors: vendorQueries && currentPrivacyMode != .localOnly))
             )
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -2978,6 +2979,15 @@ private struct PlanDetail: View {
 // MARK: - Plan cards with rings
 
 let gaugeAlertColor = Color(.sRGB, red: 0.92, green: 0.38, blue: 0.39, opacity: 1)
+
+// What helps while no source has a card. All of them are on by themselves, so
+// unless one was switched off, a signed-in tool is what is missing. Without
+// provider queries a sign-in alone brings no ring.
+func nothingToShowHint(_ sources: [String: ConnectionChoice], asksVendors: Bool) -> String {
+    !asksVendors || sources.values.contains { $0.mode == "off" }
+        ? tr("Turn on a source on the Sources page")
+        : tr("Sign in to an AI tool such as Codex or Kimi Code, and its ring appears here.")
+}
 
 // Small text in the alert and warning colours. The shades that fill a ring or
 // a bar fall short of 4.5:1 as text on the window's greys, so text takes a

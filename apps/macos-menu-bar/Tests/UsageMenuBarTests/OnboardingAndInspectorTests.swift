@@ -77,6 +77,17 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
     }
 
+    func testWhoHasNoToolIsNotToldToSwitchOnWhatIsOn() {
+        let signIn = tr("Sign in to an AI tool such as Codex or Kimi Code, and its ring appears here.")
+        let turnOn = tr("Turn on a source on the Sources page")
+        XCTAssertEqual(nothingToShowHint([:], asksVendors: true), signIn)
+        XCTAssertEqual(nothingToShowHint(["codex": ConnectionChoice()], asksVendors: true), signIn)
+        var off = ConnectionChoice()
+        off.mode = "off"
+        XCTAssertEqual(nothingToShowHint(["codex": off], asksVendors: true), turnOn)
+        XCTAssertEqual(nothingToShowHint([:], asksVendors: false), turnOn)
+    }
+
     func testTheNoteOfTheFirstStartIsThereOnlyWhileItIsTrue() throws {
         func claude(_ kind: String, state: String = "ready") throws -> UsageProvider {
             try JSONDecoder().decode(UsageProvider.self, from: Data("""

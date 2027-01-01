@@ -79,6 +79,8 @@ the version links below resolve once their tags are pushed.
   set `USAGE_HUB_AUTO_DISCOVERY=0`.
 - `burnrings doctor` calls the AI sources fine only when every tool it found has
   a ring. For each one that has none it says why and what brings it.
+- On a Mac without a signed-in AI tool, Overview says to sign in to one. It used
+  to say to turn on a source, although all of them were on.
 - Grok Build is asked with `--no-auto-update` and Antigravity with
   `AGY_CLI_DISABLE_AUTO_UPDATE`, so a background reading can't update the program.
 - Kimi's usage request no longer gives Kimi's own CLI as its platform or sends
