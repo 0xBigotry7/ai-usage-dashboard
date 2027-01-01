@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,8 +7,8 @@ import { buildExportFromCollector } from '../collector/exporter.mjs';
 import { valueNote } from '../collector/league/card.mjs';
 import { createMonthReader } from '../collector/league/month.mjs';
 import { scan } from '../collector/league/route.mjs';
-import { priceRow, summarize } from '../collector/league/stats.mjs';
-import { computeCacheSavings, computeTokenCost, summarizeProvidersCost } from '../collector/pricing.mjs';
+import { priceRow, rates, summarize } from '../collector/league/stats.mjs';
+import { computeCacheSavings, computeTokenCost, resolveModelPricing, summarizeProvidersCost } from '../collector/pricing.mjs';
 import { computePaybackSummary } from '../collector/subscriptions.mjs';
 
 const today = new Date(2024, 1, 29, 12).getTime();
@@ -136,13 +136,29 @@ test('BurnBoard uses the collector list prices, including cache reads and write 
   }
 });
 
+test('the Mac app has the same list prices as BurnBoard, for every name BurnBoard can price', async () => {
+  const page = await readFile(new URL('../apps/macos-menu-bar/Sources/UsageMenuBar/LeaguePage.swift', import.meta.url), 'utf8');
+  const table = (name, line) => {
+    const [, body] = page.match(new RegExp(`static let ${name}: \\[String: \\w+\\] = \\[\\n([\\s\\S]*?)\\n {4}\\]`));
+    const lines = body.split('\n').map(text => text.match(line));
+    assert(lines.every(Boolean), name + ' has a line this test cannot read');
+    return new Map(lines.map(([, key, ...value]) => [key, value]));
+  };
+  const aliases = table('aliases', /^ {8}"([^"]+)": "([^"]+)",$/);
+  const prices = table('rates', /^ {8}"([^"]+)": Rate\(input: ([\d.]+), output: ([\d.]+), cacheRead: ([\d.]+), cacheWrite: ([\d.]+)\),$/);
+  for (const name of new Set([...rates.keys(), ...aliases.keys(), ...prices.keys()])) {
+    const { input, output, cacheRead, cacheWrite } = resolveModelPricing(name).pricing;
+    assert.deepEqual(prices.get(aliases.get(name)?.[0] ?? name)?.map(Number), [input, output, cacheRead, cacheWrite], name);
+  }
+});
+
 test('value posters follow the selected range and omit subscription details and incomplete estimates', () => {
   const row = { source: 'kimi', date: '2024-02-29', model: 'kimi-k3.1-pro', total: 14500000, output: 500000, cache: 10000000, write: 0 };
   const rows = [row, { ...row, date: '2024-02-28', model: 'other' }];
   const report = summarize({ rows }, { start: row.date, end: row.date });
   const t = en => en;
   const note = valueNote({ ...report, fee: 777, valueMultiple: 0.12345 }, t);
-  assert.equal(note, 'API ≈ USD 8.00 · Net cache savings USD 8.50');
+  assert.equal(note, 'API ≈ USD 15.00 · Net cache savings USD 18.00');
   assert.equal(valueNote({ ...report, partial: true }, t), null);
   assert.equal(valueNote(summarize({ rows }, '2024-02'), t), null);
   assert.equal(valueNote(summarize({ rows: [{ ...row, cache: null }] }, row.date), t), null);

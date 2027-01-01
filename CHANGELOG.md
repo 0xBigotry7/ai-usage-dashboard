@@ -33,6 +33,11 @@ the version links below resolve once their tags are pushed.
   reports use no other list, so usage of those models had no API value there.
   Claude Haiku 5.5 was listed at twelve times its price, and long prompts of
   Claude Opus 4.6 and Sonnet 4.6 at a surcharge that does not exist.
+- The built-in prices of the other vendors are corrected from the vendors' own
+  pages of 1 January 2027, and their current models are in the list. Gemini 4
+  Hydrogen had a tenth of its price, Kimi K3 about a quarter and GPT-6.3 Astra
+  about a third. The copy of the list behind the Mac app's badges is corrected as
+  well, also for the Claude models.
 - OpenCode installs, updates and starts nothing while it is asked for its limits.
   Its plugins and MCP servers from the settings were loaded for each question.
 
