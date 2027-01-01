@@ -73,5 +73,5 @@ never throttles clients or changes infrastructure.
 Run the synthetic tests without credentials or network access.
 
 ```sh
-node --test tests/cloud-costs.test.mjs
+node scripts/run-tests.mjs unit tests/cloud-costs.test.mjs
 ```

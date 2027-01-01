@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { discoverTests } from "../scripts/run-tests.mjs";
+import { fileURLToPath } from "node:url";
+import { discoverTests, testEnvironment } from "../scripts/run-tests.mjs";
 
 // Agreements between files that nothing else holds together: each is easy to
 // break from one side, and a release is the first place it would show.
@@ -44,6 +46,25 @@ test("nested suites are discovered once and generated or installed copies are ig
   assert.deepEqual(discoverTests(dir), {
     unit: ["tests/nested/unit.test.mjs", "worker/other/a.test.mjs"],
     built: ["app/page.built.test.mjs"],
+  });
+});
+
+test("tests see an empty home, and nothing that leads to the developer's own", async t => {
+  const kept = { PATH: "/bin", HTTPS_PROXY: "http://127.0.0.1:1", USAGE_HUB_TARBALL: "a.tgz" };
+  assert.deepEqual(testEnvironment("/empty", {
+    ...kept, HOME: "/real", CLAUDE_CONFIG_DIR: "/real/.claude", CODEX_HOME: "/real/.codex", KIMI_CODE_HOME: "/real/.kimi-code",
+    XDG_DATA_HOME: "/real/.local/share", USAGE_HUB_DB: "/real/.usage-hub/usage.db", DEEPSEEK_API_KEY: "synthetic",
+  }), { ...kept, HOME: "/empty", USERPROFILE: "/empty" });
+
+  const dir = await mkdtemp(join(tmpdir(), "usage-home-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const probe = join(dir, "probe.test.mjs");
+  await writeFile(probe, `import { deepEqual } from "node:assert/strict"; import { readdirSync } from "node:fs";
+    import { homedir } from "node:os"; import test from "node:test";
+    test("home", () => deepEqual(readdirSync(homedir()), []));`);
+  // Fails where the probe is run in the home it was given, because it lies there.
+  execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/run-tests.mjs", import.meta.url)), "unit", probe], {
+    env: { ...process.env, HOME: dir, NODE_TEST_CONTEXT: undefined }, stdio: "pipe",
   });
 });
 
