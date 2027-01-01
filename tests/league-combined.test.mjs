@@ -103,6 +103,38 @@ test('combined report keeps the larger mirror, local ties, independent sessions,
   assert.deepEqual(plan.dailyUsage, [sanitizeDailyUsageRow(unique, accountId, now)]);
 });
 
+test('later model names of other computers reach the report, apart from every total', async () => {
+  const part = (model, total) => ({ model, total, cache: 0, output: 0, write: 0 });
+  const row = (key, total, parts) => ({ date: today, source: 'codex', model: 'other', key: key.repeat(32), total, cache: 0, output: 0, write: 0, parts });
+  const named = (key, model, total) => ({ ...remote({ ...row(key, total), model: 'gpt-5' }), model: 'other:' + model });
+  // A session of its own, one that is larger there, and one that is larger here.
+  const { combined, ...handlers } = await fixture(
+    [remote(row('1', 500)), remote(row('2', 900)), remote(row('3', 100))], {
+      namedRows: [named('1', 'gpt-6-luna', 400), named('2', 'gpt-6-luna', 300), named('3', 'gpt-6-luna', 100), named('9', 'gpt-6-luna', 7000),
+        named('1', 'gpt-9-neptune', 50), { ...named('1', 'x', 5), model: 'gpt-5' }] });
+  const own = [row('2', 800, [part('gpt-5.6-terra', 600)]), row('3', 200, [part('gpt-5.6-terra', 200)])];
+  const { code, body } = await request({ combined, ...handlers }, { rows: own });
+  assert.equal(code, 200);
+  const shown = body.rows.map(({ device, total, parts }) => [device, total, parts.map(({ model, total }) => [model, total])]);
+  assert.deepEqual(shown, [
+    [undefined, 200, [['gpt-5.6-terra', 200]]],
+    ['cloud', 500, [['gpt-6-luna', 400]]],
+    ['cloud', 900, [['gpt-5.6-terra', 600], ['gpt-6-luna', 300]]],
+  ]);
+  assert.doesNotMatch(JSON.stringify(body), /neptune/);
+  // Counts that an app without names saved here can have them from elsewhere, also
+  // where this computer's own reading is as large.
+  const saved = await request({ combined, ...handlers }, { rows: [row('1', 500), row('3', 150)] });
+  assert.deepEqual(saved.body.rows.map(({ device, total, parts }) => [device, total, parts?.map(({ model, total }) => [model, total])]), [
+    [undefined, 500, [['gpt-6-luna', 400]]],
+    [undefined, 150, [['gpt-6-luna', 100]]],
+    ['cloud', 900, [['gpt-6-luna', 300]]],
+  ]);
+  // Parts that do not add up or have a made-up name never come back.
+  const odd = await request({ combined, ...handlers }, { rows: [row('4', 100, [part('gpt-6-luna', 101), part('acme-private', 1)])] });
+  assert.equal(odd.body.rows[0].parts, undefined);
+});
+
 test('only linked, enabled, session-backed rows contribute, with no self-upload fallback', async () => {
   const handlers = await fixture([remote(), remote({ total: 999 }, here)]);
   assert.equal((await request(handlers, { rows: [local] })).code, 204);

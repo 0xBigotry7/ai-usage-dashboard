@@ -76,6 +76,14 @@ the version links below resolve once their tags are pushed.
   Hydrogen had a tenth of its price, Kimi K3 about a quarter and GPT-6.3 Astra
   about a third. The copy of the list behind the Mac app's badges is corrected as
   well, also for the Claude models.
+- BurnBoard, the month value and the plan payback give every model of the price
+  list its value, also GPT-6 Luna, Gemini 4 Carbon, DeepSeek V4.1 Flash and Kimi
+  for Coding, and names with a provider, `[1m]` or an effort around them. They
+  counted as Other, without a value. No total changes, older versions in the same
+  account go on as before, and names made up by a person or a company still stay
+  on the computer. What other computers used gets its value once the sync service
+  has this version too. It needs no migration, see
+  [Adding model names](docs/cloud-sync.md#adding-model-names).
 - OpenCode installs, updates and starts nothing while it is asked for its limits.
   Its plugins and MCP servers from the settings were loaded for each question.
 - Adding a second Claude Code account in the Mac app no longer has Claude asked

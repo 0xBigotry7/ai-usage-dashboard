@@ -66,6 +66,24 @@ test('remote card prices only the winning device and source, with UTC dates and 
   for (const key of [here, other, third, daily.sessionHash]) assert.ok(!JSON.stringify(card).includes(key));
 });
 
+test('a later model name of another computer gives its tokens a value, and none a second time', () => {
+  const unnamed = { ...daily, model: 'other' };
+  const named = { ...daily, model: 'other:claude-mythos-5', totalTokens: 600_000, inputTokens: 300_000, cachedTokens: 200_000,
+    cacheWriteTokens: 0, outputTokens: 100_000, reasoningTokens: 0 };
+  const card = namedRows => remoteQuotaProviders({ ...state, cloudRows: [unnamed], namedRows }, new Set(['claude']), now)[0];
+  const models = ({ tokenUsage }) => tokenUsage.models.map(model => [model.id, model.estimatedTokens, model.inputTokens, model.outputTokens]);
+  for (const none of [undefined, null, [], [{ ...named, sessionHash: 'e'.repeat(32) }], [{ ...named, model: 'other:gpt-9-neptune' }]]) {
+    assert.deepEqual(models(card(none)), [['other', 1_000_000, 800_000, 200_000]]);
+    assert.equal(card(none).syncedCost.todayUsd, undefined);
+  }
+  const split = card([named]);
+  assert.equal(split.tokenUsage.totalTokens, 1_000_000);
+  assert.deepEqual(models(split), [['claude-mythos-5', 600_000, 500_000, 100_000], ['other', 400_000, 300_000, 100_000]]);
+  // 10, 1 and 50 dollars for a million. The rest still has no price.
+  assert.ok(Math.abs(split.syncedCost.todayUsd - (3 + .2 + 5)) < 1e-9);
+  assert.equal(split.syncedCost.partial, true);
+});
+
 test('missing model rates and incomplete input splits keep token totals, never invent a cost', () => {
   for (const absent of [{deviceId: undefined}, {deviceId: 'broken'}, {sessionHash: undefined}, {deviceId: here}]) {
     const card = project([{ ...daily, ...absent }]);

@@ -107,6 +107,8 @@ history, exports and uploads. `SourcesModel` keeps it for the cards.
 `collector/league/pricing-core.mjs` is shared by Node, BurnBoard and the Atlas
 WebView. The badges of the Mac app need its prices in Swift, so
 `LeaguePage.swift` has a copy, and `tests/month-value.test.mjs` compares the two.
+A new price also needs a decision about the name of its model, see
+[Adding model names](cloud-sync.md#adding-model-names).
 The payback calculation reads current local calendar month logs and matches
 priced usage with the corresponding configured fees. The quota period, a rolling
 seven-day total and the local calendar month are separate measures.
