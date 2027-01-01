@@ -161,4 +161,44 @@ final class CardStackTests: XCTestCase {
         XCTAssertEqual(railFadeWidth(edgeAt: 100, card: card, step: step, leading: true),
                        railFadeWidth(edgeAt: 100 + 3 * step, card: card, step: step, leading: true))
     }
+
+    func testAnOpenFanReachesEveryCard() {
+        for cards in 2...9 {
+            let limit = StackFront.scrollLimit(cards: cards)
+            XCTAssertEqual(StackFront.slot(at: 1, scrolled: 0, cards: cards), 0)
+            XCTAssertEqual(StackFront.slot(at: gaugeCardHeight - 1, scrolled: limit, cards: cards), cards - 1)
+            // The whole heading of the last card shows at the end.
+            XCTAssertLessThanOrEqual(CGFloat(cards) * StackFront.reveal - limit, gaugeCardHeight)
+        }
+        XCTAssertEqual(StackFront.scrollLimit(cards: 3), 0)
+    }
+
+    func testAHandStaysInItsRowAndReachesEveryCard() {
+        let width = gaugeCardWidth, room: CGFloat = 4 * (gaugeCardWidth + gaugeCardSpacing)
+        for behind in 1...9 {
+            for before in stride(from: CGFloat(0), through: room, by: room / 4) {
+                let hand = HandLayout(behind: behind, scale: 1, before: before, after: room - before)
+                XCTAssertGreaterThanOrEqual(hand.x(behind, scrolled: 0), -before)
+                XCTAssertLessThanOrEqual(hand.x(0, scrolled: 0), room - before)
+                for depth in 0...behind {
+                    // The strip that shows, with the mark on it, once scrolled to.
+                    let scrolled = max(0, min(hand.scrollLimit, CGFloat(depth - hand.shown) * HandLayout.step))
+                    let at = CGPoint(x: hand.x(depth, scrolled: scrolled) + 26, y: gaugeCardHeight * 0.6)
+                    XCTAssertEqual(hand.depth(at: at, scrolled: scrolled, standing: nil), depth, "\(behind) \(before) \(depth)")
+                }
+            }
+        }
+        // Without room for all, the rest is scrolled to.
+        let narrow = HandLayout(behind: 8, scale: 1, before: 0, after: width)
+        XCTAssertLessThan(narrow.shown, 8)
+        XCTAssertGreaterThan(narrow.scrollLimit, 0)
+    }
+
+    func testACardStandingOutKeepsThePointer() {
+        let hand = HandLayout(behind: 2, scale: 1, before: 0, after: 900)
+        let above = CGPoint(x: hand.x(1, scrolled: 0) + gaugeCardWidth / 2, y: -30)
+        XCTAssertNil(hand.depth(at: above, scrolled: 0, standing: nil))
+        XCTAssertEqual(hand.depth(at: above, scrolled: 0, standing: 1), 1)
+        XCTAssertNil(hand.depth(at: CGPoint(x: above.x, y: -200), scrolled: 0, standing: 1))
+    }
 }

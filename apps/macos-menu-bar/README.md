@@ -249,10 +249,12 @@ In **Display → Card order**, drag each account separately. Click the pencil
 to set a name for this Mac, or clear it to restore the default. Local names
 stay out of sync payloads and shared cards. Adjacent accounts of the same
 source stack by default. Drag another source between them to separate them.
- The card in front is read as
-usual, and the others show their top edge behind it. Point at an edge to see
-which account it is, and click to bring it to the front. A number on the
-source's mark tells the accounts apart.
+The card in front is read as usual, and the others show their top edge behind
+it. Point at the edge to open the stack: sideways like a hand of cards in the
+window, downwards in the notch and menu bar panels. Click a card to bring it to
+the front. A click on the one in front opens its account in the window, and
+closes the stack elsewhere. Scroll when there are more cards than fit. A number
+on the source's mark tells the accounts apart.
 
 To add a Claude Code, Codex or Grok account, choose it under **Sources → Add
 source → Another account**, or open the source's details and choose **Add

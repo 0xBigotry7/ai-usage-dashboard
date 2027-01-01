@@ -59,6 +59,11 @@ struct CardRail<Content: View>: View {
     // Room above the row, past the usual margin, for a card that rises out
     // of a stack.
     var headroom: CGFloat = 0
+    // And below it, for one that makes way downwards.
+    var footroom: CGFloat = 0
+    // The stack that is open, which needs the pointer in that room too:
+    // nothing in the row gets any outside the row's own shape.
+    var moving: Binding<String?> = .constant(nil)
     // Leaves scrolling up and down to the page the row is on.
     var sidewaysOnly = false
     @Binding var offset: CGFloat
@@ -99,9 +104,10 @@ struct CardRail<Content: View>: View {
                               beforeWidth: railFadeWidth(edgeAt: shown, card: card, step: step, leading: true),
                               afterWidth: railFadeWidth(edgeAt: shown + proxy.size.width, card: card, step: step, leading: false))
                         .padding(.top, -headroom)
+                        .padding(.bottom, -footroom)
                 }
                 .background(NoWindowDrag())
-                .contentShape(Rectangle())
+                .modifier(RailReach(moving: moving, above: headroom, below: footroom))
                 .gesture(
                     DragGesture(minimumDistance: 8)
                         .onChanged { value in
@@ -132,6 +138,17 @@ struct CardRail<Content: View>: View {
         }
         .frame(height: gaugeCardHeight * scale)
         .onDisappear { scroll.stop() }
+    }
+}
+
+// Apart from the row, so that an opening stack doesn't build every card anew.
+private struct RailReach: ViewModifier {
+    @Binding var moving: String?
+    let above: CGFloat
+    let below: CGFloat
+
+    func body(content: Content) -> some View {
+        content.contentShape(StackReach(above: moving == nil ? 0 : above, below: moving == nil ? 0 : below))
     }
 }
 
@@ -227,7 +244,7 @@ final class RailScroll: ObservableObject {
     func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, self.hovering, let apply = self.apply else { return event }
+            guard let self, self.hovering, let apply = self.apply, !FanScroll.takes(event) else { return event }
             let (x, y) = (self.mirrored ? -event.scrollingDeltaX : event.scrollingDeltaX, event.scrollingDeltaY)
             if event.phase == .mayBegin || event.phase == .began || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
                 self.sideways = nil

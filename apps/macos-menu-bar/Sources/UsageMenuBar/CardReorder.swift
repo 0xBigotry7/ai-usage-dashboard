@@ -225,9 +225,11 @@ struct CardMove: ViewModifier {
     @Binding var pointed: String?
     // The card being dragged, shared the same way, so the others make room.
     @Binding var landing: Landing?
-    // Whether a card behind this one is up or being drawn. The stack is then
-    // over its neighbours, and the card in front lies flat.
-    var above = false
+    // The stack that is open or changing cards. It is over its neighbours then,
+    // and the card in front lies flat. Read here rather than by the row, which
+    // would build every card anew.
+    var moving: Binding<String?> = .constant(nil)
+    private var above: Bool { moving.wrappedValue == id }
     let open: () -> Void
     let commit: ([String]) -> Void
     @GestureState private var shift: CGSize?
