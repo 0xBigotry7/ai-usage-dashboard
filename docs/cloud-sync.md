@@ -103,9 +103,9 @@ can stay off. The receiving Mac picks up counters on its next sync.
 
 Each other computer under **Settings › Sync & Privacy › Linked devices** has **Remove…**. Use it for one that was lost or sold. This computer has **Disconnect** instead.
 
-- The service ends the session at once. Whoever has the computer can neither upload with it nor read what the others sent.
-- Here, its row, its rings and its tokens are gone at once, in **All my devices** and in **My usage**. Your other computers follow with their next sync.
-- What it uploaded stays with the account. A **combined ranking** on BurnBoard goes on counting it, and circle scores are never lowered. A circle counts on from the computers that are left, so a score of the running day or month stands still until they have passed it. Deleting the cloud account is the only way to delete the uploads.
+- The service ends the session at once. Whoever has the computer can neither upload with it nor fetch what the others send.
+- Here, its row, its rings and its tokens are gone at once, in **All my devices** and in **My usage**. Your other computers follow with their next sync. A session that a computer still linked has too, for example because it was set up from the old one, goes on counting.
+- What it uploaded stays with the account. A **combined ranking** on BurnBoard goes on counting it, and circle scores are never lowered. A circle counts on from the computers that are left, so a score of the running day or month stands still until they have passed it. Deleting the cloud account is the only way to delete its token counts.
 - It works during a pause and while an upload runs. It needs the **Cloud Sync** mode, a connection and an open sign-in. Without a connection nothing changes, and the computer stays in the list.
 
 The removed computer learns of it with its next request, normally within 15 minutes while BurnRings runs there, or when it is opened. It then says that it was signed out on another computer, deletes what it had downloaded from the others and contacts the service no more. While it is off, offline or paused it cannot find out, and keeps what it had downloaded until then. Updates to its private circles stop as well, although circles have keys of their own. Its own usage stays on it. It gets back in only when somebody signs in there, as a new entry in the list. Sessions that it uploads again are counted once.
