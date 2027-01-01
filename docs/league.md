@@ -40,6 +40,8 @@ A regular scan covers the current and previous UTC months. **Include all retaine
 - **Leaderboards** opens on **This month**. Choose **Today**, **This week**, **This month** or **Last month**. The [Tokscale board](#tokscale-public-standings) shows public users and a local trial rank across all four periods when a complete snapshot and your usage are available. Select a handle to see that user’s profile for the same period. Model and tool lists default to your own usage. **Public circles** shows totals for listed groups in Open League.
 - **My circles** shows your memberships and [private rankings](#circles-and-open-league). Here you can create or join a circle and manage automatic updates.
 
+Charts give each model and tool its maker's color, as on the cards. Several of one maker stand side by side in shades of it. What has no known maker is grey.
+
 ### Model details and data sources
 
 - Select a model in **My usage** to see recorded usage alongside catalog details. Rates labeled **BurnBoard** come from the report’s own price table. If a model has no catalog match, its usage remains visible and you can search for a related model.

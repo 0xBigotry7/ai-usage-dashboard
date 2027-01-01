@@ -6,6 +6,10 @@ import {
   resolveTheme,
   setAtlasTheme,
   themePalette,
+  makers,
+  makerOf,
+  seriesColors,
+  byMaker,
 } from '../collector/league/atlas/atlas.mjs';
 
 const rootDir = new URL('../', import.meta.url);
@@ -242,4 +246,31 @@ test('LeagueExplorer.swift bridges macOS colorScheme, transparent WKWebView, and
   assert.match(swift, /Self\.isAllowedURL\(view\.url\)/);
   assert.match(swift, /"theme":\s*activeTheme/);
   assert.match(swift, /window\.atlasSetTheme/);
+});
+
+test('usage charts colour every model as its maker does', async () => {
+  const brands = JSON.parse(await readRepoFile('public/brands/palette.json'));
+  for (const [maker, colors] of Object.entries(makers)) assert.deepEqual(colors, brands[maker], maker);
+  const of = (name) => makerOf(name);
+  assert.equal(of('claude-opus-5-5'), 'claude');
+  assert.equal(of('gpt-6.3-astra'), 'codex');
+  assert.equal(of('gemini-4-neon'), 'gemini');
+  assert.equal(of('glm-5.3'), 'zai');
+  assert.equal(of('other'), null);
+  assert.equal(makerOf('antigravity', 'source'), 'gemini');
+  assert.equal(makerOf('claude-fable', 'source'), 'claude');
+
+  const names = ['claude-opus-5-5', 'claude-opus-5', 'claude-fable-5', 'gpt-6.1-sol', 'gpt-5.6-sol', 'other'];
+  for (const theme of ['dark', 'light']) {
+    const colors = seriesColors(names, 'model', theme);
+    assert.equal(colors[0], '#D97757');
+    assert.equal(colors[3], '#7095FE');
+    assert.equal(new Set(colors).size, names.length, 'shades of one maker differ');
+  }
+  // White on dark and black on light have only one way to go.
+  assert.equal(new Set(seriesColors(['grok-5', 'grok-4', 'grok-3'], 'model', 'dark')).size, 3);
+  assert.equal(new Set(seriesColors(['grok-5', 'grok-4', 'grok-3'], 'model', 'light')).size, 3);
+
+  const totals = new Map([['gpt-a', 9], ['claude-a', 8], ['claude-b', 5], ['other', 2]]);
+  assert.deepEqual(byMaker([...totals.keys()], totals), ['claude-a', 'claude-b', 'gpt-a', 'other']);
 });

@@ -431,7 +431,57 @@ const agents={
   'prime-agent':'Prime Agent',micode:'MiCode',hermes:'Hermes',pi:'Pi',vibe:'Vibe'
 };
 const money=n=>!Number.isFinite(n)?'—':n>=1000?'$'+short(n):'$'+n.toFixed(2);
+// Each maker's own colour, for dark backgrounds and for light: the same as in
+// public/brands/palette.json, which this page cannot read. A test compares them.
+export const makers={
+  claude:['#D97757','#D97757'],codex:['#7095FE','#7095FE'],gemini:['#3186FF','#3186FF'],grok:['#EDECEC','#26251E'],
+  kimi:['#1783FF','#1783FF'],deepseek:['#4D6BFE','#4D6BFE'],zai:['#3B82F6','#2563EB'],minimax:['#F43F5E','#E11D48'],
+  'qwen-code':['#615CED','#5046E5'],volcengine:['#3370FF','#2563EB'],muse:['#E8B0D1','#964D78'],opencode:['#EEEEEE','#1F1F1F'],
+  'github-copilot':['#F0C96B','#B08212'],'command-code':['#10B981','#059669'],
+};
+const modelMakers=[
+  [/claude|anthropic|(^|[-/])(opus|sonnet|haiku|fable)\b/,'claude'],[/gpt|codex|openai|(^|\/)o[1-9](-|$)/,'codex'],
+  [/gemini|gemma/,'gemini'],[/grok/,'grok'],[/kimi|moonshot/,'kimi'],[/deepseek/,'deepseek'],[/glm|z-?ai\b|zhipu/,'zai'],
+  [/minimax/,'minimax'],[/qwen|qwq/,'qwen-code'],[/doubao|volc/,'volcengine'],[/\bmuse\b/,'muse'],
+];
+const toolMakers={antigravity:'gemini','antigravity-cli':'gemini','antigravity-extension':'gemini','gemini-cli':'gemini',
+  cursor:'grok','opencode-go':'opencode','opencode-local':'opencode',mcode:'minimax','claude-code':'claude','claude-fable':'claude','openai-api':'codex'};
+export function makerOf(name,kind='model'){
+  const id=String(name).toLowerCase();
+  if(kind==='source')return Object.hasOwn(makers,id)?id:Object.hasOwn(toolMakers,id)?toolMakers[id]:null;
+  return modelMakers.find(([form])=>form.test(id))?.[1]??null;
+}
+function blend(hex,to,part){
+  const mix=[1,3,5].map(i=>Math.round(parseInt(hex.slice(i,i+2),16)*(1-part)+to*part));
+  return '#'+mix.map(n=>n.toString(16).padStart(2,'0')).join('');
+}
+// One colour per name. A maker's first name, the largest, has its colour as it
+// is; the others are lighter and darker shades of it. What has no known maker
+// is grey: a colour of its own would pass for a maker's.
+export function seriesColors(names,kind='model',theme=resolveTheme()){
+  const light=theme==='light',used=new Map();
+  return names.map(name=>{
+    const maker=makerOf(name,kind),nth=used.get(maker)??0;
+    used.set(maker,nth+1);
+    const base=maker?makers[maker][light?1:0]:light?'#64748B':'#8A90A3';
+    if(!nth)return base;
+    const level=[1,3,5].reduce((sum,i)=>sum+parseInt(base.slice(i,i+2),16),0)/765;
+    // Nothing is lighter than white, nor darker than black.
+    if(level>.8||level<.2)return blend(base,level>.8?0:255,Math.min(.75,.22*nth));
+    const lighter=nth%2===1,step=Math.floor((nth-1)/2);
+    // Towards the page's own colour a shade soon gets lost.
+    return blend(base,lighter?255:0,lighter===light?Math.min(.55,.36+.12*step):Math.min(.75,.38+.22*step));
+  });
+}
+// The names of one maker side by side, the maker with the most first, so that
+// its shades read as one band.
+export function byMaker(names,totals,kind='model'){
+  const key=name=>makerOf(name,kind)??'\n'+name,sums=new Map();
+  for(const name of names)sums.set(key(name),(sums.get(key(name))??0)+(totals.get(name)??0));
+  return [...names].sort((a,b)=>sums.get(key(b))-sums.get(key(a))||(key(a)<key(b)?-1:key(a)>key(b)?1:totals.get(b)-totals.get(a)));
+}
 function clientColor(name){
+  if(makerOf(name,'source'))return seriesColors([name],'source')[0];
   const palette=themePalette().clients;
   const hash=Array.from(String(name)).reduce((n,ch)=>(n*31+ch.codePointAt(0))>>>0,0);
   return palette[hash%palette.length];
@@ -1504,7 +1554,8 @@ function trend(root,rows,t,open,comparison=false){
     }
     const dates=[...map.keys()].sort();
     const keys=[...totals.keys()].sort((a,b)=>totals.get(b)-totals.get(a));
-    const names=keys.slice(0,6);if(keys.length>6)names.push(t('Others','其他'));
+    const names=comparison?keys.slice(0,6):byMaker(keys.slice(0,6),totals,key),shown=names.length;
+    if(keys.length>6)names.push(t('Others','其他'));
     legend.replaceChildren();axis.replaceChildren();
     const first=Date.parse(dates[0]),last=Date.parse(dates.at(-1));
     const points=[],rolling=names.map(()=>0),counts=names.map(()=>0);
@@ -1536,7 +1587,8 @@ function trend(root,rows,t,open,comparison=false){
     }
     if(reverse)points.reverse();
     const peak=Math.max(1,...points.map(p=>comparison?Math.max(...p.v):p.v.reduce((s,v)=>s+v,0)));
-    const c=canvas.getContext('2d'),step=1600/points.length,palette=themePalette(),seriesHues=palette.hues;
+    const c=canvas.getContext('2d'),step=1600/points.length,palette=themePalette();
+    const seriesHues=comparison?palette.hues:[...seriesColors(names.slice(0,shown),key),palette.hues[6]];
     names.forEach((k,i)=>{
       const tag=div(legend,'series');el(tag,'i').style.background=seriesHues[i];
       el(tag,'span',key==='source'?sourceName(k):k);
@@ -1576,7 +1628,10 @@ function trend(root,rows,t,open,comparison=false){
       tip.replaceChildren();el(tip,'b',p.d);
       if(!p.observed&&windowSize===1)el(tip,'small',t('No observation','无记录'));
       else names.forEach((k,j)=>{
-        if(p.v[j]!=null)el(tip,'span',(key==='source'?sourceName(k):k)+' '+amount(p.v[j],metric)).style.color=seriesHues[j];
+        if(p.v[j]==null)return;
+        // A swatch, as in the legend: a pale shade is hard to read as text.
+        const tag=div(tip,'series');el(tag,'i').style.background=seriesHues[j];
+        el(tag,'span',(key==='source'?sourceName(k):k)+' '+amount(p.v[j],metric));
       });
     }
     canvas.onpointermove=e=>inspect(Math.floor(e.offsetX/canvas.clientWidth*points.length));

@@ -38,6 +38,8 @@ the version links below resolve once their tags are pushed.
   key is sent only where OpenCode can't report a plan. A key that was
   entered still comes first. `USAGE_HUB_AUTO_DISCOVERY=0` and **OpenCode**
   switched off keep its program from being started for this card too.
+- BurnBoard draws each model and tool in its maker's color, several of one maker
+  in shades of it, and the rest in grey.
 
 ### Fixed
 
