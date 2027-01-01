@@ -28,6 +28,8 @@ the version links below resolve once their tags are pushed.
   instead of "Not set up".
 - "Collector is starting…" no longer comes back for a minute once Node.js was
   installed or the collector was restarted.
+- A tool's card no longer goes missing, for up to a minute, when its first
+  reading arrives just as the window asks for the cards.
 - Tokens of a model without a known price show "—" as their API value and cache
   savings, not $0.00.
 - While collection is paused, the overview no longer says that no reset is
