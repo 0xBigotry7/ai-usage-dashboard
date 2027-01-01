@@ -323,8 +323,10 @@ test('two readers at once both get the total of all computers', async () => {
   });
   const first = read([{ id: 'codex' }], {}, env, now);
   await Promise.all([first, read([{ id: 'codex' }], {}, env, now + 1)]);
-  assert.equal((await read.allDevices(combined, now))?.month.totalTokens, 5300);
-  assert.equal((await read.allDevices(combined, now + 1))?.month.totalTokens, 5300);
+  for (const at of [now, now + 1]) {
+    assert.equal((await read.allDevices(combined, at))?.month.totalTokens, 5300);
+    assert.equal((await read.allDevicesSummary(combined, at))?.rolling30d.totalTokens, 5300);
+  }
 });
 
 test('a reader that is done first gets the total while another one is still reading', async () => {
@@ -340,10 +342,10 @@ test('a reader that is done first gets the total while another one is still read
   while (scans.length < 2) await new Promise(setImmediate);
   scans[0]();
   await later;
-  assert.equal((await read.allDevices(combined, now + 1))?.month.totalTokens, 5300);
+  assert.equal((await read.allDevicesSummary(combined, now + 1))?.rolling30d.totalTokens, 5300);
   scans[1]();
   await earlier;
-  assert.equal((await read.allDevices(combined, now))?.month.totalTokens, 5300);
+  assert.equal((await read.allDevicesSummary(combined, now))?.rolling30d.totalTokens, 5300);
   // Nothing of it is left once the permission to read is gone.
   read.clearOverview();
   const stopped = read([{ id: 'codex' }], {}, env, now);
@@ -351,7 +353,7 @@ test('a reader that is done first gets the total while another one is still read
   read.clearOverview();
   scans[2]();
   await stopped;
-  assert.equal(await read.allDevices(combined, now), undefined);
+  assert.equal(await read.allDevicesSummary(combined, now), undefined);
 });
 
 test('a completed empty local read can show a remote-only circle score, never a missing desktop configuration', async () => {

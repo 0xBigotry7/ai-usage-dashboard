@@ -22,8 +22,8 @@ the version links below resolve once their tags are pushed.
   in sync. The page now follows what the collector does by itself.
 - While the app is in front, the rings and usage of a computer that has just
   signed in or was removed show within about two minutes. It took up to fifteen.
-- "All my devices" no longer disappears from Overview for a minute when two
-  parts of the app ask for the costs at once.
+- Overview no longer falls back from **All devices** to this Mac's own figures
+  for a minute when two parts of the app ask for the costs at once.
 - An upload the network cut off goes on with the first contact after it. The
   page said "Last synced" while the rest waited for up to fifteen minutes.
 - Opened right after launch, Sync & Privacy said that Cloud Sync is not
