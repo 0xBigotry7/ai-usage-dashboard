@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
-import { boardPeriods, rangeFor, snapshotRows, weeklyBoard } from '../collector/league/atlas/atlas.mjs';
+import { boardPeriods, countRows, ownDay, ownDays, rangeFor, snapshotRows, weeklyBoard } from '../collector/league/atlas/atlas.mjs';
 
 const base = Date.parse('2026-09-24T12:00Z');
 const week = (date = base) => rangeFor('week', date);
@@ -171,4 +171,31 @@ test('Oversized boards stop immediately and incomplete weeks cannot cross midnig
   await settle();
   assert.equal(reads, 2);
   assert.equal(weekly.snapshot, undefined);
+});
+
+test('Own usage follows the calendar here, and records dated ahead of it count as today', () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    assert.equal(ownDay(Date.parse('2026-12-31T23:59Z')), '2026-12-31');
+    // 11 p.m. on New Year's Eve: the records are already dated January 1.
+    const evening = Date.parse('2027-01-01T04:00Z');
+    assert.equal(ownDay(evening), '2026-12-31');
+    assert.equal(ownDay(Date.parse('2027-01-01T05:00Z')), '2027-01-01');
+    const rows = [{date:'2026-12-30',total:1},{date:'2026-12-31',total:10},{date:'2027-01-01',total:5}];
+    const own = ownDays({rows, retainedDates:['2026-12-31','2027-01-01']}, ownDay(evening));
+    assert.deepEqual(own.retainedDates, ['2026-12-31']);
+    const range = id => rangeFor(id, Date.parse(own.ownDay));
+    assert.deepEqual([range('today').start, range('month').key, range('year').start], ['2026-12-31', '2026-12', '2026-01-01']);
+    assert.equal(countRows(own, range('today')).total, 15);
+    // Nothing is lost, and what was read is left as it was.
+    assert.equal(countRows(own, range('all')).total, 16);
+    assert.equal(rows[2].date, '2027-01-01');
+    // East of Greenwich the day of the newest records is kept.
+    process.env.TZ = 'Asia/Shanghai';
+    assert.equal(ownDay(Date.parse('2026-12-31T18:00Z')), '2026-12-31');
+    assert.equal(ownDay(Date.parse('2027-01-01T00:00Z')), '2027-01-01');
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
 });

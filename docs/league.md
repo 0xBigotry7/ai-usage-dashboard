@@ -36,7 +36,7 @@ A regular scan covers the current and previous UTC months. **Include all retaine
 
 ### Where to find each view
 
-- **My usage** contains trends, the activity calendar and sortable daily history. Select a colored date for that day's token mix. Dates use inclusive UTC bounds and weeks start on Monday. Rolling windows include today. All time covers available records. Missing dates stay blank.
+- **My usage** contains trends, the activity calendar and sortable daily history. Select a colored date for that day's token mix. Periods follow the calendar of this computer and weeks start on Monday. The records themselves are kept by UTC day: the page says at what local time they change over, and usage after that hour counts as today until midnight here. From then on it belongs to the new day. East of Greenwich a new day begins with its first UTC hour. Leaderboards, circles, comparisons and **Inspect counters** use UTC days. Rolling windows include today. All time covers available records. Missing dates stay blank.
 - **Leaderboards** opens on **This month**. Choose **Today**, **This week**, **This month** or **Last month**. The [Tokscale board](#tokscale-public-standings) shows public users and a local trial rank across all four periods when a complete snapshot and your usage are available. Select a handle to see that user’s profile for the same period. Model and tool lists default to your own usage. **Public circles** shows totals for listed groups in Open League.
 - **My circles** shows your memberships and [private rankings](#circles-and-open-league). Here you can create or join a circle and manage automatic updates.
 
