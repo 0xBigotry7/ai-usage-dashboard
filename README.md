@@ -20,7 +20,7 @@
   <sub><em>BurnRings macOS app running in offline demo mode (synthetic data).</em></sub>
 </p>
 
-- **See the wall before you hit it.** One ring per limit shows what is left, and a low one is flagged in red at the alert line you set. The Mac app can also notify you.
+- **See the wall before you hit it.** One ring per limit shows what is left, and the card warns you at the alert line you set. The Mac app can also notify you.
 - **Know when it comes back.** A reset countdown on every plan, and one calendar of upcoming resets.
 - **It looks. It never touches.** Not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
 
@@ -97,7 +97,12 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 
 [`install.sh`](install.sh) downloads the latest release, checks its SHA-256 and puts the app in `/Applications` (or `~/Applications`). If the Mac has no Node.js 22.13+, it also downloads the official Node.js 24 from nodejs.org, checks its SHA-256 and keeps it in `~/.usage-hub/node` for BurnRings alone: no `sudo`, no change to your `PATH` or shell profile. The app uses that copy from the release after 1.3.1. To remove both: `curl -fsSL …/install.sh | sh -s -- --uninstall` (add `--purge` to delete settings and history too).
 
-**First launch.** Review the detected accounts in **Sources**. The Mac app stays offline until you choose a mode. **Local + Live Feeds** is preselected. Both online modes enable provider queries by default. BurnRings checks local quotas first. For the default AGY and Grok accounts, a configured official CLI can [refresh aging native readings](docs/configuration.md#grok-build-and-antigravity) shortly before they go stale. **Local Only**, a disabled query switch and per-source **Passive** settings still take precedence. A missing snapshot can mean the tool has no reading yet. It does not establish that your login expired.
+**First launch.** There is nothing to set up. BurnRings [finds the tools already signed in on this Mac](docs/configuration.md#automatic-discovery), reads what they left on disk, and asks their vendors only for your quota. Each ring appears as soon as it is read. Two rings update only when you open their tool:
+
+- **Claude Code.** BurnRings never asks Claude by itself. The ring shows the figures Claude Code last saved, and opening `/usage` there saves new ones. After 45 minutes the card is marked as old.
+- **Kimi Code.** Its sign-in often runs out within minutes of closing it, and BurnRings does not renew it. The last figures stay, with their time, until you open Kimi Code again.
+
+The app starts in **Local + Live Feeds**, and Overview says so. To stop asking vendors, turn a source off in **Sources**, turn off **Allow provider queries**, or choose **Local Only** in **Settings › Sync & Privacy**. Choices you made before an update are kept. For the default AGY and Grok accounts, the official CLI can [refresh aging native readings](docs/configuration.md#grok-build-and-antigravity) shortly before they go stale. A missing reading does not mean that your login expired.
 
 At startup, ready accounts appear while slower sources finish. The dashboard [reuses local counters](docs/configuration.md#local-log-caches) for Codex, Claude Code, Kimi Code and Antigravity across restarts. BurnBoard can reuse parsed logs without enabling saved history.
 
@@ -156,19 +161,19 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 ## Privacy & Verifiable Trust
 
-BurnRings is **local-first by default**. On first launch you pick your network posture (and can switch anytime under **Settings › Sync & Privacy**):
+BurnRings is **local-first**: readings and history stay on your computer unless you use Cloud Sync, and a sign-in or key goes only to its own vendor. The Mac app starts in **Local + Live Feeds** without asking first. Switch anytime under **Settings › Sync & Privacy**:
 
 | Mode | What it enables | What leaves your Mac |
 | --- | --- | --- |
 | **Local Only** | Local files, logs, history and reset times | No external requests from the managed collector or automatic update checks |
-| **Local + Live Feeds** (initial selection) | Public resets, updates and optional read-only comparisons | Public requests reveal your IP. No personal cloud sync or ranking submissions |
+| **Local + Live Feeds** (on first launch) | Your quotas, asked of the vendors of the tools found here; update checks; optional public resets and read-only comparisons | A vendor gets its own sign-in or key back, and nothing about the others. Public requests reveal your IP. No personal cloud sync or ranking submissions |
 | **Cloud Sync & BurnBoard** | Sign-in, device sync from sign-in until paused, optional rankings and circles | Device label and selected usage data. Publishing has a separate control |
 
-In both online modes, configured providers may receive quota requests. Disable **Allow provider queries** in **Settings › Sync & Privacy** to stop these requests. Leaving cloud mode stops automatic sync, quota sharing and ranking publication. It does not delete previous uploads. A standalone CLI with no Mac policy uses its own configured providers and can contact vendors. See [configuration](docs/configuration.md).
+In both online modes, the vendors of the tools found here and of the sources you configured receive quota requests. Disable **Allow provider queries** in **Settings › Sync & Privacy** to stop these requests. Leaving cloud mode stops automatic sync, quota sharing and ranking publication. It does not delete previous uploads. A standalone CLI with no Mac policy looks for the same tools and can contact vendors. `USAGE_HUB_AUTO_DISCOVERY=0` stops the looking. See [configuration](docs/configuration.md).
 
 - **Outbound preview.** Use **Settings › Sync & Privacy › Inspect outbound data** or `npx burnrings inspect-outbound --json` to review the sync destination, payload sample and batch sizes. The inspector does not intercept other applications or every vendor request.
 - **Loopback-only collector.** Binds `127.0.0.1:4317`, rejects non-loopback `Host` headers, and enforces `Origin` / `Sec-Fetch-Site` checks (`collector/server.mjs`). No telemetry, no analytics. *(Note: the local HTTP API has no password; review [network boundaries](docs/security.md#network-boundaries) before running on a shared multi-user machine.)*
-- **Vendors' own CLIs hold sign-in.** Claude Code, Codex, Grok Build, and Antigravity report their own usage through their official tools without sending prompts or spending quota.
+- **Sign-ins stay with their tools.** Grok Build and Antigravity are asked through their own command lines, which are told not to update themselves meanwhile. The sign-ins of Codex and Kimi Code and the OpenCode Go key are read where those tools keep them and sent only to their own vendor. BurnRings never renews, rewrites, copies or uploads them. No prompt is sent and no quota is spent. Claude's sign-in is used only if you [choose that](docs/configuration.md#subscription-quota-opt-in).
 - **Local keys.** Optional keys are stored in owner-only files outside the repo. Only the configured provider receives its credentials. Keep `~/.usage-hub/env`, `desktop-connections.json` and `cloud-sync.json` private.
 - **Logs are read for numbers only.** Codex and Claude Code JSONL parsers extract token counters, model names, and session lineage only — prompt and response text is never stored, displayed, or uploaded (`collector/session-log-estimate.mjs`, `collector/claude-session-log.mjs`).
 - **Strict cloud sync allowlist.** Hosted ingest accepts only numeric usage, reset times, and display metadata (`lib/remote-usage.ts`, enforced by unit tests), and strips local paths and email addresses from error strings (`collector/outbound-snapshot.mjs`).
@@ -265,11 +270,11 @@ Four concepts are **always kept separate and labeled** — never silently mixed:
 | Source | Limits come from | Usage shown | Who holds sign-in |
 | --- | --- | --- | --- |
 | **OpenAI Codex** | `codex app-server`, or stored CLI auth | Local session logs; optional quota conversion | Codex CLI (read-only) |
-| **Claude Code** | Claude Code `get_usage` ([opt-in executable](docs/configuration.md#subscription-quota-opt-in)); includes Fable weekly limit | Local session logs (available logs) | Claude Code CLI |
-| **Grok Build** | `grok` CLI or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | Local session records | Grok CLI or Grok Bot |
-| **Antigravity** | `agy usage` or the [AGY status line](docs/configuration.md#passive-antigravity) for Gemini | Local session logs | Antigravity CLI |
-| **Kimi Code** | API key or active CLI session | Local logs; optional quota conversion | Your key (`0600` file) |
-| **OpenCode Go** | OpenCode's own usage limits, or the [documented usage endpoint](https://opencode.ai/docs/console/go/) | [Go plan use in local OpenCode logs](docs/configuration.md#opencode-local-logs) | Managed by OpenCode, or your key (`0600` file) |
+| **Claude Code** | [Figures Claude Code saved for itself](docs/configuration.md#claude-saved-usage); live `get_usage` is [opt-in](docs/configuration.md#subscription-quota-opt-in). Both include the Fable weekly limit | Local session logs (available logs) | Claude Code CLI |
+| **Grok Build** | `grok` CLI, found automatically, or [Grok Bot weekly cache on macOS](docs/configuration.md#passive-grok-bot) | Local session records | Grok CLI or Grok Bot |
+| **Antigravity** | `agy usage`, found automatically, or the [AGY status line](docs/configuration.md#passive-antigravity) for Gemini | Local session logs | Antigravity CLI |
+| **Kimi Code** | CLI sign-in, with its [last figures](docs/configuration.md#kimi-code) once it has run out; or an API key | Local logs; optional quota conversion | Kimi CLI (read-only) or your key (`0600` file) |
+| **OpenCode Go** | OpenCode's own usage limits, or the [documented usage endpoint](https://opencode.ai/docs/console/go/) | [Go plan use in local OpenCode logs](docs/configuration.md#opencode-local-logs) | Managed by OpenCode, OpenCode's saved key (read-only), or your key (`0600` file) |
 | **GitHub Copilot** | Documented AI Credits billing endpoint | Monthly credits vs configured cap | Fine-grained token (`Plan: read`) |
 | **OpenRouter** | Documented current-key endpoint | Spend, limit, and reset period | Your key (`0600` file) |
 | **DeepSeek API** | Documented balance endpoint | Balance only (no invented window) | Your key (`0600` file) |

@@ -8,7 +8,7 @@ import { estimateLocalCliTokenEstimates, preferredLocalTokenUsage } from "./loca
 import { orcaAntigravity } from "./orca-antigravity.mjs";
 import { readGrokCache } from "./grok-cache.mjs";
 import { normalizeAntigravityUsage } from "./providers/antigravity.mjs";
-import { claudePlanName, readClaudeStatusLine } from "./providers/claude-code.mjs";
+import { claudePlanName, readClaudeLocal, readClaudeStatusLine } from "./providers/claude-code.mjs";
 import { readCodexSessionQuota } from "./providers/codex.mjs";
 import { normalizeKimiUsage, withQuotaEstimate } from "./providers/kimi.mjs";
 import { EMPTY_LOCAL_READING, toIsoTime } from "./shared.mjs";
@@ -33,10 +33,13 @@ async function snapshot(path, maxSize = 256 * 1024) {
 
 // A desktop cache or the default status line cannot identify an extra
 // account. Extra AGY accounts must supply their own snapshot path.
-async function localReading(id, env, now, extraAccount, preview) {
+async function localReading(id, env, now, extraAccount, preview, passive) {
   switch (id) {
     case "codex": return readCodexSessionQuota(env, now, preview);
-    case "claude": return readClaudeStatusLine(env, now);
+    // Where Claude Code itself is asked, that answer is newer than the one it
+    // saved, which must not hold the next question back.
+    case "claude": return passive && (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim())
+      ? readClaudeLocal(env, now) : readClaudeStatusLine(env, now);
     case "grok":
       if (extraAccount || !defaultGrokHome(env)) return null;
       return readGrokCache(grokCacheDirectory(env), now);
@@ -64,6 +67,13 @@ async function localReading(id, env, now, extraAccount, preview) {
   }
 }
 
+// Said beside the token totals: the one thing that brings the ring.
+export const CLAUDE_NO_LIMITS =
+  "Open /usage once in Claude Code and the remaining quota appears here. BurnRings never asks Claude by itself.";
+// Said on the saved figures once they are old, as nothing here renews them.
+export const CLAUDE_OLD_LIMITS =
+  "Open /usage in Claude Code to update.";
+
 // Reading quotas and counting tokens are independent. Never give an extra
 // account the default account's logs. Codex already reads both in one pass.
 async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
@@ -81,7 +91,7 @@ async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
     id, name: adapter.name, shortName: adapter.shortName, accent: adapter.accent,
     state: "ready", updatedAt: new Date(now).toISOString(), windows: [],
     source: `Local ${adapter.name} session logs`, sourceKind: "session_logs",
-    balance: null, plan: null, message: null,
+    balance: null, plan: null, message: id === "claude" ? CLAUDE_NO_LIMITS : null,
   };
   return {
     ...card, tokenUsage: preferredLocalTokenUsage(logs),
@@ -108,8 +118,8 @@ function liveWindows(card, now) {
 // Only the supplied active callback can enter the refresh coordinator.
 // A forced refresh still observes the policy, including the freshness test.
 export async function collectByMethod(adapter, method, env, active, now = Date.now(), extraAccount = false, cache = {}) {
-  // Only the normal desktop path may attach local plan metadata. Passive
-  // collection and file-only accounts must never inspect a sign-in profile.
+  // Only the normal desktop path attaches the plan's name. File-only accounts
+  // must never be given the default account's.
   const includePlan = method === "default" && adapter.id === "claude" &&
     (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim());
   // Auto uses the same local readers as passive. API-only adapters do not
@@ -121,7 +131,7 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const activeEnv = adapter.id === "claude" ? { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "" } : env;
   if (method === "active") return active(activeEnv);
 
-  const local = await localReading(adapter.id, env, now, extraAccount, cache.preview).catch(() => null);
+  const local = await localReading(adapter.id, env, now, extraAccount, cache.preview, method === "passive").catch(() => null);
   const windows = liveWindows(local, now);
   let reading = windows.length ? { ...local, windows } : null;
   // A log can count tokens without reporting a quota. This alone must
@@ -134,6 +144,9 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   const fresh = readAt <= now && now - readAt <= ttl;
+  if (adapter.id === "claude" && method === "passive" && reading?.sourceKind === "local_cache" && !fresh) {
+    reading = { ...reading, message: CLAUDE_OLD_LIMITS };
+  }
   const early = method === "hybrid" && canRefreshEarly(adapter, env, extraAccount);
   if (fresh && early && cache.lastQuery) {
     // A delayed local update can arrive after a newer account reply. Each

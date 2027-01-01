@@ -10,7 +10,7 @@ import {
   preferredCliTokenUsage,
 } from "../cli-log-parsers.mjs";
 import { sanitizeErrorText } from "../provider-refresh.mjs";
-import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
+import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_ALL_TOKENS, OPENCODE_GO_TOKENS } from "../shared.mjs";
 
 const LOCAL_CLI_TOOLS = {
   "gemini-cli": {
@@ -160,19 +160,24 @@ export function collectOpenCodeLocalUsage(env = process.env, options = {}) {
 
 // The same reading for two cards, once OpenCode Go has one of its own.
 export async function collectOpenCodeBesideGo(env = process.env, options = {}) {
-  let go = null;
+  let totals = null;
   const card = await collectLocalCliTool("opencode", env, {
     ...options,
     estimate: async (...args) => {
-      const totals = await estimateOpenCodeByPlan(...args);
-      go = totals.go;
+      totals = await estimateOpenCodeByPlan(...args);
       return totals.rest;
     },
   });
-  if (!go) return card;
-  // With every recent reply on the plan, an empty card would only ask to be set up.
-  const allOnGo = !card.tokenEstimates.length && go([]).length > 0;
-  return { ...card, [OPENCODE_GO_TOKENS]: go, ...(allOnGo ? { [NOT_ON_THIS_ACCOUNT]: true } : {}) };
+  if (!totals) return card;
+  const beside = { ...card, [OPENCODE_GO_TOKENS]: totals.go };
+  if (!totals.go([]).length) return beside;
+  const whole = await collectLocalCliTool("opencode", env, { ...options, estimate: async () => totals.all() });
+  return {
+    ...beside,
+    [OPENCODE_ALL_TOKENS]: whole,
+    // With every recent reply on the plan, an empty card would only ask to be set up.
+    ...(card.tokenEstimates.length ? {} : { [EMPTY_LOCAL_READING]: false, [NOT_ON_THIS_ACCOUNT]: true }),
+  };
 }
 
 // The limits card with the tokens from that reading. The limits cover the

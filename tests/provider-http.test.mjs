@@ -126,7 +126,7 @@ test("Antigravity asks for a sign-in only when its tool does", async () => {
   const tool = join(dir, "agy");
   const reading = async (script) => {
     await writeFile(tool, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-    return collectAntigravityUsage({ USAGE_HUB_AGY_BIN: tool, PATH: process.env.PATH });
+    return collectAntigravityUsage({ USAGE_HUB_AGY_BIN: tool, PATH: process.env.PATH, HOME: dir });
   };
   for (const script of [
     "echo 'Error: not signed in' >&2; exit 1",
@@ -905,11 +905,11 @@ test("CLI adapters strip OSC/CSI ANSI escapes, redact credentials/paths in error
 
   const agy = join(dir, "agy");
   await writeFile(agy, "#!/bin/sh\nprintf '\\033[31mNot\\033[0m signed in as bob@example.com\\n' >&2\nexit 1\n", { mode: 0o755 });
-  const agySignedOut = await collectAntigravityUsage({ USAGE_HUB_AGY_BIN: agy, PATH: process.env.PATH });
+  const agySignedOut = await collectAntigravityUsage({ USAGE_HUB_AGY_BIN: agy, PATH: process.env.PATH, HOME: dir });
   assert.equal(agySignedOut.state, "auth_error");
 
   await writeFile(agy, "#!/bin/sh\nprintf '\\033[31mfatal: Bearer secretToken123456789 at /Users/bob/file\\033[0m\\n' >&2\nexit 1\n", { mode: 0o755 });
-  const agyErr = await collectAntigravityUsage({ USAGE_HUB_AGY_BIN: agy, PATH: process.env.PATH });
+  const agyErr = await collectAntigravityUsage({ USAGE_HUB_AGY_BIN: agy, PATH: process.env.PATH, HOME: dir });
   assert.equal(agyErr.state, "error");
   assert.ok(!agyErr.message.includes("\x1b"));
   assert.doesNotMatch(agyErr.message, /secretToken123456789|\/Users\/bob/);

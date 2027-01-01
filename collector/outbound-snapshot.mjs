@@ -15,7 +15,7 @@ const URL_QUERY_SECRET = /([?&](?:api_?key|access_?token|auth_?token|token|key|s
 const AUTH_HEADER = /(\bAuthorization:\s*)(?:Bearer|Basic|Token)\s+[\w.~+/=-]{8,}/gi;
 const BEARER_TOKEN = /\bbearer\s+[\w.~+/=-]{8,}/gi;
 const CREDENTIAL =
-  /\b(?:sk-|xai-|gh[pousr]_|github_pat_)[\w-]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bya29\.[0-9A-Za-z._-]{16,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
+  /\b(?:sk-|xai-|gh[pousr]_|github_pat_)[\w-]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bya29\.[0-9A-Za-z._-]{16,}|\b1\/\/[\w-]{16,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
 const MDNS_HOST = /(?<![\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+local\b/gi;
 
 // Structural enum/identifier/timestamp fields that never hold free-text error

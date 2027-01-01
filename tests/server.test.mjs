@@ -381,7 +381,8 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
   // this time was not waiting for one.
   const shown = async (count) => {
     for (const deadline = Date.now() + 15_000; ;) {
-      const ids = JSON.parse((await ask("/api/usage")).text).providers.map(({ id }) => id);
+      const cards = JSON.parse((await ask("/api/usage")).text).providers;
+      const ids = cards.filter(({ state }) => state !== "waiting").map(({ id }) => id);
       if (ids.length >= count || Date.now() > deadline) return ids;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -391,6 +392,11 @@ printf 'Gemini Models\\tWeekly Limit Remaining\\t60%%\\t2031-06-01T00:00:00Z\\n'
   // deadline. Reading it does not commit a partial sample to history.
   const early = JSON.parse((await ask("/api/usage")).text);
   assert.equal(early.generatedAt, null);
+  // The slow one is seen to be on its way, and is no reading yet.
+  const awaited = early.providers.find(({ id }) => id === "antigravity");
+  assert.equal(awaited.state, "waiting");
+  assert.deepEqual(awaited.windows, []);
+  assert.deepEqual(JSON.parse((await ask("/api/history?provider=antigravity")).text).points, []);
   assert.deepEqual(JSON.parse((await ask("/api/history?provider=muse")).text).points, []);
   for (let i = 0; i < 3; i++) {
     assert.equal(JSON.parse((await ask("/api/usage")).text).collector.initializing, true);
@@ -642,21 +648,21 @@ test("Codex shows a recent quota while older logs load and later uses the newest
     fixtureHome: home, desktop: { sources: { codex: { mode: "on", method: "passive" } } },
     env: { TEST_PAUSED_ROLLOUT: paused, USAGE_HUB_PROVIDERS: "codex" },
   });
-  const read = async expected => {
+  // The newest card is out a moment before the round it belongs to is over.
+  const read = async (expected, initializing) => {
     for (const deadline = Date.now() + 6000; Date.now() < deadline;) {
       const data = JSON.parse((await ask("/api/usage")).text);
       const codex = data.providers.find(p => p.id === "codex");
-      if (codex?.windows[0]?.usedPercent === expected) return { codex, data };
+      if (codex?.windows[0]?.usedPercent === expected &&
+        Boolean(data.collector.initializing) === initializing) return { codex, data };
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.fail("Missing Codex reading " + expected);
   };
-  const preview = await read(25);
-  assert.equal(preview.data.collector.initializing, true);
+  const preview = await read(25, true);
   assert.equal(preview.codex.updatedAt, new Date(now - 5000).toISOString());
   assert.deepEqual(JSON.parse((await ask("/api/history?provider=codex")).text).points, []);
   await writeFile(paused + ".continue", "");
-  const final = await read(26);
-  assert.ok(!final.data.collector.initializing);
+  const final = await read(26, false);
   assert.equal(final.codex.updatedAt, new Date(now - 1000).toISOString());
 });

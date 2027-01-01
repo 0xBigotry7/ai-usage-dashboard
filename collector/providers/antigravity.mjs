@@ -1,6 +1,18 @@
 import { spawn } from "node:child_process";
 import { hostname, tmpdir } from "node:os";
-import { clampPercent, clientEnvironment, killTool, notAProgram, providerError, toIsoTime, TOOL_PROCESS } from "../shared.mjs";
+import { wasDiscovered } from "../discovery.mjs";
+import {
+  agyEnvironment,
+  cardWithoutLimits,
+  clampPercent,
+  EMPTY_LOCAL_READING,
+  killTool,
+  LOOK_LESS_OFTEN,
+  notAProgram,
+  providerError,
+  toIsoTime,
+  TOOL_PROCESS,
+} from "../shared.mjs";
 import { sanitizeErrorText, stripTerminalStyling } from "../provider-refresh.mjs";
 import {
   estimateAntigravitySessionLogTokenEstimates,
@@ -12,6 +24,8 @@ const ANTIGRAVITY = {
   authMessage: "Open agy to finish signing in before the next refresh.",
 };
 const SOURCE = "Antigravity CLI quota";
+// For an agy that was found, not chosen: signed out, it is nothing to repair.
+const SIGN_IN = "Open agy once and sign in, and the remaining quota appears here.";
 
 // [pattern, id, label, short name for the card, brand whose colour the group takes]
 // The second group is named after what it holds today: the CLI still calls it
@@ -102,7 +116,7 @@ function runUsage(binary, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, ["usage"], {
       cwd: tmpdir(),
-      env: clientEnvironment(env),
+      env: agyEnvironment(env),
       stdio: ["ignore", "pipe", "pipe"],
       ...TOOL_PROCESS,
     });
@@ -222,6 +236,15 @@ export async function collectAntigravityUsage(env = process.env) {
     return await withAntigravityLocalTokens(provider, env);
   } catch (error) {
     const wrongPath = notAProgram(error, "USAGE_HUB_AGY_BIN");
-    return wrongPath ? needsSetup(wrongPath, updatedAt) : providerError(ANTIGRAVITY, error, SOURCE, updatedAt);
+    if (wrongPath) return needsSetup(wrongPath, updatedAt);
+    // What was used on this computer is known, whatever became of the question.
+    const failed = await withAntigravityLocalTokens(
+      { ...providerError(ANTIGRAVITY, error, SOURCE, updatedAt), sourceKind: "cli" }, env);
+    if (failed.state !== "auth_error" || !wasDiscovered(env, "USAGE_HUB_AGY_BIN")) return failed;
+    return {
+      ...cardWithoutLimits(ANTIGRAVITY, { ...failed, message: SIGN_IN }),
+      [EMPTY_LOCAL_READING]: failed.tokenEstimates.length === 0,
+      [LOOK_LESS_OFTEN]: true,
+    };
   }
 }

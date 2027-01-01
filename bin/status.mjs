@@ -266,6 +266,7 @@ function summarizeProvider(provider, now) {
   const name = sanitizeText(provider?.name) || id;
   const state =
     provider?.state === "ready" ||
+    provider?.state === "waiting" ||
     provider?.state === "needs_configuration" ||
     provider?.state === "auth_error" ||
     provider?.state === "error"
@@ -586,6 +587,7 @@ export function formatStatusReport(
 
     if (provider.state !== "ready") {
       const stateText =
+        provider.state === "waiting" ? "first reading" :
         provider.state === "needs_configuration"
           ? "needs setup"
           : provider.state === "auth_error"
@@ -594,7 +596,7 @@ export function formatStatusReport(
       rows.push({
         provider: provider.name,
         left: stateText,
-        leftColor: provider.state === "needs_configuration" ? "33" : "31",
+        leftColor: ["needs_configuration", "waiting"].includes(provider.state) ? "33" : "31",
         pace: "—",
         paceColor: null,
         reset: "—",

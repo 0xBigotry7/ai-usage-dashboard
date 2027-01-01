@@ -299,7 +299,7 @@ test("Grok Build 2.0 is asked through its usage command, per account", async (t)
   const tool = (usage, { code = -32601, exit = 0 } = {}) => writeFile(binary, `#!/usr/bin/env node
 const args = process.argv.slice(2).join(" ");
 require("node:fs").appendFileSync(${JSON.stringify(asked)}, args + "\\n");
-if (args === "usage --json") {
+if (args === "--no-auto-update usage --json") {
   ${usage}
   process.exitCode = ${exit};
 } else require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
@@ -343,5 +343,5 @@ if (args === "usage --json") {
   await writeFile(asked, "");
   await tool(print(reply()), { code: -32000 });
   assert.equal((await read()).state, "error");
-  assert.equal(await readFile(asked, "utf8"), "agent stdio\n");
+  assert.equal(await readFile(asked, "utf8"), "--no-auto-update agent stdio\n");
 });

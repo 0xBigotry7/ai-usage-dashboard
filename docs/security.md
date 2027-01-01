@@ -12,6 +12,34 @@ Provider credentials should never enter:
 
 These goals depend on keeping real values outside source-controlled files.
 
+## Automatic discovery
+
+On its own, the collector uses what the tools on this computer left in
+[a fixed list of places](configuration.md#automatic-discovery). It does not
+search the disk. These rules hold for everything it finds:
+
+- **Read only.** No file of a tool is written, and no sign-in is renewed. The
+  refresh endpoints are never called.
+- **One destination.** A token or key is sent over HTTPS to the vendor it
+  belongs to, to ask for the quota. It is not logged, stored, synced, shown on
+  a page, handed to another program or sent to the makers of BurnRings.
+- **Only the vendor's own program.** `agy` and `grok` are started only from a
+  place their vendor's installer uses, only once `agy` has been used and `grok`
+  signed in here, and only for their quota. Both are told not to update
+  themselves meanwhile. A program of the same name elsewhere is ignored. `agy`
+  keeps its sign-in in the Keychain, where BurnRings does not look: if nobody is
+  signed in, it says so itself and is asked less and less often.
+- **Claude is not asked.** Its figures come from a file Claude Code wrote for
+  itself. Asking could renew the sign-in you share with Claude Code, and its
+  terms restrict automated access, so that is left to you.
+- **Off means off.** A source switched off, **Passive**, **Local Only** and a
+  disabled query switch all stop it, and an update never turns them back on.
+  Neither do lost preferences: the [policy file](configuration.md#choose-network-access)
+  keeps a chosen restriction as well.
+
+`tests/zero-setup.test.mjs` starts a real collector on a computer with
+fabricated sign-ins and checks each of these rules.
+
 ## Credential handling
 
 - Codex: with `USAGE_HUB_CODEX_BIN` set, Codex reports its own rate limits.
@@ -24,7 +52,12 @@ These goals depend on keeping real values outside source-controlled files.
   `refresh_token_reused` and forces a fresh sign-in), and the CLI may keep
   its canonical tokens in the OS keyring rather than `auth.json`. Refreshing
   outside the CLI could therefore invalidate the user's real Codex session.
-- Claude Code: with `USAGE_HUB_CLAUDE_BIN` set, Claude Code fetches its own
+- Claude Code: by default no credential is read and Claude is not contacted. The
+  plan figures are the ones Claude Code [saved for itself](configuration.md#claude-saved-usage)
+  in `~/.claude.json`. That file also holds your account's details and project
+  paths. The collector uses the usage entry, the id of the account it belongs
+  to and the plan's name, and keeps and sends nothing else from it.
+  With `USAGE_HUB_CLAUDE_BIN` set, Claude Code fetches its own
   plan usage and the collector reads no credential. It is started in stream
   mode with one `get_usage` control request and no prompt, in safe mode with
   built-in tools disabled, strict MCP configuration, and session saving
@@ -42,6 +75,18 @@ These goals depend on keeping real values outside source-controlled files.
   `HOME`, `PATH`, the user name, `TMPDIR`, locale and proxy variables, plus
   the folder that holds its sign-in when one is set, so keys from the private
   env file never reach it.
+- Kimi Code: the CLI's access token is read from its credentials file, unless
+  you entered a key. It is sent only to the site it was made at, `kimi.com` or
+  `kimi.ai`, never modified, and left alone once it has expired. The request
+  carries this program's own name, `AI-Usage-Dashboard`, not that of Kimi's
+  program, and no device id. The limits of the last answer are kept in
+  `~/.usage-hub/kimi-last-reading.json`, mode `0600`, for the time after the
+  sign-in has run out. Of the account, or of the token where that does not name
+  one, the file holds only a one-way digest, so that another account is not
+  shown them.
+- OpenCode Go: the key is read from OpenCode's own database, or its older
+  `auth.json`, unless you entered one. It is sent only to `opencode.ai`. An
+  account sign-in in the same place is not used.
 - The readers that took a token from the Cursor desktop app were removed.
   Cursor stores that token encrypted, and the collector does not undo
   another product's protection.
@@ -90,11 +135,16 @@ with `USAGE_HUB_CODEX_LOG_ESTIMATE=off` when that access is undesirable.
 
 ## Network boundaries
 
-The Mac collector starts with local reads only. **Sync & Privacy** controls
+On a new Mac the app starts in **Local + Live Feeds**: from the first launch,
+before any question is put, it asks the vendors of the tools it finds for your
+quota, which a note on Overview says. It also asks GitHub whether a newer version
+is out, which **General** can turn off. Nothing is uploaded before you sign in, and
+the public reset feed and BurnBoard's downloads wait until you turn them on.
+**Sync & Privacy** controls
 public feeds, provider queries and the cloud service. Online modes allow
 queries by default. **Local Only** and per-source **Passive** block active
 quota queries. BurnRings checks recent local readings before falling back
-to configured tools in the default mode. It serializes its own Claude,
+to the tools it found or you configured in the default mode. It serializes its own Claude,
 Codex and Grok requests per profile and sends EOF before escalating to
 signals for a tool that will not exit. A vendor CLI can renew its own
 credentials. BurnRings cannot coordinate writes made by unrelated processes
@@ -109,7 +159,7 @@ tokens, quota readings and prepaid balances, even if BurnBoard history is off.
 The preview linked in the sign-in shows that first upload beforehand. The sync
 path reuses the primary local session counters. Local-only mode blocks uploads. Use an anonymous label. The operator can see the
 submitted counters and connection metadata. A standalone CLI without a Mac
-policy can use configured vendor endpoints. See [configuration](configuration.md).
+policy asks the same vendors. See [configuration](configuration.md).
 
 
 - The local collector listens on loopback unless `USAGE_HUB_HOST` says otherwise,
@@ -241,12 +291,14 @@ Three adapters can call endpoints observed in official clients:
 
 - Codex, without `USAGE_HUB_CODEX_BIN`:
   `https://chatgpt.com/backend-api/wham/usage`
-- Kimi Code: `https://api.kimi.com/coding/v1/usages`
+- Kimi Code: `https://api.kimi.com/coding/v1/usages`, or the same path at
+  `api.kimi.ai` for a sign-in made there
 - Claude Code, only with `USAGE_HUB_CLAUDE_OAUTH_USAGE=1` and no executable:
   `https://api.anthropic.com/api/oauth/usage`
 
 They are not documented as stable third-party APIs, and neither are the CLI
-requests behind Claude Code (`get_usage`, marked experimental) and Grok Build.
+requests behind Claude Code (`get_usage`, marked experimental) and Grok Build,
+or the entry in which Claude Code saves its usage.
 Authentication, response shapes, rate limits, or availability can change
 without notice. A provider error is a compatibility signal, not proof that an
 account has no quota.

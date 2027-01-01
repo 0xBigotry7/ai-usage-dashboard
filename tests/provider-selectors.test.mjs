@@ -217,7 +217,13 @@ test("remote readings keep their own freshness and never claim to be live", () =
 
 test("waiting for passive data is not a request to sign in or reconfigure", () => {
   const card = provider("codex", { state: "needs_configuration", sourceKind: "local_cache", windows: [] });
-  assert.equal(providerStateLabel(card, now), "Waiting for snapshot");
+  assert.equal(providerStateLabel(card, now), "No reading yet");
+  // The status line counts it as neither working nor broken.
+  assert.equal(healthSummary([provider("claude"), card], now).text, "1 live");
+  assert.equal(healthSummary([{ ...card, sourceKind: "cli" }], now).text, "1 unavailable");
+  // Nor may the headline say "live" while a slow tool is still being read.
+  assert.equal(healthSummary([provider("claude"), card], now).reading, false);
+  assert.equal(healthSummary([provider("claude"), { ...card, state: "waiting" }], now).reading, true);
   assert.equal(providerStateLabel({ ...card, sourceKind: "cli" }, now), "Needs setup");
 });
 

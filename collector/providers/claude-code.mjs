@@ -6,12 +6,14 @@ import {
   getClaudeCliUsage,
 } from "../claude-cli-usage.mjs";
 import {
+  claudeAccountFile,
   claudeOAuthUsageEnabled,
   getClaudeOAuthUsage,
   planLabelFromSubscription,
   readClaudePlanName,
 } from "../claude-oauth-usage.mjs";
 import { readClaudeQuota } from "../claude-quota.mjs";
+import { readClaudeSavedUsage } from "../claude-saved-usage.mjs";
 import {
   claudeProjectsDir,
   estimateClaudeSessionLogTokenEstimates,
@@ -41,6 +43,7 @@ const LOGS_SOURCE = "Local Claude Code session logs";
 const ENDPOINT_SOURCE = "Claude usage endpoint";
 const CLI_SOURCE = "Claude Code CLI";
 const STATUS_LINE_SOURCE = "Claude Code status line";
+const SAVED_SOURCE = "Usage saved by Claude Code";
 
 function baseProvider(identity, plan) {
   return {
@@ -140,6 +143,33 @@ export async function readClaudeStatusLine(env, now = Date.now()) {
   };
 }
 
+// Whether Claude Code has been used here at all: its logs or its own file.
+export function claudeFound(env = process.env) {
+  return existsSync(claudeProjectsDir(env)) || existsSync(claudeAccountFile(env));
+}
+
+// Everything about the plan that is already on this disk: what the status
+// line handed over and what Claude Code saved for itself. The newer one is
+// shown. Neither is mixed into the other, as they can be hours apart.
+export async function readClaudeLocal(env, now = Date.now()) {
+  const [line, saved] = await Promise.all([readClaudeStatusLine(env, now), readClaudeSavedUsage(env, now)]);
+  if (!saved) return line;
+  const own = {
+    ...baseProvider(CLAUDE, null),
+    state: "ready",
+    updatedAt: saved.fetchedAt,
+    windows: saved.windows,
+    source: SAVED_SOURCE,
+    sourceKind: "local_cache",
+    message: null,
+  };
+  const card = !saved.windows.length || (line && Date.parse(line.updatedAt) >= Date.parse(saved.fetchedAt)) ? line : own;
+  if (!card) return null;
+  const fable = saved.scoped.length
+    ? fableUsage({ ok: true, ...saved }, null, { source: SAVED_SOURCE, sourceKind: "local_cache" }) : null;
+  return fable?.state === "ready" ? { ...card, [FABLE_READING]: fable } : card;
+}
+
 export async function collectClaudeCodeUsage(env = process.env) {
   const quotaPath = env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
   const [oauth, snapshot] = await Promise.all([
@@ -229,7 +259,8 @@ export async function collectClaudeCodeUsage(env = process.env) {
 // Fable has its own weekly allowance inside the plan; it is reported only by
 // the account's plan usage, never by the status line.
 export function fableFromClaude(card) {
-  return card[FABLE_READING] ? [card[FABLE_READING]] : [];
+  const fable = card[FABLE_READING];
+  return fable ? [{ ...fable, plan: fable.plan ?? card.plan ?? null }] : [];
 }
 
 export async function collectClaudeFableUsage(env = process.env) {
@@ -237,10 +268,10 @@ export async function collectClaudeFableUsage(env = process.env) {
   return fableUsage(oauth, await claudePlanName(env, oauth));
 }
 
-function fableUsage(oauth, plan) {
+function fableUsage(oauth, plan, origin = accountSource(oauth)) {
   const base = {
     ...baseProvider(FABLE, plan),
-    ...accountSource(oauth),
+    ...origin,
     updatedAt: oauth?.fetchedAt ?? new Date().toISOString(),
   };
   if (!oauth) {

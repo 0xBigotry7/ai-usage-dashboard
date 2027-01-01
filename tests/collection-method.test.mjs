@@ -484,7 +484,7 @@ test("extra Kimi keys never inherit the main profile, and local changes bypass q
   t.mock.method(globalThis, "fetch", async (_, options) => {
     const headers = new Headers(options.headers);
     const key = headers.get("authorization");
-    requests.push([key, headers.get("x-msh-device-id")]);
+    requests.push([key, headers.has("x-msh-device-id")]);
     return key === "Bearer secondary" ? new Response("{}", { status: 429 })
       : Response.json({ usage: { used: 10, limit: 100 } });
   });
@@ -499,7 +499,8 @@ test("extra Kimi keys never inherit the main profile, and local changes bypass q
   await collect();
   await save(5000, 35);
   assert.equal((await collect())[1].windows[0].usedPercent, 35);
-  assert.deepEqual(requests.sort(), [["Bearer primary", "primary-device"], ["Bearer secondary", null]]);
+  // Neither key passes for the CLI on this computer.
+  assert.deepEqual(requests.sort(), [["Bearer primary", false], ["Bearer secondary", false]]);
 });
 
 test("turning a source off during the local read cancels its pending fallback", async t => {

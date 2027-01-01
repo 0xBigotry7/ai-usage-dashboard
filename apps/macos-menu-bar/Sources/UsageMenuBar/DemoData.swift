@@ -5,9 +5,11 @@ import Foundation
 // it, so it has one card for each shape a card can take.
 //
 // `state` picks another set, for the layouts the usual one cannot show:
-// "empty" is a first run with no source; "trouble" has a stale reading, a
-// rejected sign-in, a source awaiting setup and a limit used up; "full" has
-// three accounts, long names, every token layer and three balances.
+// "empty" is a first run with no source; "first" is the first seconds of one;
+// "unopened" has tools that only have to be opened once and "old" what they
+// said a while ago; "trouble" has a stale reading, a rejected sign-in, a source
+// awaiting setup and a limit used up; "full" has three accounts, long names,
+// every token layer and three balances.
 //
 // `linked` adds the cards another Mac sends through Cloud Sync.
 //
@@ -137,6 +139,57 @@ func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -
     switch state {
     case "empty":
         providers = []
+    case "first":
+        // The first seconds after the first start: two tools still being read.
+        providers = providers.map { provider in
+            guard ["antigravity", "codex"].contains(provider["id"] as? String) else { return provider }
+            var provider = provider
+            for key in ["gauge", "balance", "tokenUsage", "tokenEstimates", "plan", "updatedAt"] { provider[key] = nil }
+            provider["state"] = "waiting"
+            provider["sourceKind"] = "first_reading"
+            provider["windows"] = [Any]()
+            provider["message"] = "Taking the first reading…"
+            return provider
+        }
+    case "unopened", "old":
+        providers.removeAll { $0["id"] as? String == "claude--demo" }
+        providers = providers.map { provider in
+            var provider = provider
+            // Tokens are counted from the logs, whoever is signed in.
+            func withoutLimits(_ message: String) {
+                let counted = provider["tokenUsage"] != nil
+                for key in ["gauge", "plan"] { provider[key] = nil }
+                provider["windows"] = [Any]()
+                provider["state"] = counted ? "ready" : "needs_configuration"
+                provider["sourceKind"] = counted ? "session_logs" : "local_cache"
+                provider["message"] = message
+            }
+            func lastRead(hoursAgo hours: Double, _ message: String) {
+                provider["sourceKind"] = "local_cache"
+                provider["updatedAt"] = iso.string(from: now.addingTimeInterval(-hours * 3_600))
+                provider["message"] = message
+            }
+            switch provider["id"] as? String {
+            case "claude":
+                provider["name"] = "Claude Code"
+                provider["accountNumber"] = nil
+                if state == "old" {
+                    lastRead(hoursAgo: 76, "Open /usage in Claude Code to update.")
+                } else {
+                    withoutLimits("Open /usage once in Claude Code and the remaining quota appears here. BurnRings never asks Claude by itself.")
+                }
+            case "kimi" where state == "old":
+                lastRead(hoursAgo: 5, "Open Kimi Code again to update.")
+            case "kimi":
+                withoutLimits("Open Kimi Code once and the remaining quota appears here.")
+            case "antigravity" where state == "unopened":
+                provider["tokenUsage"] = tokens("session_logs", 640_000)
+                withoutLimits("Open agy once and sign in, and the remaining quota appears here.")
+            default:
+                break
+            }
+            return provider
+        }
     case "trouble":
         providers = providers.map { provider in
             var provider = provider
@@ -146,7 +199,7 @@ func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -
                 provider["message"] = "No newer account reading. Showing the last local snapshot."
             case "kimi":
                 provider["state"] = "auth_error"
-                provider["message"] = "Kimi Code credential is unavailable. Configure a long-lived KIMI_CODE_API_KEY."
+                provider["message"] = "Kimi did not accept the saved sign-in. Open Kimi Code once to renew it."
             case "claude--demo":
                 provider["state"] = "needs_configuration"
                 provider["message"] = "Waiting for a local quota reading. Active queries are off."

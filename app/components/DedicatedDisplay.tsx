@@ -188,6 +188,7 @@ export function DedicatedDisplay({
   }
 
   const health = healthSummary(displayProviders, now);
+  const liveCount = health.live + health.remote;
   const problem = failure ? describeLoadFailure(failure, hosted) : null;
   // With a failed load, the tiles show the snapshot from before it.
   const unreachable = Boolean(failure) && Boolean(data);
@@ -236,14 +237,20 @@ export function DedicatedDisplay({
               {problem
                 ? problem.title
                 : !data?.generatedAt
-                  ? hosted
-                    ? "Waiting for data"
-                    : "Waiting for collector"
+                  ? displayProviders.length
+                    ? "Taking the first readings…"
+                    : hosted
+                      ? "Waiting for data"
+                      : "Waiting for collector"
                   : !displayProviders.length
                     ? "Nothing to show"
                     : health.stale || health.unavailable
                       ? health.text
-                      : `${displayProviders.length} ${displayProviders.length === 1 ? "source" : "sources"} live`}
+                      : health.reading
+                        ? "Taking the first readings…"
+                        : liveCount
+                          ? `${liveCount} ${liveCount === 1 ? "source" : "sources"} live`
+                          : "No reading yet"}
             </small>
           </div>
         </div>
@@ -339,7 +346,9 @@ export function DedicatedDisplay({
             ? `${hosted ? "Last upload" : "Collector checked"} ${formatAge(data.generatedAt, now)}`
             : hosted
               ? "Waiting for the first upload"
-              : "Connecting to local collector"}
+              : data
+                ? "Connected to local collector"
+                : "Connecting to local collector"}
         </span>
         {pageCount > 1 ? (
           <div

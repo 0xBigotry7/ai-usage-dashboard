@@ -50,6 +50,140 @@ final class OnboardingAndInspectorTests: XCTestCase {
         XCTAssertEqual(feedStates, [false, true, true])
     }
 
+    func testTheFirstStartAsksNothingAndKeepsEarlierChoices() {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let policy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: defaults, policy: policy))
+        XCTAssertEqual(PrivacyNetworkMode.stored(in: defaults), .localAndFeeds)
+        XCTAssertTrue(defaults.bool(forKey: PrivacyNetworkMode.automaticStartKey))
+        XCTAssertTrue(NetworkConsent(.localAndFeeds, vendors: NetworkConsent.vendorQueries(in: defaults)).vendors)
+        XCTAssertFalse(defaults.bool(forKey: PrivacyNetworkMode.publicResetFeedKey), "nobody agreed to the public feed")
+        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: defaults, policy: policy), "only once")
+
+        // Every earlier choice stays: Local Only, provider queries off, BurnBoard hidden.
+        let (chosen, other) = freshDefaults()
+        defer { chosen.removePersistentDomain(forName: other) }
+        PrivacyNetworkMode.localOnly.apply(to: chosen) { _ in }
+        XCTAssertFalse(PrivacyNetworkMode.startAutomatically(in: chosen, policy: policy))
+        XCTAssertEqual(PrivacyNetworkMode.stored(in: chosen), .localOnly)
+        XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.automaticStartKey))
+        chosen.removePersistentDomain(forName: other)
+        chosen.set(false, forKey: NetworkConsent.vendorKey)
+        chosen.set(false, forKey: PrivacyNetworkMode.leagueFeatureKey)
+        XCTAssertTrue(PrivacyNetworkMode.startAutomatically(in: chosen, policy: policy))
+        XCTAssertFalse(NetworkConsent(.localAndFeeds, vendors: NetworkConsent.vendorQueries(in: chosen)).vendors)
+        XCTAssertFalse(chosen.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+    }
+
+    func testWhoHasNoToolIsNotToldToSwitchOnWhatIsOn() {
+        let signIn = tr("Sign in to an AI tool such as Codex or Kimi Code, and its ring appears here.")
+        let turnOn = tr("Turn on a source on the Sources page")
+        XCTAssertEqual(nothingToShowHint([:], asksVendors: true), signIn)
+        XCTAssertEqual(nothingToShowHint(["codex": ConnectionChoice()], asksVendors: true), signIn)
+        var off = ConnectionChoice()
+        off.mode = "off"
+        XCTAssertEqual(nothingToShowHint(["codex": off], asksVendors: true), turnOn)
+        XCTAssertEqual(nothingToShowHint([:], asksVendors: false), turnOn)
+    }
+
+    func testTheNoteOfTheFirstStartIsThereOnlyWhileItIsTrue() throws {
+        func claude(_ kind: String, state: String = "ready") throws -> UsageProvider {
+            try JSONDecoder().decode(UsageProvider.self, from: Data("""
+            {"id":"claude","name":"Claude Code","shortName":"CC","accent":"#888888","state":"\(state)",
+             "updatedAt":"2027-01-01T00:00:00Z","sourceKind":"\(kind)","windows":[]}
+            """.utf8))
+        }
+        func due(started: Bool = true, mode: PrivacyNetworkMode = .localAndFeeds, asksVendors: Bool = true,
+                 signedIn: Bool = false, claude kind: String = "local_cache", state: String = "ready") throws -> Bool {
+            AutomaticStartBanner.isDue(started: started, mode: mode, asksVendors: asksVendors,
+                                       signedIn: signedIn, sources: [try claude(kind, state: state)])
+        }
+        XCTAssertTrue(try due())
+        XCTAssertFalse(try due(started: false), "dismissed, or a mode was chosen")
+        XCTAssertFalse(try due(signedIn: true), "usage is uploaded")
+        XCTAssertFalse(try due(mode: .cloudSync), "a sign-in is under way or done")
+        XCTAssertFalse(try due(mode: .localOnly))
+        XCTAssertFalse(try due(asksVendors: false), "no vendor is asked")
+        for kind in ["cli", "oauth_usage"] { XCTAssertFalse(try due(claude: kind), "Claude is asked") }
+        for state in ["error", "auth_error", "needs_configuration"] {
+            XCTAssertFalse(try due(claude: "session_logs", state: state), "Claude was asked and the question failed")
+        }
+        XCTAssertTrue(try due(claude: "status_line"))
+        XCTAssertTrue(try due(claude: "session_logs"))
+        XCTAssertTrue(try due(claude: "first_reading", state: "waiting"))
+        XCTAssertTrue(try due(claude: "local_cache", state: "needs_configuration"))
+    }
+
+    func testLostPreferencesPutNoMacOnlineThatWasKeptOff() throws {
+        let policy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: policy) }
+        func start() -> (automatic: Bool, mode: PrivacyNetworkMode?, vendors: Bool, board: Bool) {
+            let (defaults, suite) = freshDefaults()
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let automatic = PrivacyNetworkMode.startAutomatically(in: defaults, policy: policy)
+            return (automatic, PrivacyNetworkMode.stored(in: defaults), NetworkConsent.vendorQueries(in: defaults),
+                    defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey))
+        }
+
+        // 1.4.1 wrote this before it had asked, so it is nobody's choice.
+        try Data(#"{"version":1,"mode":"localOnly","vendors":false}"#.utf8).write(to: policy)
+        XCTAssertTrue(start().automatic)
+        XCTAssertEqual(start().mode, .localAndFeeds)
+
+        try NetworkConsent(.localOnly, vendors: true).save(to: policy)
+        XCTAssertFalse(start().automatic)
+        XCTAssertEqual(start().mode, .localOnly)
+        XCTAssertFalse(start().board)
+
+        try NetworkConsent(.cloudSync, vendors: false).save(to: policy)
+        XCTAssertEqual(start().mode, .localAndFeeds, "a permission is not brought back")
+        XCTAssertFalse(start().vendors)
+
+        try NetworkConsent(.cloudSync, vendors: true).save(to: policy)
+        XCTAssertTrue(start().vendors)
+    }
+
+    func testAFirstReadingIsNoFault() throws {
+        let card = try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
+        {"id":"grok","name":"Grok Build","shortName":"GR","accent":"#888888","state":"waiting","updatedAt":null,
+         "sourceKind":"first_reading","windows":[],"message":"Taking the first reading…"}
+        """#.utf8))
+        XCTAssertTrue(card.isAwaited)
+        XCTAssertTrue(card.isDegraded, "it has no figures to use")
+        XCTAssertFalse(card.needsAttention)
+        XCTAssertEqual(card.awaitedText, tr("Reading…"))
+        XCTAssertEqual(providerHealthColor(card), .secondary)
+        XCTAssertFalse(try XCTUnwrap(menuBarSummary([card])).contains(tr("Unavailable")))
+        for (language, table) in [("zh-Hans", simplifiedChineseWords), ("ar", arabicWords)] {
+            XCTAssertNotNil(table[try XCTUnwrap(card.message)], language)
+        }
+    }
+
+    // Kimi Code after its short sign-in ran out, before any reading was kept.
+    func testAToolThatOnlyHasToBeOpenedIsNoFault() throws {
+        func card(_ kind: String) throws -> UsageProvider {
+            try JSONDecoder().decode(UsageProvider.self, from: Data("""
+            {"id":"kimi","name":"Kimi Code","shortName":"KM","accent":"#888888","state":"needs_configuration",
+             "updatedAt":"2027-01-01T00:00:00Z","sourceKind":"\(kind)","windows":[],
+             "message":"Open Kimi Code once and the remaining quota appears here."}
+            """.utf8))
+        }
+        let calm = try card("local_cache")
+        XCTAssertTrue(calm.isAwaited)
+        XCTAssertFalse(calm.isFirstReading)
+        XCTAssertFalse(calm.needsAttention)
+        XCTAssertEqual(calm.awaitedText, tr("No reading yet"))
+        XCTAssertEqual(providerHealthColor(calm), .secondary)
+        XCTAssertFalse(try XCTUnwrap(menuBarSummary([calm])).contains(tr("Unavailable")))
+        // The same state with something to repair is one.
+        let broken = try card("cli_session")
+        XCTAssertFalse(broken.isAwaited)
+        XCTAssertTrue(broken.needsAttention)
+        XCTAssertEqual(providerHealthColor(broken), .red)
+    }
+
     func testDemoPlaceSupportsOnboardingAndInspectorPages() {
         let onboarding = DemoPlace("onboarding", plans: ["claude"], prepaid: ["deepseek"])
         XCTAssertEqual(onboarding?.page, .onboarding)

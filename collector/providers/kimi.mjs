@@ -1,10 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { decodeJwtPayload } from "../jwt.mjs";
 import {
+  cardWithoutLimits,
   durationToWindow,
   expectAnswer,
   HUB_VERSION,
+  NOT_ASKED,
   numberOrNull,
   providerError,
   readJson,
@@ -29,11 +34,23 @@ const KIMI = {
   name: "Kimi Code",
   shortName: "KM",
   accent: "#b7c8ff",
-  authMessage:
-    "Kimi Code credential is unavailable. Configure a long-lived KIMI_CODE_API_KEY.",
 };
 
+const NOT_SIGNED_IN = "Kimi Code is not signed in. Open it and sign in with /login, or enter a Kimi Code API key.";
+const SIGN_IN_REFUSED = "Kimi did not accept the saved sign-in. Open Kimi Code once to renew it.";
+const KEY_REFUSED = "Kimi Code API key is not usable. Check KIMI_CODE_API_KEY.";
+const OPEN_ONCE = "Open Kimi Code once and the remaining quota appears here.";
+const OLD_FIGURES = "Open Kimi Code again to update.";
+
 const DEFAULT_BASE_URL = "https://api.kimi.com";
+
+// Kimi Code keeps a file per site it is signed in to. The second is named after
+// a digest of auth.kimi.ai and api.kimi.ai (resolveKimiCodeOAuthKey in its
+// source). A sign-in for any other pair of addresses is not looked for.
+const SIGN_INS = [
+  { site: "kimi.com", base: DEFAULT_BASE_URL, file: "kimi-code.json" },
+  { site: "kimi.ai", base: "https://api.kimi.ai", file: "kimi-code-env-0e4f99c69cc27850.json" },
+];
 
 const SECONDS_BY_TIME_UNIT = new Map([
   ["SECOND", 1],
@@ -174,46 +191,74 @@ export function normalizeKimiUsage(
     updatedAt,
     windows: uniqueWindows,
     balance: null,
-    message:
-      sourceKind === "cli_session"
-        ? "Using the Kimi CLI's short-lived session; switches automatically once a long-lived API key is configured."
-        : null,
+    message: null,
   };
 }
 
-// Used only while the CLI's own token is still good, with a minute to spare.
-// The CLI renews it; the collector never does, or the two would end each
-// other's session.
-async function readCliCredential(env) {
-  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code");
-  try {
-    const credential = await readJson(
-      join(kimiHome, "credentials", "kimi-code.json"),
-    );
-    const token = typeof credential?.access_token === "string"
-      ? credential.access_token.trim()
-      : "";
-    const rawExpiry = Number(credential?.expires_at);
-    const expiresAt = rawExpiry >= 10_000_000_000 ? rawExpiry / 1000 : rawExpiry;
-    if (
-      !token ||
-      !isSafeHeaderValue(token) ||
-      !Number.isFinite(expiresAt) ||
-      expiresAt <= Date.now() / 1000 + 60
-    ) {
-      return null;
+const signInPath = (env, { file }) =>
+  join(env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code"), "credentials", file);
+
+// Only whether a sign-in is there, not what it is worth.
+export const hasKimiSignIn = (env) => SIGN_INS.some((entry) => existsSync(signInPath(env, entry)));
+
+// Kimi Code signs in for a short time, often 15 minutes, and renews that while
+// it is open. The collector never does, or the two would end each other's
+// session. So a sign-in is good, with a minute to spare, or it has run out and
+// Kimi Code only has to be opened, or it is void: Kimi Code empties the token
+// once Kimi has taken it back. The best one is first, then the newest.
+async function readSignIns(env, now) {
+  const found = await Promise.all(SIGN_INS.map(async (entry) => {
+    try {
+      const saved = await readJson(signInPath(env, entry));
+      const token = typeof saved?.access_token === "string" ? saved.access_token.trim() : "";
+      const expiry = Number(saved?.expires_at) || 0;
+      const expiresAt = expiry >= 10_000_000_000 ? expiry : expiry * 1000;
+      const state = !isSafeHeaderValue(token) ? "void" : expiresAt > now + 60_000 ? "good" : "expired";
+      return [{ ...entry, token, expiresAt, state }];
+    } catch {
+      return [];
     }
-    return token;
+  }));
+  const order = ["good", "expired", "void"];
+  return found.flat().sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || b.expiresAt - a.expiresAt);
+}
+
+// The figures of the last answer, for the time when the sign-in has run out. Of
+// the account only a digest is kept, so that another one is not shown them. Where
+// the token does not name its user, only that same token is known to be theirs.
+function lastReadingPath(env) {
+  const folder = env.USAGE_HUB_DATA_DIR?.trim() || (env.HOME && join(env.HOME, ".usage-hub"));
+  return folder ? join(folder, "kimi-last-reading.json") : null;
+}
+
+function accountDigest({ site, token }) {
+  const user = decodeJwtPayload(token)?.user_id ?? { token };
+  return createHash("sha256").update(JSON.stringify([site, user])).digest("hex").slice(0, 16);
+}
+
+async function keepReading(env, signIn, { updatedAt, windows }) {
+  const path = lastReadingPath(env);
+  if (!path || !windows.length) return;
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await writeFile(temp, JSON.stringify({ version: 1, account: accountDigest(signIn), updatedAt, windows }), { flag: "wx", mode: 0o600 });
+    await rename(temp, path);
   } catch {
-    return null;
+    // The next answer is kept instead.
+    await rm(temp, { force: true }).catch(() => {});
   }
 }
 
-async function readDeviceId(env) {
-  const kimiHome = env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code");
+async function lastReading(env, signIn, now) {
   try {
-    const id = (await readFile(join(kimiHome, "device_id"), "utf8")).trim();
-    return isSafeHeaderValue(id, { maxLength: 128 }) ? id : null;
+    const saved = await readJson(lastReadingPath(env));
+    const readAt = Date.parse(saved.updatedAt);
+    if (saved.version !== 1 || saved.account !== accountDigest(signIn) || !(readAt <= now)) return null;
+    // A limit that has started over since says nothing about now.
+    const windows = saved.windows.filter((window) => Number.isFinite(window?.usedPercent) &&
+      now < (window.resetsAt ? Date.parse(window.resetsAt) : readAt + window.durationSeconds * 1000));
+    return windows.length ? { updatedAt: new Date(readAt).toISOString(), windows, old: now - readAt > 10 * 60_000 } : null;
   } catch {
     return null;
   }
@@ -258,73 +303,101 @@ function usageEndpoint(rawBase) {
   return new URL(`${base.origin}${path}${"/coding/v1/usages".slice(rest.length)}`);
 }
 
-export async function collectKimiUsage(env = process.env, { extraAccount = false } = {}) {
-  const updatedAt = new Date().toISOString();
+// A setting only the user can mend, so it is not retried.
+function wrongSetting(message, source, updatedAt) {
+  return {
+    ...providerError(KIMI, new Error(message), source, updatedAt),
+    state: "needs_configuration",
+    retryable: false,
+    tokenUsage: null,
+    tokenEstimates: [],
+  };
+}
+
+export async function collectKimiUsage(env = process.env, { extraAccount = false, now = Date.now() } = {}) {
+  const updatedAt = new Date(now).toISOString();
   const apiKey = env.KIMI_CODE_API_KEY?.trim();
   if (apiKey && !isSafeHeaderValue(apiKey)) {
-    return {
-      ...providerError(
-        KIMI,
-        new Error("KIMI_CODE_API_KEY contains invalid characters. Re-copy the key without spaces or line breaks."),
-        "Kimi Code API Key",
-        updatedAt,
-      ),
-      state: "needs_configuration",
-      retryable: false,
-      tokenUsage: null,
-      tokenEstimates: [],
-    };
+    return wrongSetting("KIMI_CODE_API_KEY contains invalid characters. Re-copy the key without spaces or line breaks.",
+      "Kimi Code API Key", updatedAt);
   }
-  // Additional keys have no CLI profile of their own. Never borrow the
-  // default profile's sign-in, device identifier or session totals.
-  const cliToken = apiKey || extraAccount ? null : await readCliCredential(env);
-  const token = apiKey || cliToken;
   const source = apiKey ? "Kimi Code API Key" : "Kimi CLI temporary session";
   const sourceKind = apiKey ? "api_key" : "cli_session";
-
-  if (!token) {
-    const error = new Error("Missing long-lived Kimi Code API key");
-    error.status = 401;
-    const result = providerError(
-      KIMI,
-      error,
-      "Waiting for Kimi Code API Key",
-      updatedAt,
-    );
-    result.state = "needs_configuration";
-    result.tokenUsage = null;
-    return result;
+  // What was used on this computer is known, whatever becomes of the question.
+  // Additional keys have no CLI profile of their own: never lend them the
+  // default profile's sign-in or session totals.
+  const logs = (windows) => extraAccount ? [] : readKimiLocalLogEstimates(env, windows);
+  async function refused(state, message) {
+    const tokenEstimates = await logs();
+    return {
+      ...providerError({ ...KIMI, authMessage: message }, Object.assign(new Error(message), { status: 401 }), source, updatedAt),
+      state,
+      tokenUsage: preferredLocalTokenUsage(tokenEstimates),
+      tokenEstimates,
+    };
   }
 
+  let signIns = apiKey || extraAccount ? [] : await readSignIns(env, now);
+  if (!apiKey && !signIns.length) return refused("needs_configuration", extraAccount ? KEY_REFUSED : NOT_SIGNED_IN);
+
+  const ownBase = env.KIMI_CODE_BASE_URL?.trim();
   let endpoint;
   try {
-    endpoint = usageEndpoint(env.KIMI_CODE_BASE_URL?.trim() || DEFAULT_BASE_URL);
+    endpoint = usageEndpoint(ownBase || DEFAULT_BASE_URL);
   } catch {
-    // Only the user can mend the setting, so this is not retried.
+    return wrongSetting("KIMI_CODE_BASE_URL must be an HTTPS address without a user name, query or fragment, such as https://api.kimi.com.",
+      source, updatedAt);
+  }
+
+  // Kimi Code's own sign-in goes to the site it was made at and nowhere else.
+  // Another address, such as a gateway, needs a key that was made for it.
+  if (!apiKey && ownBase) {
+    const site = /(?:^|\.)(kimi\.(?:com|ai))$/.exec(endpoint.hostname)?.[1];
+    if (!site) {
+      return wrongSetting("KIMI_CODE_BASE_URL is not a Kimi address, so the Kimi CLI sign-in is not sent there. Set KIMI_CODE_API_KEY to use it.",
+        source, updatedAt);
+    }
+    signIns = signIns.filter((entry) => entry.site === site);
+    if (!signIns.length) return refused("needs_configuration", NOT_SIGNED_IN);
+  }
+
+  const [signIn] = signIns;
+  if (signIn && !ownBase) endpoint = usageEndpoint(signIn.base);
+  if (signIn?.state === "void") return refused("auth_error", NOT_SIGNED_IN);
+  if (signIn?.state === "expired") {
+    const last = await lastReading(env, signIn, now);
+    if (last) {
+      const card = {
+        ...KIMI,
+        state: "ready",
+        plan: "Kimi Code",
+        source: "Local usage snapshot",
+        sourceKind: "local_cache",
+        host: hostname(),
+        updatedAt: last.updatedAt,
+        windows: last.windows,
+        balance: null,
+        message: last.old ? OLD_FIGURES : null,
+      };
+      return { ...withQuotaEstimate(card, env, await logs(last.windows)), [NOT_ASKED]: true };
+    }
+    const tokenEstimates = await logs();
     return {
-      ...providerError(
-        KIMI,
-        new Error("KIMI_CODE_BASE_URL must be an HTTPS address without a user name, query or fragment, such as https://api.kimi.com."),
-        source,
-        updatedAt,
-      ),
-      state: "needs_configuration",
-      retryable: false,
-      tokenUsage: null,
-      tokenEstimates: [],
+      ...cardWithoutLimits(KIMI, {
+        message: OPEN_ONCE, updatedAt, tokenUsage: preferredLocalTokenUsage(tokenEstimates), tokenEstimates,
+      }),
+      [NOT_ASKED]: true,
     };
   }
 
   try {
-    const deviceId = extraAccount ? null : await readDeviceId(env);
-
+    // Kimi's rules ask every client to say who it is, so nothing here claims to
+    // be Kimi's own program or passes on the device it is known by.
     const payload = await fetchProviderJson(endpoint, {
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${apiKey || signIn.token}`,
         Accept: "application/json",
         "User-Agent": `AI-Usage-Dashboard/${HUB_VERSION}`,
-        "X-Msh-Platform": "kimi_code_cli",
-        ...(deviceId ? { "X-Msh-Device-Id": deviceId } : {}),
       },
     });
     const provider = normalizeKimiUsage(payload, {
@@ -332,12 +405,12 @@ export async function collectKimiUsage(env = process.env, { extraAccount = false
       source,
       sourceKind,
     });
-    const logEstimates = extraAccount ? [] : await readKimiLocalLogEstimates(env, provider.windows);
-    return withQuotaEstimate(provider, env, logEstimates);
+    if (signIn) await keepReading(env, signIn, provider);
+    return withQuotaEstimate(provider, env, await logs(provider.windows));
   } catch (error) {
-    const logEstimates = extraAccount ? [] : await readKimiLocalLogEstimates(env);
+    const logEstimates = await logs();
     return withRetryAfter({
-      ...providerError(KIMI, error, source, updatedAt),
+      ...providerError({ ...KIMI, authMessage: apiKey ? KEY_REFUSED : SIGN_IN_REFUSED }, error, source, updatedAt),
       tokenUsage: preferredLocalTokenUsage(logEstimates),
       tokenEstimates: logEstimates,
     }, error);

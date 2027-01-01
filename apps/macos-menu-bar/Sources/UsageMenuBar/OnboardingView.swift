@@ -120,6 +120,33 @@ enum PrivacyNetworkMode: String, CaseIterable, Identifiable, Sendable {
         return PrivacyNetworkMode(rawValue: raw)
     }
 
+    static let automaticStartKey = "onboarding.automaticStart.v1"
+
+    // Rings come before questions: a Mac on which nothing was ever chosen
+    // starts with provider queries, and Overview says so until that is
+    // dismissed. The public reset feed is nobody's ring, so it stays off until
+    // it is switched on. An earlier choice, Local Only included, is kept. Lost
+    // preferences don't undo one: the collector's own file still has it.
+    @discardableResult
+    static func startAutomatically(in defaults: UserDefaults = .standard, policy: URL) -> Bool {
+        guard defaults.string(forKey: storageKey)?.isEmpty != false else { return false }
+        switch NetworkConsent.restricted(in: policy) {
+        case .localOnly:
+            defaults.set(PrivacyNetworkMode.localOnly.rawValue, forKey: storageKey)
+            for key in [leagueFeatureKey, publicResetFeedKey] { defaults.set(false, forKey: key) }
+            return false
+        case .localAndFeeds, .cloudSync:
+            defaults.set(false, forKey: NetworkConsent.vendorKey)
+        case nil:
+            break
+        }
+        defaults.set(PrivacyNetworkMode.localAndFeeds.rawValue, forKey: storageKey)
+        // Shows the page. BurnBoard asks before it downloads anything.
+        if defaults.object(forKey: leagueFeatureKey) == nil { defaults.set(true, forKey: leagueFeatureKey) }
+        defaults.set(true, forKey: automaticStartKey)
+        return true
+    }
+
     static func needsOnboarding(storedRaw: String, isDemo: Bool) -> Bool {
         !isDemo && PrivacyNetworkMode(rawValue: storedRaw) == nil
     }
@@ -486,6 +513,64 @@ struct OnboardingView: View {
             .keyboardShortcut(.defaultAction)
         }
         .padding(.top, 2)
+    }
+}
+
+// Shown on Overview after the first start: what is read without having been
+// set up, and where to change it.
+struct AutomaticStartBanner: View {
+    let openSettings: () -> Void
+    let openSources: () -> Void
+    let dismiss: () -> Void
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    // Only while every sentence in it is true: vendors are asked, Claude is
+    // not, and nobody is signed in to sync.
+    static func isDue(started: Bool, mode: PrivacyNetworkMode, asksVendors: Bool, signedIn: Bool, sources: [UsageProvider]) -> Bool {
+        started && mode == .localAndFeeds && asksVendors && !signedIn
+            && !sources.contains { $0.id.hasPrefix("claude") && asked($0) }
+    }
+
+    // A question that failed leaves its error on the card of the local logs.
+    // What is only read from this Mac is there or still awaited.
+    private static func asked(_ claude: UsageProvider) -> Bool {
+        ["cli", "oauth_usage"].contains(claude.sourceKind) || (claude.state != "ready" && !claude.isAwaited)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: PrivacyNetworkMode.localAndFeeds.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(PageTint.history)
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Your quotas are read automatically"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(tr("BurnRings uses the tools already signed in on this Mac and asks each vendor only for your quota. Claude is not asked. No usage is uploaded. Switch any of them off in Sources."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(tr("Sources"), action: openSources).controlSize(.small)
+            Button(tr("Compare modes…"), action: openSettings).controlSize(.small)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("Dismiss"))
+            .accessibilityLabel(tr("Dismiss"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
+        .overlay(GlassSheen(cornerRadius: 14))
     }
 }
 

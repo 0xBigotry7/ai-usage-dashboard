@@ -1,7 +1,8 @@
 # Architecture
 
 BurnRings separates collection, normalization, storage, and display.
-Provider credentials stay with the process that owns them.
+The collector reads a provider's credentials where they are kept and sends them
+to that provider alone. No other part of BurnRings receives them.
 
 ```mermaid
 flowchart LR
@@ -80,8 +81,13 @@ its plan's card and its own source is marked `mergedInto`.
 ### Permissions and data flow
 
 `NetworkConsent.swift` writes the effective Mac mode and vendor permission to a
-separate file before reflecting the change in settings. With no preference,
-online modes allow configured queries and Local Only blocks them. The default
+separate file before reflecting the change in settings. A Mac on which no mode
+was ever chosen starts in Local + Live Feeds (`PrivacyNetworkMode.startAutomatically`),
+unless that file holds a restriction marked `chosen`.
+With no preference, online modes allow queries and Local Only blocks them.
+`discovery.mjs` fills in the programs and the key that were found in the
+vendors' usual places, for the server's own rounds only and not while queries
+are blocked. The headless agent does not use it. The default
 quota path checks fresh local readings first. `cli-process.mjs` coordinates
 in-flight reads per physical profile, shares identical invocations and hands
 off the profile after the child process exits. `network-policy.mjs`

@@ -143,13 +143,23 @@ final class WindowPagesTests: XCTestCase {
             XCTAssertFalse(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: "cli")), id)
             XCTAssertEqual(try text(id, "cli"), limitsOnly, id)
         }
-        // These readings may never have looked at this Mac's logs.
         for id in ["claude", "kimi", "antigravity", "grok"] {
-            for kind in ["status_line", "local_cache", "remote_snapshot"] {
-                XCTAssertFalse(countsTokensFromLocalLogs(try withoutTokens(id, name: "It", sourceKind: kind)), "\(id)/\(kind)")
-                XCTAssertEqual(try text(id, kind), limitsOnly, "\(id)/\(kind)")
-            }
+            // The logs are read beside a saved reading too, which is all
+            // Claude Code has by default.
+            for kind in ["status_line", "local_cache"] { XCTAssertEqual(try text(id, kind), noLogs, "\(id)/\(kind)") }
+            // The logs behind this one are on the other computer.
+            XCTAssertEqual(try text(id, "remote_snapshot"), limitsOnly, id)
         }
+    }
+
+    // While a source is read for the first time, nothing is known about its logs.
+    func testAFirstReadingIsNotYetBlamedOnTheLogs() throws {
+        let card = try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
+        {"id":"codex","name":"OpenAI Codex","shortName":"CX","accent":"#888888","state":"waiting","updatedAt":null,
+         "sourceKind":"first_reading","windows":[],"message":"Taking the first reading…"}
+        """#.utf8))
+        XCTAssertEqual(noTokensText(card), tr("Taking the first reading…"))
+        XCTAssertNil(tokenTableNote(plans: [card], prepaid: []))
     }
 
     // The OpenCode card is away, not unconfigured, while its Go plan has all the tokens.

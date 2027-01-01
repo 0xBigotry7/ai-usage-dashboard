@@ -13,6 +13,19 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- Rings appear after the first launch with nothing set up. The collector finds
+  `agy`, `grok` and the Go key OpenCode saved in their vendors' usual places, as
+  it already did for the sign-ins of Codex and Kimi Code. It only reads, never
+  renews a sign-in, and sends a token to its own vendor alone. See
+  [automatic discovery](docs/configuration.md#automatic-discovery).
+- The Claude Code card shows the plan's limits without asking Claude: it reads
+  the figures Claude Code saved for its own `/usage`. Open `/usage` there once if
+  the ring is missing or old. Asking Claude directly stays a choice.
+- The Kimi Code card keeps its last figures, with their time, once the short
+  sign-in of Kimi Code has run out, and says that opening Kimi Code updates them.
+  A sign-in made at kimi.ai is read too, and sent to kimi.ai only.
+- A source without a reading yet has a card with an empty ring. It says whether
+  the first reading is under way or a tool has to be opened once.
 - A second or third Claude Code, Codex or Grok account can be added in the Mac
   app: **Add source** lists them under **Another account**, and a source's
   details have **Add account…**. The app gives the account a folder and shows
@@ -65,6 +78,23 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
+- The Mac app no longer asks for a network mode before it shows anything. A new
+  Mac starts in **Local + Live Feeds** with provider queries allowed, and
+  Overview says so. **Reset news and forecasts** stays off until you turn it on.
+  A mode chosen earlier, sources switched off and disabled queries are kept.
+  Local Only and disabled queries now also survive the loss of the app's
+  preferences.
+- On an update with provider queries allowed, an `agy` or `grok` that you use here
+  but had not set up before is now read as well. Switch it off in **Sources**, or
+  set `USAGE_HUB_AUTO_DISCOVERY=0`.
+- `burnrings doctor` calls the AI sources fine only when every tool it found has
+  a ring. For each one that has none it says why and what brings it.
+- On a Mac without a signed-in AI tool, Overview says to sign in to one. It used
+  to say to turn on a source, although all of them were on.
+- Grok Build is asked with `--no-auto-update` and Antigravity with
+  `AGY_CLI_DISABLE_AUTO_UPDATE`, so a background reading can't update the program.
+- Kimi's usage request no longer gives Kimi's own CLI as its platform or sends
+  the CLI's device id. Kimi asks clients not to change who they say they are.
 - In the Mac app a ring keeps its plan's color whatever is left. At the alert
   line the number turns red and gets a warning sign. Both stay when the reading
   grows old: until the reset there can only be less.
@@ -115,6 +145,9 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- The Kimi CLI sign-in is sent only to Kimi's own addresses. With
+  `KIMI_CODE_BASE_URL` set to another host it was sent there too. Such a setup
+  now needs `KIMI_CODE_API_KEY`.
 - A session whose replies all have zero counters no longer discards the whole
   report of its tool. One such day in the Claude Code logs left BurnBoard,
   the saved history and Cloud Sync without any Claude usage from that device.

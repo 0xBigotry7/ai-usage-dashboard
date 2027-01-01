@@ -3,12 +3,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defaultAgyQuotaPath } from "../agy-statusline.mjs";
 import { antigravityConversationsDir, kimiSessionsDir } from "../local-token-logs.mjs";
-import { claudeProjectsDir } from "../claude-session-log.mjs";
 import { claudeSignInDir } from "../claude-cli-usage.mjs";
 import { collectAlibabaUsage, isAlibabaConfigured } from "./alibaba.mjs";
 import { collectAntigravityUsage } from "./antigravity.mjs";
 import {
   claudeAccountUsageEnabled,
+  claudeFound,
   collectClaudeCodeUsage,
   collectClaudeFableUsage,
   fableFromClaude,
@@ -18,7 +18,7 @@ import { collectCodexUsage } from "./codex.mjs";
 import { collectDeepSeekBalance } from "./deepseek.mjs";
 import { collectGitHubCopilotUsage } from "./github-copilot.mjs";
 import { collectGrokUsage } from "./grok.mjs";
-import { collectKimiUsage } from "./kimi.mjs";
+import { collectKimiUsage, hasKimiSignIn } from "./kimi.mjs";
 import {
   collectCommandCodeUsage,
   collectMcodeUsage,
@@ -37,12 +37,13 @@ import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage, collectOpenCodeGoWit
 import { collectRelayUsage, isRelayConfigured } from "./relay.mjs";
 import { collectVolcengineUsage, isVolcengineConfigured } from "./volcengine.mjs";
 import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
+import { wasDiscovered } from "../discovery.mjs";
 import { createProviderRefreshCoordinator } from "../provider-refresh.mjs";
 import { sleepWatch } from "../sleep-watch.mjs";
 import { sourceConfiguration } from "../desktop-preferences.mjs";
 import { hasLocalCliSourceLogs } from "../cli-log-parsers.mjs";
 import { collectByMethod, grokCacheDirectory } from "../collection-method.mjs";
-import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_GO_TOKENS } from "../shared.mjs";
+import { EMPTY_LOCAL_READING, NOT_ON_THIS_ACCOUNT, OPENCODE_ALL_TOKENS, OPENCODE_GO_TOKENS } from "../shared.mjs";
 import {
   accountEnvironment, accountOwner, accountSettings, asAccountCard, defaultAlias, discoveredCodex, extraAccounts, withAccount,
 } from "../accounts.mjs";
@@ -84,8 +85,7 @@ function logTransitions(providers) {
 // File discovery does not execute a binary or inspect a credential's contents.
 const codexHome = env => env.CODEX_HOME?.trim() || join(env.HOME || homedir(), ".codex");
 const codexAccount = env => Boolean(env.USAGE_HUB_CODEX_BIN?.trim()) || existsSync(join(codexHome(env), "auth.json"));
-const kimiAccount = env => Boolean(env.KIMI_CODE_API_KEY?.trim()) ||
-  existsSync(join(env.KIMI_CODE_HOME?.trim() || join(env.HOME || homedir(), ".kimi-code"), "credentials", "kimi-code.json"));
+const kimiAccount = env => Boolean(env.KIMI_CODE_API_KEY?.trim()) || hasKimiSignIn(env);
 
 export const providerAdapters = [
   {
@@ -112,7 +112,7 @@ export const providerAdapters = [
     configured: (env) =>
       Boolean(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim()) ||
       claudeAccountUsageEnabled(env) ||
-      existsSync(claudeProjectsDir(env)),
+      claudeFound(env),
     collect: collectClaudeCodeUsage,
   },
   {
@@ -333,13 +333,34 @@ let order = [];
 let collectionRound = 0;
 
 export function shownLocalProviders() {
-  return order.flatMap((clockId) => shown.get(clockId) ?? []).filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
+  const cards = order.flatMap((clockId) => shown.get(clockId) ?? []);
+  // OpenCode gives up what its Go plan paid for only to a card that shows it.
+  const goHasTokens = cards.some((card) => card.id === "opencode-go" && card[OPENCODE_GO_TOKENS]);
+  return cards.map((card) => (goHasTokens ? card : card[OPENCODE_ALL_TOKENS] ?? card))
+    .filter((card) => !card[NOT_ON_THIS_ACCOUNT]);
 }
 
 // An empty answer is still an answer. Only reserve the default slot while
 // its first local read is pending, never for an absent tool.
 export function awaitingLocalReading(id) {
   return order.includes(id) && !shown.has(id);
+}
+
+// A card for every source that is being read for the first time, so that a
+// slow one is seen to be on its way. For loopback clients only, like the
+// preview below: history, exports and uploads never contain it.
+export function firstReadings(desktop) {
+  return order.filter(id => !shown.has(id)).flatMap(id => {
+    const adapter = providerAdapters.find(entry => entry.id === id);
+    if (!adapter || adapter.logsOnly || accountOwner(id) !== id || desktop?.sources?.[id]?.mode === "off") return [];
+    const card = {
+      id, name: adapter.name, shortName: adapter.shortName ?? id.slice(0, 2).toUpperCase(),
+      accent: adapter.accent ?? "#888888", state: "waiting", updatedAt: null, windows: [],
+      source: "First reading", sourceKind: "first_reading", balance: null, plan: null,
+      message: "Taking the first reading…", tokenUsage: null, tokenEstimates: [],
+    };
+    return [extraAccounts(id, desktop).length ? withAccount(card, 1, defaultAlias(id, desktop)) : card];
+  });
 }
 
 // Without a key the Go plan is found through OpenCode. Nobody is asked about it
@@ -352,7 +373,6 @@ function mayDetectGoPlan(desktop, env) {
 
 const isDetectedOnly = (id, env) =>
   id === "opencode-go" && !env.OPENCODE_GO_API_KEY?.trim() && !parseProviderList(env, "USAGE_HUB_PROVIDERS");
-
 // Whether a source is read, by its own switch, the lists above or an
 // extra account, which is read even when the default one is not there.
 export function isCollected(id, desktop, env = process.env) {
@@ -534,7 +554,14 @@ export async function collectLocalProviders(env = process.env, options = {}) {
       delete clock.pendingQuota;
     }
     // Filter at publication, after OpenCode Go can use the same log reading.
-    shown.set(clockId, implicit.has(clockId) ? cards.filter(card => !card[EMPTY_LOCAL_READING]) : cards);
+    // A key that was found and is refused mostly means a plan that has ended.
+    // Nobody asked for that card, so it is not shown as something to repair,
+    // and OpenCode keeps the tokens it would have had.
+    const refused = card => clockId === "opencode-go" && ["auth_error", "needs_configuration"].includes(card.state) &&
+      wasDiscovered(env, "OPENCODE_GO_API_KEY");
+    shown.set(clockId, implicit.has(clockId)
+      ? cards.filter(card => !card[EMPTY_LOCAL_READING] && !refused(card))
+      : cards);
     options.onProgress?.();
   }));
   const providers = shownLocalProviders();

@@ -89,15 +89,30 @@ export function providerHealth(
   return isProviderStale(provider, now) ? "stale" : "live";
 }
 
+/**
+ * No reading yet, and nothing wrong: the first one is on its way, or a tool
+ * only has to be opened once. The card's message says which. Same rule as
+ * `isAwaited` in the menu bar app.
+ */
+export function isAwaited(provider: Provider) {
+  return (
+    provider.state === "waiting" ||
+    (provider.state === "needs_configuration" && provider.sourceKind === "local_cache")
+  );
+}
+
 /** "4 live · 1 stale · 2 unavailable", leaving out the empty groups. */
 export function healthSummary(providers: Provider[], now = Date.now()) {
   const counts = { live: 0, remote: 0, stale: 0, unavailable: 0 };
   for (const provider of providers) {
+    if (isAwaited(provider)) continue;
     const health = providerHealth(provider, now);
     counts[health === "live" && isRelayed(provider) ? "remote" : health] += 1;
   }
   return {
     ...counts,
+    /** A slow tool's first reading can still be on its way after the others. */
+    reading: providers.some((provider) => provider.state === "waiting"),
     text: (["live", "remote", "stale", "unavailable"] as const)
       .filter((health) => counts[health] > 0)
       .map((health) => `${counts[health]} ${health}`)
@@ -111,8 +126,10 @@ export function providerStateLabel(provider: Provider, now = Date.now()) {
       if (isProviderStale(provider, now)) return "Data stale";
       if (isRelayed(provider)) return "Remote snapshot";
       return provider.sourceKind === "manual" ? "Manual snapshot" : "Live";
+    case "waiting":
+      return "Reading…";
     case "needs_configuration":
-      if (provider.sourceKind === "local_cache") return "Waiting for snapshot";
+      if (provider.sourceKind === "local_cache") return "No reading yet";
       return provider.sourceKind === "manual" ? "Awaiting entry" : "Needs setup";
     case "auth_error":
       return "Sign-in required";
