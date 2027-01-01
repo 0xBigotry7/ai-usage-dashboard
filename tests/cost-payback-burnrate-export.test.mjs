@@ -232,6 +232,46 @@ describe("collector/pricing.mjs", () => {
     assert.equal(freeExact.pricing.input, 0);
   });
 
+  it("knows the current Claude prices without a network", () => {
+    // platform.claude.com/docs/en/about-claude/pricing on 2027-01-01:
+    // input, output, cache read, 5-minute and 1-hour cache write per million tokens.
+    const listed = {
+      "claude-fable-5-2": [8, 40, 0.2, 10, 16],
+      "claude-fable-5-1": [10, 50, 0.25, 12.5, 20],
+      "claude-fable-5": [10, 50, 1, 12.5, 20],
+      "claude-mythos-5-2": [8, 40, 0.2, 10, 16],
+      "claude-opus-5-6": [4, 20, 0.2, 5, 8],
+      "claude-opus-5-5": [4, 20, 0.2, 5, 8],
+      "claude-opus-5": [5, 25, 0.5, 6.25, 10],
+      "claude-opus-4-8": [5, 25, 0.5, 6.25, 10],
+      "claude-opus-4-7": [5, 25, 0.5, 6.25, 10],
+      "claude-opus-4-6": [5, 25, 0.5, 6.25, 10],
+      "claude-sonnet-5-6": [2, 10, 0.1, 2.5, 4],
+      "claude-sonnet-5-5": [2, 10, 0.1, 2.5, 4],
+      "claude-sonnet-5": [2, 10, 0.2, 2.5, 4],
+      "claude-sonnet-4-6": [3, 15, 0.3, 3.75, 6],
+      "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125, 0.2],
+      "claude-haiku-4-5": [1, 5, 0.1, 1.25, 2],
+    };
+    for (const [model, prices] of Object.entries(listed)) {
+      const { source, canonicalId, pricing } = resolveModelPricing(model);
+      assert.deepEqual([source, canonicalId], ["baseline", model]);
+      assert.deepEqual([pricing.input, pricing.output, pricing.cacheRead, pricing.cacheWrite, pricing.cacheWrite1h], prices, model);
+    }
+    for (const name of ["claude-opus-5.6", "anthropic/claude-opus-5-6", "claude-5.6-opus", "claude-opus-5-6[1m]"])
+      assert.equal(resolveModelPricing(name).canonicalId, "claude-opus-5-6", name);
+    assert.equal(resolveModelPricing("claude-fable-5.2").canonicalId, "claude-fable-5-2");
+    // A version the list does not know has no price, rather than its predecessor's.
+    for (const name of ["claude-opus-5-7", "claude-fable-5-3", "claude-opus-5-7[1m]"])
+      assert.equal(resolveModelPricing(name).resolved, false, name);
+    // From 4.6 on a long prompt costs the same per token. Haiku 5.5 is the exception.
+    for (const model of ["claude-opus-5-6", "claude-opus-4-6", "claude-sonnet-4-6"]) {
+      const long = computeTokenCost({ model, input: 900_000, output: 0 });
+      assertNear(long.costUsd, 0.9 * listed[model][0], 1e-9);
+      assert.equal(long.tierApplied ?? null, null);
+    }
+  });
+
   it("prefers LiteLLM over OpenRouter when OpenRouter lacks long-context tiers, and filters github_copilot/* $0 rows", () => {
     const litellm = parseLitellmCatalog({
       "github_copilot/claude-sonnet-4-6": {
@@ -351,7 +391,7 @@ describe("collector/pricing.mjs", () => {
     assert.equal(zeroProvider.costSource, "provider");
 
     // Without costSource === 'provider', costUsd: 0 falls back to pricing calculation
-    // (claude-opus-4-6: 200k @ $5 + 800k @ $10 progressive >200k tier = $9.00; 100k @ $5 = $0.50).
+    // (claude-opus-4-6 costs $5 per million, in a long prompt too).
     const fallbackCalc = computeTokenCost({
       model: "claude-opus-4-6",
       input: 100_000,
@@ -365,7 +405,7 @@ describe("collector/pricing.mjs", () => {
       output: 0,
       costUsd: 0,
     });
-    assertNear(fallbackLongCtx.costUsd, 9, 1e-9);
+    assertNear(fallbackLongCtx.costUsd, 5, 1e-9);
   });
 
   it("computes exact token cost: output+reasoning, 5m+1h cache writes, progressive & request-wide long-context tiers", () => {
@@ -383,9 +423,9 @@ describe("collector/pricing.mjs", () => {
     // = (0.3 + 0.45 + 0.03 + 0.225 + 0.24) = 1.245
     assertNear(flat.costUsd, 1.245, 1e-9, "flat cost with reasoning and 5m/1h cache writes");
 
-    // Progressive long-context walk (>200k on claude-sonnet-4-6: 200k @ $3 + 100k @ $6 = $1.20)
+    // Progressive long-context walk (>200k on claude-sonnet-4-5: 200k @ $3 + 100k @ $6 = $1.20)
     const prog = computeTokenCost({
-      model: "claude-sonnet-4-6",
+      model: "claude-sonnet-4-5",
       input: 300_000,
       output: 0,
     });
@@ -631,7 +671,7 @@ describe("collector/pricing.mjs", () => {
     // Haiku 5.5 >100k request tier, Gemini 3 Pro >200k request tier, Qwen3-Coder >128k progressive tier.
     const haikuLong = computeTokenCost({ model: "claude-haiku-5-5", input: 110_000, output: 10_000 });
     assert.equal(haikuLong.tierApplied, 100_000);
-    assertNear(haikuLong.costUsd, (110_000 * 2.4 + 10_000 * 12) / 1_000_000, 1e-9);
+    assertNear(haikuLong.costUsd, (110_000 * 0.5 + 10_000 * 2.5) / 1_000_000, 1e-9);
 
     const geminiLong = computeTokenCost({ model: "gemini-3-pro", input: 210_000, output: 10_000 });
     assert.equal(geminiLong.tierApplied, 200_000);

@@ -21,6 +21,13 @@ the version links below resolve once their tags are pushed.
   default, with a one-click `All devices` / `This Mac` switch and active
   30-day usage hints in Plan Costs.
 
+### Fixed
+
+- The built-in price list knows the current Claude models. BurnBoard and the
+  reports use no other list, so usage of those models had no API value there.
+  Claude Haiku 5.5 was listed at twelve times its price, and long prompts of
+  Claude Opus 4.6 and Sonnet 4.6 at a surcharge that does not exist.
+
 ## [1.5.0] - 2027-01-01
 
 ### Added
