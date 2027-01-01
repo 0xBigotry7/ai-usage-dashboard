@@ -13,6 +13,10 @@ the version links below resolve once their tags are pushed.
 
 ### Added
 
+- The OpenCode Go card needs no key with OpenCode 2. Where OpenCode is signed
+  in to an account with the plan, it reports the 5-hour, weekly and monthly
+  limits itself and the card appears on its own. A key that was entered is used
+  as before.
 - **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
   upload. It shows this Mac's totals in the cloud and on disk, then deletes
   the cloud copy and uploads the current counts. Other devices and the

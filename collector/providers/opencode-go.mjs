@@ -2,6 +2,8 @@ import { hostname } from "node:os";
 import { providerMonth } from "../billing-cycle.mjs";
 import {
   clampPercent,
+  clientEnvironment,
+  EMPTY_LOCAL_READING,
   expectAnswer,
   HUB_VERSION,
   numberOrNull,
@@ -11,8 +13,10 @@ import {
 import {
   fetchProviderJson,
   isSafeHeaderValue,
+  runJsonRpcLineProcess,
   withRetryAfter,
 } from "../provider-refresh.mjs";
+import { findOpenCode } from "../tool-updates.mjs";
 
 const OPENCODE_GO = {
   id: "opencode-go",
@@ -97,7 +101,93 @@ export function normalizeOpenCodeGoUsage(
   };
 }
 
+const SIGN_IN_SOURCE = "OpenCode sign-in";
+
+// OpenCode 2 reports the limits of the account it is signed in to. It sends the
+// request itself and its key stays with it. With --standalone a private server
+// answers and ends with the command: no background service is started, and one
+// that is running is left alone. Resolves to undefined when this version has no
+// such request, and to null without a sign-in.
+function askOpenCode(binary, env) {
+  return runJsonRpcLineProcess(binary, ["api", "--standalone", "GET", "/api/experimental/usage/limits"], {
+    env: clientEnvironment(env, ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]),
+    timeoutMs: 20_000,
+    timeoutMessage: "OpenCode usage request timed out.",
+    onLine(line, { finish }) {
+      let reply;
+      try {
+        reply = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (reply && Object.hasOwn(reply, "data")) finish(null, reply.data);
+    },
+    onExit({ signal, complaint }) {
+      if (signal || /\bHTTP 5\d\d\b/.test(complaint)) return new Error("OpenCode could not read its usage limits.");
+    },
+  });
+}
+
+// Its meters in the form of the documented endpoint.
+function endpointMeter(meter) {
+  return meter && { percent: meter.percent, status: meter.limited ? "limited" : "ok", resetsAt: toIsoTime(meter.resetsAt) };
+}
+
+async function collectThroughOpenCode(binary, env, updatedAt) {
+  try {
+    const limits = await askOpenCode(binary, env);
+    if (limits?.go) {
+      const { rolling, weekly, monthly } = limits.go;
+      return {
+        ...normalizeOpenCodeGoUsage({
+          rolling: endpointMeter(rolling), weekly: endpointMeter(weekly), monthly: endpointMeter(monthly),
+        }, updatedAt),
+        source: SIGN_IN_SOURCE,
+        sourceKind: "cli",
+      };
+    }
+    return {
+      ...providerError(OPENCODE_GO, new Error(limits === undefined
+        ? "This OpenCode version cannot report the Go plan's limits. Update OpenCode, or add a Go key."
+        : "OpenCode is not signed in to an account with a Go plan. Run opencode auth login, or add a Go key."),
+      SIGN_IN_SOURCE, updatedAt),
+      state: "needs_configuration",
+      retryable: false,
+      tokenUsage: null,
+    };
+  } catch (error) {
+    return providerError(OPENCODE_GO, error, SIGN_IN_SOURCE, updatedAt);
+  }
+}
+
+// A key that was entered names the account. Without one, OpenCode's own sign-in does.
 export async function collectOpenCodeGoUsage(env = process.env) {
+  const binary = env.OPENCODE_GO_API_KEY?.trim() ? null : await findOpenCode(env);
+  return binary
+    ? collectThroughOpenCode(binary, env, new Date().toISOString())
+    : collectOpenCodeGoWithKey(env);
+}
+
+// For an OpenCode user who never asked for this card: it is there once OpenCode
+// has reported a Go plan. Until then nothing is said, not even about an outage,
+// and someone without the plan is not asked about on every round.
+const ASK_AGAIN_MS = 15 * 60_000;
+const detected = new Map();
+
+export async function collectDetectedOpenCodeGo(env = process.env, now = Date.now()) {
+  if (env.OPENCODE_GO_API_KEY?.trim()) return collectOpenCodeGoWithKey(env);
+  const account = JSON.stringify([env.HOME, env.XDG_DATA_HOME]);
+  const before = detected.get(account);
+  if (before?.none && now < before.until) return before.none;
+  const card = await collectOpenCodeGoUsage(env);
+  if (card.state === "ready") detected.set(account, {});
+  if (card.state === "ready" || (before && !before.none && card.state === "error")) return card;
+  const none = { ...card, [EMPTY_LOCAL_READING]: true };
+  if (card.state === "needs_configuration") detected.set(account, { none, until: now + ASK_AGAIN_MS });
+  return none;
+}
+
+export async function collectOpenCodeGoWithKey(env = process.env) {
   const updatedAt = new Date().toISOString();
   const apiKey = env.OPENCODE_GO_API_KEY?.trim();
   if (!apiKey) {
