@@ -201,7 +201,7 @@ function monthTail(previous, current) {
 // changed settings or new token counts invalidate the corresponding source.
 export function createMonthReader(scan) {
   let cache = new Map();
-  let snapshot, demandAt, generation = 0;
+  let snapshot, reading, demandAt, generation = 0;
   // The overview is renewed only after the dashboard has checked the source
   // stamps. A circle poll never refreshes its timestamp or opens a log.
   function fresh(now) {
@@ -216,6 +216,26 @@ export function createMonthReader(scan) {
     const report = await combined({ rows: current.rows, currentMonth: true });
     if (current !== snapshot) return;
     return report ? overviewTotals(report.rows, current.date, current.partial, current.at) : current.local;
+  };
+  // All linked computers for the value strip, which has just had this month
+  // read. It opens no log and, unlike a circle poll, asks for no further reads.
+  // A month that has only begun is zero, not a missing total. A tool switched
+  // off here still counts where it is used: the total is the same on each.
+  readMonth.allDevices = async (combined, now = Date.now()) => {
+    const current = reading;
+    if (!current || current.at > now || now - current.at > 90_000 || current.date !== day(now)) return;
+    const rows = (await combined({ rows: current.rows, currentMonth: true, everySource: true }))?.rows ?? current.rows;
+    const [today, month] = [0, 0].map(() => ({ totalTokens: 0, costUsd: 0, unpriced: false }));
+    for (const row of rows) {
+      if (row.date > current.date || !row.date.startsWith(current.date.slice(0, 7))) continue;
+      const price = priceRow(row);
+      for (const period of row.date === current.date ? [today, month] : [month]) {
+        period.totalTokens += row.total;
+        if (price) period.costUsd += price.costUsd;
+        else period.unpriced = true;
+      }
+    }
+    if (Number.isSafeInteger(month.totalTokens)) return { date: current.date, partial: current.partial, today, month };
   };
   // Only in-memory, locally observed primary counters. Never fetch a log,
   // touch retained history, or return a pulled/imported display projection.
@@ -242,7 +262,7 @@ export function createMonthReader(scan) {
   readMonth.clearOverview = () => {
     generation++;
     cache = new Map();
-    snapshot = demandAt = undefined;
+    snapshot = reading = demandAt = undefined;
   };
   return readMonth;
 
@@ -294,6 +314,7 @@ export function createMonthReader(scan) {
     if (attempt === generation) {
       utc.local = overviewTotals(utc.rows, utc.date, utc.partial, utc.at);
       utc.tail = monthTail(snapshot, utc);
+      reading = desktop ? utc : undefined;
       snapshot = desktop && (utc.local || !utc.rows.length) ? utc : undefined;
     }
     return { usageByProviderUsd, incompleteProviders, historyPoints };

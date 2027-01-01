@@ -75,7 +75,7 @@ test("build contains the dashboard, dedicated display, brands, and protected rou
   assert.match(dashboard, /Dashboard display settings/);
   assert.match(dashboard, /Alert when remaining drops to/);
   assert.match(dashboard, /Copy a sanitized usage summary/);
-  assert.match(dashboard, /Credentials never leave this machine/);
+  assert.match(dashboard, /Credentials are never uploaded to BurnRings/);
   assert.match(dashboard, /PRIVATE DISPLAY/);
   assert.match(dashboard, /DedicatedDisplay/);
   assert.match(dashboard, /Collecting history/);

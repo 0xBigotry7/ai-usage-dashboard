@@ -210,6 +210,7 @@ struct CostSummarySnapshot: Codable, Equatable, Sendable {
     let providers: [ProviderCostEntry]
     let payback: PaybackSummary
     let burnRate: BurnRateSnapshot
+    let allDevices: AllDevicesUsage?
 
     init(
         generatedAt: String,
@@ -222,7 +223,8 @@ struct CostSummarySnapshot: Codable, Equatable, Sendable {
         weekly: CostPeriodMetrics,
         providers: [ProviderCostEntry],
         payback: PaybackSummary,
-        burnRate: BurnRateSnapshot
+        burnRate: BurnRateSnapshot,
+        allDevices: AllDevicesUsage? = nil
     ) {
         self.generatedAt = generatedAt
         self.currency = currency
@@ -235,6 +237,7 @@ struct CostSummarySnapshot: Codable, Equatable, Sendable {
         self.providers = providers
         self.payback = payback
         self.burnRate = burnRate
+        self.allDevices = allDevices
     }
 
     init(from decoder: Decoder) throws {
@@ -255,6 +258,7 @@ struct CostSummarySnapshot: Codable, Equatable, Sendable {
             ?? PaybackSummary(monthlyPaidUsd: 0, monthlyUsageUsd: 0, valueMultiple: nil, positiveRoi: false, byProvider: [])
         burnRate = (try? container.decodeIfPresent(BurnRateSnapshot.self, forKey: .burnRate))
             ?? BurnRateSnapshot(tokensPerMinute: 0, outputTokensPerSecond: 0, idle: true, basis: "idle")
+        allDevices = try? container.decodeIfPresent(AllDevicesUsage.self, forKey: .allDevices)
     }
 
     // Finds the matching cost entry for a plan card: prefers an exact provider ID
@@ -970,8 +974,21 @@ enum CostFormatting {
                 outputTokensPerSecond: 64.2,
                 idle: false,
                 basis: "timed"
-            )
+            ),
+            allDevices: demoAllDevices(currency: code, symbol: symbol, rate: rate)
         )
+    }
+
+    // With `--demo-sync`, where another Mac is linked.
+    private static func demoAllDevices(currency: String, symbol: String, rate: Double) -> AllDevicesUsage? {
+        guard CloudSyncClient.demoIsLinked else { return nil }
+        func period(_ tokens: Double, _ usd: Double) -> AllDevicesUsage.Period {
+            .init(totalTokens: tokens, apiEquivalentUsd: usd,
+                  apiEquivalentDisplay: formatCurrency(usd * rate, currency: currency, symbol: symbol), unpriced: false)
+        }
+        let now = ISO8601DateFormatter().string(from: Date())
+        return AllDevicesUsage(utcDate: String(now.prefix(10)), today: period(21_600_000, 29.85), month: period(486_000_000, 648.2),
+                               partial: false, paused: CloudSyncClient.demoSync == "paused", lastSyncAt: now)
     }
 
     static func demoFleetSummary(multiMachine: Bool) -> FleetSummarySnapshot {

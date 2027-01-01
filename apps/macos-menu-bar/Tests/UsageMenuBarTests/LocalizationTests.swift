@@ -220,7 +220,7 @@ final class LocalizationTests: XCTestCase {
         let elsewhere: Set = [
             "server.mjs", "muse-form.mjs", "claude-statusline.mjs", "history.mjs",
             "outbound-snapshot.mjs", "outbound-inspector.mjs", "cloud-channel.mjs",
-            "cloud-sync.mjs", "codex-app-server.mjs",
+            "cloud-sync.mjs", "sign-in-page.mjs", "codex-app-server.mjs",
             "burn-rate.mjs", "collector-lock.mjs", "exchange-rates.mjs",
             "exporter.mjs", "fleet-merge.mjs", "pricing.mjs", "subscriptions.mjs",
             "log-cache.mjs", "codex-log-cache.mjs", "tool-updates.mjs",

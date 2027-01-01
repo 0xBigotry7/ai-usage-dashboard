@@ -94,9 +94,12 @@ const {
   riskLabel,
   sourceOf,
   staleLabel,
+  tokenBasisLabel,
   tokenPeriodLabel,
+  tokenScopeLabel,
   windowRisk,
 } = await import("../lib/provider-selectors.ts");
+const { devicesExplanation, devicesMonthName, devicesPeriodText, parseAllDevices } = await import("../lib/all-devices.ts");
 const { estimateNextResetAt } = await import("../lib/reset-estimate.ts");
 const { mergeRemoteProviderRows, sanitizeRemoteSnapshot } = await import("../lib/remote-usage.ts");
 const {
@@ -119,6 +122,37 @@ const provider = (id, extra = {}) => ({
 test("an account's card is looked up under its source", () => {
   assert.equal(sourceOf("grok--k3f9"), "grok");
   assert.equal(sourceOf("claude-fable"), "claude-fable");
+});
+
+test("tokens that came through sync are never called this computer's logs", () => {
+  const synced = { basis: "synced_logs", scope: "synced_device", periodId: "today" };
+  assert.equal(tokenBasisLabel(synced.basis), "Cloud Sync, UTC days");
+  assert.equal(tokenScopeLabel(synced), "your other computers");
+  assert.equal(tokenScopeLabel(synced, true), "your other computers");
+  assert.equal(tokenScopeLabel({ basis: "session_logs" }), "this device only");
+});
+
+test("the total of all computers is left out until there is one, and says when it is a lower bound", () => {
+  for (const nothing of [undefined, null, {}, { today: {} }, { today: { totalTokens: -1 }, month: { totalTokens: 1 } }]) {
+    assert.equal(parseAllDevices(nothing), null);
+  }
+  const period = (totalTokens, apiEquivalentUsd, extra) => ({ totalTokens, apiEquivalentUsd, apiEquivalentDisplay: "$5.25", ...extra });
+  const totals = parseAllDevices({ today: period(2_100_000, 5.25), month: period(45_000_000, 5.25, { unpriced: true }) });
+  assert.equal(devicesPeriodText(totals.today, totals.partial), "2.1M tokens · ≈ $5.25");
+  assert.equal(devicesPeriodText(totals.month, totals.partial), "45M tokens · ≥ $5.25");
+  assert.equal(devicesPeriodText(totals.today, true), "≥ 2.1M tokens · ≥ $5.25");
+  const unpriced = parseAllDevices({ today: period(900, 0), month: period(900, 0, { unpriced: true }), paused: true });
+  assert.equal(devicesPeriodText(unpriced.month, false), "900 tokens");
+  assert.equal(unpriced.paused, true);
+  assert.doesNotMatch(devicesExplanation(unpriced), /Not included/);
+  assert.match(devicesExplanation({ ...unpriced, notSynced: ["Grok Build", "ZCode"] }), /Not included from the other computers: Grok Build, ZCode\.$/);
+});
+
+test("the synced month goes by its name while this computer is in another one", () => {
+  assert.equal(devicesMonthName("2027-01-01", new Date(2027, 0, 1, 12)), "This month");
+  assert.equal(devicesMonthName("2026-12-31", new Date(2027, 0, 1, 4)), "December");
+  assert.equal(devicesMonthName("2027-01-01", new Date(2026, 11, 31, 20)), "January");
+  assert.equal(devicesMonthName(parseAllDevices({ today: { totalTokens: 1 }, month: { totalTokens: 1 } }).utcDate), "This month");
 });
 
 test("next reset advances as the overview clock ticks with the same readings", async (t) => {

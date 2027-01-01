@@ -574,7 +574,7 @@ final class UsageStore: ObservableObject {
         // `--demo-state full` shows another set of sources; see DemoData.
         let arguments = ProcessInfo.processInfo.arguments
         let state = arguments.firstIndex(of: "--demo-state").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData(state: state, say: tr)) {
+        if let payload = try? JSONDecoder().decode(UsagePayload.self, from: menuBarDemoData(state: state, linked: CloudSyncClient.demoShowsOtherMac, say: tr)) {
             providers = payload.providers
             branding = payload.branding
             lastUpdated = Date()
@@ -1166,6 +1166,7 @@ private struct MenuBarPanel: View {
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @ObservedObject private var signInNotices = SignInNotices.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
+    @AppStorage("sync.signInExpiredDismissed") private var signInExpiredDismissed = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
     @AppStorage(PrivacyNetworkMode.cloudSyncBannerDismissedKey) private var cloudSyncBannerDismissed = false
     @State private var leagueReport = LeagueReport()
@@ -1252,6 +1253,7 @@ private struct MenuBarPanel: View {
 
     private func applyPrivacyMode(_ mode: PrivacyNetworkMode) {
         guard publishConsent(mode, vendors: vendorQueries) else { return }
+        SignInConsent.shared.forget()
         applyPrivacyNetworkMode(
             mode,
             setResetFeed: { ResetFeed.shared.setEnabled($0) },
@@ -1271,6 +1273,14 @@ private struct MenuBarPanel: View {
             cloudSyncBannerDismissed = false
         }
     }
+
+    // In the window: the panel closes as soon as the browser comes forward.
+    private func openSignIn() {
+        cloudSync.signInRequested = true
+        if style == .window { settingsSection = .sync; page = .settings }
+        else { store.openWindow(at: .settings, section: .sync) }
+    }
+
     private var isPlayedByScript: Bool {
         #if DEBUG
         DemoDriver.isRequested
@@ -1359,7 +1369,7 @@ private struct MenuBarPanel: View {
                         endRadius: 340
                     )
 
-                    CloudSyncConnectSheet(client: cloudSync, isDemo: true, onClose: { page = .overview })
+                    CloudSyncConnectSheet(client: cloudSync, isDemo: true, mode: .cloudSync, onClose: { page = .overview })
                         .clipShape(modalShape)
                         .overlay(
                             modalShape.strokeBorder(
@@ -1534,7 +1544,7 @@ private struct MenuBarPanel: View {
 
     private var subtitle: String {
         switch page {
-        case .detail: return detailProvider.map { $0.plan ?? tr("Usage") } ?? statusText
+        case .detail: return detailProvider.map { $0.plan ?? tr($0.isCloudCard ? "Cloud Sync" : "Usage") } ?? statusText
         case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
         case .league: return tr("Token usage")
         case .resets: return tr("Account times and public announcements")
@@ -1726,12 +1736,9 @@ private struct MenuBarPanel: View {
                                 }
                             )
                         }
-                        if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSyncBannerDismissed {
+                        if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSync.status.signInExpired, !cloudSyncBannerDismissed {
                             CloudSyncWelcomeBanner(
-                                openSettings: {
-                                    settingsSection = .sync
-                                    page = .settings
-                                },
+                                openSettings: openSignIn,
                                 openInspector: {
                                     showOutboundInspectorSheet = true
                                 },
@@ -1739,6 +1746,9 @@ private struct MenuBarPanel: View {
                                     cloudSyncBannerDismissed = true
                                 }
                             )
+                        }
+                        if currentPrivacyMode == .cloudSync, cloudSync.status.signInExpired, !signInExpiredDismissed {
+                            SignInExpiredBanner(signIn: openSignIn, dismiss: { signInExpiredDismissed = true })
                         }
                         if count > 0 {
                             CardRail(count: count, scale: scale, headroom: StackFront.reveal * scale, sidewaysOnly: true,
@@ -1756,6 +1766,12 @@ private struct MenuBarPanel: View {
                             )
                         }
                     }
+                    // Once per ended session: the next sign-in clears it.
+                    .onChange(of: cloudSync.status.connected, initial: true) {
+                        if cloudSync.status.connected { signInExpiredDismissed = false }
+                    }
+                    // The total of all devices comes with the cost summary.
+                    .onChange(of: cloudSync.status.lastSyncedAt) { Task { await costModel.refreshCost() } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -2100,14 +2116,14 @@ private struct MenuBarPanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if currentPrivacyMode == .cloudSync {
-                    SettingsGroup(tr("Cloud Sync & Multi-Device")) {
-                        CloudSyncSettingsView(client: cloudSync)
-                    }
+                SettingsGroup(tr("Cloud Sync & Multi-Device")) {
+                    CloudSyncSettingsView(client: cloudSync, mode: currentPrivacyMode, signInInWindow: style == .window ? nil : {
+                        store.openWindow(at: .settings, section: .sync)
+                    })
                 }
             }
             .task {
-                if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
+                if !isDemo, !cloudSync.hasLoadedStatus {
                     await cloudSync.refreshStatus()
                 }
             }
@@ -2215,7 +2231,6 @@ struct OverviewValueStrip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showPlanCosts = false
-    @State private var burnPulse = false
 
     private var excludedQuotaOnly: [UsageProvider] {
         quotaOnlyExcludedFromTokenSpend(plans: plans, mergedFor: mergedFor)
@@ -2228,31 +2243,37 @@ struct OverviewValueStrip: View {
     var body: some View {
         let excluded = excludedQuotaOnly
         VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 14) {
-                    metricsRow
-                    Spacer(minLength: 8)
-                    controlsRow
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 155), spacing: 14, alignment: .topLeading)],
-                        alignment: .leading,
-                        spacing: 10
-                    ) {
-                        todayValueMetric
-                        cacheSavedMetric
-                        paybackMetric
-                        if isBurning {
-                            burnRateBadge
-                        }
-                    }
-                    Divider().opacity(0.45)
-                    HStack(spacing: 6) {
-                        Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 11) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 14) {
+                        metricsRow
+                        Spacer(minLength: 8)
                         controlsRow
                     }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 155), spacing: 14, alignment: .topLeading)],
+                            alignment: .leading,
+                            spacing: 10
+                        ) {
+                            todayValueMetric
+                            cacheSavedMetric
+                            paybackMetric
+                            if isBurning {
+                                burnRateBadge
+                            }
+                        }
+                        Divider().opacity(0.45)
+                        HStack(spacing: 6) {
+                            Spacer(minLength: 0)
+                            controlsRow
+                        }
+                    }
+                }
+                if let devices = snapshot.allDevices {
+                    Divider().opacity(0.45)
+                    AllDevicesLine(usage: devices)
                 }
             }
             .padding(.horizontal, 16)
@@ -2471,22 +2492,21 @@ struct OverviewValueStrip: View {
         return HStack(spacing: 6) {
             ZStack {
                 if !reduceMotion {
+                    // On the dot alone, and apart from the layout: an endless
+                    // animation around the strip's first layout also took hold
+                    // of that, and all below a wrapped strip kept moving.
                     Circle()
-                        .fill(PageTint.payAsYouGo.opacity(burnPulse ? 0.08 : 0.34))
-                        .frame(width: burnPulse ? 12 : 7, height: burnPulse ? 12 : 7)
+                        .fill(PageTint.payAsYouGo)
+                        .phaseAnimator([false, true]) { dot, wide in
+                            dot.scaleEffect(wide ? 1 : 7.0 / 12).opacity(wide ? 0.08 : 0.34)
+                        } animation: { _ in .easeInOut(duration: 1.6) }
                 }
                 Circle()
                     .fill(PageTint.payAsYouGo)
                     .frame(width: 6, height: 6)
             }
             .frame(width: 12, height: 12)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                    burnPulse = true
-                }
-            }
-            .onDisappear { burnPulse = false }
+            .geometryGroup()
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(formatted.headline)
@@ -3269,7 +3289,10 @@ struct GaugeCard: View {
         if provider.localCardName != nil {
             return provider.sourceKind == "remote_snapshot" ? tr("Cloud Sync") : provider.plan ?? tr("This Mac")
         }
-        if let alias = provider.accountAlias, !alias.isEmpty { return plan + " · " + alias }
+        if let alias = provider.accountAlias, !alias.isEmpty {
+            // Which computer it is matters more than a plan nobody knows.
+            return provider.isCloudCard && provider.plan == nil ? alias : plan + " · " + alias
+        }
         return plan
     }
 
@@ -5034,6 +5057,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private var dashboardCloseObserver: NSObjectProtocol?
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
+    private var syncObserver: AnyCancellable?
     private var activeObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
@@ -5091,6 +5115,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !ProcessInfo.processInfo.arguments.contains("--demo") {
+            // Quit in the middle of a sign-in: back to the mode before it.
+            SignInConsent.shared.restore()
             store.collectorSwitch = { [weak self] on in self?.setBundledCollector(running: on) }
             store.showWindow = { [weak self] in
                 self?.popover?.performClose(nil)
@@ -5123,11 +5149,17 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                     DesktopPreferences.shared.shareLanguageWithWidget()
                 }
             }
+            // Whatever synced, by hand, in the background or by signing in: the
+            // cards of the other Macs come from the collector's next answer.
+            syncObserver = CloudSyncClient.shared.$status.map(\.lastSyncedAt).removeDuplicates().dropFirst().sink { [weak self] _ in
+                Task { @MainActor in await self?.store.refresh() }
+            }
             activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     self?.store.refreshLaunchAtLoginStatus()
                     await self?.store.refreshNotificationAuthorizationOnActivation()
                     Updater.shared.checkOnActivation()
+                    self?.catchUpOnSync()
                     // Back from Terminal, perhaps with a newer version in place.
                     await SourcesModel.shared.lookForUpdates(after: 10)
                 }
@@ -5297,6 +5329,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         let wanted = NotchMode.wanted
         if wanted, notchPanel == nil {
             notchPanel = NotchPanelController(store: store)
+            notchPanel?.onOpen = { [weak self] in self?.catchUpOnSync() }
         }
         if wanted { notchPanel?.start() } else { notchPanel?.stop() }
         notchPanel?.applyPreferences()
@@ -5400,6 +5433,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         dashboardWindow?.makeKeyAndOrderFront(nil)
         updateDockPresence()
         Updater.shared.checkOnActivation()
+        catchUpOnSync()
+    }
+
+    // The other Macs' latest readings, when somebody is about to look.
+    private func catchUpOnSync() {
+        guard !ProcessInfo.processInfo.arguments.contains("--demo"), PrivacyNetworkMode.stored() == .cloudSync else { return }
+        Task { await CloudSyncClient.shared.catchUp() }
     }
 
     // This is a background (accessory) app: no Dock icon and no place in
@@ -5611,6 +5651,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 of: button,
                 preferredEdge: .minY
             )
+            catchUpOnSync()
         }
     }
 

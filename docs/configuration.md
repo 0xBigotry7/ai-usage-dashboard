@@ -39,8 +39,9 @@ A missing local quota is a waiting state. Check the selected profile and the
 last reading before changing a working CLI login.
 
 Only **Cloud Sync** permits the account service, private dashboard traffic
-and ranking submissions. Sign-in, background syncing, quota sharing and
-publication are separate decisions. See [connecting two computers](cloud-sync.md#connect-two-computers)
+and ranking submissions. Signing in switches to it and starts background sync
+of token totals, quota readings and prepaid balances, which one switch pauses.
+Publication is a separate decision. See [connecting two computers](cloud-sync.md#connect-two-computers)
 or [running an isolated headless collector](headless-agent.md).
 
 A standalone CLI without a Mac policy uses configured providers and can

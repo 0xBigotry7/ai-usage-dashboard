@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { type AllDevices, devicesExplanation, devicesMonthName, devicesPeriodText, parseAllDevices } from "../../lib/all-devices";
 import { formatTokens } from "../../lib/format";
 import { getLocalCollectorUrl } from "../../lib/usage-load";
 
@@ -61,6 +62,7 @@ interface CostSummaryPayload {
   today: CostPeriodMetrics;
   weekly: CostPeriodMetrics;
   payback: PaybackSummary;
+  allDevices: AllDevices | null;
   burnRate: BurnRateSnapshot;
 }
 
@@ -130,6 +132,7 @@ function parseCostPayload(value: unknown): CostSummaryPayload | null {
           : null,
       positiveRoi: paybackRaw.positiveRoi === true,
     },
+    allDevices: parseAllDevices(value.allDevices),
     burnRate: {
       tokensPerMinute:
         typeof burnRaw.tokensPerMinute === "number" &&
@@ -592,6 +595,23 @@ export const ValueTelemetryBar = memo(function ValueTelemetryBar({
           </small>
         </article>
       </div>
+
+      {cost.allDevices ? (
+        <p
+          className="value-telemetry__devices"
+          title={devicesExplanation(cost.allDevices)}
+        >
+          <span>
+            All your computers{cost.allDevices.paused ? " (sync paused)" : ""}
+          </span>
+          <span>
+            Today (UTC) <strong>{devicesPeriodText(cost.allDevices.today, cost.allDevices.partial)}</strong>
+          </span>
+          <span>
+            {devicesMonthName(cost.allDevices.utcDate)} <strong>{devicesPeriodText(cost.allDevices.month, cost.allDevices.partial)}</strong>
+          </span>
+        </p>
+      ) : null}
     </section>
   );
 });

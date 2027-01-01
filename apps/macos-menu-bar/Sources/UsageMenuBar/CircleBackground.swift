@@ -12,6 +12,15 @@ final class CircleBackground: NSObject, WKNavigationDelegate {
         !demo && !defaults.bool(forKey: CollectorSwitch.stoppedKey) &&
             defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey) &&
             PrivacyNetworkMode.stored(in: defaults) == .cloudSync &&
+            // Not while somebody is only trying to sign in.
+            !SignInConsent.isPending(in: defaults) &&
+            defaults.bool(forKey: LeagueReader.liveCirclesKey)
+    }
+
+    // Only the network mode holds the updates back: they resume with Cloud Sync.
+    static func waitsForCloud(in defaults: UserDefaults = .standard) -> Bool {
+        PrivacyNetworkMode.stored(in: defaults) != .cloudSync &&
+            defaults.bool(forKey: PrivacyNetworkMode.leagueFeatureKey) &&
             defaults.bool(forKey: LeagueReader.liveCirclesKey)
     }
 

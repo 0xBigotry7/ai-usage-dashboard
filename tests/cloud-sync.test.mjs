@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -23,94 +22,8 @@ import { createMonthReader } from '../collector/league/month.mjs';
 import { retainHistory } from '../collector/league/history.mjs';
 import { createHistoryStore } from '../collector/history.mjs';
 import { buildOutboundInspection } from '../collector/outbound-inspector.mjs';
+import { createWorkerFetchHarness } from './cloud-service.mjs';
 import worker from '../league/worker.mjs';
-
-function createWorkerFetchHarness() {
-  const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec('PRAGMA foreign_keys = ON');
-  for (const name of ['schema', 'circles', 'sync', 'migrations/0003_sync_partitions']) {
-    sqlite.exec(readFileSync(new URL(`../league/${name}.sql`, import.meta.url), 'utf8'));
-  }
-  const expandSql = (sql, values) => {
-    if (!/\?\d+/.test(sql)) return { sql, values };
-    const expanded = [];
-    const rewritten = sql.replace(/\?(\d+)/g, (_, n) => {
-      expanded.push(values[Number(n) - 1]);
-      return '?';
-    });
-    return { sql: rewritten, values: expanded };
-  };
-  const wrap = (rawSql, rawValues = []) => {
-    const { sql, values } = expandSql(rawSql, rawValues);
-    const returnsRows = /^\s*(?:SELECT|WITH|PRAGMA)\b|\bRETURNING\b/i.test(sql);
-    return {
-      returnsRows,
-      async first(col) {
-        const row = sqlite.prepare(sql).get(...values);
-        if (!row) return null;
-        return col ? row[col] : row;
-      },
-      async all() {
-        return { results: sqlite.prepare(sql).all(...values) };
-      },
-      async run() {
-        const info = sqlite.prepare(sql).run(...values);
-        return { success: true, meta: { changes: info.changes } };
-      },
-    };
-  };
-  const db = {
-    prepare(sql) {
-      return {
-        bind(...values) {
-          return wrap(sql, values);
-        },
-        ...wrap(sql, []),
-      };
-    },
-    async batch(statements) {
-      sqlite.exec('BEGIN IMMEDIATE');
-      try {
-        const out = [];
-        for (const stmt of statements) {
-          if (stmt.returnsRows) {
-            out.push(await stmt.all());
-          } else {
-            await stmt.run();
-            out.push({ results: [] });
-          }
-        }
-        sqlite.exec('COMMIT');
-        return out;
-      } catch (error) {
-        try {
-          sqlite.exec('ROLLBACK');
-        } catch {
-          // Already rolled back.
-        }
-        throw error;
-      }
-    },
-  };
-  const env = {
-    LEAGUE: db,
-    LIMIT: { limit: async () => ({ success: true }) },
-    SYNC_PEPPER: 'test-pepper-collector',
-  };
-  const requests = [];
-  const fetchImpl = async (url, init = {}) => {
-    requests.push({ url: String(url), method: init.method || 'GET', body: init.body });
-    return worker.fetch(new Request(String(url), init), env);
-  };
-  return {
-    sqlite,
-    db,
-    env,
-    requests,
-    fetchImpl,
-    close: () => sqlite.close(),
-  };
-}
 
 async function startLoopbackServer(t, ctxFactory) {
   const server = createServer(async (req, res) => {
@@ -883,7 +796,7 @@ async function isolatedCloud(t) {
   return { home, harness };
 }
 
-test('Two clean collectors opt into hourly sync and see distinct remote rings without relaying them', async t => {
+test('A collector that declined quota sends none until it is turned on, and remote rings are never relayed', async t => {
   const { home, harness } = await isolatedCloud(t);
   const now = Date.now();
   const timestamp = new Date(now);
@@ -920,7 +833,7 @@ test('Two clean collectors opt into hourly sync and see distinct remote rings wi
   const first = await makeDevice('one', 22);
   const second = await makeDevice('two', 84);
   const handle = 'TwoSyntheticDevices';
-  const { recoveryCode } = await first.request('register', { handle, deviceLabel: 'Test Device' });
+  const { recoveryCode } = await first.request('register', { handle, deviceLabel: 'Test Device', includeQuota: false });
   assert.equal((await first.request('status')).includeQuota, false);
   assert.equal((await first.request('sync', {})).push.acceptedQuota, 0);
   await first.request('settings', { includeQuota: true });
@@ -932,7 +845,7 @@ test('Two clean collectors opt into hourly sync and see distinct remote rings wi
   assert.equal(JSON.stringify(preview.dryRunPayload.body), firstPush.body);
   assert.equal(preview.dryRunPayload.bytes, Buffer.byteLength(firstPush.body));
   assert.equal(preview.dryRunPayload.body.deviceLabel, 'Test Device');
-  await second.request('link', { handle, recoveryCode, deviceLabel: 'Test Device' });
+  await second.request('link', { handle, recoveryCode, deviceLabel: 'Test Device', includeQuota: false });
   assert.equal((await second.request('merged?includeQuota=1')).quotaHourly.length, 0);
   await second.request('settings', { includeQuota: true });
   await second.request('sync', {});
@@ -954,7 +867,8 @@ test('Two clean collectors opt into hourly sync and see distinct remote rings wi
   assert.equal(cards[0], local[0]);
   assert.equal(cards[1].sourceKind, 'remote_snapshot');
   assert.equal(cards[1].attentionAfterSeconds, 7200);
-  assert.equal(Date.parse(cards[1].updatedAt), currentHour * 3600000);
+  const seen = Date.parse(cards[1].updatedAt);
+  assert.ok(seen >= currentHour * 3600000 && seen <= now, 'a reading keeps to its own hour');
   assert.match(cards[1].id, /^codex--cloud[a-f0-9]{12}$/);
   assert.match(cards[1].name, /Test Device · [a-f0-9]{4}$/);
   assert.equal(cards[1].windows.length, 1);
@@ -1345,7 +1259,7 @@ test('Cloud login reuses Overview on two machines with no saved history, dedupli
   const { recoveryCode, status } = await first.client.register({ handle, deviceLabel: 'First' });
   assert.equal(status.autoSync, true);
   assert.equal(status.autoPublishLeaderboard, false);
-  assert.equal(status.includeQuota, false);
+  assert.equal(status.includeQuota, true);
   // Login starts a background push on an already running collector.
   const until = Date.now() + 5000;
   while ((await first.client.getStatus()).mergedSummary.totalTokens !== 300 && Date.now() < until) {

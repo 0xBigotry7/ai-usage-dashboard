@@ -633,7 +633,9 @@ test('runInspectOutbound and real collector/server.mjs + bin/cli.mjs work live a
   assert.match(liveCliText, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(liveCliText, /Live collector/);
   assert.match(liveCliText, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
-  assert.match(liveCliText, /PAUSED \(privacy settings — nothing is sent\)/);
+  assert.match(liveCliText, /OFF \(nothing is sent; this is what signing in would send\)/);
+  const connected = { ...parsedLiveCli, cloudSync: { ...parsedLiveCli.cloudSync, connected: true, cloudAllowed: false } };
+  assert.match(formatOutboundInspection(connected), /PAUSED \(privacy settings — nothing is sent\)/);
 
   // CLI offline fallback mode (unused port where no collector runs).
   const closedPort = await freePort();

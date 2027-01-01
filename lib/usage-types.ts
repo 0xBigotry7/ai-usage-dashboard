@@ -43,9 +43,9 @@ export type ModelTokenUsage = {
 };
 
 export type TokenUsage = {
-  basis: "quota_percentage" | "session_logs" | "api_usage";
+  basis: "quota_percentage" | "session_logs" | "synced_logs" | "api_usage";
   periodId?: "today" | "weekly_cycle" | "rolling_7d" | "last_7_days" | "weekly_quota";
-  scope?: "local_device" | "account" | "calibrated_quota";
+  scope?: "local_device" | "synced_device" | "account" | "calibrated_quota";
   estimated: boolean;
   totalTokens: number;
   capacityTokens?: number;

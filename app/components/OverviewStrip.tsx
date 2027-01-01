@@ -143,7 +143,7 @@ export const OverviewStrip = memo(function OverviewStrip({
         <span aria-hidden="true">●</span>
         {hosted
           ? "Sanitized snapshots only · no credentials stored here"
-          : "Credentials never leave this machine"}
+          : "Credentials are never uploaded to BurnRings"}
       </div>
     </section>
   );

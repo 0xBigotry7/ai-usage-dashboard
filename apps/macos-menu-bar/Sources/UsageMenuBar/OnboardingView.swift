@@ -385,7 +385,7 @@ struct OnboardingView: View {
                 symbol: "checkmark.circle.fill",
                 tint: PageTint.payAsYouGo,
                 label: tr("Only uploaded (Cloud Sync only)"),
-                items: tr("UTC date · Tool & model · Token totals · One-way dedup fingerprint · Optional hourly quota %")
+                items: tr("UTC date · Tool & model · Token totals · One-way dedup fingerprint · Hourly quota %, reset times & balances · Mac model name")
             )
         }
         .padding(.horizontal, 16)
@@ -513,7 +513,7 @@ struct CloudSyncWelcomeBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Cloud Sync & Community is ready whenever you are"))
                     .font(.system(size: 12.5, weight: .semibold))
-                Text(tr("New devices automatically sync daily token totals after sign-in. Quota sync and public ranking are separate options."))
+                Text(tr("Sign in and your Macs sync by themselves: usage adds up, and each shows the others’ rings."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

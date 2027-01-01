@@ -43,10 +43,31 @@ final class CircleBackgroundTests: XCTestCase {
         defaults.set(false, forKey: LeagueReader.liveCirclesKey)
         XCTAssertFalse(enabled())
         defaults.set(true, forKey: LeagueReader.liveCirclesKey)
+        XCTAssertFalse(CircleBackground.waitsForCloud(in: defaults))
         for mode in [PrivacyNetworkMode.localOnly, .localAndFeeds] {
             defaults.set(mode.rawValue, forKey: PrivacyNetworkMode.storageKey)
             XCTAssertFalse(enabled())
+            // Then the sign-in says that they resume.
+            XCTAssertTrue(CircleBackground.waitsForCloud(in: defaults))
         }
+        defaults.set(false, forKey: LeagueReader.liveCirclesKey)
+        XCTAssertFalse(CircleBackground.waitsForCloud(in: defaults))
+    }
+
+    @MainActor
+    func testASignInThatIsStillOpenSendsNothingToCircles() throws {
+        let name = "CircleBackgroundTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(PrivacyNetworkMode.localAndFeeds.rawValue, forKey: PrivacyNetworkMode.storageKey)
+        defaults.set(true, forKey: PrivacyNetworkMode.leagueFeatureKey)
+        defaults.set(true, forKey: LeagueReader.liveCirclesKey)
+        let consent = SignInConsent(defaults: defaults) { _ in }
+        XCTAssertTrue(consent.begin())
+        XCTAssertEqual(PrivacyNetworkMode.stored(in: defaults), .cloudSync)
+        XCTAssertFalse(CircleBackground.enabled(in: defaults, demo: false))
+        consent.end(connected: true)
+        XCTAssertTrue(CircleBackground.enabled(in: defaults, demo: false))
     }
 
     @MainActor

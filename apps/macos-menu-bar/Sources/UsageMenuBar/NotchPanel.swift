@@ -456,6 +456,7 @@ final class NotchPanelController {
     private var place = NotchPlace(frame: .zero, visibleFrame: .zero, safeTop: 0, left: nil, right: nil)
     private var placedOn: CGDirectDisplayID?
     private var closedAt = Date.distantPast
+    var onOpen: (() -> Void)?
     private var otherIslandRunning = false
     private var otherIslandPID: pid_t?
     private var otherIslandDropping = false
@@ -615,7 +616,7 @@ final class NotchPanelController {
         panel?.ignoresMouseEvents = !open
         guard state.isOpen != open else { return }
         state.isOpen = open
-        if !open { closedAt = Date() }
+        if open { onOpen?() } else { closedAt = Date() }
         panelLog.notice("notch panel \(open ? "opened" : "closed", privacy: .public)")
         hoverSince = nil
         awaySince = nil
