@@ -56,7 +56,8 @@ final class PrivateNodeTests: XCTestCase {
         try newHome()
         defer { removeHome() }
         let (release, body) = try archive()
-        let server = try await FileServer(body)
+        // The last piece is a small one.
+        let server = try await FileServer(body, pausesAt: body.count - 50)
         defer { server.stop() }
         let (problem, steps) = await fetch(release, from: server)
         XCTAssertNil(problem)
@@ -107,7 +108,7 @@ final class PrivateNodeTests: XCTestCase {
         try "old".write(toFile: data.path + "/node/only-in-the-old-one", atomically: true, encoding: .utf8)
         try "#!/bin/sh\necho v1.0.0\n".write(toFile: program, atomically: true, encoding: .utf8)
         // Left behind by a quit, and by install.sh now and long ago.
-        for name in [".node-install.app-1", ".node-install.AbCdEf", ".node-install.GhIjKl"] {
+        for name in [".node-install.app-99999999-A", ".node-install.AbCdEf", ".node-install.GhIjKl"] {
             try FileManager.default.createDirectory(atPath: data.path + "/" + name + "/node/bin", withIntermediateDirectories: true)
         }
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)],
@@ -120,6 +121,42 @@ final class PrivateNodeTests: XCTestCase {
         XCTAssertEqual(capturedOutput(of: program, arguments: ["--version"]), "v9.9.9\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: data.path + "/node/only-in-the-old-one"))
         XCTAssertEqual(left(), [".node-install.AbCdEf", "node"])
+    }
+
+    // Opened twice, each copy of the app works in a folder of its own.
+    func testASecondCopyOfTheAppLeavesTheFirstOnesDownloadAlone() async throws {
+        try newHome()
+        defer { removeHome() }
+        let (release, body) = try archive()
+        let slow = try await FileServer(body, stallsAt: body.count / 2)
+        let server = try await FileServer(body)
+        defer { slow.stop(); server.stop() }
+        let home = self.home
+        let first = Task { try await PrivateNodeInstall.run(release, from: slow.site, home: home) { _ in } }
+        for _ in 0..<200 where slow.paths.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let (problem, _) = await fetch(release, from: server)
+        XCTAssertNil(problem)
+        XCTAssertEqual(left().count, 2, "\(left())")
+        first.cancel()
+        _ = await first.result
+        XCTAssertEqual(left(), ["node"])
+    }
+
+    // A home on another kind of disk, where a folder can't change places in one step.
+    func testADiskThatCannotSwapGetsTheNewCopyToo() throws {
+        try newHome()
+        defer { removeHome() }
+        let files = FileManager.default
+        let fresh = home.appendingPathComponent("stage/node"), place = home.appendingPathComponent("node")
+        for version in ["one", "two"] {
+            try files.createDirectory(at: fresh, withIntermediateDirectories: true)
+            try version.write(to: fresh.appendingPathComponent("version"), atomically: true, encoding: .utf8)
+            try PrivateNodeInstall.put(fresh, at: place) { _, _, _ in errno = ENOTSUP; return -1 }
+            XCTAssertEqual(try String(contentsOf: place.appendingPathComponent("version"), encoding: .utf8), version)
+        }
+        // With nothing new to put there, the old one stays.
+        XCTAssertThrowsError(try PrivateNodeInstall.put(fresh, at: place) { _, _, _ in errno = ENOTSUP; return -1 })
+        XCTAssertTrue(files.fileExists(atPath: place.path))
     }
 
     func testACutOffDownloadLeavesNothingAndIsTakenUpWhereItEnded() async throws {
@@ -170,6 +207,17 @@ final class PrivateNodeTests: XCTestCase {
             XCTAssertEqual(left(), [])
         }
         XCTAssertEqual(other.paths, [])
+    }
+
+    func testTheLongPageOfARefusalIsNotFetched() async throws {
+        try newHome()
+        defer { removeHome() }
+        let (release, _) = try archive()
+        // It never ends.
+        let server = try await FileServer(Data(repeating: 32, count: 2_000_000), stallsAt: 1_000_000, refusesWithBody: 503)
+        defer { server.stop() }
+        let (problem, _) = await fetch(release, from: server)
+        XCTAssertEqual(problem as? PrivateNodeProblem, .refused(503))
     }
 
     func testAServerNobodyReachesIsSaidToBeOutOfReach() async throws {
@@ -270,6 +318,32 @@ final class PrivateNodeFetcherTests: XCTestCase {
             await until { bench.installs == 1 }
             bench.finish()
             await until { bench.ready == 1 }
+        }
+    }
+
+    func testStoppedWhileItLooksForTheNetworkItFetchesNothing() async {
+        let bench = Bench()
+        var looking: CheckedContinuation<Bool, Never>?
+        let fetcher = PrivateNodeFetcher(
+            mayDownload: { true }, isOnline: { await withCheckedContinuation { looking = $0 } },
+            install: { _, _ in bench.installs += 1 }, onChange: { bench.shown.append($0) }, onReady: {}
+        )
+        for installs in [0, 1] {
+            let search = Task { await fetcher.needed() }
+            await until { looking != nil }
+            if installs == 0 { fetcher.stop() }
+            looking?.resume(returning: true)
+            looking = nil
+            await search.value
+            try? await Task.sleep(for: .milliseconds(20))
+            XCTAssertEqual(bench.installs, installs)
+        }
+    }
+
+    func testOnlyTheQuestionTakesThePlaceOfCardsOfAnEarlierReading() {
+        XCTAssertTrue(NodeSetup.asking.comesBeforeCards)
+        for setup in [NodeSetup.downloading(received: 1, of: 2), .unpacking, .waiting(.offline)] {
+            XCTAssertFalse(setup.comesBeforeCards, "\(setup)")
         }
     }
 
@@ -445,6 +519,8 @@ private final class FileServer: @unchecked Sendable {
     private let status: Int
     private let location: String?
     private let stallsAt: Int?
+    private let refusesWithBody: Int?
+    private let pausesAt: Int?
     private let lock = NSLock()
     private var asked: [(path: String, from: Int)] = []
     private var cut: Int?
@@ -457,8 +533,11 @@ private final class FileServer: @unchecked Sendable {
     var ranges: [Int] { lock.withLock { asked.map(\.from) } }
     var site: URL { URL(string: "http://127.0.0.1:\(listener.port?.rawValue ?? 1)/")! }
 
-    init(_ body: Data, status: Int = 200, location: String? = nil, cutAt: Int? = nil, stallsAt: Int? = nil) async throws {
+    // `refusesWithBody` is a status that comes with all of `body`.
+    init(_ body: Data, status: Int = 200, location: String? = nil, cutAt: Int? = nil, stallsAt: Int? = nil,
+         refusesWithBody: Int? = nil, pausesAt: Int? = nil) async throws {
         (self.body, self.status, self.location, self.stallsAt, cut) = (body, status, location, stallsAt, cutAt)
+        (self.refusesWithBody, self.pausesAt) = (refusesWithBody, pausesAt)
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -485,13 +564,18 @@ private final class FileServer: @unchecked Sendable {
                 return connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in connection.cancel() })
             }
             let rest = body.dropFirst(from)
-            var head = "HTTP/1.1 \(from > 0 ? "206 Partial Content" : "200 OK")\r\nContent-Length: \(rest.count)\r\n"
+            var head = "HTTP/1.1 \(refusesWithBody.map { "\($0) No" } ?? (from > 0 ? "206 Partial Content" : "200 OK"))\r\nContent-Length: \(rest.count)\r\n"
                 + "Accept-Ranges: bytes\r\nETag: \"one\"\r\nConnection: close\r\n"
             if from > 0 { head += "Content-Range: bytes \(from)-\(body.count - 1)/\(body.count)\r\n" }
-            let end = cutAt ?? stallsAt
+            let end = cutAt ?? stallsAt ?? pausesAt
             let sent = end.map { Data(rest.prefix($0)) } ?? Data(rest)
-            connection.send(content: Data((head + "\r\n").utf8) + sent, completion: .contentProcessed { [stallsAt] _ in
+            connection.send(content: Data((head + "\r\n").utf8) + sent, completion: .contentProcessed { [stallsAt, pausesAt] _ in
                 guard stallsAt == nil else { return }
+                if let pausesAt {
+                    return DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                        connection.send(content: rest.dropFirst(pausesAt), completion: .contentProcessed { _ in connection.cancel() })
+                    }
+                }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { connection.cancel() }
             })
         }

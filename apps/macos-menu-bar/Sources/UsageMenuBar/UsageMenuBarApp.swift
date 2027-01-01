@@ -1759,7 +1759,7 @@ private struct MenuBarPanel: View {
     }
 
     @ViewBuilder private var overview: some View {
-        if store.providers.isEmpty {
+        if store.providers.isEmpty || (store.nodeSetup?.comesBeforeCards == true && !store.collectionStopped) {
             // The window centers it in the room under the header.
             emptyState
                 .frame(maxWidth: .infinity, minHeight: 220, maxHeight: style == .window ? .infinity : nil)
@@ -5958,10 +5958,10 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                 let askingLoginShell = loginShell.isDue()
                 let discovery = await findNodeRuntime(askingLoginShell: askingLoginShell)
                 if askingLoginShell { loginShell.asked(found: discovery.nodeURL != nil) }
-                if discovery.nodeURL == nil {
-                    await nodeFetcher.needed()
-                } else {
+                if discovery.nodeURL != nil {
                     nodeFetcher.found(outdatedCopy: discovery.isOutdatedCopy())
+                } else if !store.collectionStopped {
+                    await nodeFetcher.needed()
                 }
                 // The health check has just failed, so whatever answers there
                 // is not a collector.

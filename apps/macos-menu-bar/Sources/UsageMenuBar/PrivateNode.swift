@@ -90,6 +90,10 @@ enum NodeSetup: Equatable {
         }
     }
 
+    // Cards of an earlier reading stay while it goes on by itself. The question
+    // has to be seen.
+    var comesBeforeCards: Bool { self == .asking }
+
     var progress: String? {
         guard case .downloading(let received, let total) = self else { return nil }
         return tr("%@ of %@ MB", megabytes(received), megabytes(total))
@@ -158,10 +162,13 @@ private final class NodeDownload: NSObject, URLSessionDownloadDelegate, @uncheck
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData written: Int64,
                     totalBytesWritten total: Int64, totalBytesExpectedToWrite expected: Int64) {
-        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return }
+        // Not the page that comes with a refusal, which can be of any length.
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            return refuse(downloadTask, PrivateNodeProblem.refused(http.statusCode))
+        }
         guard total <= bytes, expected <= bytes else { return refuse(downloadTask, PrivateNodeProblem.mismatch) }
         let due = lock.withLock { () -> Bool in
-            guard total - reported >= bytes / 100 || total < reported else { return false }
+            guard total - reported >= bytes / 100 || total < reported || total == bytes else { return false }
             reported = total
             return true
         }
@@ -205,8 +212,9 @@ private final class NodeDownload: NSObject, URLSessionDownloadDelegate, @uncheck
 enum PrivateNodeInstall {
     // The archive, the program and some air.
     static let room: Int64 = 200_000_000
-    // install.sh makes `.node-install.XXXXXX`; this app's own are told apart,
-    // so that one left by a quit can go at once.
+    // install.sh makes `.node-install.XXXXXX`. This app's own name the process
+    // at work in them, so that one left by a quit can go at once and that of a
+    // second copy of the app, which may be open as well, stays.
     private static let stagePrefix = ".node-install."
     private static let ownStagePrefix = ".node-install.app-"
 
@@ -219,7 +227,7 @@ enum PrivateNodeInstall {
         try files.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         removeLeftovers(in: data)
         guard hasRoom(at: data) else { throw PrivateNodeProblem.noRoom }
-        let stage = data.appendingPathComponent(ownStagePrefix + UUID().uuidString, isDirectory: true)
+        let stage = data.appendingPathComponent("\(ownStagePrefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)
         try files.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: stage) }
 
@@ -250,20 +258,35 @@ enum PrivateNodeInstall {
 
     // An older copy changes places with the new one, so there is a whole one at
     // every moment, and leaves with the folder the new one was made in.
-    private static func put(_ fresh: URL, at place: URL) throws {
-        if renamex_np(fresh.path, place.path, UInt32(RENAME_EXCL)) == 0 { return }
-        guard errno == EEXIST, renamex_np(fresh.path, place.path, UInt32(RENAME_SWAP)) == 0 else { throw PrivateNodeProblem.unusable }
+    static func put(_ fresh: URL, at place: URL,
+                    move: (String, String, UInt32) -> Int32 = { renamex_np($0, $1, $2) }) throws {
+        if move(fresh.path, place.path, UInt32(RENAME_EXCL)) == 0 { return }
+        if errno == EEXIST, move(fresh.path, place.path, UInt32(RENAME_SWAP)) == 0 { return }
+        // A home on an external or network disk may know neither.
+        guard errno == ENOTSUP else { throw PrivateNodeProblem.unusable }
+        let older = fresh.appendingPathExtension("older")
+        let hadOne = rename(place.path, older.path) == 0
+        guard rename(fresh.path, place.path) == 0 else {
+            if hadOne { rename(older.path, place.path) }
+            throw PrivateNodeProblem.unusable
+        }
     }
 
     static func removeLeftovers(in data: URL, now: Date = Date()) {
         let files = FileManager.default
         for name in (try? files.contentsOfDirectory(atPath: data.path)) ?? [] where name.hasPrefix(stagePrefix) {
             let stage = data.appendingPathComponent(name)
-            // install.sh may be at work in one of its own.
             let made = (try? files.attributesOfItem(atPath: stage.path)[.modificationDate]) as? Date
-            guard name.hasPrefix(ownStagePrefix) || made.map({ now.timeIntervalSince($0) > 3600 }) == true else { continue }
+            guard isLeft(name) || made.map({ now.timeIntervalSince($0) > 3600 }) == true else { continue }
             try? files.removeItem(at: stage)
         }
+    }
+
+    // One of this app's whose process is gone. Of install.sh's that can't be told.
+    private static func isLeft(_ name: String) -> Bool {
+        guard name.hasPrefix(ownStagePrefix),
+              let process = pid_t(name.dropFirst(ownStagePrefix.count).prefix(while: \.isNumber)), process > 0 else { return false }
+        return kill(process, 0) != 0 && errno == ESRCH
     }
 
     private static func hasRoom(at folder: URL) -> Bool {
@@ -331,6 +354,7 @@ final class PrivateNodeFetcher {
     private var reached: Int64 = 0
     private var furthest: Int64 = 0
     private var failures = 0
+    private var stops = 0
     // Whether it goes ahead without a question; nil until first needed.
     private var goesAhead: Bool?
     private var mayDownloadBefore: Bool
@@ -356,7 +380,10 @@ final class PrivateNodeFetcher {
     // No Node.js will do. Said again with every search that finds none.
     func needed() async {
         if goesAhead == nil {
+            let before = stops
             let online = mayDownload() ? await isOnline() : false
+            // Paused or found meanwhile, it is not needed any more.
+            guard stops == before else { return }
             goesAhead = online && mayDownload()
         }
         if untried, work == nil {
@@ -422,6 +449,7 @@ final class PrivateNodeFetcher {
     }
 
     func stop() {
+        stops += 1
         endWork()
         setup = nil
     }
