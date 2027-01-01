@@ -48,6 +48,8 @@ the version links below resolve once their tags are pushed.
   for its limits. The figures Claude Code leaves in the account's folder are
   read. An account added with 1.5.0 or 1.5.1 is still asked until you empty
   **Claude Code executable** under **Sources**.
+- An older Fable limit on a current Claude card no longer counts as a source that
+  needs attention.
 - OpenCode installs, updates and starts nothing while it is asked for its limits.
   Its plugins and MCP servers from the settings were loaded for each question.
 

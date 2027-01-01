@@ -5,14 +5,14 @@ import XCTest
 // settings, and on which cards the button stands.
 final class KeepCurrentTests: XCTestCase {
     private func provider(_ id: String, state: String = "ready", kind: String = "local_cache", hoursAgo: Double = 0,
-                          ring: Bool = true) throws -> UsageProvider {
+                          ring: Bool = true, mergedInto: String? = nil) throws -> UsageProvider {
         let used = #"{"id":"weekly","source":"claude","windowId":"weekly","caption":"This week","tag":"Wk","long":"Weekly","usedPercent":30}"#
         let gauge = ring ? #","gauge":{"pools":[{"id":"main","rings":[\#(used)]}],"views":["concentric"],"defaultView":"concentric"}"# : ""
         let window = ring ? #"{"id":"weekly","label":"Weekly","durationSeconds":604800,"usedPercent":30}"# : ""
         let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-hoursAgo * 3_600))
         return try JSONDecoder().decode(UsageProvider.self, from: Data(#"""
         {"id":"\#(id)","name":"Claude Code","shortName":"CL","accent":"#d97757","state":"\#(state)","sourceKind":"\#(kind)",
-         "updatedAt":"\#(date)","windows":[\#(window)]\#(gauge)}
+         "updatedAt":"\#(date)","windows":[\#(window)]\#(gauge)\#(mergedInto.map { #","mergedInto":"\#($0)""# } ?? "")}
         """#.utf8))
     }
 
@@ -30,6 +30,15 @@ final class KeepCurrentTests: XCTestCase {
         XCTAssertNil(try provider("claude--cloud1", kind: "remote_snapshot").claudeLineCard)
         XCTAssertNil(try provider("claude-fable").claudeLineCard)
         XCTAssertNil(try provider("codex").claudeLineCard)
+    }
+
+    // The status line brings no Fable limit, so that one may be hours older.
+    func testAnOlderFableLimitDoesNotCallForAttentionOnACurrentCard() throws {
+        let fable = try provider("claude-fable", hoursAgo: 3, mergedInto: "claude")
+        XCTAssertEqual(CollectorHealth.attention([try provider("claude"), fable]), 0)
+        XCTAssertEqual(CollectorHealth.attention([try provider("claude", hoursAgo: 3), fable]), 1)
+        // With no such card it has one of its own.
+        XCTAssertEqual(CollectorHealth.attention([fable]), 1)
     }
 
     @MainActor func testWhatTheCollectorReports() throws {

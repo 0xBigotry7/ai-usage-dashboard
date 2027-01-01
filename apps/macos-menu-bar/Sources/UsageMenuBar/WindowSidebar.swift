@@ -478,9 +478,15 @@ struct CollectorHealth {
     // answering; turning it on then starts the collector again.
     let switchedOn: Bool
 
+    // The cards somebody can look at. An older Fable limit, which the status line
+    // does not bring, is a ring on a card that is current.
+    nonisolated static func attention(_ providers: [UsageProvider]) -> Int {
+        providers.filter { card in card.needsAttention && !providers.contains { $0.id == card.mergedInto } }.count
+    }
+
     init(store: UsageStore) {
         let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
-        let attention = store.providers.filter(\.needsAttention).count
+        let attention = Self.attention(store.providers)
         stopped = store.collectionStopped
         switchedOn = !store.collectionStopped && !store.collectorNotAnswering
         if store.collectionStopped {
