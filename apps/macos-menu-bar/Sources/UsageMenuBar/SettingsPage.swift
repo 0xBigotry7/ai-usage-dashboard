@@ -520,7 +520,7 @@ enum GlassTintPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-// The remaining quota share at which a limit turns red and, with alerts on, notifies.
+// The remaining quota share at which a limit's number turns red and, with alerts on, notifies.
 // Step it with the buttons, or scroll over the number.
 struct AlertThresholdStepper: View {
     let value: Int
@@ -549,7 +549,7 @@ struct AlertThresholdStepper: View {
             }
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
             .onHover { scroll.hovering = $0 }
-            .help(tr("A limit turns red when remaining quota drops to this level. Scroll here to change it."))
+            .help(tr("The number turns red when remaining quota drops to this level. Scroll here to change it."))
         }
         // One adjustable element: pressing a merged group would step it down.
         .accessibilityElement(children: .ignore)
