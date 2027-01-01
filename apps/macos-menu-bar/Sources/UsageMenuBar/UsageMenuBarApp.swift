@@ -1796,6 +1796,7 @@ private struct MenuBarPanel: View {
                     }
                     // The total of all devices comes with the cost summary.
                     .onChange(of: cloudSync.status.shared) { Task { await costModel.refreshCost() } }
+                    .onChange(of: store.lastUpdated) { Task { await costModel.refreshCost() } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -1804,8 +1805,10 @@ private struct MenuBarPanel: View {
                     await costModel.refreshAll()
                 }
                 .task(id: currentPrivacyMode) {
-                    if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
+                    // At launch the collector may not listen yet.
+                    while !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus, !Task.isCancelled {
                         await cloudSync.refreshStatus()
+                        if !cloudSync.hasLoadedStatus { try? await Task.sleep(for: .seconds(2)) }
                     }
                 }
             }
@@ -5293,6 +5296,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
     private var syncObserver: AnyCancellable?
+    private var readingObserver: AnyCancellable?
     private var activeObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
@@ -5395,6 +5399,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             // whoever was removed: the cards of the other Macs come from the collector's next answer.
             syncObserver = CloudSyncClient.shared.$status.map(\.shared).removeDuplicates().dropFirst().sink { [weak self] _ in
                 Task { @MainActor in await self?.store.refresh() }
+            }
+            // With each reading, about once a minute: what the collector synced
+            // meanwhile and, while somebody is at this app, what the other Macs sent.
+            readingObserver = store.$lastUpdated.removeDuplicates().dropFirst().sink { [weak self] _ in
+                Task { @MainActor in
+                    if Self.isInFront { self?.catchUpOnSync() } else { await CloudSyncClient.shared.keepUp() }
+                }
             }
             activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
@@ -5676,6 +5687,14 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         updateDockPresence()
         Updater.shared.checkOnActivation()
         catchUpOnSync()
+    }
+
+    // A scripted app counts as in front: on a locked Mac no app ever is.
+    private static var isInFront: Bool {
+        #if DEBUG
+        if DemoDriver.liveFolder != nil { return true }
+        #endif
+        return NSApp.isActive
     }
 
     // The other Macs' latest readings, when somebody is about to look.

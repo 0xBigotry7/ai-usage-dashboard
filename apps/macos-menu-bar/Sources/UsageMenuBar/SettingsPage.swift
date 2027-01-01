@@ -861,12 +861,13 @@ struct CloudSyncSettingsView: View {
                 }
             }
 
-            if !client.serviceAvailable {
+            if client.collectorUnreachable || !client.serviceAvailable {
                 HStack(spacing: 8) {
                     Image(systemName: "cloud.slash")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    Text(tr("Cloud Sync is not available on this collector version yet."))
+                    Text(client.collectorUnreachable ? tr("Could not reach the local collector.")
+                         : tr("Cloud Sync is not available on this collector version yet."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -901,7 +902,8 @@ struct CloudSyncSettingsView: View {
                 }
             }
 
-            if let error = client.errorMessage, !error.isEmpty {
+            // A signed-in Mac says it next to its button, not at the end of a long card.
+            if let error = client.errorMessage, !error.isEmpty, !client.status.connected || mode != .cloudSync {
                 SettingsIssue(error)
             }
         }
