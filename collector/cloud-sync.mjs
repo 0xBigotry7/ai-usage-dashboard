@@ -201,7 +201,8 @@ export class CloudSyncError extends Error {
 function problemOf(error) {
   if (!(error instanceof CloudSyncError)) return null;
   if (error.code === 'network_error') return 'offline';
-  return (error.status >= 500 && error.status !== 501) || error.message === 'Too many requests' ? 'service' : null;
+  return (error.status >= 500 && error.status !== 501) || error.message === 'Too many requests' ||
+    /^(Cloud sync returned )?HTTP \d+$/.test(error.message) ? 'service' : null;
 }
 
 export function deriveSessionHash(accountId, source, utcDate, keyOrSession) {

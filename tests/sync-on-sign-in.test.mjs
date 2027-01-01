@@ -368,6 +368,11 @@ test('The app learns what kind of trouble there is, and can say it in its own la
     a.answer = () => Response.json({ error }, { status });
     assert.deepEqual(await kinds(), ['service', 'service'], error);
   }
+  // A page of something in between, a firewall for example.
+  for (const page of ['<html>blocked</html>', '{}']) {
+    a.answer = () => new Response(page, { status: 403 });
+    assert.deepEqual(await kinds(), ['service', 'service'], page);
+  }
   // What the service explains itself is not covered up.
   a.answer = () => Response.json({ error: 'Too many failed verification attempts. Please request a new code.' }, { status: 429 });
   assert.deepEqual(await kinds(), [undefined, null]);

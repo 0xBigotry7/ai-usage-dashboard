@@ -1075,6 +1075,7 @@ struct CloudSyncSettingsView: View {
                 .controlSize(.small)
                 .disabled(syncing || client.isMutating)
             }
+            if let error = client.errorMessage, !error.isEmpty { SettingsIssue(error) }
 
             Divider().opacity(0.45)
             SettingsRow(tr("Sync across my devices")) {
