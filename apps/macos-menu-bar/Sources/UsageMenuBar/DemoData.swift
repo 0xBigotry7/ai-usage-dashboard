@@ -9,7 +9,8 @@ import Foundation
 // "unopened" has tools that only have to be opened once and "old" what they
 // said a while ago; "trouble" has a stale reading, a rejected sign-in, a source
 // awaiting setup and a limit used up; "full" has three accounts, long names,
-// every token layer and three balances.
+// every token layer and three balances; "devices" has accounts synced from two
+// other devices, and a stack too tall to show whole.
 //
 // `linked` adds the cards another Mac sends through Cloud Sync.
 //
@@ -274,6 +275,33 @@ func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -
             "balance": ["label": "Available balance (CNY)", "value": 312.5, "unit": "CNY", "approximate": true],
             "message": demoNote,
         ])
+    case "devices":
+        func synced(_ card: [String: Any], _ source: String, _ name: String, _ device: String, _ label: String, hours: Double) -> [String: Any] {
+            var card = card
+            card["id"] = source + "--cloud" + device
+            card["name"] = name + " · " + label
+            card["sourceName"] = name
+            card["accountAlias"] = label
+            card["accountNumber"] = nil
+            card["plan"] = nil
+            card["sourceKind"] = "remote_snapshot"
+            card["attentionAfterSeconds"] = 7_200
+            card["updatedAt"] = iso.string(from: now.addingTimeInterval(-hours * 3_600))
+            return card
+        }
+        let (mini, rack) = ("b55ba9155369", "0c41d2e7f680")
+        providers.insert(synced(providers[0], "claude", "Claude Code", mini, "macOS Device · b55b", hours: 1), at: 2)
+        providers.append(synced(antigravity, "antigravity", "Antigravity", mini, "macOS Device · b55b", hours: 1))
+        providers.append(synced(codex, "codex", "OpenAI Codex", rack, "Linux Device · 0c41", hours: 5))
+        codex["sourceName"] = "OpenAI Codex"
+        codex["accountNumber"] = 1
+        providers.removeAll { $0["id"] as? String == "codex" }
+        for number in 1...6 {
+            codex["id"] = number == 1 ? "codex" : "codex--n\(number)"
+            codex["name"] = "OpenAI Codex #\(number)"
+            codex["accountNumber"] = number
+            providers.insert(codex, at: 4 + number)
+        }
     default:
         break
     }

@@ -105,6 +105,9 @@ private struct CollectorRefusal: Decodable, Error {
 struct UsageProvider: Decodable, Identifiable {
     // Set only on a display copy. The collector name remains authoritative.
     var localCardName: String?
+    // The same for the device of a cloud account, and its mark.
+    var localDeviceName: String?
+    var deviceMark: DeviceMark?
     let id: String
     let name: String
     let shortName: String
@@ -394,7 +397,10 @@ enum CollectorRead {
 final class UsageStore: ObservableObject {
     @Published var providers: [UsageProvider] = []
     @Published var cardNames = CardNames(defaults: ProcessInfo.processInfo.arguments.contains("--demo") ? nil : .standard)
-    var presentedProviders: [UsageProvider] { providers.map(cardNames.presenting) }
+    @Published var deviceMarks = DeviceMarks(defaults: ProcessInfo.processInfo.arguments.contains("--demo") ? nil : .standard)
+    // The account or device whose name the window is asking for.
+    @Published var renaming: Renaming?
+    var presentedProviders: [UsageProvider] { providers.map { deviceMarks.presenting(cardNames.presenting($0)) } }
     @Published var branding: UsageBranding?
     @Published var lastUpdated: Date?
     @Published var errorMessage: String?
@@ -1283,7 +1289,7 @@ private struct MenuBarPanel: View {
 
     private var planStacks: [CardStackGroup] { cardStacks(store.cardProviders, order: cardOrder) }
     private var planProviders: [UsageProvider] { planStacks.flatMap(\.cards) }
-    private var prepaidProviders: [UsageProvider] { store.providers.filter(\.isPrepaid) }
+    private var prepaidProviders: [UsageProvider] { store.presentedProviders.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
     private var currentPrivacyMode: PrivacyNetworkMode {
         PrivacyNetworkMode(rawValue: onboardingModeRaw) ?? .localOnly
@@ -1475,7 +1481,7 @@ private struct MenuBarPanel: View {
                         case .detail:
                             if let provider = detailProvider {
                                 paged {
-                                    PlanDetail(provider: provider, merged: store.mergedSources(into: provider.id),
+                                    PlanDetail(store: store, provider: provider, merged: store.mergedSources(into: provider.id),
                                                alertAtUsed: Double(store.notificationThreshold), extended: style == .window,
                                                costModel: costModel,
                                                openSources: { settingsSection = .sources; page = .settings })
@@ -1581,6 +1587,7 @@ private struct MenuBarPanel: View {
                 .environment(\.panelSurface, .glass)
                 // The content runs under the transparent title bar.
                 .ignoresSafeArea(.container, edges: .top)
+                .modifier(RenameDialog(store: store))
                 .onAppear {
                     if !isDemo { Updater.shared.checkOnActivation() }
                 }
@@ -1613,7 +1620,7 @@ private struct MenuBarPanel: View {
     private var subtitle: String {
         switch page {
         case .detail: return detailProvider.map { $0.plan ?? tr($0.isCloudCard ? "Cloud Sync" : "Usage") } ?? statusText
-        case .prepaid: return prepaidProviders.map(\.name).joined(separator: ", ")
+        case .prepaid: return prepaidProviders.map(\.cardTitle).joined(separator: ", ")
         case .league: return tr("Token usage")
         case .resets: return tr("Account times and public announcements")
         case .history: return tr("What was left of each limit")
@@ -1671,6 +1678,15 @@ private struct MenuBarPanel: View {
                     .font(.system(size: 10))
                     .foregroundStyle(subtitleWarns ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if style == .window, page != .overview, let provider = detailProvider {
+                Button { store.renaming = Renaming(provider) } label: {
+                    Image(systemName: "pencil").frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(tr("Rename %@", provider.cardTitle))
+                .accessibilityLabel(tr("Rename %@", provider.cardTitle))
             }
 
             Spacer()
@@ -1896,6 +1912,7 @@ private struct MenuBarPanel: View {
                     openDetails: { page = .detail(provider.id) }
                 )
                 .cardScaled(scale)
+                .contextMenu { if style == .window { AccountMenu(store: store, provider: provider) } }
             }
             .modifier(CardMove(id: group.id, order: stacks.map(\.id), scale: scale, pointed: $pointedCard,
                                landing: $cardLanding, moving: $movingStack, open: { openFront(of: group) }) {
@@ -2895,6 +2912,7 @@ struct OverviewValueStrip: View {
 // (`extended`) the page goes on with the limits' trend, every token layer,
 // and where the readings come from.
 private struct PlanDetail: View {
+    @ObservedObject var store: UsageStore
     let provider: UsageProvider
     let merged: [UsageProvider]
     let alertAtUsed: Double
@@ -2917,9 +2935,10 @@ private struct PlanDetail: View {
     // Under this the limits go above the rest instead of beside it.
     private let sideBySideWidth: CGFloat = 600
 
-    init(provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double, extended: Bool = false,
+    init(store: UsageStore, provider: UsageProvider, merged: [UsageProvider], alertAtUsed: Double, extended: Bool = false,
          costModel: CostAndExportModel = .shared,
          openSources: @escaping () -> Void = {}) {
+        self.store = store
         self.provider = provider
         self.merged = merged
         self.alertAtUsed = alertAtUsed
@@ -2985,6 +3004,9 @@ private struct PlanDetail: View {
         let range = HistoryRange.stored(historyRange)
         let series = historySeries(for: provider, history: history, dark: colorScheme == .dark)
         let dark = colorScheme == .dark
+        if provider.deviceID != nil {
+            section(tr("Device")) { EmptyView() } content: { DeviceSettings(store: store, provider: provider) }
+        }
         // A source with no limit, such as an API billed by use, has no trend.
         if !series.isEmpty {
             section(tr("Trend of what is left")) {
@@ -3247,6 +3269,7 @@ struct GlassLogo: View {
     let shortName: String
     let accent: String
     let accountNumber: Int?
+    let deviceMark: DeviceMark?
     var size: CGFloat = 28
     // Whether the mark moves; left out, it moves while the pointer rests on
     // the card it heads.
@@ -3258,6 +3281,7 @@ struct GlassLogo: View {
         shortName = provider.shortName
         accent = provider.accent
         accountNumber = provider.accountNumber
+        deviceMark = provider.deviceMark
         self.size = size
         self.playing = playing
     }
@@ -3283,6 +3307,7 @@ struct GlassLogo: View {
         }
         .frame(width: size, height: size)
         .accountBadge(accountNumber, size: size * 0.44, fill: tint, overhang: size * 0.08)
+        .deviceBadge(deviceMark, size: size * 0.5, fill: tint, overhang: size * 0.12)
         .help(name)
     }
 }
@@ -3572,8 +3597,10 @@ struct GaugeCard: View {
         if provider.localCardName != nil {
             return provider.sourceKind == "remote_snapshot" ? tr("Cloud Sync") : provider.plan ?? tr("This Mac")
         }
-        if let alias = provider.accountAlias, !alias.isEmpty {
-            // Which computer it is matters more than a plan nobody knows.
+        // A synced card says where it was read, and its plan when that is known:
+        // which computer it is matters more than a plan nobody knows.
+        if provider.deviceID != nil { return [provider.plan, provider.accountLabel].compactMap { $0 }.joined(separator: " · ") }
+        if let alias = provider.accountLabel, !alias.isEmpty {
             return provider.isCloudCard && provider.plan == nil ? alias : plan + " · " + alias
         }
         return plan
@@ -4068,7 +4095,7 @@ struct PrepaidBalanceItem: View {
             HStack(spacing: 9) {
                 GlassLogo(provider: provider, size: 28, playing: pointed)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(provider.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
+                    Text(provider.cardTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
                     Text(caption)
                         .font(.system(size: 10))
                         .foregroundStyle(isReady || provider.isAwaited ? Color.secondary : Color.orange)
@@ -4097,10 +4124,10 @@ struct PrepaidBalanceItem: View {
         .buttonStyle(.plain)
         .onHover { pointed = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([provider.name, "\(tr("balance")) \(balanceText)", caption]
+        .accessibilityLabel(([provider.cardTitle, "\(tr("balance")) \(balanceText)", caption]
             + (provider.isStale && isReady ? [tr("Stale")] : [])).joined(separator: ", "))
         .accessibilityHint(tr("Open balance details"))
-        .help(tr("View %@ balance and collection details", provider.name))
+        .help(tr("View %@ balance and collection details", provider.cardTitle))
         .popover(isPresented: $showDetails, arrowEdge: .trailing) {
             VStack(spacing: 0) {
                 HStack {
@@ -4490,11 +4517,13 @@ struct ProviderLogo: View {
     let shortName: String
     let accent: String
     var accountNumber: Int?
+    var deviceMark: DeviceMark?
     let size: CGFloat
 
     init(provider: UsageProvider, size: CGFloat = 32) {
         self.init(id: provider.id, name: provider.name, shortName: provider.shortName, accent: provider.accent, size: size)
         accountNumber = provider.accountNumber
+        deviceMark = provider.deviceMark
     }
 
     init(id: String, name: String, shortName: String, accent: String, size: CGFloat) {
@@ -4522,6 +4551,7 @@ struct ProviderLogo: View {
         }
         .frame(width: size, height: size)
         .accountBadge(accountNumber, size: size * 0.5, fill: color, overhang: size * 0.1)
+        .deviceBadge(deviceMark, size: size * 0.5, fill: color, overhang: size * 0.1)
         .help(name)
     }
 }

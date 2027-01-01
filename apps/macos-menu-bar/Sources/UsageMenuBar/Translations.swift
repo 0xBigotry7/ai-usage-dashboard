@@ -2,6 +2,14 @@
 // Product, source and plan names are not translated.
 
 let simplifiedChineseWords: [String: String] = [
+    "Rename…": "重命名…",
+    "Rename device…": "重命名设备…",
+    "Device": "设备",
+    "Device icon": "设备图标",
+    "Cloud": "云端",
+    "Laptop": "笔记本电脑",
+    "Desktop computer": "台式电脑",
+    "Server": "服务器",
     "Left this week": "本周剩余",
     "Left this month": "本月剩余",
     "Left this session": "本次会话剩余",
@@ -1608,6 +1616,14 @@ let simplifiedChineseWords: [String: String] = [
     "The rings and usage of your other Macs are back as soon as you sign in again.": "重新登录后，其他 Mac 的圆环和用量会立即恢复显示。",
 ]
 let traditionalChineseWords: [String: String] = [
+    "Rename…": "重新命名…",
+    "Rename device…": "重新命名裝置…",
+    "Device": "裝置",
+    "Device icon": "裝置圖示",
+    "Cloud": "雲端",
+    "Laptop": "筆記型電腦",
+    "Desktop computer": "桌上型電腦",
+    "Server": "伺服器",
     "Left this week": "本週剩餘",
     "Left this month": "本月剩餘",
     "Left this session": "本次工作階段剩餘",
@@ -3214,6 +3230,14 @@ let traditionalChineseWords: [String: String] = [
     "The rings and usage of your other Macs are back as soon as you sign in again.": "重新登入後，其他 Mac 的圓環和用量會立即恢復顯示。",
 ]
 let japaneseWords: [String: String] = [
+    "Rename…": "名前を変更…",
+    "Rename device…": "デバイス名を変更…",
+    "Device": "デバイス",
+    "Device icon": "デバイスのアイコン",
+    "Cloud": "クラウド",
+    "Laptop": "ノートパソコン",
+    "Desktop computer": "デスクトップパソコン",
+    "Server": "サーバー",
     "Left this week": "今週の残り",
     "Left this month": "今月の残り",
     "Left this session": "現在のセッションの残り",
@@ -4820,6 +4844,14 @@ let japaneseWords: [String: String] = [
     "The rings and usage of your other Macs are back as soon as you sign in again.": "もう一度サインインすると、ほかの Mac のリングと使用量がすぐに戻ります。",
 ]
 let koreanWords: [String: String] = [
+    "Rename…": "이름 변경…",
+    "Rename device…": "기기 이름 변경…",
+    "Device": "기기",
+    "Device icon": "기기 아이콘",
+    "Cloud": "클라우드",
+    "Laptop": "노트북",
+    "Desktop computer": "데스크톱 컴퓨터",
+    "Server": "서버",
     "Left this week": "이번 주 남은 양",
     "Left this month": "이번 달 남은 양",
     "Left this session": "이번 세션 남은 양",
@@ -6426,6 +6458,14 @@ let koreanWords: [String: String] = [
     "The rings and usage of your other Macs are back as soon as you sign in again.": "다시 로그인하면 다른 Mac의 링과 사용량이 바로 다시 표시됩니다.",
 ]
 let arabicWords: [String: String] = [
+    "Rename…": "إعادة تسمية…",
+    "Rename device…": "إعادة تسمية الجهاز…",
+    "Device": "الجهاز",
+    "Device icon": "أيقونة الجهاز",
+    "Cloud": "سحابة",
+    "Laptop": "حاسوب محمول",
+    "Desktop computer": "حاسوب مكتبي",
+    "Server": "خادم",
     "Left this week": "المتبقي هذا الأسبوع",
     "Left this month": "المتبقي هذا الشهر",
     "Left this session": "المتبقي في هذه الجلسة",
@@ -8032,6 +8072,14 @@ let arabicWords: [String: String] = [
     "The rings and usage of your other Macs are back as soon as you sign in again.": "تعود حلقات أجهزة Mac الأخرى واستخدامها فور تسجيل الدخول مجددًا.",
 ]
 let spanishWords: [String: String] = [
+    "Rename…": "Cambiar nombre…",
+    "Rename device…": "Cambiar nombre del dispositivo…",
+    "Device": "Dispositivo",
+    "Device icon": "Icono del dispositivo",
+    "Cloud": "Nube",
+    "Laptop": "Portátil",
+    "Desktop computer": "Ordenador de sobremesa",
+    "Server": "Servidor",
     "Left this week": "Queda esta semana",
     "Left this month": "Queda este mes",
     "Left this session": "Queda en esta sesión",
@@ -9638,6 +9686,14 @@ let spanishWords: [String: String] = [
     "The rings and usage of your other Macs are back as soon as you sign in again.": "Los anillos y el uso de tus otros Mac vuelven en cuanto inicies sesión de nuevo.",
 ]
 let frenchWords: [String: String] = [
+    "Rename…": "Renommer…",
+    "Rename device…": "Renommer l’appareil…",
+    "Device": "Appareil",
+    "Device icon": "Icône de l’appareil",
+    "Cloud": "Nuage",
+    "Laptop": "Ordinateur portable",
+    "Desktop computer": "Ordinateur de bureau",
+    "Server": "Serveur",
     "Left this week": "Restant cette semaine",
     "Left this month": "Restant ce mois-ci",
     "Left this session": "Restant cette session",

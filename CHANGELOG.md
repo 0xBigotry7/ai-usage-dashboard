@@ -18,6 +18,11 @@ the version links below resolve once their tags are pushed.
   `~/.usage-hub/node`; Overview shows how far it is. In **Local Only** or
   without a network a button asks first. A Node.js of your own is always used
   instead. See [Node.js](apps/macos-menu-bar/README.md#nodejs).
+- Any plan's account can be renamed from its page, or by right-clicking it in
+  the window's sidebar or on its card. So can the computer a synced card comes
+  from. Names stay on this Mac.
+- Synced cards have the mark of the computer they come from. Choose a cloud, a
+  kind of computer or the logo of its system on the card's page.
 
 ### Changed
 

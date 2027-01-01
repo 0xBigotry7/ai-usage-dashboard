@@ -656,7 +656,7 @@ struct CardOrderList: View {
     private func origin(_ provider: UsageProvider) -> String {
         let remote = provider.sourceKind == "remote_snapshot"
         let source = remote ? tr("Cloud Sync") : tr("This Mac")
-        let original = provider.localCardName != nil ? provider.name : provider.accountAlias
+        let original = provider.localCardName != nil ? provider.name : provider.accountLabel
             ?? (provider.name != provider.plainName ? provider.name : nil)
         return [source, original, provider.plan].compactMap { $0 }.joined(separator: " · ")
     }

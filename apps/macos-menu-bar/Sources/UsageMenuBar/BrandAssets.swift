@@ -33,6 +33,16 @@ enum BrandAssets {
         "mcode": "minimax",
         // Not a source: the sidebar's link to the project.
         "github": "github",
+        // Nor are these: the systems a synced device may run (DeviceMark).
+        "os-windows": "os-windows",
+        "os-linux": "os-linux",
+        "os-ubuntu": "os-ubuntu",
+        "os-debian": "os-debian",
+        "os-fedora": "os-fedora",
+        "os-arch": "os-arch",
+        "os-mint": "os-mint",
+        "os-nixos": "os-nixos",
+        "os-raspberrypi": "os-raspberrypi",
     ]
     private static let palette: [String: [String]] = {
         for base in [Bundle.main.resourceURL?.appendingPathComponent("brands"), URL(fileURLWithPath: "public/brands", isDirectory: true)].compactMap({ $0 }) {
