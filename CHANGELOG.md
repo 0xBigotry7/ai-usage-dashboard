@@ -90,6 +90,9 @@ the version links below resolve once their tags are pushed.
 - The sync service writes once an hour when a device was last seen, not every
   five minutes. **Linked devices** in the Mac app therefore shows hours or days
   for the other devices, not a minute.
+- The sync service deletes hourly quota readings after about a month. It used to
+  keep them, although no app reads more than 31 days. The privacy notice says
+  so.
 - The app, the web dashboard and the command line say that keys and sign-in
   tokens are never uploaded to BurnRings. They said that these never leave the
   computer, but each goes to its own provider to ask for the quota.

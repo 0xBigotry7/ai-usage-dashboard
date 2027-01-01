@@ -1779,6 +1779,94 @@ test('An older publish cannot replace newer totals and a revoked device cannot r
   /sync device revoked/);
 });
 
+test('D1 deletes quota readings after about a month, and no device downloads anything for it', needsWrangler, async t => {
+  const db = await localSyncD1(t);
+  const env = { LEAGUE: db, LIMIT: allow };
+  const hour = Math.floor(Date.now() / 3600000);
+  const kept = hour - 32 * 24;
+  const register = async handle => (await reqJson(env, 'POST', '/v1/auth/register', { body: { handle } })).json;
+  // `windows` readings an hour, from `from` hours ago up to `to` hours ago.
+  const seed = (a, windows, from, to) => db.prepare(`
+    WITH RECURSIVE rows(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM rows WHERE i<?)
+    INSERT INTO sync_quota_hourly(account_id,device_id,provider_id,window_id,hour_bucket,used_percent,updated_at)
+      SELECT ?,?,'codex','w' || CAST(i % ? AS INTEGER),? + CAST(i / ? AS INTEGER),50,0 FROM rows`)
+    .bind((from - to + 1) * windows - 1, a.account.id, a.deviceId, windows, hour - from, windows).run();
+  const pull = async (a, cursor) => {
+    const since = '&quotaByDevice=1&quotaSinceHour=' + (hour - 31 * 24);
+    const reply = await reqJson(env, 'GET', '/v1/sync/pull?changes=1&includeQuota=1' + since +
+      (cursor ? '&dayCursor=0&hourCursor=' + cursor.changes.hourRevision : ''), { token: a.sessionToken });
+    assert.equal(reply.status, 200);
+    return reply.json;
+  };
+  const push = (a, windowId) => reqJson(env, 'POST', '/v1/sync/push', { token: a.sessionToken, body: {
+    quotaHourly: [{ providerId: 'codex', windowId, hourBucket: hour, usedPercent: 10 }] } });
+  const count = (table, a, where = '') => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE account_id = ? ${where}`)
+    .bind(a.account.id).first('n');
+
+  const busy = await register('BusyReadings');
+  await seed(busy, 5, 100 * 24, 0);
+  // Last used 40 days ago: its newest version belongs to an hour that goes.
+  const gone = await register('GoneReadings');
+  await seed(gone, 2, 60 * 24, 40 * 24);
+  const crowd = await register('CrowdReadings');
+  await db.batch([
+    db.prepare(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<119)
+      INSERT INTO sync_accounts(id,handle,member_digest,created_at,updated_at) SELECT 'crowd' || i, 'crowd' || i, 'crowd' || i, 0, 0 FROM n`),
+    db.prepare(`INSERT INTO sync_devices(id,account_id,label,created_at,last_seen_at) SELECT id, id, id, 0, 0 FROM sync_accounts WHERE id LIKE 'crowd%'`),
+    db.prepare(`INSERT INTO sync_quota_hourly(account_id,device_id,provider_id,window_id,hour_bucket,used_percent,updated_at)
+      SELECT id, id, 'codex', 'weekly', ?, 50, 0 FROM sync_accounts WHERE id LIKE 'crowd%'`).bind(hour - 50 * 24),
+  ]);
+  await seed(crowd, 1, 31 * 24, 0);
+
+  const before = { busy: await pull(busy), gone: await pull(gone), crowd: await pull(crowd) };
+  assert.equal(before.busy.quotaHourly.length, 5 * (31 * 24 + 1));
+  await worker.scheduled(null, env);
+
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_quota_hourly WHERE hour_bucket < ?').bind(kept).first('n'), 0);
+  assert.equal(await count('sync_quota_hourly', busy), 5 * (32 * 24 + 1));
+  assert.equal(await count('sync_partitions', busy), 32 * 24 + 2);
+  assert.equal(await count('sync_quota_hourly', gone), 0);
+  assert.equal(await count('sync_partitions', gone), 1);
+
+  // The other computers keep what they have: no reset, no row.
+  for (const [name, a] of Object.entries({ busy, gone, crowd })) {
+    const after = await pull(a, before[name]);
+    assert.ok(Array.isArray(after.changes.hours) && after.changes.hours.length <= 1, name);
+    assert.deepEqual(after.quotaHourly, [], name);
+    await worker.scheduled(null, env);
+    assert.deepEqual((await pull(a, after)).changes.hours, [], name);
+    // What comes next is still newer than what they have seen.
+    assert.equal((await push(a, 'next')).status, 200);
+    for (const cursor of [before[name], after]) {
+      assert.deepEqual((await pull(a, cursor)).quotaHourly.filter(row => row.windowId === 'next').map(row => row.hourBucket), [hour], name);
+    }
+  }
+  assert.equal((await pull(busy, before.busy)).quotaHourly.length, 6);
+});
+
+test('One group of accounts that cannot be cleaned does not keep the readings of the others', async t => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  const old = Math.floor(Date.now() / 3600000) - 40 * 24;
+  for (let i = 0; i < 120; i++) {
+    db.sqlite.prepare('INSERT INTO sync_accounts(id,handle,member_digest,created_at,updated_at) VALUES(?,?,?,0,0)').run('a' + i, 'a' + i, 'a' + i);
+    db.sqlite.prepare("INSERT INTO sync_devices(id,account_id,label,created_at,last_seen_at) VALUES(?,?,'x',0,0)").run('d' + i, 'a' + i);
+    db.sqlite.prepare(`INSERT INTO sync_quota_hourly(account_id,device_id,provider_id,window_id,hour_bucket,used_percent,updated_at)
+      VALUES(?,?,'codex','weekly',?,50,0)`).run('a' + i, 'd' + i, old);
+  }
+  const left = () => db.sqlite.prepare('SELECT COUNT(*) AS n FROM sync_quota_hourly').get().n;
+  const { batch } = db;
+  let calls = 0;
+  db.batch = statements => {
+    if (++calls === 2) throw new Error('D1_ERROR: D1 DB is overloaded'); // the first is the clean-up of sign-ins
+    return batch(statements);
+  };
+  await worker.scheduled(null, { LEAGUE: db });
+  assert.equal(left(), 50);
+  await worker.scheduled(null, { LEAGUE: db });
+  assert.equal(left(), 0);
+});
+
 const DAY = 86_400_000;
 const expiryHeader = (res) => res.headers.get('X-Session-Expires-At');
 const storedSessions = async (db) => (

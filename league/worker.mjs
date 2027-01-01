@@ -2,6 +2,7 @@ import { authenticateSession, handleAuthRequest } from './accounts.mjs';
 import { circles, readJsonBody } from './circles.mjs';
 import { notice, invitationPage } from './privacy.mjs';
 import { handleSyncRequest } from './sync.mjs';
+import { deleteOldReadings } from './sync-partitions.mjs';
 // Optional standalone deployment, never bound to the private Dashboard database.
 import { periods, tiers, day } from '../collector/league/stats.mjs';
 const minimum = 20;
@@ -178,6 +179,11 @@ const leagueWorker = {
         .run();
     } catch {
       // Optional email OTP table may not be applied on legacy deployments.
+    }
+    try {
+      await deleteOldReadings(env.LEAGUE, Date.now());
+    } catch {
+      // Optional cloud-sync migration may not be applied on legacy deployments.
     }
   },
   async fetch(req, env) {
