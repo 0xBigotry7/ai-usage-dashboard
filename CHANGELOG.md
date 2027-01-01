@@ -21,14 +21,14 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
-- The app finds a Node.js from MacPorts, Volta, nodenv and Homebrew's `node@24`
-  too, and so does `install.sh`.
-- The outbound inspector and the OpenCode Go card no longer name an `npx`
-  command on a Mac that has no `npx`.
 - Sync service: the privacy page and invitations to circles are now at
   `burnboard.burnrings.com`. Earlier links lead there and keep their code.
 - Sync service: sign-in codes by email come from `login@burnrings.com` and read
   well in dark mode too. The code is in the mail, no longer in its subject.
+- The app finds a Node.js from MacPorts, Volta, nodenv and Homebrew's `node@24`
+  too, and so does `install.sh`.
+- The outbound inspector and the OpenCode Go card no longer name an `npx`
+  command on a Mac that has no `npx`.
 - For people who run their own Worker: `SIGN_IN_ORIGIN` gives sign-ins at several
   addresses one return address, `PAGES_ORIGIN` does the same for the pages, and
   codes can be sent with Cloudflare Email Service. Without them nothing changes.
