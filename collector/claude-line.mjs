@@ -200,7 +200,8 @@ function checked(text, expected) {
 const present = path => stat(path).then(() => true, () => false);
 const ours = env => join(env.HOME || homedir(), ".usage-hub");
 const limitsFolder = env => join(ours(env), "claude-limits");
-const usualFolder = env => resolve(claudeConfigDir(env)) === join(env.HOME || homedir(), ".claude");
+const usual = env => join(env.HOME || homedir(), ".claude");
+const usualFolder = env => resolve(claudeConfigDir(env)) === usual(env);
 
 async function readText(path) {
   const bytes = await readFile(path);
@@ -241,17 +242,18 @@ async function mayWrite({ path, info }) {
   }
 }
 
-// What an organization has put on this computer. It can also come from
-// Anthropic's servers, which cannot be seen from here.
+// What an organization has put on this computer.
 const SYSTEM = process.platform === "darwin" ? {
   folder: "/Library/Application Support/ClaudeCode",
   profiles: ["", `${userInfo().username}/`].map(user => `/Library/Managed Preferences/${user}com.anthropic.claudecode.plist`),
 } : { folder: "/etc/claude-code" };
 
-// Each document with rules; null when one cannot be read.
-async function companyRules({ folder, profiles = [] }) {
+// Each document with rules; null when one cannot be read. Those an organization
+// sends from Anthropic's servers are kept by Claude Code beside its settings, {}
+// for none: https://code.claude.com/docs/en/claude-directory
+async function companyRules(env, { folder, profiles = [] } = SYSTEM) {
   const extra = join(folder, "managed-settings.d");
-  const files = [join(folder, "managed-settings.json"),
+  const files = [join(folder, "managed-settings.json"), join(claudeConfigDir(env), "remote-settings.json"),
     ...(await readdir(extra).catch(() => [])).filter(name => /^[^.].*\.json$/.test(name)).map(name => join(extra, name))];
   const read = async path => {
     if (!(await present(path))) return {};
@@ -267,7 +269,7 @@ async function companyRules({ folder, profiles = [] }) {
 }
 
 // Rules that cannot be read are still rules.
-const companyDecides = async system => (await companyRules(system))?.some(rules =>
+const companyDecides = async (env, system) => (await companyRules(env, system))?.some(rules =>
   rules?.statusLine !== undefined || rules?.allowManagedHooksOnly === true || rules?.disableAllHooks === true) ?? true;
 
 // One process at a time. What it holds is only a name, so one cut off in the
@@ -351,22 +353,22 @@ async function current(env) {
 const namesHelper = settings => String(settings.statusLine?.command).includes(`.usage-hub/${HELPER}`);
 
 // Why Claude Code does not run a status line of the user's, if it does not.
-async function prevented(settings, system) {
-  if (await companyDecides(system)) return COMPANY;
+async function prevented(env, settings, system) {
+  if (await companyDecides(env, system)) return COMPANY;
   return settings.disableAllHooks === true ? SWITCHED_OFF : null;
 }
 
 // Whether Claude Code hands its limits over as things stand.
-export async function claudeLineIsOn(env = process.env, { system = SYSTEM } = {}) {
+export async function claudeLineIsOn(env = process.env, { system } = {}) {
   const { own, settings } = await current(env).catch(() => ({}));
-  return own !== undefined && await present(join(ours(env), HELPER)) && !(await prevented(settings, system));
+  return own !== undefined && await present(join(ours(env), HELPER)) && !(await prevented(env, settings, system));
 }
 
 // `state` is "on", "off" (can be switched on), "changed" (ours, but edited by
 // hand since) or "blocked", with the reason in `message`. `own` says that the
 // user has a status line besides ours, `heard` that limits have arrived, and
 // `idle` why a line that is on is of no use.
-export async function claudeLine(env = process.env, { system = SYSTEM } = {}) {
+export async function claudeLine(env = process.env, { system } = {}) {
   try {
     const { file, settings, own } = await current(env);
     if (own !== undefined) {
@@ -374,10 +376,10 @@ export async function claudeLine(env = process.env, { system = SYSTEM } = {}) {
       if (!(await present(join(ours(env), HELPER)))) return { state: "off", own: own !== null };
       const size = await claudeLimitsFile(env).then(stat).then(info => info.size, () => 0);
       const line = { state: "on", own: own !== null, heard: size > 0 };
-      return await prevented(settings, system) ? { ...line, idle: STOPPED } : line;
+      return await prevented(env, settings, system) ? { ...line, idle: STOPPED } : line;
     }
     if (namesHelper(settings)) return { state: "changed", message: CHANGED };
-    const reason = await prevented(settings, system);
+    const reason = await prevented(env, settings, system);
     if (reason) throw new Refusal(reason);
     withLine(file.text);
     await mayWrite(file);
@@ -392,14 +394,16 @@ export async function claudeLine(env = process.env, { system = SYSTEM } = {}) {
 const untouched = async (env, file) => !(await present(join(ours(env), TOUCHED))) && !(await present(file.backup));
 async function remember(env, write) {
   const path = join(ours(env), TOUCHED);
-  if (usualFolder(env) && !(await present(path))) await write(path, "", { mode: 0o600, flag: "a" });
+  // Also when it goes by another name, which a terminal may have for it.
+  const [used, own] = await Promise.all([claudeConfigDir(env), usual(env)].map(folder => realpath(folder).catch(() => resolve(folder))));
+  if (used === own && !(await present(path))) await write(path, "", { mode: 0o600, flag: "a" });
 }
 
 // Both answer with the state afterwards, and with a `message` when it is not
-// the one that was asked for. `unasked` is for a line nobody has pressed for:
-// one that somebody else put there meanwhile is then not touched.
+// the one that was asked for. `stillDue` is for a line nobody has pressed for,
+// and is asked once nobody else of ours can write any more.
 export async function turnOn(env = process.env, options = {}) {
-  const { write = writeFile, unasked = false } = options;
+  const { write = writeFile, stillDue = () => true } = options;
   const before = await claudeLine(env, options);
   if (before.state !== "off") return before;
   const helper = join(ours(env), HELPER);
@@ -411,8 +415,8 @@ export async function turnOn(env = process.env, options = {}) {
     await locked(env, async () => {
       try {
         await mkdir(claudeConfigDir(env), { recursive: true, mode: 0o700 });
-        const { file, settings, own } = await current(env);
-        if (unasked && !(settings.statusLine === undefined && await untouched(env, file))) throw new Refusal(MEANWHILE);
+        const { file, own } = await current(env);
+        if (!(await stillDue())) throw new Refusal(MEANWHILE);
         await mayWrite(file);
         const limits = await claudeLimitsFile(env);
         await made(join(ours(env), TOUCHED));
@@ -517,15 +521,15 @@ async function isDue({ env, used, passive }, options = {}) {
   if (!options.collected || !used || passive || currentWithout(env) || !discoveryEnabled(env) || !usualFolder(env) || !claudeFound(env)) return false;
   const { file, settings } = await current(env);
   return settings.statusLine === undefined && await untouched(env, file) &&
-    (await companyRules(options.system ?? SYSTEM))?.length === 0 && (await claudeLine(env, options)).state === "off";
+    (await companyRules(env, options.system))?.length === 0 && (await claudeLine(env, options)).state === "off";
 }
 
 // For the app, which has its note about this on the screen by now. Everything is
 // looked at again: the settings are not those of when the note was put up.
 export async function turnOnByItself(desktop, env = process.env, options = {}) {
   const card = claudeCards(desktop, env).get("claude");
-  return await isDue(card, options).catch(() => false)
-    ? turnOn(card.env, { ...options, unasked: true }) : claudeLine(card.env, options);
+  const stillDue = () => isDue(card, options).catch(() => false);
+  return await stillDue() ? turnOn(card.env, { ...options, stillDue }) : claudeLine(card.env, options);
 }
 
 // How it stands with each of them, for the app. One without Claude Code has

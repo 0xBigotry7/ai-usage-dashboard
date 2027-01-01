@@ -318,9 +318,9 @@ asked.
 
 **The Mac app adds the line by itself** if Claude Code's settings have no status
 line. It says so first, in a note on **Overview** with **Undo**, and changes the
-file only once that note is on the screen. It does this once: after **Undo**, or
-when you take the line out or replace it, it is not added by itself again. It is
-also not added by itself
+file only once that note is on the screen and no window lies over it. It does
+this once: after **Undo**, or when you take the line out or replace it, it is not
+added by itself again. It is also not added by itself
 
 - if there is a status line already;
 - for a further Claude account, or a folder set with `CLAUDE_CONFIG_DIR`;
@@ -345,8 +345,9 @@ burnrings claude-statusline off
   in `$CLAUDE_CONFIG_DIR`. The rest of the file stays as it was. A copy from
   before is beside it as `settings.json.burnrings-backup`, readable only by you.
   A file that is not valid JSON, is locked, or whose status line an
-  organization decides about is left alone, and BurnRings says so. Rules an
-  organization sends from Anthropic's servers cannot be seen on the computer.
+  organization decides about is left alone, and BurnRings says so. That includes
+  rules an organization sends from Anthropic's servers, as soon as Claude Code
+  has [saved them](https://code.claude.com/docs/en/claude-directory) here.
 - **A status line of your own stays.** Your command is written into ours and
   gets the same input. Its output, colors and exit code are passed on. Without
   one, the line shows nothing.

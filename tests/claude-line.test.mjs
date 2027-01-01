@@ -279,6 +279,12 @@ test("nothing is changed where it must not be, and the reason is given", { skip:
       assert.deepEqual(await readdir(folder), ["projects", "settings.json"]);
     });
   }
+  // What it sends from Anthropic's servers, as Claude Code keeps it.
+  await rm(managed.folder, { recursive: true, force: true });
+  const sent = join(folder, "remote-settings.json");
+  await writeFile(sent, '{"allowManagedHooksOnly":true}');
+  assert.match((await turnOn(env, { system: managed })).message, /organization/);
+  await rm(sent);
   // Other rules of a company are no obstacle.
   await rules('{"permissions":{"deny":["Read(.env)"]}}');
   await writeFile(settings, "{}");
@@ -692,7 +698,7 @@ test("pressed and undone counts as well, for the usual folder and not for anothe
 
 test("the line is not added by itself where somebody may not want it", { skip }, async t => {
   const settingsOf = claude => ({ sources: { claude } });
-  for (const [name, { text = "{}", env: more = {}, desktop = {}, options = {}, rules, prepare }] of Object.entries({
+  for (const [name, { text = "{}", env: more = {}, desktop = {}, options = {}, rules, remote, prepare }] of Object.entries({
     "a line of one's own": { text: '{"statusLine":{"type":"command","command":"mine"}}' },
     "a line of a kind not known": { text: '{"statusLine":null}' },
     "Claude off": { desktop: settingsOf({ mode: "off" }) },
@@ -708,6 +714,7 @@ test("the line is not added by itself where somebody may not want it", { skip },
     "another folder chosen in the app": { desktop: folder => settingsOf({ mode: "on", values: { CLAUDE_CONFIG_DIR: folder } }) },
     "a company's rules": { rules: '{"permissions":{"deny":["Read(.env)"]}}' },
     "a company's rules that cannot be read": { rules: "{" },
+    "a company's rules from Anthropic's servers": { remote: '{"permissions":{"deny":["Read(.env)"]}}' },
     "hooks off": { text: '{"disableAllHooks":true}' },
     "no JSON": { text: '{ "a": 1, }' },
     "Claude Code not in use": { prepare: env => rm(join(env.HOME, ".claude/projects"), { recursive: true }) },
@@ -721,6 +728,7 @@ test("the line is not added by itself where somebody may not want it", { skip },
       const system = { folder: join(own.HOME, "company") };
       await mkdir(system.folder);
       if (rules) await writeFile(join(system.folder, "managed-settings.json"), rules);
+      if (remote) await writeFile(join(own.HOME, ".claude/remote-settings.json"), remote);
       await prepare?.(env);
       const chosen = typeof desktop === "function" ? desktop(work) : desktop;
       const before = await everything(own.HOME);
@@ -730,8 +738,9 @@ test("the line is not added by itself where somebody may not want it", { skip },
       assert.deepEqual(await everything(own.HOME), before);
     });
   }
-  // The same home without any of these.
+  // The same home without any of these. An organization without rules leaves {}.
   const { env } = await home(t);
+  await writeFile(join(env.HOME, ".claude/remote-settings.json"), "{}");
   assert.equal(await due(env, settingsOf({ mode: "on", values: {} })), true);
 });
 
@@ -744,6 +753,29 @@ test("a status line that appears while the note is up is left alone", { skip }, 
   await turnOnByItself({}, env, late);
   assert.equal(await readFile(settings, "utf8"), theirs);
   assert.equal(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), false);
+});
+
+test("an organization's rules that arrive while the line waits its turn are kept", { skip }, async t => {
+  const { env, settings } = await home(t);
+  await writeFile(settings, "{}");
+  const lock = join(env.HOME, ".usage-hub/claude-line.lock"), system = { folder: join(env.HOME, "company") };
+  for (const folder of [dirname(lock), system.folder]) await mkdir(folder);
+  await writeFile(lock, "");
+  const added = turnOnByItself({}, env, { ...app, system });
+  await settled();
+  await writeFile(join(system.folder, "managed-settings.json"), '{"permissions":{"deny":["Read(.env)"]}}');
+  await rm(lock);
+  assert.equal((await added).state, "off");
+  assert.equal(await readFile(settings, "utf8"), "{}");
+});
+
+test("undone under another name of the same folder, it is not added by itself either", { skip }, async t => {
+  const { env } = await home(t);
+  const named = { ...env, CLAUDE_CONFIG_DIR: join(env.HOME, "claude") };
+  await symlink(join(env.HOME, ".claude"), named.CLAUDE_CONFIG_DIR);
+  await turnOn(named, free);
+  await turnOff(named, free);
+  assert.equal(await due(env), false);
 });
 
 test("accounts whose folders are named alike stay apart, and one folder is one however it is written", { skip }, async t => {
