@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
-import { API, FORMER_API, INVITATIONS, currentAddress, invitationLink, storedAddress } from '../collector/league/addresses.mjs';
+import { API, FORMER_API, INVITATIONS, currentAddress, identityKey, invitationLink, storedAddress } from '../collector/league/addresses.mjs';
 import { createWorkerFetchHarness } from './cloud-service.mjs';
 
 // The network mode is looked up in the home folder as soon as these load.
@@ -33,7 +33,7 @@ async function signedIn(t, origin) {
   await first.register({ handle: 'Mover', deviceLabel: 'MacBook Pro', origin });
   const file = first.stateFile;
   const saved = async () => JSON.parse(await readFile(file, 'utf8'));
-  // What v1.5.0 and earlier left behind: the address of their time.
+  // What v1.5.1 and earlier left behind: the address of their time.
   await writeFile(file, JSON.stringify({ ...await saved(), origin }));
   const before = await saved();
   sent.length = 0;
@@ -66,6 +66,17 @@ test('The former address in the environment or a request is the same service', a
   assert.deepEqual(sent.map(r => r.host), [API]);
 });
 
+test('The former address is known in any spelling, and the saved one becomes the new', async t => {
+  for (const odd of [`${FORMER_API}/`, `${FORMER_API}:443`, 'HTTPS://League-API.SailingLabs.ai', ` ${FORMER_API} `]) {
+    const { start, saved, before, sent } = await signedIn(t, odd);
+    const client = start();
+    assert.equal((await client.getStatus()).origin, API, odd);
+    await client.sync({ readLocalQuotaHourly: () => [] });
+    assert.deepEqual([...new Set(sent.map(r => r.host))], [API]);
+    assert.deepEqual([(await saved()).origin, (await saved()).sessionToken], [API, before.sessionToken]);
+  }
+});
+
 test('A server of one’s own stays as it is, and its sign-in goes nowhere else', async t => {
   const { start, saved, before, sent } = await signedIn(t, OWN);
   const client = start();
@@ -86,6 +97,15 @@ test('A browser finds what it kept under the former address, and keeps new thing
   const code = '#' + 'a'.repeat(32) + '.' + 'b'.repeat(64);
   assert.equal(invitationLink(`${FORMER_API}/join${code}`), INVITATIONS + code);
   for (const other of [INVITATIONS + code, `${OWN}/join${code}`, undefined]) assert.equal(invitationLink(other), other);
+});
+
+test('An identity made under the new address by hand, in an earlier version, is found', () => {
+  const kept = entries => ({ getItem: key => entries[key] ?? null });
+  const former = `league/v1/${FORMER_API}`, typed = `league/v1/${API}`, own = `league/v1/${OWN}`;
+  assert.equal(identityKey(API, kept({})), former);
+  assert.equal(identityKey(API, kept({ [former]: 'a', [typed]: 'b' })), former);
+  assert.equal(identityKey(API, kept({ [typed]: 'b' })), typed);
+  for (const entries of [{}, { [own]: 'c' }, { [former]: 'a' }]) assert.equal(identityKey(OWN, kept(entries)), own);
 });
 
 test('The pages may reach the new address only, and can load the file that names it', async () => {

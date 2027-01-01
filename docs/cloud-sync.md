@@ -2,7 +2,7 @@
 
 ## Connect two computers
 
-Each computer reads its own local subscriptions. Use one BurnRings account on both computers. The default sync service is `https://api.burnrings.com`. Versions up to 1.5.0 reach the same service at its former address, so they and newer ones sync with each other. You can also run your own Worker.
+Each computer reads its own local subscriptions. Use one BurnRings account on both computers. The default sync service is `https://api.burnrings.com`. Versions up to 1.5.1 reach the same service at its former address, so they and newer ones sync with each other. You can also run your own Worker.
 
 1. On each Mac, open **Settings › Sync & Privacy › Connect account…** and sign in to the same BurnRings account. In another network mode, opening the sheet changes nothing. Pressing one of its sign-in buttons switches this Mac to Cloud Sync, and it goes back to the earlier mode if nobody is signed in at the end, or at the next launch if the app was quit in between. Public feeds, BurnBoard visibility and provider queries stay as they were. A Mac in **Local Only** still asks no provider until you allow it.
 2. With GitHub or Google, approve in the browser. The browser returns to the collector on this computer and BurnRings comes to the front. **Use a code instead** shows a code to paste, for a browser that cannot reach this computer. Email and recovery codes work as before. Save a recovery code somewhere private.

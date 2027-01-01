@@ -1,4 +1,4 @@
-import { API, currentAddress, storedAddress } from './addresses.mjs';
+import { API, currentAddress, identityKey, storedAddress } from './addresses.mjs';
 import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import { achievementWords, awards, showAwards } from './awards.mjs';
@@ -132,7 +132,7 @@ let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
 function restoreMode() {
   $('mode').checked = false;
-  try { $('mode').checked = localStorage.getItem('league/joined') === storedAddress(endpoint()); }
+  try { $('mode').checked = currentAddress(localStorage.getItem('league/joined')) === endpoint(); }
   catch { /* Invalid server or private browsing. */ }
 }
 const community = new Set();
@@ -754,9 +754,8 @@ function endpoint() {
   if (url.protocol !== 'https:' || url.origin + '/' !== url.href) throw Error();
   return currentAddress(url.origin);
 }
-const credentialKey = (server) => 'league/v1/' + storedAddress(server);
 function credential(server, create = false) {
-  const key = credentialKey(server);
+  const key = identityKey(server, localStorage);
   let token = localStorage.getItem(key);
   if (!token && create) {
     token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
@@ -955,7 +954,7 @@ $('erase').onclick = async () => {
   $('sheet').close();
   try {
     if (!(await request(server, 'DELETE')).deleted) throw Error();
-    localStorage.removeItem(credentialKey(server));
+    localStorage.removeItem(identityKey(server, localStorage));
     localStorage.removeItem('league/last');
     offerWithdrawal();
     resetBoard();

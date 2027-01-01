@@ -10,7 +10,7 @@ enum ServiceAddress {
     static func host(_ address: String) -> String { String(address.dropFirst("https://".count)) }
 
     /// Where this Mac keeps the random key of its BurnBoard entries. It is only
-    /// a name, from the address up to v1.5.0. Renaming it would give this Mac a
+    /// a name, from the address up to v1.5.1. Renaming it would give this Mac a
     /// second identity, here or after going back to an older version.
     static let communityKey = "League.credential.v1.league-api.sailinglabs.ai"
 }

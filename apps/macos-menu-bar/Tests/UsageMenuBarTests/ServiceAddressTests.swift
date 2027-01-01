@@ -2,7 +2,7 @@ import XCTest
 @testable import UsageMenuBar
 
 final class ServiceAddressTests: XCTestCase {
-    // v1.5.0 and earlier look for the key of this Mac's BurnBoard entries under
+    // v1.5.1 and earlier look for the key of this Mac's BurnBoard entries under
     // this name. Under another one the Mac would count twice.
     func testTheMacKeepsItsIdentityOnBurnBoard() {
         XCTAssertEqual(ServiceAddress.communityKey, "League.credential.v1.league-api.sailinglabs.ai")
