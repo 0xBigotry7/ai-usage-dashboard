@@ -1827,7 +1827,10 @@ test('Worker D1: a sign-in lasts while it is used and ends after 90 days without
   assert.equal(refused.status, 401);
   assert.equal(expiryHeader(refused), null);
 
-  // A new sign-in clears the unused device from the list and keeps the used one.
+  // The unused device stays in the list, also after the daily job, until a new
+  // sign-in clears it. The used one stays.
+  const still = await reqJson(env, 'GET', '/v1/auth/me', { token });
+  assert.deepEqual(still.json.devices.map((device) => device.label).sort(), ['Unused', 'Used']);
   const third = await link('Third');
   const listed = await reqJson(env, 'GET', '/v1/auth/me', { token });
   assert.deepEqual(listed.json.devices.map((device) => device.id), [signedIn.deviceId, third.deviceId]);

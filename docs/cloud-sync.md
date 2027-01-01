@@ -142,7 +142,7 @@ A device stays signed in while it is used. Its session ends after 90 days withou
 - There is no upper limit on the age of a session in use. `DELETE /v1/auth/devices/<device id>` ends the session of another device of the account. The app and the dashboard have no button for it yet. There, sign out on that device or delete the cloud account.
 - A device without a valid session stops counting towards the limit of 20 at the next sign-in to the account. It then leaves the list, and its history stays.
 
-Clients up to v1.4.1 do not read the header. They sign out 90 days after the sign-in, whatever the service says. After the next sign-in the same computer is in the device list twice until its earlier session ends, up to 90 days later.
+Clients up to v1.4.1 do not read the header. They sign out 90 days after the sign-in, whatever the service says. After the next sign-in the same computer is in the device list twice. The older entry goes at the first sign-in to the account after its session has ended, which takes up to 90 days.
 
 ### Recovery code
 
