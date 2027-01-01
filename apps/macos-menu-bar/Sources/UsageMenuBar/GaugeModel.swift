@@ -354,9 +354,10 @@ func gaugeHeroCaption(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String
 }
 
 // The caption after a plan's name in a sentence: "OpenCode Go this month at
-// 82% used".
+// 82% used". A model keeps its capital: "Claude Code Fable this week".
 func gaugeCaptionInSentence(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {
-    poolPrefix(gauge, pool) + trLimitName(ring.caption).lowercased()
+    let words = trLimitName(ring.caption).lowercased()
+    return poolPrefix(gauge, pool) + (ring.scope.map { words.replacingOccurrences(of: $0.lowercased(), with: $0) } ?? words)
 }
 
 func gaugeLongName(_ gauge: UsageGauge, pool: Int, ring: GaugeRing) -> String {

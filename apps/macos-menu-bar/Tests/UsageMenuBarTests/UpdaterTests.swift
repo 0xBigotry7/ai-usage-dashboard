@@ -393,6 +393,20 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(UpdateCheck.reminds("0.10.4", mode: .install, failed: "0.10.3"))
     }
 
+    // macOS runs an app that is still where the browser put it from a hidden
+    // copy. Downloading it again doesn't help there; moving it does.
+    func testAnAppThatWasNeverMovedIsToldToMove() {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        defaults.set("en", forKey: AppLanguage.preferenceKey)
+        let hidden = UpdateFailure.readOnly("/private/var/folders/lc/x/T/AppTranslocation/D03C2799-FA52/d").message
+        XCTAssertTrue(hidden.hasPrefix("Quit BurnRings") && hidden.contains("Applications folder"), hidden)
+        XCTAssertFalse(hidden.contains("/private/var"), hidden)
+        let locked = UpdateFailure.readOnly("/Applications").message
+        XCTAssertTrue(locked.contains("/Applications") && locked.contains("release page"), locked)
+    }
+
     @MainActor
     func testNearInstantCheckCadenceAndActivationThrottleContract() {
         XCTAssertEqual(Updater.backgroundCheckInterval, 15 * 60)

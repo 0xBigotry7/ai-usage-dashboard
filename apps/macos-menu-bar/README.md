@@ -64,11 +64,18 @@ is `AI-Usage-Dashboard-Menu-Bar-<version>-adhoc.zip`. It runs on a Mac with
 Apple silicon and macOS 14 or later. Node.js need not be installed: see
 [below](#nodejs). Building from source requires Node.js 22.19+.
 
-1. Unzip it and move the app to **Applications**.
+1. Unzip it and move the app to **Applications**. It is called BurnRings there.
 2. Open it. The app is not signed with an Apple developer certificate, so
-   macOS refuses the first time.
-3. Open **System Settings › Privacy & Security**, scroll down to the line that
-   names the app, and click **Open Anyway**. This is needed once.
+   macOS refuses the first time. Click **Done**. The blue button, **Move to
+   Trash**, would throw the app away.
+3. Open **System Settings › Privacy & Security** and scroll down to
+   **Security**, to the line that names BurnRings. Click **Open Anyway**.
+4. macOS asks once more. Click **Open Anyway** again, not the blue button, and
+   enter your Mac's password. The app opens.
+
+Get later versions [in the app](#updates). They open without these steps. macOS
+refuses each new copy from a browser again, and the app's widgets leave the
+desktop.
 
 `npx burnrings menubar` installs and opens the same app without that step.
 

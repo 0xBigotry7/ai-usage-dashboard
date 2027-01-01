@@ -55,8 +55,9 @@ work=""
 stage=""
 
 say() { printf '%s\n' "$*"; }
+failed="BurnRings was not installed"
 fail() {
-  printf 'BurnRings was not installed: %s\n' "$*" >&2
+  printf '%s: %s\n' "$failed" "$*" >&2
   exit 1
 }
 cleanup() {
@@ -116,9 +117,16 @@ check_this_mac() {
     fail "the app needs macOS 14 or later; this Mac has macOS $macos."
 }
 
+# Goes on where the line broke, at most nine times; --retry leaves that case out.
 download() {
-  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-    --retry 2 --output "$2" "$1"
+  tries=0
+  until curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+    --retry 2 --continue-at - --output "$2" "$1"; do
+    # 22: the server has answered, for example that there is no such file.
+    if [ "$?" -eq 22 ] || [ "$tries" -ge 9 ]; then return 1; fi
+    tries=$((tries + 1))
+    sleep 1
+  done
 }
 
 sha256_of() {
@@ -135,6 +143,13 @@ app_version() {
 app_pids() {
   ps -A -ww -o pid= -o comm= | awk -v exe="$1/Contents/MacOS/$APP_EXECUTABLE" '
     { pid = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == exe) print pid }'
+}
+
+# The process ids of its collector. The path reaches awk through the environment,
+# because ps would find it on awk's own command line.
+collector_pids() {
+  ps -A -ww -o pid= -o args= |
+    SCRIPT="$1/Contents/Resources/collector/server.mjs" awk 'index($0, ENVIRON["SCRIPT"]) { print $1 }'
 }
 
 latest_version() {
@@ -340,9 +355,15 @@ uninstall() {
     app="$folder/$APP_NAME"
     [ -e "$app" ] || [ -L "$app" ] || continue
     [ -w "$folder" ] || fail "$folder cannot be written by this user, so $app stays."
-    # Only a copy running from this very place is asked to stop.
-    for pid in $(app_pids "$app"); do
+    # Only a copy running from this very place is asked to stop. Its collector
+    # writes its cache as it ends, so nothing is deleted before that.
+    for pid in $(app_pids "$app") $(collector_pids "$app"); do
       kill "$pid" 2>/dev/null || true
+    done
+    waited=0
+    while [ "$waited" -lt 50 ] && [ -n "$(app_pids "$app")$(collector_pids "$app")" ]; do
+      sleep 0.1
+      waited=$((waited + 1))
     done
     rm -rf "$app"
     removed=yes
@@ -360,6 +381,12 @@ uninstall() {
     say "Removed settings and history in $data, the logs and the app's preferences."
   elif [ -d "$data" ]; then
     say "Settings and history stay in $data. To remove them too: --uninstall --purge"
+  fi
+  # The app adds this entry by itself, and only its own Undo takes it out.
+  claude="$home/.claude/settings.json"
+  if grep -qs '/\.usage-hub/claude-statusline\.sh' "$claude"; then
+    say "One entry of BurnRings stays in $claude: statusLine."
+    say "A status line of your own in it still works. Without one, you can delete it."
   fi
 }
 
@@ -413,6 +440,7 @@ main() {
   if find_node; then
     say "BurnRings will use the Node.js $node_version at $node_path."
   else
+    failed="BurnRings is in $folder, but the Node.js it needs is missing"
     install_private_node
     if version_at_least "$LAST_WITHOUT_PRIVATE_NODE" "$installed"; then
       say "Note: BurnRings $installed does not look there yet. It will say that Node.js is missing"

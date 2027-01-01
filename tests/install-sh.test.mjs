@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -113,6 +115,92 @@ test("another system is told so, and nothing is fetched", { skip: process.platfo
   const { code, stderr } = await install([], sandbox);
   assert.equal(code, 1);
   assert.equal(stderr, "BurnRings was not installed: this installer is for macOS. On Linux, run: npx burnrings@latest\n");
+});
+
+// On some lines a large download breaks in the middle every other time. The
+// script's own `download`, from a server here that hangs up after 80 KB.
+test("a download that breaks in the middle goes on from there", { skip: process.platform !== "darwin" }, async (t) => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), "burnrings-install-test-"));
+  const at = (name) => path.join(sandbox, name);
+  await writeFile(at("names"), "[req]\ndistinguished_name=n\nx509_extensions=e\nprompt=no\n[n]\nCN=localhost\n[e]\nsubjectAltName=DNS:localhost\n");
+  await run("/usr/bin/openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", at("names"), "-keyout", at("key"), "-out", at("cert")]);
+  const body = Array.from({ length: 40_000 }, (_, i) => String(i).padStart(5, "0")).join("");
+  const asked = [];
+  const server = createServer({ key: await readFile(at("key")), cert: await readFile(at("cert")) }, (request, response) => {
+    asked.push(request.url);
+    if (request.url !== "/app.zip") return response.writeHead(404).end();
+    const from = Number(request.headers.range?.match(/^bytes=(\d+)-$/)?.[1] ?? 0);
+    response.writeHead(from ? 206 : 200, {
+      "content-length": body.length - from,
+      ...(from && { "content-range": `bytes ${from}-${body.length - 1}/${body.length}` }),
+    });
+    const part = body.slice(from, from + 80_000);
+    if (from + part.length === body.length) response.end(part);
+    else response.write(part, () => response.destroy());
+  });
+  t.after(async () => {
+    server.close();
+    await rm(sandbox, { recursive: true, force: true });
+  });
+  await once(server.listen(0, "localhost"), "listening");
+
+  await writeFile(at("part.sh"), source.replace(/main "\$@"\n$/, 'download "$1" "$2"\n'));
+  const download = (name) => run("/bin/sh", [at("part.sh"), `https://localhost:${server.address().port}/${name}`, at(name)], {
+    env: { PATH: "/usr/bin:/bin", HOME: sandbox, CURL_CA_BUNDLE: at("cert") },
+  });
+  await download("app.zip");
+  assert.equal(await readFile(at("app.zip"), "utf8"), body);
+  // What the server says it doesn't have is asked for once.
+  asked.length = 0;
+  await assert.rejects(download("none.zip"));
+  assert.deepEqual(asked, ["/none.zip"]);
+});
+
+// The app's collector writes its cache as it ends. Deleted before that, the
+// folder came back.
+test("--uninstall --purge waits for the collector, so nothing comes back", { skip: process.platform !== "darwin" }, async (t) => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), "burnrings-install-test-"));
+  const collector = path.join(sandbox, "apps", setting("APP_NAME"), "Contents", "Resources", "collector", "server.mjs");
+  const data = path.join(sandbox, "home", ".usage-hub");
+  await mkdir(path.dirname(collector), { recursive: true });
+  await writeFile(collector, `import { mkdirSync } from "node:fs";
+    process.on("SIGTERM", () => setTimeout(() => { mkdirSync(${JSON.stringify(path.join(data, "cache"))}, { recursive: true }); process.exit(); }, 400));
+    setInterval(() => {}, 1000);
+    console.log("running");`);
+  const child = spawn(process.execPath, [collector], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await rm(sandbox, { recursive: true, force: true });
+  });
+  await once(child.stdout, "data");
+
+  const { code, stderr } = await install(["--uninstall", "--purge"], sandbox);
+  assert.equal(code, 0, stderr);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(child.exitCode, 0, "the collector is still running");
+  assert.equal(await exists(data), false);
+});
+
+// The Mac app puts one line into Claude Code's settings by itself. They are
+// another program's, so the script leaves them alone, and says so.
+test("--uninstall says when the app's line stays in Claude Code's settings", { skip: process.platform !== "darwin" }, async (t) => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), "burnrings-install-test-"));
+  t.after(() => rm(sandbox, { recursive: true, force: true }));
+  const claude = path.join(sandbox, "home", ".claude");
+  const settings = path.join(claude, "settings.json");
+  const about = /stays in .*\/home\/\.claude\/settings\.json: statusLine/;
+  await mkdir(claude, { recursive: true });
+  for (const [line, said] of [
+    ["if [ -r ~/.usage-hub/claude-statusline.sh ]; then sh ~/.usage-hub/claude-statusline.sh; else cat; fi 2>/dev/null >/dev/null", true],
+    ["~/bin/my-line.sh", false],
+  ]) {
+    const before = JSON.stringify({ statusLine: { type: "command", command: line } });
+    await writeFile(settings, before);
+    const { code, stdout, stderr } = await install(["--uninstall", "--purge"], sandbox);
+    assert.equal(code, 0, stderr);
+    assert.equal(about.test(stdout), said, stdout);
+    assert.equal(await readFile(settings, "utf8"), before);
+  }
 });
 
 test("--uninstall removes the app and the private Node.js, and --purge the rest", { skip: process.platform !== "darwin" }, async (t) => {

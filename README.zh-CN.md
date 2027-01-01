@@ -88,7 +88,7 @@ npx burnrings@latest menubar
 npx burnrings@latest menubar
 ```
 
-若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，首次启动前请参阅[签名说明](docs/macos-release.md)。
+若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，所以下载的那份第一次打开会被 macOS 拦下；按[这几步](apps/macos-menu-bar/README.zh-CN.md#下载应用)点过即可。
 
 **这台 Mac 没装 Node.js？** 用一行命令安装同一个应用：
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 - **Claude Code**：BurnRings 不会自行向 Claude 查询。圆环显示的是 Claude Code 上次为自己保存的用量，在它里面打开 `/usage` 就会存下新的读数。超过 45 分钟，卡片会标为旧读数。如果 Claude Code 还没有状态行，Mac 应用会加上一行，你在终端里使用它时，它就会[交出剩余额度](docs/configuration.md#claude-keep-current)。应用会先说明，并可随时**撤销**。已有自己的状态行，或不用应用时，由你决定。
 - **Kimi Code**：关闭后，它的登录往往几分钟内就会过期，BurnRings 不会替它续期。卡片会保留上次的读数和时间，再次打开 Kimi Code 就会更新。
 
-应用以「本地 + 实时动态」模式启动，总览页会说明这一点。不想查询服务商时，可在「来源」关闭单个来源、关闭「允许查询服务商额度」，或在「设置 › 同步与隐私」选择「纯净本地」。更新前做过的选择会保留。AGY 和 Grok 默认账号的原生读数即将过期时，可通过官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。没有读数不代表登录失效。
+应用以「本地 + 公共情报」模式启动，总览页会说明这一点。不想查询服务商时，可在「来源」关闭单个来源、关闭「允许查询服务商额度」，或在「设置 › 同步与隐私」选择「纯净本地」。更新前做过的选择会保留。AGY 和 Grok 默认账号的原生读数即将过期时，可通过官方 CLI [提前补查](docs/configuration.md#grok-build-and-antigravity)。没有读数不代表登录失效。
 
 启动时，各账号读完就能显示，慢一些的来源会自动补齐。重启后，Codex、Claude Code、Kimi Code 和 Antigravity 可以[复用本机缓存](docs/configuration.md#local-log-caches)。BurnBoard 也能复用解析结果，无需开启历史保存。
 
@@ -165,12 +165,12 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 
 ## 隐私与可验证透明
 
-BurnRings 坚持**本地优先**：除非使用云端同步，读数和历史都留在你的电脑上；登录凭据和密钥只会发送给对应的服务商。Mac 应用直接以「本地 + 实时动态」启动，不会先询问。随时可在「设置 › 同步与隐私」切换：
+BurnRings 坚持**本地优先**：除非使用云端同步，读数和历史都留在你的电脑上；登录凭据和密钥只会发送给对应的服务商。Mac 应用直接以「本地 + 公共情报」启动，不会先询问。随时可在「设置 › 同步与隐私」切换：
 
 | 模式 | 开启的能力 | 离开本机的数据 |
 | --- | --- | --- |
 | **纯净本地** | 本地快照、日志、历史和重置倒计时 | 受管采集器不对外请求，暂停自动检查更新 |
-| **本地 + 实时动态**（首次启动即是） | 向本机已有工具的服务商查询你的额度、版本检查，以及可选的公共重置动态和只读排行 | 各服务商只会收到它自己的登录凭据或密钥，不含其他来源的信息。公共请求会暴露 IP，禁止云同步和提交排名 |
+| **本地 + 公共情报**（首次启动即是） | 向本机已有工具的服务商查询你的额度、版本检查，以及可选的公共重置动态和只读排行 | 各服务商只会收到它自己的登录凭据或密钥，不含其他来源的信息。公共请求会暴露 IP，禁止云同步和提交排名 |
 | **云端同步与 BurnBoard** | 登录、登录后自动进行且可暂停的设备同步，以及可选的社区榜和私密圈子 | 设备标签及选定的用量数据，公开排名需单独开启 |
 
 两种联网模式都会向本机已有工具及你配置过的来源的服务商发送额度请求。可在「设置 › 同步与隐私」关闭「允许查询服务商额度」。离开云模式会关闭自动同步、额度共享和自动上榜，已上传数据不会被删除。没有 Mac 隐私策略的独立 CLI 同样会查找这些工具，可能访问服务商；设置 `USAGE_HUB_AUTO_DISCOVERY=0` 即不再查找。详见[配置指南](docs/configuration.md)。

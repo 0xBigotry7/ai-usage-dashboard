@@ -88,7 +88,7 @@ Requires **macOS 14+**. With Node.js 22.13+ on the Mac:
 npx burnrings@latest menubar
 ```
 
-This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed — read the [signing notes](docs/macos-release.md) before first launch.
+This opens an existing copy in `/Applications`, or installs/updates BurnRings into `~/Applications`. You can also download the `.zip` directly from [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases). Prebuilt releases are ad-hoc signed, so macOS blocks the first start of a downloaded copy; [these clicks](apps/macos-menu-bar/README.md#download-the-app) allow it.
 
 **No Node.js on this Mac?** Install the same app with one line:
 
