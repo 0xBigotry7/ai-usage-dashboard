@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
-import { API, FORMER_API, INVITATIONS, currentAddress, identityKey, invitationLink, storedAddress } from '../collector/league/addresses.mjs';
+import { API, FORMER_API, INVITATIONS, currentAddress, identityKey, invitationLink, storedAddress, withdrawAll } from '../collector/league/addresses.mjs';
 import { createWorkerFetchHarness } from './cloud-service.mjs';
 
 // The network mode is looked up in the home folder as soon as these load.
@@ -106,6 +106,22 @@ test('An identity made under the new address by hand, in an earlier version, is 
   assert.equal(identityKey(API, kept({ [former]: 'a', [typed]: 'b' })), former);
   assert.equal(identityKey(API, kept({ [typed]: 'b' })), typed);
   for (const entries of [{}, { [own]: 'c' }, { [former]: 'a' }]) assert.equal(identityKey(OWN, kept(entries)), own);
+});
+
+test('Withdrawing removes both identities, and keeps the one that the server did not confirm', async () => {
+  const kept = new Map([[`league/v1/${FORMER_API}`, 'a'], [`league/v1/${API}`, 'b'], [`league/v1/${OWN}`, 'c']]);
+  const storage = { getItem: key => kept.get(key) ?? null, removeItem: key => kept.delete(key) };
+  const gone = [];
+  let working = false;
+  const withdraw = async () => {
+    if (gone.length && !working) throw new Error('offline');
+    gone.push(storage.getItem(identityKey(API, storage)));
+  };
+  await assert.rejects(withdrawAll(API, storage, withdraw));
+  assert.deepEqual([gone, [...kept.values()]], [['a'], ['b', 'c']]);
+  working = true;
+  await withdrawAll(API, storage, withdraw);
+  assert.deepEqual([gone, [...kept.values()]], [['a', 'b'], ['c']]);
 });
 
 test('The pages may reach the new address only, and can load the file that names it', async () => {

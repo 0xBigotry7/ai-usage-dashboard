@@ -26,6 +26,14 @@ export const identityKey = (server, storage) => {
   return !storage.getItem(key) && storage.getItem(typed) ? typed : key;
 };
 
+// So a browser can have two identities on that server. Withdrawing means both.
+export const withdrawAll = async (server, storage, withdraw) => {
+  for (let key; storage.getItem((key = identityKey(server, storage)));) {
+    await withdraw();
+    storage.removeItem(key);
+  }
+};
+
 // The link of an invitation that is still open was saved with the address of
 // its day. Its code is good at any of them.
 export const invitationLink = (saved) =>

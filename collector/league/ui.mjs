@@ -1,4 +1,4 @@
-import { API, currentAddress, identityKey, storedAddress } from './addresses.mjs';
+import { API, currentAddress, identityKey, storedAddress, withdrawAll } from './addresses.mjs';
 import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import { achievementWords, awards, showAwards } from './awards.mjs';
@@ -953,8 +953,9 @@ $('erase').onclick = async () => {
   pending = null;
   $('sheet').close();
   try {
-    if (!(await request(server, 'DELETE')).deleted) throw Error();
-    localStorage.removeItem(identityKey(server, localStorage));
+    await withdrawAll(server, localStorage, async () => {
+      if (!(await request(server, 'DELETE')).deleted) throw Error();
+    });
     localStorage.removeItem('league/last');
     offerWithdrawal();
     resetBoard();
