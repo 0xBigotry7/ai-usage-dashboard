@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { providerMonth } from "../billing-cycle.mjs";
@@ -13,6 +14,7 @@ import {
   LOOK_LESS_OFTEN,
   numberOrNull,
   providerError,
+  SERVER_ANSWERED,
   toIsoTime,
 } from "../shared.mjs";
 import {
@@ -147,7 +149,12 @@ async function askOpenCode(binary, env) {
       },
     });
   } finally {
-    await rm(noSettings, { recursive: true, force: true }).catch(() => {});
+    // At once, as the collector can be on its way out.
+    try {
+      rmSync(noSettings, { recursive: true, force: true });
+    } catch {
+      // The system clears its temporary folder.
+    }
   }
 }
 
@@ -188,9 +195,10 @@ async function collectThroughOpenCode(binary, env, updatedAt) {
 // the same. Once it has reported one, a failure is an outage of that plan.
 const ASK_AGAIN_MS = 15 * 60_000;
 const reports = new Map();
+const accountOf = (env) => JSON.stringify([env.HOME, env.XDG_DATA_HOME]);
 
 async function openCodeReport(env, saved, now, again) {
-  const account = JSON.stringify([env.HOME, env.XDG_DATA_HOME]);
+  const account = accountOf(env);
   const before = reports.get(account);
   if (before?.card && now < before.until && !again) return { card: before.card };
   const binary = await findOpenCode(env);
@@ -213,7 +221,13 @@ async function readGoPlan(env, {
   if (env.OPENCODE_GO_API_KEY?.trim() && !saved) return { card: await collectOpenCodeGoWithKey(env), known: true };
   const { card, reported } = mayAsk && discoveryEnabled(env) ? await openCodeReport(env, saved, now, again) : {};
   // The source or all queries can have been switched off while OpenCode answered.
-  if (saved && !reported && wanted() && networkPolicy().vendors) return { card: await collectOpenCodeGoWithKey(env), known: true };
+  if (saved && !reported && wanted() && networkPolicy().vendors) {
+    const own = await collectOpenCodeGoWithKey(env);
+    // Without a network neither can answer. That says nothing about what OpenCode
+    // can report, so it is asked first again.
+    if (card?.state === "error" && own.state === "error" && !own[SERVER_ANSWERED]) reports.delete(accountOf(env));
+    return { card: own, known: true };
+  }
   return { card: card ?? await collectOpenCodeGoWithKey({ ...env, OPENCODE_GO_API_KEY: "" }), known: Boolean(reported) };
 }
 

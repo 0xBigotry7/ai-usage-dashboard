@@ -372,6 +372,22 @@ test("the saved key is used where OpenCode can't report, which is not started fo
   }
 });
 
+test("a start without a network does not put the saved key before OpenCode", async (t) => {
+  // That key can belong to another account.
+  for (const collect of [collectDetectedOpenCodeGo, collectOpenCodeGoUsage]) {
+    const { env, answer } = await signedIn(t);
+    const saved = { ...env, ...SAVED }, now = Date.now();
+    await answer(...OUTAGE);
+    globalThis.fetch = async () => { throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }); };
+    assert.equal((await collect(saved, { now })).state, "error");
+    let sent = 0;
+    globalThis.fetch = async () => { sent += 1; return Response.json({ usage: LIMITS }); };
+    await answer(plan);
+    assert.equal((await collect(saved, { now: now + MINUTE })).source, "OpenCode sign-in");
+    assert.equal(sent, 0);
+  }
+});
+
 test("an outage of a plan OpenCode reported is not filled in from the saved key", async (t) => {
   // That key can belong to another account.
   const { env, answer } = await signedIn(t);
