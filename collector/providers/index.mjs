@@ -33,7 +33,7 @@ import { collectMiniMaxUsage, isMiniMaxConfigured } from "./minimax.mjs";
 import { collectMuseUsage } from "./muse.mjs";
 import { collectOpenAIAdminUsage } from "./openai-api.mjs";
 import { collectOpenRouterUsage } from "./openrouter.mjs";
-import { collectOpenCodeGoUsage } from "./opencode-go.mjs";
+import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage, collectOpenCodeGoWithKey } from "./opencode-go.mjs";
 import { collectRelayUsage, isRelayConfigured } from "./relay.mjs";
 import { collectVolcengineUsage, isVolcengineConfigured } from "./volcengine.mjs";
 import { collectZaiUsage, isZaiConfigured } from "./zai.mjs";
@@ -151,8 +151,12 @@ export const providerAdapters = [
   {
     id: "opencode-go",
     name: "OpenCode Go",
-    configured: (env) => Boolean(env.OPENCODE_GO_API_KEY?.trim()),
+    // OpenCode reports the plan it is signed in to, so its records are enough to ask.
+    configured: (env) => Boolean(env.OPENCODE_GO_API_KEY?.trim()) || hasLocalCliLogs("opencode", env),
     collect: collectOpenCodeGoUsage,
+    collectDetected: collectDetectedOpenCodeGo,
+    // OpenCode has one sign-in. Another account needs a key of its own.
+    collectExtra: collectOpenCodeGoWithKey,
   },
   {
     id: "github-copilot",
@@ -338,13 +342,26 @@ export function awaitingLocalReading(id) {
   return order.includes(id) && !shown.has(id);
 }
 
+// Without a key the Go plan is found through OpenCode. Nobody is asked about it
+// that way when OpenCode is switched off or to be read from its files alone.
+function mayDetectGoPlan(desktop, env) {
+  const { mode, method } = sourceConfiguration("opencode-local", desktop, env);
+  return mode !== "off" && method === "default" &&
+    !parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS")?.has("opencode-local");
+}
+
+const isDetectedOnly = (id, env) =>
+  id === "opencode-go" && !env.OPENCODE_GO_API_KEY?.trim() && !parseProviderList(env, "USAGE_HUB_PROVIDERS");
+
 // Whether a source is read, by its own switch, the lists above or an
 // extra account, which is read even when the default one is not there.
 export function isCollected(id, desktop, env = process.env) {
   const { mode } = sourceConfiguration(id, desktop, env);
   const disabled = parseProviderList(env, "USAGE_HUB_DISABLE_PROVIDERS");
   if (mode === "off" || disabled?.has(id) || disabled?.has(accountOwner(id))) return false;
-  return mode === "on" || enabledAdapters(env).some((adapter) => adapter.id === id) || extraAccounts(id, desktop).length > 0;
+  return mode === "on" || extraAccounts(id, desktop).length > 0 ||
+    (enabledAdapters(env).some((adapter) => adapter.id === id) &&
+      (!isDetectedOnly(id, env) || mayDetectGoPlan(desktop, env)));
 }
 
 // This view is only for loopback clients. History, exports and uploads use
@@ -378,13 +395,21 @@ export async function collectLocalProviders(env = process.env, options = {}) {
   const registerRollouts = extraAccounts("codex", options.desktop).some(account => account[discoveredCodex])
     ? createRolloutIndex() : null;
   const automatic = new Set(enabledAdapters(env, adapters).map(adapter => adapter.id));
+  if (isDetectedOnly("opencode-go", env) && !mayDetectGoPlan(options.desktop, env)) automatic.delete("opencode-go");
   const runs = new Map();
   const implicit = new Set();
+  // A projects directory or an empty database is enough to keep checking,
+  // but only an explicitly selected source needs a setup card.
+  const isImplicit = (id, { mode, method, env: own }) => mode === "auto" && method === "default" && !selected &&
+    !defaultAlias(id, options.desktop) && !own[`USAGE_HUB_${id.toUpperCase()}_QUOTA_FILE`]?.trim();
   // OpenCode is a tool, and its Go plan pays for some of what it does. With both
   // sources on, those tokens belong beside the plan's limits. With more than one
-  // Go key the records do not say which paid, so everything stays on OpenCode.
+  // Go key the records do not say which paid, so everything stays on OpenCode,
+  // and so it does until a plan that nobody set up has a card to put them on.
   const goPlanApart = ["opencode-go", "opencode-local"].every((id) => {
-    const { mode, method } = sourceConfiguration(id, options.desktop, env);
+    const source = sourceConfiguration(id, options.desktop, env);
+    const { mode, method } = source;
+    if (isDetectedOnly(id, source.env) && isImplicit(id, source) && !shown.get(id)?.length) return false;
     return adapters.some(adapter => adapter.id === id) && mode !== "off" && (mode === "on" || automatic.has(id)) &&
       (id !== "opencode-go" || method !== "passive");
   }) && !extraAccounts("opencode-go", options.desktop).length;
@@ -456,16 +481,12 @@ export async function collectLocalProviders(env = process.env, options = {}) {
     } else if (mode !== "off" && (mode === "on" || automatic.has(adapter.id) ||
         (adapter.id === "claude-fable" && runs.has("claude")))) {
       const alias = defaultAlias(adapter.id, options.desktop);
-      // A projects directory or an empty database is enough to keep checking,
-      // but only an explicitly selected source needs a setup card.
-      if (mode === "auto" && source.method === "default" && !selected && !alias &&
-          !source.env[`USAGE_HUB_${adapter.id.toUpperCase()}_QUOTA_FILE`]?.trim()) {
-        implicit.add(adapter.id);
-      }
+      if (isImplicit(adapter.id, source)) implicit.add(adapter.id);
       // A card read the other way must not be shown again from the cache.
       const answer = goPlanApart && adapter.collectBesideGo
         ? run({ ...adapter, collect: adapter.collectBesideGo }, adapter.id, { ...source, revision: `${source.revision}:beside-go` })
-        : run(adapter, adapter.id, source);
+        : run(implicit.has(adapter.id) && adapter.collectDetected
+          ? { ...adapter, collect: adapter.collectDetected } : adapter, adapter.id, source);
       runs.set(adapter.id, answer.then(cards =>
         extras.length ? cards.map(card => withAccount(card, 1, alias)) : cards));
     }

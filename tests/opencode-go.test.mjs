@@ -38,8 +38,8 @@ test("does not invent meters from a payload without figures", () => {
   assert.throws(() => normalizeOpenCodeGoUsage({ usage: {} }));
 });
 
-test("asks for configuration without a key", async () => {
-  const result = await collectOpenCodeGoUsage({});
+test("asks for configuration without a key or an OpenCode program", async () => {
+  const result = await collectOpenCodeGoUsage({ HOME: "/nonexistent", PATH: "/nonexistent" });
   assert.equal(result.state, "needs_configuration");
   assert.deepEqual(result.windows, []);
 });
