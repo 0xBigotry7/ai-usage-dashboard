@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.5.1] - 2027-01-01
+
 ### Changed
 
 - Plan payback now compares a rolling 30-day window of API-equivalent usage
@@ -1069,7 +1071,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.5.1
 [1.5.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.5.0
 [1.4.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.1
 [1.4.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.0
