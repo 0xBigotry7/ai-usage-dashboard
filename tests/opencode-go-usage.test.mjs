@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { _clearCliLogParserCache } from "../collector/cli-log-parsers.mjs";
-import { DISCOVERED } from "../collector/discovery.mjs";
+import { DISCOVERED } from "../collector/shared.mjs";
 import { createMonthReader } from "../collector/league/month.mjs";
 import { scan } from "../collector/league/route.mjs";
 import { collectLocalProviders, shownLocalProviders } from "../collector/providers/index.mjs";

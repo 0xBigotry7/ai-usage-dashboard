@@ -18,7 +18,7 @@ import {
   collectKimiUsage,
   withQuotaEstimate,
 } from "../collector/providers/kimi.mjs";
-import { DISCOVERED } from "../collector/discovery.mjs";
+import { DISCOVERED } from "../collector/shared.mjs";
 import { collectLocalProviders } from "../collector/providers/index.mjs";
 import { sanitizeRemoteSnapshot } from "../lib/remote-usage.ts";
 import { outboundSnapshot } from "../collector/outbound-snapshot.mjs";

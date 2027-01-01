@@ -2,6 +2,7 @@ import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, read
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { openReadOnlyDb } from "./cli-log-parsers.mjs";
+import { DISCOVERED } from "./shared.mjs";
 
 // Finds what a tool's own installer and sign-in left behind, so that a ring
 // can appear without a path being typed. Limits, on purpose:
@@ -13,9 +14,6 @@ import { openReadOnlyDb } from "./cli-log-parsers.mjs";
 //  - Claude Code is deliberately absent: asking it can renew the user's
 //    sign-in, so that stays a choice (see docs/security.md).
 // Any value the user set wins, and USAGE_HUB_AUTO_DISCOVERY=0 turns it all off.
-
-// Values that were found and not set, by key: { KEY: value }.
-export const DISCOVERED = Symbol("discovered");
 
 const homeOf = env => env.HOME || homedir();
 

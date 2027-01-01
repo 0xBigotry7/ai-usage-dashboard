@@ -200,6 +200,9 @@ export const NOT_ON_THIS_ACCOUNT = Symbol("notOnThisAccount");
 // from a failed read or a real zero, and out of serialized snapshots.
 export const EMPTY_LOCAL_READING = Symbol("emptyLocalReading");
 
+// On an environment: the values that were found and not set, { KEY: value }.
+export const DISCOVERED = Symbol("discovered");
+
 // On an answer found without asking anyone. The refresh clock looks again on
 // the next round, as there is no vendor to spare.
 export const NOT_ASKED = Symbol("notAsked");

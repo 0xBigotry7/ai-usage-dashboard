@@ -348,6 +348,20 @@ test("what agy says about a failure never shows a key or a token", { skip }, asy
   }
 });
 
+test("a program chosen by hand stays chosen where it would also have been found", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const agy = join(HOME, ".local/bin/agy");
+  await writeFile(agy, "#!/bin/sh\necho 'Error: not signed in' >&2\nexit 1\n");
+  const env = await withDiscovered({ HOME, PATH }, alone);
+  const card = async desktop => (await collectLocalProviders(env, { quiet: true, limitProviders: ["antigravity"], desktop }))[0];
+  // Found: nothing to repair, so without a token counted there is no card.
+  assert.equal(await card({ sources: {} }), undefined);
+  // Chosen: whoever did that is told that it does not work.
+  const chosen = await card({ sources: { antigravity: { mode: "on", values: { USAGE_HUB_AGY_BIN: agy } } } });
+  assert.deepEqual([chosen.state, chosen.message], ["auth_error", "Open agy to finish signing in before the next refresh."]);
+});
+
 test("a found key that is refused leaves no broken card behind, and no token uncounted", { skip }, async t => {
   const HOME = await home(t);
   await furnished(HOME);

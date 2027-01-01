@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { isolateRelayOverrides } from "./private-env.mjs";
+import { DISCOVERED } from "./shared.mjs";
 import sources from "./desktop-sources.json" with { type: "json" };
 
 const catalog = new Map(sources.map(source => [source.id, source]));
@@ -156,6 +157,10 @@ export function sourceConfiguration(id, desktop, base = {}) {
   // reading is taken, so a new figure must not wait for the next one.
   const fields = catalog.get(id)?.fields ?? [];
   const env = { ...base, ...overrides };
+  // What the user set is a choice, also where the same would have been found.
+  if (base[DISCOVERED]) {
+    env[DISCOVERED] = Object.fromEntries(Object.entries(base[DISCOVERED]).filter(([key]) => !Object.hasOwn(overrides, key)));
+  }
   if (id === "claude" || id === "claude-fable") isolateClaudeProfile(env, base, overrides);
   const capacity = env[`USAGE_HUB_${String(id).toUpperCase()}_WEEKLY_TOKEN_CAPACITY`];
   const extras = (Object.hasOwn(EXTRA_REVISION_KEYS, id) ? EXTRA_REVISION_KEYS[id] : []).map((key) => env[key]);
