@@ -16,16 +16,17 @@ import AppKit
 // goes to the key window. The pointer is put back when the run ends, and so
 // are the preferences the script changed; DemoRestore.swift has that part.
 //
-// It is reached from the demo's flags alone; nothing here runs without
-// `--demo`.
+// It is reached from the demo's flags, and from `--live-scripts`, which plays
+// the same steps against the app as it really runs; see `follow`.
 
 @MainActor
 final class DemoDriver {
     struct Request {
         let script: DemoScript
         let launch: DemoLaunch
-        let lock: DemoRunLock
-        let preferences: DemoKeptPreferences
+        // A live app holds no turn and keeps what it was set to.
+        var lock: DemoRunLock?
+        var preferences: DemoKeptPreferences?
     }
 
     // How the app answered a `notch` step.
@@ -105,6 +106,60 @@ final class DemoDriver {
         self.pages = pages
         self.openPage = openPage
         self.showNotch = showNotch
+    }
+
+    // `--live-scripts folder`, without `--demo`: the app runs with its own
+    // collector and data, and stays open. Each script put into the folder as
+    // `next.json` is played in turn, and its record is there when it is done.
+    static let liveFolder: URL? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "--live-scripts"), arguments.indices.contains(flag + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[flag + 1], isDirectory: true)
+    }()
+
+    private static var liveQuit: DispatchSourceSignal?
+
+    // Such an app may run sealed off from the Mac's preferences, as a second
+    // computer. What it was set to then lasts in the folder.
+    static func keepLivePreferences() {
+        guard let file = liveFolder?.appendingPathComponent("preferences.plist") else { return }
+        for (key, value) in NSDictionary(contentsOf: file) as? [String: Any] ?? [:] { UserDefaults.standard.set(value, forKey: key) }
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+            let app = kCFPreferencesCurrentApplication, user = kCFPreferencesCurrentUser, host = kCFPreferencesAnyHost
+            guard let keys = CFPreferencesCopyKeyList(app, user, host) else { return }
+            (CFPreferencesCopyMultiple(keys, app, user, host) as NSDictionary).write(to: file, atomically: true)
+        }
+    }
+
+    // The page for the browser goes into `browser.txt`, for whoever plays it.
+    static func takesPage(_ url: URL) -> Bool {
+        guard let file = liveFolder?.appendingPathComponent("browser.txt") else { return false }
+        return (try? url.absoluteString.write(to: file, atomically: true, encoding: .utf8)) != nil
+    }
+
+    static func follow(_ folder: URL, window: NSWindow) {
+        // `kill` is this app's Quit.
+        signal(SIGTERM, SIG_IGN)
+        let quit = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        quit.setEventHandler { NSApp.terminate(nil) }
+        quit.resume()
+        liveQuit = quit
+        Task { @MainActor in
+            let next = folder.appendingPathComponent("next.json")
+            while true {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let data = try? Data(contentsOf: next) else { continue }
+                try? FileManager.default.removeItem(at: next)
+                do {
+                    let request = Request(script: try DemoScript(data: data), launch: DemoLaunch(script: next, output: folder))
+                    let driver = DemoDriver(request, window: window, pages: { [] }, openPage: { _ in }, showNotch: { _ in .noScreen })
+                    playing = driver
+                    _ = await driver.play()
+                } catch {
+                    try? Data("\(error)".utf8).write(to: folder.appendingPathComponent(DemoScript.recordName), options: .atomic)
+                }
+            }
+        }
     }
 
     func start() {
@@ -222,7 +277,7 @@ final class DemoDriver {
     // in the clear, the keyboard, and an accessibility tree to look things
     // up in.
     private func prepare() async {
-        let recovered = request.preferences.recovered
+        let recovered = request.preferences?.recovered ?? []
         if !recovered.isEmpty {
             notes.append("A run that never ended had left stored preferences changed (\(recovered.joined(separator: ", "))); they were put back before this one began.")
         }
@@ -280,7 +335,7 @@ final class DemoDriver {
         // A pointer that began on the very edge of a screen goes back to
         // just inside it.
         if let home = DemoGeometry.nearest(to: pointerAtStart, onScreens: NSScreen.screens.map(\.frame)) { try? movePointer(to: home) }
-        request.preferences.restore()
+        request.preferences?.restore()
         func count(_ field: String, _ value: JSONValue?) -> Int {
             records.filter { if case .object(let record) = $0 { value == nil ? record[field] != nil : record[field] == value } else { false } }.count
         }
@@ -305,7 +360,7 @@ final class DemoDriver {
         }
         for note in notes { say("note: \(note)") }
         say("\(records.count) of \(request.script.steps.count) steps played, \(failed) failed, exit code \(code)")
-        request.lock.release()
+        request.lock?.release()
         return code
     }
 
@@ -487,6 +542,11 @@ final class DemoDriver {
             return record
         case .type(let text):
             await comeForward()
+            // On a locked Mac no window is ever key; the focused field still takes text.
+            if NSApp.keyWindow == nil, let field = stage.lazy.compactMap({ $0.firstResponder as? NSTextView }).first {
+                field.insertText(text, replacementRange: field.selectedRange())
+                return ["via": .string("insertion")]
+            }
             let before = keyboard()
             for character in text {
                 try press(DemoKey.typed(character))

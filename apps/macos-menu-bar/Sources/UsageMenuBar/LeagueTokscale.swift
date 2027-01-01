@@ -74,7 +74,7 @@ struct TokscaleState: Decodable {
 
 private enum TokscaleCollector {
     static func send(_ action:String,_ body:Data? = nil) async throws -> TokscaleState {
-        let origin = "http://127.0.0.1:4317"
+        let origin = collectorOrigin
         var req = URLRequest(url:URL(string:origin + "/league/tokscale/" + action)!,timeoutInterval:8)
         req.httpMethod = "POST"
         req.setValue(origin,forHTTPHeaderField:"Origin")

@@ -354,7 +354,7 @@ enum CollectorRead {
 
     var request: URLRequest {
         let path = self == .manual ? "refresh" : "usage"
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/\(path)")!)
+        var request = URLRequest(url: URL(string: "\(collectorOrigin)/api/\(path)")!)
         request.httpMethod = self == .manual ? "POST" : "GET"
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = self == .manual ? 90 : 8
@@ -425,7 +425,7 @@ final class UsageStore: ObservableObject {
     // delegate; nil in `swift run`, where the collector runs on its own.
     var collectorSwitch: ((Bool) -> Void)?
 
-    private let museEndpoint = URL(string: "http://127.0.0.1:4317/muse")!
+    private let museEndpoint = URL(string: "\(collectorOrigin)/muse")!
     fileprivate let circleBackground = CircleBackground()
     private var refreshTimer: Timer?
     private var firstRound: Task<Void, Never>?
@@ -1832,6 +1832,7 @@ private struct MenuBarPanel: View {
                     }
                     // The total of all devices comes with the cost summary.
                     .onChange(of: cloudSync.status.shared) { Task { await costModel.refreshCost() } }
+                    .onChange(of: store.lastUpdated) { Task { await costModel.refreshCost() } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -1839,9 +1840,11 @@ private struct MenuBarPanel: View {
                 .task {
                     await costModel.refreshAll()
                 }
-                .task(id: currentPrivacyMode) {
-                    if !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus {
+                .task(id: currentPrivacyMode == .cloudSync && !store.collectionStopped) {
+                    // At launch the collector may not listen yet.
+                    while !isDemo, currentPrivacyMode == .cloudSync, !store.collectionStopped, !cloudSync.hasLoadedStatus, !Task.isCancelled {
                         await cloudSync.refreshStatus()
+                        if !cloudSync.hasLoadedStatus { try? await Task.sleep(for: .seconds(2)) }
                     }
                 }
             }
@@ -4769,7 +4772,6 @@ private func basisColor(_ basis: String) -> Color {
 private let minimumNodeVersion = NodeVersion(major: 22, minor: 13, patch: 0)
 private let collectorLogDisplayPath =
     "~/Library/Logs/AIUsageDashboard/collector.log"
-private let collectorPort: UInt16 = 4317
 private let collectorLogMaxBytes = 5 * 1024 * 1024
 private let collectorHealthCheckInterval: TimeInterval = 15
 // Per probe. Generous, because nothing waits on it but the collector's start:
@@ -5126,7 +5128,7 @@ func loopbackPortIsTaken(_ port: UInt16) -> Bool {
 
 // Whether a collector answers on the port, whoever started it.
 private func bundledCollectorIsHealthy() async -> Bool {
-    guard let url = URL(string: "http://127.0.0.1:4317/healthz") else {
+    guard let url = URL(string: "\(collectorOrigin)/healthz") else {
         return false
     }
     var request = URLRequest(url: url)
@@ -5330,6 +5332,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
     private var poolWindow: NSWindow?
     private var defaultsObserver: NSObjectProtocol?
     private var syncObserver: AnyCancellable?
+    private var readingObserver: AnyCancellable?
     private var activeObserver: NSObjectProtocol?
     private var previewWindow: NSWindow?
     private var collectorSupervisor: CollectorSupervisor?
@@ -5383,6 +5386,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         // The dashboard window is opened on every launch; do not also bring
         // back whatever windows were open at the last quit.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+        #if DEBUG
+        DemoDriver.keepLivePreferences()
+        #endif
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -5409,6 +5415,9 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             AppAppearance.applyStored()
             UNUserNotificationCenter.current().delegate = self
             if !Updater.shared.reopenedByItself { showDashboard() }
+            #if DEBUG
+            if let folder = DemoDriver.liveFolder, let dashboardWindow { DemoDriver.follow(folder, window: dashboardWindow) }
+            #endif
             updateMenuVisibility()
             DesktopPreferences.shared.shareLanguageWithWidget()
             if NetworkConsent.allowsFeeds { Updater.shared.start() }
@@ -5426,6 +5435,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
             // whoever was removed: the cards of the other Macs come from the collector's next answer.
             syncObserver = CloudSyncClient.shared.$status.map(\.shared).removeDuplicates().dropFirst().sink { [weak self] _ in
                 Task { @MainActor in await self?.store.refresh() }
+            }
+            // With each reading, about once a minute: what the collector synced
+            // meanwhile and, while somebody is at this app, what the other Macs sent.
+            readingObserver = store.$lastUpdated.removeDuplicates().dropFirst().sink { [weak self] _ in
+                Task { @MainActor in
+                    if Self.isInFront { self?.catchUpOnSync() } else { await CloudSyncClient.shared.keepUp() }
+                }
             }
             activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
@@ -5707,6 +5723,14 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         updateDockPresence()
         Updater.shared.checkOnActivation()
         catchUpOnSync()
+    }
+
+    // A scripted app counts as in front: on a locked Mac no app ever is.
+    private static var isInFront: Bool {
+        #if DEBUG
+        if DemoDriver.liveFolder != nil { return true }
+        #endif
+        return NSApp.isActive
     }
 
     // The other Macs' latest readings, when somebody is about to look.

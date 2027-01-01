@@ -544,8 +544,6 @@ final class Updater: ObservableObject {
     private static let installingKey = "updates.installingVersion"
     private static let failedKey = "updates.failedVersion"
     private static let byItselfKey = "updates.installedByItself"
-    // The collector the app runs; a new copy can't start its own until it's gone.
-    private static let collectorPort = "4317"
     // Starts the identifier of the notification that a version is out.
     nonisolated static let reminderID = "update-available-"
 
@@ -1060,8 +1058,9 @@ final class Updater: ObservableObject {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         // `-g` leaves the app in the background.
+        // The port the app's collector has; a new copy can't start its own until it's gone.
         process.arguments = ["-c", Self.handOverScript, "update", String(ProcessInfo.processInfo.processIdentifier),
-                             staged.path, target.path, Self.collectorPort, "/usr/bin/open"] + (byItself ? ["-g"] : [])
+                             staged.path, target.path, String(collectorPort), "/usr/bin/open"] + (byItself ? ["-g"] : [])
         try process.run()
         defaults.set(version, forKey: Self.installingKey)
         defaults.set(byItself, forKey: Self.byItselfKey)

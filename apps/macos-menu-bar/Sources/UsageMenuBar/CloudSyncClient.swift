@@ -353,6 +353,8 @@ final class CloudSyncClient: ObservableObject {
     @Published private(set) var status: CloudSyncStatus = .disconnected
     @Published private(set) var providers: CloudSyncProviders = .expected
     @Published private(set) var serviceAvailable = true
+    // Nothing listens there yet, or not at the moment.
+    @Published private(set) var collectorUnreachable = false
     @Published private(set) var hasLoadedStatus = false
     @Published private(set) var isLoading = false
     @Published private(set) var isSyncing = false
@@ -369,7 +371,7 @@ final class CloudSyncClient: ObservableObject {
     @Published var errorMessage: String?
 
     init(
-        baseURL: URL = URL(string: "http://127.0.0.1:4317")!,
+        baseURL: URL = URL(string: collectorOrigin)!,
         isDemo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"),
         consent: SignInConsent? = nil,
         fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }
@@ -485,12 +487,11 @@ final class CloudSyncClient: ObservableObject {
             return
         }
         isLoading = true
-        defer {
-            isLoading = false
-            hasLoadedStatus = true
-        }
+        defer { isLoading = false }
         do {
             let (data, http) = try await perform(method: "GET", path: "/api/cloud-sync/status")
+            collectorUnreachable = false
+            hasLoadedStatus = true
             if http.statusCode == 404 || http.statusCode == 501 {
                 serviceAvailable = false
                 status = .disconnected
@@ -507,8 +508,7 @@ final class CloudSyncClient: ObservableObject {
             show(try JSONDecoder().decode(CloudSyncStatus.self, from: data))
         } catch {
             NSLog("Cloud sync status check failed: %@", String(describing: error))
-            serviceAvailable = false
-            providers = .recoveryOnly
+            collectorUnreachable = true
             errorMessage = nil
         }
     }
@@ -718,13 +718,15 @@ final class CloudSyncClient: ObservableObject {
     // at all while sync is paused.
     func catchUp() async {
         struct Answer: Decodable { let status: CloudSyncStatus? }
-        guard !isDemo, let (data, http) = try? await perform(method: "POST", path: "/api/cloud-sync/refresh", body: [String: String]())
-        else { return }
+        let signedIn = status.connected
+        guard !isDemo, let (data, http) = try? await perform(method: "POST", path: "/api/cloud-sync/refresh", body: [String: String]()),
+              // Signed out here in the meantime: the answer is about before.
+              status.connected || !signedIn else { return }
         // This Mac was removed on another one: say so at the first look.
         if http.statusCode == 401, !isMutating { return await refreshStatus() }
         guard http.statusCode == 200, let fresh = (try? JSONDecoder().decode(Answer.self, from: data))?.status,
               !isMutating else { return }
-        status = fresh
+        take(fresh)
     }
 
     func exchangeGitHub(handoffCode rawCode: String, deviceName rawDeviceName: String) async {
@@ -902,22 +904,41 @@ final class CloudSyncClient: ObservableObject {
         }
     }
 
-    // While the page is open: how far a long upload is, and that the sign-in
-    // has ended. Everything else waits for its own answer, so that a switch
-    // somebody just pressed does not jump back.
+    // While the page is open. A collector that does not listen yet is asked
+    // until it does.
     func watch(every interval: Duration? = nil) async {
         guard !isDemo else { return }
         while true {
-            do { try await Task.sleep(for: interval ?? .seconds(status.upload != nil || isSyncing ? 2 : 5)) } catch { return }
-            guard status.connected, let (data, http) = try? await perform(method: "GET", path: "/api/cloud-sync/status"),
-                  http.statusCode == 200, let now = try? JSONDecoder().decode(CloudSyncStatus.self, from: data),
-                  !isMutating, !Task.isCancelled else { continue }
-            if now.connected, now.upload != nil || isSyncing {
-                if status.upload != now.upload { status.upload = now.upload }
-            } else if status.upload != nil || !now.connected {
-                show(now)
-            }
+            let soon = status.upload != nil || isSyncing || collectorUnreachable
+            do { try await Task.sleep(for: interval ?? .seconds(soon ? 2 : 5)) } catch { return }
+            if collectorUnreachable, !isMutating { await refreshStatus() }
+            await keepUp()
         }
+    }
+
+    // What the collector did by itself: the first upload after a sign-in, a
+    // sync in the background, another Mac that came or went, the end of the
+    // session. The switches wait for their own answer, so that one somebody
+    // just pressed does not jump back.
+    func keepUp() async {
+        guard !isDemo, status.connected, let (data, http) = try? await perform(method: "GET", path: "/api/cloud-sync/status"),
+              http.statusCode == 200, var now = try? JSONDecoder().decode(CloudSyncStatus.self, from: data),
+              status.connected, !isMutating, !Task.isCancelled else { return }
+        guard now.connected else { return show(now) }
+        guard !isSyncing else {
+            if status.upload != now.upload { status.upload = now.upload }
+            return
+        }
+        now.autoSync = status.autoSync
+        now.includeQuota = status.includeQuota
+        now.autoPublishLeague = status.autoPublishLeague
+        now.quotaOffer = status.quotaOffer
+        if now != status { take(now) }
+    }
+
+    // Only news about the sync replaces what the page says went wrong.
+    private func take(_ latest: CloudSyncStatus) {
+        if latest.lastError != status.lastError { show(latest) } else { status = latest }
     }
 
     // Signs another computer out. Possible while an upload runs, which can
@@ -1208,8 +1229,7 @@ final class CloudSyncClient: ObservableObject {
         case "/api/cloud-sync/link", "/api/cloud-sync/email/verify",
              "/api/cloud-sync/github/exchange", "/api/cloud-sync/google/exchange": 90
         // The collector gives the service 15 seconds to answer.
-        case "/api/cloud-sync/devices/remove": 30
-        default: 15
+        default: 30
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")

@@ -33,6 +33,16 @@ enum CollectorFailure: Error, Equatable {
     case portInUse
 }
 
+// Where the collector listens. A debug build takes another port from
+// USAGE_HUB_PORT, so that two of them can run on one Mac as two computers.
+let collectorPort: UInt16 = {
+    #if DEBUG
+    if let port = ProcessInfo.processInfo.environment["USAGE_HUB_PORT"].flatMap(UInt16.init), port > 0 { return port }
+    #endif
+    return 4317
+}()
+let collectorOrigin = "http://127.0.0.1:\(collectorPort)"
+
 // Which launch ended, and its exit status. The id tells a late exit of an old
 // child from the end of the current one.
 typealias CollectorExitHandler = @Sendable (UUID, Int32) -> Void

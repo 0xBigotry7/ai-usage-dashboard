@@ -189,7 +189,7 @@ struct LeagueCommunity: View {
                 ]
                 guard let url = components?.url else { throw URLError(.badURL) }
                 var request = URLRequest(url: url)
-                request.setValue("http://127.0.0.1:4317",forHTTPHeaderField:"Origin")
+                request.setValue(collectorOrigin,forHTTPHeaderField:"Origin")
                 if participating, PrivacyNetworkMode.stored() == .cloudSync, let key = credential { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
                 let data = try await LeagueTransport.send(request)
                 try Task.checkCancellation()
@@ -228,7 +228,7 @@ struct LeagueCommunity: View {
     private func update(_ action: Int) async throws {
         guard participating, action == 2 || (action == 1 && eligible) else { throw URLError(.badURL) }
         var request = URLRequest(url:URL(string:endpoint)!)
-        request.setValue("http://127.0.0.1:4317",forHTTPHeaderField:"Origin")
+        request.setValue(collectorOrigin,forHTTPHeaderField:"Origin")
         var key = credential
         if action == 1 {
             if key == nil {

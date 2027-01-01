@@ -130,7 +130,7 @@ final class UsageHistory: ObservableObject {
         let cloud = providers.contains(where: \.isCloudCard)
         let options = cloud ? "&includeCloud=1" : ""
         if includesCloud == cloud, range == wanted, !failed, let loadedAt, (0..<300).contains(Date().timeIntervalSince(loadedAt)) { return }
-        guard let url = URL(string: "http://127.0.0.1:4317/api/history?hours=\(wanted.queryValue)\(options)") else { return }
+        guard let url = URL(string: "\(collectorOrigin)/api/history?hours=\(wanted.queryValue)\(options)") else { return }
         // The next collector update retries a failed range. While switching
         // ranges that retry must not supersede the user's newer request.
         let replacingFailure = failed && range != wanted
@@ -146,7 +146,7 @@ final class UsageHistory: ObservableObject {
             guard this == latest, !Task.isCancelled else { return }
             // Older collectors that only accept numeric `hours` answer 400 for `hours=all`.
             if wanted == .all, let http = response as? HTTPURLResponse, http.statusCode == 400 || http.statusCode == 422,
-               let fallbackURL = URL(string: "http://127.0.0.1:4317/api/history?hours=\(wanted.hours)\(options)") {
+               let fallbackURL = URL(string: "\(collectorOrigin)/api/history?hours=\(wanted.hours)\(options)") {
                 var fallback = URLRequest(url: fallbackURL)
                 fallback.cachePolicy = .reloadIgnoringLocalCacheData
                 fallback.timeoutInterval = 15

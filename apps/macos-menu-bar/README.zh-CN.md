@@ -470,6 +470,12 @@ apps/macos-menu-bar/.build/debug/UsageMenuBar --demo -appLanguage zh-Hans \
 强行终止，就由下一次运行来恢复。有脚本时“显示”这组设置可以操作，而手动打开的演示里
 它和其余几组一样是停用的：其余几组关系到这台 Mac 自身的设置，始终保持停用。
 
+在一台 Mac 上模拟两台电脑：调试构建用 `--live-scripts folder` 启动且不加 `--demo` 时，
+会使用自己的采集器和真实数据，并依次执行放进该目录、名为 `next.json` 的脚本。应用会一直
+开着，用 `kill` 退出；登录时本来要打开的网页地址会写进 `browser.txt`。`USAGE_HUB_PORT`
+让应用和采集器改用 4317 以外的端口。请给每一台单独的 `HOME`，并用 `sandbox-exec`
+把它与这台 Mac 的偏好设置和登录项隔开。
+
 截图脚本用应用自带的演示，画出 `docs/images` 里应用的图片，英文和简体中文各一套，
 从不截取桌面；那里只有 `league-cards.png` 不是它画的。改动界面后请重新运行。
 

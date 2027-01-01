@@ -44,6 +44,21 @@ the version links below resolve once their tags are pushed.
 - While collection is paused, the overview no longer says that no reset is
   scheduled and every plan has room.
 
+- Sync & Privacy said "Not synced yet" on a Mac that had just signed in and was
+  in sync. The page now follows what the collector does by itself.
+- While the app is in front, the rings and usage of a computer that has just
+  signed in or was removed show within about two minutes. It took up to fifteen.
+- Overview no longer falls back from **All devices** to this Mac's own figures
+  for a minute when two parts of the app ask for the costs at once.
+- An upload the network cut off goes on with the first contact after it. The
+  page said "Last synced" while the rest waited for up to fifteen minutes.
+- Opened right after launch, Sync & Privacy said that Cloud Sync is not
+  available on this collector version, and did not look again.
+- Why a sync failed is shown next to **Sync now**, not at the end of the card,
+  and a firewall's refusal has words in place of "HTTP 403".
+- With a sync service slow to answer, the app could blame the local collector
+  for it, or miss the recovery code of a new account.
+
 ## [1.5.1] - 2027-01-01
 
 ### Changed

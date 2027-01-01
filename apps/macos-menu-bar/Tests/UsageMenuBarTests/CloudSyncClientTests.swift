@@ -412,6 +412,82 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertNil(client.errorMessage)
     }
 
+    // The window opens before its collector listens, and the first look at this
+    // page is often in those seconds.
+    func testAPageOpenedBeforeTheCollectorListensFindsItLater() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            calls.record("asked")
+            if calls.values.count < 3 { throw URLError(.cannotConnectToHost) }
+            return (Data(#"{"connected":true,"handle":"A"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.refreshStatus()
+        XCTAssertFalse(client.hasLoadedStatus)
+        XCTAssertTrue(client.providers.github, "the sign-in still offers every way")
+        let watching = Task { await client.watch(every: .milliseconds(5)) }
+        for _ in 0..<200 where !client.status.connected { try? await Task.sleep(for: .milliseconds(10)) }
+        watching.cancel()
+        await watching.value
+        XCTAssertTrue(client.status.connected)
+        XCTAssertTrue(client.serviceAvailable)
+        XCTAssertTrue(client.hasLoadedStatus)
+    }
+
+    // The answer to a sign-in comes before the first upload, and the other Macs
+    // come and go without this window asking.
+    func testThePageTakesInWhatTheCollectorSyncedByItself() async {
+        let calls = CallRecorder()
+        let client = client(calls) { path, _ in
+            if path.hasSuffix("/settings") { return (500, #"{"message":"Not saved"}"#) }
+            return calls.values.count == 1 ? (200, #"{"connected":true,"handle":"A","autoSync":true,"deviceId":"a","devices":[{"id":"a","label":"Mac mini"}]}"#)
+                : (200, "{\(Self.twoMacs),\"autoSync\":false,\"lastSyncAt\":\"2027-01-01T01:00:00Z\"}")
+        }
+        await client.refreshStatus()
+        XCTAssertNil(client.status.lastSyncedAt)
+        await client.renameThisMac("Other")
+        XCTAssertEqual(client.errorMessage, "Not saved")
+        await client.keepUp()
+        XCTAssertEqual(client.status.lastSyncedAt, "2027-01-01T01:00:00Z")
+        XCTAssertEqual(client.status.devices.count, 2)
+        XCTAssertTrue(client.status.autoSync, "a switch does not move by itself")
+        XCTAssertEqual(client.errorMessage, "Not saved", "what went wrong stays to be read")
+    }
+
+    func testTroubleIsNoLongerShownOnceALookAtTheWindowHasSynced() async {
+        let client = client(CallRecorder()) { path, _ in
+            path.hasSuffix("/refresh") ? (200, #"{"ok":true,"status":{"connected":true,"autoSync":true,"lastSyncAt":"2027-01-01T01:00:00Z"}}"#)
+                : (200, #"{"connected":true,"autoSync":true,"lastError":"fetch failed","lastProblem":"offline"}"#)
+        }
+        await client.refreshStatus()
+        XCTAssertNotNil(client.errorMessage)
+        await client.catchUp()
+        XCTAssertNil(client.errorMessage)
+    }
+
+    func testALateAnswerDoesNotBringASignedOutAccountBack() async {
+        let calls = CallRecorder()
+        @Sendable func wait(for call: String) async {
+            while !calls.values.contains(call) { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        let client = CloudSyncClient(isDemo: false) { request in
+            let path = request.url!.path
+            calls.record(path)
+            if path.hasSuffix("/refresh") { await wait(for: "signed out") }
+            let body = path.hasSuffix("/refresh") ? #"{"ok":true,"status":{"connected":true,"handle":"A"}}"#
+                : path.hasSuffix("/disconnect") ? #"{"ok":true}"# : #"{"connected":true,"handle":"A"}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.refreshStatus()
+        XCTAssertTrue(client.status.connected)
+        let look = Task { await client.catchUp() }
+        await wait(for: "/api/cloud-sync/refresh")
+        await client.disconnect()
+        calls.record("signed out")
+        await look.value
+        XCTAssertFalse(client.status.connected)
+    }
+
     func testThePageFollowsALongUploadAndNoticesItsEnd() async {
         let calls = CallRecorder()
         let client = client(calls) { _, _ in
@@ -452,6 +528,24 @@ final class CloudSyncClientTests: XCTestCase {
         await client.exchangeGoogle(handoffCode: "synthetic", deviceName: "Mac mini")
         await client.verifyEmailOtp(email: "person@example.com", code: "123456", deviceName: "Mac mini")
         XCTAssertEqual(calls.values, ["link true", "exchange true", "exchange true", "verify true"])
+    }
+
+    // With the same 15 seconds for both, the app called a slow service a
+    // missing collector, or lost the recovery code of a new account.
+    func testEveryQuestionPassedOnToTheServiceOutlastsIt() async {
+        let calls = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            if request.httpMethod == "POST" { calls.record("\(request.url!.lastPathComponent) \(request.timeoutInterval > 20)") }
+            return (Data(#"{"connected":true,"handle":"A"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.register(handle: "A", deviceName: "Mac mini")
+        await client.startEmailOtp(email: "person@example.com")
+        _ = await client.updateHandle("B")
+        await client.updatePreferences(autoSync: false)
+        await client.disconnect()
+        await client.deleteAccount()
+        XCTAssertEqual(calls.values, ["register true", "start true", "handle true", "settings true", "disconnect true", "disconnect true"])
     }
 
     func testKnownSyncTroubleIsSaidInTheAppsOwnWords() async {
