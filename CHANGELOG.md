@@ -166,6 +166,8 @@ the version links below resolve once their tags are pushed.
 
 ### Fixed
 
+- Tokens of a model without a known price show "—" as their API value and cache
+  savings, not $0.00.
 - The Kimi CLI sign-in is sent only to Kimi's own addresses. With
   `KIMI_CODE_BASE_URL` set to another host it was sent there too. Such a setup
   now needs `KIMI_CODE_API_KEY`.

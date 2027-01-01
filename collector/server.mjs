@@ -569,16 +569,18 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
     entries: [...manualLedger.entries, ...inferredEntries],
   };
 
-  const formatPeriod = (period) => {
+  const formatPeriod = (period, models = period?.models) => {
+    // Tokens without a known price are not worth zero; their value is unknown.
+    const unknown = models?.length > 0 && models.every((model) => !model.resolved);
     const apiEquivalentUsd = period?.costUsd ?? 0;
     const grossCacheSavingsUsd = period?.grossCacheSavingsUsd ?? 0;
     const netCacheSavingsUsd = period?.netCacheSavingsUsd ?? 0;
     return {
       apiEquivalentUsd,
-      apiEquivalentDisplay: formatCurrency(apiEquivalentUsd, currency, fx.rates),
+      apiEquivalentDisplay: unknown ? "—" : formatCurrency(apiEquivalentUsd, currency, fx.rates),
       grossCacheSavingsUsd,
       netCacheSavingsUsd,
-      netCacheSavingsDisplay: formatCurrency(netCacheSavingsUsd, currency, fx.rates),
+      netCacheSavingsDisplay: unknown ? "—" : formatCurrency(netCacheSavingsUsd, currency, fx.rates),
       cacheHitRate: period?.cacheHitRate ?? null,
       totalTokens: period?.totalTokens ?? 0,
     };
@@ -598,8 +600,8 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
     rate,
     ratesSource: fx.source,
     supportedCurrencies: [...SUPPORTED_CURRENCIES],
-    today: formatPeriod(cost.totals.today),
-    weekly: formatPeriod(cost.totals.weekly),
+    today: formatPeriod(cost.totals.today, cost.models.today),
+    weekly: formatPeriod(cost.totals.weekly, cost.models.weekly),
     providers: cost.providers.map((entry) => {
       const today = formatPeriod(entry.today);
       const weekly = formatPeriod(entry.weekly);
