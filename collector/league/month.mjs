@@ -6,7 +6,7 @@ import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { paidByOpenCodeGo } from '../cli-log-parsers.mjs';
 import { sourceConfiguration } from '../desktop-preferences.mjs';
 import { OPENCODE_GO_TOKENS } from '../shared.mjs';
-import { toLocalCalendarDate } from '../subscriptions.mjs';
+import { shiftCalendarDate, toLocalCalendarDate } from '../subscriptions.mjs';
 import { dailySessionKey } from './combined.mjs';
 import { allowsLogSource, logReaderEnabled } from './history.mjs';
 import { boardSources as sources, sources as syncSources, day, merge, priceRow } from './stats.mjs';
@@ -96,9 +96,10 @@ function groupAccounts(providers, desktop, env) {
 
 // Cache daily digests, never raw session identifiers. An incomplete read can
 // still contribute counts to an export, but cannot justify a payback multiple.
-async function readSource({ id: providerId, source, accounts, only }, scan, now, since, today) {
+async function readSource({ id: providerId, source, accounts, only }, scan, now, since, today, utcSince, rollingFrom) {
   const reports = [];
-  const utcStart = Date.parse(day(now).slice(0, 7) + '-01');
+  const utcMonthStart = day(now).slice(0, 7) + '-01';
+  const monthPrefix = today.slice(0, 7);
   const seen = new Map();
   let primary;
   for (const account of accounts) {
@@ -106,7 +107,7 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
     // session in another profile contributes only the larger daily count.
     const counters = new Map();
     const onUsage = (session, ms, model, total, utcKey, cache, output, write, reasoning) => {
-      if (ms < utcStart || ms > now || !Number.isSafeInteger(total) || total <= 0) return;
+      if (ms < utcSince || ms > now || !Number.isSafeInteger(total) || total <= 0) return;
       const id = Math.floor(ms / 86400000) + '/' + model + '/' + session;
       let row = counters.get(id);
       if (!row) {
@@ -118,14 +119,21 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
       addCounts(row, total, cache, output, write, reasoning);
     };
     try {
-      reports.push(await scan(source, account.env, now, false, { since, calendar: toLocalCalendarDate, dashboardMonth: true, onUsage, only }));
+      reports.push(await scan(source, account.env, now, false, {
+        since, utcSince, calendar: toLocalCalendarDate, dashboardMonth: true, onUsage, only,
+      }));
       for (const [key, row] of counters) {
         finishCounts(row);
         if (row.total > (seen.get(key)?.total ?? 0)) seen.set(key, row);
       }
       // Capture the primary rows *before* another local profile can win a
       // mirrored session. Valid observed counters survive a partial report.
-      if (account.scope) primary = { scope: account.scope, rows: [...counters.values()] };
+      if (account.scope) {
+        primary = {
+          scope: account.scope,
+          rows: [...counters.values()].filter(row => row.date >= utcMonthStart),
+        };
+      }
     } catch {
       reports.push({ version: 1, rows: [], partial: true });
     }
@@ -133,8 +141,17 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
   const report = merge(reports, Date.parse(today));
   const points = new Map();
   let cost = 0, incomplete = report.partial;
+  let rolling30dCost = 0, rolling30dIncomplete = report.partial;
   for (const row of report.rows) {
+    const inMonth = row.date.startsWith(monthPrefix) && row.date <= today;
+    const inRolling30d = row.date >= rollingFrom && row.date <= today;
+    if (!inMonth && !inRolling30d) continue;
     const price = priceRow(row);
+    if (inRolling30d) {
+      if (!price) rolling30dIncomplete = true;
+      rolling30dCost += price?.costUsd ?? 0;
+    }
+    if (!inMonth) continue;
     if (!price) incomplete = true;
     const id = row.date + '/' + row.model;
     const point = points.get(id) ?? { date: row.date, providerId, model: row.model,
@@ -152,7 +169,16 @@ async function readSource({ id: providerId, source, accounts, only }, scan, now,
     }
     points.set(id, point);
   }
-  return { points: [...points.values()], cost, incomplete, utcRows: [...seen.values()], primary, partial: report.partial };
+  return {
+    points: [...points.values()],
+    cost,
+    incomplete,
+    rolling30dCost,
+    rolling30dIncomplete,
+    utcRows: [...seen.values()],
+    primary,
+    partial: report.partial,
+  };
 }
 
 // Two mutually exclusive OpenCode billing subsets can share a session.
@@ -237,6 +263,125 @@ export function createMonthReader(scan) {
     }
     if (Number.isSafeInteger(month.totalTokens)) return { date: current.date, partial: current.partial, today, month };
   };
+  // Extended multi-device summary for the Overview cost strip and unified
+  // rolling-30-day payback. Uses the in-memory scan without opening extra logs.
+  readMonth.allDevicesSummary = async (combined, now = Date.now()) => {
+    const current = reading;
+    if (!current || current.at > now || now - current.at > 90_000 || current.date !== day(now)) return;
+    const utcMonthStart = current.date.slice(0, 7) + '-01';
+    const utcWeekFrom = shiftCalendarDate(current.date, -6);
+    const utcRollingFrom = shiftCalendarDate(current.date, -29);
+    const sinceDate = utcRollingFrom < utcMonthStart ? utcRollingFrom : utcMonthStart;
+    const rows = (await combined({ rows: current.rows, sinceDate, everySource: true }))?.rows ?? current.rows;
+    const makeAcc = () => ({
+      totalTokens: 0, costUsd: 0, grossCacheSavingsUsd: 0, netCacheSavingsUsd: 0,
+      hasCacheSavings: false, cacheReported: false, cachedTokens: 0, cacheWriteTokens: 0,
+      uncachedInputTokens: 0, unpriced: false,
+    });
+    const today = makeAcc();
+    const weekly = makeAcc();
+    const month = { totalTokens: 0, costUsd: 0, unpriced: false };
+    const rolling30d = { totalTokens: 0, costUsd: 0, unpriced: false };
+    const rolling30dUsageByProviderUsd = {};
+    const rolling30dIncompleteSet = new Set();
+    const activeSourceSet = new Set();
+    const accumulatePeriod = (acc, row, price) => {
+      acc.totalTokens += row.total;
+      if (price) {
+        acc.costUsd += price.costUsd;
+        if (typeof price.grossCacheSavingsUsd === 'number' && Number.isFinite(price.grossCacheSavingsUsd)) {
+          acc.grossCacheSavingsUsd += price.grossCacheSavingsUsd;
+          acc.hasCacheSavings = true;
+        }
+        if (typeof price.netCacheSavingsUsd === 'number' && Number.isFinite(price.netCacheSavingsUsd)) {
+          acc.netCacheSavingsUsd += price.netCacheSavingsUsd;
+          acc.hasCacheSavings = true;
+        }
+        if (row.cache != null && row.output != null && row.write != null) {
+          const uncached = row.total - row.cache - row.output - row.write;
+          if (uncached >= 0) {
+            acc.cacheReported = true;
+            acc.cachedTokens += row.cache;
+            acc.cacheWriteTokens += row.write;
+            acc.uncachedInputTokens += uncached;
+          }
+        }
+      } else {
+        acc.unpriced = true;
+      }
+    };
+    const finalizePeriod = (acc) => {
+      const denom = acc.cachedTokens + acc.cacheWriteTokens + acc.uncachedInputTokens;
+      const cacheHitRate = acc.cacheReported && denom > 0
+        ? Math.min(1, Math.max(0, acc.cachedTokens / denom))
+        : null;
+      return {
+        totalTokens: acc.totalTokens,
+        costUsd: acc.costUsd,
+        grossCacheSavingsUsd: acc.hasCacheSavings ? acc.grossCacheSavingsUsd : 0,
+        netCacheSavingsUsd: acc.hasCacheSavings ? acc.netCacheSavingsUsd : 0,
+        cacheHitRate,
+        unpriced: acc.unpriced,
+      };
+    };
+    for (const row of rows) {
+      if (row.date > current.date || row.date < sinceDate) continue;
+      const inToday = row.date === current.date;
+      const inWeek = row.date >= utcWeekFrom;
+      const inMonth = row.date.startsWith(current.date.slice(0, 7));
+      const inRolling30d = row.date >= utcRollingFrom;
+      if (!inToday && !inWeek && !inMonth && !inRolling30d) continue;
+      const price = priceRow(row);
+      if (inToday) accumulatePeriod(today, row, price);
+      if (inWeek) accumulatePeriod(weekly, row, price);
+      if (inMonth) {
+        month.totalTokens += row.total;
+        if (price) month.costUsd += price.costUsd;
+        else month.unpriced = true;
+      }
+      if (inRolling30d) {
+        rolling30d.totalTokens += row.total;
+        if (row.total > 0 && typeof row.source === 'string' && row.source) {
+          activeSourceSet.add(row.source);
+        }
+        if (price) {
+          rolling30d.costUsd += price.costUsd;
+          if (typeof row.source === 'string' && row.source) {
+            rolling30dUsageByProviderUsd[row.source] =
+              (rolling30dUsageByProviderUsd[row.source] ?? 0) + price.costUsd;
+          }
+        } else {
+          rolling30d.unpriced = true;
+          if (typeof row.source === 'string' && row.source) rolling30dIncompleteSet.add(row.source);
+        }
+      }
+    }
+    if (current.localOpencodeGoRolling30d > 0) {
+      rolling30dUsageByProviderUsd['opencode-go'] = current.localOpencodeGoRolling30d;
+      if (rolling30dUsageByProviderUsd.opencode > 0) {
+        const remaining = rolling30dUsageByProviderUsd.opencode - current.localOpencodeGoRolling30d;
+        if (remaining > 1e-9) rolling30dUsageByProviderUsd.opencode = remaining;
+        else delete rolling30dUsageByProviderUsd.opencode;
+      }
+      activeSourceSet.add('opencode-go');
+    }
+    if (!Number.isSafeInteger(rolling30d.totalTokens) || !Number.isSafeInteger(month.totalTokens)) return;
+    return {
+      date: current.date,
+      partial: current.partial,
+      today: finalizePeriod(today),
+      weekly: finalizePeriod(weekly),
+      month,
+      rolling30d: {
+        ...rolling30d,
+        windowFrom: utcRollingFrom,
+        windowTo: current.date,
+        usageByProviderUsd: rolling30dUsageByProviderUsd,
+        incompleteProviders: [...rolling30dIncompleteSet].sort(),
+      },
+      activeSources: [...activeSourceSet].sort(),
+    };
+  };
   // Only in-memory, locally observed primary counters. Never fetch a log,
   // touch retained history, or return a pulled/imported display projection.
   readMonth.syncRows = (desktop, env, now = Date.now()) => {
@@ -269,11 +414,17 @@ export function createMonthReader(scan) {
   async function readMonth(providers, desktop, env, now) {
     const entries = cache;
     const attempt = ++generation;
-    const utc = { date: day(now), rows: [], partial: false, at: now, primary: new Map() };
+    const utc = { date: day(now), rows: [], partial: false, at: now, primary: new Map(), localOpencodeGoRolling30d: 0 };
     const split = new Map(), primarySplit = new Map();
     const today = toLocalCalendarDate(now);
+    const rollingFrom = shiftCalendarDate(today, -29);
     const date = new Date(now);
-    const since = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+    const monthStart = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+    const rollingSince = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 29).getTime();
+    const since = Math.min(monthStart, rollingSince);
+    const utcRollingFrom = shiftCalendarDate(utc.date, -29);
+    const utcMonthStart = utc.date.slice(0, 7) + '-01';
+    const utcSince = Date.parse(utcRollingFrom < utcMonthStart ? utcRollingFrom : utcMonthStart);
     if (desktop && providers.some(card => card.id?.startsWith('codex--'))) {
       desktop = await withLocalCodexProfiles(desktop, env);
     }
@@ -286,12 +437,13 @@ export function createMonthReader(scan) {
     ] : [{ id: source, source, accounts, only: null }]);
     for (const id of entries.keys()) if (!values.some(value => value.id === id)) entries.delete(id);
     const usageByProviderUsd = {}, incompleteProviders = [], historyPoints = [];
+    const rolling30dUsageByProviderUsd = {}, rolling30dIncompleteProviders = [];
     for (const value of values) {
       const { id, accounts, only } = value;
-      const stamp = JSON.stringify([today, utc.date, since, Boolean(only), ...accounts.map(a => a.stamp)]);
+      const stamp = JSON.stringify([today, utc.date, since, utcSince, Boolean(only), ...accounts.map(a => a.stamp)]);
       let entry = entries.get(id);
       if (entry?.stamp !== stamp || now < entry.at || now - entry.at >= maxAge) {
-        const result = readSource(value, scan, now, since, today);
+        const result = readSource(value, scan, now, since, today, utcSince, rollingFrom);
         entry = { stamp, at: now, result };
         entries.set(id, entry);
       }
@@ -305,10 +457,15 @@ export function createMonthReader(scan) {
       }
       utc.partial ||= report.partial;
       if (report.incomplete) incompleteProviders.push(id);
+      if (report.rolling30dIncomplete) rolling30dIncompleteProviders.push(id);
       // Include positive priced spend as a conservative lower bound even when a
       // scan had skipped lines or unpriced legacy rows, while still flagging
       // the provider in incompleteProviders. Failed/zero-cost scans stay excluded.
       if (report.cost > 0) usageByProviderUsd[id] = report.cost;
+      if (report.rolling30dCost > 0) rolling30dUsageByProviderUsd[id] = report.rolling30dCost;
+      if (id === 'opencode-go' && report.rolling30dCost > 0) {
+        utc.localOpencodeGoRolling30d = report.rolling30dCost;
+      }
       for (const point of report.points) historyPoints.push(point);
     }
     if (attempt === generation) {
@@ -317,6 +474,14 @@ export function createMonthReader(scan) {
       reading = desktop ? utc : undefined;
       snapshot = desktop && (utc.local || !utc.rows.length) ? utc : undefined;
     }
-    return { usageByProviderUsd, incompleteProviders, historyPoints };
+    return {
+      usageByProviderUsd,
+      incompleteProviders,
+      rolling30dUsageByProviderUsd,
+      rolling30dIncompleteProviders,
+      rolling30dWindowFrom: rollingFrom,
+      rolling30dWindowTo: today,
+      historyPoints,
+    };
   }
 }

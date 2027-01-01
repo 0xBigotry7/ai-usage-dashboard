@@ -818,7 +818,9 @@ test("collector /api/cost and /api/subscriptions auto-infer payback with zero ma
   assert.equal(pairedPost.status, 200);
   for (const reply of [pairedPost, await ask("/api/cost"), await ask("/api/subscriptions")]) {
     const { payback } = JSON.parse(reply.text);
-    assert.equal(payback.scope, "local_calendar_month");
+    assert.equal(payback.scope, "local_rolling_30d");
+    assert.equal(payback.windowDays, 30);
+    assert.equal(payback.includesCloudDevices, false);
     assert.equal(payback.monthlyPaidUsd, 200);
     assert.deepEqual(payback.excludedProviders, ["codex"]);
     assert.equal(payback.valueMultiple, payback.monthlyUsageUsd / payback.monthlyPaidUsd);

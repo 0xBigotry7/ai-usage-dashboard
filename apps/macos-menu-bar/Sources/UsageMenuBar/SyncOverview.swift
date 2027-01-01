@@ -12,6 +12,30 @@ struct AllDevicesUsage: Codable, Equatable, Sendable {
         let apiEquivalentDisplay: String
         // Some of these tokens have no public price.
         let unpriced: Bool
+        var grossCacheSavingsUsd: Double? = nil
+        var netCacheSavingsUsd: Double? = nil
+        var netCacheSavingsDisplay: String? = nil
+        var cacheHitRate: Double? = nil
+
+        init(
+            totalTokens: Double,
+            apiEquivalentUsd: Double,
+            apiEquivalentDisplay: String,
+            unpriced: Bool,
+            grossCacheSavingsUsd: Double? = nil,
+            netCacheSavingsUsd: Double? = nil,
+            netCacheSavingsDisplay: String? = nil,
+            cacheHitRate: Double? = nil
+        ) {
+            self.totalTokens = totalTokens
+            self.apiEquivalentUsd = apiEquivalentUsd
+            self.apiEquivalentDisplay = apiEquivalentDisplay
+            self.unpriced = unpriced
+            self.grossCacheSavingsUsd = grossCacheSavingsUsd
+            self.netCacheSavingsUsd = netCacheSavingsUsd
+            self.netCacheSavingsDisplay = netCacheSavingsDisplay
+            self.cacheHitRate = cacheHitRate
+        }
 
         // An incomplete count is a lower bound, and so is its value.
         func tokensText(partial: Bool) -> String {
@@ -22,6 +46,21 @@ struct AllDevicesUsage: Codable, Equatable, Sendable {
             guard apiEquivalentUsd > 0 else { return nil }
             return (partial || unpriced ? "≥ " : "≈ ") + apiEquivalentDisplay
         }
+
+        func asCostPeriodMetrics(currency: String, symbol: String, rate: Double) -> CostPeriodMetrics {
+            let netCache = netCacheSavingsUsd ?? 0
+            let displayCache = netCacheSavingsDisplay
+                ?? CostFormatting.formatCurrency(netCache * rate, currency: currency, symbol: symbol)
+            return CostPeriodMetrics(
+                apiEquivalentUsd: apiEquivalentUsd,
+                apiEquivalentDisplay: apiEquivalentDisplay,
+                grossCacheSavingsUsd: grossCacheSavingsUsd ?? netCache,
+                netCacheSavingsUsd: netCache,
+                netCacheSavingsDisplay: displayCache,
+                cacheHitRate: cacheHitRate,
+                totalTokens: totalTokens
+            )
+        }
     }
 
     let utcDate: String
@@ -29,7 +68,37 @@ struct AllDevicesUsage: Codable, Equatable, Sendable {
     let partial, paused: Bool
     let lastSyncAt: String?
     // Tools whose tokens do not sync. Only this Mac's are in the total.
-    var notSynced: [String]?
+    var notSynced: [String]? = nil
+    var deviceCount: Int? = nil
+    var weekly: Period? = nil
+    var rolling30d: Period? = nil
+    var activeSources: [String]? = nil
+
+    init(
+        utcDate: String,
+        today: Period,
+        month: Period,
+        partial: Bool,
+        paused: Bool,
+        lastSyncAt: String?,
+        notSynced: [String]? = nil,
+        deviceCount: Int? = nil,
+        weekly: Period? = nil,
+        rolling30d: Period? = nil,
+        activeSources: [String]? = nil
+    ) {
+        self.utcDate = utcDate
+        self.today = today
+        self.month = month
+        self.partial = partial
+        self.paused = paused
+        self.lastSyncAt = lastSyncAt
+        self.notSynced = notSynced
+        self.deviceCount = deviceCount
+        self.weekly = weekly
+        self.rolling30d = rolling30d
+        self.activeSources = activeSources
+    }
 
     // Where this Mac's day stands when the synced one begins.
     var explanation: String {
@@ -59,25 +128,33 @@ struct AllDevicesUsage: Codable, Equatable, Sendable {
 struct AllDevicesLine: View {
     let usage: AllDevicesUsage
 
+    private var summaryPeriod: (label: String, period: AllDevicesUsage.Period) {
+        if let rolling30d = usage.rolling30d {
+            return (tr("Last 30 days"), rolling30d)
+        }
+        return (usage.monthName(), usage.month)
+    }
+
     var body: some View {
+        let summary = summaryPeriod
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) {
                 title
                 Spacer(minLength: 0)
                 period(tr("Today") + " · UTC", usage.today)
-                period(usage.monthName(), usage.month)
+                period(summary.label, summary.period)
             }
             VStack(alignment: .leading, spacing: 6) {
                 title
                 HStack(spacing: 18) {
                     period(tr("Today") + " · UTC", usage.today)
-                    period(usage.monthName(), usage.month)
+                    period(summary.label, summary.period)
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
                 title
                 period(tr("Today") + " · UTC", usage.today)
-                period(usage.monthName(), usage.month)
+                period(summary.label, summary.period)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

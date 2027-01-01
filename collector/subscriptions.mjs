@@ -122,6 +122,19 @@ export function daysBetweenCalendarDates(fromDateStr, toDateStr) {
   return Math.round((toUtc - fromUtc) / MS_PER_DAY);
 }
 
+export function shiftCalendarDate(dateStr, deltaDays) {
+  if (!Number.isInteger(deltaDays)) {
+    throw new Error(`deltaDays must be an integer, got ${String(deltaDays)}`);
+  }
+  const { year, month, day } = parseCalendarDate(dateStr);
+  const shifted = new Date(Date.UTC(year, month - 1, day + deltaDays));
+  return formatCalendarDate(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth() + 1,
+    shifted.getUTCDate(),
+  );
+}
+
 export function toLocalCalendarDate(now = Date.now()) {
   if (typeof now === "string" && isValidCalendarDate(now)) return now;
   const date = now instanceof Date ? now : new Date(Number.isFinite(now) ? now : Date.now());
@@ -593,11 +606,17 @@ export function computePaybackSummary({
   rates = FLOOR_RATES,
   now = Date.now(),
   scope = "month",
+  windowFrom: requestedWindowFrom = null,
+  windowTo: requestedWindowTo = null,
 } = {}) {
   const normalizedLedger = validateSubscriptionsData(subscriptions);
-  const today = toLocalCalendarDate(now);
-  const effectiveScope = scope === "year" ? "year" : "month";
+  const today = isValidCalendarDate(requestedWindowTo) ? requestedWindowTo : toLocalCalendarDate(now);
+  const effectiveScope =
+    scope === "year" ? "year" : scope === "rolling_30d" ? "rolling_30d" : "month";
   const yearStart = `${today.slice(0, 4)}-01-01`;
+  const rollingWindowFrom = isValidCalendarDate(requestedWindowFrom)
+    ? requestedWindowFrom
+    : shiftCalendarDate(today, -29);
 
   const usageMap = rollupUsageMap(usageByProviderUsd);
   const dailyMap = rollupDailyUsage(dailyUsageByProviderUsd);
@@ -680,6 +699,18 @@ export function computePaybackSummary({
         dailyMap,
         normalizedMonthly,
       );
+    } else if (effectiveScope === "rolling_30d") {
+      windowFrom = rollingWindowFrom;
+      paidUsd = monthlyPaidUsd;
+      const days = dailyMap.get(provider);
+      if (days) {
+        usageCostUsd = 0;
+        for (const [date, cost] of days) {
+          if (date >= windowFrom && date <= today) usageCostUsd += cost;
+        }
+      } else {
+        usageCostUsd = usageMap.get(provider) ?? 0;
+      }
     } else {
       windowFrom = `${today.slice(0, 7)}-01`;
       paidUsd = monthlyPaidUsd;
@@ -738,6 +769,13 @@ export function computePaybackSummary({
   return {
     scope: effectiveScope,
     asOf: today,
+    windowFrom:
+      effectiveScope === "rolling_30d"
+        ? rollingWindowFrom
+        : effectiveScope === "year"
+          ? yearStart
+          : `${today.slice(0, 7)}-01`,
+    windowTo: today,
     providers,
     byProvider,
     totals: {

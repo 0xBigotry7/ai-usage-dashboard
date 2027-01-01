@@ -369,16 +369,14 @@ function stripAutoInferredEntries(raw) {
   return raw;
 }
 
-async function buildPaybackPayload(subscriptions, inferredEntries, rates, nowMs) {
-  const balancesByProvider = paybackBalances(latest.providers);
-  const { usageByProviderUsd, incompleteProviders } = await readLocalMonth(nowMs);
-  const paybackRaw = computePaybackSummary({
-    subscriptions, usageByProviderUsd, balancesByProvider, rates, now: nowMs, scope: "month",
-  });
+function formatPaybackObject(paybackRaw, { scope, windowFrom, windowTo, incompleteProviders, inferredEntries, includesCloudDevices, deviceCount }) {
   return {
-    scope: "local_calendar_month",
-    windowFrom: paybackRaw.asOf.slice(0, 7) + "-01",
-    windowTo: paybackRaw.asOf,
+    scope,
+    windowDays: 30,
+    windowFrom,
+    windowTo,
+    includesCloudDevices,
+    deviceCount,
     monthlyPaidUsd: paybackRaw.totals.pairedPaidUsd,
     monthlyUsageUsd: paybackRaw.totals.pairedUsageCostUsd,
     excludedProviders: paybackRaw.totals.excludedProviders,
@@ -401,15 +399,76 @@ async function buildPaybackPayload(subscriptions, inferredEntries, rates, nowMs)
   };
 }
 
-// What this computer and the other signed-in ones used together, in UTC days
-// like every synced row. Everything else in the cost reply is this computer
-// alone, so that no figure is paid back, exported or uploaded twice.
-async function buildAllDevices(currency, rates, nowMs) {
+async function readMultiDeviceSyncState(nowMs) {
   const sync = await cloudSync.getStatus();
   if (!sync.connected || !networkPolicy().cloud ||
-      !sync.devices.some((device) => device?.id && device.id !== sync.deviceId)) return null;
-  const totals = await readMonth.allDevices(cloudSync.readCombinedLeague, nowMs);
-  if (!totals) return null;
+      !sync.devices.some((device) => device?.id && device.id !== sync.deviceId)) {
+    return null;
+  }
+  const summary = await readMonth.allDevicesSummary(cloudSync.readCombinedLeague, nowMs);
+  if (!summary) return null;
+  return { sync, summary };
+}
+
+async function buildPaybackPayload(subscriptions, inferredEntries, rates, nowMs, precomputed = null) {
+  const balancesByProvider = paybackBalances(latest.providers);
+  const localScan = precomputed?.localScan ?? (await readLocalMonth(nowMs));
+  const localRaw = computePaybackSummary({
+    subscriptions,
+    usageByProviderUsd: localScan.rolling30dUsageByProviderUsd,
+    balancesByProvider,
+    rates,
+    now: nowMs,
+    scope: "rolling_30d",
+    windowFrom: localScan.rolling30dWindowFrom,
+    windowTo: localScan.rolling30dWindowTo,
+  });
+  const localPayload = formatPaybackObject(localRaw, {
+    scope: "local_rolling_30d",
+    windowFrom: localRaw.windowFrom,
+    windowTo: localRaw.windowTo,
+    incompleteProviders: localScan.rolling30dIncompleteProviders,
+    inferredEntries,
+    includesCloudDevices: false,
+    deviceCount: 1,
+  });
+
+  const multi = precomputed !== null
+    ? precomputed.multi
+    : await readMultiDeviceSyncState(nowMs).catch(() => null);
+  if (!multi) return localPayload;
+
+  const { sync, summary } = multi;
+  const combinedRaw = computePaybackSummary({
+    subscriptions,
+    usageByProviderUsd: summary.rolling30d.usageByProviderUsd,
+    balancesByProvider,
+    rates,
+    now: nowMs,
+    scope: "rolling_30d",
+    windowFrom: summary.rolling30d.windowFrom,
+    windowTo: summary.rolling30d.windowTo,
+  });
+  return {
+    ...formatPaybackObject(combinedRaw, {
+      scope: "all_devices_rolling_30d",
+      windowFrom: combinedRaw.windowFrom,
+      windowTo: combinedRaw.windowTo,
+      incompleteProviders: summary.rolling30d.incompleteProviders,
+      inferredEntries,
+      includesCloudDevices: true,
+      deviceCount: sync.devices.length,
+    }),
+    local: localPayload,
+  };
+}
+
+// What this computer and the other signed-in ones used together, in UTC days
+// like every synced row. Local-only figures stay available beside it so users
+// can compare their whole synced account against this Mac alone.
+function formatAllDevicesPayload(multi, currency, rates) {
+  if (!multi) return null;
+  const { sync, summary } = multi;
   const period = ({ totalTokens, costUsd, unpriced }) => ({
     totalTokens,
     apiEquivalentUsd: costUsd,
@@ -417,11 +476,29 @@ async function buildAllDevices(currency, rates, nowMs) {
     // Some of these tokens have no public price: the value is a lower bound.
     unpriced,
   });
+  const detailedPeriod = ({ totalTokens, costUsd, grossCacheSavingsUsd, netCacheSavingsUsd, cacheHitRate, unpriced }) => ({
+    totalTokens,
+    apiEquivalentUsd: costUsd,
+    apiEquivalentDisplay: formatCurrency(costUsd, currency, rates),
+    grossCacheSavingsUsd: grossCacheSavingsUsd ?? 0,
+    netCacheSavingsUsd: netCacheSavingsUsd ?? 0,
+    netCacheSavingsDisplay: formatCurrency(netCacheSavingsUsd ?? 0, currency, rates),
+    cacheHitRate: cacheHitRate ?? null,
+    unpriced,
+  });
   return {
-    utcDate: totals.date,
-    today: period(totals.today),
-    month: period(totals.month),
-    partial: totals.partial,
+    utcDate: summary.date,
+    deviceCount: sync.devices.length,
+    today: detailedPeriod(summary.today),
+    weekly: detailedPeriod(summary.weekly),
+    month: period(summary.month),
+    rolling30d: {
+      ...period(summary.rolling30d),
+      windowFrom: summary.rolling30d.windowFrom,
+      windowTo: summary.rolling30d.windowTo,
+    },
+    activeSources: summary.activeSources,
+    partial: summary.partial,
     paused: sync.paused,
     // Tools whose tokens the other computers count but do not send, or that
     // this sync service does not take yet: only this computer's are in here.
@@ -507,6 +584,13 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
     };
   };
 
+  const localScan = await readLocalMonth(nowMs);
+  const multi = await readMultiDeviceSyncState(nowMs).catch(() => null);
+  const payback = await buildPaybackPayload(
+    effectiveSubscriptions, inferredEntries, fx.rates, nowMs, { localScan, multi },
+  );
+  const allDevices = formatAllDevicesPayload(multi, currency, fx.rates);
+
   return {
     generatedAt: new Date(nowMs).toISOString(),
     currency,
@@ -532,9 +616,8 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
         unpricedModels: entry.unpricedModels,
       };
     }),
-    payback: await buildPaybackPayload(effectiveSubscriptions, inferredEntries, fx.rates, nowMs),
-    // After the payback, which reads the month these totals come from.
-    allDevices: await buildAllDevices(currency, fx.rates, nowMs).catch(() => null),
+    payback,
+    allDevices,
     burnRate: readBurnRatePayload(nowMs),
   };
 }

@@ -342,3 +342,40 @@ test('OpenCode billing subsets are reassembled before the cloud comparison', asy
   }
   assert.equal(calls, 2);
 });
+
+test('allDevicesSummary merges rolling 30d per-provider spend, weekly totals, and cache savings across linked devices', async () => {
+  // now = 2025-07-17T18:00Z -> inclusive 30d window is 2025-06-18 .. 2025-07-17.
+  const read = createMonthReader(async (source, env, at, history, { onUsage }) => {
+    onUsage('shared-codex', now, 'gpt-5.4', 1_000_000, undefined, 500_000, 100_000);
+    onUsage('local-june', Date.parse('2025-06-25T12:00:00Z'), 'gpt-5.4', 2_000_000, undefined, 0, 0);
+    return { version: 1, rows: [], partial: false };
+  });
+  const peerRows = [
+    // Smaller mirror of today's shared codex session -> must not double-count.
+    remote({ date: today, source: 'codex', key: dailySessionKey('codex', today, 'shared-codex'),
+      model: 'gpt-5.4', total: 800_000, cache: 400_000, output: 80_000 }),
+    // Peer-only Claude usage inside rolling 30d (June 20 + today).
+    remote({ date: today, source: 'claude', key: dailySessionKey('claude', today, 'peer-today'),
+      model: 'claude-sonnet-4-6', total: 1_000_000, cache: 800_000, output: 100_000 }),
+    remote({ date: '2025-06-20', source: 'claude', key: dailySessionKey('claude', '2025-06-20', 'peer-june'),
+      model: 'claude-sonnet-4-6', total: 2_000_000, cache: 0, output: 0 }),
+    // Peer row older than 30 days (June 17) -> must stay outside rolling 30d window.
+    remote({ date: '2025-06-17', source: 'claude', key: dailySessionKey('claude', '2025-06-17', 'peer-old'),
+      model: 'claude-sonnet-4-6', total: 9_000_000, cache: 0, output: 0 }),
+  ];
+  const { combined, env } = await fixture(peerRows);
+  await read([{ id: 'codex' }], {}, env, now);
+  const summary = await read.allDevicesSummary(combined, now);
+  assert.equal(summary.date, '2025-07-17');
+  assert.equal(summary.today.totalTokens, 2_000_000);
+  assert.equal(summary.weekly.totalTokens, 2_000_000);
+  assert.equal(summary.month.totalTokens, 2_000_000);
+  assert.equal(summary.rolling30d.windowFrom, '2025-06-18');
+  assert.equal(summary.rolling30d.windowTo, '2025-07-17');
+  assert.equal(summary.rolling30d.totalTokens, 6_000_000);
+  assert.ok(summary.today.netCacheSavingsUsd > 0);
+  assert.ok(summary.today.cacheHitRate > 0.7 && summary.today.cacheHitRate < 0.8);
+  assert.ok(summary.rolling30d.usageByProviderUsd.codex > 0);
+  assert.ok(summary.rolling30d.usageByProviderUsd.claude > 6);
+  assert.deepEqual(summary.activeSources, ['claude', 'codex']);
+});

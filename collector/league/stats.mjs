@@ -77,9 +77,11 @@ export function priceRow(row) {
     cacheReported: true,
   };
   if (buckets.input < 0) return null;
+  const savings = standardCacheSavings(buckets, match.pricing);
   return {
     costUsd: standardCostUsd(buckets, match.standard),
-    netCacheSavingsUsd: standardCacheSavings(buckets, match.pricing).netCacheSavingsUsd,
+    grossCacheSavingsUsd: savings.grossCacheSavingsUsd,
+    netCacheSavingsUsd: savings.netCacheSavingsUsd,
   };
 }
 

@@ -55,14 +55,23 @@ func noTokensText(_ provider: UsageProvider) -> String {
 // providers) and are therefore excluded from the API-equivalent dollar total.
 func quotaOnlyExcludedFromTokenSpend(
     plans: [UsageProvider],
-    mergedFor: (String) -> [UsageProvider] = { _ in [] }
+    mergedFor: (String) -> [UsageProvider] = { _ in [] },
+    includeSyncedLogs: Bool = false,
+    activeSyncedSources: Set<String> = []
 ) -> [UsageProvider] {
     plans.filter { provider in
         guard provider.state == "ready" else { return false }
         let sources = [provider] + mergedFor(provider.id)
         let hasRecordedTokens = sources.contains { source in
-            tokenLayers(source).contains { layer in
-                (layer.basis == "session_logs" || layer.basis == "api_usage")
+            if includeSyncedLogs {
+                let normalized = normalizeLimitProvider(source.id)
+                let rawBase = accountBaseID(source.id)
+                if activeSyncedSources.contains(normalized) || activeSyncedSources.contains(rawBase) {
+                    return true
+                }
+            }
+            return tokenLayers(source).contains { layer in
+                (layer.basis == "session_logs" || layer.basis == "api_usage" || (includeSyncedLogs && layer.basis == "synced_logs"))
                     && (layer.totalTokens ?? 0) > 0
             }
         }
@@ -413,6 +422,7 @@ struct TokenUsagePage: View {
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("cost.scope") private var costScopeRaw = "all"
     @State private var width: CGFloat = 0
     @State private var chosenFilter: TokenPeriodFilter?
     @State private var hoveredShareId: String?
@@ -704,9 +714,22 @@ struct TokenUsagePage: View {
     // MARK: - Value, Cache, Payback & Burn Rate Strip
 
     private func valueTelemetryStrip(_ snapshot: CostSummarySnapshot) -> some View {
+        let showingAllDevices = snapshot.allDevices != nil && costScopeRaw != "local"
         let useToday = activeFilter == .today
-        let period = useToday ? snapshot.today : snapshot.weekly
-        let secondaryPeriod = useToday ? snapshot.weekly : snapshot.today
+        let effectiveToday: CostPeriodMetrics = {
+            if showingAllDevices, let devices = snapshot.allDevices {
+                return devices.today.asCostPeriodMetrics(currency: snapshot.currency, symbol: snapshot.currencySymbol, rate: snapshot.rate)
+            }
+            return snapshot.today
+        }()
+        let effectiveWeekly: CostPeriodMetrics = {
+            if showingAllDevices, let weekly = snapshot.allDevices?.weekly {
+                return weekly.asCostPeriodMetrics(currency: snapshot.currency, symbol: snapshot.currencySymbol, rate: snapshot.rate)
+            }
+            return snapshot.weekly
+        }()
+        let period = useToday ? effectiveToday : effectiveWeekly
+        let secondaryPeriod = useToday ? effectiveWeekly : effectiveToday
         let columns: [GridItem] = {
             if width == 0 || width >= 680 {
                 return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 4)
@@ -720,7 +743,7 @@ struct TokenUsagePage: View {
         return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
             apiEquivalentTile(snapshot: snapshot, period: period, secondaryPeriod: secondaryPeriod, isToday: useToday)
             cacheSavedTile(period: period)
-            planPaybackTile(snapshot: snapshot)
+            planPaybackTile(snapshot: snapshot, showingAllDevices: showingAllDevices)
             burnRateTile(burnRate: snapshot.burnRate)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -862,9 +885,9 @@ struct TokenUsagePage: View {
         .overlay(GlassSheen(cornerRadius: 14))
     }
 
-    private func planPaybackTile(snapshot: CostSummarySnapshot) -> some View {
+    private func planPaybackTile(snapshot: CostSummarySnapshot, showingAllDevices: Bool = true) -> some View {
         let dark = colorScheme == .dark
-        let payback = snapshot.payback
+        let payback = snapshot.payback.resolved(allDevices: showingAllDevices)
         let hasPlan = payback.monthlyPaidUsd > 0
         let hasManualOverrides = !costModel.manualSubscriptions.isEmpty
         let showsAutoBadge = hasPlan && (payback.autoDetectedCount ?? 0) > 0 && !hasManualOverrides
@@ -872,6 +895,9 @@ struct TokenUsagePage: View {
         let badgeTint = payback.positiveRoi ? PageTint.payAsYouGo : warningText
         let usageText = CostFormatting.formatCurrency(payback.monthlyUsageUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
         let paidText = CostFormatting.formatCurrency(payback.monthlyPaidUsd * snapshot.rate, currency: snapshot.currency, symbol: snapshot.currencySymbol)
+        let subline = payback.isRolling30d
+            ? tr("30d %@ vs %@/mo", usageText, paidText)
+            : tr("%@ value vs %@/mo", usageText, paidText)
 
         return Button {
             showPlanCosts = true
@@ -911,7 +937,7 @@ struct TokenUsagePage: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
-                    Text(tr("%@ value vs %@/mo", usageText, paidText))
+                    Text(subline)
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -1463,6 +1489,30 @@ struct PlanCostsSheet: View {
         return costModel.inferredSubscriptions.filter { !overriddenProviders.contains(accountBaseID($0.provider)) }
     }
 
+    private var unpricedActiveProviders: [ProviderPaybackEntry] {
+        let pricedProviders = Set((draftEntries + visibleInferredEntries).map { normalizeLimitProvider($0.provider) })
+        let rows = costModel.cost?.payback.byProvider ?? []
+        return rows
+            .filter { row in
+                row.usageCostUsd > 0 && row.monthlyPaidUsd <= 0 && !pricedProviders.contains(normalizeLimitProvider(row.provider))
+            }
+            .sorted { $0.usageCostUsd > $1.usageCostUsd }
+    }
+
+    private func usageHint(for providerId: String) -> String? {
+        let norm = normalizeLimitProvider(providerId)
+        guard let row = costModel.cost?.payback.byProvider.first(where: { normalizeLimitProvider($0.provider) == norm }),
+              row.usageCostUsd > 0 else { return nil }
+        let code = costModel.currency
+        let rate = costModel.cost?.rate ?? CostFormatting.floorRates[code] ?? 1.0
+        let symbol = costModel.cost?.currencySymbol ?? CostFormatting.currencySymbol(for: code)
+        let usage = CostFormatting.formatCurrency(row.usageCostUsd * rate, currency: code, symbol: symbol)
+        if let multiple = CostFormatting.formatPaybackMultiple(row.valueMultiple) {
+            return tr("30d %@", usage) + " · " + multiple
+        }
+        return tr("30d %@", usage)
+    }
+
     private var monthlyTotalDisplay: String {
         let totalUsd = CostFormatting.monthlyEquivalentUsd(for: draftEntries + visibleInferredEntries)
         let code = costModel.currency
@@ -1474,13 +1524,25 @@ struct PlanCostsSheet: View {
     var body: some View {
         let dark = colorScheme == .dark
         let inferred = visibleInferredEntries
+        let unpricedActive = unpricedActiveProviders
         let hasAnyPlans = !draftEntries.isEmpty || !inferred.isEmpty
+        let includesCloud = costModel.cost?.payback.includesCloudDevices == true
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(tr("Plan costs"))
-                        .font(.system(size: 15, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(tr("Plan costs"))
+                            .font(.system(size: 15, weight: .semibold))
+                        if includesCloud {
+                            Text(tr("All linked devices · rolling 30d"))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(PageTint.sync)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(PageTint.sync.opacity(dark ? 0.18 : 0.11)))
+                        }
+                    }
                     Text(tr("Track monthly or yearly plan prices to calculate your API value payback."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
@@ -1561,6 +1623,31 @@ struct PlanCostsSheet: View {
                         }
                     }
 
+                    if !unpricedActive.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(PageTint.sync)
+                                Text(tr("Active in last 30 days (no plan price)"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 2)
+
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(unpricedActive.enumerated()), id: \.element.id) { index, row in
+                                    if index > 0 { Divider().opacity(0.45) }
+                                    unpricedProviderRow(row)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .background(GlassCardBackground(cornerRadius: 12, tint: glassTint))
+                            .overlay(GlassSheen(cornerRadius: 12))
+                        }
+                    }
+
                     planEditorForm
                 }
                 .padding(.trailing, 2)
@@ -1610,11 +1697,56 @@ struct PlanCostsSheet: View {
         }
     }
 
+    private func unpricedProviderRow(_ row: ProviderPaybackEntry) -> some View {
+        let providerTitle = CostFormatting.providerDisplayName(row.provider)
+        let code = costModel.currency
+        let rate = costModel.cost?.rate ?? CostFormatting.floorRates[code] ?? 1.0
+        let symbol = costModel.cost?.currencySymbol ?? CostFormatting.currencySymbol(for: code)
+        let usage = CostFormatting.formatCurrency(row.usageCostUsd * rate, currency: code, symbol: symbol)
+
+        return HStack(spacing: 10) {
+            ProviderLogo(
+                id: row.provider,
+                name: providerTitle,
+                shortName: String(providerTitle.prefix(2)).uppercased(),
+                accent: CostFormatting.providerAccent(row.provider),
+                size: 22
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(providerTitle)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                Text(tr("30d %@", usage))
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(tr("Set price")) {
+                editingEntryID = nil
+                selectedProvider = normalizeLimitProvider(row.provider)
+                if let firstPreset = costModel.presets(for: selectedProvider).first {
+                    applyPreset(firstPreset)
+                } else {
+                    planLabel = ""
+                }
+                validationMessage = nil
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 7)
+    }
+
     private func inferredSubscriptionRow(_ entry: SubscriptionEntry, dark: Bool) -> some View {
         let providerTitle = CostFormatting.providerDisplayName(entry.provider)
         let formattedPrice = CostFormatting.formatMinorAmount(entry.amountMinor, currency: entry.currency)
         let priceLine = entry.interval == "year" ? tr("%@/yr", formattedPrice) : tr("%@/mo", formattedPrice)
-        let subtitleParts = [entry.label.isEmpty ? nil : entry.label, priceLine].compactMap { $0 }
+        let subtitleParts = [entry.label.isEmpty ? nil : entry.label, priceLine, usageHint(for: entry.provider)].compactMap { $0 }
 
         return HStack(spacing: 10) {
             ProviderLogo(
@@ -1675,7 +1807,7 @@ struct PlanCostsSheet: View {
                 Text(displayTitle)
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
-                Text("\(providerTitle) · \(priceLine)")
+                Text(([providerTitle, priceLine, usageHint(for: entry.provider)].compactMap { $0 }).joined(separator: " · "))
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
