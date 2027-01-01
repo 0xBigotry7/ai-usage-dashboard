@@ -107,6 +107,16 @@ test("when the sign-in has run out, the last figures stay, with their own time a
   assert.equal(mac.requests.length, 2);
 });
 
+test("a sign-in that does not name its user keeps its figures, and they are not lent to the next one", async (t) => {
+  const mac = await machine(t);
+  await mac.signIn(COM, { access: "synthetic-opaque-one" });
+  const live = await mac.read();
+  await mac.signIn(COM, { access: "synthetic-opaque-one", minutes: -1 });
+  assert.deepEqual(used(await mac.read(5)), used(live));
+  await mac.signIn(COM, { access: "synthetic-opaque-two", minutes: -1 });
+  assert.deepEqual(used(await mac.read(5)), []);
+});
+
 test("the last figures are kept for this user alone, without the sign-in or whose it is", async (t) => {
   const mac = await machine(t);
   await mac.signIn(COM, { user: "synthetic-person" });

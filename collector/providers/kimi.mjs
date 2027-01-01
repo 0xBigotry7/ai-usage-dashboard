@@ -224,14 +224,15 @@ async function readSignIns(env, now) {
 }
 
 // The figures of the last answer, for the time when the sign-in has run out. Of
-// the account only a digest is kept, so that another one is not shown them.
+// the account only a digest is kept, so that another one is not shown them. Where
+// the token does not name its user, only that same token is known to be theirs.
 function lastReadingPath(env) {
   const folder = env.USAGE_HUB_DATA_DIR?.trim() || (env.HOME && join(env.HOME, ".usage-hub"));
   return folder ? join(folder, "kimi-last-reading.json") : null;
 }
 
 function accountDigest({ site, token }) {
-  const user = decodeJwtPayload(token)?.user_id ?? null;
+  const user = decodeJwtPayload(token)?.user_id ?? { token };
   return createHash("sha256").update(JSON.stringify([site, user])).digest("hex").slice(0, 16);
 }
 

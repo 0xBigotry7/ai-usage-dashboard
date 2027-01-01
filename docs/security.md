@@ -80,8 +80,9 @@ fabricated sign-ins and checks each of these rules.
   carries this program's own name, `AI-Usage-Dashboard`, not that of Kimi's
   program, and no device id. The limits of the last answer are kept in
   `~/.usage-hub/kimi-last-reading.json`, mode `0600`, for the time after the
-  sign-in has run out. Of the account that file holds only a one-way digest, so
-  that another account is not shown them.
+  sign-in has run out. Of the account, or of the token where that does not name
+  one, the file holds only a one-way digest, so that another account is not
+  shown them.
 - OpenCode Go: the key is read from OpenCode's own database, or its older
   `auth.json`, unless you entered one. It is sent only to `opencode.ai`. An
   account sign-in in the same place is not used.
