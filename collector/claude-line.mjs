@@ -444,14 +444,16 @@ export function claudeCards(desktop, env = process.env) {
   return cards;
 }
 
-// How it stands with each of them, for the app. A card that asks Claude is
-// current without this, and one without Claude Code has nothing to change.
+// How it stands with each of them, for the app. A card that asks Claude, or has
+// a status line set up by hand, is current without this, and one without Claude
+// Code has nothing to change.
 export async function claudeLines(desktop, env = process.env, options = {}) {
   const lines = {};
   for (const [card, own] of claudeCards(desktop, env)) {
     if (!claudeFound(own)) continue;
     const line = await claudeLine(own, options);
-    if (line.state === "on" || line.state === "changed" || !claudeAccountUsageEnabled(own)) lines[card] = line;
+    const current = claudeAccountUsageEnabled(own) || own.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
+    if (line.state === "on" || line.state === "changed" || !current) lines[card] = line;
   }
   return lines;
 }

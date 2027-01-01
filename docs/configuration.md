@@ -314,7 +314,8 @@ Claude Code hands its remaining limits to a
 terminal. This is a documented feature: no sign-in is read, and Claude is not
 asked. **Keep it current**, on the Claude card while its reading is missing or
 old and always under **Sources**, sets that up. It is off until you press it,
-and an update never turns it on. On macOS and Linux it is also a command:
+and an update never turns it on. It is not offered where one of the routes below
+is set up. On macOS and Linux it is also a command:
 
 ```bash
 burnrings claude-statusline        # what it would do, and whether it is on

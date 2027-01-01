@@ -581,9 +581,10 @@ test("each Claude account of this computer has a line of its own", { skip }, asy
   await turnOff(claudeCards(desktop, env).get("claude--w1"), free);
   assert.equal(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), false);
 
-  // Off, asked directly, or never used here: nothing to press.
+  // Off, asked directly, set up by hand, or never used here: nothing to press.
   assert.deepEqual(await claudeLines({ sources: { claude: { mode: "off" } } }, env, free), {});
   assert.deepEqual(await claudeLines({}, { ...env, USAGE_HUB_CLAUDE_BIN: "/x/claude" }, free), {});
+  assert.deepEqual(await claudeLines({}, { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "/x.json" }, free), {});
   await rm(join(env.HOME, ".claude"), { recursive: true });
   assert.deepEqual(await claudeLines({}, env, free), {});
 });
