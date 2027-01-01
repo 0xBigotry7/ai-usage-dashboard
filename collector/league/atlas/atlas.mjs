@@ -458,7 +458,7 @@ export const makers={
 const modelMakers=[
   [/claude|anthropic|(^|[-/])(opus|sonnet|haiku|fable)\b/,'claude'],[/gpt|codex|openai|(^|\/)o[1-9](-|$)/,'codex'],
   [/gemini|gemma/,'gemini'],[/grok/,'grok'],[/kimi|moonshot/,'kimi'],[/deepseek/,'deepseek'],[/glm|z-?ai\b|zhipu/,'zai'],
-  [/minimax/,'minimax'],[/qwen|qwq/,'qwen-code'],[/doubao|volc/,'volcengine'],[/\bmuse\b/,'muse'],
+  [/minimax/,'minimax'],[/qwen|qwq/,'qwen-code'],[/doubao|volc|seed-/,'volcengine'],[/\bmuse\b/,'muse'],
 ];
 const toolMakers={antigravity:'gemini','antigravity-cli':'gemini','antigravity-extension':'gemini','gemini-cli':'gemini',
   cursor:'grok','opencode-go':'opencode','opencode-local':'opencode',mcode:'minimax','claude-code':'claude','claude-fable':'claude','openai-api':'codex'};

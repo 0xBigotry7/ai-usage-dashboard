@@ -4,7 +4,6 @@ import { lstat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { openReadOnlyDb } from '../cli-log-parsers.mjs';
-import { reportModel } from './stats.mjs';
 
 const required = ['id', 'session_id', 'model_id', 'status', 'started_at', 'input_tokens', 'output_tokens'];
 const maxTokens = 1e12;
@@ -83,7 +82,7 @@ function add(row, league) {
   }
   if (cache + write > input || reasoning > output) league.partial = true;
   const read = Math.min(input, cache);
-  league.add(row.session, row.started_at, reportModel(row.model_id), input + output,
+  league.add(row.session, row.started_at, row.model_id, input + output,
     read, output, Math.min(input - read, write), Math.min(output, reasoning));
 }
 

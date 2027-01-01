@@ -374,7 +374,7 @@ class Piece{
   find(text){return this.all().find(x=>x.text===text);}
   alerts(){return this.all().filter(x=>x.attributes.role==='alert').map(x=>x.text);}
 }
-async function circlesPage(t,{rooms={},range='month'}={}){
+async function circlesPage(t,{rooms={},range='month',models=[]}={}){
   const {manage}=await import('../collector/league/atlas/circles.mjs');
   const store=new Map([['league/circles/v1',JSON.stringify(rooms)]]);
   globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
@@ -402,7 +402,7 @@ async function circlesPage(t,{rooms={},range='month'}={}){
     select:(p,items,value)=>Object.assign(el(p,'select'),{value}),
     modal:title=>page.dialog=new Piece('dialog',title),close(){},hero(){},render(){},valid:()=>true,member(){},
     t:english=>english,single:count=>count===1,num:String,standings:(list,entries)=>page.boards.push(entries),
-    r:rangeFor(range,Date.now()),stats:{total:5e6,days:[],models:[],agents:[]},partial:false});
+    r:rangeFor(range,Date.now()),stats:{total:5e6,days:[],models,agents:[]},partial:false});
   return page;
 }
 const json=(body,status=200)=>()=>new Response(JSON.stringify(body),{status});
@@ -811,6 +811,19 @@ test('Two-score circles show the threshold, send the preview, and draw both rank
   assert.ok(page.root.find('Older scores need three entries. Resubmit them with the latest app to rank with two.'));
   page.press('Review my score');
   assert.equal(JSON.parse(page.dialog.querySelectorAll('pre')[0].textContent).minimum,2);
+});
+
+test('A score names only models that every version of the service takes',async t=>{
+  const page=await circlesPage(t,{rooms:{['a'.repeat(32)]:{title:'Alpha',key:'k'}},
+    models:[{name:'gpt-6-luna',value:2000900},{name:'gpt-5.5',value:1000000},{name:'gemini-4-carbon',value:999400},{name:'other',value:999700}]});
+  page.answer(json({title:'Alpha',alias:'Sun',limited:true,minimum:3,size:1,members:2}));
+  await page.open();
+  page.press('Review my score');
+  const details=page.dialog.querySelectorAll('input').at(-1);
+  details.checked=true;
+  details.onchange();
+  const {thousands,models}=JSON.parse(page.dialog.querySelectorAll('pre')[0].textContent);
+  assert.deepEqual([thousands,models],[5000,{other:4000,'gpt-5.5':1000}]);
 });
 
 test('Older services and Open League keep their exact score format',async t=>{

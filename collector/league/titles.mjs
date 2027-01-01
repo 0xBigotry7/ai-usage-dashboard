@@ -1,5 +1,5 @@
 import { amountOf, modelName } from './card.mjs';
-import { boardSources as sources } from './stats.mjs';
+import { boardSources as sources, modelBucket } from './stats.mjs';
 
 // In place of a first complete day: files were unreadable, so no day is sure to be whole.
 export const unread = '9999-01-01';
@@ -63,6 +63,9 @@ function newcomers({ rows, inside, start, last, total, complete }) {
     // New in these logs only if they reach two complete weeks further back.
     const tool = rows.find((row) => row.model === model && row.date === day).source;
     if (firstOfTool.get(tool) > shift(day, -14) || (complete[tool] ?? '') > shift(day, -14)) continue;
+    // Counters that an older version saved have no name for some of these models.
+    if (modelBucket(model) === 'other' && between(rows, shift(day, -14), shift(day, -1))
+      .some((row) => row.source === tool && row.model === 'other')) continue;
     const own = inside.filter((row) => row.model === model), tokens = sum(own);
     const before = between(inside, start, shift(day, -1)), after = between(inside, day, last);
     const [old] = models(before);

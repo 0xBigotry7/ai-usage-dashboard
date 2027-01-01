@@ -1,7 +1,7 @@
 import { writeOn } from './language.mjs';
 import qr from './qr.vendor';
 import { API, INVITATIONS, invitationLink } from '../addresses.mjs';
-import { day, label } from '../stats.mjs';
+import { day, label, modelBucket } from '../stats.mjs';
 import { isLive, liveSender, overview, serialize } from './circle-live.mjs';
 const storageKey='league/circles/v1';
 const random=bytes=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -428,10 +428,13 @@ export function manage(api){
     el(p,'p',t('Small groups may reveal individual usage. Updating replaces the previous score for this window. Scores expire in 90 days.','小圈子可能推断个人使用情况。重复提交覆盖本区间成绩，90 天后清理。'));
     const preview=el(p,'pre');
     const breakdown=rows=>Object.fromEntries(rows.filter(x=>x.value>=1000).map(x=>[x.name,Math.floor(x.value/1000)]));
+    // The service refuses a score with any other model name.
+    const models=new Map();
+    for(const x of stats.models)models.set(modelBucket(x.name),(models.get(modelBucket(x.name))??0)+x.value);
     const payload=()=>({
       ...(pair?{minimum:2}:{}),
       ...(daily.checked?{history:Object.fromEntries(stats.days.slice(-31).filter(([,v])=>v>=1000).map(([d,v])=>[d,Math.floor(v/1000)]))}:{}),
-      period:r.key,thousands:Math.floor(stats.total/1000),models:detail.checked?breakdown(stats.models):{},agents:detail.checked?breakdown(stats.agents):{}});
+      period:r.key,thousands:Math.floor(stats.total/1000),models:detail.checked?breakdown([...models].map(([name,value])=>({name,value}))):{},agents:detail.checked?breakdown(stats.agents):{}});
     daily.onchange=detail.onchange=()=>preview.textContent=JSON.stringify(payload(),null,2);
     detail.onchange();
     const confirm=btn(p,t('Submit only to this board','仅向本榜提交一次'),null,'primary');

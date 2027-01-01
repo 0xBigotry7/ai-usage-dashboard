@@ -19,7 +19,7 @@ import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { clearBoardCodexCache } from '../codex-log-cache.mjs';
 import { displayRow, forgetReport, lastReport, recordPart } from './report-cache.mjs';
 import { unread } from './titles.mjs';
-import { day, merge, periods, boardSources as sources, sources as syncSources } from './stats.mjs';
+import { day, merge, periods, pieces, boardSources as sources, sources as syncSources } from './stats.mjs';
 
 const directory = join(homedir(), '.usage-hub', 'league-history');
 const DAY = 86400000;
@@ -370,7 +370,7 @@ export async function previewHistory(selected = [], all = false, env = process.e
     }
     // Merge mirrored sessions before discarding their fingerprints.
     const rows = reports.length === 1 ? reports[0].rows : merge(reports, now).rows;
-    for (const row of rows) preview.rows.push(displayRow(row));
+    for (const row of rows) for (const piece of pieces(row)) preview.rows.push(displayRow(piece));
   }
   return preview;
 }

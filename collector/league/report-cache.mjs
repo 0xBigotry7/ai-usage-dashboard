@@ -5,7 +5,7 @@ import { constants } from 'node:fs';
 import { lstat, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { digest } from '../log-cache.mjs';
-import { merge } from './stats.mjs';
+import { merge, pieces } from './stats.mjs';
 
 const file = dir => join(dir, 'last-report-v1.cache');
 const limit = 32 * 1024 * 1024;
@@ -15,8 +15,8 @@ const lifetime = 15 * 60_000;
 
 // Every incoming part has already passed merge(). Preserve each row for
 // pricing, coverage and diagnostics, but discard session fingerprints.
-export function displayRow({ date, source, model, total, cache, output, write, reasoning, check }) {
-  return { date, source, model, total, cache, output, write, reasoning, check };
+export function displayRow({ date, source, model, total, cache, output, write, reasoning, check, parts }) {
+  return { date, source, model, total, cache, output, write, reasoning, check, parts };
 }
 
 export async function forgetReport(dir) {
@@ -99,7 +99,7 @@ export async function lastReport({ dir, scope, sources }, now) {
     const fileRows = data.rows.map((row, i) => ({ ...row, key: i.toString(16).padStart(32, '0') }));
     const { rows } = merge([{ version: 1, rows: fileRows }], data.at);
     const dates = new Set(rows.map(row => row.date));
-    return { rows: rows.map(displayRow), partial: true, savedPartial: data.partial === true,
+    return { rows: rows.flatMap(pieces).map(displayRow), partial: true, savedPartial: data.partial === true,
       retainedDates: data.retainedDates.filter(date => dates.has(date)), savedAt: data.at };
   } catch {
     // A missing or damaged cache falls back to the source checkpoints.

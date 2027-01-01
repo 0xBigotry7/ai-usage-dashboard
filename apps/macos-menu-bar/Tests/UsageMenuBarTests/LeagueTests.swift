@@ -342,6 +342,55 @@ final class LeagueTests: XCTestCase {
         XCTAssertNil(report.rows[0].cache)
     }
 
+    // A model with a later name still counts as "other", as in every earlier version.
+    // The row says how much of it goes by which name.
+    @MainActor
+    func testNamesForPartsOfARowAddNoToken() throws {
+        let data = Data(#"""
+        {"partial":false,"rows":[{"source":"codex","date":"2026-12-30","model":"other","total":1000,"cache":600,"output":100,"write":0,
+          "check":{"base":1000},"parts":[{"model":"gpt-6-luna","total":700,"cache":500,"output":80,"write":0}]}]}
+        """#.utf8)
+        let report = try JSONDecoder().decode(LeagueReport.self, from: data)
+        var row = try XCTUnwrap(report.rows.first)
+        XCTAssertEqual(row.total, 1000)
+        let pieces = row.pieces
+        XCTAssertEqual(pieces.map(\.model), ["gpt-6-luna", "other"])
+        XCTAssertEqual(pieces.map(\.total), [700, 300])
+        XCTAssertEqual(pieces.map(\.cache), [500, 100])
+        XCTAssertEqual(pieces.map(\.check), [["base": 1000], nil])
+        XCTAssertNotNil(LeaguePricing.price(pieces[0]))
+        XCTAssertNil(LeaguePricing.price(pieces[1]))
+
+        let status = LeagueReadStatus(phase: .idle, report: report, sources: [], retain: true, all: true, card: nil)
+        let page = LeagueExplorer(report: report, language: "en", card: nil, revision: UUID(), status: status,
+                                  previewRows: [], circleEnabled: false)
+        let shown = try XCTUnwrap(page.makeCoordinator().reportInput()["rows"] as? [[String: Any]])
+        XCTAssertEqual(shown.map { $0["model"] as? String }, ["gpt-6-luna", "other"])
+        // The collector gets the names back, for the report of all computers.
+        let body = try XCTUnwrap(LeagueReader.combinedRequest(rows: report.rows, all: false).httpBody)
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let parts = try XCTUnwrap((sent["rows"] as? [[String: Any]])?.first?["parts"] as? [[String: Any]])
+        XCTAssertEqual(parts.map { $0["model"] as? String }, ["gpt-6-luna"])
+
+        // A part that does not fit stays in the rest, and no number can stop the app.
+        for part in [LeagueRow.Part(model: "gpt-6-luna", total: 1001), .init(model: "gpt-6-luna", total: 700), .init(model: "gpt-6-luna", total: -1),
+                     .init(model: "gpt-6-luna", total: 700, cache: .max, output: .max, write: .max)] {
+            row.parts = [part]
+            XCTAssertEqual(row.pieces.map(\.total), [1000])
+        }
+        for cache in [-2, .max] {
+            var odd = LeagueRow(date: "2026-12-30", source: "codex", model: "other", total: .max, cache: cache, output: .max)
+            odd.parts = [.init(model: "gpt-6-luna", total: 5), .init(model: "gpt-6-luna", total: .max, cache: .max, output: .max)]
+            XCTAssertEqual(odd.pieces.map(\.total), [.max])
+        }
+        // Parts from two readings: of one name the largest that fits.
+        let small = LeagueRow.Part(model: "gpt-6-luna", total: 300, cache: 100, output: 20)
+        row.parts = [small, .init(model: "gpt-5.6-terra", total: 200, cache: 100, output: 0), .init(model: "gpt-6-luna", total: 900, cache: 800, output: 20),
+                     .init(model: "gpt-6-luna", total: 400, cache: 200, output: 20)]
+        XCTAssertEqual(row.pieces.map(\.model), ["gpt-6-luna", "gpt-5.6-terra", "other"])
+        XCTAssertEqual(row.pieces.map(\.total), [400, 200, 400])
+    }
+
     // The share card draws a title only from days that were read in full.
     func testAReportKnowsHowFarBackEachSourceWasRead() throws {
         let data = Data(#"{"partial":false,"rows":[],"completeSince":"2026-11-26"}"#.utf8)
