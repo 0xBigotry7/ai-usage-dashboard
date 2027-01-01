@@ -68,6 +68,7 @@ test('Two devices per account can backfill from the same network without throttl
   }
   await limited(await push(3, '203.0.113.12')); // account is full even from another network
   assert.equal(db.prepare("SELECT last_seen_at FROM sync_devices WHERE id='device3'").get().last_seen_at, 0);
+  assert.ok(db.prepare("SELECT expires_at FROM sync_sessions WHERE device_id='device3'").get().expires_at <= Date.now() + 86400000);
   const headers = { Origin: origin, 'CF-Connecting-IP': ip };
   const read = path => worker.fetch(new Request('https://example.org/v1/' + path, { headers }), env);
   assert.equal((await read('circles/open/board?period=all')).status, 200);
@@ -96,19 +97,32 @@ test('Expired and invented sessions share an IP failure budget and bounded sessi
   assert.equal((await push(1, '2001:db8:1::1')).status, 200);
 });
 
-test('Heartbeats coalesce across sync requests without caching access or extending expiry', async t => {
+test('Heartbeats coalesce across sync requests, and the end of a session moves once a day', async t => {
   const { db, env } = fixture(t);
   const req = new Request('https://example.org/', { headers: { Authorization: 'Bearer ' + token(1) } });
+  const day = 86400000;
   const now = Date.now();
   const authenticate = ms => authenticateSession(req, env.LEAGUE, now + ms);
-  const writes = () => db.prepare('SELECT total_changes() AS n').get().n;
-  const start = writes();
+  let before = db.prepare('SELECT total_changes() AS n').get().n;
+  const written = () => {
+    const total = db.prepare('SELECT total_changes() AS n').get().n;
+    const rows = total - before;
+    before = total;
+    return rows;
+  };
   assert.ok(await authenticate(0));
+  assert.equal(written(), 3); // the session and the device were seen, the end moved
   assert.ok(await authenticate(299999));
-  assert.equal(writes(), start + 2);
+  assert.equal(written(), 0);
   assert.ok(await authenticate(300000));
-  assert.equal(writes(), start + 4);
-  assert.equal(await authenticate(86400001), null);
+  assert.equal(written(), 2);
+  assert.equal((await authenticate(day - 1)).expiresAt, now + 90 * day);
+  assert.equal(written(), 2);
+  assert.equal((await authenticate(day)).expiresAt, now + 91 * day);
+  assert.equal(written(), 1);
+  assert.equal(await authenticate(91 * day), null);
   db.prepare("DELETE FROM sync_sessions WHERE device_id='device1'").run();
-  assert.equal(await authenticate(300001), null);
+  written();
+  assert.equal(await authenticate(day + 1), null);
+  assert.equal(written(), 0);
 });

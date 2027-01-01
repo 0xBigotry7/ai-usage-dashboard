@@ -976,6 +976,61 @@ test('Google OAuth start, callback, open-redirect guard, single-use handoff, sta
   assert.notEqual(ex3.json.account.id, ex1.json.account.id);
 });
 
+test('a refused GitHub or Google sign-in goes back to the waiting app', async (t) => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  const env = {
+    LEAGUE: db,
+    LIMIT: allow,
+    GITHUB_CLIENT_ID: 'gh_client_123',
+    GITHUB_CLIENT_SECRET: 'gh_secret_super_random_456',
+    GOOGLE_CLIENT_ID: 'google_client_123',
+    GOOGLE_CLIENT_SECRET: 'google_secret_super_random_456',
+  };
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  globalThis.fetch = async (url) => {
+    throw new Error(`Unexpected outbound fetch: ${url}`);
+  };
+  const at = (path) => worker.fetch(new Request(`https://league-api.sailinglabs.ai/v1/auth/${path}`), env);
+  const begin = async (provider, query = '') => {
+    const start = await at(`${provider}/start${query}`);
+    assert.equal(start.status, 302);
+    return encodeURIComponent(new URL(start.headers.get('Location')).searchParams.get('state'));
+  };
+
+  const app = `?callbackUrl=${encodeURIComponent('http://127.0.0.1:4999/api/cloud-sync/oauth/callback?state=of-the-app')}`;
+  for (const provider of ['github', 'google']) {
+    const state = await begin(provider, app);
+    const refusal = `${provider}/callback?error=access_denied&error_description=%3Cb%3Eno%3C%2Fb%3E&state=`;
+
+    // Only the state this service signed names a place to go back to.
+    assert.equal((await at(`${refusal}${state}x`)).status, 400);
+
+    const back = await at(`${refusal}${state}`);
+    assert.equal(back.status, 302);
+    assert.equal(back.headers.get('Cache-Control'), 'no-store');
+    const target = new URL(back.headers.get('Location'));
+    assert.equal(target.origin + target.pathname, 'http://127.0.0.1:4999/api/cloud-sync/oauth/callback');
+    assert.deepEqual(Object.fromEntries(target.searchParams), {
+      state: 'of-the-app', error: 'access_denied', provider,
+    });
+
+    // It ends that sign-in, for a code as well.
+    assert.equal((await at(`${refusal}${state}`)).status, 400);
+    assert.equal((await at(`${provider}/callback?code=validcode1234&state=${state}`)).status, 400);
+
+    // Versions that paste a code gave no address.
+    const plain = await at(`${refusal}${await begin(provider)}`);
+    assert.equal(plain.status, 403);
+    assert.deepEqual(await plain.json(), { error: 'The sign-in was refused' });
+  }
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_accounts').first('n'), 0);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM sync_oauth_handoffs').first('n'), 0);
+});
+
 test('Email 6-digit OTP: unconfigured 503, Resend/webhook delivery, salted-hash-only storage, 5-attempt lockout, TTL expiry, rate limit, and multi-device linking', async (t) => {
   const db = createMemoryD1();
   t.after(() => db.close());
@@ -1722,4 +1777,169 @@ test('An older publish cannot replace newer totals and a revoked device cannot r
     (account_id,device_id,provider_id,window_id,hour_bucket,used_percent,updated_at)
     VALUES (?,?,'codex','weekly',?,40,?)`).run(a.account.id, a.deviceId, Math.floor(now / 3600000), now),
   /sync device revoked/);
+});
+
+const DAY = 86_400_000;
+const expiryHeader = (res) => res.headers.get('X-Session-Expires-At');
+const storedSessions = async (db) => (
+  await db.prepare('SELECT device_id, created_at, expires_at, last_used_at FROM sync_sessions ORDER BY created_at, device_id').all()
+).results;
+
+test('Worker D1: a sign-in lasts while it is used and ends after 90 days without use', needsWrangler, async (t) => {
+  const db = await localSyncD1(t);
+  const env = { LEAGUE: db, LIMIT: allow };
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const at = (days) => t.mock.timers.setTime(start + days * DAY);
+
+  const signedIn = (await reqJson(env, 'POST', '/v1/auth/register', {
+    body: { handle: 'EveryDay', deviceLabel: 'Used' },
+  })).json;
+  const link = async (deviceLabel) => (await reqJson(env, 'POST', '/v1/auth/link', {
+    body: { handle: 'EveryDay', recoveryCode: signedIn.recoveryCode, deviceLabel },
+  })).json;
+  const unused = await link('Unused');
+  const token = signedIn.sessionToken;
+  const pull = () => reqJson(env, 'GET', '/v1/sync/pull', { token });
+  const session = async () => (await storedSessions(db)).find((row) => row.device_id === signedIn.deviceId);
+  assert.equal(signedIn.expiresAt, start + 90 * DAY);
+
+  // The date moves at most once a day.
+  at(0.9);
+  assert.equal(expiryHeader(await pull()), String(start + 90 * DAY));
+  assert.equal((await session()).expires_at, start + 90 * DAY);
+  at(1);
+  assert.equal(expiryHeader(await pull()), String(start + 91 * DAY));
+  at(1.5);
+  assert.equal(expiryHeader(await pull()), String(start + 91 * DAY));
+  assert.equal((await session()).expires_at, start + 91 * DAY);
+
+  // Still signed in long after the 90th day, and the daily job leaves it alone.
+  for (const day of [80, 160]) {
+    at(day);
+    const res = await pull();
+    assert.equal(res.status, 200, `day ${day}`);
+    assert.equal(expiryHeader(res), String(start + (day + 90) * DAY));
+    await worker.scheduled(null, env);
+  }
+  assert.deepEqual((await storedSessions(db)).map((row) => row.device_id), [signedIn.deviceId]);
+  const refused = await reqJson(env, 'GET', '/v1/sync/pull', { token: unused.sessionToken });
+  assert.equal(refused.status, 401);
+  assert.equal(expiryHeader(refused), null);
+
+  // The unused device stays in the list, also after the daily job, until a new
+  // sign-in clears it. The used one stays.
+  const still = await reqJson(env, 'GET', '/v1/auth/me', { token });
+  assert.deepEqual(still.json.devices.map((device) => device.label).sort(), ['Unused', 'Used']);
+  const third = await link('Third');
+  const listed = await reqJson(env, 'GET', '/v1/auth/me', { token });
+  assert.deepEqual(listed.json.devices.map((device) => device.id), [signedIn.deviceId, third.deviceId]);
+
+  // Nothing brings a session back once its time is over.
+  at(250);
+  const before = await session();
+  const late = await pull();
+  assert.equal(late.status, 401);
+  assert.equal(expiryHeader(late), null);
+  assert.deepEqual(await session(), before);
+  await worker.scheduled(null, env);
+  assert.deepEqual(await storedSessions(db), []);
+});
+
+test('Worker D1: every successful answer names the end of the session, except where the request ended it', needsWrangler, async (t) => {
+  const db = await localSyncD1(t);
+  const env = { LEAGUE: db, LIMIT: allow };
+  const first = (await reqJson(env, 'POST', '/v1/auth/register', {
+    body: { handle: 'Header', deviceLabel: 'First' },
+  })).json;
+  const link = async () => (await reqJson(env, 'POST', '/v1/auth/link', {
+    body: { handle: 'Header', recoveryCode: first.recoveryCode, deviceLabel: 'Other' },
+  })).json;
+  const other = await link();
+  const token = first.sessionToken;
+
+  for (const [method, path, body] of [
+    ['GET', '/v1/auth/me'],
+    ['PATCH', '/v1/auth/handle', { anonymous: true }],
+    ['PATCH', '/v1/auth/handle', { handle: 'Header' }],
+    ['POST', '/v1/sync/push', {}],
+    ['GET', '/v1/sync/pull'],
+    ['GET', '/v1/sync/pull?changes=1&includeQuota=1'],
+    ['POST', '/v1/sync/leaderboard/publish', { periods: ['all'] }],
+    ['DELETE', '/v1/sync/usage'],
+    ['DELETE', `/v1/auth/devices/${other.deviceId}`],
+  ]) {
+    const res = await reqJson(env, method, path, { token, body });
+    assert.equal(res.status, 200, `${method} ${path}: ${res.text}`);
+    assert.equal(expiryHeader(res), String(first.expiresAt), `${method} ${path}`);
+  }
+
+  const leaving = await link();
+  const removed = await link();
+  for (const [method, path, ended] of [
+    ['POST', '/v1/auth/logout', leaving],
+    ['DELETE', `/v1/auth/devices/${removed.deviceId}`, removed],
+    ['DELETE', '/v1/auth/account', first],
+  ]) {
+    // Old enough that the request would move the date.
+    await db.prepare('UPDATE sync_sessions SET expires_at = ? WHERE device_id = ?').bind(Date.now() + DAY, ended.deviceId).run();
+    const res = await reqJson(env, method, path, { token: ended.sessionToken });
+    assert.equal(res.status, 200, `${method} ${path}: ${res.text}`);
+    assert.equal(expiryHeader(res), null, `${method} ${path}`);
+    assert.equal((await storedSessions(db)).some((row) => row.device_id === ended.deviceId), false);
+    assert.equal((await reqJson(env, 'GET', '/v1/auth/me', { token: ended.sessionToken })).status, 401);
+  }
+});
+
+test('Worker D1: moving the end of a session cannot undo what another request did in between', needsWrangler, async (t) => {
+  const db = await localSyncD1(t);
+  const env = { LEAGUE: db, LIMIT: allow };
+  const { sessionToken: token } = (await reqJson(env, 'POST', '/v1/auth/register', {
+    body: { handle: 'Between', deviceLabel: 'One' },
+  })).json;
+  const soon = Date.now() + DAY;
+  // Runs `meanwhile` after the session was read and before its date is moved.
+  const withRace = (meanwhile) => {
+    let done = false;
+    return {
+      LIMIT: allow,
+      LEAGUE: {
+        batch: (statements) => db.batch(statements),
+        prepare(sql) {
+          const statement = db.prepare(sql);
+          if (done || !/^UPDATE sync_sessions SET expires_at/.test(sql)) return statement;
+          done = true;
+          return {
+            bind: (...values) => ({
+              first: async () => {
+                await meanwhile();
+                return statement.bind(...values).first();
+              },
+            }),
+          };
+        },
+      },
+    };
+  };
+  const setExpiry = (value) => db.prepare('UPDATE sync_sessions SET expires_at = ?').bind(value).run();
+  const read = (meanwhile) => reqJson(withRace(meanwhile), 'GET', '/v1/auth/me', { token });
+
+  // Two requests at once: one moves the date and both name the same one.
+  await setExpiry(soon);
+  let moved;
+  const second = await read(async () => {
+    moved = expiryHeader(await reqJson(env, 'GET', '/v1/auth/me', { token }));
+  });
+  assert.equal(second.status, 200);
+  assert.ok(Number(moved) > soon + 88 * DAY);
+  assert.equal(expiryHeader(second), moved);
+  assert.equal((await storedSessions(db))[0].expires_at, Number(moved));
+
+  await setExpiry(soon);
+  assert.equal((await read(() => setExpiry(1))).status, 401);
+  assert.equal((await storedSessions(db))[0].expires_at, 1);
+
+  await setExpiry(soon);
+  assert.equal((await read(() => db.prepare('DELETE FROM sync_sessions').run())).status, 401);
+  assert.deepEqual(await storedSessions(db), []);
 });

@@ -588,7 +588,12 @@ test('Aggregate cuts never expose groups of fewer than five entries', async () =
   ]), [{lessThan:10,below:5},{lessThan:20,below:16}]);
   const notice = await worker.fetch(new Request('https://example.org/'), {});
   assert.equal(notice.status,200);
-  assert.match(await notice.text(), /Withdraw/);
+  const text = await notice.text();
+  assert.match(text, /Withdraw/);
+  // The notice is the same for every version, and quota is opt-in up to 1.4.1 only.
+  // The 31 days hold for these snapshots. Token days can be older.
+  assert.match(text, /hourly snapshots of quota percentages, prepaid balances and reset times, going back up to 31 days at each upload\. Versions up to 1\.4\.1 send them only after you turn that on\. Later versions send them after a new sign-in unless you turn it off\./);
+  assert.match(text, /A device stays signed in until about 90 days after it last contacted the service\./);
   const blocked = await worker.fetch(new Request('https://example.org/v1/league',{headers:{Origin:'https://example.net'}}), {});
   assert.equal(blocked.status,403);
 });

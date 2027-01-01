@@ -44,6 +44,12 @@ the version links below resolve once their tags are pushed.
   icons are grey, and the open page stands out. Every page is where it was. A
   narrow sidebar, and one with icons alone, has the sign of a low plan on its
   icon.
+- A device stays signed in to the sync service while it is used. The sign-in
+  ends after 90 days without use. It used to end 90 days after signing in, used
+  or not. This needs the new Worker and an app that reads the new date.
+- The privacy notice of the sync service says which versions send quota
+  percentages, prepaid balances and reset times by themselves, and how long a
+  device stays signed in.
 
 ### Fixed
 
@@ -65,6 +71,9 @@ the version links below resolve once their tags are pushed.
 - A desktop widget that asked while the collector was taking its first readings
   kept a short or empty list for 15 minutes. It keeps its last answer and asks
   again after two.
+- Refusing access on GitHub or Google no longer looks like an expired sign-in.
+  The browser goes back to an app that waits for it, and otherwise says that the
+  sign-in was refused. Operators need to deploy the Worker for this.
 
 ## [1.4.1] - 2026-12-31
 
