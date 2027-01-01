@@ -388,6 +388,7 @@ All `/api/cloud-sync/*` endpoints enforce:
 - Loopback peer (`127.0.0.1` / `::1`) and loopback `Host` header
 - Loopback `Origin` allowlist + rejection of `Sec-Fetch-Site: cross-site`. The exceptions are `oauth/callback` and `oauth/done`, and only for a whole-page `GET` navigation. Frames, images and scripts are refused
 - On every `POST`: exact same-origin **or** explicit `X-Usage-Hub-Local: sync` CSRF header
+- On every `POST` as well: a signature made with the [local key](security.md#network-boundaries), `X-Usage-Hub-Signature: <seconds>.<code>`. `<seconds>` is the time now, in Unix seconds, and may be off by a minute. `<code>` is the HMAC-SHA256, in hex, of `<seconds> POST <path>`, a line feed and the body; its key is the text in `~/.usage-hub/local-key`. Without a right one the answer is `403`
 - `GET /api/cloud-sync/status` **never** returns `sessionToken`, `recoveryCode`, email addresses, or OTP codes
 
 ### Endpoints

@@ -240,12 +240,14 @@ test("--uninstall removes the app and the private Node.js, and --purge the rest"
   await mkdir(path.join(data, "node", "bin"), { recursive: true });
   await mkdir(logs, { recursive: true });
   await writeFile(path.join(data, "env"), "KEPT=1\n");
+  await writeFile(path.join(data, "local-key"), "0".repeat(64));
   await writeFile(path.join(sandbox, "apps", "Other.app"), "");
 
   const removed = await install(["--uninstall"], sandbox);
   assert.equal(removed.code, 0, removed.stderr);
   assert.equal(await exists(app), false);
   assert.equal(await exists(path.join(data, "node")), false);
+  assert.equal(await exists(path.join(data, "local-key")), false);
   assert.equal(await readFile(path.join(data, "env"), "utf8"), "KEPT=1\n");
   assert.equal(await exists(logs), true);
   assert.equal(await exists(path.join(sandbox, "apps", "Other.app")), true);
@@ -255,6 +257,14 @@ test("--uninstall removes the app and the private Node.js, and --purge the rest"
   const again = await install(["--uninstall"], sandbox);
   assert.equal(again.code, 0);
   assert.match(again.stdout, /^No BurnRings app was found\.\n/);
+
+  // A folder that cannot be written, as after a start with sudo, is no reason to stop.
+  await writeFile(path.join(data, "local-key"), "0".repeat(64));
+  await chmod(data, 0o500);
+  const locked = await install(["--uninstall"], sandbox);
+  await chmod(data, 0o700);
+  assert.deepEqual([locked.code, locked.stderr], [0, ""]);
+  assert.match(locked.stdout, /Settings and history stay in .*--uninstall --purge\n$/);
 
   const purged = await install(["--uninstall", "--purge"], sandbox);
   assert.equal(purged.code, 0, purged.stderr);

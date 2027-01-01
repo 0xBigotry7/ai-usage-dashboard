@@ -1,6 +1,24 @@
 import XCTest
 @testable import UsageMenuBar
 
+// Answers in place of a collector that belongs to another user of this Mac.
+private final class SomebodyElses: URLProtocol, @unchecked Sendable {
+    static let words = "The local collector belongs to another user of this Mac or to another home folder. Nothing was changed. Quit BurnRings there, then try again."
+    nonisolated(unsafe) static var signed: [Bool] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.path == "/api/claude-line" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        Self.signed.append(request.isSigned)
+        let response = HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"error":"local_key_wrong","message":"\#(Self.words)","state":"refused"}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 // "Keep it current": what the collector says about the line in Claude Code's
 // settings, and on which cards the button stands.
 final class KeepCurrentTests: XCTestCase {
@@ -117,6 +135,43 @@ final class KeepCurrentTests: XCTestCase {
         // Switched on under Sources, that is no longer true.
         _ = await model.setClaudeLine("claude", on: true)
         XCTAssertFalse(model.showsClaudeNote)
+    }
+
+    // The note on the screen asks for the line until there is an answer to it.
+    @MainActor func testWhatTheCollectorRefusesStaysAsItIsAndSaysWhy() async throws {
+        let suite = "claude-refused-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        URLProtocol.registerClass(SomebodyElses.self)
+        SomebodyElses.signed = []
+        defer {
+            URLProtocol.unregisterClass(SomebodyElses.self)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        func report(_ line: String) -> Data { Data(#"{"version":"1.6.0","sources":[],"claudeLines":{"claude":\#(line)}}"#.utf8) }
+        let due = report(#"{"state":"off","own":false,"byItself":true}"#), on = report(#"{"state":"on","own":false,"heard":true}"#)
+
+        let model = SourcesModel(demo: false, defaults: defaults)
+        try model.take(due)
+        XCTAssertTrue(model.showsClaudeNote)
+        await model.addClaudeLineByItself()
+        await model.addClaudeLineByItself()
+        XCTAssertEqual(SomebodyElses.signed, [true], "asked once")
+        XCTAssertFalse(model.showsClaudeNote)
+        try model.take(due)
+        let pressed = await model.setClaudeLine("claude", on: true)
+        XCTAssertEqual(pressed, tr(SomebodyElses.words))
+        XCTAssertEqual(model.claudeLines["claude"]?.canTurnOn, true, "the button stays, and says it")
+
+        // Undo, in the note about a line that was added: both are still there.
+        defaults.set(true, forKey: "claude.lineNote")
+        let added = SourcesModel(demo: false, defaults: defaults)
+        try added.take(on)
+        await added.undoClaudeNote()
+        XCTAssertEqual(added.claudeNoteAnswer, tr(SomebodyElses.words))
+        XCTAssertEqual(added.claudeLines["claude"]?.isOn, true)
+        let restarted = SourcesModel(demo: false, defaults: defaults)
+        try restarted.take(on)
+        XCTAssertTrue(restarted.showsClaudeNote)
     }
 
     // A view in no window, or in one that is not open, is not seen.

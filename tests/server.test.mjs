@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { createPolicyReader, policyFile } from "../collector/network-policy.mjs";
 import { escapeHtml, localInputDate } from "../collector/muse-form.mjs";
+import { signed } from "./signed.mjs";
 
 // The collector as it really runs: its own process, with a home directory that
 // has no sign-in, no key and no log in it, so nothing is asked of any vendor.
@@ -590,17 +591,17 @@ test("desktop collector gates first launch, provider discovery, feed reads and q
     await rename(file + ".tmp", file);
   };
   const requests = join(home, "requests.log");
-  const post = body => ({ method: "POST", headers: {
-    "x-usage-hub-local": "sync", "Content-Type": "application/json",
-  }, body: JSON.stringify(body) });
   const settingsPath = "/api/cloud-sync/settings";
+  const post = async body => ({ method: "POST", headers: {
+    "x-usage-hub-local": "sync", "Content-Type": "application/json", ...await signed(home, settingsPath, JSON.stringify(body)),
+  }, body: JSON.stringify(body) });
   const optIn = { autoSync: true, autoPublishLeaderboard: true, includeQuota: true };
   const status = async () => JSON.parse((await ask("/api/cloud-sync/status")).text);
 
   assert.equal((await status()).cloudAllowed, false);
   await ask("/api/cloud-sync/providers");
   await ask("/api/sources");
-  assert.equal((await ask(settingsPath, post(optIn))).status, 403);
+  assert.equal((await ask(settingsPath, await post(optIn))).status, 403);
   assert.equal((await ask("/league/tokscale/on", {
     method: "POST", headers: { Origin: "http://127.0.0.1:" + port, "X-League-Local": "scan" },
   })).status, 403);
@@ -608,13 +609,13 @@ test("desktop collector gates first launch, provider discovery, feed reads and q
   assert.equal(existsSync(requests), false);
 
   await setMode("cloudSync");
-  assert.equal((await ask(settingsPath, post(optIn))).status, 200);
+  assert.equal((await ask(settingsPath, await post(optIn))).status, 200);
   assert.equal((await status()).autoSync, true);
   await ask("/api/cloud-sync/providers");
   assert.equal(await readFile(requests, "utf8"), "/v1/auth/providers\n");
 
   await setMode("localAndFeeds");
-  assert.equal((await ask(settingsPath, post(optIn))).status, 403);
+  assert.equal((await ask(settingsPath, await post(optIn))).status, 403);
   await ask("/api/cloud-sync/providers");
   for (let attempt = 0; attempt < 60 && (await status()).autoSync; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 50));

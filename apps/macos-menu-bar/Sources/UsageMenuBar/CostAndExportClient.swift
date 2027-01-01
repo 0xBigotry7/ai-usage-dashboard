@@ -1425,9 +1425,10 @@ final class CostAndExportModel: ObservableObject {
             request.timeoutInterval = 12
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(ledger)
+            request.sign()
             let (data, response) = try await fetch(request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                subscriptionError = Self.decodeErrorMessage(from: data) ?? tr("Could not save plan costs.")
+                subscriptionError = tr(Self.decodeErrorMessage(from: data) ?? "Could not save plan costs.")
                 return false
             }
             let existingPresets = subscriptions.catalogPresets

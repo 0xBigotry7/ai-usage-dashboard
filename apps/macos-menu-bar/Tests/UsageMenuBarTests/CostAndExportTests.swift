@@ -412,6 +412,7 @@ final class CostAndExportTests: XCTestCase {
             }
             if url.path == "/api/subscriptions" {
                 if request.httpMethod == "POST", let body = request.httpBody {
+                    XCTAssertTrue(request.isSigned)
                     return (body, ok)
                 }
                 return (try JSONEncoder().encode(CostFormatting.demoSubscriptions()), ok)
@@ -466,6 +467,30 @@ final class CostAndExportTests: XCTestCase {
         let recorded = await log.paths
         XCTAssertTrue(recorded.contains("GET /api/cost?currency=CNY"))
         XCTAssertTrue(recorded.contains("POST /api/subscriptions"))
+    }
+
+    func testRefusedPlanCostsSayWhyInTheLanguageOfTheApp() async throws {
+        let suite = "CostAndExportTests.refused.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let language = UserDefaults.standard.string(forKey: AppLanguage.preferenceKey)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            UserDefaults.standard.set(language, forKey: AppLanguage.preferenceKey)
+        }
+        UserDefaults.standard.set("fr", forKey: AppLanguage.preferenceKey)
+        let words = "The local collector belongs to another user of this Mac or to another home folder. Nothing was changed. Quit BurnRings there, then try again."
+        let model = CostAndExportModel(
+            baseURL: URL(string: "http://127.0.0.1:4317")!,
+            defaults: defaults,
+            isDemo: false,
+            fetch: { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!
+                return (Data(#"{"error":"\#(words)","message":"\#(words)"}"#.utf8), response)
+            }
+        )
+        let saved = await model.saveSubscriptions([])
+        XCTAssertFalse(saved)
+        XCTAssertEqual(model.subscriptionError, try XCTUnwrap(frenchWords[words]))
     }
 
     func testGracefulFallbackWhenCollectorReturns404() async {

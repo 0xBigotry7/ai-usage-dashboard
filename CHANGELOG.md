@@ -153,6 +153,16 @@ the version links below resolve once their tags are pushed.
 - With a sync service slow to answer, the app could blame the local collector
   for it, or miss the recovery code of a new account.
 
+### Security
+
+- Any program on the computer, also one of another user or in a sandbox, could
+  sign the Mac out of sync, change the sync settings, delete the account or erase
+  the plan costs. This now needs a key that only you can read, and so does
+  BurnRings' line in Claude Code's settings. A program that runs as you is not
+  kept out. An app from before this version cannot change the sync or the plan
+  costs through a newer collector, and says that it has to be updated. See
+  [network boundaries](docs/security.md#network-boundaries).
+
 ## [1.5.1] - 2027-01-01
 
 ### Changed

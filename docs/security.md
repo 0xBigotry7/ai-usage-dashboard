@@ -190,6 +190,15 @@ policy asks the same vendors. See [configuration](configuration.md).
   the kept League history by sending the headers the pages send. File modes protect the keys and the
   history database, not this port; on a computer shared with people who should
   not see the figures, do not run the collector.
+- Changing the sync, its account, the plan costs or BurnRings' line in Claude
+  Code's settings needs a key. The collector makes it once and keeps it in
+  `~/.usage-hub/local-key`, a file that only you can open, in a folder that only
+  you can enter. This keeps out other users of the computer and apps in a
+  sandbox. It does not keep out a program that runs as you, because that can read
+  the file too. The Mac app never sends the key, only a code made with it that is
+  good for this one request and for a minute. So a program that is on the port
+  before BurnRings does not get the key. But the app takes it for its collector:
+  it can show wrong figures, and it sees what you type to sign in to sync.
 - Provider overrides and cloud URLs must be credential-free HTTPS URLs.
 - Requests that name another web origin are refused where it matters:
   `/api/refresh` and `/api/widget` accept only the local dashboard, a reading is

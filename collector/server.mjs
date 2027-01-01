@@ -55,6 +55,7 @@ import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./d
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
 import { claudeCards, claudeLines, turnOff, turnOn, turnOnByItself } from "./claude-line.mjs";
+import { keyRefusal, localKey } from "./local-key.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { withDiscovered } from "./discovery.mjs";
 import { createToolUpdates } from "./tool-updates.mjs";
@@ -516,6 +517,7 @@ function stripProto(key, value) {
   return key === "__proto__" || key === "constructor" || key === "prototype" ? undefined : value;
 }
 
+// For what only the app may change, so it asks for the key as well.
 async function readBoundedJsonRequestBody(request, maxBytes) {
   const declaredLength = request.headers["content-length"];
   if (declaredLength !== undefined) {
@@ -540,9 +542,11 @@ async function readBoundedJsonRequestBody(request, maxBytes) {
     }
     chunks.push(buf);
   }
-  const text = Buffer.concat(chunks).toString("utf8");
+  const bytes = Buffer.concat(chunks);
+  const refused = await keyRefusal(request, bytes);
+  if (refused) throw Object.assign(new Error(), refused);
   try {
-    return JSON.parse(text, stripProto);
+    return JSON.parse(bytes.toString("utf8"), stripProto);
   } catch {
     const err = new Error("Request body must be valid JSON.");
     err.status = 400;
@@ -1112,7 +1116,8 @@ const server = createServer(async (request, response) => {
       try {
         wanted = await readBoundedJsonRequestBody(request, MAX_REFRESH_BODY_BYTES);
       } catch (err) {
-        sendJson(response, err.status || 400, { error: err.code || "bad_request" }, origin, { Connection: "close" });
+        // With a state, like every answer here, or the app cannot say why.
+        sendJson(response, err.status || 400, { error: err.code || "bad_request", message: err.message, state: "refused" }, origin, { Connection: "close" });
         return;
       }
       const desktop = await readDesktopPreferences();
@@ -1213,7 +1218,8 @@ const server = createServer(async (request, response) => {
         sendJson(
           response,
           err.status || 400,
-          { error: err.code || "bad_request", message: err.message },
+          // For plan costs every app shows `error`, not `message`.
+          { error: err.code?.startsWith("local_key") ? err.message : err.code || "bad_request", message: err.message },
           origin,
           err.status === 413 ? { Connection: "close" } : {},
         );
@@ -1410,6 +1416,11 @@ const taken = await new Promise((resolve) => {
   probe.once("connect", () => finish(true));
 });
 if (taken) exitBecausePortIsTaken();
+
+// There before the first request, so that the app finds it.
+if (!await localKey()) {
+  console.warn("Cannot read or save ~/.usage-hub/local-key. Until that works, the app cannot change the sync, the plan costs or the line in Claude Code's settings.");
+}
 
 // What else keeps the collector from listening, in a sentence each.
 const LISTEN_FAILURES = {
