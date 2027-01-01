@@ -20,9 +20,12 @@ const free = { system: { folder: "/nonexistent" } };
 const HOUR = 3600;
 const seconds = () => Math.floor(Date.now() / 1000);
 
+// For a folder that a call of a moment ago may still be saving into.
+const stillSaving = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 };
+
 async function home(t) {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "burnrings-line-")));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  t.after(() => rm(folder, stillSaving));
   const env = { HOME: folder, PATH };
   await mkdir(join(folder, ".claude/projects"), { recursive: true });
   return { env, settings: join(folder, ".claude/settings.json") };
@@ -426,6 +429,19 @@ test("an own status line gets the same input and shows the same, with its exit c
   }
 });
 
+test("Undo right after a reply leaves nothing behind", { skip }, async t => {
+  const { env, settings } = await home(t);
+  await writeFile(settings, "{}");
+  for (let round = 0; round < 15; round += 1) {
+    await turnOn(env, free);
+    draw(await command(settings), env, session());
+    await new Promise(resolve => setTimeout(resolve, round));
+    assert.deepEqual(await turnOff(env, free), { state: "off", own: false });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(await readdir(join(env.HOME, ".usage-hub")), [], `round ${round}`);
+  }
+});
+
 test("with BurnRings moved or gone and no Node, the own line goes on without a word", { skip }, async t => {
   const { env, settings } = await home(t);
   await writeFile(settings, JSON.stringify({ statusLine: { type: "command", command: "wc -c; exit 4" } }));
@@ -439,8 +455,8 @@ test("with BurnRings moved or gone and no Node, the own line goes on without a w
   assert.deepEqual(draw(line, env, input), expected);
   for (const change of [
     () => chmod(join(env.HOME, ".usage-hub/claude-statusline.sh"), 0o000),
-    () => rm(join(env.HOME, ".usage-hub/claude-limits"), { recursive: true, force: true }),
-    () => rm(join(env.HOME, ".usage-hub"), { recursive: true }),
+    () => rm(join(env.HOME, ".usage-hub/claude-limits"), stillSaving),
+    () => rm(join(env.HOME, ".usage-hub"), stillSaving),
   ]) {
     await change();
     assert.deepEqual(draw(line, env, input), expected);
@@ -458,7 +474,7 @@ test("with BurnRings moved or gone and no Node, the own line goes on without a w
   await turnOn(env, free);
   const alone = await command(settings);
   assert.deepEqual(draw(alone, env, input), { out: "", err: "", status: 0 });
-  await rm(join(env.HOME, ".usage-hub"), { recursive: true });
+  await rm(join(env.HOME, ".usage-hub"), stillSaving);
   assert.deepEqual(draw(alone, env, input), { out: "", err: "", status: 0 });
 });
 

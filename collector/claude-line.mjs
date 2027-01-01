@@ -12,7 +12,7 @@ import {
   access, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile,
 } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { extraAccounts, accountEnvironment, accountSettings } from "./accounts.mjs";
 import { claudeConfigDir } from "./claude-oauth-usage.mjs";
@@ -402,6 +402,23 @@ export async function turnOn(env = process.env, options = {}) {
   return claudeLine(env, options);
 }
 
+// Takes the limits of one account away, and our script with the last of them.
+// A reply of a moment ago may still be being saved, so it looks more than once.
+async function cleared(env, limits) {
+  const folder = limitsFolder(env);
+  for (let tries = 0; tries < 5; tries += 1) {
+    if (tries) await new Promise(resolve => setTimeout(resolve, 50));
+    const names = await readdir(folder).catch(() => []);
+    for (const name of limits ? names.filter(name => name.startsWith(basename(limits))) : []) {
+      await rm(join(folder, name), { force: true }).catch(() => {});
+    }
+    // Fails while another account still uses it.
+    if (await rmdir(folder).then(() => true, error => error.code === "ENOENT")) {
+      return rm(join(ours(env), HELPER), { force: true }).catch(() => {});
+    }
+  }
+}
+
 export async function turnOff(env = process.env, options = {}) {
   const { write = writeFile } = options;
   try {
@@ -418,9 +435,7 @@ export async function turnOff(env = process.env, options = {}) {
       } else if (!limits || !(await present(limits))) {
         return;
       }
-      await rm(limits, { force: true }).catch(() => {});
-      // Another account may still use it.
-      await rmdir(limitsFolder(env)).then(() => rm(join(ours(env), HELPER), { force: true })).catch(() => {});
+      await cleared(env, limits);
       // Somebody took the line out, or put another in its place.
       if (own === undefined) throw new Refusal(CHANGED);
     });
