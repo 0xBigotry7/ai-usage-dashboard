@@ -49,11 +49,12 @@ function source(answers) {
   return adapter;
 }
 
-function coordinatorFor(mac) {
+function coordinatorFor(mac, options = {}) {
   return createProviderRefreshCoordinator({
     now: mac.now,
     wait: async (milliseconds) => mac.awake(milliseconds),
     sleptSince: mac.watch.sleptSince,
+    ...options,
   });
 }
 
@@ -77,6 +78,42 @@ function overHttp(t, mac, collect = collectDeepSeekBalance) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a start without a network is made up for as soon as there is one", async () => {
+  const mac = laptop();
+  let network = "";
+  const coordinator = coordinatorFor(mac, { network: () => network });
+  const answer = () => (network ? "ready" : "error");
+  const adapter = source([answer]);
+  const round = async () => (await coordinator.collect([adapter]))[0].state;
+  // Long enough offline for the longest back-off.
+  for (let minute = 0; minute < 60; minute += 1) {
+    assert.equal(await round(), "error");
+    mac.awake(MINUTE);
+  }
+  const before = adapter.calls;
+  network = "192.0.2.7";
+  assert.equal(await round(), "ready");
+  assert.equal(adapter.calls, before + 1);
+});
+
+test("another network does not shorten a wait the vendor asked for", async (t) => {
+  const mac = laptop();
+  let network = "192.0.2.7";
+  const coordinator = coordinatorFor(mac, { network: () => network });
+  const original = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => { requests += 1; return Response.json({}, { status: 503 }); };
+  t.after(() => { globalThis.fetch = original; });
+  const round = () => coordinator.collect([{ id: "deepseek", name: "DeepSeek API", collect: collectDeepSeekBalance }],
+    { DEEPSEEK_API_KEY: "demo-key" });
+  await round();
+  const before = requests;
+  network = "198.51.100.4";
+  mac.awake(MINUTE);
+  await round();
+  assert.equal(requests, before);
+});
 
 test("the sleep watch notices a sleep, and not a slow tick or a clock set back", (t) => {
   const mac = laptop();

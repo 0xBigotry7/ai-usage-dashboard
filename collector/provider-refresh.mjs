@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { ASKED_TO_WAIT, LOOK_LESS_OFTEN, NOT_ASKED, SERVER_ANSWERED } from "./shared.mjs";
 import { WAKE_GRACE_MS } from "./sleep-watch.mjs";
 
@@ -223,6 +223,14 @@ export function withRetryAfter(card, error) {
     : card;
 }
 
+// The addresses this computer has on a network. Link-local ones come and go
+// without one.
+function currentNetwork() {
+  return Object.values(networkInterfaces()).flat()
+    .filter(({ internal, address }) => !internal && !address.startsWith("fe80:"))
+    .map(({ address }) => address).sort().join(" ");
+}
+
 function waitFor(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -284,6 +292,7 @@ export function createProviderRefreshCoordinator({
   wakeGraceMs = WAKE_GRACE_MS,
   wakeRetryMs = DEFAULT_WAKE_RETRY_MS,
   sleptSince = () => false,
+  network = currentNetwork,
 } = {}) {
   const providerState = new Map();
 
@@ -330,6 +339,7 @@ export function createProviderRefreshCoordinator({
       nextManualAttemptAt: 0,
       nextAttemptAt: 0,
       attemptedAt: 0,
+      network: "",
     };
     providerState.set(adapter.id, state);
 
@@ -347,16 +357,16 @@ export function createProviderRefreshCoordinator({
       configurationFailure &&
       nowMs >= state.nextManualAttemptAt;
     // A wait the vendor asked for, with a 429 or a 5xx, is not over because
-    // the computer slept through part of it.
-    const wokeWhileBackingOff =
+    // the computer slept through part of it or has joined another network.
+    const worthAskingNow =
       state.failureCount > 0 &&
       !state.failureAnswered &&
-      sleptSince(state.attemptedAt);
+      (sleptSince(state.attemptedAt) || network() !== state.network);
     if (
       state.lastResult &&
       nowMs < state.nextAttemptAt &&
       !canRetryConfiguration &&
-      !wokeWhileBackingOff
+      !worthAskingNow
     ) {
       return state.lastResult;
     }
@@ -364,6 +374,7 @@ export function createProviderRefreshCoordinator({
       state.nextManualAttemptAt = nowMs + intervalMs;
     }
 
+    state.network = network();
     let result = await collectOnce(adapter, env);
     let answered = Boolean(result?.[SERVER_ANSWERED]);
     if (isTransientError(result) && !result[ASKED_TO_WAIT]) {
