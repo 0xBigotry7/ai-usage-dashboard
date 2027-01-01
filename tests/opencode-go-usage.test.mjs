@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -469,4 +469,25 @@ test("without automatic discovery OpenCode is neither looked for nor started", a
   assert.deepEqual([await asked(), program], [[], []]);
   // What was set by hand still counts.
   assert.equal((await collectOpenCodeGoUsage({ ...env, ...KEY })).source, ENDPOINT);
+});
+
+test("a reading gives OpenCode nothing to update, install or start", async (t) => {
+  const { env, answer } = await signedIn(t);
+  const seen = join(env.HOME, "seen");
+  await answer(null, `
+const fs = require("node:fs"), folder = process.env.OPENCODE_CONFIG_DIR;
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ folder, files: fs.readdirSync(folder),
+  set: Object.entries(process.env).filter(([name]) => name.startsWith("OPENCODE_DISABLE_")) }));
+fs.writeFileSync(folder + "/left-behind", "");
+console.log(${JSON.stringify(JSON.stringify(plan))});`);
+  // The user's own choices on this are not handed on.
+  const card = await collectOpenCodeGoUsage({ ...env, OPENCODE_DISABLE_AUTOUPDATE: "0", OPENCODE_CONFIG_DIR: "/mine" });
+  assert.equal(card.state, "ready");
+  const { folder, files, set } = JSON.parse(await readFile(seen, "utf8"));
+  assert.deepEqual(Object.fromEntries(set), {
+    OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  });
+  // An empty folder in place of the settings that name plugins and MCP servers.
+  assert.deepEqual(files, []);
+  await assert.rejects(stat(folder), { code: "ENOENT" });
 });

@@ -1,4 +1,6 @@
-import { hostname } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
 import { providerMonth } from "../billing-cycle.mjs";
 import { discoveryEnabled, wasDiscovered } from "../discovery.mjs";
 import { networkPolicy } from "../network-policy.mjs";
@@ -114,24 +116,39 @@ const SIGN_IN_SOURCE = "OpenCode sign-in";
 // server answers and ends with the command: no background service is started, and
 // one that is running is left alone. Resolves to undefined when this version has
 // no such request, and to null without a sign-in.
-function askOpenCode(binary, env) {
-  return runJsonRpcLineProcess(binary, ["api", "--standalone", "GET", "/api/experimental/usage/limits"], {
-    env: clientEnvironment(env, ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]),
-    timeoutMs: 20_000,
-    timeoutMessage: "OpenCode usage request timed out.",
-    onLine(line, { finish }) {
-      let reply;
-      try {
-        reply = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (reply && Object.hasOwn(reply, "data")) finish(null, reply.data);
-    },
-    onExit({ signal, complaint }) {
-      if (signal || /\bHTTP 5\d\d\b/.test(complaint)) return new Error("OpenCode could not read its usage limits.");
-    },
-  });
+async function askOpenCode(binary, env) {
+  // A reading must not change what is installed. That server would update and
+  // install the plugins its settings name and start their MCP servers, so it gets
+  // an empty folder in their place, and none from the folder it is started in.
+  // The sign-in is not kept there.
+  const noSettings = await mkdtemp(join(tmpdir(), "burnrings-opencode-"));
+  try {
+    return await runJsonRpcLineProcess(binary, ["api", "--standalone", "GET", "/api/experimental/usage/limits"], {
+      env: {
+        ...clientEnvironment(env, ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]),
+        OPENCODE_CONFIG_DIR: noSettings,
+        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+        OPENCODE_DISABLE_AUTOUPDATE: "1",
+        OPENCODE_DISABLE_MODELS_FETCH: "1",
+      },
+      timeoutMs: 20_000,
+      timeoutMessage: "OpenCode usage request timed out.",
+      onLine(line, { finish }) {
+        let reply;
+        try {
+          reply = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (reply && Object.hasOwn(reply, "data")) finish(null, reply.data);
+      },
+      onExit({ signal, complaint }) {
+        if (signal || /\bHTTP 5\d\d\b/.test(complaint)) return new Error("OpenCode could not read its usage limits.");
+      },
+    });
+  } finally {
+    await rm(noSettings, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 // Its meters in the form of the documented endpoint.
