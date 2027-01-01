@@ -30,7 +30,7 @@
 npx burnrings@latest menubar
 ```
 
-<sub>需要 Apple 芯片的 Mac、macOS 14+ 和 Node.js 22.13+。免费，MIT 开源，目前是 ad-hoc 签名（[签名说明](docs/macos-release.md)）。Linux 或其他 Mac 上运行 `npx burnrings@latest`，在浏览器里看同样的圆环（[快速开始](#快速开始)）。</sub>
+<sub>需要 Apple 芯片的 Mac 和 macOS 14+。这条命令需要 Node.js 22.13+；[没有也行](#1-原生-macos-应用apple-芯片推荐)，应用会自己准备一份。免费，MIT 开源，目前是 ad-hoc 签名（[签名说明](docs/macos-release.md)）。Linux 或其他 Mac 上运行 `npx burnrings@latest`，在浏览器里看同样的圆环（[快速开始](#快速开始)）。</sub>
 
 <div align="center">
   <p>
@@ -81,7 +81,7 @@ npx burnrings@latest menubar
 
 ### 1. 原生 macOS 应用（Apple 芯片推荐）
 
-需要 **macOS 14+** 与 **Node.js 22.13+**：
+需要 **macOS 14+**。这台 Mac 已有 Node.js 22.13+ 时：
 
 ```bash
 npx burnrings@latest menubar
@@ -95,7 +95,9 @@ npx burnrings@latest menubar
 curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
 ```
 
-[`install.sh`](install.sh) 下载最新发布版，校验 SHA-256，把应用放进 `/Applications`（或 `~/Applications`）。如果这台 Mac 没有 Node.js 22.13+，它还会从 nodejs.org 下载官方 Node.js 24，校验 SHA-256，放在 `~/.usage-hub/node`，只给 BurnRings 用：不需要 `sudo`，不改 `PATH`，不改 shell 配置。1.3.1 之后的版本才会使用这份 Node.js。卸载两者：`curl -fsSL …/install.sh | sh -s -- --uninstall`（加 `--purge` 会同时删除设置和历史）。
+[`install.sh`](install.sh) 下载最新发布版，校验 SHA-256，把应用放进 `/Applications`（或 `~/Applications`）。卸载应用和它的 Node.js：`curl -fsSL …/install.sh | sh -s -- --uninstall`（加 `--purge` 会同时删除设置和历史）。
+
+无论用哪种方式安装，应用都要靠 Node.js 读取用量。这台 Mac 没有或版本太旧时，应用会在第一次启动时自动从 nodejs.org 下载官方 Node.js 24（28 MB），校验 SHA-256，放在 `~/.usage-hub/node` 只给自己用：不用点击，不要密码，不改 `PATH`，也不改 shell 配置。总览页会显示下载进度。选择了「纯净本地」或没有联网时，会先用一个按钮询问。你自己装了 Node.js 22.13+ 时总是优先使用，之后才装也一样。
 
 **首次打开**无需任何设置。BurnRings 会[找到这台 Mac 上已登录的工具](docs/configuration.md#automatic-discovery)，先读它们留在本机的数据，再只向对应服务商查询你的额度，读到一个就显示一个圆环。有两个圆环，要打开对应的工具才会更新：
 

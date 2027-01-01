@@ -36,6 +36,25 @@ final class NodeDiscoveryTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 4)
     }
 
+    func testVersionsInAFolderAreTriedNewestFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["node@20", "node@24", "node@22", "node", "nodenv", "ncurses"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        XCTAssertEqual(
+            versionManagerNodeCandidates(installRoot: root.path, prefix: "node@"),
+            ["node@24", "node@22", "node@20"].map { "\(root.path)/\($0)/bin/node" }
+        )
+        for name in ["24.1.0", "v22.13.0", "system"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("plain/" + name), withIntermediateDirectories: true)
+        }
+        XCTAssertEqual(
+            versionManagerNodeCandidates(installRoot: root.path + "/plain"),
+            ["24.1.0", "v22.13.0"].map { "\(root.path)/plain/\($0)/bin/node" }
+        )
+    }
+
     @MainActor
     func testTheMainThreadStaysFreeWhileLookingForNode() async throws {
         let node = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -78,7 +97,7 @@ final class NodeDiscoveryTests: XCTestCase {
         XCTAssertEqual(terminal["USAGE_HUB_PORT"], "4317")
     }
 
-    // install.sh fetches one for a Mac without Node.js. It runs the collector
+    // The app, or install.sh, fetches one for a Mac without Node.js. It runs the collector
     // and must not become the Node.js of the user's own tools.
     func testThePrivateNodeIsNotPutAheadOfTheUsersTools() {
         let privateNode = privateNodePath(home: "/Users/me")
@@ -172,7 +191,7 @@ final class NodeDiscoveryTests: XCTestCase {
         defaults.set("en", forKey: AppLanguage.preferenceKey)
 
         let missing = CollectorFailure.nodeMissing(newest: nil).message
-        XCTAssertTrue(missing.hasPrefix("Node.js 22.13 or newer was not found."), missing)
+        XCTAssertEqual(missing, "BurnRings needs Node.js 22.13 or newer, and this Mac has none.")
         XCTAssertFalse(missing.contains("collector.log"), missing)
         XCTAssertTrue(CollectorFailure.nodeMissing(newest: "v20.11.0").message.contains("v20.11.0"))
         XCTAssertEqual(CollectorFailure.exited(status: 1).message,

@@ -179,6 +179,21 @@ final class CollectorSupervisor {
         scheduleRestart()
     }
 
+    // What the last launch was missing is there now: no more waiting. The timer
+    // would notice the answer only at its next turn, so it is asked for here.
+    func startAgain() async {
+        while isPreparingLaunch { try? await restartSleep(0.2); await Task.yield() }
+        guard hasStarted, !isStopping, child == nil else { return }
+        pendingRestartTask?.cancel()
+        pendingRestartTask = nil
+        restartAttempt = 0
+        await restartIfNeeded()
+        for _ in 0..<40 where child != nil && hasReportedFailure && !isStopping {
+            try? await restartSleep(0.25)
+            if await probeHealth() { noteHealthy() }
+        }
+    }
+
     // For good: a stopped supervisor is dropped, and a new one made to start again.
     func stop() {
         isStopping = true

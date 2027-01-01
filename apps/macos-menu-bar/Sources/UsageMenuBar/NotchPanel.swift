@@ -395,7 +395,7 @@ struct NotchIsland: View {
 
     private var updatedText: String {
         // Anything but a collector at work is said the way the window says it.
-        if store.collectionStopped || store.collectorNotAnswering || store.collectorIsStalled || store.errorMessage != nil {
+        if store.collectionStopped || store.nodeSetup != nil || store.collectorNotAnswering || store.collectorIsStalled || store.errorMessage != nil {
             return CollectorHealth(store: store).long
         }
         guard let date = store.lastUpdated else { return tr("Collector is starting…") }

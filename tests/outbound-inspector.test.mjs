@@ -18,6 +18,7 @@ import {
   formatOutboundInspection,
   getRecentOutboundUploads,
   handleOutboundInspectorRequest,
+  inspectCommand,
   recordOutboundUpload,
   runInspectOutbound,
   wrapCloudSyncFetch,
@@ -472,6 +473,14 @@ test('buildOutboundInspection sanitizes adversarial local data, reads offline SQ
     largeReport.dryRunPayload.bytes >
       Buffer.byteLength(JSON.stringify(largeReport.dryRunPayload.body), 'utf8'),
     'bytes reflects full audited payload, not truncated preview',
+  );
+});
+
+test('a Mac with only the app\'s private Node.js is not told to run npx', () => {
+  assert.equal(inspectCommand('127.0.0.1:4317', '/opt/homebrew/bin/node'), CLI_INSPECT_COMMAND);
+  assert.equal(
+    inspectCommand('127.0.0.1:4317', '/Users/me/.usage-hub/node/bin/node'),
+    'curl -s http://127.0.0.1:4317/api/outbound-inspector',
   );
 });
 

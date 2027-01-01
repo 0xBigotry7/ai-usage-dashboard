@@ -40,8 +40,8 @@
 ## 下载应用
 
 [发布页](https://github.com/0xBigotry7/burnrings/releases/latest)上的应用是
-`AI-Usage-Dashboard-Menu-Bar-<版本>-adhoc.zip`，需要 Apple 芯片的 Mac、macOS 14+
-和 **Node.js 22.13+**。从源码构建需要 Node.js 22.19+。
+`AI-Usage-Dashboard-Menu-Bar-<版本>-adhoc.zip`，需要 Apple 芯片的 Mac 和
+macOS 14+，不需要先装 Node.js，见[下文](#nodejs)。从源码构建需要 Node.js 22.19+。
 
 1. 解压，把应用拖进「应用程序」。
 2. 打开它。应用没有用 Apple 开发者证书签名，所以第一次打开会被 macOS 拦下。
@@ -58,11 +58,27 @@ curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.s
 
 `curl` 和 `npm` 下载的文件不带隔离标记，macOS 只拦带这个标记的文件。[`install.sh`](../../install.sh)
 校验发布包的 SHA-256，把应用放进 `/Applications`，写不进去时放进 `~/Applications`；已经装好的那份留在原位。
-这台 Mac 没有 Node.js 22.13 或更新版本时，它从 nodejs.org 下载官方 Node.js 24，对照 `SHASUMS256.txt`
-和脚本里写明的校验值，把 `node` 程序解到 `~/.usage-hub/node`。应用最后才找这份 Node.js，只用它运行采集器；
-采集器启动的 `codex`、`gemini` 等工具仍然用它们原本会找到的 Node.js。脚本不要密码，不改 `PATH`，不改 shell 配置。
+这台 Mac 没有 Node.js 22.13 或更新版本时，它会下载与应用相同的那一份。脚本不要密码，不改 `PATH`，不改 shell 配置。
 `--no-open` 装完不打开。`--uninstall` 删除应用和这份 Node.js，`--uninstall --purge` 还会删除
 `~/.usage-hub`、日志和应用的偏好设置。
+
+### Node.js
+
+应用用采集器读取用量，采集器需要 Node.js 22.13 或更新版本。应用先找你自己装的，
+有就一直用它。没有，或者版本太旧时，应用会自己下载官方 Node.js 24：
+
+- 来自 `https://nodejs.org/dist/`，Apple 芯片 28 MB，Intel 29 MB，总览页显示下载进度。
+- 文件必须与写在应用里的 SHA-256 一致；不一致就删除，绝不运行。
+- 只保留 `node` 程序和它的许可证，放在 `~/.usage-hub/node`。不要密码，不改 `PATH`，
+  也没有 `npm` 和 `npx`。
+- 选择了「纯净本地」、开着低数据模式，或打开应用时没有联网，总览页会先用一个按钮询问。
+- 下载失败时总览页会说明原因，网络恢复后自动继续。
+- 还没有 Node.js 时，你自己装好后应用会在一分钟内找到它；已经在用这份副本时，下次启动应用就改用你的。
+  太旧的那份不会被改动。
+- 应用更新后可能需要更新的 Node.js。这时会替换这份副本并删除旧的，`install.sh` 放的也一样。
+  旧的还能运行采集器时，只在联网模式下替换。
+
+想删除这份副本，删掉 `~/.usage-hub/node` 即可。
 
 ## 卡片
 
@@ -359,10 +375,11 @@ open "dist/AI Usage Dashboard Menu Bar.app"
 版本号取自根目录的 `package.json`。构建会打包本机采集器和各家图标，并做 ad-hoc
 签名，让本地构建也能注册登录项。包里有采集器的 JavaScript，但没有 Node.js：应用用
 你已安装的 Node.js 22.13 或更高版本启动采集器，依次查找 `USAGE_HUB_NODE`（如果
-设置了）、Homebrew 与 `/usr/local`、nvm、mise、asdf、fnm，最后是登录 shell 的
-`PATH`。登录 shell 会读 `~/.zshenv`、`~/.zprofile` 和 `~/.zlogin`，但不读
+设置了）、Homebrew、MacPorts 与 `/usr/local`、nvm、mise、asdf、Volta、nodenv、fnm、
+登录 shell 的 `PATH`，最后是[应用自己的那一份](#nodejs)。那一份只用来运行采集器；
+采集器启动的 `codex`、`gemini` 等工具仍然用它们原本会找到的 Node.js。登录 shell 会读 `~/.zshenv`、`~/.zprofile` 和 `~/.zlogin`，但不读
 `~/.zshrc`：如果 Node 只在 `~/.zshrc` 里加进了 `PATH`，请设置 `USAGE_HUB_NODE`，
-或把那一行挪到 `~/.zprofile`。都不合适时，窗口和弹窗里会说明该装什么，菜单栏只显示
+或把那一行挪到 `~/.zprofile`。还没有可用的 Node.js 时，总览页和弹窗会说明正在做什么，菜单栏只显示
 `AI`。采集器的输出写在 `~/Library/Logs/AIUsageDashboard/collector.log`。打开**登录时启动**之前，请先
 把应用放进 `/Applications`；macOS 可能要求你在「系统设置 › 通用 › 登录项」里确认。
 
@@ -389,6 +406,7 @@ node scripts/capture-menu-bar-preview.mjs
 | `--demo-updates` | 为 Claude Code 和 OpenCode 标出一个新版本 |
 | `--demo-reset-feed` | 在演示模式中为**重置日历**和配额环注入模拟的公共重置公告与预测数据，不发起网络请求 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |
+| `--demo-node downloading` | 与 `--demo-state empty` 一起用，画出没有 Node.js 的 Mac 上的总览页：`asking`、`downloading`、`unpacking`，或等待的原因：`offline`、`unreachable`、`refused`、`mismatch`、`noRoom`、`unusable` |
 | `--demo-state full` | 换一组来源：`empty`（还没有找到来源）、`first`（两个来源正在首次读取）、`unopened`（只需打开一次的工具）、`old`（一段时间前保存的读数）、`trouble`（读数过时、登录被拒、来源待设置、额度用尽）或 `full`（三个账户、长名称、每一层 token、三个余额） |
 | `--demo-appearance light` | 用 `light` 或 `dark` 绘制，不管这台 Mac 当前的外观 |
 | `--demo-export /tmp/shot.png` | 把窗口存成 PNG 后退出 |
