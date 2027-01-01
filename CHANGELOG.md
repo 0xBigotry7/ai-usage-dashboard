@@ -46,9 +46,6 @@ the version links below resolve once their tags are pushed.
 - Without a connection, or while the sync service has a problem, the app says so
   in your language instead of showing the raw error.
 - This Mac can be renamed under **Linked devices**.
-- A sign-in lasts as long as the Mac syncs, and ends after 90 days without a
-  sync. The sync service has to be updated for this. Until then it ends 90 days
-  after signing in, as before.
 
 ### Changed
 
