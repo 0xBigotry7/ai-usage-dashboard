@@ -328,10 +328,16 @@ test("logs whose results may not be written to disk are parsed once, not by ever
   // Round one starts outside, as every scan the collector asks for does. The
   // scan process stops at 16 MB and the collector reads the logs itself, once.
   assert.notDeepEqual(before, { files, hits: 0, misses: files });
-  const first = await estimateClaudeSessionLogTokenEstimates(env, now);
-  const [pid] = host.processes();
+  let pid, over = false;
+  const round = estimateClaudeSessionLogTokenEstimates(env, now).finally(() => { over = true; });
+  // On a busy machine it has ended before the collector is through.
+  while (!pid && !over) {
+    [pid] = host.processes();
+    await delay(5);
+  }
+  const first = await round;
   assert.equal(first.at(-1).totalTokens, total);
-  assert.equal(alive(pid), true, "no scan process was tried first");
+  assert.notEqual(pid, undefined, "no scan process was tried first");
   assert.deepEqual(_cacheStats(), { files, hits: 0, misses: files });
   assert.equal(warned.mock.callCount(), 1);
   assert.match(warned.mock.calls[0].arguments[0], /^Over 16 MB of claude logs cannot be kept in the disk cache/);
