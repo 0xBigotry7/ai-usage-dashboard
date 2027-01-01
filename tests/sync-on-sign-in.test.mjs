@@ -355,6 +355,20 @@ test('An upload the network cut off goes on with the first contact after it', as
   assert.equal(a.scans, scans);
 });
 
+test('An answer the network cut off in the middle counts as a cut, not as trouble at the service', async t => {
+  const { device } = await setup(t);
+  const a = device('a', 10, 1000);
+  await a.client.startAutoSync(a.ctx);
+  a.answer = (answer, url) => url.includes('/pull')
+    ? new Response(new ReadableStream({ pull: body => body.error(new TypeError('terminated')) })) : answer;
+  await a.client.register({ handle: 'CutShort' });
+  await until(async () => (await a.client.getStatus()).lastProblem, 'the sync has stopped');
+  assert.equal((await a.client.getStatus()).lastProblem, 'offline');
+  a.answer = null;
+  await a.client.refresh(a.ctx);
+  await until(async () => (await a.client.getStatus()).mergedSummary.totalTokens === 1000, 'everything is sent', 2000);
+});
+
 test('The app learns what kind of trouble there is, and can say it in its own language', async t => {
   const { device } = await setup(t);
   const a = device('a', 10, 1000);

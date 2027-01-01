@@ -1070,6 +1070,14 @@ async function readStateFile(filePath, env) {
   }
 }
 
+function networkError(error) {
+  return new CloudSyncError(
+    withoutLocalDetails(`Cloud sync request failed: ${error?.message || 'network error'}`),
+    502,
+    'network_error',
+  );
+}
+
 async function readBoundedResponseJson(response, maxBytes = MAX_REMOTE_BODY_BYTES) {
   if (!response.body || typeof response.body.getReader !== 'function') {
     const text = await response.text();
@@ -1084,7 +1092,7 @@ async function readBoundedResponseJson(response, maxBytes = MAX_REMOTE_BODY_BYTE
   let text = '';
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((error) => { throw networkError(error); });
       if (done) break;
       const bytes = value instanceof Uint8Array ? value : new TextEncoder().encode(String(value));
       total += bytes.byteLength;
@@ -1362,11 +1370,7 @@ export function createCloudSyncClient({
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
     } catch (error) {
-      throw new CloudSyncError(
-        withoutLocalDetails(`Cloud sync request failed: ${error?.message || 'network error'}`),
-        502,
-        'network_error',
-      );
+      throw networkError(error);
     }
 
     const payload = await readBoundedResponseJson(response, response.ok ? maxBytes : MAX_REMOTE_BODY_BYTES).catch((error) => {
