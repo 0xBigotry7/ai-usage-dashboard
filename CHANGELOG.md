@@ -77,6 +77,8 @@ the version links below resolve once their tags are pushed.
 - An older Fable limit on a current Claude card no longer counts as a source that
   needs attention.
 
+- The dot beside the burn rate kept the whole window busy while it was open,
+  which made other animations stutter.
 - A tool signed in to while the window shows no ring gets its ring about a
   minute later at most, not two. The Mac app now reads each round shortly after
   the collector has finished it.

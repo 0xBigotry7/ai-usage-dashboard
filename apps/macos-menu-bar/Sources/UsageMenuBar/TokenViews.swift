@@ -428,7 +428,6 @@ struct TokenUsagePage: View {
     @State private var hoveredShareId: String?
     @State private var showMethodology = false
     @State private var showPlanCosts = false
-    @State private var burnPulse = false
 
     private var todayEntries: [TokenEntry] { tokenRecordedEntries(plans: plans, period: "today") }
     private var weekEntries: [TokenEntry] { tokenWeekEntries(plans: plans) }
@@ -974,30 +973,13 @@ struct TokenUsagePage: View {
             HStack(spacing: 6) {
                 ZStack {
                     if active && !reduceMotion {
-                        Circle()
-                            .fill(PageTint.payAsYouGo.opacity(burnPulse ? 0.08 : 0.34))
-                            .frame(width: burnPulse ? 13 : 8, height: burnPulse ? 13 : 8)
+                        PulseHalo(color: PageTint.payAsYouGo, from: 8, to: 13)
                     }
                     Circle()
                         .fill(active ? PageTint.payAsYouGo : Color.secondary.opacity(0.42))
                         .frame(width: 6.5, height: 6.5)
                 }
                 .frame(width: 13, height: 13)
-                .onAppear {
-                    guard active, !reduceMotion else { return }
-                    withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                        burnPulse = true
-                    }
-                }
-                .onChange(of: active) { _, isNowActive in
-                    if isNowActive && !reduceMotion {
-                        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                            burnPulse = true
-                        }
-                    } else {
-                        burnPulse = false
-                    }
-                }
 
                 Text(tr("Live burn rate"))
                     .font(.system(size: 11, weight: .semibold))
