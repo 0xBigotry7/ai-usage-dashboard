@@ -84,7 +84,7 @@ const RESELLER_PREFIXES = [
 
 const RECOGNIZED_PAREN_TIERS = new Set(["low", "medium", "high", "xhigh", "fast"]);
 
-const CLAUDE_MINOR_PROTECTED_RE = /^claude-(?:opus|sonnet|haiku)-\d+-\d+$/;
+const CLAUDE_MINOR_PROTECTED_RE = /^claude-(?:opus|sonnet|haiku|fable|mythos)-\d+-\d+$/;
 const DATED_ISO_SUFFIX_RE = /-\d{4}-\d{2}-\d{2}$/;
 const DATED_COMPACT_SUFFIX_RE = /-\d{8}$/;
 
@@ -561,30 +561,32 @@ function normalizeModelString(raw) {
   s = s.replace(/\s*\((low|medium|high|xhigh|fast)\)\s*/g, " ").trim();
   // Normalize OpenAI fast-mode flags.
   s = s.replace(/(?::fast|-fast-mode|\[fast\])$/g, "").trim();
+  // Claude Code's mark for the long context window, which costs nothing extra.
+  s = s.replace(/\[1m\]$/, "").trim();
   return s;
 }
 
 function normalizeClaudeVersionVariants(id) {
   const variants = [];
   // Convert dotted minor on Claude 4.x/3.x (e.g. claude-opus-4.6 -> claude-opus-4-6)
-  const dotFixed = id.replace(/^(claude-(?:opus|sonnet|haiku)-)(\d+)\.(\d+)(.*)$/, "$1$2-$3$4");
+  const dotFixed = id.replace(/^(claude-(?:opus|sonnet|haiku|fable|mythos)-)(\d+)\.(\d+)(.*)$/, "$1$2-$3$4");
   if (dotFixed !== id) variants.push(dotFixed);
 
   // Reorder claude-4-6-sonnet / claude-4.6-sonnet <-> claude-sonnet-4-6
   const reorderedA = id.replace(
-    /^claude-(\d+)[.-](\d+)-(opus|sonnet|haiku)(.*)$/,
+    /^claude-(\d+)[.-](\d+)-(opus|sonnet|haiku|fable|mythos)(.*)$/,
     "claude-$3-$1-$2$4",
   );
   if (reorderedA !== id) variants.push(reorderedA);
 
   const reorderedB = id.replace(
-    /^claude-(opus|sonnet|haiku)-(\d+)[.-](\d+)(.*)$/,
+    /^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)[.-](\d+)(.*)$/,
     "claude-$2-$3-$1$4",
   );
   if (reorderedB !== id) variants.push(reorderedB);
 
   // Reorder major-only claude-4-sonnet <-> claude-sonnet-4
-  const reorderedC = id.replace(/^claude-(\d+)-(opus|sonnet|haiku)(.*)$/, "claude-$2-$1$3");
+  const reorderedC = id.replace(/^claude-(\d+)-(opus|sonnet|haiku|fable|mythos)(.*)$/, "claude-$2-$1$3");
   if (reorderedC !== id) variants.push(reorderedC);
 
   return [...new Set(variants)];
@@ -663,7 +665,7 @@ function lookupDirect(id, { providerHint, catalogs, baseline, archived, allowArc
 
 function isProtectedMinorStrip(candidate, strippedCandidate) {
   // Never strip a numeric minor version from a Claude model (e.g. claude-sonnet-4-5 -> claude-sonnet-4).
-  if (CLAUDE_MINOR_PROTECTED_RE.test(candidate) && /^claude-(?:opus|sonnet|haiku)-\d+$/.test(strippedCandidate)) {
+  if (CLAUDE_MINOR_PROTECTED_RE.test(candidate) && /^claude-(?:opus|sonnet|haiku|fable|mythos)-\d+$/.test(strippedCandidate)) {
     return true;
   }
   return false;
