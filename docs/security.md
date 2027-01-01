@@ -84,9 +84,13 @@ fabricated sign-ins and checks each of these rules.
   sign-in has run out. Of the account, or of the token where that does not name
   one, the file holds only a one-way digest, so that another account is not
   shown them.
-- OpenCode Go: the key is read from OpenCode's own database, or its older
-  `auth.json`, unless you entered one. It is sent only to `opencode.ai`. An
-  account sign-in in the same place is not used.
+- OpenCode Go: unless you entered a key, OpenCode 2 is asked for the limits. It
+  uses its own account sign-in, which the collector does not take from there. If
+  OpenCode can't report a Go plan, the Go key it saved in its database, or its
+  older `auth.json`, is sent to `opencode.ai` and to nobody else. For this
+  question OpenCode gets an empty settings folder and no update check, so that it
+  installs no plugin, starts no MCP server and does not replace itself. Settings
+  that an administrator or your OpenCode organization enforces still apply.
 - The readers that took a token from the Cursor desktop app were removed.
   Cursor stores that token encrypted, and the collector does not undo
   another product's protection.

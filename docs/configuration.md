@@ -75,39 +75,50 @@ a tool installed later appears by itself.
 | Antigravity | The `agy` program, and `~/.gemini/antigravity-cli` as the sign that it is in use | `agy usage` |
 | Grok Build | The `grok` program, and `~/.grok/auth.json` as the sign that it is signed in | Its billing request over ACP, `grok --no-auto-update agent stdio` |
 | Kimi Code | The sign-in in `~/.kimi-code/credentials`: `kimi-code.json` for kimi.com, `kimi-code-env-0e4f99c69cc27850.json` for kimi.ai | It is sent to the site it was made at, `api.kimi.com` or `api.kimi.ai` |
-| OpenCode Go | The Go key in OpenCode's own `opencode.db`, or `auth.json` of an older version. If you signed in to an OpenCode account instead, enter a key | The key is sent to `opencode.ai` |
+| OpenCode Go | The `opencode` program, and its records as the sign that it is in use | OpenCode 2 reports the limits of the account it is signed in to, `opencode api --standalone GET /api/experimental/usage/limits` |
+| OpenCode Go, where OpenCode can't report a Go plan | The Go key in OpenCode's own `opencode.db`, or `auth.json` of an older version | The key is sent to `opencode.ai` |
 
 Folder settings such as `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`,
 `KIMI_CODE_HOME` and `XDG_DATA_HOME` are followed.
 
 What it does not do:
 
-- It never searches the disk. These are fixed places, and the two programs are
+- It never searches the disk. These are fixed places. `agy` and `grok` are
   looked for only in `~/.grok/bin`, `~/.local/bin`, `PATH`,
   `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin` and
   the `bin` folders of nvm. A program of the same name that is not in a place
-  its vendor's installer uses is ignored.
+  its vendor's installer uses is ignored. `opencode` is looked for in
+  `~/.opencode/bin`, `~/.local/bin` and `PATH`. If two different ones are there,
+  none is started.
 - It never writes to these files, renews a sign-in or keeps a copy. A key or
   token goes to its own vendor and is never logged, stored, synced or shown. An
-  expired sign-in is left for its own tool to renew. `agy` and `grok` look after
-  their own sign-in when they are started, as they do whenever you use them.
-- It sends no prompt and opens no session. A program that was found is started
-  for its quota alone: not for its version, and not to look for an update. `grok`
-  gets `--no-auto-update` and `agy` gets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so a
-  reading never changes what is installed.
+  expired sign-in is left for its own tool to renew. `agy`, `grok` and
+  `opencode` look after their own sign-in when they are started, as they do
+  whenever you use them.
+- It sends no prompt and opens no session. An `agy` or `grok` that was found is
+  started for its quota alone: not for its version, and not to look for an
+  update. Of `opencode` the version is asked too, to tell you about a newer one.
+- A reading never changes what is installed. `grok` gets `--no-auto-update`,
+  `agy` gets `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `opencode` gets
+  `OPENCODE_DISABLE_AUTOUPDATE=1`. OpenCode also installs and updates the plugins
+  your settings name whenever its server starts, and starts your MCP servers. For
+  a reading it therefore gets an empty settings folder (`OPENCODE_CONFIG_DIR`).
 
 Each vendor is asked every five minutes. A failed reading is tried again once
 after three seconds, then after 2, 5, 10 and 30 minutes, or later when the
 vendor asks for a longer wait. An `agy` that nobody is signed in to, and a saved
 OpenCode Go key that is no longer accepted, are tried after 5, 10 and then every
-30 minutes. **Refresh** does not shorten these pauses, except after a sign-in or
+30 minutes. Where OpenCode can't report a Go plan, it is not started again for 15
+minutes. **Refresh** does not shorten these pauses, except after a sign-in or
 a setting was at fault.
 
 To turn it off: switch a source **Off** in **Sources** or name it in
 [`USAGE_HUB_DISABLE_PROVIDERS`](#disabling-specific-providers), set a source to
 **Passive**, turn off **Allow provider queries**, choose **Local Only**, or set
-`USAGE_HUB_AUTO_DISCOVERY=0`. The last one stops the search for `agy`, `grok` and
-the OpenCode Go key, and leaves everything you set yourself. A path or key of
+`USAGE_HUB_AUTO_DISCOVERY=0`. The last one stops the search for `agy`, `grok`,
+`opencode` and its saved Go key, and leaves everything you set yourself. With
+**OpenCode** switched off or **Passive**, its program is not started; a Go key it
+saved is still used until **OpenCode Go** is off too. A path or key of
 your own always wins. The [headless agent](headless-agent.md) uses only what you
 configured.
 
@@ -533,16 +544,20 @@ what is saved, and `none` removes it.
 - **DeepSeek API** reports the account balance. Its documented endpoint does
   not return a subscription quota window.
 - **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits.
-  OpenCode 2 reads them with its own sign-in, so the card appears by itself on
-  a machine where OpenCode is used and signed in to an account with the plan.
-  The collector runs `opencode api --standalone GET
-  /api/experimental/usage/limits` and never sees the key. Someone without the
-  plan gets no card and is asked about again every 15 minutes at most. If
-  OpenCode saved a Go key on this machine, or you enter one from the OpenCode
-  console (for an older OpenCode or another account), that key is used with the
-  documented usage endpoint in place of the sign-in. OpenCode is not run when
-  its source is off or Passive. The plan's
-  tokens come from the [OpenCode logs](#opencode-local-logs) on this machine.
+  There are three ways, in this order:
+  1. A key you enter from the OpenCode console, for example for another account.
+     It is used with the documented usage endpoint.
+  2. OpenCode 2's own report. The collector runs `opencode api --standalone GET
+     /api/experimental/usage/limits`, and OpenCode asks with its own sign-in,
+     which the collector does not use. The card appears by itself on a machine
+     where OpenCode is used and signed in to an account with the plan. OpenCode
+     is not run while its source is off or Passive.
+  3. The Go key OpenCode saved on this machine, with the same endpoint as in 1.
+     This is for an older OpenCode, and for one that answers without a Go plan.
+
+  Someone without the plan gets no card and is asked about again every 15 minutes
+  at most. The plan's tokens come from the
+  [OpenCode logs](#opencode-local-logs) on this machine.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
   token needs only `Plan: read`. User-level billing covers a personally billed
   Copilot plan; organization-managed seats require an organization endpoint
@@ -768,13 +783,13 @@ and only credential-free normalized values are stored.
 | `OPENAI_ADMIN_KEY` | local collector | Optional OpenAI Organization Usage Admin key |
 | `OPENROUTER_API_KEY` | local collector | Optional OpenRouter key |
 | `DEEPSEEK_API_KEY` | local collector | Optional DeepSeek key |
-| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key, used in place of OpenCode's saved key or sign-in |
+| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key, used in place of OpenCode's own report and its saved key |
 | `GITHUB_COPILOT_USERNAME` | local collector | User whose personally billed AI Credits are queried |
 | `GITHUB_COPILOT_TOKEN` | local collector | Fine-grained token with `Plan: read` |
 | `GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT` | local collector | Optional local comparison limit |
 | `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs, [listed above](#documented-api-adapters) |
 | `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
-| `USAGE_HUB_AUTO_DISCOVERY` | local collector | Set to `0` to stop looking for `agy`, `grok` and the OpenCode Go key; see [automatic discovery](#automatic-discovery) |
+| `USAGE_HUB_AUTO_DISCOVERY` | local collector | Set to `0` to stop looking for `agy`, `grok`, `opencode` and its saved Go key; see [automatic discovery](#automatic-discovery) |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
 | `USAGE_HUB_CODEX_DISCOVER_PROFILES` | local collector | Set to `off` to skip automatic discovery of additional Codex homes |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |

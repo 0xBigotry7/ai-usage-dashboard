@@ -35,9 +35,9 @@ the version links below resolve once their tags are pushed.
 ### Added
 
 - Rings appear after the first launch with nothing set up. The collector finds
-  `agy`, `grok` and the Go key OpenCode saved in their vendors' usual places, as
-  it already did for the sign-ins of Codex and Kimi Code. It only reads, never
-  renews a sign-in, and sends a token to its own vendor alone. See
+  `agy`, `grok` and OpenCode in their vendors' usual places, as it already did
+  for the sign-ins of Codex and Kimi Code. It only reads, never renews a
+  sign-in, and sends a token to its own vendor alone. See
   [automatic discovery](docs/configuration.md#automatic-discovery).
 - The Claude Code card shows the plan's limits without asking Claude: it reads
   the figures Claude Code saved for its own `/usage`. Open `/usage` there once if
@@ -55,8 +55,9 @@ the version links below resolve once their tags are pushed.
   `desktop-connections.json` by hand.
 - The OpenCode Go card needs no key with OpenCode 2. Where OpenCode is signed
   in to an account with the plan, it reports the 5-hour, weekly and monthly
-  limits itself and the card appears on its own. A key that was entered is used
-  as before.
+  limits itself and the card appears on its own. Where it can't, the Go key it
+  saved is used. A key that was entered comes first, as before. OpenCode
+  installs and updates nothing while it is asked.
 - **Replace cloud totals…** in Settings › Sync & Privacy lowers a wrong
   upload. It shows this Mac's totals in the cloud and on disk, then deletes
   the cloud copy and uploads the current counts. Other devices and the
@@ -105,9 +106,9 @@ the version links below resolve once their tags are pushed.
   A mode chosen earlier, sources switched off and disabled queries are kept.
   Local Only and disabled queries now also survive the loss of the app's
   preferences.
-- On an update with provider queries allowed, an `agy` or `grok` that you use here
-  but had not set up before is now read as well. Switch it off in **Sources**, or
-  set `USAGE_HUB_AUTO_DISCOVERY=0`.
+- On an update with provider queries allowed, an `agy`, `grok` or OpenCode Go that
+  you use here but had not set up before is now read as well. Switch it off in
+  **Sources**, or set `USAGE_HUB_AUTO_DISCOVERY=0`.
 - `burnrings doctor` calls the AI sources fine only when every tool it found has
   a ring. For each one that has none it says why and what brings it.
 - On a Mac without a signed-in AI tool, Overview says to sign in to one. It used
