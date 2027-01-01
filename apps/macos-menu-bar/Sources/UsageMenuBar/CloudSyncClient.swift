@@ -21,6 +21,15 @@ struct CloudSyncDevice: Identifiable, Equatable, Sendable {
     var lastSeenDate: Date? { UsageTimestamp.parse(lastSeenAt) }
 }
 
+// For another device. The service writes this time once an hour, so it can be
+// an hour too early, and more by the time this Mac asks again. A device in use
+// stays below two hours.
+func coarseAge(since date: Date, now: Date = Date()) -> String {
+    let hours = Int(max(0, now.timeIntervalSince(date)) / 3_600)
+    if hours < 2 { return tr("less than 2 hours ago") }
+    return hours < 48 ? tr("%@ hours ago", String(hours)) : tr("%@ days ago", String(hours / 24))
+}
+
 private extension KeyedDecodingContainer {
     func decodeFirst<T: Decodable>(_ type: T.Type, forKeys keys: [Key]) throws -> T? {
         for key in keys {

@@ -87,6 +87,9 @@ the version links below resolve once their tags are pushed.
   rate limit. A signed-in device may send 120 requests a minute instead of 30.
   Sign-in, e-mail codes and circles keep their limits. Operators need to deploy
   the Worker. Its settings stay as they are.
+- The sync service writes once an hour when a device was last seen, not every
+  five minutes. **Linked devices** in the Mac app therefore shows hours or days
+  for the other devices, not a minute.
 - The app, the web dashboard and the command line say that keys and sign-in
   tokens are never uploaded to BurnRings. They said that these never leave the
   computer, but each goes to its own provider to ask for the quota.

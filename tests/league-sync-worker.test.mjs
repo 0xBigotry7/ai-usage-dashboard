@@ -1846,6 +1846,31 @@ test('Worker D1: a sign-in lasts while it is used and ends after 90 days without
   assert.deepEqual(await storedSessions(db), []);
 });
 
+test('Device lists: a device is written once an hour, and the one that asks is here now', async (t) => {
+  const db = createMemoryD1();
+  t.after(() => db.close());
+  const env = { LEAGUE: db, LIMIT: allow };
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const one = (await reqJson(env, 'POST', '/v1/auth/register', { body: { handle: 'LastSeen', deviceLabel: 'One' } })).json;
+  const two = (await reqJson(env, 'POST', '/v1/auth/link', {
+    body: { handle: 'LastSeen', recoveryCode: one.recoveryCode, deviceLabel: 'Two' },
+  })).json;
+  const seen = async (path, { sessionToken: token }) => Object.fromEntries(
+    (await reqJson(env, 'GET', path, { token })).json.devices.map(device => [device.label, device.lastSeenAt - start]));
+  const minute = 60_000;
+  for (const path of ['/v1/auth/me', '/v1/sync/pull', '/v1/sync/pull?changes=1']) {
+    db.sqlite.prepare('UPDATE sync_devices SET last_seen_at = ?').run(start);
+    db.sqlite.prepare('UPDATE sync_sessions SET last_used_at = ?').run(start);
+    t.mock.timers.setTime(start + 59 * minute);
+    assert.deepEqual(await seen(path, one), { One: 59 * minute, Two: 0 }, path);
+    assert.deepEqual(await seen(path, two), { One: 0, Two: 59 * minute }, path);
+    t.mock.timers.setTime(start + 60 * minute);
+    await seen(path, one);
+    assert.deepEqual(await seen(path, two), { One: 60 * minute, Two: 60 * minute }, path);
+  }
+});
+
 test('Worker D1: every successful answer names the end of the session, except where the request ended it', needsWrangler, async (t) => {
   const db = await localSyncD1(t);
   const env = { LEAGUE: db, LIMIT: allow };

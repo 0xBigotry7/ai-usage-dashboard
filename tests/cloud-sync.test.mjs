@@ -1515,7 +1515,9 @@ test('Warm dual sync sends only changed buckets, keeps device coverage and skips
   assert.ok(requests[0].url.includes('dayCursor='));
   assert.deepEqual(replies.at(-1).mergedRows, []);
   assert.deepEqual(replies.at(-1).quotaHourly, []);
-  assert.deepEqual(warm.pull.devices, first.pull.devices);
+  // The device that asks is seen now. All else about the devices is kept.
+  const [then, later] = [first, warm].map(({ pull }) => pull.devices.map(device => ({ ...device, lastSeenAt: null })));
+  assert.deepEqual(later, then);
   assert.equal(warm.pull.quotaCount, 720);
   assert.equal(warm.publish, null);
   assert.equal(warm.pull.totals.totalTokens, 8000);

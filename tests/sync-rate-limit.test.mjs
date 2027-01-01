@@ -128,9 +128,9 @@ test('Heartbeats coalesce across sync requests, and the end of a session moves o
   };
   assert.ok(await authenticate(0));
   assert.equal(written(), 3); // the session and the device were seen, the end moved
-  assert.ok(await authenticate(299999));
+  assert.ok(await authenticate(3599999));
   assert.equal(written(), 0);
-  assert.ok(await authenticate(300000));
+  assert.ok(await authenticate(3600000));
   assert.equal(written(), 2);
   assert.equal((await authenticate(day - 1)).expiresAt, now + 90 * day);
   assert.equal(written(), 2);

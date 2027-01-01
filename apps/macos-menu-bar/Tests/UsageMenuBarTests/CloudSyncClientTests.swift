@@ -76,6 +76,23 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertNotNil(decodedCollector.devices.first?.lastSeenDate)
     }
 
+    // The service writes when a device was last seen once an hour. No sentence
+    // may name a minute that it does not know.
+    func testAnotherDeviceIsSeenToTheHour() {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func text(_ minutes: Double) -> String { coarseAge(since: now.addingTimeInterval(-minutes * 60), now: now) }
+        defaults.set("en", forKey: AppLanguage.preferenceKey)
+        for minutes in [-5.0, 0, 59, 75, 119] { XCTAssertEqual(text(minutes), "less than 2 hours ago") }
+        XCTAssertEqual(text(120), "2 hours ago")
+        XCTAssertEqual(text(47 * 60 + 59), "47 hours ago")
+        XCTAssertEqual(text(48 * 60), "2 days ago")
+        defaults.set("fr", forKey: AppLanguage.preferenceKey)
+        XCTAssertEqual(tr("Last seen %@", text(5)), "Vu il y a moins de 2 heures")
+    }
+
     func testHandles404GracefullyForOlderCollectors() async {
         let client = CloudSyncClient(isDemo: false) { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!

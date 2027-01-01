@@ -5,7 +5,7 @@ import { blockedWords, refuses } from './names.mjs';
 // Counted from the last use, not from the sign-in.
 const SESSION_TTL_MS = 90 * 86_400_000;
 const SESSION_EXTENSION_INTERVAL_MS = 86_400_000;
-const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
+const SESSION_ACTIVITY_INTERVAL_MS = 3_600_000;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const OAUTH_HANDOFF_TTL_MS = 5 * 60_000;
 const EMAIL_OTP_TTL_MS = 10 * 60_000;
@@ -422,14 +422,15 @@ function publicAccount(row) {
   };
 }
 
-function publicDevice(row, currentDeviceId = null) {
+// The stored time is up to an hour old. The device that asks is here now.
+function publicDevice(row, currentDevice) {
   return {
     id: row.id,
     label: row.label,
     platform: row.platform,
     createdAt: row.created_at,
-    lastSeenAt: row.last_seen_at,
-    ...(currentDeviceId !== null ? { current: row.id === currentDeviceId } : {}),
+    lastSeenAt: row.id === currentDevice.id ? currentDevice.lastSeenAt : row.last_seen_at,
+    current: row.id === currentDevice.id,
   };
 }
 
@@ -1503,7 +1504,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
         createdAt: session.account.createdAt,
       },
       currentDeviceId: session.device.id,
-      devices: deviceRows.map((row) => publicDevice(row, session.device.id)),
+      devices: deviceRows.map((row) => publicDevice(row, session.device)),
     }, 200, sessionHeaders(session));
   }
 

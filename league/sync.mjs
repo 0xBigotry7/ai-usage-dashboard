@@ -601,7 +601,7 @@ export async function handleSyncRequest({ req, url, db, now, reply, authenticate
       label: row.label,
       platform: row.platform,
       createdAt: row.created_at,
-      lastSeenAt: row.last_seen_at,
+      lastSeenAt: row.id === session.device.id ? session.device.lastSeenAt : row.last_seen_at,
       current: row.id === session.device.id,
       ...(changes?.days?.length === 0 ? {} : {
         totalTokens: row.total_tokens,
