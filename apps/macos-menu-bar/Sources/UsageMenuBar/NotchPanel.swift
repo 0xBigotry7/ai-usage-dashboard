@@ -321,7 +321,7 @@ struct NotchIsland: View {
             CardRail(count: stacks.count, scale: state.scale, headroom: StackFront.headroom * state.scale,
                      offset: $railOffset, maxOffset: $railMax) {
                 ForEach(stacks) { group in
-                    CardStack(group: group, motion: .pocket, scale: state.scale, moving: $movingStack) { provider in
+                    CardStack(group: group, motion: .fan, scale: state.scale, moving: $movingStack) { provider in
                         GaugeCard(
                             provider: provider,
                             merged: store.mergedSources(into: provider.id),
@@ -331,7 +331,7 @@ struct NotchIsland: View {
                         .cardScaled(state.scale)
                     }
                     .modifier(CardMove(id: group.id, order: stacks.map(\.id), scale: state.scale, pointed: $pointedCard,
-                                       landing: $cardLanding, above: movingStack == group.id,
+                                       landing: $cardLanding, moving: $movingStack,
                                        open: { openWindow(StackFront.card(in: group).map { .detail($0.id) }) }) {
                         cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
                     })

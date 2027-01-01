@@ -1,20 +1,25 @@
 import SwiftUI
 
 // One source's accounts share a single place in the row: one card in front,
-// the others behind it with their top edge showing. The pointer on the card
-// in front changes nothing. On the edge of one behind, that card shows whose
-// it is, and a click brings it to the front, in one of the two ways below.
+// the others behind it with their top edge showing. The pointer on the upper
+// edge opens the whole stack, every card with its mark and name, and a click
+// on one brings it to the front; the pointer leaving closes it. More cards
+// than there is room for are scrolled.
+//
+// Cards are costly to build, so nothing that changes while a stack moves is
+// read where they are built: it is all in StackState, which only the
+// modifiers around the cards look at.
 // Which account is in front is kept per source.
 
-// The two ways a click changes cards.
+// The two ways a stack opens and changes cards.
 enum StackMotion {
-    // The card behind comes up out of the stack, and a click draws it out to
-    // the side and lays it on top. Takes room above and beside the stack.
+    // The cards spread sideways like a hand of playing cards, the one under
+    // the pointer stands out of the hand, and a click draws it out and lays it
+    // on top. Takes room above and beside the stack.
     case draw
-    // The card in front slides down as if into a pocket, off the one behind,
-    // and a click sends it all the way in. Nothing leaves the stack's place,
-    // so this suits a row with no room around it.
-    case pocket
+    // The cards fan out downwards within the stack's own place, so this suits
+    // a row with no room around it.
+    case fan
 }
 
 // The cards that share one place in the row; a single account is a stack of one.
@@ -86,12 +91,25 @@ func keptOrder(ofStacks order: [String], in groups: [CardStackGroup], stored: St
 enum StackFront {
     static func key(_ source: String) -> String { "cards.front.\(source)" }
 
-    // How much of a card behind shows, how much of it has to show for its
-    // name to be read, and the room a stack at rest takes above its place,
-    // with the pointer's lift counted in; at card size 1.
+    // How much of the cards behind shows at rest, how much of each shows in
+    // the fan (its whole heading), how far down the front card the edge that
+    // opens the fan reaches, and the room a stack takes above its place, with
+    // the pointer's lift counted in; at card size 1.
     static let peek: CGFloat = 10
-    static let reveal: CGFloat = 48
+    static let reveal: CGFloat = 54
+    static let edge: CGFloat = 22
     static let headroom: CGFloat = 18
+    // Further back than this the edges lie on top of each other.
+    static let deepest = 3
+
+    // How far a fan of this many cards has to scroll before the heading of
+    // its last one is in full view.
+    static func scrollLimit(cards: Int) -> CGFloat { max(0, CGFloat(cards) * reveal - gaugeCardHeight) }
+
+    // The card of an open fan at `y`, counted from the top one.
+    static func slot(at y: CGFloat, scrolled: CGFloat, cards: Int) -> Int {
+        max(0, min(cards - 1, Int(((y + scrolled) / reveal).rounded(.down))))
+    }
 
     // The card in front: the one last brought there, while it still exists.
     static func card(in group: CardStackGroup, chosen: String?) -> UsageProvider? {
@@ -103,22 +121,109 @@ enum StackFront {
     }
 }
 
+// Where the cards of an open hand lie, in the direction the row reads and
+// measured from the stack's place. The card in front is the last one of the
+// hand and covers the one before it, and so on: of every other card the
+// leading strip shows, which has its mark. Depth 0 is the card in front.
+struct HandLayout: Equatable {
+    static let step: CGFloat = 48
+    // How far the card under the pointer stands out, and how much larger it is.
+    static let pop: CGFloat = 32
+    static let growth: CGFloat = 1.045
+    // The room that takes above the stack.
+    static let headroom: CGFloat = 62
+    private static let turnPerCard = 2.6
+    private static let widestTurn = 9.0
+    private static let pile: CGFloat = 3
+
+    let scale: CGFloat
+    let behind: Int
+    // How many of the cards behind show a full strip. Those further back lie
+    // on top of each other at the leading end until they are scrolled to.
+    let shown: Int
+    // Where the card in front goes.
+    private let lead: CGFloat
+
+    private var step: CGFloat { Self.step * scale }
+    private var width: CGFloat { gaugeCardWidth * scale }
+    private var height: CGFloat { gaugeCardHeight * scale }
+    // From the first card of the hand to the last, in degrees.
+    private var turn: Double { Self.turn(shown) }
+
+    private static func turn(_ shown: Int) -> Double { min(widestTurn, turnPerCard * Double(shown)) }
+
+    // `before` and `after` are the room in the row on the leading side of the
+    // stack's place and on the other.
+    init(behind: Int, scale: CGFloat, before: CGFloat, after: CGFloat) {
+        self.behind = behind
+        self.scale = scale
+        // A turned card reaches out at its top corner.
+        func overhang(_ shown: Int) -> CGFloat { gaugeCardHeight * scale * sin(Self.turn(shown) / 2 * .pi / 180) }
+        var shown = behind
+        while shown > 1, CGFloat(shown) * Self.step * scale + 2 * overhang(shown) > before + after { shown -= 1 }
+        self.shown = shown
+        let reach = CGFloat(shown) * Self.step * scale, over = overhang(shown)
+        // Towards the side with more room; the other way only as far as needed.
+        lead = after >= before ? min(reach + over, max(0, after - over)) : max(0, reach + over - before)
+    }
+
+    var scrollLimit: CGFloat { CGFloat(behind - shown) * step }
+
+    // How many places before the card in front a card is.
+    private func places(_ depth: Int, _ scrolled: CGFloat) -> CGFloat {
+        max(0, min(CGFloat(shown), CGFloat(depth) - scrolled / step))
+    }
+
+    func x(_ depth: Int, scrolled: CGFloat) -> CGFloat {
+        let past = max(0, CGFloat(depth) - scrolled / step - CGFloat(shown))
+        return lead - places(depth, scrolled) * step - min(2, past) * Self.pile * scale
+    }
+
+    // Clockwise in a row that reads from left to right, about the middle of
+    // the bottom edge.
+    func tilt(_ depth: Int, scrolled: CGFloat) -> Double {
+        shown == 0 ? 0 : turn * (0.5 - Double(places(depth, scrolled)) / Double(shown))
+    }
+
+    // The ends of the hand hang a little lower than its middle.
+    func y(_ depth: Int, scrolled: CGFloat) -> CGFloat {
+        guard shown > 0 else { return 0 }
+        let out = 2 * abs(0.5 - places(depth, scrolled) / CGFloat(shown))
+        return 7 * scale * out * out
+    }
+
+    // The card at a point, front ones first. The one that stands out keeps the
+    // pointer on the part that does.
+    func depth(at point: CGPoint, scrolled: CGFloat, standing: Int?) -> Int? {
+        for depth in 0...max(0, behind) where covers(depth, point, scrolled: scrolled, lifted: 0) { return depth }
+        if let standing, standing > 0, standing <= behind,
+           covers(standing, point, scrolled: scrolled, lifted: Self.pop * scale + (Self.growth - 1) * height) { return standing }
+        return nil
+    }
+
+    private func covers(_ depth: Int, _ point: CGPoint, scrolled: CGFloat, lifted: CGFloat) -> Bool {
+        let angle = -tilt(depth, scrolled: scrolled) * .pi / 180
+        let dx = point.x - x(depth, scrolled: scrolled) - width / 2, dy = point.y - y(depth, scrolled: scrolled) - height
+        let across = dx * cos(angle) - dy * sin(angle), up = -(dx * sin(angle) + dy * cos(angle))
+        return abs(across) <= width / 2 && up >= 0 && up <= height + lifted
+    }
+
+    // The leading and trailing ends of the whole hand.
+    var ends: ClosedRange<CGFloat> {
+        let over = height * sin(turn / 2 * .pi / 180) + 2 * Self.pile * scale
+        return (lead - CGFloat(shown) * step - over)...(lead + width + over)
+    }
+}
+
 // How a card of a stack lies, measured from the place of the card in front.
 private struct StackPose: Equatable {
     var x: CGFloat = 0
     var y: CGFloat = 0
-    // In degrees, about the middle of the top edge.
+    // In degrees, about the anchor.
     var tilt: Double = 0
     var size: CGFloat = 1
+    var anchor = UnitPoint.top
     var shadow: Double = 0
-}
-
-private extension View {
-    func posed(_ pose: StackPose) -> some View {
-        scaleEffect(pose.size, anchor: .top)
-            .rotationEffect(.degrees(pose.tilt), anchor: .top)
-            .offset(x: pose.x, y: pose.y)
-    }
 }
 
 // The part of a card that is drawn. `rect` is where the card in front lies.
@@ -131,6 +236,8 @@ struct StackCut: Shape {
         case uncovered
         // What hasn't gone into the pocket, whose outline is the stack's.
         case pocket
+        // Nothing outside that outline.
+        case inside
     }
 
     let corner: CGFloat
@@ -145,6 +252,8 @@ struct StackCut: Shape {
             var path = around
             path.addRoundedRect(in: rect, cornerSize: CGSize(width: corner, height: corner), style: .continuous)
             return path
+        case .inside:
+            return Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
         case .pocket:
             return UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner, style: .continuous)
                 .path(in: CGRect(x: rect.minX, y: rect.minY - rect.height, width: rect.width, height: 2 * rect.height))
@@ -152,234 +261,539 @@ struct StackCut: Shape {
     }
 }
 
-// Draws one stack and plays the change of cards. It knows nothing of what is on a
-// card; the row passes that in.
+// The place of a stack or a row of them, and what stands out of it.
+struct StackReach: Shape {
+    let above: CGFloat
+    var below: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY - above, width: rect.width, height: rect.height + above + below))
+    }
+}
+
+// What changes while a stack is open or moving.
+@MainActor @Observable
+private final class StackState {
+    var open = false
+    // The card under the pointer, counted from the one furthest back.
+    var pointed: Int?
+    // The card on its way to the front. In a fan those over it slide out of its
+    // way; from a hand it goes out to the side itself.
+    var coming: String?
+    // From the first movement until everything lies still again. Meanwhile all
+    // cards have a solid back: glass would show the ones passing under it.
+    var lively = false
+    var scrolled: CGFloat = 0
+    var pointerInside = false
+    var pointerOnEdge = false
+    var hand = HandLayout(behind: 0, scale: 1, before: 0, after: 0)
+    // How far an open hand makes way downwards, with the page scrolled up.
+    var drop: CGFloat = 0
+    // Which side of the row has more room, 1 for the trailing one.
+    var side: CGFloat = 1
+
+    // The room around the stack. It moves with every step of an animation, so
+    // it is only looked at when the stack opens.
+    @ObservationIgnored var room = StackRoom()
+    // Counts the movements, so that the end of one isn't taken for that of a
+    // later one.
+    @ObservationIgnored var movements = 0
+    // From the moment a card is asked for until it is in front.
+    @ObservationIgnored var bringing = false
+    // Where the pointer is on an open stack, in the stack's own measure: cards
+    // scrolled under a pointer that stays must find it.
+    @ObservationIgnored var pointer: CGPoint?
+
+    // Taken off the screen in the middle of anything, a stack comes back at
+    // rest: no pointer leaves a view that is gone.
+    func reset() {
+        (open, lively, coming, pointed, scrolled, drop) = (false, false, nil, nil, 0, 0)
+        (pointerInside, pointerOnEdge, bringing, pointer) = (false, false, false, nil)
+        movements += 1
+    }
+}
+
+private struct StackRoom: Equatable {
+    var left: CGFloat = 0
+    var right: CGFloat = 0
+    var above: CGFloat = .infinity
+}
+
+// Draws one stack, its opening and the change of cards. It knows nothing of
+// what is on a card; the row passes that in.
 struct CardStack<Card: View>: View {
     let group: CardStackGroup
     let motion: StackMotion
     var scale: CGFloat = 1
-    // The stack with a card on the move, shared by the stacks of one row, so
-    // that it is drawn over its neighbours.
+    // The stack that is open or changing cards, shared by the stacks of one
+    // row, so that it is drawn over its neighbours and lies flat.
     @Binding var moving: String?
+    // A click on the card in front while the hand is open.
+    var openFront: () -> Void = {}
     @ViewBuilder let card: (UsageProvider) -> Card
-
-    // The two halves of a change of cards. First the two come clear of each
-    // other: the new one goes out to the side, or the old one into the pocket.
-    // Then the new one is in front, and the other settles behind it.
-    private enum Change: Equatable {
-        case parting(new: String)
-        case settling(old: String)
-    }
 
     @AppStorage private var storedFront: String
     // The card brought to the front here. The stored choice follows it, but
     // not within the animation.
     @State private var broughtFront: String?
-    @State private var pointedEdge: String?
-    @State private var raised: String?
-    @State private var change: Change?
-    // Which side a card is drawn out on, 1 for the right: towards the middle
-    // of the row, where there is always room for it.
-    @State private var side: CGFloat = 1
+    @State private var state = StackState()
+
+    init(group: CardStackGroup, motion: StackMotion, scale: CGFloat = 1, moving: Binding<String?>,
+         openFront: @escaping () -> Void = {}, @ViewBuilder card: @escaping (UsageProvider) -> Card) {
+        self.group = group
+        self.motion = motion
+        self.scale = scale
+        _moving = moving
+        self.openFront = openFront
+        self.card = card
+        _storedFront = AppStorage(wrappedValue: "", StackFront.key(group.id))
+    }
+
+    private var front: UsageProvider? { StackFront.card(in: group, chosen: broughtFront ?? storedFront) }
+
+    var body: some View {
+        if group.cards.count == 1, let only = group.cards.first {
+            card(only)
+        } else if let front {
+            // The card in front is the last of the fan, and the one furthest
+            // back its first: no card has to pass through another to open it.
+            let fan = group.cards.filter { $0.id != front.id }.reversed() + [front]
+            ZStack(alignment: .top) {
+                // One list, front and behind alike: a card changes places
+                // without becoming a different view.
+                ForEach(group.cards) { provider in
+                    let place = fan.firstIndex { $0.id == provider.id } ?? 0
+                    card(provider)
+                        .modifier(StackLayer(id: provider.id, place: place, fan: fan.map(\.id), motion: motion, scale: scale, state: state))
+                        .zIndex(Double(place))
+                }
+            }
+            .frame(width: gaugeCardWidth * scale, height: gaugeCardHeight * scale, alignment: .top)
+            .modifier(StackHandling(id: group.id, fan: fan, motion: motion, scale: scale, state: state, moving: $moving,
+                                    openFront: openFront) { id in
+                broughtFront = id
+                // Out of the animation this is called in.
+                Task { storedFront = id }
+            })
+            .onChange(of: storedFront) { _, stored in
+                if stored != broughtFront { broughtFront = nil }
+            }
+        }
+    }
+}
+
+// One card of a stack: where it lies and what of it shows.
+private struct StackLayer: ViewModifier {
+    let id: String
+    let place: Int
+    let fan: [String]
+    let motion: StackMotion
+    let scale: CGFloat
+    let state: StackState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.markPlaying) private var playing
     @Environment(\.panelSurface) private var surface
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
 
-    init(group: CardStackGroup, motion: StackMotion, scale: CGFloat = 1, moving: Binding<String?>,
-         @ViewBuilder card: @escaping (UsageProvider) -> Card) {
-        self.group = group
-        self.motion = motion
-        self.scale = scale
-        _moving = moving
-        self.card = card
-        _storedFront = AppStorage(wrappedValue: "", StackFront.key(group.id))
-    }
-
-    private var front: UsageProvider? { StackFront.card(in: group, chosen: broughtFront ?? storedFront) }
     private var width: CGFloat { gaugeCardWidth * scale }
     private var height: CGFloat { gaugeCardHeight * scale }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14 * scale, style: .continuous) }
 
-    // The card behind that shows more than its edge.
-    private var shown: String? {
-        if case .parting(let new) = change { return new }
-        return raised
-    }
-
-    // How far into the pocket the card in front is.
-    private var sunk: CGFloat {
-        guard motion == .pocket, shown != nil else { return 0 }
-        return change == nil ? StackFront.reveal * scale : height + 24 * scale
-    }
-
-    var body: some View {
-        if group.cards.count == 1, let only = group.cards.first {
-            card(only)
-        } else if let front {
-            let behind = group.cards.filter { $0.id != front.id }
-            ZStack(alignment: .top) {
-                // One list, front and behind alike: a card changes places
-                // without becoming a different view.
-                ForEach(group.cards) { provider in
-                    let depth = (behind.firstIndex { $0.id == provider.id } ?? -1) + 1
-                    layer(provider, depth: depth, of: behind.count)
-                        .zIndex(Double(-depth))
-                }
-                ForEach(Array(behind.enumerated()), id: \.element.id) { index, provider in
-                    edge(provider, depth: index + 1, of: behind.count).zIndex(1)
-                }
+    // Glass shows what is under it, so at rest a card behind is cut away where
+    // the card in front lies.
+    func body(content: Content) -> some View {
+        let isFront = place == fan.count - 1, resting = !state.open && !state.lively
+        let solid = !isFront || !resting
+        let lit = state.open && state.coming == nil && state.pointed == place && !(isFront && motion == .draw)
+        let pose = pose(lit: lit)
+        let dark = colorScheme == .dark
+        return content
+            .environment(\.markPlaying, state.open ? lit : isFront && playing)
+            .overlay {
+                shape.fill(Color.black.opacity(isFront || state.open || state.coming == id ? 0 : dark ? 0.28 : 0.1)).allowsHitTesting(false)
             }
-            .frame(width: width, height: height, alignment: .top)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                guard let row = proxy.bounds(of: .named(cardRailSpace)) else { return 1 }
-                return row.midX < proxy.size.width / 2 ? -1 : 1
-            } action: { side = $0 }
-            // A pointer crossing the edge on its way elsewhere raises nothing. In
-            // the notch panel it always comes in from above, across the edges.
-            .task(id: pointedEdge) {
-                if pointedEdge != nil { try? await Task.sleep(for: .milliseconds(motion == .pocket ? 120 : 60)) }
-                guard !Task.isCancelled, change == nil else { return }
-                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.76)) { raised = pointedEdge }
+            .overlay {
+                shape.fill(Color.primary.opacity(lit ? 0.07 : 0))
+                    .overlay(shape.strokeBorder(Color.primary.opacity(lit ? 0.4 : 0), lineWidth: 1))
+                    .allowsHitTesting(false)
             }
-            .onChange(of: storedFront) { _, stored in
-                if stored != broughtFront { broughtFront = nil }
-            }
-            .onChange(of: raised != nil || change != nil) { _, busy in
-                if busy { moving = group.id } else if moving == group.id { moving = nil }
-            }
-            .onDisappear { if moving == group.id { moving = nil } }
-        }
-    }
-
-    private func pose(_ provider: UsageProvider, depth: Int, of count: Int) -> StackPose {
-        let isFront = depth == 0
-        // Offsets go the way the row reads; `side` and a tilt do not.
-        let along = layoutDirection == .rightToLeft ? -side : side
-        switch motion {
-        case .draw:
-            if case .parting(let new) = change {
-                if provider.id == new { return StackPose(x: along * width * 0.9, y: -26 * scale, tilt: side * 7, shadow: 0.5) }
-                if isFront { return StackPose(x: -along * width * 0.07, tilt: -side * 1.2) }
-            }
-            if !isFront, raised == provider.id { return StackPose(y: -StackFront.reveal * scale, tilt: -side * 1.6, size: 0.97) }
-        case .pocket:
-            if isFront { return StackPose(y: sunk) }
-            if shown == provider.id { return StackPose() }
-            // Out of sight behind the new card, to come up from there.
-            if change == .settling(old: provider.id) { return StackPose(y: 14 * scale, size: 0.95) }
-        }
-        if isFront { return StackPose() }
-        return StackPose(y: -StackFront.peek * scale * CGFloat(depth) / CGFloat(count), size: 1 - 0.05 * CGFloat(depth))
-    }
-
-    private func part(_ provider: UsageProvider, isFront: Bool) -> StackCut.Part {
-        switch motion {
-        case .draw: isFront || change != nil ? .whole : .uncovered
-        case .pocket: isFront ? .pocket : .uncovered
-        }
-    }
-
-    // Glass shows what is under it, so a card behind is cut away where the
-    // card in front lies, and the cut goes down with that card. While one is
-    // drawn out to the side they all have a solid back instead: the cut could
-    // not follow two cards at once.
-    private func layer(_ provider: UsageProvider, depth: Int, of count: Int) -> some View {
-        let isFront = depth == 0
-        let covered = !isFront && shown != provider.id
-        let solid = motion == .draw ? !isFront || change != nil : covered
-        return card(provider)
-            .environment(\.markPlaying, isFront ? raised == nil && playing : raised == provider.id)
+            // As one picture, which the movement then only shifts and turns.
+            // The Codex mark is turned in depth, and would otherwise keep the
+            // cut it had at rest.
+            .compositingGroup()
             .background {
                 // There at once, but gone slowly: the change back to glass
-                // is the one that would be seen.
-                shape.fill(back).opacity(solid ? 1 : 0)
+                // is the one that would be seen. The shadow is this shape's:
+                // that of a whole card would be drawn anew at every step.
+                shape.fill(back)
+                    .shadow(color: .black.opacity(pose.shadow), radius: 9 * scale, y: 4 * scale)
+                    .opacity(solid ? 1 : 0)
                     .animation(solid ? nil : .easeOut(duration: 0.25), value: solid)
             }
-            .overlay(shape.fill(Color.black.opacity(covered ? (colorScheme == .dark ? 0.28 : 0.1) : 0)).allowsHitTesting(false))
-            .shadow(color: .black.opacity(pose(provider, depth: depth, of: count).shadow), radius: 14 * scale, y: 8 * scale)
-            .posed(pose(provider, depth: depth, of: count))
-            .mask {
-                // Moved the same way as the card in front, not redrawn at
-                // each step, or it would trail that card by a frame.
-                StackCut(corner: 14 * scale, part: part(provider, isFront: isFront))
-                    .fill(style: FillStyle(eoFill: true))
-                    .offset(y: shown == provider.id ? sunk : 0)
-                    .transaction { if motion == .draw { $0.animation = nil } }
-            }
-            .transaction { if motion == .pocket, change == .settling(old: provider.id) { $0.animation = nil } }
-            .allowsHitTesting(isFront && change == nil)
+            .scaleEffect(pose.size, anchor: pose.anchor)
+            .rotationEffect(.degrees(pose.tilt), anchor: pose.anchor)
+            .offset(x: pose.x, y: pose.y)
+            .animation(motion == .draw && state.open && !reduceMotion ? .spring(response: 0.3, dampingFraction: 0.72) : nil, value: lit)
+            .clipShape(StackCut(corner: 14 * scale, part: !isFront && resting ? .uncovered : .whole), style: FillStyle(eoFill: true))
+            .allowsHitTesting(isFront && resting)
             .accessibilityHidden(!isFront)
     }
 
-    // What the solid back of a moving card looks like: close to the panel the
-    // cards lie on.
+    private func pose(lit: Bool) -> StackPose {
+        let depth = fan.count - 1 - place
+        // Offsets go the way the row reads; a tilt does not.
+        let reading: Double = layoutDirection == .rightToLeft ? -1 : 1
+        if motion == .draw, !reduceMotion, let coming = state.coming {
+            if id == coming { return StackPose(x: state.side * width * 0.9, y: -26 * scale, tilt: reading * state.side * 7, shadow: 0.45) }
+            if depth == 0 { return StackPose(x: -state.side * width * 0.07, tilt: -reading * state.side * 1.2) }
+        } else if motion == .draw, state.open {
+            let hand = state.hand, scrolled = state.scrolled
+            return StackPose(x: hand.x(depth, scrolled: scrolled),
+                             y: state.drop + hand.y(depth, scrolled: scrolled) - (lit ? HandLayout.pop * scale : 0),
+                             tilt: reading * hand.tilt(depth, scrolled: scrolled),
+                             size: lit ? HandLayout.growth : 1, anchor: .bottom, shadow: lit ? 0.45 : 0.28)
+        } else if state.open {
+            if let coming = state.coming, let target = fan.firstIndex(of: coming), place > target { return StackPose(y: height + 24 * scale) }
+            return StackPose(y: CGFloat(place) * StackFront.reveal * scale - state.scrolled)
+        }
+        let back = CGFloat(min(StackFront.deepest, depth)), deepest = CGFloat(min(StackFront.deepest, fan.count - 1))
+        // The anchor of a hand, so that it opens from here without a jump.
+        let size = 1 - 0.05 * back, sink = motion == .draw ? height * (1 - size) : 0
+        return StackPose(y: -StackFront.peek * scale * back / deepest - sink, size: size, anchor: motion == .draw ? .bottom : .top)
+    }
+
+    // What the solid back of a card looks like: close to the panel the cards
+    // lie on.
     private var back: Color {
         if surface == .black { return .black }
         return colorScheme == .dark ? Color(red: 0.247, green: 0.243, blue: 0.264) : Color(white: 0.93)
     }
+}
 
-    // The part of a card behind that shows: the only part that takes the
-    // pointer. It reaches a little higher than the card, whose edge is thin.
-    private func edge(_ provider: UsageProvider, depth: Int, of count: Int) -> some View {
-        let step = StackFront.peek * scale / CGFloat(count)
-        var top = step * CGFloat(depth) + (depth == count ? 4 : 0)
-        var bottom = step * CGFloat(depth - 1)
-        if raised == provider.id {
-            switch motion {
-            case .draw: (top, bottom) = (StackFront.reveal * scale, 0)
-            case .pocket: bottom = -StackFront.reveal * scale
+// The pointer on a stack: what opens it, closes it and changes its cards.
+private struct StackHandling: ViewModifier {
+    let id: String
+    let fan: [UsageProvider]
+    let motion: StackMotion
+    let scale: CGFloat
+    let state: StackState
+    @Binding var moving: String?
+    let openFront: () -> Void
+    let bring: (String) -> Void
+    @StateObject private var scroll = FanScroll()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelSurface) private var surface
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    private var width: CGFloat { gaugeCardWidth * scale }
+    private var height: CGFloat { gaugeCardHeight * scale }
+    private var reveal: CGFloat { StackFront.reveal * scale }
+    private var limit: CGFloat { motion == .draw ? state.hand.scrollLimit : StackFront.scrollLimit(cards: fan.count) * scale }
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(StackCut(corner: 14 * scale, part: motion == .draw ? .whole : state.open && limit > 0 ? .inside : .pocket),
+                       style: FillStyle(eoFill: true))
+            // Within what follows the pointer: over it, they would take it away.
+            .overlay(alignment: .top) { if motion == .fan { slots } }
+            .contentShape(StackReach(above: StackFront.headroom * scale))
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let at): follow(at)
+                case .ended: if motion == .fan || !state.open { leave() }
+                }
             }
+            .overlay(alignment: .top) { if motion == .draw { hand } }
+            .onGeometryChange(for: StackRoom.self) { proxy in
+                let row = proxy.bounds(of: .named(cardRailSpace)), page = proxy.bounds(of: .scrollView(axis: .vertical))
+                return StackRoom(left: row.map { -$0.minX - cardLiftRoom } ?? 0, right: row.map { $0.maxX - proxy.size.width - cardLiftRoom } ?? 0,
+                                 above: page.map { -$0.minY } ?? .infinity)
+            } action: { state.room = $0 }
+            // A pointer crossing the edge on its way elsewhere opens nothing. In
+            // the notch panel it always comes in from above, across the edges.
+            .task(id: state.pointerOnEdge) {
+                guard state.pointerOnEdge, !state.open else { return }
+                try? await Task.sleep(for: .milliseconds(surface == .black ? 140 : 90))
+                if !Task.isCancelled { unfold() }
+            }
+            // Slipping off the edge of the stack for a moment doesn't close it.
+            .task(id: state.pointerInside) {
+                guard !state.pointerInside, state.open else { return }
+                try? await Task.sleep(for: .milliseconds(220))
+                if !Task.isCancelled { fold() }
+            }
+            .onChange(of: state.open || state.lively) { _, busy in
+                if busy { moving = id } else if moving == id { moving = nil }
+            }
+            // An account came or went, or the cards changed size: the hand was
+            // laid out for what was there before.
+            .onChange(of: [CGFloat(fan.count), scale]) { if state.open { fold() } }
+            .onChange(of: state.open && limit > 0) { _, scrolls in
+                // The fingers move the cards: a hand scrolls on to the ones
+                // further back, a fan up to the ones in front.
+                let draw = motion == .draw
+                scroll.sideways = draw
+                scroll.mirrored = layoutDirection == .rightToLeft
+                scroll.holds = { [state] in state.pointerInside }
+                scroll.apply = { [limit, state] delta in
+                    state.scrolled = max(0, min(limit, state.scrolled + (draw ? delta : -delta)))
+                    if let at = state.pointer { point(at) }
+                }
+                scrolls ? scroll.start() : scroll.stop()
+            }
+            .onDisappear {
+                scroll.stop()
+                state.reset()
+                if moving == id { moving = nil }
+            }
+    }
+
+    private func leave() {
+        state.pointer = nil
+        if state.pointerInside { state.pointerInside = false }
+        if state.pointerOnEdge { state.pointerOnEdge = false }
+        if state.pointed != nil { state.pointed = nil }
+    }
+
+    // The pointer on the stack's own place; an open hand has its own view.
+    private func follow(_ at: CGPoint) {
+        guard motion == .fan || !state.open else { return }
+        let edge = at.y < StackFront.edge * scale
+        if !state.pointerInside { state.pointerInside = true }
+        if state.pointerOnEdge != edge { state.pointerOnEdge = edge }
+        point(at)
+    }
+
+    // The card of an open hand at a point, counted from the one in front.
+    private func depth(at point: CGPoint) -> Int? {
+        state.hand.depth(at: point, scrolled: state.scrolled, standing: state.pointed.map { fan.count - 1 - $0 })
+            .flatMap { $0 < fan.count ? $0 : nil }
+    }
+
+    private func point(_ at: CGPoint) {
+        state.pointer = at
+        let place = !state.open ? nil
+            : motion == .draw ? depth(at: at).map { fan.count - 1 - $0 }
+            : StackFront.slot(at: at.y / scale, scrolled: state.scrolled / scale, cards: fan.count)
+        if state.pointed != place { state.pointed = place }
+    }
+
+    // What takes the pointer on an open hand, and on the edges above a stack at
+    // rest: a view of its own, as nothing gets any outside its bounds.
+    private var hand: some View {
+        let open = state.open && state.coming == nil
+        let ends = open ? state.hand.ends : 0...width
+        let above = open ? HandLayout.headroom * scale - state.drop : StackFront.peek * scale + 4
+        let span = ends.upperBound - ends.lowerBound
+        // From the view's own corner, which is a left one, to the stack's.
+        func place(_ at: CGPoint) -> CGPoint {
+            CGPoint(x: (layoutDirection == .rightToLeft ? span - at.x : at.x) + ends.lowerBound, y: at.y - above - (open ? state.drop : 0))
         }
-        let label = tr("Bring %@ to the front", provider.cardTitle)
+        // The edge the pointer opened the stack from. No card need lie there
+        // any more, and a pointer that stays must not close it.
+        func onEdge(_ at: CGPoint) -> Bool {
+            let at = place(at)
+            return (0...width).contains(at.x) && at.y < max(state.drop, StackFront.edge * scale) && at.y > -StackFront.peek * scale - 6
+        }
         return Color.clear
-            .frame(width: width * 0.96, height: max(0, top - bottom))
+            .frame(width: span, height: above + (open ? height + state.drop : 0))
             .contentShape(Rectangle())
-            .onTapGesture { bringForward(provider.id) }
-            .onHover { inside in
-                if inside { pointedEdge = provider.id } else if pointedEdge == provider.id { pointedEdge = nil }
+            .onTapGesture(coordinateSpace: .local) { at in
+                guard open else { unfold(); return }
+                guard let depth = depth(at: place(at)) else { return }
+                if depth == 0 { openFront() } else { bringForward(fan[fan.count - 1 - depth].id) }
             }
-            .help(label)
-            .offset(y: -top)
-            .allowsHitTesting(change == nil)
-            .accessibilityElement()
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { bringForward(provider.id) }
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                guard case .active(let at) = phase else { leave(); return }
+                guard open else {
+                    if !state.pointerInside { state.pointerInside = true }
+                    if !state.pointerOnEdge { state.pointerOnEdge = true }
+                    return
+                }
+                point(place(at))
+                let inside = state.pointed != nil || onEdge(at)
+                if state.pointerInside != inside { state.pointerInside = inside }
+            }
+            .allowsHitTesting(state.coming == nil)
+            .accessibilityHidden(true)
+            .frame(width: width, alignment: .leading)
+            .offset(x: ends.lowerBound, y: -above)
+            // In place at once: the pointer is measured against it.
+            .transaction { $0.animation = nil }
+            .frame(width: width, height: height, alignment: .top)
+            .overlay(alignment: .top) { accessibleCards }
+    }
+
+    // The cards behind, for those who don't use the pointer.
+    private var accessibleCards: some View {
+        ForEach(fan.dropLast()) { provider in
+            Color.clear.frame(width: width, height: StackFront.edge * scale)
+                .allowsHitTesting(false)
+                .accessibilityElement()
+                .accessibilityLabel(tr("Bring %@ to the front", provider.cardTitle))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { bringForward(provider.id) }
+        }
+    }
+
+    // What takes the clicks on a fan: when it is open the part of each card
+    // that shows, at rest the edges above the card in front.
+    private var slots: some View {
+        ZStack(alignment: .top) {
+            if !state.open {
+                Color.clear.frame(width: width, height: StackFront.peek * scale + 4)
+                    .contentShape(Rectangle())
+                    .onTapGesture { unfold() }
+                    .offset(y: -StackFront.peek * scale - 4)
+                    .accessibilityHidden(true)
+            }
+            ForEach(Array(fan.enumerated()), id: \.element.id) { place, provider in
+                let top = max(0, CGFloat(place) * reveal - state.scrolled)
+                let bottom = place == fan.count - 1 ? height : min(height, CGFloat(place + 1) * reveal - state.scrolled)
+                if state.open || place < fan.count - 1 {
+                    Color.clear
+                        .frame(width: width, height: max(0, bottom - top))
+                        .contentShape(Rectangle())
+                        .onTapGesture { bringForward(provider.id) }
+                        .offset(y: top)
+                        .allowsHitTesting(state.open && state.coming == nil)
+                        .accessibilityHidden(true)
+                }
+            }
+            accessibleCards
+        }
+    }
+
+    private func unfold() {
+        guard !state.open, state.coming == nil else { return }
+        let room = state.room, mirrored = layoutDirection == .rightToLeft
+        let before = mirrored ? room.right : room.left, after = mirrored ? room.left : room.right
+        state.hand = HandLayout(behind: fan.count - 1, scale: scale, before: before, after: after)
+        state.side = after >= before ? 1 : -1
+        // The row has no more room than this below it.
+        let most = HandLayout.headroom * scale
+        state.drop = motion == .draw ? max(0, min(most, most + 4 - room.above)) : 0
+        state.movements += 1
+        state.lively = true
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) { state.open = true }
+    }
+
+    private func fold() {
+        guard state.open, !state.bringing else { return }
+        state.pointed = nil
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+            state.open = false
+            state.scrolled = 0
+        }
+        rest()
+    }
+
+    private func rest() {
+        state.movements += 1
+        let movement = state.movements
+        Task {
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 420))
+            // Opened and closed again meanwhile, it is still moving.
+            if !state.open, state.movements == movement { state.lively = false }
+        }
     }
 
     private func bringForward(_ id: String) {
-        guard change == nil, let old = front?.id, id != old else { return }
-        // Its edge is gone with this, without the pointer leaving it.
-        pointedEdge = nil
+        guard !state.bringing else { return }
+        guard id != fan.last?.id else { fold(); return }
         guard !reduceMotion else {
-            broughtFront = id
-            raised = nil
-            storedFront = id
+            (state.pointed, state.open, state.scrolled) = (nil, false, 0)
+            bring(id)
+            rest()
             return
         }
+        state.bringing = true
+        state.movements += 1
+        if motion == .draw { drawOut(id); return }
         Task {
-            switch motion {
-            case .draw:
-                withAnimation(.spring(response: 0.346, dampingFraction: 0.83)) { change = .parting(new: id); raised = nil }
-                // By now it is clear of the card in front, so it can go over
-                // that card without cutting through it.
-                try? await Task.sleep(for: .milliseconds(190))
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.74)) { change = .settling(old: old); broughtFront = id }
-                storedFront = id
-                try? await Task.sleep(for: .milliseconds(420))
-                change = nil
-            case .pocket:
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { change = .parting(new: id); raised = nil }
-                // By now the old card is all the way in, so it can go behind
-                // the new one unseen.
-                try? await Task.sleep(for: .milliseconds(270))
-                withAnimation(.easeOut(duration: 0.2)) { change = .settling(old: old); broughtFront = id }
-                storedFront = id
-                try? await Task.sleep(for: .milliseconds(30))
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.8)) { change = nil }
+            if !state.open {
+                // Asked for without the pointer.
+                unfold()
+                let movement = state.movements
+                try? await Task.sleep(for: .milliseconds(260))
+                // Off the screen by now: only the choice is left to keep.
+                guard state.movements == movement else { bring(id); return }
             }
+            let movement = state.movements
+            state.pointed = nil
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.92)) { state.coming = id }
+            // By now nothing lies over it, so it can go in front unseen.
+            try? await Task.sleep(for: .milliseconds(230))
+            guard state.movements == movement else { bring(id); return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
+                bring(id)
+                (state.coming, state.open, state.scrolled) = (nil, false, 0)
+            }
+            state.bringing = false
+            rest()
         }
+    }
+
+    // Out of the hand to the side, and on top of the others.
+    private func drawOut(_ id: String) {
+        state.lively = true
+        let movement = state.movements
+        Task {
+            guard state.movements == movement else { bring(id); return }
+            withAnimation(.spring(response: 0.346, dampingFraction: 0.83)) {
+                (state.pointed, state.coming, state.open, state.scrolled) = (nil, id, false, 0)
+            }
+            // By now it is clear of the card in front, so it can go over that
+            // card without cutting through it.
+            try? await Task.sleep(for: .milliseconds(210))
+            guard state.movements == movement else { bring(id); return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.74)) {
+                bring(id)
+                state.coming = nil
+            }
+            state.bringing = false
+            rest()
+        }
+    }
+}
+
+// Scrolls an open stack: two fingers, or a wheel, with Command or Control held
+// or without. The row and the page under it stay still meanwhile.
+@MainActor
+final class FanScroll: ObservableObject {
+    // The open stack that takes the gestures now: those up and down, and a
+    // hand those sideways as well.
+    private(set) static weak var active: FanScroll?
+    var sideways = false
+    var mirrored = false
+    // Whether the pointer is on the stack. Anywhere else a gesture is the
+    // page's, or another window's.
+    var holds: () -> Bool = { false }
+    var apply: ((CGFloat) -> Void)?
+    private var monitor: Any?
+
+    static func takes(_ event: NSEvent) -> Bool {
+        guard let active, active.holds() else { return false }
+        return active.sideways || abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+    }
+
+    func start() {
+        guard monitor == nil else { return }
+        Self.active = self
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, Self.active === self, Self.takes(event) else { return event }
+            let along = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+            let delta = along ? (self.mirrored ? -event.scrollingDeltaX : event.scrollingDeltaX) : event.scrollingDeltaY
+            // A wheel counts in lines.
+            self.apply?(delta * (event.hasPreciseScrollingDeltas ? 1 : 14))
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if Self.active === self { Self.active = nil }
     }
 }

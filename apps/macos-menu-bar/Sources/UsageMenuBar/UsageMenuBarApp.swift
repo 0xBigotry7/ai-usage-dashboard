@@ -1783,6 +1783,7 @@ private struct MenuBarPanel: View {
             GeometryReader { viewport in
                 let count = planStacks.count
                 let scale = fittedRailScale(cards: count, available: viewport.size.width - 28)
+                let handRoom = HandLayout.headroom
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         OverviewStatusStrip(store: store, plans: planProviders, prepaid: prepaidProviders)
@@ -1839,7 +1840,8 @@ private struct MenuBarPanel: View {
                             SignInExpiredBanner(signedOut: cloudSync.status.signedOut, signIn: openSignIn, dismiss: { signInExpiredDismissed = true })
                         }
                         if count > 0 {
-                            CardRail(count: count, scale: scale, headroom: StackFront.reveal * scale, sidewaysOnly: true,
+                            CardRail(count: count, scale: scale, headroom: handRoom * scale, footroom: handRoom * scale,
+                                     moving: $movingStack, sidewaysOnly: true,
                                      offset: $railOffset, maxOffset: $railMax) { cards(scale: scale) }
                                 .onChange(of: scale, initial: true) { overviewScale = scale }
                                 .zIndex(1)
@@ -1883,7 +1885,8 @@ private struct MenuBarPanel: View {
     private func cards(scale: CGFloat) -> some View {
         let stacks = planStacks
         return ForEach(stacks) { group in
-            CardStack(group: group, motion: style == .window ? .draw : .pocket, scale: scale, moving: $movingStack) { provider in
+            CardStack(group: group, motion: style == .window ? .draw : .fan, scale: scale, moving: $movingStack,
+                      openFront: { openFront(of: group) }) { provider in
                 GaugeCard(
                     provider: provider,
                     merged: store.mergedSources(into: provider.id),
@@ -1895,7 +1898,7 @@ private struct MenuBarPanel: View {
                 .cardScaled(scale)
             }
             .modifier(CardMove(id: group.id, order: stacks.map(\.id), scale: scale, pointed: $pointedCard,
-                               landing: $cardLanding, above: movingStack == group.id, open: { openFront(of: group) }) {
+                               landing: $cardLanding, moving: $movingStack, open: { openFront(of: group) }) {
                 cardOrder = keptOrder(ofStacks: $0, in: stacks, stored: cardOrder)
             })
         }
