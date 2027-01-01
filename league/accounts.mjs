@@ -1,5 +1,6 @@
 import { label } from '../collector/league/stats.mjs';
 import { readJsonBody } from './circles.mjs';
+import { codeMail, SUBJECT } from './mail.mjs';
 import { blockedWords, refuses } from './names.mjs';
 import { renewSharedDays } from './sync-partitions.mjs';
 
@@ -15,6 +16,8 @@ const EMAIL_OTP_MAX_ATTEMPTS = 5;
 const EMAIL_OTP_RATE_WINDOW_MS = 15 * 60_000;
 const EMAIL_OTP_MAX_SENDS_PER_WINDOW = 5;
 const OUTBOUND_AUTH_TIMEOUT_MS = 10_000;
+// Apps wait 15 seconds, and another way to send may have to follow.
+const EMAIL_SERVICE_TIMEOUT_MS = 4_000;
 const PBKDF2_ITERATIONS = 100_000;
 const MAX_DEVICES_PER_ACCOUNT = 20;
 const MAX_AUTH_BODY_BYTES = 2048;
@@ -306,6 +309,18 @@ export function isValidLoopbackCallbackUrl(raw) {
   return Number.isInteger(port) && port >= 1 && port <= 65_535 && parsed.pathname.startsWith('/');
 }
 
+// An address from the Worker's settings. Without one, or with anything but a
+// plain https origin, each request keeps the host it came to.
+export function fixedOrigin(raw) {
+  if (typeof raw !== 'string') return null;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === 'https:' && url.href === `${url.origin}/` ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function allowedKeysOnly(obj, allowed) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   for (const key of Object.keys(obj)) {
@@ -572,7 +587,50 @@ async function oauthHandle(db, id, handle, handleCustom, now) {
   return current.handle;
 }
 
-async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sendEmail }) {
+// Cloudflare Email Service: the binding EMAIL and the address that it sends from.
+function emailServiceSender(env) {
+  return typeof env?.EMAIL?.send === 'function' ? normalizeEmail(env.EMAIL_SENDER) : null;
+}
+
+async function sendWithEmailService({ from, to, code, expiresInSeconds, env }) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), EMAIL_SERVICE_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([
+      env.EMAIL.send({
+        from: { email: from, name: 'BurnRings' },
+        to,
+        subject: SUBJECT,
+        ...codeMail(code, expiresInSeconds),
+        headers: { 'Auto-Submitted': 'auto-generated' },
+      }),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// It refuses a mail for many reasons, above all the daily limit of a new
+// account. Each of them leads to the other ways to send.
+async function deliverEmailOtp(mail) {
+  const from = emailServiceSender(mail.env);
+  if (!from) return deliverEmailOtpOtherwise(mail);
+  try {
+    await sendWithEmailService({ ...mail, from });
+    return { ok: true };
+  } catch (error) {
+    // Only the code of the error: its text can repeat the address.
+    const reason = /^E_[A-Z_]{1,60}$/.test(error?.code) ? error.code : 'an error without a code';
+    console.warn(`Email Service did not take a mail: ${reason}`);
+  }
+  const { ok } = await deliverEmailOtpOtherwise(mail);
+  return { ok };
+}
+
+async function deliverEmailOtpOtherwise({ to, code, expiresInSeconds, env, fetchImpl, sendEmail }) {
   const customSender = typeof sendEmail === 'function' ? sendEmail : typeof env?.SEND_EMAIL === 'function' ? env.SEND_EMAIL : null;
   if (customSender) {
     const res = await customSender({
@@ -602,18 +660,7 @@ async function deliverEmailOtp({ to, code, expiresInSeconds, env, fetchImpl, sen
         from: emailFrom,
         to: [to],
         subject: `${code} is your BurnRings verification code / 验证码`,
-        text:
-          `Your BurnRings Cloud Sync verification code is: ${code}\n\n` +
-          `This 6-digit code expires in ${Math.round(expiresInSeconds / 60)} minutes and can only be used once.\n` +
-          `您的 BurnRings 云同步 6 位验证码为：${code}（${Math.round(expiresInSeconds / 60)} 分钟内有效，单次使用）。\n\n` +
-          `If you did not request this code, you can safely ignore this email.\n`,
-        html:
-          `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">` +
-          `<h2 style="margin:0 0 12px;font-size:20px">BurnRings · Cloud Sync</h2>` +
-          `<p style="margin:0 0 16px;color:#475569">Enter this 6-digit verification code to link your device (valid for ${Math.round(expiresInSeconds / 60)} minutes):</p>` +
-          `<div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px 20px;background:#f1f5f9;border-radius:12px;text-align:center;font-family:ui-monospace,monospace">${escapeHtml(code)}</div>` +
-          `<p style="margin:16px 0 0;color:#475569;font-size:13px">您的云同步 6 位验证码为 <strong>${escapeHtml(code)}</strong>，${Math.round(expiresInSeconds / 60)} 分钟内有效。如非本人操作请忽略此邮件。</p>` +
-          `</div>`,
+        ...codeMail(code, expiresInSeconds),
       }),
     });
     return { ok: Boolean(resp?.ok) };
@@ -727,10 +774,15 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
   const githubClientSecret = typeof env?.GITHUB_CLIENT_SECRET === 'string' ? env.GITHUB_CLIENT_SECRET.trim() : '';
   const googleClientId = typeof env?.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
   const googleClientSecret = typeof env?.GOOGLE_CLIENT_SECRET === 'string' ? env.GOOGLE_CLIENT_SECRET.trim() : '';
+  // Where GitHub and Google send the browser back to, whichever host the app used.
+  // The callbacks below name their own host instead: that is the address the
+  // sign-in was started with, also if this setting has changed in the meantime.
+  const returnOrigin = fixedOrigin(env?.SIGN_IN_ORIGIN) ?? url.origin;
   const githubEnabled = Boolean(githubClientId && githubClientSecret);
   const googleEnabled = Boolean(googleClientId && googleClientSecret);
   const emailOtpEnabled = Boolean(
     typeof sendEmail === 'function' ||
+      emailServiceSender(env) ||
       typeof env?.SEND_EMAIL === 'function' ||
       (typeof env?.RESEND_API_KEY === 'string' &&
         env.RESEND_API_KEY.trim() &&
@@ -873,7 +925,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       .bind(stateHash, deviceLabel, platform, callbackUrl || null, now, now + OAUTH_STATE_TTL_MS)
       .run();
 
-    const redirectUri = `${url.origin}/v1/auth/github/callback`;
+    const redirectUri = `${returnOrigin}/v1/auth/github/callback`;
     const authorizeUrl = new URL('https://github.com/login/oauth/authorize');
     authorizeUrl.searchParams.set('client_id', githubClientId);
     authorizeUrl.searchParams.set('redirect_uri', redirectUri);
@@ -1058,7 +1110,7 @@ export async function handleAuthRequest({ req, url, env, db, now, reply, fetchIm
       .bind(stateHash, deviceLabel, platform, callbackUrl || null, now, now + OAUTH_STATE_TTL_MS)
       .run();
 
-    const redirectUri = `${url.origin}/v1/auth/google/callback`;
+    const redirectUri = `${returnOrigin}/v1/auth/google/callback`;
     const authorizeUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     authorizeUrl.searchParams.set('client_id', googleClientId);
     authorizeUrl.searchParams.set('redirect_uri', redirectUri);
