@@ -116,10 +116,11 @@ async function start(t, HOME, env = {}) {
   const until = async done => {
     const started = Date.now();
     for (;;) {
-      const cards = await ask("/api/usage").then(({ providers }) => providers, () => []);
-      if (done(cards)) return { cards, ms: Date.now() - started };
+      // A request that failed says nothing about the cards.
+      const cards = await ask("/api/usage").then(({ providers }) => providers, () => null);
+      if (cards && done(cards)) return { cards, ms: Date.now() - started };
       if (Date.now() - started > 20_000) {
-        assert.fail(`still waiting: ${JSON.stringify(cards.map(({ id, state, message }) => ({ id, state, message })))}\n${log}`);
+        assert.fail(`still waiting: ${JSON.stringify(cards?.map(({ id, state, message }) => ({ id, state, message })))}\n${log}`);
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
