@@ -180,7 +180,7 @@ struct ClaudeLineNote: View {
 }
 
 // Where a view stands, to tell whether somebody can see all of it: its window is
-// open and not covered, and it is not scrolled out of it.
+// open, no other window lies over this place, and it is not scrolled out of it.
 @MainActor
 final class PlaceOnScreen {
     fileprivate weak var view: NSView?
@@ -188,7 +188,17 @@ final class PlaceOnScreen {
     var isSeen: Bool {
         guard let view, let window = view.window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
               window.occlusionState.contains(.visible), view.bounds.height > 0 else { return false }
-        return view.visibleRect.height >= view.bounds.height - 1
+        return view.visibleRect.height >= view.bounds.height - 1 && isOnTop(view, of: window)
+    }
+
+    // macOS counts a window as visible while any part of it is.
+    private func isOnTop(_ view: NSView, of window: NSWindow) -> Bool {
+        let place = window.convertToScreen(view.convert(view.bounds, to: nil)).insetBy(dx: 1, dy: 1)
+        return stride(from: place.minX, through: place.maxX, by: 40).allSatisfy { x in
+            [place.minY, place.midY, place.maxY].allSatisfy { y in
+                NSWindow.windowNumber(at: NSPoint(x: x, y: y), belowWindowWithWindowNumber: 0) == window.windowNumber
+            }
+        }
     }
 
     struct Marker: NSViewRepresentable {
