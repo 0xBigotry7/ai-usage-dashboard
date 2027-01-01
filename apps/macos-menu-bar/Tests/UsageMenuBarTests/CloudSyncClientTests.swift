@@ -465,6 +465,29 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertNil(client.errorMessage)
     }
 
+    func testALateAnswerDoesNotBringASignedOutAccountBack() async {
+        let calls = CallRecorder()
+        @Sendable func wait(for call: String) async {
+            while !calls.values.contains(call) { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        let client = CloudSyncClient(isDemo: false) { request in
+            let path = request.url!.path
+            calls.record(path)
+            if path.hasSuffix("/refresh") { await wait(for: "signed out") }
+            let body = path.hasSuffix("/refresh") ? #"{"ok":true,"status":{"connected":true,"handle":"A"}}"#
+                : path.hasSuffix("/disconnect") ? #"{"ok":true}"# : #"{"connected":true,"handle":"A"}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.refreshStatus()
+        XCTAssertTrue(client.status.connected)
+        let look = Task { await client.catchUp() }
+        await wait(for: "/api/cloud-sync/refresh")
+        await client.disconnect()
+        calls.record("signed out")
+        await look.value
+        XCTAssertFalse(client.status.connected)
+    }
+
     func testThePageFollowsALongUploadAndNoticesItsEnd() async {
         let calls = CallRecorder()
         let client = client(calls) { _, _ in

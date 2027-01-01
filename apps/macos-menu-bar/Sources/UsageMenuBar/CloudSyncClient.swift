@@ -718,8 +718,10 @@ final class CloudSyncClient: ObservableObject {
     // at all while sync is paused.
     func catchUp() async {
         struct Answer: Decodable { let status: CloudSyncStatus? }
-        guard !isDemo, let (data, http) = try? await perform(method: "POST", path: "/api/cloud-sync/refresh", body: [String: String]())
-        else { return }
+        let signedIn = status.connected
+        guard !isDemo, let (data, http) = try? await perform(method: "POST", path: "/api/cloud-sync/refresh", body: [String: String]()),
+              // Signed out here in the meantime: the answer is about before.
+              status.connected || !signedIn else { return }
         // This Mac was removed on another one: say so at the first look.
         if http.statusCode == 401, !isMutating { return await refreshStatus() }
         guard http.statusCode == 200, let fresh = (try? JSONDecoder().decode(Answer.self, from: data))?.status,
