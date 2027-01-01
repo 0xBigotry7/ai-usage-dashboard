@@ -96,6 +96,7 @@
     "collector/league/world-view.mjs",
     "collector/league/zcode.mjs",
     "collector/league/world.mjs",
+    "collector/local-key.mjs",
     "collector/local-token-logs.mjs",
     "collector/log-cache.mjs",
     "collector/muse-form.mjs",

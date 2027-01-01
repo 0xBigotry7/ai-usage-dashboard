@@ -425,7 +425,7 @@ export function buildExportBundle({
   };
 }
 
-async function writeAtomicText(filePath, content) {
+export async function writeAtomicText(filePath, content) {
   const tmp = `${filePath}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, content, { encoding: "utf8", mode: 0o600, flag: "wx", flush: true });

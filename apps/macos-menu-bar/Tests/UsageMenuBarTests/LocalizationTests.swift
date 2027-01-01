@@ -246,6 +246,8 @@ final class LocalizationTests: XCTestCase {
             "Free weekly remaining must be a percentage from 0 to 100.",
             "The weekly reset must be between now and 8 days from now.",
             "Referral token balance must be a whole number, without separators.",
+            // Only for an app from before this sentence, which shows it in English.
+            "This app is older than the local collector. Update the app, then try again.",
         ]
         var texts: Set<String> = []
         for folder in [collector, collector.appendingPathComponent("providers")] {

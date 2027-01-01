@@ -381,6 +381,8 @@ uninstall() {
     rm -rf "$private_node"
     say "Removed the private Node.js in $private_node."
   fi
+  # Not a setting. A collector that is still used makes itself a new one.
+  rm -f "$data"/local-key* 2>/dev/null || true
   if [ "$purge" = "yes" ]; then
     rm -rf "$data" "$home/Library/Logs/AIUsageDashboard"
     # The app's own preferences, unless a test moved the home folder.

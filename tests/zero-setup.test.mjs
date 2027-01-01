@@ -17,6 +17,7 @@ import { collectGrokUsage } from "../collector/providers/grok.mjs";
 import { collectKimiUsage } from "../collector/providers/kimi.mjs";
 import { findTools, wasDiscovered, withDiscovered } from "../collector/discovery.mjs";
 import { describeSources } from "../collector/source-inventory.mjs";
+import { signed } from "./signed.mjs";
 
 const skip = process.platform === "win32";
 const server = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
@@ -226,7 +227,8 @@ test("a default installation never starts claude and sends nothing to Anthropic"
         USAGE_HUB_DESKTOP: "1", NODE_OPTIONS: `--import=${watcher}` };
       const run = await start(t, HOME, env);
       await run.until(cards => cards.some(card => card.id === "codex" && ringed(card)) && !cards.some(card => card.state === "waiting"));
-      const post = (path, body) => fetch(`http://127.0.0.1:${run.port}${path}`, { method: "POST", body: body && JSON.stringify(body) });
+      const post = async (path, body) => fetch(`http://127.0.0.1:${run.port}${path}`, { method: "POST",
+        headers: await signed(HOME, path, body && JSON.stringify(body)), body: body && JSON.stringify(body) });
       const { claudeLines } = await run.ask("/api/sources");
       await post("/api/refresh");
       // This computer may have an organization's rules; then no line is added.

@@ -14,6 +14,7 @@ import { API, currentAddress } from './league/addresses.mjs';
 import { combineReportRows } from './league/combined.mjs';
 import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.mjs';
 import { day, firstSyncSources, isPart, laterNames, modelBucket, partMark, periods as leaguePeriods, sources } from './league/stats.mjs';
+import { keyRefusal } from './local-key.mjs';
 import { withoutLocalDetails } from './outbound-snapshot.mjs';
 import { isNewer, ownReading, samePlan, syncedReading } from './same-plan.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
@@ -73,7 +74,7 @@ const EMAIL_DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const EMAIL_TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
 const EMAIL_OTP_CODE_RE = /^\d{6}$/;
 
-const ROUTE_METHODS = {
+export const ROUTE_METHODS = {
   '/api/cloud-sync/status': 'GET, HEAD',
   '/api/cloud-sync/providers': 'GET, HEAD',
   '/api/cloud-sync/merged': 'GET, HEAD',
@@ -2491,7 +2492,7 @@ function sendJson(res, status, payload, origin = '', allowedOrigins = null, extr
   res.end(JSON.stringify(payload));
 }
 
-async function readLocalJsonBody(req, maxBytes = MAX_LOCAL_BODY_BYTES) {
+async function readLocalBody(req, maxBytes = MAX_LOCAL_BODY_BYTES) {
   const declared = req.headers?.['content-length'];
   if (declared !== undefined) {
     const length = Number(declared);
@@ -2509,9 +2510,13 @@ async function readLocalJsonBody(req, maxBytes = MAX_LOCAL_BODY_BYTES) {
     }
     chunks.push(buf);
   }
-  if (total === 0) return {};
+  return Buffer.concat(chunks);
+}
+
+function parseLocalJson(bytes) {
+  if (!bytes.length) return {};
   try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const parsed = JSON.parse(bytes.toString('utf8'));
     if (!isPlainObject(parsed)) {
       throw new CloudSyncError('JSON body must be an object', 400, 'invalid_json');
     }
@@ -2636,6 +2641,14 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
       : getDefaultClient(env));
 
   try {
+    // A page in the browser is kept out by now, another program is not.
+    const bytes = method === 'GET' ? null : await readLocalBody(req);
+    const refused = bytes && await keyRefusal(req, bytes, env);
+    if (refused) {
+      sendJson(res, refused.status, { error: refused.code, message: refused.message }, origin, allowedOrigins);
+      return true;
+    }
+
     if (method === 'GET' && pathname === '/api/cloud-sync/status') {
       const status = await client.getStatus();
       if (req.method === 'HEAD') {
@@ -2720,7 +2733,7 @@ export async function handleCloudSyncRequest(req, res, ctx = {}) {
       return true;
     }
 
-    const body = await readLocalJsonBody(req);
+    const body = parseLocalJson(bytes);
 
     if (pathname === '/api/cloud-sync/oauth/start') {
       const result = await client.startOAuth({

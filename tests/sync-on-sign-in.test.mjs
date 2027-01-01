@@ -14,6 +14,7 @@ import { retainHistory } from '../collector/league/history.mjs';
 import { buildOutboundInspection } from '../collector/outbound-inspector.mjs';
 import { pageLanguage } from '../collector/sign-in-page.mjs';
 import { createWorkerFetchHarness, mockIdentity, serveWorker } from './cloud-service.mjs';
+import { signed } from './signed.mjs';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -653,12 +654,15 @@ test('Removing does not wait for a running upload, which cannot bring the comput
 
 test('The local route for removing has the guards of its neighbours', async t => {
   const { harness, a, b, id } = await three(t, 'RouteGuards');
-  const server = createServer((req, res) => handleCloudSyncRequest(req, res, { client: a.client, allowedOrigins: new Set(['http://127.0.0.1:3000']) }));
+  const env = { HOME: join(a.file, '../..') };
+  const server = createServer((req, res) => handleCloudSyncRequest(req, res, { env, client: a.client, allowedOrigins: new Set(['http://127.0.0.1:3000']) }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}/api/cloud-sync/devices/remove`;
   const deviceId = await id(b);
-  const send = (headers, init = {}) => fetch(url, { method: 'POST', headers, body: JSON.stringify({ deviceId }), ...init });
+  const body = JSON.stringify({ deviceId });
+  const send = async (headers, init = {}) => fetch(url, { method: 'POST',
+    headers: { ...await signed(env.HOME, '/api/cloud-sync/devices/remove', body), ...headers }, body, ...init });
   const before = harness.requests.length;
   assert.equal((await send({})).status, 403, 'neither the header nor the same origin');
   assert.equal((await send({ origin: 'https://example.org', 'x-usage-hub-local': 'sync' })).status, 403);
@@ -963,13 +967,16 @@ async function browse(start, service) {
 }
 
 async function loopback(t, client, ctx = {}) {
-  const server = createServer((req, res) => handleCloudSyncRequest(req, res, { client, ...ctx }));
+  const env = { HOME: join(client.stateFile, '../..') };
+  const server = createServer((req, res) => handleCloudSyncRequest(req, res, { env, client, ...ctx }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const base = `http://127.0.0.1:${server.address().port}`;
   const post = async (path, body = {}) => {
     const answer = await fetch(`${base}/api/cloud-sync/${path}`, { method: 'POST',
-      headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json',
+        ...await signed(env.HOME, `/api/cloud-sync/${path}`, JSON.stringify(body)) },
+      body: JSON.stringify(body) });
     return { status: answer.status, json: await answer.json() };
   };
   return { base, post };
@@ -1177,7 +1184,8 @@ async function machines(t, id) {
     const base = `http://127.0.0.1:${port}`;
     const get = async path => (await fetch(base + path)).json();
     const post = async (path, body = {}) => (await fetch(base + path, { method: 'POST',
-      headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+      headers: { 'x-usage-hub-local': 'sync', 'content-type': 'application/json', ...await signed(own, path, JSON.stringify(body)) },
+      body: JSON.stringify(body) })).json();
     await until(() => get('/api/usage').then(r => r.generatedAt && r, () => null), `${name} starts`);
     const cards = async () => (await get('/api/usage')).providers;
     const circles = () => fetch(base + '/league/overview', { method: 'POST', headers: { origin: base, 'x-league-local': 'scan' } });

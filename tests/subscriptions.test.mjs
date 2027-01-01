@@ -14,6 +14,7 @@ import {
   OFFICIAL_PLAN_PRESETS,
   inferSubscriptionsFromProviders,
 } from "../collector/subscriptions.mjs";
+import { signed } from "./signed.mjs";
 
 const serverPath = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
 
@@ -76,7 +77,9 @@ async function startCollector(t, { env = {}, setupHome = null } = {}) {
       req.end(body);
     });
 
-  return { ask, child, home, port };
+  // As the app asks. What only reads does not look at the signature.
+  const askSigned = async (path, init = {}) => ask(path, { ...init, headers: { ...await signed(home, path, init.body), ...init.headers } });
+  return { ask: askSigned, child, home, port };
 }
 
 describe("OFFICIAL_PLAN_PRESETS & catalog plan inference", () => {

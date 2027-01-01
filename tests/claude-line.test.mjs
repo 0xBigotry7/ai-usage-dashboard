@@ -12,6 +12,7 @@ import { claudeCards, claudeLine, claudeLineIsOn, claudeLines, turnOff, turnOn, 
 import { claudeLimitsFile, readClaudeQuota } from "../collector/claude-quota.mjs";
 import { CLAUDE_HANDS_OVER, CLAUDE_NO_LIMITS, CLAUDE_OLD_LIMITS, collectByMethod } from "../collector/collection-method.mjs";
 import { collectLocalProviders, providerAdapters } from "../collector/providers/index.mjs";
+import { signed } from "./signed.mjs";
 
 const skip = process.platform === "win32";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -893,7 +894,8 @@ test("the collector answers the app alone, and never writes on its own", { skip 
     assert.ok(tries < 200, "the collector did not start");
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  const post = (body, headers = {}) => fetch(`${url}/api/claude-line`, { method: "POST", body: JSON.stringify(body), headers });
+  const post = async (body, headers = {}) => fetch(`${url}/api/claude-line`, { method: "POST",
+    headers: { ...await signed(env.HOME, "/api/claude-line", JSON.stringify(body)), ...headers }, body: JSON.stringify(body) });
   await fetch(`${url}/api/refresh`, { method: "POST" });
   const { claudeLines: lines } = await (await fetch(`${url}/api/sources`)).json();
   assert.ok(lines.claude, JSON.stringify(lines));

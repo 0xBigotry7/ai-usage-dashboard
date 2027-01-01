@@ -18,6 +18,7 @@ import { outboundSnapshot } from "../collector/outbound-snapshot.mjs";
 import { loadPrivateEnvironment } from "../collector/private-env.mjs";
 import { providerAdapters, providerCatalog } from "../collector/providers/index.mjs";
 import { describeSources } from "../collector/source-inventory.mjs";
+import { signed } from "./signed.mjs";
 
 const cliPath = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
 const serverPath = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
@@ -99,7 +100,9 @@ async function startCollector(t, { env = {}, setupHome = null } = {}) {
       req.end(body);
     });
 
-  return { ask, child, home, port };
+  // As the app asks. What only reads does not look at the signature.
+  const askSigned = async (path, init = {}) => ask(path, { ...init, headers: { ...await signed(home, path, init.body), ...init.headers } });
+  return { ask: askSigned, child, home, port };
 }
 
 test("provider catalog enables only sources with local evidence or configuration", async (t) => {

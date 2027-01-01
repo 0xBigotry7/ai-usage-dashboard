@@ -1369,7 +1369,7 @@ export function createFleetHubStore({
   };
 }
 
-function timingSafeTokenMatch(provided, expected) {
+export function timingSafeTokenMatch(provided, expected) {
   if (typeof provided !== "string" || typeof expected !== "string" || !expected) {
     return false;
   }

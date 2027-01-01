@@ -11,7 +11,7 @@ const MAX_ENTRY = 2 * MiB;
 const MAX_DECODED = 16 * MiB;
 const SAMPLE = 4096;
 export const digest = value => createHash("sha256").update(value).digest("hex");
-const owns = info => typeof process.getuid !== "function" || info.uid === process.getuid();
+export const owns = info => typeof process.getuid !== "function" || info.uid === process.getuid();
 
 // Device and inode detect replacements even when the file name and size
 // survive a rotation. Keep native timestamp precision through serialization.

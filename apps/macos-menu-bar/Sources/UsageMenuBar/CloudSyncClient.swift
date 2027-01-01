@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import IOKit
 
@@ -1234,6 +1235,7 @@ final class CloudSyncClient: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("sync", forHTTPHeaderField: "X-Usage-Hub-Local")
         request.httpBody = try JSONEncoder().encode(body)
+        request.sign()
         let (data, response) = try await fetch(request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, http)
@@ -1256,6 +1258,25 @@ final class CloudSyncClient: ObservableObject {
         guard let payload = try? JSONDecoder().decode(ErrorPayload.self, from: data) else { return nil }
         if let known = sentence(for: payload.problem) { return known }
         let raw = (payload.message ?? payload.error)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw?.isEmpty == false ? raw : nil
+        return raw.flatMap { $0.isEmpty ? nil : tr($0) }
+    }
+}
+
+// The collector changes the sync, the plan costs and Claude Code's settings only
+// for those who can read this file (local-key.mjs). Another user of this Mac and
+// a sandboxed app cannot.
+let localKeyFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".usage-hub/local-key")
+
+extension URLRequest {
+    // Comes last, as it covers the body. The key itself is not sent, because
+    // another program could have the collector's port and keep it. Where there is
+    // no key to read, the signature is a wrong one: without any, the collector
+    // takes this for an app that has to be updated.
+    mutating func sign(with file: URL = localKeyFile, at time: Date = Date()) {
+        let key = SymmetricKey(data: (try? Data(contentsOf: file)) ?? Data())
+        let seconds = Int(time.timeIntervalSince1970)
+        let signed = Data("\(seconds) \(httpMethod ?? "") \(url?.path ?? "")\n".utf8) + (httpBody ?? Data())
+        let code = HMAC<SHA256>.authenticationCode(for: signed, using: key).map { String(format: "%02x", $0) }.joined()
+        setValue("\(seconds).\(code)", forHTTPHeaderField: "X-Usage-Hub-Signature")
     }
 }

@@ -826,6 +826,65 @@ final class CloudSyncClientTests: XCTestCase {
         XCTAssertTrue(client.status.canUseSuggestedHandle)
     }
 
+    // Every program on this Mac can reach the collector, but only those of the
+    // same user can read its key. One that is on its port is not told the key.
+    func testAChangeIsSignedWithTheKeyOfTheCollector() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("local-key-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/cloud-sync/disconnect")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data(#"{"deleteCloudAccount":true}"#.utf8)
+        func signature() -> String? {
+            request.sign(with: file, at: Date(timeIntervalSince1970: 1_800_000_000.9))
+            return request.value(forHTTPHeaderField: "X-Usage-Hub-Signature")
+        }
+        // Where there is no key it is a wrong one. With none at all this would
+        // pass for an app that has to be updated.
+        let wrong = try XCTUnwrap(signature())
+        try Data().write(to: file)
+        XCTAssertEqual(signature(), wrong)
+        // Read again each time, as the collector may have made a new one. Its own
+        // test expects the same.
+        try String(repeating: "0123456789abcdef", count: 4).write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(signature(), "1800000000.1d2cfcf489aa7289284b6e795e51490571cbbbbed3ed740787bbfa827167dccb")
+    }
+
+    func testEveryChangeOfTheSyncIsSigned() async {
+        let sent = CallRecorder()
+        let client = CloudSyncClient(isDemo: false) { request in
+            sent.record("\(request.httpMethod ?? "GET") \(request.isSigned)")
+            let text = #"{"connected":true,"handle":"gary","deviceId":"a","devices":[]}"#
+            return (Data(text.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.refreshStatus()
+        XCTAssertEqual(sent.values, ["GET false"], "what only asks needs no key")
+        await client.syncNow()
+        await client.updatePreferences(autoSync: true)
+        await client.disconnect()
+        XCTAssertGreaterThan(sent.values.filter { $0 == "POST true" }.count, 2)
+        XCTAssertFalse(sent.values.contains("POST false"))
+    }
+
+    func testARefusedChangeSaysWhyInTheLanguageOfTheApp() async throws {
+        let defaults = UserDefaults.standard
+        let before = defaults.string(forKey: AppLanguage.preferenceKey)
+        defer { defaults.set(before, forKey: AppLanguage.preferenceKey) }
+        let words = "The local collector belongs to another user of this Mac or to another home folder. Nothing was changed. Quit BurnRings there, then try again."
+        let client = CloudSyncClient(isDemo: false) { request in
+            let refused = request.httpMethod == "POST"
+            let text = refused ? #"{"error":"local_key_wrong","message":"\#(words)"}"#
+                : #"{"connected":true,"handle":"gary","deviceId":"a","autoSync":true,"devices":[]}"#
+            return (Data(text.utf8), HTTPURLResponse(url: request.url!, statusCode: refused ? 403 : 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await client.refreshStatus()
+        for (language, shown) in [("en", words), ("fr", try XCTUnwrap(frenchWords[words]))] {
+            defaults.set(language, forKey: AppLanguage.preferenceKey)
+            await client.updatePreferences(autoSync: false)
+            XCTAssertEqual(client.errorMessage, shown)
+            XCTAssertTrue(client.status.autoSync, "the switch goes back")
+        }
+    }
+
     func testReplacingCloudTotalsShowsBothSidesFirstAndSendsWhatWasShown() async {
         let calls = CallRecorder()
         let client = CloudSyncClient(isDemo: false) { request in
@@ -882,4 +941,22 @@ private final class CallRecorder: @unchecked Sendable {
     private var entries: [String] = []
     var values: [String] { lock.withLock { entries } }
     func record(_ entry: String) { lock.withLock { entries.append(entry) } }
+}
+
+extension URLRequest {
+    // Whether the signature, by whatever key, belongs to what is sent in the end.
+    var isSigned: Bool {
+        guard let given = value(forHTTPHeaderField: "X-Usage-Hub-Signature"), let time = TimeInterval(given.prefix { $0 != "." }) else { return false }
+        var again = self
+        // A URLProtocol gets the body as a stream.
+        if let stream = httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var body = Data(), part = [UInt8](repeating: 0, count: 4_096)
+            while case let count = stream.read(&part, maxLength: part.count), count > 0 { body.append(part, count: count) }
+            again.httpBody = body
+        }
+        again.sign(at: Date(timeIntervalSince1970: time))
+        return again.value(forHTTPHeaderField: "X-Usage-Hub-Signature") == given
+    }
 }

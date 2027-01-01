@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import {
@@ -23,11 +24,19 @@ import { retainHistory } from '../collector/league/history.mjs';
 import { createHistoryStore } from '../collector/history.mjs';
 import { buildOutboundInspection } from '../collector/outbound-inspector.mjs';
 import { createWorkerFetchHarness } from './cloud-service.mjs';
+import { signed } from './signed.mjs';
 import worker from '../league/worker.mjs';
 
+// Every request here is signed like the app's. Others are in local-key.test.mjs.
 async function startLoopbackServer(t, ctxFactory) {
+  const HOME = await mkdtemp(join(tmpdir(), 'cloud-sync-key-'));
+  t.after(() => rm(HOME, { recursive: true, force: true }));
   const server = createServer(async (req, res) => {
-    const handled = await handleCloudSyncRequest(req, res, ctxFactory());
+    const { method, url, socket } = req;
+    const body = Buffer.concat(await req.toArray());
+    const headers = { ...req.headers, ...await signed(HOME, url, body) };
+    const asApp = Object.assign(Readable.from([body]), { method, url, socket, headers });
+    const handled = await handleCloudSyncRequest(asApp, res, { env: { HOME }, ...ctxFactory() });
     if (!handled) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ fallback: true, path: req.url }));

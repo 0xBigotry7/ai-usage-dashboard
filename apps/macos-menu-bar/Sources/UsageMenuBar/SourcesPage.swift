@@ -144,6 +144,8 @@ final class SourcesModel: ObservableObject {
         let played = !on && demoClaudeLine == "changed" ? ClaudeLine(state: "changed", message: changed)
             : ClaudeLine(state: on ? "on" : "off", own: claudeLines[card]?.own, heard: on ? false : nil)
         guard let line = await askForClaudeLine(["card": card, "on": on], demo: played) else { return tr("Connection error") }
+        // Without the right key nothing changed, neither the line nor its note.
+        if line.state == "refused" { return line.message.map(trCollectorMessage) }
         // Undone where it was of no use, it is not offered again.
         claudeLines[card] = line.canTurnOn && claudeLines[card]?.idle != nil ? nil : line
         // Pressed, it needs no note; a refused Undo leaves the note as it is.
@@ -158,8 +160,9 @@ final class SourcesModel: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 20
         request.httpBody = try? JSONSerialization.data(withJSONObject: wanted)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        request.sign()
+        // Refused for want of the right key, the answer has a state as well.
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
         return try? JSONDecoder().decode(ClaudeLine.self, from: data)
     }
 
