@@ -377,6 +377,14 @@ enum CollectorRead {
             await read(.startupProgress)
         }
     }
+
+    // How long until an extra read, if one is due before the minute timer's.
+    // A first reading on its way, or a tool signed in to while the window had
+    // none, should be seen when the collector has it, not up to a minute later.
+    static func soon(after providers: [UsageProvider]) -> Duration? {
+        providers.contains { $0.state == "ready" } && !providers.contains { $0.state == "waiting" }
+            ? nil : .seconds(5)
+    }
 }
 
 // The app's single source of truth: polls the local collector, holds the
@@ -399,7 +407,10 @@ final class UsageStore: ObservableObject {
     @Published var notificationThreshold = 80
     @Published var notificationMessage: String?
     @Published var notificationNeedsSystemSettings = false
-    @Published var collectorFailure: CollectorFailure?
+    @Published var collectorFailure: CollectorFailure? {
+        didSet { if oldValue == nil, collectorFailure != nil { collectorFailedAt = Date() } }
+    }
+    private var collectorFailedAt: Date?
     // The switch at the bottom of the sidebar. Off stops the collector this
     // app started, not only the reads, and stays off across launches. One
     // started another way, such as `npm run collector`, is left running.
@@ -422,6 +433,7 @@ final class UsageStore: ObservableObject {
     private var readingSnapshot = false
     private var wakeObserver: NSObjectProtocol?
     private var readsAfterWake: Task<Void, Never>?
+    private var soonRead: Task<Void, Never>?
     // The last good answer, kept on disk while collection is off so the
     // cards still have something to show after a relaunch.
     private var lastPayload: Data?
@@ -526,6 +538,10 @@ final class UsageStore: ObservableObject {
                 await self?.timedRefresh()
             }
         }
+        // The collector this app starts runs its rounds a minute apart too, from
+        // almost the same moment. Read after a round, not just before it, or
+        // everything would be seen a minute late.
+        refreshTimer?.fireDate = Date(timeIntervalSinceNow: 70)
         // Room for macOS to fire it together with other timers.
         refreshTimer?.tolerance = 6
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -572,6 +588,8 @@ final class UsageStore: ObservableObject {
         firstRound = nil
         readsAfterWake?.cancel()
         readsAfterWake = nil
+        soonRead?.cancel()
+        soonRead = nil
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -623,10 +641,12 @@ final class UsageStore: ObservableObject {
     }
 
     // A collector started again has no round yet; read it until it has, as
-    // at launch, so the cards don't wait for the minute's read.
+    // at launch, so the cards don't wait for the minute's read. It is known to
+    // be back only after a health check, when that round may be over already.
     func collectorCameBack() {
         guard !collectionStopped else { return }
-        waitForFirstRound(since: Date())
+        waitForFirstRound(since: collectorFailedAt ?? Date())
+        collectorFailedAt = nil
     }
 
     // The sidebar's switch. Off stops the collector and keeps the last
@@ -652,6 +672,8 @@ final class UsageStore: ObservableObject {
             firstRound = nil
             readsAfterWake?.cancel()
             readsAfterWake = nil
+            soonRead?.cancel()
+            soonRead = nil
             circleBackground.stop()
             collectionStopped = true
             awaitingCollector = false
@@ -687,6 +709,19 @@ final class UsageStore: ObservableObject {
     // changes), which also retries sources that were waiting on a sign-in.
     func refresh(collect: Bool = false) async {
         await readSnapshot(collect ? .manual : .scheduled)
+    }
+
+    private func readSoonIfNeeded() {
+        soonRead?.cancel()
+        soonRead = CollectorRead.soon(after: providers).map { pause in
+            Task { [weak self] in
+                try? await Task.sleep(for: pause)
+                guard !Task.isCancelled else { return }
+                // The read replaces this task; it must not cancel itself.
+                self?.soonRead = nil
+                await self?.readSnapshot(.startupProgress)
+            }
+        }
     }
 
     private func readSnapshot(_ kind: CollectorRead) async {
@@ -727,6 +762,7 @@ final class UsageStore: ObservableObject {
                 return
             }
             providers = payload.providers
+            readSoonIfNeeded()
             if kind.checksFeeds { ResetFeed.shared.refreshRecoveriesIfDue() }
             branding = payload.branding
             historyDays = payload.historyDays

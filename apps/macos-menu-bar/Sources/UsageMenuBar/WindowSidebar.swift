@@ -604,11 +604,12 @@ struct OverviewStatusStrip: View {
             cell(tr("Next weekly reset"), value: limit.provider.cardTitle,
                  caption: tr("in %@ · %@", localizedShortDuration(date.timeIntervalSince(now)), ringResetWhen(limit.ring) ?? "—"))
         } else {
-            cell(tr("Next weekly reset"), value: "—", caption: tr("No weekly reset scheduled"))
+            // Stopped, the limits are not looked at, so nothing is said about them.
+            cell(tr("Next weekly reset"), value: "—", caption: health.stopped ? nil : tr("No weekly reset scheduled"))
         }
         let alertLines = alerts.map { tr("%@ at %d%% used", "\($0.provider.cardTitle) \($0.caption)", Int($0.ring.usedPercent.rounded())) }
-        cell(tr("At the alert line"), value: alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
-             caption: alerts.isEmpty ? tr("Every plan has room") : nil, lines: alertLines)
+        cell(tr("At the alert line"), value: health.stopped ? "—" : alertPlans == 0 ? tr("None") : alertPlans == 1 ? tr("1 plan") : tr("%d plans", alertPlans), valueColor: alertPlans > 0 ? alertText : .primary,
+             caption: alerts.isEmpty && !health.stopped ? tr("Every plan has room") : nil, lines: alertLines)
             .help(alertLines.joined(separator: "\n"))
         if store.collectionStopped {
             cell(tr("Auto refresh"), value: tr("Off"), caption: tr("Resume collecting in Settings › Sources"))
