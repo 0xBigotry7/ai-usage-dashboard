@@ -2715,21 +2715,13 @@ struct OverviewValueStrip: View {
         return HStack(spacing: 6) {
             ZStack {
                 if !reduceMotion {
-                    // On the dot alone, and apart from the layout: an endless
-                    // animation around the strip's first layout also took hold
-                    // of that, and all below a wrapped strip kept moving.
-                    Circle()
-                        .fill(PageTint.payAsYouGo)
-                        .phaseAnimator([false, true]) { dot, wide in
-                            dot.scaleEffect(wide ? 1 : 7.0 / 12).opacity(wide ? 0.08 : 0.34)
-                        } animation: { _ in .easeInOut(duration: 1.6) }
+                    PulseHalo(color: PageTint.payAsYouGo, from: 7, to: 12)
                 }
                 Circle()
                     .fill(PageTint.payAsYouGo)
                     .frame(width: 6, height: 6)
             }
             .frame(width: 12, height: 12)
-            .geometryGroup()
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(formatted.headline)
