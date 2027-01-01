@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -53,8 +54,9 @@ const savedUsage = (now, extra = {}) => ({
 });
 
 // A Mac on which every tool was installed and signed in, before BurnRings.
-// With a gate, agy answers only once that file is there.
-async function furnished(HOME, { gate = null } = {}) {
+// With a gate, agy answers only once that file is there. `openCode` is the shell
+// script of an OpenCode program; without it there is only its saved key.
+async function furnished(HOME, { gate = null, openCode = null } = {}) {
   const now = Date.now();
   const calls = join(HOME, "calls");
   await put(join(HOME, ".claude.json"), {
@@ -67,6 +69,12 @@ async function furnished(HOME, { gate = null } = {}) {
   await put(join(HOME, ".kimi-code/credentials/kimi-code.json"),
     { access_token: SECRETS.kimi, refresh_token: SECRETS.kimiRefresh, expires_at: now / 1000 + 3600 });
   await put(join(HOME, ".local/share/opencode/auth.json"), { "opencode-go": { type: "api", key: SECRETS.go } });
+  if (openCode) await put(join(HOME, ".opencode/bin/opencode"), `#!/bin/sh
+echo "opencode $*" >> "${calls}"
+env >> "${calls}.env"
+[ "$1" = api ] || { echo "opencode v2.7.0"; exit; }
+${openCode}
+`, 0o755);
   await put(join(HOME, ".gemini/antigravity-cli/settings.json"), {});
   await put(join(HOME, ".local/bin/agy"), `#!/bin/sh
 echo "agy $*" >> "${calls}"
@@ -183,6 +191,58 @@ test("the first start on a furnished Mac shows a ring for every signed-in tool, 
   }
 });
 
+const inDays = days => Date.now() + days * 86_400_000;
+const reportsGoPlan = `echo '${JSON.stringify({ data: { go: {
+  rolling: { percent: 3, limited: false, resetsAt: inDays(0.1) }, weekly: { percent: 17, limited: false, resetsAt: inDays(3) },
+  monthly: { percent: 9, limited: false, resetsAt: inDays(20) } } } })}'`;
+const ASKED_OPENCODE = "opencode api --standalone GET /api/experimental/usage/limits";
+const openCodeCalls = async calls => (await readFile(calls, "utf8").catch(() => "")).match(/^opencode .*$/gm) ?? [];
+
+test("where OpenCode reports its Go plan, the key it saved is not sent", { skip }, async t => {
+  const HOME = await home(t);
+  const { calls } = await furnished(HOME, { openCode: reportsGoPlan });
+  const run = await start(t, HOME);
+  const { cards } = await run.until(list => EVERY_RING.every(id => list.some(card => card.id === id && ringed(card))));
+  const go = cards.find(card => card.id === "opencode-go");
+  assert.deepEqual([go.source, go.windows.find(({ id }) => id === "weekly").usedPercent], ["OpenCode sign-in", 17]);
+  await run.stop();
+  assert.deepEqual(await openCodeCalls(calls), [ASKED_OPENCODE]);
+  assert.ok(!(await run.requests()).some(({ to, sent }) => to.startsWith("opencode.ai") || sent.includes(SECRETS.go)));
+  assert.ok(!(await readFile(`${calls}.env`, "utf8")).includes(SECRETS.go));
+});
+
+test("the saved key stays here when Local Only is chosen while OpenCode is still answering", { skip }, async t => {
+  const HOME = await home(t);
+  const gate = join(HOME, "opencode-may-answer");
+  const { calls } = await furnished(HOME, { openCode: `while [ ! -e "${gate}" ]; do sleep 0.1; done\necho '{"data":null}'; echo done >> "${join(HOME, "answered")}"` });
+  const choose = (mode, vendors) => put(join(HOME, ".usage-hub/network-policy.json"), { version: 1, mode, vendors });
+  await choose("localAndFeeds", true);
+  const run = await start(t, HOME);
+  const others = EVERY_RING.filter(id => id !== "opencode-go");
+  await run.until(list => others.every(id => list.some(card => card.id === id && ringed(card))) &&
+    existsSync(calls) && readFileSync(calls, "utf8").includes(ASKED_OPENCODE));
+  await choose("localOnly", false);
+  await writeFile(gate, "");
+  await run.until(() => existsSync(join(HOME, "answered")));
+  await new Promise(resolve => setTimeout(resolve, 1_500));
+  assert.ok(!(await run.requests()).some(({ to }) => to.startsWith("opencode.ai")));
+});
+
+test("with discovery off a running collector starts no OpenCode, also when Sources is opened", { skip }, async t => {
+  for (const [off, started] of [["0", false], ["1", true]]) {
+    const HOME = await home(t);
+    const { calls } = await furnished(HOME, { openCode: reportsGoPlan });
+    const db = new DatabaseSync(join(HOME, ".local/share/opencode/opencode.db"));
+    db.exec("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT)");
+    db.close();
+    const run = await start(t, HOME, { USAGE_HUB_AUTO_DISCOVERY: off });
+    await run.until(cards => cards.some(card => card.id === "codex" && ringed(card)) && !cards.some(card => card.state === "waiting"));
+    await run.ask("/api/sources");
+    await run.stop();
+    assert.equal((await openCodeCalls(calls)).length > 0, started);
+  }
+});
+
 test("a slow tool shows that its first reading is on its way, without holding the others back", { skip }, async t => {
   const HOME = await home(t);
   const gate = join(HOME, "agy-may-answer");
@@ -211,7 +271,7 @@ test("a source that was switched off stays off, and Local Only looks for nothing
   ]) {
     await t.test(name, async t => {
       const HOME = await home(t);
-      const { calls } = await furnished(HOME);
+      const { calls } = await furnished(HOME, { openCode: reportsGoPlan });
       await setUp(HOME);
       const run = await start(t, HOME, env);
       // Claude's saved figures are on this disk, so its ring is there in every case.

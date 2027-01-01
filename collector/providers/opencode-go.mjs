@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { providerMonth } from "../billing-cycle.mjs";
-import { wasDiscovered } from "../discovery.mjs";
+import { discoveryEnabled, wasDiscovered } from "../discovery.mjs";
+import { networkPolicy } from "../network-policy.mjs";
 import {
   clampPercent,
   clientEnvironment,
@@ -28,6 +29,9 @@ const OPENCODE_GO = {
   authMessage:
     "OpenCode Go key was rejected by the usage endpoint. Check OPENCODE_GO_API_KEY, or create a new key in the OpenCode console.",
 };
+// For the key OpenCode saved, which nobody set here.
+const SAVED_KEY_REFUSED =
+  "OpenCode Go did not accept the key saved in OpenCode. Run opencode auth login, or add a Go key.";
 
 // Documented at https://opencode.ai/docs/go/ ("Usage endpoint"). The older
 // /zen/ path is what the Console Go page used before the docs were written;
@@ -106,10 +110,10 @@ export function normalizeOpenCodeGoUsage(
 const SIGN_IN_SOURCE = "OpenCode sign-in";
 
 // OpenCode 2 reports the limits of the account it is signed in to. It sends the
-// request itself and its key stays with it. With --standalone a private server
-// answers and ends with the command: no background service is started, and one
-// that is running is left alone. Resolves to undefined when this version has no
-// such request, and to null without a sign-in.
+// request itself and that sign-in stays with it. With --standalone a private
+// server answers and ends with the command: no background service is started, and
+// one that is running is left alone. Resolves to undefined when this version has
+// no such request, and to null without a sign-in.
 function askOpenCode(binary, env) {
   return runJsonRpcLineProcess(binary, ["api", "--standalone", "GET", "/api/experimental/usage/limits"], {
     env: clientEnvironment(env, ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]),
@@ -162,31 +166,49 @@ async function collectThroughOpenCode(binary, env, updatedAt) {
   }
 }
 
-// A key that was entered names the account. Without one, OpenCode's own sign-in does.
-export async function collectOpenCodeGoUsage(env = process.env) {
-  const binary = env.OPENCODE_GO_API_KEY?.trim() ? null : await findOpenCode(env);
-  return binary
-    ? collectThroughOpenCode(binary, env, new Date().toISOString())
-    : collectOpenCodeGoWithKey(env);
+// What OpenCode said last, per home. Where it can't report a plan, because of its
+// version or its account, it is not started again on every round. `again` asks all
+// the same. Once it has reported one, a failure is an outage of that plan.
+const ASK_AGAIN_MS = 15 * 60_000;
+const reports = new Map();
+
+async function openCodeReport(env, saved, now, again) {
+  const account = JSON.stringify([env.HOME, env.XDG_DATA_HOME]);
+  const before = reports.get(account);
+  if (before?.card && now < before.until && !again) return { card: before.card };
+  const binary = await findOpenCode(env);
+  if (!binary) return {};
+  const card = await collectThroughOpenCode(binary, env, new Date().toISOString());
+  const failed = card.state === "error";
+  const reported = card.state === "ready" || (failed && before && !before.card);
+  if (reported) reports.set(account, {});
+  // With nothing else to ask, a failure is tried again on the usual clock.
+  else if (!failed || saved) reports.set(account, { card, until: now + ASK_AGAIN_MS });
+  return { card, reported };
 }
 
-// For an OpenCode user who never asked for this card: it is there once OpenCode
-// has reported a Go plan. Until then nothing is said, not even about an outage,
-// and someone without the plan is not asked about on every round.
-const ASK_AGAIN_MS = 15 * 60_000;
-const detected = new Map();
+// The order: a key that was entered, as it names the account; then OpenCode's own
+// report; and the key OpenCode saved only where it can't report.
+async function readGoPlan(env, {
+  askOpenCode: mayAsk = true, again = false, now = Date.now(), wanted = () => true,
+} = {}) {
+  const saved = wasDiscovered(env, "OPENCODE_GO_API_KEY");
+  if (env.OPENCODE_GO_API_KEY?.trim() && !saved) return { card: await collectOpenCodeGoWithKey(env), known: true };
+  const { card, reported } = mayAsk && discoveryEnabled(env) ? await openCodeReport(env, saved, now, again) : {};
+  // The source or all queries can have been switched off while OpenCode answered.
+  if (saved && !reported && wanted() && networkPolicy().vendors) return { card: await collectOpenCodeGoWithKey(env), known: true };
+  return { card: card ?? await collectOpenCodeGoWithKey({ ...env, OPENCODE_GO_API_KEY: "" }), known: Boolean(reported) };
+}
 
-export async function collectDetectedOpenCodeGo(env = process.env, now = Date.now()) {
-  if (env.OPENCODE_GO_API_KEY?.trim()) return collectOpenCodeGoWithKey(env);
-  const account = JSON.stringify([env.HOME, env.XDG_DATA_HOME]);
-  const before = detected.get(account);
-  if (before?.none && now < before.until) return before.none;
-  const card = await collectOpenCodeGoUsage(env);
-  if (card.state === "ready") detected.set(account, {});
-  if (card.state === "ready" || (before && !before.none && card.state === "error")) return card;
-  const none = { ...card, [EMPTY_LOCAL_READING]: true };
-  if (card.state === "needs_configuration") detected.set(account, { none, until: now + ASK_AGAIN_MS });
-  return none;
+export async function collectOpenCodeGoUsage(env = process.env, options) {
+  return (await readGoPlan(env, options)).card;
+}
+
+// For an OpenCode user who never asked for this card: it is there once a Go plan
+// was found. Until then nothing is said, not even about an outage.
+export async function collectDetectedOpenCodeGo(env = process.env, options) {
+  const { card, known } = await readGoPlan(env, options);
+  return known ? card : { ...card, [EMPTY_LOCAL_READING]: true };
 }
 
 export async function collectOpenCodeGoWithKey(env = process.env) {
@@ -236,8 +258,9 @@ export async function collectOpenCodeGoWithKey(env = process.env) {
       if (error?.status !== 404) break;
     }
   }
+  const saved = wasDiscovered(env, "OPENCODE_GO_API_KEY");
   const card = providerError(
-    OPENCODE_GO,
+    saved ? { ...OPENCODE_GO, authMessage: SAVED_KEY_REFUSED } : OPENCODE_GO,
     lastError,
     "OpenCode Go usage endpoint",
     updatedAt,
@@ -246,7 +269,7 @@ export async function collectOpenCodeGoWithKey(env = process.env) {
     {
       ...card,
       // OpenCode keeps the key of a plan that has ended.
-      [LOOK_LESS_OFTEN]: card.state === "auth_error" && wasDiscovered(env, "OPENCODE_GO_API_KEY"),
+      [LOOK_LESS_OFTEN]: card.state === "auth_error" && saved,
     },
     lastError,
   );

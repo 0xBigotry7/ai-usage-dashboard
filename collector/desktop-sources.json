@@ -152,7 +152,7 @@
     "id": "opencode-go",
     "name": "OpenCode Go",
     "method": "OpenCode sign-in or API key",
-    "help": "OpenCode 2 reports the limits of the Go plan it is signed in to, and its key stays with it. Leave the key empty to use that sign-in. If you enter a key from the OpenCode console, that account is read instead.",
+    "help": "Leave the key empty and OpenCode 2 reports the limits of the account it is signed in to. That sign-in stays with it. Only if it cannot report a Go plan, the Go key saved in OpenCode is read here and sent to opencode.ai alone. If you enter a key from the OpenCode console, that account is read instead.",
     "fields": [
       {
         "key": "OPENCODE_GO_API_KEY",
