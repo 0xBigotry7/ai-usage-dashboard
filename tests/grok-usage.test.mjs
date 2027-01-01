@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -290,4 +290,58 @@ test("Counters saved before Grok models had names are not counted beside the nam
   await save([row("a", "other", 500), row("b", "other", 900), row("b", "glm-5", 1000)], 2);
   assert.deepEqual(await totals([row("a", "grok-4.7", 500), row("b", "grok-4.7", 100), row("b", "glm-5", 1000)]),
     { "a grok-4.7": 500, "b glm-5": 1000, "b other": 900 });
+});
+
+test("Grok Build 2.0 is asked through its usage command, per account", async (t) => {
+  const { HOME, env } = await fixture(t);
+  const binary = join(HOME, "grok"), asked = join(HOME, "asked");
+  // Initialize still works there, but the billing extension is gone.
+  const tool = (usage, { code = -32601, exit = 0 } = {}) => writeFile(binary, `#!/usr/bin/env node
+const args = process.argv.slice(2).join(" ");
+require("node:fs").appendFileSync(${JSON.stringify(asked)}, args + "\\n");
+if (args === "usage --json") {
+  ${usage}
+  process.exitCode = ${exit};
+} else require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id } = JSON.parse(line);
+  console.log(JSON.stringify(id === 1 ? { jsonrpc: "2.0", id, result: {} }
+    : { jsonrpc: "2.0", id, error: { code: ${code}, message: "Method not found" } }));
+});
+`, { mode: 0o755 });
+  const read = (home) => collectGrokUsage({
+    ...env, PATH: process.env.PATH, USAGE_HUB_GROK_BIN: binary, ...(home && { GROK_HOME: home }),
+  });
+  const print = (reply) => `console.log(JSON.stringify(${reply}, null, 2));`;
+  const reply = (fields = "") => `{ status: "ok", plan: "Sample", period: "weekly", usedPercent: 0,
+    resetsAt: "2099-01-07T00:00:00Z", partialFailure: null, ${fields} }`;
+
+  await tool(print(reply('usedPercent: process.env.GROK_HOME ? 41.96 : 0')));
+  const first = await read();
+  assert.equal(first.state, "ready");
+  assert.equal(first.plan, "Sample");
+  assert.deepEqual(
+    first.windows.map(({ id, usedPercent, durationSeconds, resetsAt }) => [id, usedPercent, durationSeconds, resetsAt]),
+    [["weekly", 0, 604_800, "2099-01-07T00:00:00.000Z"]],
+  );
+  assert.equal((await read(join(HOME, ".grok-work"))).windows[0].usedPercent, 42);
+  await tool(print(reply('period: "monthly"')));
+  assert.equal((await read()).windows[0].id, "monthly");
+
+  for (const [name, usage, options, state] of [
+    ["signed out", 'console.error("Error: Not signed in. Run grok login --device-code");', { exit: 1 }, "auth_error"],
+    ["another status", print(reply('status: "unavailable"')), {}, "error"],
+    ["no percentage", print(reply("usedPercent: undefined")), {}, "error"],
+    ["an unknown period", print(reply('period: "daily"')), {}, "error"],
+    ["no JSON", 'console.log("Usage: 4%");', {}, "error"],
+  ]) {
+    await tool(usage, options);
+    assert.equal((await read()).state, state, name);
+  }
+
+  // Any other refusal is the answer. An older version is not handed a command
+  // that it may not have.
+  await writeFile(asked, "");
+  await tool(print(reply()), { code: -32000 });
+  assert.equal((await read()).state, "error");
+  assert.equal(await readFile(asked, "utf8"), "agent stdio\n");
 });
