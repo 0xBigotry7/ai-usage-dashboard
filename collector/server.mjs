@@ -476,16 +476,20 @@ function formatAllDevicesPayload(multi, currency, rates) {
     // Some of these tokens have no public price: the value is a lower bound.
     unpriced,
   });
-  const detailedPeriod = ({ totalTokens, costUsd, grossCacheSavingsUsd, netCacheSavingsUsd, cacheHitRate, unpriced }) => ({
-    totalTokens,
-    apiEquivalentUsd: costUsd,
-    apiEquivalentDisplay: formatCurrency(costUsd, currency, rates),
-    grossCacheSavingsUsd: grossCacheSavingsUsd ?? 0,
-    netCacheSavingsUsd: netCacheSavingsUsd ?? 0,
-    netCacheSavingsDisplay: formatCurrency(netCacheSavingsUsd ?? 0, currency, rates),
-    cacheHitRate: cacheHitRate ?? null,
-    unpriced,
-  });
+  const detailedPeriod = ({ totalTokens, costUsd, grossCacheSavingsUsd, netCacheSavingsUsd, cacheHitRate, unpriced }) => {
+    // None of it has a known price: unknown, not zero.
+    const unknown = unpriced && !(costUsd > 0);
+    return {
+      totalTokens,
+      apiEquivalentUsd: costUsd,
+      apiEquivalentDisplay: unknown ? "—" : formatCurrency(costUsd, currency, rates),
+      grossCacheSavingsUsd: grossCacheSavingsUsd ?? 0,
+      netCacheSavingsUsd: netCacheSavingsUsd ?? 0,
+      netCacheSavingsDisplay: unknown ? "—" : formatCurrency(netCacheSavingsUsd ?? 0, currency, rates),
+      cacheHitRate: cacheHitRate ?? null,
+      unpriced,
+    };
+  };
   return {
     utcDate: summary.date,
     deviceCount: sync.devices.length,
@@ -569,16 +573,18 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
     entries: [...manualLedger.entries, ...inferredEntries],
   };
 
-  const formatPeriod = (period) => {
+  const formatPeriod = (period, models = period?.models) => {
+    // Tokens without a known price are not worth zero; their value is unknown.
+    const unknown = models?.length > 0 && models.every((model) => !model.resolved);
     const apiEquivalentUsd = period?.costUsd ?? 0;
     const grossCacheSavingsUsd = period?.grossCacheSavingsUsd ?? 0;
     const netCacheSavingsUsd = period?.netCacheSavingsUsd ?? 0;
     return {
       apiEquivalentUsd,
-      apiEquivalentDisplay: formatCurrency(apiEquivalentUsd, currency, fx.rates),
+      apiEquivalentDisplay: unknown ? "—" : formatCurrency(apiEquivalentUsd, currency, fx.rates),
       grossCacheSavingsUsd,
       netCacheSavingsUsd,
-      netCacheSavingsDisplay: formatCurrency(netCacheSavingsUsd, currency, fx.rates),
+      netCacheSavingsDisplay: unknown ? "—" : formatCurrency(netCacheSavingsUsd, currency, fx.rates),
       cacheHitRate: period?.cacheHitRate ?? null,
       totalTokens: period?.totalTokens ?? 0,
     };
@@ -598,8 +604,8 @@ async function buildCostResponse({ currencyParam, allowNetwork, nowMs }) {
     rate,
     ratesSource: fx.source,
     supportedCurrencies: [...SUPPORTED_CURRENCIES],
-    today: formatPeriod(cost.totals.today),
-    weekly: formatPeriod(cost.totals.weekly),
+    today: formatPeriod(cost.totals.today, cost.models.today),
+    weekly: formatPeriod(cost.totals.weekly, cost.models.weekly),
     providers: cost.providers.map((entry) => {
       const today = formatPeriod(entry.today);
       const weekly = formatPeriod(entry.weekly);
@@ -902,14 +908,16 @@ async function displaySnapshot(prefs = desktop) {
     };
   }
   if (!prefs) return snapshot;
+  // Taken together with the cards above: a source that answers while the other
+  // devices are read below is in neither, and its card would be gone.
+  const first = firstReadings(prefs);
   if (networkPolicy().cloud) {
     const local = fleetStore.withAgentQuotas(snapshot.providers, Date.now(), prefs);
     const providers = await cloudSync.withRemoteQuotas(local, Date.now(), prefs);
     if (networkPolicy().cloud) snapshot = { ...snapshot, providers };
   }
   // Last, so that a card still to come never stands in the way of a reading.
-  const awaited = firstRound ? firstReadings(prefs)
-    .filter(({ id }) => !snapshot.providers.some(card => splitAccountId(card.id).base === id)) : [];
+  const awaited = first.filter(({ id }) => !snapshot.providers.some(card => splitAccountId(card.id).base === id));
   return awaited.length ? { ...snapshot, providers: [...snapshot.providers, ...awaited] } : snapshot;
 }
 

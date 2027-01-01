@@ -1094,7 +1094,7 @@ async function machines(t, id) {
   const { home, harness } = await setup(t);
   const service = await serveWorker(t, harness);
   mockIdentity(t, { id, login: `person-${id}` });
-  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync', logs: hasLogs = true, grok = 0 } = {}) {
+  async function machine(name, used, total, resetsAt, { policy: first = 'cloudSync', logs: hasLogs = true, grok = 0, model = 'gpt-5.4' } = {}) {
     const own = join(home, name);
     const logs = join(own, '.codex', 'sessions');
     await mkdir(logs, { recursive: true });
@@ -1112,7 +1112,7 @@ async function machines(t, id) {
         last_token_usage: { input_tokens: tokens, cached_input_tokens: 0, output_tokens: 0, total_tokens: tokens } },
       rate_limits: { limit_id: 'codex', primary: { used_percent: percent, window_minutes: 10080, resets_at: resetsAt } } });
     if (hasLogs) await writeFile(log, line('session_meta', { id: `session-${name}`, cwd: '/synthetic/secret-project' }) +
-      line('turn_context', { model: 'gpt-5.4' }) + report(used, total));
+      line('turn_context', { model }) + report(used, total));
     if (grok) {
       const session = join(own, '.grok', 'sessions', '%2Fsynthetic%2Fsecret-project', `grok-${name}`);
       const usage = { inputTokens: grok, outputTokens: 0, cachedReadTokens: 0, cacheCreationTokens: 0, reasoningTokens: 0,
@@ -1151,6 +1151,22 @@ async function machines(t, id) {
 }
 // Never on a quarter of an hour: that could be the calendar's, not a plan's.
 const inThreeDays = () => Math.floor(Date.now() / 900_000) * 900 + 3 * 86400 + 17;
+
+test('Tokens without a known price show no amount for all computers together either', { timeout: 60_000 }, async t => {
+  const { machine, signIn } = await machines(t, 86);
+  const model = 'gpt-imaginary-99';
+  const a = await machine('a', 22, 12_000, inThreeDays(), { model });
+  const b = await machine('b', 84, 5_000, inThreeDays() + 3600, { model });
+  await signIn(a, 'MacBook Pro');
+  await until(async () => (await a.status()).mergedSummary?.totalTokens === 12_000, 'A uploads by itself');
+  await signIn(b, 'Mac mini');
+  await until(async () => (await b.status()).mergedSummary?.totalTokens === 17_000, 'B has the merged usage');
+  const { today, weekly } = (await b.get('/api/cost')).allDevices;
+  for (const period of [today, weekly]) {
+    assert.equal(period.totalTokens, 17_000);
+    assert.deepEqual([period.apiEquivalentDisplay, period.netCacheSavingsDisplay], ['—', '—']);
+  }
+});
 
 test('Two running collectors: browser sign-in on each shows merged usage and the other one’s ring', { timeout: 60_000 }, async t => {
   const { harness, service, machine, signIn } = await machines(t, 77);

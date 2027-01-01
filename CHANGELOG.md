@@ -27,6 +27,23 @@ the version links below resolve once their tags are pushed.
 - OpenCode installs, updates and starts nothing while it is asked for its limits.
   Its plugins and MCP servers from the settings were loaded for each question.
 
+- A tool signed in to while the window shows no ring gets its ring about a
+  minute later at most, not two. The Mac app now reads each round shortly after
+  the collector has finished it.
+- A Mac started without a network shows its rings within about a minute of
+  getting one. Before, the wait could grow to half an hour.
+- A source switched off in **Sources** keeps its line until the page is closed,
+  so the same switch turns it on again. While it is read, its card says so
+  instead of "Not set up".
+- "Collector is starting…" no longer comes back for a minute once Node.js was
+  installed or the collector was restarted.
+- A tool's card no longer goes missing, for up to a minute, when its first
+  reading arrives just as the window asks for the cards.
+- Tokens of a model without a known price show "—" as their API value and cache
+  savings, not $0.00.
+- While collection is paused, the overview no longer says that no reset is
+  scheduled and every plan has room.
+
 ## [1.5.1] - 2027-01-01
 
 ### Changed

@@ -238,6 +238,22 @@ final class WindowPagesTests: XCTestCase {
         XCTAssertTrue(CollectorRead.scheduled.checksFeeds)
     }
 
+    func testAWindowWithoutAReadingLooksAgainSoon() throws {
+        func cards(_ states: String...) throws -> [UsageProvider] {
+            let list = states.enumerated().map {
+                #"{"id":"s\#($0.offset)","name":"S","shortName":"S","accent":"fff","state":"\#($0.element)","updatedAt":"2030-01-01T00:00:00Z","windows":[]}"#
+            }.joined(separator: ",")
+            let data = Data(#"{"generatedAt":"2030-01-01T00:00:00Z","providers":[\#(list)]}"#.utf8)
+            return try JSONDecoder().decode(UsagePayload.self, from: data).providers
+        }
+        XCTAssertEqual(CollectorRead.soon(after: []), .seconds(5))
+        let signedOut = try cards("auth_error", "needs_configuration")
+        XCTAssertEqual(signedOut.count, 2)
+        XCTAssertEqual(CollectorRead.soon(after: signedOut), .seconds(5))
+        XCTAssertEqual(CollectorRead.soon(after: try cards("ready", "waiting")), .seconds(5))
+        XCTAssertNil(CollectorRead.soon(after: try cards("auth_error", "ready")))
+    }
+
     @MainActor
     func testStartupProgressStopsOnCancellationAndHasABoundedBudget() async {
         var elapsed = Duration.zero

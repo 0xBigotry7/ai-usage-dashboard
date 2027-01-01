@@ -413,6 +413,37 @@ test("private provider settings keep command and relay credentials scoped across
   assert.deepEqual(env, launch);
 });
 
+test("a day whose models have no known price shows no amount instead of zero", async (t) => {
+  const model = "claude-imaginary-99";
+  const { ask } = await startCollector(t, {
+    env: { USAGE_HUB_PROVIDERS: "claude" },
+    setupHome: async (home) => {
+      const folder = join(home, ".claude", "projects", "unpriced-demo");
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, "session.jsonl"), `${JSON.stringify({
+        type: "assistant",
+        timestamp: new Date().toISOString(),
+        sessionId: "unpriced-session",
+        requestId: "req-1",
+        message: {
+          id: "msg-1",
+          model,
+          usage: { input_tokens: 1_000, cache_read_input_tokens: 9_000, output_tokens: 500 },
+        },
+      })}\n`);
+    },
+  });
+  assert.equal((await ask("/api/refresh", { method: "POST" })).status, 200);
+  const cost = JSON.parse((await ask("/api/cost")).text);
+  assert.equal(cost.today.totalTokens, 10_500);
+  for (const period of [cost.today, cost.weekly, cost.providers[0].today]) {
+    assert.equal(period.apiEquivalentDisplay, "—");
+    assert.equal(period.netCacheSavingsDisplay, "—");
+    assert.equal(period.apiEquivalentUsd, 0);
+  }
+  assert.deepEqual(cost.providers[0].unpricedModels, [model]);
+});
+
 test("collector HTTP API serves /api/cost, /api/subscriptions, /api/export, and /api/fleet/*", async (t) => {
   const fleetSecret = "synthetic-fleet-bearer-token-wave2";
   const nowIso = new Date().toISOString();

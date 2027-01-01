@@ -258,6 +258,47 @@ test("a slow tool shows that its first reading is on its way, without holding th
   assert.ok(ringed(done.cards.find(card => card.id === "antigravity")));
 });
 
+test("a tool's card is never gone while its first reading arrives", { skip }, async t => {
+  const HOME = await home(t);
+  await furnished(HOME);
+  const run = await start(t, HOME);
+  // Fable is a part of Claude's answer, so it is not announced.
+  const tools = EVERY_RING.filter(id => id !== "claude-fable");
+  await run.until(list => tools.every(id => list.some(card => card.id === id)));
+  // Asked without a pause, some answers are put together just as a tool answers.
+  const gone = new Set();
+  let done = false;
+  await Promise.all(Array.from({ length: 12 }, async () => {
+    while (!done) {
+      const { providers } = await run.ask("/api/usage");
+      for (const id of tools) if (!providers.some(card => card.id === id)) gone.add(id);
+      done ||= tools.every(id => providers.some(card => card.id === id && ringed(card)));
+    }
+  }));
+  assert.deepEqual([...gone], []);
+});
+
+test("a slow tool switched on again shows that its reading is on its way", { skip }, async t => {
+  const HOME = await home(t);
+  const gate = join(HOME, "agy-may-answer");
+  await furnished(HOME, { gate });
+  const turn = mode => put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1, sources: { antigravity: { mode } } });
+  await turn("off");
+  const run = await start(t, HOME);
+  const others = EVERY_RING.filter(id => id !== "antigravity");
+  await run.until(list => others.every(id => list.some(card => card.id === id && ringed(card))));
+  assert.ok(!(await run.ask("/api/usage")).providers.some(card => card.id === "antigravity"));
+  await turn("auto");
+  // What the app does after a switch.
+  const refreshed = fetch(`http://127.0.0.1:${run.port}/api/refresh`, { method: "POST" });
+  const { cards } = await run.until(list => list.some(card => card.id === "antigravity"));
+  assert.equal(cards.find(card => card.id === "antigravity").state, "waiting");
+  // The answer to the app's own question says so too.
+  assert.equal((await (await refreshed).json()).providers.find(card => card.id === "antigravity")?.state, "waiting");
+  await writeFile(gate, "");
+  await run.until(list => list.some(card => card.id === "antigravity" && ringed(card)));
+});
+
 test("a source that was switched off stays off, and Local Only looks for nothing", { skip }, async t => {
   for (const [name, setUp, env] of [
     ["app switches", HOME => put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1,

@@ -45,7 +45,9 @@ after an HTTP 429, which asks for fewer requests), then a back-off that grows
 from 2 to 30 minutes. Through the first two failed
 rounds the last good reading stays up, keeps its original time, and says that
 it is retrying; the third replaces it with the error. One source failing or
-backing off never delays another.
+backing off never delays another. A failure without an answer is not waited out
+once the computer has joined another network: a Mac started before its Wi-Fi
+asks again in the next round.
 
 Sleep is not an outage. A Mac with its lid closed wakes for a few seconds every
 so often, long enough to send a request and too short to hear back.
