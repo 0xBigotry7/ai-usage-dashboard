@@ -1730,10 +1730,7 @@ struct PlanCostsSheet: View {
                 editingEntryID = nil
                 selectedProvider = normalizeLimitProvider(row.provider)
                 if let firstPreset = costModel.presets(for: selectedProvider).first {
-                    planLabel = firstPreset.label
-                    amountText = CostFormatting.formatEditableAmount(minor: firstPreset.amountMinor)
-                    selectedCurrency = firstPreset.currency
-                    selectedInterval = firstPreset.interval
+                    applyPreset(firstPreset)
                 } else {
                     planLabel = ""
                 }
