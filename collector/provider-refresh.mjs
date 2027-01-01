@@ -224,11 +224,16 @@ export function withRetryAfter(card, error) {
 }
 
 // The addresses this computer has on a network. Link-local ones come and go
-// without one.
+// without one. A hardened service or a container can be refused the list; no
+// change is seen there, and the usual clock decides.
 function currentNetwork() {
-  return Object.values(networkInterfaces()).flat()
-    .filter(({ internal, address }) => !internal && !address.startsWith("fe80:"))
-    .map(({ address }) => address).sort().join(" ");
+  try {
+    return Object.values(networkInterfaces()).flat()
+      .filter(({ internal, address }) => !internal && !address.startsWith("fe80:"))
+      .map(({ address }) => address).sort().join(" ");
+  } catch {
+    return "";
+  }
 }
 
 function waitFor(milliseconds) {

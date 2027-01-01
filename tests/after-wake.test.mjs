@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { getClaudeOAuthUsage, resetClaudeOAuthUsageCache } from "../collector/claude-oauth-usage.mjs";
@@ -95,6 +96,19 @@ test("a start without a network is made up for as soon as there is one", async (
   network = "192.0.2.7";
   assert.equal(await round(), "ready");
   assert.equal(adapter.calls, before + 1);
+});
+
+test("a computer that does not tell its addresses is read all the same", async (t) => {
+  const real = os.networkInterfaces;
+  os.networkInterfaces = () => { throw new Error("uv_interface_addresses returned Unknown system error 97"); };
+  syncBuiltinESMExports();
+  t.after(() => { os.networkInterfaces = real; syncBuiltinESMExports(); });
+  const mac = laptop();
+  const coordinator = coordinatorFor(mac);
+  const adapter = source(["error", "error", "ready"]);
+  assert.equal((await coordinator.collect([adapter]))[0].state, "error");
+  mac.awake(3 * MINUTE);
+  assert.equal((await coordinator.collect([adapter]))[0].state, "ready");
 });
 
 test("another network does not shorten a wait the vendor asked for", async (t) => {
