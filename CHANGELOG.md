@@ -22,15 +22,15 @@ the version links below resolve once their tags are pushed.
   codes can be sent with Cloudflare Email Service. Without them nothing changes.
 - Sync service: its pages tell Cloudflare not to add a statistics script. The
   pages had blocked it, so it never ran.
-- OpenCode Go: OpenCode's own report now comes before the Go key it saved. That
-  key is sent only where OpenCode can't report a plan. A key that was
-  entered still comes first. `USAGE_HUB_AUTO_DISCOVERY=0` and **OpenCode**
-  switched off keep its program from being started for this card too.
 - BurnRings has its own domain: `api.burnrings.com` for sign-in, sync and
   BurnBoard, `burnboard.burnrings.com` for invitations, `resets.burnrings.com`
   for the reset news. Who is signed in stays signed in, with the same entries
   and circles. Older versions, open invitations and a server of your own keep
   working. Where a firewall lists allowed hosts, add these.
+- OpenCode Go: OpenCode's own report now comes before the Go key it saved. That
+  key is sent only where OpenCode can't report a plan. A key that was
+  entered still comes first. `USAGE_HUB_AUTO_DISCOVERY=0` and **OpenCode**
+  switched off keep its program from being started for this card too.
 
 ### Fixed
 
