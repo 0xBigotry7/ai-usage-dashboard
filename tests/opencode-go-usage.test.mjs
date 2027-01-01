@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +7,8 @@ import test from "node:test";
 import { _clearCliLogParserCache } from "../collector/cli-log-parsers.mjs";
 import { createMonthReader } from "../collector/league/month.mjs";
 import { scan } from "../collector/league/route.mjs";
-import { collectLocalProviders, shownLocalProviders } from "../collector/providers/index.mjs";
+import { collectLocalProviders, isCollected, shownLocalProviders } from "../collector/providers/index.mjs";
+import { collectDetectedOpenCodeGo, collectOpenCodeGoUsage } from "../collector/providers/opencode-go.mjs";
 import { computePaybackSummary, toLocalCalendarDate } from "../collector/subscriptions.mjs";
 
 const MINUTE = 60_000;
@@ -204,4 +205,94 @@ test("other OpenCode use earlier in the month keeps its value while its card is 
   const together = (await readMonth([{ id: "opencode-go" }, { id: "opencode-local" }], {}, {}, now)).usageByProviderUsd;
   assert.deepEqual(together, { opencode: apart.opencode + apart["opencode-go"] });
   assert.deepEqual((await readMonth([go], setting("opencode-local", { mode: "off" }), {}, now)).usageByProviderUsd, {});
+});
+
+// A stand-in for OpenCode 2, which answers with `reply` or runs `script`.
+async function signedIn(t, replies = mixed) {
+  const made = await fixture(t, replies);
+  const { env } = made;
+  delete env.OPENCODE_GO_API_KEY;
+  const bin = join(env.HOME, ".opencode", "bin"), calls = join(env.HOME, "calls");
+  await mkdir(bin, { recursive: true });
+  await writeFile(calls, "");
+  env.PATH = "/usr/bin:/bin";
+  const answer = (reply, script = `console.log(${JSON.stringify(JSON.stringify(reply))});`) =>
+    writeFile(join(bin, "opencode"), `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(" ") + " " + (process.env.OPENCODE_GO_API_KEY ?? "") + "\\n");
+${script}
+`, { mode: 0o755 });
+  return { ...made, answer, asked: async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean) };
+}
+const meter = (percent, days, limited = false) => ({ percent, limited, resetsAt: Date.now() + days * DAY });
+const go = { rolling: meter(0, 0.1), weekly: meter(11, 2), monthly: meter(100, 20, true) };
+const plan = { location: {}, data: { workspace: { id: "synthetic" }, go, budgets: [] } };
+
+test("OpenCode's own sign-in is enough for the Go card, and its tokens follow", async (t) => {
+  const { env, read, answer, asked } = await signedIn(t);
+  await answer(plan);
+  const first = await read();
+  const card = first["opencode-go"];
+  assert.deepEqual(card.windows.map(({ id, usedPercent }) => [id, usedPercent]), [["five_hour", 0], ["weekly", 11], ["monthly", 100]]);
+  assert.equal(card.windows[1].resetsAt, new Date(go.weekly.resetsAt).toISOString());
+  assert.match(card.message, /Limit reached: Monthly/);
+  assert.equal(JSON.stringify(card).includes("synthetic"), false);
+  // Nothing is counted twice in either round.
+  assert.deepEqual([total(card), total(first["opencode-local"])], [0, 5000]);
+  const second = await read();
+  assert.deepEqual([total(second["opencode-go"]), total(second["opencode-local"])], [4800, 200]);
+  assert.deepEqual(await asked(), ["api --standalone GET /api/experimental/usage/limits "]);
+  assert.equal(isCollected("opencode-go", {}, env), true);
+});
+
+test("an OpenCode user without a Go plan gets no card and loses no tokens", async (t) => {
+  for (const [name, reply, script, message] of [
+    ["no plan", { data: { budgets: [] } }, undefined, /not signed in to an account with a Go plan/],
+    ["signed out", { data: null }, undefined, /not signed in to an account with a Go plan/],
+    ["an older version", null, 'console.error("HTTP 404 Not Found"); process.exitCode = 1;', /version cannot report/],
+  ]) {
+    const { env, read, answer, asked } = await signedIn(t);
+    await answer(reply, script);
+    for (const round of [1, 2]) {
+      const cards = await read();
+      assert.deepEqual([cards["opencode-go"], total(cards["opencode-local"])], [undefined, 5000], `${name}, round ${round}`);
+    }
+    // Not asked again for a while, unless the user switches the source on.
+    await collectDetectedOpenCodeGo(env);
+    assert.equal((await asked()).length, 1, name);
+    const chosen = (await read(setting("opencode-go", { mode: "on" })))["opencode-go"];
+    assert.equal(chosen.state, "needs_configuration", name);
+    assert.match(chosen.message, message);
+    await answer(plan);
+    assert.equal((await collectDetectedOpenCodeGo(env, Date.now() + 16 * MINUTE)).state, "ready", name);
+  }
+});
+
+test("an outage is only reported for a Go plan that was seen before", async (t) => {
+  const { env, answer } = await signedIn(t);
+  const outage = [null, 'console.error("HTTP 503 Service Unavailable"); process.exitCode = 1;'];
+  const hidden = (card) => Object.getOwnPropertySymbols(card).some(({ description }) => description === "emptyLocalReading");
+  await answer(...outage);
+  const unknown = await collectDetectedOpenCodeGo(env);
+  assert.deepEqual([unknown.state, unknown.retryable, hidden(unknown)], ["error", true, true]);
+  await answer(plan);
+  assert.equal(hidden(await collectDetectedOpenCodeGo(env)), false);
+  await answer(...outage);
+  const known = await collectDetectedOpenCodeGo(env);
+  assert.deepEqual([known.state, hidden(known)], ["error", false]);
+});
+
+test("OpenCode is not run when it is off, read from files alone, or a key was entered", async (t) => {
+  const { env, read, answer, asked } = await signedIn(t);
+  await answer(plan);
+  for (const desktop of [setting("opencode-local", { mode: "off" }), setting("opencode-local", { mode: "on", method: "passive" }),
+    setting("opencode-go", { mode: "off" })]) {
+    assert.equal((await read(desktop))["opencode-go"], undefined);
+    assert.equal(isCollected("opencode-go", desktop, env), false);
+  }
+  assert.equal((await read({}, { passiveOnly: true }))["opencode-go"], undefined);
+  assert.equal((await collectOpenCodeGoUsage({ ...env, ...KEY })).source, "OpenCode Go usage endpoint");
+  // A second account has no OpenCode sign-in of its own.
+  const second = await read(setting("opencode-go", { mode: "off", accounts: [{ key: "b2", values: {} }] }));
+  assert.notEqual(second["opencode-go--b2"]?.state, "ready");
+  assert.deepEqual(await asked(), []);
 });

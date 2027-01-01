@@ -386,8 +386,8 @@ directory. For example, if the logs are in `/path/to/profile/data/opencode`, run
 XDG_DATA_HOME=/path/to/profile/data burnrings collector
 ```
 
-This selects a single log directory. OpenCode Go subscription quotas have
-their own API configuration below.
+This selects a single log directory. OpenCode Go subscription quotas are
+[read separately](#documented-api-adapters).
 
 Each reply in these logs names the provider that served it. With **OpenCode**
 and **OpenCode Go** both on, replies the Go plan paid for are counted on the
@@ -427,10 +427,16 @@ what is saved, and `none` removes it.
   never resets is measured against everything the key has spent.
 - **DeepSeek API** reports the account balance. Its documented endpoint does
   not return a subscription quota window.
-- **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits
-  through its documented usage endpoint. The key comes from the OpenCode
-  console. Its tokens come from the [OpenCode logs](#opencode-local-logs) on
-  this machine.
+- **OpenCode Go** reports the subscription's 5-hour, weekly, and monthly limits.
+  OpenCode 2 reads them with its own sign-in, so the card appears by itself on
+  a machine where OpenCode is used and signed in to an account with the plan.
+  The collector runs `opencode api --standalone GET
+  /api/experimental/usage/limits` and never sees the key. Someone without the
+  plan gets no card and is asked about again every 15 minutes at most. With an
+  older OpenCode, or for another account, enter a key from the OpenCode
+  console: it is used with the documented usage endpoint, in place of the
+  sign-in. OpenCode is not run when its source is off or Passive. The plan's
+  tokens come from the [OpenCode logs](#opencode-local-logs) on this machine.
 - **GitHub Copilot** uses the user AI Credits billing endpoint. The fine-grained
   token needs only `Plan: read`. User-level billing covers a personally billed
   Copilot plan; organization-managed seats require an organization endpoint
@@ -656,7 +662,7 @@ and only credential-free normalized values are stored.
 | `OPENAI_ADMIN_KEY` | local collector | Optional OpenAI Organization Usage Admin key |
 | `OPENROUTER_API_KEY` | local collector | Optional OpenRouter key |
 | `DEEPSEEK_API_KEY` | local collector | Optional DeepSeek key |
-| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key |
+| `OPENCODE_GO_API_KEY` | local collector | Optional OpenCode Go key, used in place of OpenCode's own sign-in |
 | `GITHUB_COPILOT_USERNAME` | local collector | User whose personally billed AI Credits are queried |
 | `GITHUB_COPILOT_TOKEN` | local collector | Fine-grained token with `Plan: read` |
 | `GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT` | local collector | Optional local comparison limit |

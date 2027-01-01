@@ -269,7 +269,7 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 | **Grok Build** | `grok` CLI 或 [macOS 版 Grok Bot 的周额度缓存](docs/configuration.md#passive-grok-bot) | 本地会话记录 | Grok CLI 或 Grok Bot |
 | **Antigravity** | `agy usage` 或通过 [AGY 状态栏](docs/configuration.md#passive-antigravity) 被动读取 Gemini 额度 | 本地会话日志 | Antigravity CLI |
 | **Kimi Code** | API Key 或未过期 CLI 会话 | 本地日志；可选配额换算 | 你的 Key（`0600` 文件） |
-| **OpenCode Go** | [文档化用量接口](https://opencode.ai/docs/console/go/) | [本地 OpenCode 日志中的 Go 套餐用量](docs/configuration.md#opencode-local-logs) | 你的 Key（`0600` 文件） |
+| **OpenCode Go** | OpenCode 自己的用量限额，或[文档化用量接口](https://opencode.ai/docs/console/go/) | [本地 OpenCode 日志中的 Go 套餐用量](docs/configuration.md#opencode-local-logs) | 由 OpenCode 管理，或你的 Key（`0600` 文件） |
 | **GitHub Copilot** | 文档化 AI Credits 计费接口 | 月度积分对比自设上限 | 细粒度 Token（仅 `Plan: read`） |
 | **OpenRouter** | 文档化 current-key 接口 | 花费、上限与重置周期 | 你的 Key（`0600` 文件） |
 | **DeepSeek API** | 文档化余额接口 | 仅显示余额，不虚构配额窗口 | 你的 Key（`0600` 文件） |

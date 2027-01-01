@@ -377,7 +377,7 @@ struct SourcesPage: View {
                 .padding(.bottom, 4)
             sourceGroup(commandLines, tr("Official command lines"), tr("Version checks require provider queries."))
             sourceGroup(logSources, tr("Local session logs"), tr("Token counts only"))
-            sourceGroup(keyed, tr("API keys"), tr("These services have no command line that reports usage."))
+            sourceGroup(keyed, tr("API keys"), tr("Read with a key. OpenCode Go can also use OpenCode's own sign-in."))
             manualGroup
             let idle = preferences.catalog.filter { !inUse($0) }
             let further = commandLines.filter { NewAccount.isPossible($0.id) && inUse($0) }
