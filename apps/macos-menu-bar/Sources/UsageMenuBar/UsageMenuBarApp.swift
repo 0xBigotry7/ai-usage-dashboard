@@ -1804,9 +1804,9 @@ private struct MenuBarPanel: View {
                 .task {
                     await costModel.refreshAll()
                 }
-                .task(id: currentPrivacyMode) {
+                .task(id: currentPrivacyMode == .cloudSync && !store.collectionStopped) {
                     // At launch the collector may not listen yet.
-                    while !isDemo, currentPrivacyMode == .cloudSync, !cloudSync.hasLoadedStatus, !Task.isCancelled {
+                    while !isDemo, currentPrivacyMode == .cloudSync, !store.collectionStopped, !cloudSync.hasLoadedStatus, !Task.isCancelled {
                         await cloudSync.refreshStatus()
                         if !cloudSync.hasLoadedStatus { try? await Task.sleep(for: .seconds(2)) }
                     }
