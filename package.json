@@ -65,6 +65,7 @@
     "collector/league/atlas/qr.vendor",
     "collector/league/atlas/start.mjs",
     "collector/league/atlas/words.mjs",
+    "collector/league/addresses.mjs",
     "collector/league/awards.mjs",
     "collector/league/card.mjs",
     "collector/league/challenge.mjs",
@@ -152,7 +153,7 @@
   "bugs": {
     "url": "https://github.com/0xBigotry7/burnrings/issues"
   },
-  "homepage": "https://github.com/0xBigotry7/burnrings#readme",
+  "homepage": "https://burnrings.com",
   "keywords": [
     "burnrings",
     "burnboard",

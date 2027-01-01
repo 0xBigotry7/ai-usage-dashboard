@@ -1,6 +1,6 @@
 # BurnRings · NextReset public feed
 
-The native Mac client reads [the public feed](https://ai-resets.sailinglabs.ai/v1/resets.json) only when the user turns on reset news and collection is running. Every installation requests the same URL. The Worker can see network metadata such as IP addresses. It stores no client records in its Durable Object. Only the Mac reads local recovery history or matches accounts.
+The native Mac client reads [the public feed](https://resets.burnrings.com/v1/resets.json) only when the user turns on reset news and collection is running. Every installation requests the same URL. The Worker can see network metadata such as IP addresses. It stores no client records in its Durable Object. Only the Mac reads local recovery history or matches accounts.
 
 ## Operation
 
@@ -9,8 +9,8 @@ Use Node's built-in test runner and Wrangler in this directory. The Worker deplo
 ```sh
 node --test *.test.mjs
 wrangler deploy --config wrangler.jsonc
-curl -i https://ai-resets.sailinglabs.ai/v1/resets.json
-curl -i https://ai-resets.sailinglabs.ai/healthz
+curl -i https://resets.burnrings.com/v1/resets.json
+curl -i https://resets.burnrings.com/healthz
 ```
 
 One named SQLite Durable Object holds the most recent source documents and a compact snapshot. The first request arms the alarm. During startup the feed may return 503 with Retry-After. The alarm runs independently of user traffic, polls SI Resets and Codex Reset every five minutes and both AI Resets files every fifteen minutes. Each source honors Retry-After independently. Edge copies last 60 seconds. A failed fetch retains the last valid source for up to two hours and marks it delayed. Documents over one day old and forecasts over twelve hours old are excluded. The feed refuses snapshots older than twenty minutes.

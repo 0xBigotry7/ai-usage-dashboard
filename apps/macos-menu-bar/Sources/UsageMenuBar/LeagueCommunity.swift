@@ -86,7 +86,7 @@ struct LeagueCommunity: View {
     @State private var status = ""
     @State private var job: Task<Void,Never>?
     @State private var confirmWithdrawal = false
-    private let endpoint = "https://league-api.sailinglabs.ai/v1/league"
+    private let endpoint = ServiceAddress.api + "/v1/league"
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
@@ -200,14 +200,13 @@ struct LeagueCommunity: View {
         }
     }
 
-    private let identityKey = "League.credential.v1.league-api.sailinglabs.ai"
-    private var credential: String? { UserDefaults.standard.string(forKey:identityKey) }
+    private var credential: String? { UserDefaults.standard.string(forKey:ServiceAddress.communityKey) }
     private var eligible: Bool { !partial && (1000...10_000_000_000_000).contains(tokens ?? 0) }
 
     private var participation: some View {
         VStack(alignment:.leading,spacing:7) {
             if eligible {
-                Text("league-api.sailinglabs.ai · " + period + " UTC · " +
+                Text(ServiceAddress.host(ServiceAddress.api) + " · " + period + " UTC · " +
                     tr("%@ tokens, rounded down to 1K. Overall only. A random local credential links entries. No model, account or device names. IP visible. Use only one client.", ((tokens ?? 0)/1000*1000).formatted(.number.locale(AppLanguage.current.locale))))
                     .foregroundStyle(.secondary)
             } else {
@@ -233,7 +232,7 @@ struct LeagueCommunity: View {
         if action == 1 {
             if key == nil {
                 key = (0..<32).map { _ in String(format:"%02x",UInt8.random(in:0...255)) }.joined()
-                UserDefaults.standard.set(key,forKey:identityKey)
+                UserDefaults.standard.set(key,forKey:ServiceAddress.communityKey)
             }
             request.httpMethod = "PUT"
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
@@ -244,6 +243,6 @@ struct LeagueCommunity: View {
         let data = try await LeagueTransport.send(request)
         let flags = try JSONDecoder().decode([String:Bool].self,from:data)
         guard flags[action == 1 ? "accepted" : "deleted"] == true else { throw URLError(.badServerResponse) }
-        if action == 2 { UserDefaults.standard.removeObject(forKey:identityKey) }
+        if action == 2 { UserDefaults.standard.removeObject(forKey:ServiceAddress.communityKey) }
     }
 }

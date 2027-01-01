@@ -1,8 +1,8 @@
 import { writeOn } from './language.mjs';
 import qr from './qr.vendor';
+import { API, INVITATIONS, invitationLink } from '../addresses.mjs';
 import { day, label } from '../stats.mjs';
 import { isLive, liveSender, overview, serialize } from './circle-live.mjs';
-const base='https://league-api.sailinglabs.ai';
 const storageKey='league/circles/v1';
 const random=bytes=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 const invitation=/^([a-f0-9]{32})\.([a-f0-9]{64})$/;
@@ -16,7 +16,7 @@ async function request(room,action,key,body,period,signal,current){
   if(!/^(open|[a-f0-9]{32})$/.test(room))throw Error('Invalid room');
   const headers=key?{Authorization:'Bearer '+key}:{};
   if(body)headers['Content-Type']='application/json';
-  const url=base+'/v1/circles/'+room+'/'+action+(period?'?'+new URLSearchParams({period}):'');
+  const url=API+'/v1/circles/'+room+'/'+action+(period?'?'+new URLSearchParams({period}):'');
   const policy=await network().catch(()=>{throw new Failure(action);});
   if((room==='open'&&!body&&!key?policy.feeds:policy.cloud)!==true)
     throw Object.assign(new Failure(action,403),{policy:true});
@@ -381,7 +381,7 @@ export function manage(api){
   function openJoinModal(){
     const p=modal(t('Invitation','邀请'));
     const link=field(p,t('Paste link or code','粘贴链接或邀请码'));
-    link.placeholder='https://league-api.sailinglabs.ai/join#...';
+    link.placeholder=INVITATIONS+'#...';
     const see=btn(p,t('Preview · send code only','预览 · 只发送邀请码'),null,'primary');
     run(see,p,async()=>{
       const parsed=invitation.exec(link.value.trim().split('#').at(-1).trim());
@@ -754,11 +754,12 @@ export function manage(api){
           if(latest){delete latest.inviteUrl;remember(id,latest);}
         };
         if(room.inviteUrl&&activeInvite>0){
+          const link=invitationLink(room.inviteUrl);
           const bar=div(control,'circle-invite-bar');
-          el(bar,'code',room.inviteUrl);
+          el(bar,'code',link);
           const copyBtn=btn(bar,t('Copy link','复制链接'));
-          run(copyBtn,control,async()=>{await navigator.clipboard.writeText(room.inviteUrl);copyBtn.textContent=t('Copied','已复制');});
-          btn(bar,t('Invite QR card','邀请二维码卡'),()=>card(info.title,room.inviteUrl));
+          run(copyBtn,control,async()=>{await navigator.clipboard.writeText(link);copyBtn.textContent=t('Copied','已复制');});
+          btn(bar,t('Invite QR card','邀请二维码卡'),()=>card(info.title,link));
         }
         const line=div(control,'tools');
         el(control,'small',t('Active invitation uses left · ','邀请剩余次数 · ')+activeInvite);
@@ -772,7 +773,7 @@ export function manage(api){
             if(!days.checkValidity()||!uses.checkValidity())throw Error(t('Use 1 to 30 days and 1 to 500 uses, in whole numbers.','天数须为 1–30，次数须为 1–500，且为整数。'));
             const code=random(32);
             await request(id,'invite',room.key,{code,days:+days.value,uses:+uses.value});
-            const url=base+'/join#'+id+'.'+code;
+            const url=INVITATIONS+'#'+id+'.'+code;
             remember(id,{...(load()[id]??room),inviteUrl:url});
             rooms=load();
             card(info.title,url);await open(id);

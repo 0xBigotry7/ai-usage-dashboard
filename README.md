@@ -43,6 +43,7 @@ npx burnrings@latest menubar
   </p>
 
   <p><sub>
+    <a href="https://burnrings.com">Website</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#the-macos-app">macOS App</a> ·
     <a href="#privacy--verifiable-trust">Privacy &amp; Trust</a> ·
@@ -256,7 +257,7 @@ BurnBoard reads selected local logs on open. With daily counters saved, the last
 - **Private rankings.** My usage, trial ranks and automatic circle scores include eligible synced sessions when available. Each circle with automatic updates receives exact deduplicated totals for today and this month in UTC, with no minimum usage. On Mac, keep the app running with **Cloud Sync** enabled. Existing memberships retain their settings. [Circle privacy and update timing](docs/league.md#circles-and-open-league)
 - **Achievements and cards.** Select any of the 37 badges to rotate its line art in 3D. Share cards use the same designs in three PNG formats and support [24 titles](docs/league.md#titles). Fully priced reports can include API-equivalent value and net cache savings. Fees and payback multiples stay private.
 - **Global board.** Opt in to download daily standings from **Tokscale**, **Viberank** and **clawdboard**. BurnBoard estimates your monthly percentile locally without sending these sites your usage.
-- **Cloud and community.** New sign-ins automatically sync daily Overview counters and remaining quotas. Existing sync preferences are preserved. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://league.sailinglabs.ai/) on that and later syncs.
+- **Cloud and community.** New sign-ins automatically sync daily Overview counters and remaining quotas. Existing sync preferences are preserved. Joining loads the community standings automatically. Enabling automatic publication starts a sync and can post rounded totals to [BurnBoard](https://burnboard.burnrings.com/) on that and later syncs.
 - **Seasons & Challenge Cards.** Daily and monthly seasons keep local rank history and Top 1% / 5% / 10% badges, with QR challenge cards friends can compare locally.
 
 Read [docs/league.md](docs/league.md) and [docs/cloud-sync.md](docs/cloud-sync.md) for architecture and privacy details.

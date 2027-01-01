@@ -1,3 +1,4 @@
+import { API } from './addresses.mjs';
 import { withLocalCodexProfiles } from '../codex-profiles.mjs';
 import { networkPolicy } from '../network-policy.mjs';
 import {
@@ -84,6 +85,7 @@ const assets = new Map([
   ...['index.html','start.mjs','atlas.mjs','circles.mjs','circle-live.mjs','circle-background.mjs','circle-background.html','language.mjs','words.mjs','atlas.css','qr.vendor','catalog.json','DATA-NOTICES.txt','QR-NOTICE.txt']
     .map(file=>['atlas/'+file,'atlas/'+file]),
   ['', 'index.html'],
+  ['addresses.mjs', 'addresses.mjs'],
   ['awards.mjs', 'awards.mjs'],
   ['install-qr.png','install-qr.png'],
   ['medals.mjs','medals.mjs'],
@@ -236,9 +238,9 @@ export async function serveLeague(req, res, url, { board = tokScale, get = fetch
   res.setHeader(
     'Content-Security-Policy',
     background
-      ? `default-src 'none'; script-src 'self'; connect-src 'self'${cloud ? ' https://league-api.sailinglabs.ai' : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+      ? `default-src 'none'; script-src 'self'; connect-src 'self'${cloud ? ` ${API}` : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
       : atlasPage
-      ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'${feeds ? ' https://league-api.sailinglabs.ai' : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
+      ? `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'${feeds ? ` ${API}` : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`
       : `frame-src 'self'; default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob: data:; connect-src 'self'${feeds ? ' https:' : ''}; frame-ancestors 'self' ${frameOrigins}; base-uri 'none'; form-action 'none'`,
   );
   // The error is named as the collector's other routes name theirs: "not_found".

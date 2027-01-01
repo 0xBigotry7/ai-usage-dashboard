@@ -619,7 +619,7 @@ test("burnrings inspect-outbound exposes help, human-readable audit output, and 
   );
   assert.match(textOut, /BurnRings — Outbound Data Inspector \(Dry-Run & Audit\)/);
   assert.match(textOut, /✓ 0 prompts\s+✓ 0 API keys\s+✓ 0 file paths\s+✓ 0 hostnames\s+✓ 0 raw session IDs/);
-  assert.match(textOut, /https:\/\/league-api\.sailinglabs\.ai\/v1\/sync\/push/);
+  assert.match(textOut, /https:\/\/api\.burnrings\.com\/v1\/sync\/push/);
   assert.match(textOut, /OFF \(nothing is sent; this is what signing in would send\)/);
   assert.match(textOut, /"dailyUsage": \[\]/);
 
@@ -638,7 +638,7 @@ test("burnrings inspect-outbound exposes help, human-readable audit output, and 
   assert.equal(parsed.audit.filePaths, 0);
   assert.equal(parsed.audit.hostnames, 0);
   assert.equal(parsed.audit.rawSessionIds, 0);
-  assert.equal(parsed.dryRunPayload.destination, "https://league-api.sailinglabs.ai/v1/sync/push");
+  assert.equal(parsed.dryRunPayload.destination, "https://api.burnrings.com/v1/sync/push");
   const deviceLabel = { darwin: "macOS Device", linux: "Linux Device", win32: "Windows Device" }[process.platform] ?? "My Device";
   assert.deepEqual(parsed.dryRunPayload.body, { dailyUsage: [], quotaHourly: [], deviceLabel });
   assert.deepEqual(parsed.recentUploads, []);

@@ -207,7 +207,7 @@ policy asks the same vendors. See [configuration](configuration.md).
   news. Other local programs can read this API under the same conditions as
   the other loopback routes.
 - **Reset news and forecasts** is off by default. While enabled and collecting,
-  the Mac requests `https://ai-resets.sailinglabs.ai/v1/resets.json` roughly
+  the Mac requests `https://resets.burnrings.com/v1/resets.json` roughly
   every five minutes. A failure can trigger a retry after one minute. The
   request uses a single public URL for all users. The service sees network
   metadata such as the IP address. The app sends no provider selection,
@@ -227,7 +227,7 @@ policy asks the same vendors. See [configuration](configuration.md).
   and its device list by handle. Neither request sends your local usage
   or credentials. A handle marked with **This is me** stays in
   `~/.usage-hub/league-tokscale.json` on this computer. Manual submissions and
-  account sync with automatic publication send scores to `league-api.sailinglabs.ai`.
+  account sync with automatic publication send scores to `api.burnrings.com`.
 - Creating or joining a private circle also enables automatic ranking with
   that service. Existing memberships require a separate choice. The service
   sees your IP, alias and a random key per circle. Automatic updates send only

@@ -43,6 +43,7 @@ npx burnrings@latest menubar
   </p>
 
   <p><sub>
+    <a href="https://burnrings.com">网站</a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="#macos-应用">macOS 应用</a> ·
     <a href="#隐私与可验证透明">隐私与透明</a> ·
@@ -256,7 +257,7 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
 - **我的用量、排行榜试排和自动圈内排名**都会合并已同步的有效会话。同一会话按 UTC 日、来源和模型取较大值。已开启自动更新的圈子接收 UTC 当天和当月的 Token 总数，无最低用量要求。Mac 端需开启「云端同步」并保持应用运行。已有圈子保留原设置。[圈子隐私与更新频率](docs/league.md#circles-and-open-league)
 - **成就与分享卡**使用同一套数学曲线图案。点开任意一枚[成就徽章](docs/images/zh-Hans/burnboard-achievements.png)，拖动即可旋转查看立体线稿。共 37 枚徽章，分享卡支持三种画幅及 [24 种称号](docs/league.md#titles)。计价完整时可选展示 API 等价金额与缓存净节省。月费和回本倍数不出现在卡上。
 - **国际总榜**经你同意后每天从 **Tokscale**、**Viberank**、**clawdboard** 下载公开排名，在本机估算你本月的百分位。无需向这三个网站发送你的用量。
-- **云同步和社区榜**可以分别开启。新设备登录后会自动同步总览里的每日统计和剩余额度，已有设备保留原有同步设置。选择加入社区榜后会自动加载榜单。开启自动上榜会立即同步，此次和后续同步都可能向 [BurnBoard](https://league.sailinglabs.ai/) 提交取整的 Token 总量。
+- **云同步和社区榜**可以分别开启。新设备登录后会自动同步总览里的每日统计和剩余额度，已有设备保留原有同步设置。选择加入社区榜后会自动加载榜单。开启自动上榜会立即同步，此次和后续同步都可能向 [BurnBoard](https://burnboard.burnrings.com/) 提交取整的 Token 总量。
 - **赛季与挑战卡**保留你每日和每月的本地排位记录与前 1% / 5% / 10% 徽章。挑战卡附带安装二维码，朋友可在本地直接对比。
 
 详见 [docs/league.md](docs/league.md) 与 [docs/cloud-sync.md](docs/cloud-sync.md)。

@@ -10,6 +10,7 @@ import { readDesktopPreferences, sourceConfiguration } from './desktop-preferenc
 import desktopSources from './desktop-sources.json' with { type: 'json' };
 import { withGauges } from './gauge.mjs';
 import { attachCloudUsage, cloudUsageRange } from './cloud-usage.mjs';
+import { API, currentAddress } from './league/addresses.mjs';
 import { combineReportRows } from './league/combined.mjs';
 import { enabledHistorySources, readPrimaryHistoryRows } from './league/history.mjs';
 import { day, firstSyncSources, modelBucket, periods as leaguePeriods, sources } from './league/stats.mjs';
@@ -18,7 +19,7 @@ import { isNewer, ownReading, samePlan, syncedReading } from './same-plan.mjs';
 import { durationToWindow, HUB_VERSION } from './shared.mjs';
 import { signInPage } from './sign-in-page.mjs';
 
-export const DEFAULT_CLOUD_SYNC_ORIGIN = 'https://league-api.sailinglabs.ai';
+export const DEFAULT_CLOUD_SYNC_ORIGIN = API;
 export const CLOUD_SYNC_CSRF_HEADER = 'x-usage-hub-local';
 export const CLOUD_SYNC_CSRF_VALUE = 'sync';
 
@@ -150,7 +151,7 @@ export function normalizeCloudSyncOrigin(raw, { env = process.env, allowLocalHtt
   if (parsed.protocol !== 'https:' && !(localHttpAllowed && parsed.protocol === 'http:' && isLoopback)) {
     throw new CloudSyncError('Cloud sync origin must use HTTPS', 400, 'invalid_origin');
   }
-  return parsed.origin;
+  return currentAddress(parsed.origin);
 }
 
 export function normalizeEmailAddress(raw) {
@@ -1029,7 +1030,7 @@ async function readStateFile(filePath, env) {
     return {
       ...base,
       enabled: raw.enabled === true,
-      origin: typeof raw.origin === 'string' ? raw.origin : base.origin,
+      origin: typeof raw.origin === 'string' ? currentAddress(raw.origin) : base.origin,
       accountId: typeof raw.accountId === 'string' ? raw.accountId : null,
       handle: typeof raw.handle === 'string' ? raw.handle : null,
       suggestedHandle:

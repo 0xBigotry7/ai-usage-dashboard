@@ -1,3 +1,4 @@
+import { API, currentAddress, storedAddress } from './addresses.mjs';
 import { challenge } from './challenge.mjs';
 import { setupTokscale } from './tokscale-view.mjs';
 import { achievementWords, awards, showAwards } from './awards.mjs';
@@ -131,7 +132,7 @@ let lastBrowse = 0, results = [];
 const mode = () => $('mode').checked ? 'join' : 'read';
 function restoreMode() {
   $('mode').checked = false;
-  try { $('mode').checked = localStorage.getItem('league/joined') === endpoint(); }
+  try { $('mode').checked = localStorage.getItem('league/joined') === storedAddress(endpoint()); }
   catch { /* Invalid server or private browsing. */ }
 }
 const community = new Set();
@@ -165,8 +166,8 @@ function offerWithdrawal() {
 $('mode').onchange = () => {
   try {
     if (mode() === 'join') {
-      localStorage.setItem('league/joined', endpoint());
-      localStorage.setItem('league/last', endpoint());
+      localStorage.setItem('league/joined', storedAddress(endpoint()));
+      localStorage.setItem('league/last', storedAddress(endpoint()));
     } else localStorage.removeItem('league/joined');
   } catch { /* Apply only in this session. */ }
   changeMode();
@@ -751,17 +752,18 @@ $('share').onclick = async () => {
 function endpoint() {
   const url = new URL($('server').value);
   if (url.protocol !== 'https:' || url.origin + '/' !== url.href) throw Error();
-  return url.origin;
+  return currentAddress(url.origin);
 }
+const credentialKey = (server) => 'league/v1/' + storedAddress(server);
 function credential(server, create = false) {
-  const key = 'league/v1/' + server;
+  const key = credentialKey(server);
   let token = localStorage.getItem(key);
   if (!token && create) {
     token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
       x.toString(16).padStart(2, '0'),
     ).join('');
     localStorage.setItem(key, token);
-    localStorage.setItem('league/last', server);
+    localStorage.setItem('league/last', storedAddress(server));
   }
   return token;
 }
@@ -838,7 +840,7 @@ function showBoard(result, tier) {
       ' · ' +
       t('Top #% · Community', '前 #% · 社区').replace('#', p.top);
     line(rank + (p.tied > 1 ? ' · ' + t('tied with #', '与 # 人并列').replace('#', p.tied - 1) : ''));
-    if (tier === 'Private' && endpoint() === 'https://league-api.sailinglabs.ai') {
+    if (tier === 'Private' && endpoint() === API) {
       challenge($('board'),{period:report.period,rank:p.place,size:result.size,tied:p.tied,local:false},t);
     }
   } else
@@ -953,7 +955,7 @@ $('erase').onclick = async () => {
   $('sheet').close();
   try {
     if (!(await request(server, 'DELETE')).deleted) throw Error();
-    localStorage.removeItem('league/v1/' + server);
+    localStorage.removeItem(credentialKey(server));
     localStorage.removeItem('league/last');
     offerWithdrawal();
     resetBoard();
@@ -967,7 +969,7 @@ $('erase').onclick = async () => {
   }
 };
 try {
-  $('server').value = localStorage.getItem('league/last') || 'https://league-api.sailinglabs.ai';
+  $('server').value = currentAddress(localStorage.getItem('league/last')) || API;
 } catch {
   /* private browsing */
 }

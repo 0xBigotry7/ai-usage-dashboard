@@ -114,7 +114,7 @@ OpenCode 照它们自家产品里的样子动，DeepSeek 的鲸鱼则是我们�
 侧栏里的**重置日历**（以及菜单栏弹窗顶部的日历按钮）按每周、每月与 5 小时分开展示额度刷新时间线，列出已连接账号的下次重置时刻，以及这台 Mac 近 30 天在本机历史中确认过的提前恢复与额度回充，离线即可使用。
 
 在「设置 › 同步与隐私」选用允许公共数据的网络模式，才会显示「联网功能 › 联网查看重置动态与预测」。
-开启后，采集期间约每 5 分钟请求一次 `https://ai-resets.sailinglabs.ai/v1/resets.json`。
+开启后，采集期间约每 5 分钟请求一次 `https://resets.burnrings.com/v1/resets.json`。
 服务端可见 IP 地址，不会收到账号、用量或凭据。日历会补充来自 SI Resets、AI Resets 与
 codex-reset.com 的核对公告，以及未来 24／48 小时的历史基线概率。账号自身的重置倒计时保持不变。
 详见[重置判断与预测口径](../../docs/architecture.md#account-resets-and-public-forecasts)和[公共重置服务说明](../../worker/resets/README.md)（英文）。

@@ -196,7 +196,7 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
             cliCommand: defaultCliCommand,
             cloudSync: OutboundCloudSyncInfo(
                 connected: false,
-                origin: "https://league-api.sailinglabs.ai",
+                origin: ServiceAddress.api,
                 handle: nil
             ),
             audit: OutboundPrivacyAudit(
@@ -209,7 +209,7 @@ struct OutboundInspectorSnapshot: Equatable, Sendable {
                 checkedBytes: bytes
             ),
             dryRunPayload: OutboundDryRunPayload(
-                destination: "https://league-api.sailinglabs.ai/v1/sync/push",
+                destination: ServiceAddress.api + "/v1/sync/push",
                 bytes: bytes,
                 dailyUsageCount: 2,
                 quotaHourlyCount: 2,

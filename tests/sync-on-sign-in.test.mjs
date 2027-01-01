@@ -979,7 +979,7 @@ test('The browser returns to the app by itself, for GitHub and Google, with no c
   const { harness, device } = await setup(t);
   const person = { id: 7, login: 'synthetic' };
   mockIdentity(t, person);
-  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const service = { origin: 'https://api.burnrings.com', fetch: harness.fetchImpl };
   for (const provider of ['github', 'google']) {
     const a = device(provider, 10, 1000);
     const { base, post } = await loopback(t, a.client);
@@ -1006,7 +1006,7 @@ test('The browser returns to the app by itself, for GitHub and Google, with no c
 test('Only the page this computer asked for can finish a sign-in', async t => {
   const { harness, clock, device } = await setup(t);
   mockIdentity(t, { id: 8, login: 'attacker' });
-  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const service = { origin: 'https://api.burnrings.com', fetch: harness.fetchImpl };
   const a = device('a', 10, 1000);
   const { base, post } = await loopback(t, a.client);
   const callback = `${base}/api/cloud-sync/oauth/callback`;
@@ -1067,7 +1067,7 @@ test('Only the page this computer asked for can finish a sign-in', async t => {
 test('Cancelling while the service is still answering signs nobody in and sends nothing', async t => {
   const { harness, device } = await setup(t);
   mockIdentity(t, { id: 6, login: 'cancelled' });
-  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const service = { origin: 'https://api.burnrings.com', fetch: harness.fetchImpl };
   const a = device('a', 10, 1000);
   await a.client.startAutoSync(a.ctx);
   const { post } = await loopback(t, a.client);
@@ -1086,7 +1086,7 @@ test('Cancelling while the service is still answering signs nobody in and sends 
 test('A service that shows a code still works: the pasted code signs in the same way', async t => {
   const { harness, device } = await setup(t);
   mockIdentity(t, { id: 9, login: 'paste' });
-  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const service = { origin: 'https://api.burnrings.com', fetch: harness.fetchImpl };
   const a = device('a', 10, 1000);
   const { githubStartUrl } = await a.client.getProviders();
   const { text } = await browse(githubStartUrl, service);
@@ -1099,7 +1099,7 @@ test('A service that shows a code still works: the pasted code signs in the same
 test('The page a browser ends on says when sync is still paused', async t => {
   const { harness, device } = await setup(t);
   mockIdentity(t, { id: 5, login: 'paused' });
-  const service = { origin: 'https://league-api.sailinglabs.ai', fetch: harness.fetchImpl };
+  const service = { origin: 'https://api.burnrings.com', fetch: harness.fetchImpl };
   const a = device('a', 10, 1000);
   const { base, post } = await loopback(t, a.client);
   const signIn = async () => browse((await post('oauth/start', { provider: 'github' })).json.url, service);

@@ -11,7 +11,7 @@ struct ResetFeedToggle: View {
                 )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .disabled(ProcessInfo.processInfo.arguments.contains("--demo"))
             }
-            Text(stopped ? tr("Collection stopped") : tr("Every 5 minutes, ai-resets.sailinglabs.ai receives a request from your IP. No accounts, usage or credentials are sent."))
+            Text(stopped ? tr("Collection stopped") : tr("Every 5 minutes, %@ receives a request from your IP. No accounts, usage or credentials are sent.", ServiceAddress.host(ServiceAddress.resets)))
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
