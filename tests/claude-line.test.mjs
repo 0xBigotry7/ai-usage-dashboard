@@ -593,12 +593,12 @@ test("each Claude account of this computer has a line of its own", { skip }, asy
   ] } } };
   assert.deepEqual(Object.keys(await claudeLines(desktop, env, free)), ["claude", "claude--w1"]);
   await turnOn(env, free);
-  await turnOn(claudeCards(desktop, env).get("claude--w1"), free);
+  await turnOn(claudeCards(desktop, env).get("claude--w1").env, free);
   await turnOff(env, free);
   assert.ok(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), "the other account still uses it");
   const lines = await claudeLines(desktop, env, free);
   assert.deepEqual(Object.values(lines).map(line => line.state), ["off", "on"]);
-  await turnOff(claudeCards(desktop, env).get("claude--w1"), free);
+  await turnOff(claudeCards(desktop, env).get("claude--w1").env, free);
   assert.equal(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), false);
 
   // Off, asked directly, set up by hand, or never used here: nothing to press.
@@ -632,6 +632,42 @@ test("accounts whose folders are named alike stay apart, and one folder is one h
   await turnOn(app, free);
   draw(await command(join(app.CLAUDE_CONFIG_DIR, "settings.json")), terminal, limit(7));
   assert.equal((await saved(app))?.rateLimits.five_hour.used_percentage, 7);
+});
+
+test("switched off here or asked directly, Claude can still be given its settings back", { skip }, async t => {
+  const { env } = await home(t);
+  const work = join(env.HOME, "work");
+  await mkdir(join(work, "projects"), { recursive: true });
+  const desktop = more => ({ sources: { claude: { mode: "on", values: { CLAUDE_CONFIG_DIR: work }, ...more } } });
+  await turnOn(claudeCards(desktop(), env).get("claude").env, free);
+  for (const more of [{ mode: "off" }, { method: "active" }]) {
+    const { claude } = await claudeLines(desktop(more), env, free);
+    assert.equal(claude?.state, "on", JSON.stringify(more));
+    assert.match(claude.idle, /not used/);
+    assert.equal(claudeCards(desktop(more), env).get("claude").used, false);
+  }
+  const { env: own } = claudeCards(desktop({ mode: "off" }), env).get("claude");
+  assert.equal((await turnOff(own, free)).state, "off");
+  assert.equal(await exists(join(work, "settings.json")), false);
+  assert.deepEqual(await claudeLines(desktop({ mode: "off" }), env, free), {}, "and nothing is offered");
+});
+
+test("switched on, it says so when Claude Code no longer runs status lines", { skip }, async t => {
+  const { env, settings } = await home(t);
+  await turnOn(env, free);
+  const on = await readFile(settings, "utf8");
+  assert.equal((await claudeLine(env, free)).idle, undefined);
+  await writeFile(settings, JSON.stringify({ ...JSON.parse(on), disableAllHooks: true }));
+  const off = await claudeLine(env, free);
+  assert.equal(off.state, "on");
+  assert.match(off.idle, /nothing arrives/);
+  assert.equal(await claudeLineIsOn(env, free), false, "the card does not promise it either");
+  await writeFile(settings, on);
+  const system = { folder: join(env.HOME, "company") };
+  await mkdir(system.folder);
+  await writeFile(join(system.folder, "managed-settings.json"), '{"allowManagedHooksOnly":true}');
+  assert.match((await claudeLine(env, { system })).idle, /nothing arrives/);
+  assert.deepEqual([(await turnOff(env, { system })).state, await exists(settings)], ["blocked", false], "Undo works all the same");
 });
 
 test("cut off in the middle, the settings are whole and the next press clears up", { skip }, async t => {
@@ -704,6 +740,9 @@ test("the collector answers the app alone, and never writes on its own", { skip 
   if (lines.claude.state !== "off") return;
   assert.deepEqual(await (await post({ card: "claude", on: true })).json(), { state: "on", own: false, heard: false });
   assert.match(await readFile(settings, "utf8"), /claude-statusline/);
+  // Claude switched off in the app: taken out, but not put in.
+  await writeFile(join(env.HOME, ".usage-hub/desktop-connections.json"), JSON.stringify({ version: 1, sources: { claude: { mode: "off" } } }));
+  assert.equal((await post({ card: "claude", on: true })).status, 400);
   assert.deepEqual(await (await post({ card: "claude", on: false })).json(), { state: "off", own: false });
   assert.equal(await readFile(settings, "utf8"), '{"a":1}');
 });
@@ -716,7 +755,8 @@ test("the command line says what it does, does it and undoes it", { skip }, asyn
   // This computer may have an organization's rules; then there is nothing to do.
   if (/organization/.test(text)) return;
   assert.equal(code, 0);
-  assert.match(text, /^Off\.[^]*adds one line[^]*No sign-in is read[^]*own status line stays/);
+  assert.match(text, /^Off\.[^]*adds one line[^]*No sign-in is read[^]*own status line shows the same/);
+  assert.doesNotMatch(text, /shortcuts/, "only where there was no line before");
   const on = cli(env, "on");
   assert.equal(on[0], 0);
   assert.match(on[1], /^On\.[^]*Nothing has arrived yet/);

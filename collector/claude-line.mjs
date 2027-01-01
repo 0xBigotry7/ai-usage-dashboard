@@ -35,6 +35,9 @@ const DISK_FULL = "The disk is full. Claude Code’s settings are as they were."
 const NOT_SAVED = "The change could not be saved. Claude Code’s settings are as they were.";
 const MEANWHILE = "Claude Code’s settings were being changed at the same moment. Try again.";
 const CHANGED = "The line in Claude Code’s settings was changed since. BurnRings leaves it alone.";
+// Said of a line that is on.
+const STOPPED = "On, but nothing arrives: Claude Code’s settings or your organization switch status lines off.";
+export const NOT_USED = "On, but not used: Claude is switched off here or asked directly.";
 
 // A reason not to write, in words for the user.
 class Refusal extends Error {}
@@ -337,15 +340,22 @@ async function current(env) {
 
 const namesHelper = settings => String(settings.statusLine?.command).includes(`.usage-hub/${HELPER}`);
 
+// Why Claude Code does not run a status line of the user's, if it does not.
+async function prevented(settings, system) {
+  if (await companyDecides(system)) return COMPANY;
+  return settings.disableAllHooks === true ? SWITCHED_OFF : null;
+}
+
 // Whether Claude Code hands its limits over as things stand.
-export async function claudeLineIsOn(env = process.env) {
-  const { own } = await current(env).catch(() => ({}));
-  return own !== undefined && present(join(ours(env), HELPER));
+export async function claudeLineIsOn(env = process.env, { system = SYSTEM } = {}) {
+  const { own, settings } = await current(env).catch(() => ({}));
+  return own !== undefined && await present(join(ours(env), HELPER)) && !(await prevented(settings, system));
 }
 
 // `state` is "on", "off" (can be switched on), "changed" (ours, but edited by
 // hand since) or "blocked", with the reason in `message`. `own` says that the
-// user has a status line besides ours, `heard` that limits have arrived.
+// user has a status line besides ours, `heard` that limits have arrived, and
+// `idle` why a line that is on is of no use.
 export async function claudeLine(env = process.env, { system = SYSTEM } = {}) {
   try {
     const { file, settings, own } = await current(env);
@@ -353,11 +363,12 @@ export async function claudeLine(env = process.env, { system = SYSTEM } = {}) {
       // Our file gone, nothing is handed over any more. Pressing again puts it back.
       if (!(await present(join(ours(env), HELPER)))) return { state: "off", own: own !== null };
       const size = await claudeLimitsFile(env).then(stat).then(info => info.size, () => 0);
-      return { state: "on", own: own !== null, heard: size > 0 };
+      const line = { state: "on", own: own !== null, heard: size > 0 };
+      return await prevented(settings, system) ? { ...line, idle: STOPPED } : line;
     }
     if (namesHelper(settings)) return { state: "changed", message: CHANGED };
-    if (await companyDecides(system)) throw new Refusal(COMPANY);
-    if (settings.disableAllHooks === true) throw new Refusal(SWITCHED_OFF);
+    const reason = await prevented(settings, system);
+    if (reason) throw new Refusal(reason);
     withLine(file.text);
     await mayWrite(file);
     return { state: "off", own: settings.statusLine !== undefined };
@@ -452,16 +463,21 @@ export async function turnOff(env = process.env, options = {}) {
   return claudeLine(env, options);
 }
 
-// The settings folder behind each Claude card of this computer, by card.
+// The settings folder behind each Claude card of this computer, by card. One
+// that is switched off or asked directly has no use for the line (`used`), but
+// what was put in before has to come out again.
 export function claudeCards(desktop, env = process.env) {
-  const cards = new Map();
-  const add = (card, { mode, method, env: own }) => {
-    if (mode !== "off" && method !== "active") cards.set(card, own);
+  const card = (settings, base) => {
+    const { mode, method } = sourceConfiguration("claude", settings, base);
+    // A source that is off is given none of its settings, and so not its folder.
+    const on = mode === "off" && settings?.sources?.claude
+      ? { ...settings, sources: { ...settings.sources, claude: { ...settings.sources.claude, mode: "on" } } } : settings;
+    return { env: sourceConfiguration("claude", on, base).env, used: mode !== "off" && method !== "active" };
   };
-  add("claude", sourceConfiguration("claude", desktop, env));
+  const cards = new Map([["claude", card(desktop, env)]]);
   for (const account of extraAccounts("claude", desktop)) {
-    const own = sourceConfiguration("claude", accountSettings("claude", account, desktop), accountEnvironment("claude", env, account));
-    if (own.env.CLAUDE_CONFIG_DIR?.trim()) add(`claude--${account.key}`, own);
+    const own = card(accountSettings("claude", account, desktop), accountEnvironment("claude", env, account));
+    if (own.env.CLAUDE_CONFIG_DIR?.trim()) cards.set(`claude--${account.key}`, own);
   }
   return cards;
 }
@@ -471,11 +487,13 @@ export function claudeCards(desktop, env = process.env) {
 // Code has nothing to change.
 export async function claudeLines(desktop, env = process.env, options = {}) {
   const lines = {};
-  for (const [card, own] of claudeCards(desktop, env)) {
+  for (const [card, { env: own, used }] of claudeCards(desktop, env)) {
     if (!claudeFound(own)) continue;
     const line = await claudeLine(own, options);
     const current = claudeAccountUsageEnabled(own) || own.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
-    if (line.state === "on" || line.state === "changed" || !current) lines[card] = line;
+    if (!used) {
+      if (line.state === "on") lines[card] = { ...line, idle: NOT_USED };
+    } else if (line.state === "on" || line.state === "changed" || !current) lines[card] = line;
   }
   return lines;
 }

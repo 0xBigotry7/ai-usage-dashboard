@@ -51,6 +51,16 @@ final class KeepCurrentTests: XCTestCase {
         let third = try XCTUnwrap(model.claudeLines["claude--w2"])
         XCTAssertFalse(third.isOn || third.canTurnOn)
         XCTAssertTrue(third.summary.contains("organization"))
+
+        // On and of no use: the card offers nothing, the Sources page the way back.
+        try model.take(Data(#"""
+        {"version":"1.5.0","sources":[],"claudeLines":{"claude":{"state":"on","own":false,"heard":false,
+         "idle":"On, but not used: Claude is switched off here or asked directly."}}}
+        """#.utf8))
+        XCTAssertNil(model.claudeLine(for: try provider("claude")))
+        let idle = try XCTUnwrap(model.claudeLines["claude"])
+        XCTAssertTrue(idle.isOn)
+        XCTAssertTrue(idle.summary.contains("not used"))
     }
 
     @MainActor func testTheDemoChangesNothingOutsideItself() async {

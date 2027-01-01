@@ -5,12 +5,14 @@ import SwiftUI
 // it out again (claude-line.mjs), and only after a press here.
 
 // How it stands for one Claude card, from GET /api/sources and from the
-// answer to a press. `message` says why something was not done.
+// answer to a press. `message` says why something was not done, `idle` why a
+// line that is on is of no use.
 struct ClaudeLine: Decodable, Equatable {
     let state: String
     var own: Bool? = nil
     var heard: Bool? = nil
     var message: String? = nil
+    var idle: String? = nil
 
     var isOn: Bool { state == "on" }
     var canTurnOn: Bool { state == "off" }
@@ -18,6 +20,7 @@ struct ClaudeLine: Decodable, Equatable {
     // For the Sources page, which has room for the whole of it.
     var summary: String {
         switch state {
+        case "on" where idle != nil: trCollectorMessage(idle!)
         case "on" where heard == false:
             tr("On. Nothing has arrived yet: it comes with Claude Code’s next reply in a terminal. A project or an organization with a status line of its own hands nothing over.")
         case "on": tr("On. The ring updates when you use Claude Code in a terminal.")
@@ -86,12 +89,12 @@ struct KeepCurrent: View {
                 Text(refused).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(tr("Keep the Claude ring current?")).font(.system(size: 13, weight: .semibold))
-                Text(tr("This adds one line to Claude Code’s settings. Claude Code then hands over its remaining limits while you use it in a terminal. No sign-in is read, and you can undo it here."))
+                Text(tr("This adds one line to Claude Code’s settings. Claude Code then hands over its remaining limits while you use it in a terminal. No sign-in is read, and you can undo it under Sources at any time."))
                     .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                if line.own == true {
-                    Text(tr("Your own status line stays as it is."))
-                        .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                }
+                Text(line.own == true
+                    ? tr("Your own status line shows the same as before. Its entry in the settings is extended, and Undo restores it.")
+                    : tr("In Claude Code, some hints below the prompt no longer appear, such as “? for shortcuts”."))
+                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 Spacer()

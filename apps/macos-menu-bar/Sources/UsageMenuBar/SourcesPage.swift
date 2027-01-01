@@ -72,8 +72,9 @@ final class SourcesModel: ObservableObject {
         }
     }
 
+    // For a card. What is on and of no use is a matter for the Sources page.
     func claudeLine(for provider: UsageProvider) -> ClaudeLine? {
-        provider.claudeLineCard.flatMap { claudeLines[$0] }
+        provider.claudeLineCard.flatMap { claudeLines[$0] }.flatMap { $0.idle == nil ? $0 : nil }
     }
 
     // Returns what to tell the user when it did not come out as asked.
@@ -92,7 +93,8 @@ final class SourcesModel: ObservableObject {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let line = try? JSONDecoder().decode(ClaudeLine.self, from: data) else { return tr("Connection error") }
-        claudeLines[card] = line
+        // Undone where it was of no use, it is not offered again.
+        claudeLines[card] = line.canTurnOn && claudeLines[card]?.idle != nil ? nil : line
         return line.message.map(trCollectorMessage)
     }
 
@@ -756,14 +758,15 @@ struct SourcesPage: View {
                 .accessibilityLabel(tr(isOpen ? "Hide details" : "Show details"))
             }
             .frame(minHeight: 36)
-            if source.id == "claude", mode("claude") != "off" { claudeLines }
+            if source.id == "claude" { claudeLines }
             if isOpen { details(source, provider: provider, status: status) }
         }
     }
 
     // One for each Claude account of this Mac, by name once there are several.
+    // With Claude switched off there is still the way back.
     @ViewBuilder private var claudeLines: some View {
-        ForEach(model.claudeLines.sorted { $0.key < $1.key }, id: \.key) { card, line in
+        ForEach(model.claudeLines.filter { mode("claude") != "off" || $0.value.isOn }.sorted { $0.key < $1.key }, id: \.key) { card, line in
             let name = model.claudeLines.count > 1 ? store.providers.first { $0.claudeLineCard == card }?.nameBesideMark : nil
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text([name, line.summary].compactMap { $0 }.joined(separator: " · "))

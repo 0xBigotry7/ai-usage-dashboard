@@ -1106,12 +1106,12 @@ const server = createServer(async (request, response) => {
         sendJson(response, err.status || 400, { error: err.code || "bad_request" }, origin, { Connection: "close" });
         return;
       }
-      const env = claudeCards(await readDesktopPreferences(), process.env).get(wanted?.card);
-      if (!env || typeof wanted.on !== "boolean") {
+      const card = claudeCards(await readDesktopPreferences(), process.env).get(wanted?.card);
+      if (!card || typeof wanted.on !== "boolean" || (wanted.on && !card.used)) {
         sendJson(response, 400, { error: "bad_request" }, origin);
         return;
       }
-      sendJson(response, 200, await (wanted.on ? turnOn : turnOff)(env), origin);
+      sendJson(response, 200, await (wanted.on ? turnOn : turnOff)(card.env), origin);
       return;
     }
     if (method === "GET" && url.pathname === "/api/history") {

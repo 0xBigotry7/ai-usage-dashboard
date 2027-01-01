@@ -150,7 +150,7 @@ signature and the limits of automatic updates.
 
 **Removing.** Stop the terminal command. For an app, turn off **Launch at
 login**, quit it and move its installed copy to the Trash. If you pressed
-**Keep it current**, press **Undo** first. Running via `npx`
+**Keep it current**, press **Undo** under **Sources** first. Running via `npx`
 needs no global npm uninstall. The private files in `~/.usage-hub/` remain.
 `install.sh --uninstall` removes the app and the Node.js it fetched into
 `~/.usage-hub/node`; with `--purge` it removes `~/.usage-hub/` as well.
@@ -328,18 +328,20 @@ burnrings claude-statusline off
   before is beside it as `settings.json.burnrings-backup`, readable only by you.
   A file that is not valid JSON, is locked, or whose status line an
   organization decides about is left alone, and BurnRings says so.
-- **A status line of your own stays.** Your command gets the same input, and
-  its output, colors and exit code are passed on. Without one, the line shows
-  nothing.
+- **A status line of your own stays.** Your command is written into ours and
+  gets the same input. Its output, colors and exit code are passed on. Without
+  one, the line shows nothing.
 - **What is kept.** The 5-hour and weekly percentages, their resets and the
   time, in `~/.usage-hub/claude-limits/`. The session, the folder and the cost
   that Claude Code hands over with them are not stored or logged.
 - **Undo** puts back what was there before. A line you changed since is left
-  alone.
+  alone. While the line is there, **Undo** is under **Sources**, also with
+  Claude switched off.
 - **If BurnRings is moved or deleted,** the line goes on without it and without
   an error, and your own status line still works. It runs a small shell script
-  in `~/.usage-hub`, not Node.js. Press **Undo** before you remove BurnRings,
-  or the entry stays in the settings.
+  in `~/.usage-hub`, not Node.js, and keeps saving the limits there until that
+  folder is gone. Press **Undo** before you remove BurnRings, or a Claude
+  account from it, or the entry stays in the settings.
 
 Where it cannot help:
 
@@ -349,7 +351,13 @@ Where it cannot help:
 - A project or an organization with a status line of its own comes first. There,
   nothing arrives.
 - With any status line, Claude Code stops showing some hints in its footer, such
-  as `? for shortcuts`.
+  as `? for shortcuts`. BurnRings says so before you press.
+- Claude Code before 2.1.251 does not say when its last reply was. If it draws
+  the line again later, the same limits count as new.
+- After you sign in to another account in the same Claude folder, the limits of
+  the one before are shown until the next reply or `/usage`.
+- Your own command runs under a shell, not directly under Claude Code. This only
+  matters to a script that looks up its parent process.
 
 #### Subscription quota (opt-in)
 
