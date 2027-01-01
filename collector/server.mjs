@@ -54,6 +54,7 @@ import {
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
+import { claudeCards, claudeLines, turnOff, turnOn, turnOnByItself } from "./claude-line.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { withDiscovered } from "./discovery.mjs";
 import { createToolUpdates } from "./tool-updates.mjs";
@@ -874,6 +875,7 @@ const ROUTE_METHODS = {
   "/api/usage": "GET, HEAD",
   "/api/history": "GET, HEAD",
   "/api/sources": "GET, HEAD",
+  "/api/claude-line": "GET, HEAD, POST",
   "/api/widget": "GET, HEAD",
   "/api/refresh": "POST",
   "/api/cost": "GET, HEAD",
@@ -881,7 +883,7 @@ const ROUTE_METHODS = {
   "/api/export": "GET, HEAD",
 };
 
-const DESKTOP_ONLY_ROUTES = new Set(["/api/sources", "/api/resets"]);
+const DESKTOP_ONLY_ROUTES = new Set(["/api/sources", "/api/claude-line", "/api/resets"]);
 
 // Only programs on this computer are served, also when USAGE_HUB_HOST binds a
 // wider address. The Host rule does not see to that: a caller on the network
@@ -1086,7 +1088,44 @@ const server = createServer(async (request, response) => {
         sources: await describeSources(desktop, found, networkPolicy().vendors
           ? { updates: toolUpdates, inUse: (id) => isCollected(id, desktop, found) }
           : { ask: async () => "" }),
+        claudeLines: await claudeLines(desktop, found, { collected: isCollected("claude", desktop, found) }),
       }, origin);
+      return;
+    }
+    if (method === "GET" && url.pathname === "/api/claude-line") {
+      if (isDesktopOnlyViolation(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const desktop = await readDesktopPreferences();
+      sendJson(response, 200, await claudeLines(desktop, process.env, { collected: isCollected("claude", desktop) }), origin);
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/claude-line") {
+      // Changes the user's Claude Code settings, so only the app gets here,
+      // never a page.
+      if (isDesktopOnlyViolation(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      let wanted;
+      try {
+        wanted = await readBoundedJsonRequestBody(request, MAX_REFRESH_BODY_BYTES);
+      } catch (err) {
+        sendJson(response, err.status || 400, { error: err.code || "bad_request" }, origin, { Connection: "close" });
+        return;
+      }
+      const desktop = await readDesktopPreferences();
+      if (wanted?.byItself === true) {
+        sendJson(response, 200, await turnOnByItself(desktop, process.env, { collected: isCollected("claude", desktop) }), origin);
+        return;
+      }
+      const card = claudeCards(desktop, process.env).get(wanted?.card);
+      if (!card || typeof wanted.on !== "boolean" || (wanted.on && !card.used)) {
+        sendJson(response, 400, { error: "bad_request" }, origin);
+        return;
+      }
+      sendJson(response, 200, await (wanted.on ? turnOn : turnOff)(card.env), origin);
       return;
     }
     if (method === "GET" && url.pathname === "/api/history") {

@@ -138,6 +138,7 @@ seven-day total and the local calendar month are separate measures.
 | `GET /api/widget` | the desktop widget | a short list: each plan's name, tier, colour, limits with the percentage left and the reset, and the age of the reading; pay-as-you-go balances; the language to use; and, after a start, that the first readings are still coming in |
 | `GET /api/resets` | Mac reset calendar | confirmed early recoveries and refills for the last 30 days, computed locally on demand; any request from a web page is refused. Returns 503 if history is unavailable |
 | `GET /api/sources` | the macOS app | how each source is set up. It names local paths, so any request from a web page is refused |
+| `GET` and `POST /api/claude-line` | the macOS app | says how [Keep it current](configuration.md#claude-keep-current) stands for each Claude card and turns it on or off for one. With `byItself`, it adds the line only where nobody has to be asked. Any request from a web page is refused |
 | `GET` and `POST /muse` | the user | a small form for the hand-kept Muse snapshot |
 | `GET /league/…` | BurnBoard | its web page, scripts and the offline model catalog |
 | `POST /league/preview` | BurnBoard | Local-only display rows from the last finished read matching the selected tools, current log roots and history range, with a per-source fallback |

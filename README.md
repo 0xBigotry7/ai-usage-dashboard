@@ -102,7 +102,7 @@ However the app was installed, it needs Node.js to read your usage. If the Mac h
 
 **First launch.** There is nothing to set up. BurnRings [finds the tools already signed in on this Mac](docs/configuration.md#automatic-discovery), reads what they left on disk, and asks their vendors only for your quota. Each ring appears as soon as it is read. Two rings update only when you open their tool:
 
-- **Claude Code.** BurnRings never asks Claude by itself. The ring shows the figures Claude Code last saved, and opening `/usage` there saves new ones. After 45 minutes the card is marked as old.
+- **Claude Code.** BurnRings never asks Claude by itself. The ring shows the figures Claude Code last saved, and opening `/usage` there saves new ones. After 45 minutes the card is marked as old. If Claude Code has no status line yet, the Mac app adds one, so that it [hands over its limits](docs/configuration.md#claude-keep-current) while you use it in a terminal. The app says so and has **Undo**. With a status line of your own, or without the app, you decide.
 - **Kimi Code.** Its sign-in often runs out within minutes of closing it, and BurnRings does not renew it. The last figures stay, with their time, until you open Kimi Code again.
 
 The app starts in **Local + Live Feeds**, and Overview says so. To stop asking vendors, turn a source off in **Sources**, turn off **Allow provider queries**, or choose **Local Only** in **Settings › Sync & Privacy**. Choices you made before an update are kept. For the default AGY and Grok accounts, the official CLI can [refresh aging native readings](docs/configuration.md#grok-build-and-antigravity) shortly before they go stale. A missing reading does not mean that your login expired.
@@ -128,6 +128,7 @@ The CLI starts the local collector on `127.0.0.1:4317`, opens <http://localhost:
 | `npx burnrings@latest menubar` | Install, upgrade, or launch the native macOS app |
 | `npx burnrings status [--json]` | Print live quotas and reset timers in your terminal |
 | `npx burnrings doctor [--json]` | Read-only local health and provider diagnostics |
+| `npx burnrings claude-statusline [on\|off]` | [Keep the Claude ring current](docs/configuration.md#claude-keep-current) while you use Claude Code in a terminal |
 | `npx burnrings inspect-outbound [--json]` | Audit the exact outbound endpoints and sanitized payloads enabled on this machine |
 | `npx burnrings configure <provider>` | Configure credentials or a CLI for `kimi` `openai-api` `openrouter` `deepseek` `opencode-go` `github-copilot` `zai` `minimax` `volcengine` `alibaba` `relay` |
 | `npx burnrings configure capacity <provider> <tokens>` | Calibrate weekly token capacity for quota conversion (`kimi` / `codex`, or `clear`) |

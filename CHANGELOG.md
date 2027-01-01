@@ -32,6 +32,14 @@ the version links below resolve once their tags are pushed.
 - For people who run their own Worker: `SIGN_IN_ORIGIN` gives sign-ins at several
   addresses one return address, `PAGES_ORIGIN` does the same for the pages, and
   codes can be sent with Cloudflare Email Service. Without them nothing changes.
+- The Claude ring stays current by itself. If Claude Code has no status line,
+  the Mac app adds one to its settings, and Claude Code then hands over its
+  remaining limits while you use it in a terminal. A note on **Overview** says so
+  first and has **Undo**; once undone, it is never added by itself again. A
+  status line of your own stays: **Keep it current**, on the card and under
+  **Sources**, can extend it. Without the app: `burnrings claude-statusline on`.
+  No sign-in is read and Claude is not asked. See
+  [what it does](docs/configuration.md#claude-keep-current).
 - Sync service: its pages tell Cloudflare not to add a statistics script. The
   pages had blocked it, so it never ran.
 - BurnRings has its own domain: `api.burnrings.com` for sign-in, sync and
@@ -59,6 +67,12 @@ the version links below resolve once their tags are pushed.
   well, also for the Claude models.
 - OpenCode installs, updates and starts nothing while it is asked for its limits.
   Its plugins and MCP servers from the settings were loaded for each question.
+- Adding a second Claude Code account in the Mac app no longer has Claude asked
+  for its limits. The figures Claude Code leaves in the account's folder are
+  read. An account added with 1.5.0 or 1.5.1 is still asked until you empty
+  **Claude Code executable** under **Sources**.
+- An older Fable limit on a current Claude card no longer counts as a source that
+  needs attention.
 
 - A tool signed in to while the window shows no ring gets its ring about a
   minute later at most, not two. The Mac app now reads each round shortly after

@@ -11,6 +11,7 @@
  *   status           Print live AI quotas, pace, reset times, balances, and
  *                    today's tokens from the running local collector.
  *   agy-statusline   Save Gemini quota readings from AGY status line input.
+ *   claude-statusline  Have Claude Code hand over its remaining limits, or stop it.
  *   doctor           Run read-only local health and security checks.
  *   inspect-outbound Show the exact dry-run JSON payload and privacy audit
  *                    for Cloud Sync without sending any network request.
@@ -79,6 +80,11 @@ Commands:
   agy-statusline
                Read Antigravity CLI status line JSON from stdin and save
                Gemini quota readings locally without printing anything.
+  claude-statusline [on|off]
+               Keep the Claude ring current. "on" adds one line to Claude
+               Code's settings, which then hands over its remaining limits
+               while you use it in a terminal; no sign-in is read. "off"
+               takes the line out again. Without either: how it stands.
   doctor       Check Node.js, collector port 4317, ~/.usage-hub/env permissions,
                which tools found here have no ring and why, and whether a
                Magpie usage log exists (read-only, prints no secrets).
@@ -621,6 +627,9 @@ if (args.command === "start") {
 } else if (args.command === "agy-statusline") {
   const { captureStatusLine } = await import("../collector/agy-statusline.mjs");
   await captureStatusLine();
+} else if (args.command === "claude-statusline") {
+  const { runClaudeStatusline } = await import("./claude-statusline.mjs");
+  process.exitCode = await runClaudeStatusline(args.commandArgs[0]);
 } else if (args.command === "doctor") {
   await runDoctorCommand(args);
 } else if (args.command === "inspect-outbound") {

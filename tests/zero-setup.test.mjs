@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
@@ -21,6 +21,8 @@ import { describeSources } from "../collector/source-inventory.mjs";
 const skip = process.platform === "win32";
 const server = fileURLToPath(new URL("../collector/server.mjs", import.meta.url));
 const vendors = new URL("./mock-vendors.mjs", import.meta.url).href;
+const watcher = new URL("./watch-processes.mjs", import.meta.url).href;
+const cli = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
 // None of this test may see a program that is really installed here.
 const alone = { system: [] };
 const PATH = "/usr/bin:/bin";
@@ -188,6 +190,77 @@ test("the first start on a furnished Mac shows a ring for every signed-in tool, 
   assert.ok(kept.length);
   for (const text of [await readFile(`${calls}.env`, "utf8"), run.log(), JSON.stringify(sources), JSON.stringify(snapshot), ...kept]) {
     for (const secret of Object.values(SECRETS)) assert.ok(!text.includes(secret), "a token was kept or shown");
+  }
+});
+
+// BurnRings only receives what Claude Code hands over. This holds for all a
+// default installation does, by itself or in the app, and however old or absent
+// the saved figures are.
+test("a default installation never starts claude and sends nothing to Anthropic", { skip }, async t => {
+  for (const [name, age] of [["current figures", 60_000], ["old figures", 5 * 3600_000], ["no figures", null]]) {
+    await t.test(name, async t => {
+      const HOME = await home(t);
+      const now = Date.now();
+      const { calls } = await furnished(HOME);
+      const program = await readFile(join(HOME, ".local/bin/claude"), "utf8");
+      for (const path of [".claude/local/claude", ".local/share/claude/versions/2.9.9"]) await put(join(HOME, path), program, 0o755);
+      await put(join(HOME, ".claude/projects/app/one.jsonl"), { type: "assistant", timestamp: new Date(now).toISOString(),
+        requestId: "r", message: { id: "m", model: "claude-opus-5-6", usage: { input_tokens: 10, output_tokens: 5 } } });
+      await put(join(HOME, ".claude.json"), { oauthAccount: { accountUuid: "synthetic-account" },
+        ...(age === null ? {} : { cachedUsageUtilization: savedUsage(now, { fetchedAtMs: now - age }) }) });
+      // As the app has it after its first start, with a second account it added.
+      await put(join(HOME, ".usage-hub/network-policy.json"), { version: 1, mode: "localAndFeeds", vendors: true });
+      const second = join(HOME, ".usage-hub/accounts/claude-k3f9");
+      await put(join(second, ".claude/.credentials.json"), { claudeAiOauth: { accessToken: SECRETS.claude } });
+      await put(join(second, ".claude.json"), { oauthAccount: { accountUuid: "second-account" } });
+      await put(join(HOME, ".usage-hub/desktop-connections.json"), { version: 1,
+        sources: { claude: { accounts: [{ key: "k3f9", values: { USAGE_HUB_CLAUDE_SIGNIN_DIR: second } }] } } });
+      const signIn = await readFile(join(HOME, ".claude/.credentials.json"), "utf8");
+
+      const started = join(HOME, "started");
+      await writeFile(started, "");
+      const env = { PATH: `${join(HOME, ".local/bin")}:${join(HOME, ".claude/local")}:${PATH}`, TEST_STARTED: started,
+        USAGE_HUB_DESKTOP: "1", NODE_OPTIONS: `--import=${watcher}` };
+      const run = await start(t, HOME, env);
+      await run.until(cards => cards.some(card => card.id === "codex" && ringed(card)) && !cards.some(card => card.state === "waiting"));
+      const post = (path, body) => fetch(`http://127.0.0.1:${run.port}${path}`, { method: "POST", body: body && JSON.stringify(body) });
+      const { claudeLines } = await run.ask("/api/sources");
+      await post("/api/refresh");
+      // This computer may have an organization's rules; then no line is added.
+      if (claudeLines.claude.byItself) {
+        assert.equal((await (await post("/api/claude-line", { byItself: true })).json()).state, "on");
+        // Claude Code draws it after a reply.
+        const { statusLine } = JSON.parse(await readFile(join(HOME, ".claude/settings.json"), "utf8"));
+        const hour = Math.floor(now / 1000) + 3600;
+        execFileSync("/bin/sh", ["-c", statusLine.command], { env: { HOME, PATH: env.PATH }, input: JSON.stringify({
+          rate_limits: { five_hour: { used_percentage: 7, resets_at: hour }, seven_day: { used_percentage: 52, resets_at: hour } } }) });
+        await run.until(cards => {
+          void post("/api/refresh");
+          const card = cards.find(({ id }) => id === "claude");
+          return card.sourceKind === "status_line" && card.windows.some(window => window.usedPercent === 52);
+        });
+      }
+      for (const path of ["/api/sources", "/api/cost", "/api/history", "/api/widget", "/api/claude-line"]) await run.ask(path);
+      for (const words of [["status"], ["doctor"], ["claude-statusline"]]) {
+        spawnSync(process.execPath, ["--import", vendors, cli, ...words], { env: { HOME, ...env,
+          USAGE_HUB_PORT: String(run.port), TEST_REQUESTS: join(HOME, "requests") } });
+      }
+      await run.stop();
+
+      assert.doesNotMatch(await readFile(calls, "utf8"), /^claude/m);
+      const begun = await readFile(started, "utf8");
+      assert.match(begun, /^start .*agy/m, "the watcher sees what is started");
+      // Nor the Keychain, where Claude Code keeps its sign-in.
+      assert.doesNotMatch(begun, /^start (\S*\/)?(claude|security) /m);
+      assert.doesNotMatch(begun, /^connect .*(anthropic|claude)/m);
+      const requests = await run.requests();
+      assert.ok(requests.length);
+      for (const { to, sent, body } of requests) {
+        assert.doesNotMatch(to, /anthropic|claude/);
+        assert.ok(!`${sent}${body}`.includes(SECRETS.claude), to);
+      }
+      assert.equal(await readFile(join(HOME, ".claude/.credentials.json"), "utf8"), signIn);
+    });
   }
 });
 

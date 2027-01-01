@@ -70,6 +70,12 @@ test("every documented command parses", () => {
   }
 });
 
+test("claude-statusline takes on, off or nothing", () => {
+  assert.deepEqual(parseCliArgs(["claude-statusline"]).commandArgs, []);
+  for (const word of ["on", "off"]) assert.deepEqual(parseCliArgs(["claude-statusline", word]).commandArgs, [word]);
+  for (const words of [["maybe"], ["on", "off"]]) assert.match(parseCliArgs(["claude-statusline", ...words]).error, /Unexpected/);
+});
+
 test("agy-statusline takes stdin only and accepts the standard help flag", () => {
   const command = "agy-statusline";
   assert.equal(parseCliArgs([command]).command, command);

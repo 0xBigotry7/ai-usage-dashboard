@@ -781,6 +781,7 @@ final class UsageStore: ObservableObject {
                 return
             }
             providers = payload.providers
+            Task { await SourcesModel.shared.lookForClaudeLines() }
             readSoonIfNeeded()
             if kind.checksFeeds { ResetFeed.shared.refreshRecoveriesIfDue() }
             branding = payload.branding
@@ -1229,6 +1230,7 @@ private struct MenuBarPanel: View {
     @ObservedObject private var resetFeed = ResetFeed.shared
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @ObservedObject private var signInNotices = SignInNotices.shared
+    @ObservedObject private var sources = SourcesModel.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @AppStorage("sync.signInExpiredDismissed") private var signInExpiredDismissed = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
@@ -1803,18 +1805,24 @@ private struct MenuBarPanel: View {
                                 }
                             )
                         }
-                        if style == .window, AutomaticStartBanner.isDue(
+                        if AutomaticStartBanner.isDue(
                             started: startedAutomatically, mode: currentPrivacyMode, asksVendors: vendorQueries,
                             signedIn: cloudSync.status.connected, sources: store.providers
                         ) {
                             AutomaticStartBanner(
+                                addsClaudeLine: sources.showsClaudeNote,
                                 openSettings: { showPrivacyModeSheet = true },
                                 openSources: {
                                     settingsSection = .sources
                                     page = .settings
                                 },
-                                dismiss: { startedAutomatically = false }
+                                dismiss: {
+                                    startedAutomatically = false
+                                    sources.dismissClaudeNote()
+                                }
                             )
+                        } else if sources.showsClaudeNote {
+                            ClaudeLineBanner(dismiss: sources.dismissClaudeNote)
                         }
                         if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSync.status.signInExpired, !cloudSyncBannerDismissed {
                             CloudSyncWelcomeBanner(
@@ -1880,6 +1888,8 @@ private struct MenuBarPanel: View {
                     provider: provider,
                     merged: store.mergedSources(into: provider.id),
                     alertAtUsed: Double(store.notificationThreshold),
+                    // While the note above says it all, the card has no second button.
+                    offersKeepCurrent: style == .popover || !sources.showsClaudeNote,
                     openDetails: { page = .detail(provider.id) }
                 )
                 .cardScaled(scale)
@@ -3421,6 +3431,9 @@ struct GaugeCard: View {
     let merged: [UsageProvider]
     // The used share, in percent, at which a limit takes the alert colour.
     let alertAtUsed: Double
+    // Whether the card may offer to keep itself current. The notch closes when
+    // the pointer leaves it, which is no place for a question.
+    var offersKeepCurrent = false
     // Opens this plan's page from a click on the dial between its rings; a
     // click elsewhere on the card is taken with the hold that moves it.
     let openDetails: () -> Void
@@ -3442,8 +3455,11 @@ struct GaugeCard: View {
     // The line being dragged, and the place it would take if let go now.
     @State private var draggedRow: String?
     @State private var dropIndex: Int?
+    @State private var keepCurrentAsked = 0
 
-    init(provider: UsageProvider, merged: [UsageProvider] = [], alertAtUsed: Double, openDetails: @escaping () -> Void) {
+    init(provider: UsageProvider, merged: [UsageProvider] = [], alertAtUsed: Double, offersKeepCurrent: Bool = false,
+         openDetails: @escaping () -> Void) {
+        self.offersKeepCurrent = offersKeepCurrent
         self.provider = provider
         self.merged = merged
         self.alertAtUsed = alertAtUsed
@@ -3462,6 +3478,11 @@ struct GaugeCard: View {
     }
     private var tint: Color { palette.tint }
     private var update: ToolUpdate? { sources.update(for: provider) }
+    // While its limits are missing or old. Current, the card needs no help, and
+    // the way back is on the Sources page.
+    private var claudeLine: ClaudeLine? {
+        provider.lacksCurrentLimits ? sources.claudeLine(for: provider) : nil
+    }
     private func ringColor(pool: Int, index: Int) -> Color { palette.ring(pool: pool, index: index) }
 
     var body: some View {
@@ -3492,6 +3513,7 @@ struct GaugeCard: View {
                 // Its numbers go grey instead: faint text is hard to read, and
                 // the line under the bar says how old they are.
                 readouts(gauge, rows: rows, reading: reading)
+                    .overlay(alignment: .bottomLeading) { if rows.count < 4 { keepCurrent } }
             } else {
                 fallback
             }
@@ -3524,6 +3546,9 @@ struct GaugeCard: View {
         .accessibilityActions {
             ForEach(arrangements, id: \.rawValue) { option in
                 Button(option.title) { storedArrangement = option.rawValue }
+            }
+            if offersKeepCurrent, let claudeLine, claudeLine.isOn || claudeLine.canTurnOn {
+                Button(claudeLine.isOn ? tr("Keep it current") + ": " + tr("Undo") : tr("Keep it current")) { keepCurrentAsked += 1 }
             }
         }
     }
@@ -3743,16 +3768,25 @@ struct GaugeCard: View {
                     .lineLimit(5).minimumScaleFactor(0.9)
                     .padding(.top, provider.isAwaited ? 0 : 6)
             }
+            keepCurrent.padding(.top, 4)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 198)
     }
 
+    @ViewBuilder private var keepCurrent: some View {
+        if offersKeepCurrent, let claudeLine, let card = provider.claudeLineCard {
+            KeepCurrent(card: card, line: claudeLine, onCard: true, asked: keepCurrentAsked)
+        }
+    }
+
     // Why there is no limit to draw, and what would bring one. It is written
     // out here, where there is room; a line under the bar cuts it short.
     private var limitsNote: String? {
         guard gauge == nil, provider.state != "ready" || provider.sourceKind == "session_logs" else { return nil }
+        // True from the press on, not from the collector's next round.
+        if claudeLine?.isOn == true { return tr("The remaining quota appears with Claude Code’s next reply in a terminal.") }
         // A command such as /usage stays in one piece at the end of a line.
         return provider.message.map { trCollectorMessage($0).replacing(#/\/(?=[a-z])/#, with: "/\u{2060}") }
     }
@@ -3878,7 +3912,8 @@ struct GaugeCard: View {
     // wide line then, and their age the one with the dots. Today's tokens are
     // worth less here, and the source's page has them as well.
     private var savedHint: String? {
-        guard provider.sourceKind == "local_cache", provider.isStale else { return nil }
+        guard ["local_cache", "status_line"].contains(provider.sourceKind), provider.isStale else { return nil }
+        if claudeLine?.isOn == true { return tr("Updates from a Claude Code terminal.") }
         return provider.message.map(trCollectorMessage)
     }
 

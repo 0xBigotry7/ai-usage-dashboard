@@ -17,8 +17,9 @@ struct NewAccount {
         "grok": (key: "GROK_HOME", usual: ".grok"),
     ]
     // Asked through its program, an account has no quota without one. Codex
-    // answers from the folder alone.
-    private static let programs = ["claude": "USAGE_HUB_CLAUDE_BIN", "grok": "USAGE_HUB_GROK_BIN"]
+    // answers from the folder alone. Claude is not to be asked because an
+    // account was added: it has the figures Claude Code leaves in the folder.
+    private static let programs = ["grok": "USAGE_HUB_GROK_BIN"]
 
     let source: String
     // History is kept under the key, so one is never given out again.
@@ -66,7 +67,7 @@ struct NewAccount {
 
     // Some people link the logs of every Claude Code sign-in to one place. Read
     // through each, the same sessions would stand on every card, so this one
-    // looks for logs in the app's own folder and only its limits are asked for.
+    // looks for logs in the app's own folder and only its limits are read.
     private func sharesLogs(_ status: SourceStatus?) -> Bool {
         guard source == "claude", chosenFolder != nil else { return false }
         let first = status?.value("CLAUDE_CONFIG_DIR") ?? "\(home)/.claude"

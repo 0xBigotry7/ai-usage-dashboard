@@ -38,7 +38,12 @@ sources you turned off and a decision to turn queries off.
 BurnRings never asks Claude on its own. The Claude ring shows the figures Claude Code last
 [saved for itself](../../docs/configuration.md#claude-saved-usage). Open
 `/usage` in Claude Code to bring them up to date; after 45 minutes the card is
-marked as old. The sign-in of [Kimi Code](../../docs/configuration.md#kimi-code)
+marked as old. If Claude Code has no status line, the app adds one to its
+settings, so that it
+[hands over its limits](../../docs/configuration.md#claude-keep-current) while
+you use it in a terminal. A note on **Overview** says so first and has **Undo**;
+after that the line is never added by itself again. With a status line of your
+own, **Keep it current**, on the card and under **Sources**, does the same. The sign-in of [Kimi Code](../../docs/configuration.md#kimi-code)
 often runs out within minutes of closing it. The card then keeps the last
 figures, with their time, until you open Kimi Code again. An empty ring means
 that there is no reading yet, and the card says what brings one.
@@ -132,6 +137,7 @@ it was spent so far:
 | At the alert line | Little is left, though it may well last. |
 | Used up · back in 3d | Nothing is left until the reset. |
 | Read 3 hours ago | The reading is too old to say. A number that was in order is grey. A low one stays red with its sign: until the reset there can only be less. |
+| Updates from a Claude Code terminal | The reading is old and **Keep it current** is on. |
 | Open /usage in Claude Code to update, or Open Kimi Code again to update | The same, for figures the tool saved itself. Their age is in the line below. |
 
 Below it is what was used today. A plan in order has no status dot.
@@ -469,7 +475,7 @@ do not understand the method field.
 | Source | Passive input |
 | --- | --- |
 | Codex | Latest valid account quota in a local session’s `token_count` event under the selected Codex data folder. Review-specific limits are ignored. Use separate folders for separate accounts. |
-| Claude Code | The figures Claude Code [saved for itself](../../docs/configuration.md#claude-saved-usage), or the [status-line snapshot](../../collector/claude-statusline.mjs) selected in the editor, whichever is newer. Hybrid reads the snapshot only. Passive and Hybrid suppress the separate Fable reader so it cannot start another account query. |
+| Claude Code | The figures Claude Code [saved for itself](../../docs/configuration.md#claude-saved-usage), or the [status-line snapshot](../../collector/claude-statusline.mjs) selected in the editor, or what [Keep it current](../../docs/configuration.md#claude-keep-current) lets it hand over, whichever is newest. Hybrid reads the snapshot only. Passive and Hybrid suppress the separate Fable reader so it cannot start another account query. |
 | Grok Build | The [Grok Bot weekly cache](../../docs/configuration.md#passive-grok-bot) for one personal account. The newer `.kblob` takes precedence over `.blob`. Ambiguous profiles, team seats and expired caches are ignored. |
 | Antigravity | [Set up the AGY status line](../../docs/configuration.md#passive-antigravity) to read Gemini five-hour and weekly quotas directly during interactive sessions. Existing JSON files with `capturedAt` and a saved `agy usage` report also work. |
 | Kimi Code | A JSON file containing `capturedAt` and `report` (saved usage response object). |
@@ -547,6 +553,7 @@ account settings. More flags help when checking a layout:
 | `--demo-page settings` | Opens `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `display`, `sync`, `sources`, `onboarding`, `inspector`, `connect`, or a source's id. Unknown names exit with code 2. BurnBoard needs a collector and has no demo page |
 | `--demo-sync connected` | With `--demo-page sync`, draws the account section as `connected`, `paused`, `uploading` (a long first upload), `offer`, `expired` or `removed` (signed out on another computer). `removing` opens the question before another Mac is removed. With `-onboarding.mode.v1 cloudSync` as well, Overview shows another Mac's cards and the total of all, or the notice of an ended sign-in. With `--demo-page connect`, `waiting` draws the sheet while the browser is open |
 | `--demo-updates` | Marks a newer version of Claude Code and OpenCode |
+| `--demo-claude-line own` | For **Keep it current**: `due` and `added` draw the note before and after the line was added. With `own` there is a status line already, with `blocked` an organization decides about it, and with `changed` it was edited before **Undo** |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (nothing found yet), `first` (two sources still taking their first reading), `unopened` (tools that only have to be opened once), `old` (saved figures from a while ago), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |

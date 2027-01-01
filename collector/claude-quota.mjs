@@ -1,9 +1,12 @@
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { claudeConfigDir } from "./claude-oauth-usage.mjs";
 import { clampPercent, durationToWindow, readJson, toIsoTime } from "./shared.mjs";
 
 // The plan's limits as Claude Code hands them to a status-line command.
-// claude-statusline.mjs saves them; the collector reads them back from that
-// file. The names on the left are Claude Code's.
+// claude-statusline.sh or claude-statusline.mjs saves them; the collector reads
+// them back from that file. The names on the left are Claude Code's.
 
 const durations = { five_hour: 18_000, seven_day: 604_800 };
 const MAX_QUOTA_FILE_BYTES = 256 * 1024;
@@ -25,6 +28,25 @@ export function claudeSubscriptionLimits(rateLimits, now = Date.now()) {
     }
   }
   return limits;
+}
+
+// What cksum(1) prints for a text: its CRC and its length.
+function cksum(text) {
+  const bytes = Buffer.from(text);
+  const ending = [];
+  for (let length = bytes.length; length; length = Math.floor(length / 256)) ending.push(length % 256);
+  let crc = 0;
+  for (const byte of [...bytes, ...ending]) {
+    crc ^= byte << 24;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
+  }
+  return `${~crc >>> 0}-${bytes.length}`;
+}
+
+// Where claude-statusline.sh keeps the limits of a Claude folder. It works the
+// name out by itself, from inside Claude Code, and in the same way.
+export async function claudeLimitsFile(env = process.env) {
+  return join(env.HOME || homedir(), ".usage-hub", "claude-limits", `${cksum(await realpath(claudeConfigDir(env)))}.json`);
 }
 
 export async function readClaudeQuota(path, now = Date.now()) {

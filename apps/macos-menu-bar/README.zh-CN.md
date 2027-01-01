@@ -27,6 +27,9 @@
 
 应用不会自行向 Claude 查询。圆环显示的是 Claude Code 上次[为自己保存的用量](../../docs/configuration.md#claude-saved-usage)，
 在 Claude Code 里打开 `/usage` 即可更新；超过 45 分钟，卡片会标为旧读数。
+如果 Claude Code 没有状态行，应用会在它的设置里加上一行，你在终端里使用它时，它就会
+[交出剩余额度](../../docs/configuration.md#claude-keep-current)。总览页会先有一条说明，并带有**撤销**；撤销后不会再自动添加。
+已有自己的状态行时，点卡片上或「来源」里的**保持最新**，效果相同。
 [Kimi Code](../../docs/configuration.md#kimi-code) 关闭后，登录往往几分钟内就会过期。卡片会保留上次的读数和时间，再次打开 Kimi Code 就会更新。
 空的圆环表示还没有读数，卡片上会写明怎样才能读到。
 
@@ -99,6 +102,7 @@ Claude 模型）单独画一个小表盘。环始终用来源自己的颜色，�
 | 已到告警线 | 剩得不多，但不一定撑不到重置 |
 | 已用完 · 3 天后恢复 | 重置之前没有额度了 |
 | 3 小时前读取 | 读数太旧，不能下判断。原本正常的数字变灰；偏低的仍是红色，警示标记也还在，因为重置之前只会更少 |
+| 在终端里使用 Claude Code 时更新 | 读数旧了，而**保持最新**已经开启 |
 | 在 Claude Code 里打开 /usage，或再次打开 Kimi Code | 同上，读数是工具自己保存的；读取时间写在下面一行 |
 
 再下面一行是今天用了多少。套餐一切正常时没有状态圆点。
@@ -338,7 +342,7 @@ BurnBoard 也能复用解析结果，无需开启历史保存。开启每日统�
 | 来源 | 仅被动时读什么 |
 | --- | --- |
 | Codex | 所选 Codex 数据目录里，本地会话 `token_count` 事件中最近一次有效的账户额度。代码评审专用的限额不计。不同账号请用不同的目录 |
-| Claude Code | Claude Code [为自己保存的用量](../../docs/configuration.md#claude-saved-usage)，或编辑页里选定的[状态栏快照](../../collector/claude-statusline.mjs)，取较新的一个。混合只读快照。仅被动和混合会停用单独的 Fable 读取，避免它另外发起账户查询 |
+| Claude Code | Claude Code [为自己保存的用量](../../docs/configuration.md#claude-saved-usage)，或编辑页里选定的[状态栏快照](../../collector/claude-statusline.mjs)，或[保持最新](../../docs/configuration.md#claude-keep-current)交出的额度，取最新的一个。混合只读快照。仅被动和混合会停用单独的 Fable 读取，避免它另外发起账户查询 |
 | Grok Build | [Grok Bot 的个人周额度缓存](../../docs/configuration.md#passive-grok-bot)。同一账号优先读新版 `.kblob`，也支持旧版 `.blob`。匹配到多个账号、团队席位或缓存过期时，等待有效读数 |
 | Antigravity | [配置 AGY 状态栏](../../docs/configuration.md#passive-antigravity)后，直接从交互会话读取 Gemini 的 5 小时和每周额度。仍可使用含 `capturedAt` 和 `report`（已保存的 `agy usage` 输出）的 JSON 文件 |
 | Kimi Code | 一个 JSON 文件，含 `capturedAt` 和 `report`（保存下来的用量响应对象） |
@@ -403,6 +407,7 @@ node scripts/capture-menu-bar-preview.mjs
 | --- | --- |
 | `--demo-page settings` | 可打开 `overview`、`tokens`、`history`、`resets`、`prepaid`、`settings`、`general`、`display`、`sync`、`sources`、`onboarding`、`inspector`、`connect` 或来源 id 对应的页面。无效名称会提示并以退出码 2 结束。BurnBoard 依赖采集器，没有离线演示页 |
 | `--demo-sync connected` | 与 `--demo-page sync` 一起用，把账号部分画成 `connected`（已连接）、`paused`（已暂停）、`uploading`（首次上传较长）、`offer`（询问是否同步额度）、`expired`（登录过期）或 `removed`（在另一台电脑上被退出登录）。`removing` 画出移除另一台 Mac 前的确认框。再加上 `-onboarding.mode.v1 cloudSync`，总览会显示另一台 Mac 的卡片和所有设备的合计，或登录失效的提示。与 `--demo-page connect` 一起用时，`waiting` 画出等待浏览器授权的登录窗口 |
+| `--demo-claude-line own` | 用于**保持最新**：`due` 和 `added` 显示添加之前和之后的说明，`own` 表示已有自己的状态行，`blocked` 表示由组织决定，`changed` 表示在点**撤销**之前有人改过那一行 |
 | `--demo-updates` | 为 Claude Code 和 OpenCode 标出一个新版本 |
 | `--demo-reset-feed` | 在演示模式中为**重置日历**和配额环注入模拟的公共重置公告与预测数据，不发起网络请求 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |

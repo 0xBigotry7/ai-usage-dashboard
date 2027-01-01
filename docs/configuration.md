@@ -150,7 +150,9 @@ Review the [release and signing details](macos-release.md) for the ad-hoc
 signature and the limits of automatic updates.
 
 **Removing.** Stop the terminal command. For an app, turn off **Launch at
-login**, quit it and move its installed copy to the Trash. Running via `npx`
+login**, quit it and move its installed copy to the Trash. If **Sources** shows
+**Undo** for a Claude account, press it first: it takes BurnRings' line out of
+Claude Code's settings. Running via `npx`
 needs no global npm uninstall. The private files in `~/.usage-hub/` remain.
 `install.sh --uninstall` removes the app and the Node.js that it or the app
 fetched into `~/.usage-hub/node`; with `--purge` it removes `~/.usage-hub/` as well.
@@ -179,6 +181,8 @@ Local private state:
 | `~/.usage-hub/usage.db` | Quota and balance observations, detailed for 31 days and then compacted |
 | `~/.usage-hub/network-policy.json` | Mac mode and vendor permission, separate from any keys |
 | `~/.usage-hub/kimi-last-reading.json` | The last limits Kimi reported, when, and a digest of the account; mode `0600` |
+| `~/.usage-hub/claude-statusline.sh`, `~/.usage-hub/claude-limits/` | While [Keep it current](#claude-keep-current) is on: the script Claude Code runs, and the last limits it handed over; mode `0600` |
+| `~/.usage-hub/claude-line-touched` | Empty. That line was added or taken out once, so it is not added by itself again |
 | `~/.usage-hub/tool-updates.json` | The newest versions of installed command lines and when each was looked up |
 | `~/.usage-hub/cloud-sync.json` | Private device session, cloud settings and cached results |
 | `~/.usage-hub/league-history/` | Optional daily counters, session fingerprints, the last local report and older Codex archive counts |
@@ -296,17 +300,90 @@ is not touched, so this cannot affect your Claude account.
 - The reading is as old as the last time Claude Code loaded its usage, and the
   card shows that time. Working in Claude Code does not renew it; opening
   `/usage` there does. After 45 minutes the card is marked stale and says so. For
-  a ring that stays current by itself, use the status line, route 4 below.
+  a ring that stays current by itself, there is
+  [Keep it current](#claude-keep-current).
 - Until `/usage` was opened once, there are tokens and no ring. The card says so.
 - A window that has reset since, and figures of another account than the one
   signed in, are not shown.
 - The entry is not documented by Anthropic and may change with a new version of
   Claude Code. The ring then disappears; nothing else does.
 
+<a id="claude-keep-current"></a>
+
+#### Keep it current
+
+Claude Code hands its remaining limits to a
+[status line](https://code.claude.com/docs/en/statusline) after each reply in a
+terminal. This is a documented feature: no sign-in is read, and Claude is not
+asked.
+
+**The Mac app adds the line by itself** if Claude Code's settings have no status
+line. It says so first, in a note on **Overview** with **Undo**, and changes the
+file only once that note is on the screen and no window lies over it. It does
+this once: after **Undo**, or when you take the line out or replace it, it is not
+added by itself again. It is also not added by itself
+
+- if there is a status line already;
+- for a further Claude account, or a folder set with `CLAUDE_CONFIG_DIR`;
+- if Claude is switched off or **Passive**, or `USAGE_HUB_AUTO_DISCOVERY=0`;
+- if an organization manages Claude Code on this Mac, hooks are switched off, or
+  the settings are not valid JSON;
+- if nothing shows that Claude Code is in use;
+- by the command line or the browser version.
+
+**Keep it current**, on the Claude card while its reading is missing or old and
+always under **Sources**, adds it in the other cases, after a press. It is not
+offered where one of the routes below is set up. On macOS and Linux it is also a
+command:
+
+```bash
+burnrings claude-statusline        # what it would do, and whether it is on
+burnrings claude-statusline on
+burnrings claude-statusline off
+```
+
+- **What is written.** One `statusLine` entry in `~/.claude/settings.json`, or
+  in `$CLAUDE_CONFIG_DIR`. The rest of the file stays as it was. A copy from
+  before is beside it as `settings.json.burnrings-backup`, readable only by you.
+  A file that is not valid JSON, is locked, or whose status line an
+  organization decides about is left alone, and BurnRings says so. That includes
+  rules an organization sends from Anthropic's servers, as soon as Claude Code
+  has [saved them](https://code.claude.com/docs/en/claude-directory) here.
+- **A status line of your own stays.** Your command is written into ours and
+  gets the same input. Its output, colors and exit code are passed on. Without
+  one, the line shows nothing.
+- **What is kept.** The 5-hour and weekly percentages, their resets and the
+  time, in `~/.usage-hub/claude-limits/`. The session, the folder and the cost
+  that Claude Code hands over with them are not stored or logged.
+- **Undo** puts back what was there before. A line you changed since is left
+  alone. While the line is there, **Undo** is under **Sources**, also with
+  Claude switched off.
+- **If BurnRings is moved or deleted,** the line goes on without it and without
+  an error, and your own status line still works. It runs a small shell script
+  in `~/.usage-hub`, not Node.js, and keeps saving the limits there until that
+  folder is gone. Press **Undo** before you remove BurnRings, or a Claude
+  account from it, or the entry stays in the settings.
+
+Where it cannot help:
+
+- Claude Code hands limits over only in a terminal, on a Claude subscription
+  and after the first reply of a session. The Fable limit is not among them; it
+  still comes from the last `/usage`.
+- A project or an organization with a status line of its own comes first. There,
+  nothing arrives.
+- With any status line, Claude Code stops showing some hints in its footer, such
+  as `? for shortcuts`. The note and the button say so.
+- Claude Code before 2.1.251 does not say when its last reply was. If it draws
+  the line again later, the same limits count as new.
+- After you sign in to another account in the same Claude folder, the limits of
+  the one before are shown until the next reply or `/usage`.
+- Your own command runs under a shell, not directly under Claude Code. This only
+  matters to a script that looks up its parent process.
+
 #### Subscription quota (opt-in)
 
-These routes ask Claude, or change your Claude Code settings, so none of them is
-on until you choose it. Routes 1 to 3 replace the saved figures above.
+Routes 1 to 3 ask Claude, and route 4 is set up by hand, so none of them is on
+until you choose it. Routes 1 to 3 replace the saved figures above.
 
 Routes 1 to 3 use your Claude sign-in, and with route 1 Claude Code can renew
 it. Anthropic's [consumer terms](https://www.anthropic.com/legal/consumer-terms)
@@ -354,8 +431,9 @@ refreshed is marked stale instead of looking current.
    token expires after a few hours and only Claude Code renews it, so this
    route goes dark whenever the terminal CLI has not been used for a while.
 
-4. **Status line** — current figures during terminal sessions, without asking
-   Claude. The newer of these and the saved ones is shown. Point Claude
+4. **Status line by hand** — the same as
+   [Keep it current](#claude-keep-current), for a file of your own choice. The
+   newest of these and the saved figures is shown. Point Claude
    Code's `statusLine` command at `node <collector>/claude-statusline.mjs`
    and set `USAGE_HUB_CLAUDE_QUOTA_FILE` to the snapshot path. The script
    reads that same setting, so it always writes where the collector reads. It
@@ -794,7 +872,7 @@ and only credential-free normalized values are stored.
 | `GITHUB_COPILOT_MONTHLY_CREDIT_LIMIT` | local collector | Optional local comparison limit |
 | `USAGE_HUB_PROVIDERS` | local collector | Optional explicit comma-separated adapter IDs, [listed above](#documented-api-adapters) |
 | `USAGE_HUB_DISABLE_PROVIDERS` | local collector | Optional comma-separated adapter IDs to leave out; see below |
-| `USAGE_HUB_AUTO_DISCOVERY` | local collector | Set to `0` to stop looking for `agy`, `grok`, `opencode` and its saved Go key; see [automatic discovery](#automatic-discovery) |
+| `USAGE_HUB_AUTO_DISCOVERY` | local collector | Set to `0` to stop looking for `agy`, `grok`, `opencode` and its saved Go key, and to keep the Mac app from adding Claude Code's status line by itself; see [automatic discovery](#automatic-discovery) |
 | `CODEX_HOME` | local collector | Optional Codex data directory |
 | `USAGE_HUB_CODEX_DISCOVER_PROFILES` | local collector | Set to `off` to skip automatic discovery of additional Codex homes |
 | `CLAUDE_CONFIG_DIR` | local collector | Optional Claude Code data directory; session logs are read from `$CLAUDE_CONFIG_DIR/projects` |
