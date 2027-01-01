@@ -168,6 +168,9 @@ the version links below resolve once their tags are pushed.
 
 - A Mac started without a network shows its rings within about a minute of
   getting one. Before, the wait could grow to half an hour.
+- A source switched off in **Sources** keeps its line until the page is closed,
+  so the same switch turns it on again. While it is read, its card says so
+  instead of "Not set up".
 - Tokens of a model without a known price show "—" as their API value and cache
   savings, not $0.00.
 - The Kimi CLI sign-in is sent only to Kimi's own addresses. With

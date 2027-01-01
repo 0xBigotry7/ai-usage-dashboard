@@ -910,8 +910,8 @@ async function displaySnapshot(prefs = desktop) {
     if (networkPolicy().cloud) snapshot = { ...snapshot, providers };
   }
   // Last, so that a card still to come never stands in the way of a reading.
-  const awaited = firstRound ? firstReadings(prefs)
-    .filter(({ id }) => !snapshot.providers.some(card => splitAccountId(card.id).base === id)) : [];
+  const awaited = firstReadings(prefs)
+    .filter(({ id }) => !snapshot.providers.some(card => splitAccountId(card.id).base === id));
   return awaited.length ? { ...snapshot, providers: [...snapshot.providers, ...awaited] } : snapshot;
 }
 

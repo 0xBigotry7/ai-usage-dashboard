@@ -300,6 +300,9 @@ struct SourcesPage: View {
     @State private var adding: SourceSetup?
     // The card of the account whose sign-in steps are open.
     @State private var signingIn: String?
+    // Switched off since the page was opened. They keep their line until it is
+    // closed, so that the same switch turns them on again.
+    @State private var switchedOff: Set<String> = []
     @State private var width: CGFloat = 0
     private var narrow: Bool { width > 0 && width < 560 }
     @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
@@ -334,7 +337,8 @@ struct SourcesPage: View {
     // An adapter in the catalog or an empty database can exist on a Mac
     // that has never used that tool. The log picker and Sources share evidence.
     static func isInUse(_ source: SourceSetup, choice: ConnectionChoice?, status: SourceStatus?,
-                        logs: Set<String>, hasReading: Bool) -> Bool {
+                        logs: Set<String>, hasReading: Bool, justSwitchedOff: Bool = false) -> Bool {
+        if justSwitchedOff { return true }
         guard choice?.mode != "off", status?.mode != "off" || choice?.mode == "on" else { return false }
         if let choice, choice.mode == "on" || !choice.accounts.isEmpty || choice.method != "default" ||
             choice.values.values.contains(where: { !$0.isEmpty }) { return true }
@@ -352,7 +356,8 @@ struct SourcesPage: View {
             accountBaseID($0.id) == source.id && (logsOnly ? $0.state == "ready" : $0.state != "needs_configuration")
         }
         return !blockedByClaude(source.id) && Self.isInUse(source, choice: preferences.choices.sources[source.id],
-            status: model.statuses[source.id], logs: model.localLogs, hasReading: hasReading)
+            status: model.statuses[source.id], logs: model.localLogs, hasReading: hasReading,
+            justSwitchedOff: switchedOff.contains(source.id))
     }
 
     // Fable is read with Claude's account query, so it can't be on without it.
@@ -877,6 +882,7 @@ struct SourcesPage: View {
             choice.mode = on ? (choice.method != "default" || choice.values.values.contains { !$0.isEmpty } ? "on" : "auto") : "off"
             choices.sources[id] = choice
         }
+        if saved, !on { switchedOff.insert(id) }
         if saved { Task { await store.applyConnections(); await model.check() } }
     }
 

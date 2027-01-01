@@ -134,6 +134,9 @@ final class LeagueTests: XCTestCase {
         XCTAssertTrue(visible(manual))
         manual.mode = "off"
         XCTAssertFalse(visible(manual, logs: ["opencode"], reading: true))
+        // Until the page is closed, the switch stays where it was used.
+        XCTAssertTrue(SourcesPage.isInUse(source, choice: manual, status: status, logs: [], hasReading: false,
+                                          justSwitchedOff: true))
     }
 
     func testPendingDiscoveryCannotPreviewTheWholeCatalog() {
