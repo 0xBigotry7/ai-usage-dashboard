@@ -9,5 +9,15 @@
   "ratelimits": [
     { "name": "LIMIT", "namespace_id": "3101", "simple": { "limit": 30, "period": 60 } }
   ],
+  // Optional. Without these lines every address that leads here works by itself.
+  // "vars": {
+  //   // GitHub and Google send the browser back to this address, whichever the app used.
+  //   "SIGN_IN_ORIGIN": "https://api.example.com",
+  //   // The pages / and /join lead to this address from every other one.
+  //   "PAGES_ORIGIN": "https://board.example.com",
+  //   // Sign-in codes by email come from this address. Its domain needs Cloudflare Email Service.
+  //   "EMAIL_SENDER": "login@example.com"
+  // },
+  // "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["login@example.com"] }],
   "triggers": { "crons": ["7 0 * * *"] }
 }

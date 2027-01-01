@@ -205,6 +205,20 @@ Clients up to v1.4.1 do not read the header. They sign out 90 days after the sig
    - Verified in constant time via PBKDF2-SHA256 + timing-safe comparison.
    - Issues a fresh device session token and immediately pulls merged cloud history.
 
+### One return address for several hosts
+
+A Worker can answer at more than one address. By default a sign-in with GitHub or Google returns to the address where it started, so each of them has to be registered there. Set `SIGN_IN_ORIGIN` to have all of them return to one:
+
+```jsonc
+"vars": { "SIGN_IN_ORIGIN": "https://api.example.com" }
+```
+
+It takes an `https` address without a path. Anything else counts as not set. To change the address of a running service:
+
+1. Register the new callback address at GitHub and Google next to the old one. GitHub takes up to ten. Google says that a change can take from five minutes to a few hours.
+2. Set `SIGN_IN_ORIGIN` and deploy. A sign-in that is already open returns to the old address and still works there.
+3. Remove the old callback address once no Worker that uses it can come back.
+
 ### GitHub OAuth
 Enabled automatically when `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are configured on the Worker:
 1. Create a GitHub OAuth App with callback URL `https://<your-worker-host>/v1/auth/github/callback`.
@@ -237,15 +251,25 @@ Enabled automatically when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are con
 
 ### Email verification code
 
-Enable email sign-in by configuring Resend or a custom mailer webhook on the Worker.
+Enable email sign-in by configuring Cloudflare Email Service, Resend or a custom mailer webhook on the Worker.
 
-- **Option A — Resend REST API**:
+- **Option A — [Cloudflare Email Service](https://developers.cloudflare.com/email-service/)**, in the Wrangler configuration:
+  ```jsonc
+  "vars": { "EMAIL_SENDER": "login@example.com" },
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["login@example.com"] }]
+  ```
+  1. Onboard the domain under **Compute › Email Service › Email Sending**. Sending to any address needs the Workers Paid plan.
+  2. Turn **Email preview** off in the domain's settings. It is on for a new domain and keeps whole messages, code included, for about seven days.
+  3. Cloudflare's activity log keeps sender, recipient and subject for about a month. The code is therefore not in the subject.
+
+  A new account may send only a limited number of mails a day. When the service refuses a mail, fails or has not answered after 4 seconds, the Worker uses B or C if one of them is configured. It logs the error code only. A mail that was accepted and then bounced is not sent again.
+- **Option B — Resend REST API**:
   ```bash
   wrangler secret put RESEND_API_KEY
   wrangler secret put EMAIL_FROM        # e.g. "BurnRings <sync@yourdomain.com>"
   wrangler secret put SYNC_PEPPER       # Recommended secret salt for email_hash
   ```
-- **Option B — Custom HTTPS Mailer Webhook**:
+- **Option C — Custom HTTPS Mailer Webhook**:
   ```bash
   wrangler secret put EMAIL_WEBHOOK_URL   # Must be https://...
   wrangler secret put EMAIL_WEBHOOK_TOKEN # Optional Bearer token header
@@ -258,6 +282,14 @@ Enable email sign-in by configuring Resend or a custom mailer webhook on the Wor
 2. D1 stores only a salted SHA-256 hash of the normalized lowercase email (`email_hash`) and a per-challenge 128-bit-salted SHA-256 hash of the 6-digit code (`code_hash`).
 3. Challenges expire after **10 minutes (`600s`)**, allow at most **5 verification attempts** before automatic lockout/invalidation (`429`), use constant-time comparison, and enforce both per-IP and per-email rate limits.
 4. On first sign-in, a requested valid `handle` is moderated via `league_words` (or a random alias is generated if omitted). On Device #2, verifying the same email automatically resolves to the existing `sync_accounts(provider='email', provider_sub=email_hash)` row, registers Device #2, and pulls merged history immediately.
+
+---
+
+## Addresses of the service
+
+The hosted service answers at two addresses for apps, `https://league-api.sailinglabs.ai` and `https://api.burnrings.com`, with the same accounts. Installed versions go on using the one they know.
+
+Its pages, the privacy notice at `/` and invitations at `/join`, are at `https://burnboard.burnrings.com`. With `PAGES_ORIGIN` set to an `https` address without a path, a Worker answers `/` and `/join` at every other address with a redirect to it. The browser carries the invitation after `#` along, and no server sees it. Requests under `/v1/` are never redirected, because apps refuse redirects. Without the setting, the pages are shown at every address.
 
 ---
 
