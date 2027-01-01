@@ -39,8 +39,45 @@ final class CardStackTests: XCTestCase {
         let stacks = cardStacks(inKeptOrder(cards, stored, accountsTogether: true))
         let moved = keptOrder(ofStacks: ["codex", "grok"], in: stacks, stored: stored)
         XCTAssertEqual(cardStacks(inKeptOrder(cards, moved, accountsTogether: true)).map(\.id), ["codex", "grok"])
-        // A source that isn't showing keeps its place.
-        XCTAssertEqual(KeptOrder.decode(moved), ["codex", "grok--local", "kimi", "grok--remote"])
+        // A source that isn't showing keeps its place among the stacks.
+        XCTAssertEqual(KeptOrder.decode(moved), ["codex", "kimi", "grok--local", "grok--remote"])
+    }
+
+    func testAMovedStackStaysTogetherAroundCardsThatDontShow() throws {
+        let grok = try card("grok"), work = try card("grok--k3f9", alias: "Work"), antigravity = try card("antigravity")
+        let cards = [grok, work, antigravity]
+        let stored = "grok\ngrok--k3f9\nopencode\ngemini\nantigravity"
+        func stacks(_ order: String) -> [[String]] { cardStacks(cards, order: order).map { $0.cards.map(\.id) } }
+        XCTAssertEqual(stacks(stored), [["grok", "grok--k3f9"], ["antigravity"]])
+        let moved = keptOrder(ofStacks: ["antigravity", "grok"], in: cardStacks(cards, order: stored), stored: stored)
+        XCTAssertEqual(stacks(moved), [["antigravity"], ["grok", "grok--k3f9"]])
+        let back = keptOrder(ofStacks: ["grok", "antigravity"], in: cardStacks(cards, order: moved), stored: moved)
+        XCTAssertEqual(stacks(back), [["grok", "grok--k3f9"], ["antigravity"]])
+        // So does one whose other card doesn't show here.
+        let alone = cardStacks([grok, antigravity], order: stored)
+        XCTAssertEqual(stacks(keptOrder(ofStacks: ["antigravity", "grok"], in: alone, stored: stored)), [["antigravity"], ["grok", "grok--k3f9"]])
+
+        // The list in Settings moves single cards, past the same gaps.
+        let suite = "CardStackTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let listed = keptCardOrder(["antigravity", "grok", "grok--k3f9"], providers: cards, stored: stored, defaults: defaults)
+        XCTAssertEqual(stacks(listed), [["antigravity"], ["grok", "grok--k3f9"]])
+    }
+
+    func testCardsPutSideBySideStackAgain() throws {
+        let grok = try card("grok"), work = try card("grok--k3f9", alias: "Work"), antigravity = try card("antigravity")
+        let cards = [grok, antigravity, work]
+        let apart = "grok\nopencode\nantigravity\ngemini\ngrok--k3f9"
+        let groups = cardStacks(cards, order: apart)
+        XCTAssertEqual(groups.map(\.id), ["grok", "antigravity", "split/grok--k3f9"])
+        let joined = keptOrder(ofStacks: ["antigravity", "grok", "split/grok--k3f9"], in: groups, stored: apart)
+        XCTAssertEqual(cardStacks(cards, order: joined).map { $0.cards.map(\.id) }, [["antigravity"], ["grok", "grok--k3f9"]])
+        // Moving another card doesn't join two that only a hidden one parts.
+        let codex = try card("codex"), hidden = "grok\nopencode\ngrok--k3f9\nantigravity\ncodex"
+        let three = cardStacks([grok, work, antigravity, codex], order: hidden)
+        let other = keptOrder(ofStacks: ["grok", "split/grok--k3f9", "codex", "antigravity"], in: three, stored: hidden)
+        XCTAssertEqual(cardStacks([grok, work, antigravity, codex], order: other).count, 4)
     }
 
     func testSavedCardOrderCanSeparateCloudAccountsWithoutSplittingByDefault() throws {

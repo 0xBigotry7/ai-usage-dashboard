@@ -37,15 +37,13 @@ func orderedCards(_ providers: [UsageProvider], by stored: [String]) -> [UsagePr
     return arranged(providers.map(\.id), by: stored).compactMap { byID[$0] }
 }
 
-// Default to one stack per source. A user who puts a different provider
-// between two accounts gets separate stacks. Walk the *saved* slots so
+// The stack each saved card belongs to. Walks the *saved* slots so
 // disappearing cards don't change which neighbours belong together.
-func cardStacks(_ providers: [UsageProvider], order stored: String = "") -> [CardStackGroup] {
+private func savedStacks(_ saved: [String]) -> [String: String] {
     var slot: [String: String] = [:]
     var seen = Set<String>()
     var previous: String?
     var group = ""
-    let saved = KeptOrder.decode(stored)
     for id in saved where slot[id] == nil {
         let source = accountBaseID(id)
         if source != previous {
@@ -54,6 +52,14 @@ func cardStacks(_ providers: [UsageProvider], order stored: String = "") -> [Car
         }
         slot[id] = group
     }
+    return slot
+}
+
+// Default to one stack per source. A user who puts a different provider
+// between two accounts gets separate stacks.
+func cardStacks(_ providers: [UsageProvider], order stored: String = "") -> [CardStackGroup] {
+    let saved = KeptOrder.decode(stored)
+    let slot = savedStacks(saved)
     var order: [String] = []
     var members: [String: [UsageProvider]] = [:]
     for provider in orderedCards(providers, by: saved) {
@@ -68,8 +74,15 @@ func cardStacks(_ providers: [UsageProvider], order stored: String = "") -> [Car
 // group. Moving a stack as a whole preserves the last card brought forward.
 func keptCardOrder(_ ids: [String], providers: [UsageProvider], stored: String,
                    defaults: UserDefaults = .standard) -> String {
-    let result = KeptOrder.encode(KeptOrder.merging(ids, into: KeptOrder.decode(stored)))
     let before = cardStacks(providers, order: stored)
+    let shown = before.flatMap(\.cards).map(\.id)
+    let stack = Dictionary(before.flatMap { stack in stack.cards.map { ($0.id, stack.id) } }, uniquingKeysWith: { first, _ in first })
+    var order = KeptOrder.merging(ids, into: KeptOrder.decode(stored))
+    closeGaps(ids, in: &order, source: accountBaseID) { first, second in
+        // Two stacks that were side by side before are apart on purpose.
+        stack[first] != stack[second] && areNeighbours(first, second, in: shown)
+    }
+    let result = KeptOrder.encode(order)
     for stack in cardStacks(providers, order: result) where stack.cards.count > 1 {
         let earlier = before.first { $0.id == stack.id }
         if earlier?.cards.map(\.id) != stack.cards.map(\.id) {
@@ -81,10 +94,42 @@ func keptCardOrder(_ ids: [String], providers: [UsageProvider], stored: String,
 
 // The kept card order once the stacks have been put in this one. It names
 // every card, not only each source: accounts kept apart as local and remote
-// have no card under the source's own id.
+// have no card under the source's own id. A stack moves as one, with those of
+// its cards that aren't showing; the other cards that aren't keep their place
+// among the stacks, never inside one.
 func keptOrder(ofStacks order: [String], in groups: [CardStackGroup], stored: String) -> String {
-    let cards = order.flatMap { id in groups.first { $0.id == id }?.cards.map(\.id) ?? [] }
-    return KeptOrder.encode(KeptOrder.merging(cards, into: KeptOrder.decode(stored)))
+    let saved = KeptOrder.decode(stored)
+    var slot = savedStacks(saved)
+    for group in groups { for card in group.cards { slot[card.id] = group.id } }
+    var seen = Set<String>()
+    var all: [String] = []
+    var members: [String: [String]] = [:]
+    for id in saved + groups.flatMap({ $0.cards.map(\.id) }) where seen.insert(id).inserted {
+        let stack = slot[id] ?? accountBaseID(id)
+        if members[stack] == nil { all.append(stack) }
+        members[stack, default: []].append(id)
+    }
+    var stacks = KeptOrder.merging(order, into: all)
+    let before = groups.map(\.id)
+    closeGaps(order, in: &stacks, source: { accountBaseID(members[$0]?.first ?? $0) }) { areNeighbours($0, $1, in: before) }
+    return KeptOrder.encode(stacks.flatMap { members[$0] ?? [] })
+}
+
+private func areNeighbours(_ first: String, _ second: String, in order: [String]) -> Bool {
+    guard let at = order.firstIndex(of: first), let other = order.firstIndex(of: second) else { return false }
+    return abs(at - other) == 1
+}
+
+// Brings together what shows side by side and is of one source. What lies
+// between and doesn't show would otherwise keep it apart for no visible reason.
+private func closeGaps(_ shown: [String], in order: inout [String], source: (String) -> String,
+                       apart: (String, String) -> Bool) {
+    for (first, second) in zip(shown, shown.dropFirst()) where source(first) == source(second) && !apart(first, second) {
+        guard let from = order.firstIndex(of: second) else { continue }
+        order.remove(at: from)
+        guard let at = order.firstIndex(of: first) else { order.insert(second, at: from); continue }
+        order.insert(second, at: at + 1)
+    }
 }
 
 // Which card of a stack is in front, and the measures of one at rest.
