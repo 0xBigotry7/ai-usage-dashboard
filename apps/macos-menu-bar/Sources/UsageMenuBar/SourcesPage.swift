@@ -52,6 +52,8 @@ final class SourcesModel: ObservableObject {
     static let shared = SourcesModel()
 
     @Published private(set) var statuses: [String: SourceStatus] = [:]
+    // By Claude card; empty where there is nothing to switch on.
+    @Published private(set) var claudeLines: [String: ClaudeLine] = [:]
     @Published private(set) var localLogs = Set<String>()
     @Published private(set) var collectorVersion: String?
     @Published private(set) var events: [String: [SourceEvent]] = [:]
@@ -64,7 +66,34 @@ final class SourcesModel: ObservableObject {
 
     init(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) {
         self.demo = demo
-        if demo { statuses = demoStatuses() }
+        if demo {
+            statuses = demoStatuses()
+            claudeLines = demoClaudeLines()
+        }
+    }
+
+    func claudeLine(for provider: UsageProvider) -> ClaudeLine? {
+        provider.claudeLineCard.flatMap { claudeLines[$0] }
+    }
+
+    // Returns what to tell the user when it did not come out as asked.
+    func setClaudeLine(_ card: String, on: Bool) async -> String? {
+        if demo {
+            let changed = "The line in Claude Code’s settings was changed since. BurnRings leaves it alone."
+            claudeLines[card] = !on && demoClaudeLine == "changed" ? ClaudeLine(state: "changed", message: changed)
+                : ClaudeLine(state: on ? "on" : "off", own: claudeLines[card]?.own, heard: on ? false : nil)
+            return claudeLines[card]?.message.map(trCollectorMessage)
+        }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/claude-line")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 20
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["card": card, "on": on])
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let line = try? JSONDecoder().decode(ClaudeLine.self, from: data) else { return tr("Connection error") }
+        claudeLines[card] = line
+        return line.message.map(trCollectorMessage)
     }
 
     // The update to mark on a card and its page. OpenCode's Go plan is used
@@ -104,9 +133,11 @@ final class SourcesModel: ObservableObject {
         struct Report: Decodable {
             let version: String?
             let sources: [SourceStatus]
+            let claudeLines: [String: ClaudeLine]?
         }
         let report = try JSONDecoder().decode(Report.self, from: data)
         statuses = Dictionary(report.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        claudeLines = report.claudeLines ?? [:]
         collectorVersion = report.version
         unreported = false
     }
@@ -131,6 +162,20 @@ final class SourcesModel: ObservableObject {
         }
         if let found = await discovered { localLogs = found }
         events = await Task.detached(priority: .utility) { readSourceEvents() }.value
+    }
+
+    // Claude Code in the demo has a status line of its own with
+    // `--demo-claude-line own`, a company with rules of its own with `blocked`,
+    // and with `changed` somebody edits the line once it is on.
+    private var demoClaudeLine: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.firstIndex(of: "--demo-claude-line").flatMap { arguments.dropFirst($0 + 1).first }
+    }
+
+    private func demoClaudeLines() -> [String: ClaudeLine] {
+        let blocked = "Your organization decides about Claude Code’s status line. Nothing was changed."
+        return ["claude": demoClaudeLine == "blocked" ? ClaudeLine(state: "blocked", message: blocked)
+            : ClaudeLine(state: "off", own: demoClaudeLine == "own")]
     }
 
     // Invented, so the documentation's screenshots show nobody's real paths.
@@ -711,7 +756,24 @@ struct SourcesPage: View {
                 .accessibilityLabel(tr(isOpen ? "Hide details" : "Show details"))
             }
             .frame(minHeight: 36)
+            if source.id == "claude", mode("claude") != "off" { claudeLines }
             if isOpen { details(source, provider: provider, status: status) }
+        }
+    }
+
+    // One for each Claude account of this Mac, by name once there are several.
+    @ViewBuilder private var claudeLines: some View {
+        ForEach(model.claudeLines.sorted { $0.key < $1.key }, id: \.key) { card, line in
+            let name = model.claudeLines.count > 1 ? store.providers.first { $0.claudeLineCard == card }?.nameBesideMark : nil
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text([name, line.summary].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                KeepCurrent(card: card, line: line)
+            }
+            .padding(.leading, 45)
+            .padding(.bottom, 8)
         }
     }
 

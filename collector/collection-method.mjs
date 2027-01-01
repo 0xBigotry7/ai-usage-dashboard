@@ -2,6 +2,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { cardFromSnapshot, defaultAgyQuotaPath } from "./agy-statusline.mjs";
+import { claudeLineIsOn } from "./claude-line.mjs";
 import { estimateClaudeSessionLogTokenEstimates } from "./claude-session-log.mjs";
 import { estimateGrokTokenEstimates } from "./cli-log-parsers.mjs";
 import { estimateLocalCliTokenEstimates, preferredLocalTokenUsage } from "./local-token-logs.mjs";
@@ -38,8 +39,10 @@ async function localReading(id, env, now, extraAccount, preview, passive) {
     case "codex": return readCodexSessionQuota(env, now, preview);
     // Where Claude Code itself is asked, that answer is newer than the one it
     // saved, which must not hold the next question back.
-    case "claude": return passive && (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim())
-      ? readClaudeLocal(env, now) : readClaudeStatusLine(env, now);
+    case "claude": {
+      const ownFolder = !extraAccount || Boolean(env.CLAUDE_CONFIG_DIR?.trim());
+      return passive && ownFolder ? readClaudeLocal(env, now) : readClaudeStatusLine(env, now, ownFolder);
+    }
     case "grok":
       if (extraAccount || !defaultGrokHome(env)) return null;
       return readGrokCache(grokCacheDirectory(env), now);
@@ -73,6 +76,11 @@ export const CLAUDE_NO_LIMITS =
 // Said on the saved figures once they are old, as nothing here renews them.
 export const CLAUDE_OLD_LIMITS =
   "Open /usage in Claude Code to update.";
+// The same two once "Keep it current" is on.
+export const CLAUDE_LIMITS_TO_COME =
+  "The remaining quota appears with Claude Code’s next reply in a terminal.";
+export const CLAUDE_HANDS_OVER =
+  "Updates from a Claude Code terminal.";
 
 // Reading quotas and counting tokens are independent. Never give an extra
 // account the default account's logs. Codex already reads both in one pass.
@@ -91,7 +99,8 @@ async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
     id, name: adapter.name, shortName: adapter.shortName, accent: adapter.accent,
     state: "ready", updatedAt: new Date(now).toISOString(), windows: [],
     source: `Local ${adapter.name} session logs`, sourceKind: "session_logs",
-    balance: null, plan: null, message: id === "claude" ? CLAUDE_NO_LIMITS : null,
+    balance: null, plan: null,
+    message: id !== "claude" ? null : await claudeLineIsOn(env) ? CLAUDE_LIMITS_TO_COME : CLAUDE_NO_LIMITS,
   };
   return {
     ...card, tokenUsage: preferredLocalTokenUsage(logs),
@@ -144,8 +153,10 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   const fresh = readAt <= now && now - readAt <= ttl;
-  if (adapter.id === "claude" && method === "passive" && reading?.sourceKind === "local_cache" && !fresh) {
-    reading = { ...reading, message: CLAUDE_OLD_LIMITS };
+  if (adapter.id === "claude" && method === "passive" && reading && reading.sourceKind !== "session_logs" && !fresh) {
+    const handsOver = (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim()) && await claudeLineIsOn(env);
+    if (handsOver) reading = { ...reading, message: CLAUDE_HANDS_OVER };
+    else if (reading.sourceKind === "local_cache") reading = { ...reading, message: CLAUDE_OLD_LIMITS };
   }
   const early = method === "hybrid" && canRefreshEarly(adapter, env, extraAccount);
   if (fresh && early && cache.lastQuery) {

@@ -240,6 +240,8 @@ final class LocalizationTests: XCTestCase {
             "not a plain HTTPS address", "no reading", "Zstandard unavailable", "Rollout exceeds 2 GiB",
             "Expected a regular log file", "Expected a regular WAL file", "Reading the hosted dashboard",
             "Unsupported extra CLI source: %@",
+            // A command, for Claude Code's settings.
+            "if [ -r ~/.usage-hub/%@ ]; then sh ~/.usage-hub/%@; else cat; fi 2>/dev/null",
             // Answers to the Muse form on the web.
             "Free weekly remaining must be a percentage from 0 to 100.",
             "The weekly reset must be between now and 8 days from now.",

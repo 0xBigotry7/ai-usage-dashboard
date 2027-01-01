@@ -15,6 +15,7 @@ export const CLI_COMMANDS = [
   "configure",
   "status",
   "agy-statusline",
+  "claude-statusline",
   "doctor",
   "inspect-outbound",
   "agent",
@@ -66,8 +67,8 @@ export function meetsNodeRequirement(actual, minimum = MINIMUM_NODE_VERSION) {
  *
  * Returns `{ command, commandArgs, help, version, open, json, port, error }` where
  * `error` is a message string when the input is invalid, and `command`
- * defaults to "start". Only the `configure` command accepts extra positional arguments;
- * they are returned untouched in `commandArgs`.
+ * defaults to "start". Only `configure` and `claude-statusline` accept extra
+ * positional arguments; they are returned untouched in `commandArgs`.
  */
 export function parseCliArgs(argv) {
   // Pass all `burnrings agent ...` flags and subcommands straight through to
@@ -167,6 +168,8 @@ export function parseCliArgs(argv) {
     result.command = positionals[0];
     if (result.command === "configure") {
       result.commandArgs = positionals.slice(1);
+    } else if (result.command === "claude-statusline" && positionals.length === 2 && ["on", "off"].includes(positionals[1])) {
+      result.commandArgs = [positionals[1]];
     } else if (positionals.length > 1) {
       result.command = null;
       result.error = `Unexpected extra argument: ${positionals[1]}`;

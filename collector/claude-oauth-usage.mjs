@@ -32,7 +32,7 @@ export function claudeOAuthUsageEnabled(env = process.env) {
   return env.USAGE_HUB_CLAUDE_OAUTH_USAGE?.trim() === "1";
 }
 
-function claudeConfigDir(env) {
+export function claudeConfigDir(env) {
   return env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude");
 }
 

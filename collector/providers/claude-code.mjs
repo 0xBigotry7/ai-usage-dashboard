@@ -12,7 +12,7 @@ import {
   planLabelFromSubscription,
   readClaudePlanName,
 } from "../claude-oauth-usage.mjs";
-import { readClaudeQuota } from "../claude-quota.mjs";
+import { claudeLimitsFile, readClaudeQuota } from "../claude-quota.mjs";
 import { readClaudeSavedUsage } from "../claude-saved-usage.mjs";
 import {
   claudeProjectsDir,
@@ -129,8 +129,13 @@ function subscriptionQuota(oauth, snapshot) {
   return { windows: [], readAt: null, source: null, sourceKind: "session_logs", note: unavailable };
 }
 
-export async function readClaudeStatusLine(env, now = Date.now()) {
-  const snapshot = await readClaudeQuota(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim(), now);
+// From the file the user chose or the one "Keep it current" fills, whichever
+// is newer. `ownFolder` is false for an account whose Claude folder is not
+// known: what the default one handed over is not its own.
+export async function readClaudeStatusLine(env, now = Date.now(), ownFolder = true) {
+  const paths = [env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim(), ownFolder && await claudeLimitsFile(env).catch(() => null)];
+  const [snapshot] = (await Promise.all(paths.map(path => readClaudeQuota(path, now)))).filter(Boolean)
+    .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
   if (!snapshot) return null;
   return {
     ...baseProvider(CLAUDE, null),

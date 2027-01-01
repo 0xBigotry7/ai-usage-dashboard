@@ -92,6 +92,13 @@ the version links below resolve once their tags are pushed.
 - The Claude Code card shows the plan's limits without asking Claude: it reads
   the figures Claude Code saved for its own `/usage`. Open `/usage` there once if
   the ring is missing or old. Asking Claude directly stays a choice.
+- **Keep it current** on the Claude Code card and under **Sources** adds one
+  line to Claude Code's settings. Claude Code then hands over its remaining
+  limits while you use it in a terminal. No sign-in is read and Claude is not
+  asked. It is off until you press it, keeps a status line of your own, and
+  **Undo** takes it out again. Without the app:
+  `burnrings claude-statusline on`. See
+  [what it does](docs/configuration.md#claude-keep-current).
 - The Kimi Code card keeps its last figures, with their time, once the short
   sign-in of Kimi Code has run out, and says that opening Kimi Code updates them.
   A sign-in made at kimi.ai is read too, and sent to kimi.ai only.

@@ -1,9 +1,12 @@
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { claudeConfigDir } from "./claude-oauth-usage.mjs";
 import { clampPercent, durationToWindow, readJson, toIsoTime } from "./shared.mjs";
 
 // The plan's limits as Claude Code hands them to a status-line command.
-// claude-statusline.mjs saves them; the collector reads them back from that
-// file. The names on the left are Claude Code's.
+// claude-statusline.sh or claude-statusline.mjs saves them; the collector reads
+// them back from that file. The names on the left are Claude Code's.
 
 const durations = { five_hour: 18_000, seven_day: 604_800 };
 const MAX_QUOTA_FILE_BYTES = 256 * 1024;
@@ -25,6 +28,13 @@ export function claudeSubscriptionLimits(rateLimits, now = Date.now()) {
     }
   }
   return limits;
+}
+
+// Where claude-statusline.sh keeps the limits of a Claude folder. It works the
+// name out by itself, from inside Claude Code, and in the same way.
+export async function claudeLimitsFile(env = process.env) {
+  const folder = Buffer.from(await realpath(claudeConfigDir(env))).toString("latin1");
+  return join(env.HOME || homedir(), ".usage-hub", "claude-limits", `${folder.replace(/[^A-Za-z0-9]/g, "-")}.json`);
 }
 
 export async function readClaudeQuota(path, now = Date.now()) {

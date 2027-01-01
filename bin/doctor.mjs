@@ -17,7 +17,7 @@ import {
 import { readAppVersion } from "./menubar-install.mjs";
 import { redactCloudError } from "../collector/cloud-channel.mjs";
 import { parseEnvAssignment } from "../collector/shared.mjs";
-import { readClaudeSavedUsage } from "../collector/claude-saved-usage.mjs";
+import { readClaudeLocal } from "../collector/providers/claude-code.mjs";
 import { readDesktopPreferences } from "../collector/desktop-preferences.mjs";
 import { discoveryEnabled, findTools, withDiscovered, wasDiscovered } from "../collector/discovery.mjs";
 import { createPolicyReader } from "../collector/network-policy.mjs";
@@ -35,7 +35,7 @@ const LOCAL_TOOLS = [
 // What brings the ring of a tool that is here but shows none.
 const RING_FIXES = {
   codex: "codex login",
-  claude: "Open /usage once in Claude Code. If nothing changes, update Claude Code and open it again",
+  claude: "Open /usage once in Claude Code. If nothing changes, update Claude Code and open it again. To keep the ring current: burnrings claude-statusline on",
   antigravity: "Open agy once and sign in",
   grok: "grok login",
   kimi: "Open kimi once. If it asks for a sign-in, use /login",
@@ -567,7 +567,7 @@ async function checkRings(ids, { cards, env, homeDir }) {
         why: said ? redactCloudError(new Error(said)) : "It is installed here, but BurnRings has no quota reading from it",
         fix: fix(id, said),
       });
-    } else if (id === "claude" && !(await readClaudeSavedUsage(env))) {
+    } else if (id === "claude" && !(await readClaudeLocal(env))) {
       result.missing.push({ id, why: "Claude Code has saved no current usage figures on this machine", fix: fix(id) });
     } else {
       result.unknown.push(id);
