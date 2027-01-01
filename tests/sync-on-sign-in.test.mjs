@@ -711,7 +711,8 @@ async function machines(t, id) {
   };
   return { harness, service, machine, signIn };
 }
-const inThreeDays = () => Math.floor(Date.now() / 1000) + 3 * 86400 + 17;
+// Never on a quarter of an hour: that could be the calendar's, not a plan's.
+const inThreeDays = () => Math.floor(Date.now() / 900_000) * 900 + 3 * 86400 + 17;
 
 test('Two running collectors: browser sign-in on each shows merged usage and the other one’s ring', { timeout: 60_000 }, async t => {
   const { harness, service, machine, signIn } = await machines(t, 77);
