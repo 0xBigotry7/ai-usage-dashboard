@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { cardFromSnapshot, defaultAgyQuotaPath } from "./agy-statusline.mjs";
 import { claudeLineIsOn } from "./claude-line.mjs";
+import { claudeAccountEnvironment } from "./claude-oauth-usage.mjs";
 import { estimateClaudeSessionLogTokenEstimates } from "./claude-session-log.mjs";
 import { estimateGrokTokenEstimates } from "./cli-log-parsers.mjs";
 import { estimateLocalCliTokenEstimates, preferredLocalTokenUsage } from "./local-token-logs.mjs";
@@ -82,9 +83,11 @@ export const CLAUDE_LIMITS_TO_COME =
 export const CLAUDE_HANDS_OVER =
   "Updates from a Claude Code terminal.";
 
+const claudeWithoutLimits = async env => await claudeLineIsOn(env) ? CLAUDE_LIMITS_TO_COME : CLAUDE_NO_LIMITS;
+
 // Reading quotas and counting tokens are independent. Never give an extra
 // account the default account's logs. Codex already reads both in one pass.
-async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
+async function withPassiveLogs(adapter, reading, env, now, extraAccount, accountEnv) {
   const { id } = adapter;
   let logs;
   if (id === "claude" && (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim())) {
@@ -100,7 +103,7 @@ async function withPassiveLogs(adapter, reading, env, now, extraAccount) {
     state: "ready", updatedAt: new Date(now).toISOString(), windows: [],
     source: `Local ${adapter.name} session logs`, sourceKind: "session_logs",
     balance: null, plan: null,
-    message: id !== "claude" ? null : await claudeLineIsOn(env) ? CLAUDE_LIMITS_TO_COME : CLAUDE_NO_LIMITS,
+    message: id !== "claude" ? null : await claudeWithoutLimits(accountEnv),
   };
   return {
     ...card, tokenUsage: preferredLocalTokenUsage(logs),
@@ -140,21 +143,22 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
   const activeEnv = adapter.id === "claude" ? { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "" } : env;
   if (method === "active") return active(activeEnv);
 
-  const local = await localReading(adapter.id, env, now, extraAccount, cache.preview, method === "passive").catch(() => null);
+  const accountEnv = adapter.id === "claude" && extraAccount ? claudeAccountEnvironment(env) : env;
+  const local = await localReading(adapter.id, accountEnv, now, extraAccount, cache.preview, method === "passive").catch(() => null);
   const windows = liveWindows(local, now);
   let reading = windows.length ? { ...local, windows } : null;
   // A log can count tokens without reporting a quota. This alone must
   // never suppress a configured account lookup.
   if (method === "passive" && local?.sourceKind === "session_logs" && local.tokenEstimates?.length) reading ??= local;
   if (reading || method === "passive") {
-    reading = await withPassiveLogs(adapter, reading, env, now, extraAccount).catch(() => reading);
+    reading = await withPassiveLogs(adapter, reading, env, now, extraAccount, accountEnv).catch(() => reading);
   }
-  if (includePlan && reading) reading = { ...reading, plan: await claudePlanName(env) };
+  if (includePlan && reading) reading = { ...reading, plan: await claudePlanName(accountEnv) };
   const ttl = (adapter.id === "claude" ? 45 : 10) * 60000;
   const readAt = reading ? Date.parse(reading.updatedAt) : NaN;
   const fresh = readAt <= now && now - readAt <= ttl;
   if (adapter.id === "claude" && method === "passive" && reading && reading.sourceKind !== "session_logs" && !fresh) {
-    const handsOver = (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim()) && await claudeLineIsOn(env);
+    const handsOver = (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim()) && await claudeLineIsOn(accountEnv);
     if (handsOver) reading = { ...reading, message: CLAUDE_HANDS_OVER };
     else if (reading.sourceKind === "local_cache") reading = { ...reading, message: CLAUDE_OLD_LIMITS };
   }
@@ -188,6 +192,7 @@ export async function collectByMethod(adapter, method, env, active, now = Date.n
     id: adapter.id, name: adapter.name, shortName: adapter.id.slice(0, 2).toUpperCase(),
     accent: "#888888", updatedAt: null, state: "needs_configuration", windows: [],
     source: "Local data only", sourceKind: "local_cache", balance: null, plan: null,
-    message: "Waiting for a local quota reading. Active queries are off.",
+    message: adapter.id === "claude" && (!extraAccount || env.CLAUDE_CONFIG_DIR?.trim())
+      ? await claudeWithoutLimits(accountEnv) : "Waiting for a local quota reading. Active queries are off.",
   }];
 }

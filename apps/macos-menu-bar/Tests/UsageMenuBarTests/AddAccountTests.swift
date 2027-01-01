@@ -54,12 +54,24 @@ final class AddAccountTests: XCTestCase {
     func testAToolWithoutAProgramIsAskedForOne() {
         XCTAssertTrue(account("grok").needsProgram)
         XCTAssertFalse(account("codex").needsProgram)
+        XCTAssertFalse(account("claude").needsProgram)
         let found = account("grok", programs: ["/Users/me/.local/bin/grok", "/usr/local/bin/grok"])
         XCTAssertEqual(found.program, "/Users/me/.local/bin/grok")
         var choices = DesktopChoices()
         found.add(to: &choices, status: status("grok"))
         XCTAssertEqual(choices.sources["grok"]?.mode, "on")
         XCTAssertEqual(choices.sources["grok"]?.values, ["USAGE_HUB_GROK_BIN": "/Users/me/.local/bin/grok"])
+    }
+
+    func testAddingAClaudeAccountDoesNotHaveClaudeAsked() {
+        var choices = DesktopChoices()
+        let new = account("claude", choices, status("claude"), programs: ["/Users/me/.local/bin/claude"])
+        XCTAssertEqual(new.command(nil)?.command, "mkdir -p /Users/me/.usage-hub/accounts/claude-k3f9 && "
+            + "CLAUDE_CONFIG_DIR=/Users/me/.usage-hub/accounts/claude-k3f9 claude")
+        new.add(to: &choices, status: status("claude"))
+        XCTAssertEqual(choices.sources["claude"]?.values, [:])
+        XCTAssertEqual(choices.sources["claude"]?.mode, "auto")
+        XCTAssertEqual(choices.sources["claude"]?.accounts.count, 1)
     }
 
     func testAddingToASourceThatIsOffTurnsItOn() {

@@ -36,6 +36,13 @@ export function claudeConfigDir(env) {
   return env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude");
 }
 
+// An extra account whose logs are linked to another's has a log folder of its
+// own (see AddAccount.swift). Its limits and its settings are where it signs in.
+export function claudeAccountEnvironment(env) {
+  const folder = env.USAGE_HUB_CLAUDE_SIGNIN_DIR?.trim();
+  return folder ? { ...env, CLAUDE_CONFIG_DIR: folder } : env;
+}
+
 // Claude Code keeps ~/.claude.json next to the config directory by default,
 // and inside CLAUDE_CONFIG_DIR when that is set.
 export function claudeAccountFile(env) {
