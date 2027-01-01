@@ -519,6 +519,8 @@ struct OnboardingView: View {
 // Shown on Overview after the first start: what is read without having been
 // set up, and where to change it.
 struct AutomaticStartBanner: View {
+    // Whether Claude Code's settings get a line meanwhile, which is said here too.
+    var addsClaudeLine = false
     let openSettings: () -> Void
     let openSources: () -> Void
     let dismiss: () -> Void
@@ -538,6 +540,17 @@ struct AutomaticStartBanner: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            automaticStart
+            if addsClaudeLine {
+                Divider().opacity(0.45).padding(.leading, 40)
+                ClaudeLineNote().padding(.leading, 40)
+            }
+        }
+        .noteCard(tint: glassTint)
+    }
+
+    private var automaticStart: some View {
         HStack(spacing: 12) {
             Image(systemName: PrivacyNetworkMode.localAndFeeds.symbol)
                 .font(.system(size: 13, weight: .semibold))
@@ -555,22 +568,54 @@ struct AutomaticStartBanner: View {
             Spacer(minLength: 8)
             Button(tr("Sources"), action: openSources).controlSize(.small)
             Button(tr("Compare modes…"), action: openSettings).controlSize(.small)
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(tr("Dismiss"))
-            .accessibilityLabel(tr("Dismiss"))
+            DismissButton(action: dismiss)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GlassCardBackground(cornerRadius: 14, tint: glassTint))
-        .overlay(GlassSheen(cornerRadius: 14))
+    }
+}
+
+// The same about Claude Code's settings alone, for somebody who updated.
+struct ClaudeLineBanner: View {
+    let dismiss: () -> Void
+    @AppStorage(GlassTint.preferenceKey) private var glassTint = GlassTint.standard
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(PageTint.history)
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            ClaudeLineNote()
+            DismissButton(action: dismiss)
+        }
+        .noteCard(tint: glassTint)
+    }
+}
+
+private struct DismissButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tr("Dismiss"))
+        .accessibilityLabel(tr("Dismiss"))
+    }
+}
+
+private extension View {
+    func noteCard(tint: Double) -> some View {
+        padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(GlassCardBackground(cornerRadius: 14, tint: tint))
+            .overlay(GlassSheen(cornerRadius: 14))
     }
 }
 

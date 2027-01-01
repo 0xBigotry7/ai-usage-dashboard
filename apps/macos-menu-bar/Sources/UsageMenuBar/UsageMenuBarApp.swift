@@ -762,6 +762,7 @@ final class UsageStore: ObservableObject {
                 return
             }
             providers = payload.providers
+            Task { await SourcesModel.shared.lookForClaudeLines() }
             readSoonIfNeeded()
             if kind.checksFeeds { ResetFeed.shared.refreshRecoveriesIfDue() }
             branding = payload.branding
@@ -1210,6 +1211,7 @@ private struct MenuBarPanel: View {
     @ObservedObject private var resetFeed = ResetFeed.shared
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
     @ObservedObject private var signInNotices = SignInNotices.shared
+    @ObservedObject private var sources = SourcesModel.shared
     @AppStorage("League.feature.enabled") private var leagueEnabled = false
     @AppStorage("sync.signInExpiredDismissed") private var signInExpiredDismissed = false
     @AppStorage(PrivacyNetworkMode.storageKey) private var onboardingModeRaw = ""
@@ -1783,18 +1785,24 @@ private struct MenuBarPanel: View {
                                 }
                             )
                         }
-                        if style == .window, AutomaticStartBanner.isDue(
+                        if AutomaticStartBanner.isDue(
                             started: startedAutomatically, mode: currentPrivacyMode, asksVendors: vendorQueries,
                             signedIn: cloudSync.status.connected, sources: store.providers
                         ) {
                             AutomaticStartBanner(
+                                addsClaudeLine: sources.showsClaudeNote,
                                 openSettings: { showPrivacyModeSheet = true },
                                 openSources: {
                                     settingsSection = .sources
                                     page = .settings
                                 },
-                                dismiss: { startedAutomatically = false }
+                                dismiss: {
+                                    startedAutomatically = false
+                                    sources.dismissClaudeNote()
+                                }
                             )
+                        } else if sources.showsClaudeNote {
+                            ClaudeLineBanner(dismiss: sources.dismissClaudeNote)
                         }
                         if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSync.status.signInExpired, !cloudSyncBannerDismissed {
                             CloudSyncWelcomeBanner(
@@ -1860,7 +1868,8 @@ private struct MenuBarPanel: View {
                     provider: provider,
                     merged: store.mergedSources(into: provider.id),
                     alertAtUsed: Double(store.notificationThreshold),
-                    offersKeepCurrent: true,
+                    // While the note above says it all, the card has no second button.
+                    offersKeepCurrent: style == .popover || !sources.showsClaudeNote,
                     openDetails: { page = .detail(provider.id) }
                 )
                 .cardScaled(scale)

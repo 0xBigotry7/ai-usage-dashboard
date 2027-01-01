@@ -1,10 +1,12 @@
-// "Keep it current": puts one line into Claude Code's own settings, or takes it
-// out again. Claude Code then hands its remaining limits to a command of ours
-// (claude-statusline.sh) while it is used in a terminal. See
+// Keeps the Claude ring current: puts one line into Claude Code's own settings,
+// or takes it out again. Claude Code then hands its remaining limits to a
+// command of ours (claude-statusline.sh) while it is used in a terminal. See
 // https://code.claude.com/docs/en/statusline
 //
 // The settings file belongs to the user and to Claude Code. It is only ever
-// written from turnOn and turnOff, which only a click or the command line calls.
+// written from turnOn and turnOff: after a press, on the command line, or once
+// by itself (turnOnByItself), which only the app asks for, with its note about
+// it on the screen. The collector never does it on its own.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -12,15 +14,19 @@ import {
   access, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile,
 } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { extraAccounts, accountEnvironment, accountSettings } from "./accounts.mjs";
-import { claudeConfigDir } from "./claude-oauth-usage.mjs";
+import { claudeAccountEnvironment, claudeConfigDir } from "./claude-oauth-usage.mjs";
 import { claudeLimitsFile } from "./claude-quota.mjs";
 import { sourceConfiguration } from "./desktop-preferences.mjs";
+import { discoveryEnabled } from "./discovery.mjs";
 import { claudeAccountUsageEnabled, claudeFound } from "./providers/claude-code.mjs";
 
 const HELPER = "claude-statusline.sh";
+// An empty file, there from the first time the line of the usual folder was put
+// in or taken out. Whatever becomes of it then, it never comes back by itself.
+const TOUCHED = "claude-line-touched";
 const MAX_SETTINGS_BYTES = 8 * 1024 * 1024;
 // A save takes milliseconds. One that left its file behind was cut off.
 const ABANDONED_AFTER_MS = 30_000;
@@ -194,6 +200,7 @@ function checked(text, expected) {
 const present = path => stat(path).then(() => true, () => false);
 const ours = env => join(env.HOME || homedir(), ".usage-hub");
 const limitsFolder = env => join(ours(env), "claude-limits");
+const usualFolder = env => resolve(claudeConfigDir(env)) === join(env.HOME || homedir(), ".claude");
 
 async function readText(path) {
   const bytes = await readFile(path);
@@ -241,7 +248,8 @@ const SYSTEM = process.platform === "darwin" ? {
   profiles: ["", `${userInfo().username}/`].map(user => `/Library/Managed Preferences/${user}com.anthropic.claudecode.plist`),
 } : { folder: "/etc/claude-code" };
 
-async function companyDecides({ folder, profiles = [] }) {
+// Each document with rules; null when one cannot be read.
+async function companyRules({ folder, profiles = [] }) {
   const extra = join(folder, "managed-settings.d");
   const files = [join(folder, "managed-settings.json"),
     ...(await readdir(extra).catch(() => [])).filter(name => /^[^.].*\.json$/.test(name)).map(name => join(extra, name))];
@@ -252,13 +260,15 @@ async function companyDecides({ folder, profiles = [] }) {
       : await readFile(path, "utf8"));
   };
   try {
-    return (await Promise.all([...files, ...profiles].map(read))).some(rules =>
-      rules?.statusLine !== undefined || rules?.allowManagedHooksOnly === true || rules?.disableAllHooks === true);
+    return (await Promise.all([...files, ...profiles].map(read))).filter(rules => !isDeepStrictEqual(rules, {}));
   } catch {
-    // Rules that cannot be read are still rules.
-    return true;
+    return null;
   }
 }
+
+// Rules that cannot be read are still rules.
+const companyDecides = async system => (await companyRules(system))?.some(rules =>
+  rules?.statusLine !== undefined || rules?.allowManagedHooksOnly === true || rules?.disableAllHooks === true) ?? true;
 
 // One process at a time. What it holds is only a name, so one cut off in the
 // middle costs the next a short wait and nothing else.
@@ -377,10 +387,19 @@ export async function claudeLine(env = process.env, { system = SYSTEM } = {}) {
   }
 }
 
+// Whether the line was never there. The copy in Claude Code's folder outlives
+// our own, so it still tells after ~/.usage-hub was removed.
+const untouched = async (env, file) => !(await present(join(ours(env), TOUCHED))) && !(await present(file.backup));
+async function remember(env, write) {
+  const path = join(ours(env), TOUCHED);
+  if (usualFolder(env) && !(await present(path))) await write(path, "", { mode: 0o600, flag: "a" });
+}
+
 // Both answer with the state afterwards, and with a `message` when it is not
-// the one that was asked for.
+// the one that was asked for. `unasked` is for a line nobody has pressed for:
+// one that somebody else put there meanwhile is then not touched.
 export async function turnOn(env = process.env, options = {}) {
-  const { write = writeFile } = options;
+  const { write = writeFile, unasked = false } = options;
   const before = await claudeLine(env, options);
   if (before.state !== "off") return before;
   const helper = join(ours(env), HELPER);
@@ -392,9 +411,12 @@ export async function turnOn(env = process.env, options = {}) {
     await locked(env, async () => {
       try {
         await mkdir(claudeConfigDir(env), { recursive: true, mode: 0o700 });
-        const { file, own } = await current(env);
+        const { file, settings, own } = await current(env);
+        if (unasked && !(settings.statusLine === undefined && await untouched(env, file))) throw new Refusal(MEANWHILE);
         await mayWrite(file);
         const limits = await claudeLimitsFile(env);
+        await made(join(ours(env), TOUCHED));
+        await remember(env, write);
         await made(limitsFolder(env), () => rmdir(limitsFolder(env)));
         await mkdir(limitsFolder(env), { recursive: true, mode: 0o700 });
         await made(limits);
@@ -445,6 +467,7 @@ export async function turnOff(env = process.env, options = {}) {
       const limits = await claudeLimitsFile(env).catch(() => null);
       if (own !== undefined) {
         await mayWrite(file);
+        await remember(env, write);
         const text = withoutLine(file.text, await readText(file.backup).catch(() => null));
         await put(file, text === null && file.linked ? "{}\n" : text, write);
         await rm(file.backup, { force: true }).catch(() => {});
@@ -472,28 +495,51 @@ export function claudeCards(desktop, env = process.env) {
     // A source that is off is given none of its settings, and so not its folder.
     const on = mode === "off" && settings?.sources?.claude
       ? { ...settings, sources: { ...settings.sources, claude: { ...settings.sources.claude, mode: "on" } } } : settings;
-    return { env: sourceConfiguration("claude", on, base).env, used: mode !== "off" && method !== "active" };
+    return { env: sourceConfiguration("claude", on, base).env, used: mode !== "off" && method !== "active", passive: method === "passive" };
   };
   const cards = new Map([["claude", card(desktop, env)]]);
   for (const account of extraAccounts("claude", desktop)) {
     const own = card(accountSettings("claude", account, desktop), accountEnvironment("claude", env, account));
-    if (own.env.CLAUDE_CONFIG_DIR?.trim()) cards.set(`claude--${account.key}`, own);
+    if (own.env.CLAUDE_CONFIG_DIR?.trim()) cards.set(`claude--${account.key}`, { ...own, env: claudeAccountEnvironment(own.env) });
   }
   return cards;
 }
 
-// How it stands with each of them, for the app. A card that asks Claude, or has
-// a status line set up by hand, is current without this, and one without Claude
-// Code has nothing to change.
+// A card that asks Claude, or has a status line set up by hand, is current
+// without this.
+const currentWithout = env => claudeAccountUsageEnabled(env) || Boolean(env.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim());
+
+// Whether the line may be put in without a press. Only where Claude Code is in
+// use in its usual folder, nobody has a say about its settings but the user,
+// who has no status line, and our line was never there. `collected` comes from
+// the collector: without it, as on the command line, it is never due.
+async function isDue({ env, used, passive }, options = {}) {
+  if (!options.collected || !used || passive || currentWithout(env) || !discoveryEnabled(env) || !usualFolder(env) || !claudeFound(env)) return false;
+  const { file, settings } = await current(env);
+  return settings.statusLine === undefined && await untouched(env, file) &&
+    (await companyRules(options.system ?? SYSTEM))?.length === 0 && (await claudeLine(env, options)).state === "off";
+}
+
+// For the app, which has its note about this on the screen by now. Everything is
+// looked at again: the settings are not those of when the note was put up.
+export async function turnOnByItself(desktop, env = process.env, options = {}) {
+  const card = claudeCards(desktop, env).get("claude");
+  return await isDue(card, options).catch(() => false)
+    ? turnOn(card.env, { ...options, unasked: true }) : claudeLine(card.env, options);
+}
+
+// How it stands with each of them, for the app. One without Claude Code has
+// nothing to change. `byItself` says that the line is due without a press.
 export async function claudeLines(desktop, env = process.env, options = {}) {
   const lines = {};
-  for (const [card, { env: own, used }] of claudeCards(desktop, env)) {
+  for (const [card, settings] of claudeCards(desktop, env)) {
+    const own = settings.env;
     if (!claudeFound(own)) continue;
     const line = await claudeLine(own, options);
-    const current = claudeAccountUsageEnabled(own) || own.USAGE_HUB_CLAUDE_QUOTA_FILE?.trim();
-    if (!used) {
+    if (!settings.used) {
       if (line.state === "on") lines[card] = { ...line, idle: NOT_USED };
-    } else if (line.state === "on" || line.state === "changed" || !current) lines[card] = line;
+    } else if (line.state === "on" || line.state === "changed" || !currentWithout(own)) lines[card] = line;
   }
+  if (lines.claude && await isDue(claudeCards(desktop, env).get("claude"), options).catch(() => false)) lines.claude.byItself = true;
   return lines;
 }

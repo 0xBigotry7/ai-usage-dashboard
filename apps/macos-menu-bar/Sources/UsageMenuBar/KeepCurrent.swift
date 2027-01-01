@@ -1,8 +1,9 @@
 import SwiftUI
 
-// "Keep it current": one line in Claude Code's settings, with which it hands
-// over its remaining limits while it is used. The collector writes it and takes
-// it out again (claude-line.mjs), and only after a press here.
+// One line in Claude Code's settings, with which it hands over its remaining
+// limits while it is used. The collector writes it and takes it out again
+// (claude-line.mjs): after a press on "Keep it current", or once by itself, for
+// somebody who has no status line. Overview says so first; see ClaudeLineNote.
 
 // How it stands for one Claude card, from GET /api/sources and from the
 // answer to a press. `message` says why something was not done, `idle` why a
@@ -13,6 +14,8 @@ struct ClaudeLine: Decodable, Equatable {
     var heard: Bool? = nil
     var message: String? = nil
     var idle: String? = nil
+    // Due without a press, as soon as the note about it is on the screen.
+    var byItself: Bool? = nil
 
     var isOn: Bool { state == "on" }
     var canTurnOn: Bool { state == "off" }
@@ -118,5 +121,85 @@ struct KeepCurrent: View {
             working = false
             open = refused != nil
         }
+    }
+}
+
+// What is said about the line the app adds by itself, and the way back. It stands
+// in the note of the first start or, for somebody who updated, in one of its own.
+// Nothing is added before these words have been on the screen.
+struct ClaudeLineNote: View {
+    @ObservedObject private var sources = SourcesModel.shared
+    @State private var place = PlaceOnScreen()
+    @State private var working = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if line?.isOn == true || line?.byItself == true {
+                    Text(tr("The Claude ring stays current"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                }
+                Text(sources.claudeNoteAnswer ?? words)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if line?.isOn == true || line?.byItself == true {
+                Button(tr("Undo")) {
+                    working = true
+                    Task {
+                        await sources.undoClaudeNote()
+                        working = false
+                    }
+                }
+                .controlSize(.small)
+                .disabled(working || line?.isOn != true)
+            }
+        }
+        .background(PlaceOnScreen.Marker(place: place))
+        .task(id: line?.byItself) {
+            var looks = 0
+            while line?.byItself == true, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                looks = place.isSeen ? looks + 1 : 0
+                if looks > 2 { await sources.addClaudeLineByItself() }
+            }
+        }
+    }
+
+    private var line: ClaudeLine? { sources.claudeLines["claude"] }
+
+    private var words: String {
+        [line?.isOn == true ? tr("BurnRings added one line (statusLine) to Claude Code’s settings.")
+            : tr("BurnRings is adding one line (statusLine) to Claude Code’s settings."),
+         tr("With it, Claude Code hands over its remaining limits while you use it in a terminal. No sign-in is read."),
+         tr("In Claude Code, some hints below the prompt no longer appear, such as “? for shortcuts”.")]
+            .joined(separator: [.simplifiedChinese, .traditionalChinese, .japanese].contains(AppLanguage.current) ? "" : " ")
+    }
+}
+
+// Where a view stands, to tell whether somebody can see all of it: its window is
+// open and not covered, and it is not scrolled out of it.
+@MainActor
+final class PlaceOnScreen {
+    fileprivate weak var view: NSView?
+
+    var isSeen: Bool {
+        guard let view, let window = view.window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
+              window.occlusionState.contains(.visible), view.bounds.height > 0 else { return false }
+        return view.visibleRect.height >= view.bounds.height - 1
+    }
+
+    struct Marker: NSViewRepresentable {
+        let place: PlaceOnScreen
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            place.view = view
+            return view
+        }
+
+        func updateNSView(_ view: NSView, context: Context) {}
     }
 }

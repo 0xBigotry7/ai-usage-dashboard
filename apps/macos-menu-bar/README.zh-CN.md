@@ -27,8 +27,9 @@
 
 应用不会自行向 Claude 查询。圆环显示的是 Claude Code 上次[为自己保存的用量](../../docs/configuration.md#claude-saved-usage)，
 在 Claude Code 里打开 `/usage` 即可更新；超过 45 分钟，卡片会标为旧读数。
-点卡片上或「来源」里的**保持最新**，会在 Claude Code 的设置里加一行，你在终端里使用它时，它就会
-[交出剩余额度](../../docs/configuration.md#claude-keep-current)；点**撤销**即可去掉这一行。
+如果 Claude Code 没有状态行，应用会在它的设置里加上一行，你在终端里使用它时，它就会
+[交出剩余额度](../../docs/configuration.md#claude-keep-current)。总览页会先有一条说明，并带有**撤销**；撤销后不会再自动添加。
+已有自己的状态行时，点卡片上或「来源」里的**保持最新**，效果相同。
 [Kimi Code](../../docs/configuration.md#kimi-code) 关闭后，登录往往几分钟内就会过期。卡片会保留上次的读数和时间，再次打开 Kimi Code 就会更新。
 空的圆环表示还没有读数，卡片上会写明怎样才能读到。
 
@@ -389,7 +390,7 @@ node scripts/capture-menu-bar-preview.mjs
 | --- | --- |
 | `--demo-page settings` | 可打开 `overview`、`tokens`、`history`、`resets`、`prepaid`、`settings`、`general`、`display`、`sync`、`sources`、`onboarding`、`inspector`、`connect` 或来源 id 对应的页面。无效名称会提示并以退出码 2 结束。BurnBoard 依赖采集器，没有离线演示页 |
 | `--demo-sync connected` | 与 `--demo-page sync` 一起用，把账号部分画成 `connected`（已连接）、`paused`（已暂停）、`uploading`（首次上传较长）、`offer`（询问是否同步额度）、`expired`（登录过期）或 `removed`（在另一台电脑上被退出登录）。`removing` 画出移除另一台 Mac 前的确认框。再加上 `-onboarding.mode.v1 cloudSync`，总览会显示另一台 Mac 的卡片和所有设备的合计，或登录失效的提示。与 `--demo-page connect` 一起用时，`waiting` 画出等待浏览器授权的登录窗口 |
-| `--demo-claude-line own` | 用于**保持最新**：`own` 表示已有自己的状态行，`blocked` 表示由组织决定，`changed` 表示在点**撤销**之前有人改过那一行 |
+| `--demo-claude-line own` | 用于**保持最新**：`due` 和 `added` 显示添加之前和之后的说明，`own` 表示已有自己的状态行，`blocked` 表示由组织决定，`changed` 表示在点**撤销**之前有人改过那一行 |
 | `--demo-updates` | 为 Claude Code 和 OpenCode 标出一个新版本 |
 | `--demo-reset-feed` | 在演示模式中为**重置日历**和配额环注入模拟的公共重置公告与预测数据，不发起网络请求 |
 | `--demo-width 640`、`--demo-height 1400` | 窗口的宽度和高度，单位是点；窗口够高，就能看到页面下方要滚动才看得到的内容 |

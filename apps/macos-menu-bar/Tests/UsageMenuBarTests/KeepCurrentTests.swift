@@ -63,6 +63,58 @@ final class KeepCurrentTests: XCTestCase {
         XCTAssertTrue(idle.summary.contains("not used"))
     }
 
+    @MainActor func testTheNoteIsThereFromBeforeTheLineIsAddedUntilItIsDismissed() throws {
+        let suite = "claude-note-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func report(_ line: String) -> Data { Data(#"{"version":"1.6.0","sources":[],"claudeLines":{"claude":\#(line)}}"#.utf8) }
+        let due = report(#"{"state":"off","own":false,"byItself":true}"#), off = report(#"{"state":"off","own":false}"#)
+        let on = report(#"{"state":"on","own":false,"heard":true}"#)
+
+        let model = SourcesModel(demo: false, defaults: defaults)
+        XCTAssertFalse(model.showsClaudeNote)
+        try model.take(off)
+        XCTAssertFalse(model.showsClaudeNote, "only the button")
+        try model.take(on)
+        XCTAssertFalse(model.showsClaudeNote, "pressed, not added by itself")
+        try model.take(due)
+        XCTAssertTrue(model.showsClaudeNote)
+        XCTAssertFalse(defaults.bool(forKey: "claude.lineNote"), "nothing was added yet")
+
+        // Added, and the app was quit: the note is there again, with its Undo.
+        defaults.set(true, forKey: "claude.lineNote")
+        let again = SourcesModel(demo: false, defaults: defaults)
+        XCTAssertFalse(again.showsClaudeNote, "not before the collector says that the line is there")
+        try again.take(on)
+        XCTAssertTrue(again.showsClaudeNote)
+        try again.take(off)
+        XCTAssertFalse(again.showsClaudeNote, "taken out by hand")
+        try again.take(on)
+        again.dismissClaudeNote()
+        XCTAssertFalse(again.showsClaudeNote)
+        XCTAssertFalse(defaults.bool(forKey: "claude.lineNote"))
+    }
+
+    @MainActor func testUndoInTheNoteSaysWhatCameOfIt() async throws {
+        let model = SourcesModel(demo: true)
+        XCTAssertFalse(model.showsClaudeNote)
+        await model.addClaudeLineByItself()
+        XCTAssertFalse(try XCTUnwrap(model.claudeLines["claude"]).isOn, "it was not due")
+        _ = await model.setClaudeLine("claude", on: true)
+        XCTAssertFalse(model.showsClaudeNote, "a press needs no note")
+        await model.undoClaudeNote()
+        XCTAssertTrue(model.showsClaudeNote)
+        XCTAssertEqual(model.claudeNoteAnswer, tr("Undone. BurnRings will not add the line again by itself. You can switch it on under Sources."))
+        // Switched on under Sources, that is no longer true.
+        _ = await model.setClaudeLine("claude", on: true)
+        XCTAssertFalse(model.showsClaudeNote)
+    }
+
+    // A view in no window, or in one that is not open, is not seen.
+    @MainActor func testNothingIsSeenWithoutAWindow() {
+        XCTAssertFalse(PlaceOnScreen().isSeen)
+    }
+
     @MainActor func testTheDemoChangesNothingOutsideItself() async {
         let model = SourcesModel(demo: true)
         XCTAssertEqual(model.claudeLines["claude"]?.canTurnOn, true)

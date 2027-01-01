@@ -1,5 +1,5 @@
-# Part of BurnRings. Claude Code's settings name this file once "Keep it
-# current" was pressed; "Undo" takes the line and this file away again.
+# Part of BurnRings. Claude Code's settings name this file while "Keep it
+# current" is on; "Undo" takes the line and this file away again.
 #
 # Claude Code hands the state of its session to its status line after every
 # reply. All of it is passed on unchanged, for a status line of the user's own.

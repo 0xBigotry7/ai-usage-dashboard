@@ -54,7 +54,7 @@ import {
 import { readDesktopPreferences, sourceConfiguration, widgetSnapshot } from "./desktop-preferences.mjs";
 import { serveMuseForm } from "./muse-form.mjs";
 import { outboundSnapshot, withoutLocalDetails } from "./outbound-snapshot.mjs";
-import { claudeCards, claudeLines, turnOff, turnOn } from "./claude-line.mjs";
+import { claudeCards, claudeLines, turnOff, turnOn, turnOnByItself } from "./claude-line.mjs";
 import { describeSources } from "./source-inventory.mjs";
 import { withDiscovered } from "./discovery.mjs";
 import { createToolUpdates } from "./tool-updates.mjs";
@@ -875,7 +875,7 @@ const ROUTE_METHODS = {
   "/api/usage": "GET, HEAD",
   "/api/history": "GET, HEAD",
   "/api/sources": "GET, HEAD",
-  "/api/claude-line": "POST",
+  "/api/claude-line": "GET, HEAD, POST",
   "/api/widget": "GET, HEAD",
   "/api/refresh": "POST",
   "/api/cost": "GET, HEAD",
@@ -1088,13 +1088,22 @@ const server = createServer(async (request, response) => {
         sources: await describeSources(desktop, found, networkPolicy().vendors
           ? { updates: toolUpdates, inUse: (id) => isCollected(id, desktop, found) }
           : { ask: async () => "" }),
-        claudeLines: await claudeLines(desktop, found),
+        claudeLines: await claudeLines(desktop, found, { collected: isCollected("claude", desktop, found) }),
       }, origin);
       return;
     }
+    if (method === "GET" && url.pathname === "/api/claude-line") {
+      if (isDesktopOnlyViolation(request)) {
+        sendJson(response, 403, { error: "origin_not_allowed" }, origin);
+        return;
+      }
+      const desktop = await readDesktopPreferences();
+      sendJson(response, 200, await claudeLines(desktop, process.env, { collected: isCollected("claude", desktop) }), origin);
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/claude-line") {
-      // Changes the user's Claude Code settings, so only the app's own button
-      // gets here, never a page.
+      // Changes the user's Claude Code settings, so only the app gets here,
+      // never a page.
       if (isDesktopOnlyViolation(request)) {
         sendJson(response, 403, { error: "origin_not_allowed" }, origin);
         return;
@@ -1106,7 +1115,12 @@ const server = createServer(async (request, response) => {
         sendJson(response, err.status || 400, { error: err.code || "bad_request" }, origin, { Connection: "close" });
         return;
       }
-      const card = claudeCards(await readDesktopPreferences(), process.env).get(wanted?.card);
+      const desktop = await readDesktopPreferences();
+      if (wanted?.byItself === true) {
+        sendJson(response, 200, await turnOnByItself(desktop, process.env, { collected: isCollected("claude", desktop) }), origin);
+        return;
+      }
+      const card = claudeCards(desktop, process.env).get(wanted?.card);
       if (!card || typeof wanted.on !== "boolean" || (wanted.on && !card.used)) {
         sendJson(response, 400, { error: "bad_request" }, origin);
         return;

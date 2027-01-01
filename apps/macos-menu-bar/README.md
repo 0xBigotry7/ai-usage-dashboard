@@ -38,10 +38,12 @@ sources you turned off and a decision to turn queries off.
 BurnRings never asks Claude on its own. The Claude ring shows the figures Claude Code last
 [saved for itself](../../docs/configuration.md#claude-saved-usage). Open
 `/usage` in Claude Code to bring them up to date; after 45 minutes the card is
-marked as old. **Keep it current**, there and under **Sources**, adds one line to
-Claude Code's settings so that it
+marked as old. If Claude Code has no status line, the app adds one to its
+settings, so that it
 [hands over its limits](../../docs/configuration.md#claude-keep-current) while
-you use it in a terminal; **Undo** takes it out. The sign-in of [Kimi Code](../../docs/configuration.md#kimi-code)
+you use it in a terminal. A note on **Overview** says so first and has **Undo**;
+after that the line is never added by itself again. With a status line of your
+own, **Keep it current**, on the card and under **Sources**, does the same. The sign-in of [Kimi Code](../../docs/configuration.md#kimi-code)
 often runs out within minutes of closing it. The card then keeps the last
 figures, with their time, until you open Kimi Code again. An empty ring means
 that there is no reading yet, and the card says what brings one.
@@ -528,7 +530,7 @@ account settings. More flags help when checking a layout:
 | `--demo-page settings` | Opens `overview`, `tokens`, `history`, `resets`, `prepaid`, `settings`, `general`, `display`, `sync`, `sources`, `onboarding`, `inspector`, `connect`, or a source's id. Unknown names exit with code 2. BurnBoard needs a collector and has no demo page |
 | `--demo-sync connected` | With `--demo-page sync`, draws the account section as `connected`, `paused`, `uploading` (a long first upload), `offer`, `expired` or `removed` (signed out on another computer). `removing` opens the question before another Mac is removed. With `-onboarding.mode.v1 cloudSync` as well, Overview shows another Mac's cards and the total of all, or the notice of an ended sign-in. With `--demo-page connect`, `waiting` draws the sheet while the browser is open |
 | `--demo-updates` | Marks a newer version of Claude Code and OpenCode |
-| `--demo-claude-line own` | For **Keep it current**: with `own` there is a status line already, with `blocked` an organization decides about it, and with `changed` it was edited before **Undo** |
+| `--demo-claude-line own` | For **Keep it current**: `due` and `added` draw the note before and after the line was added. With `own` there is a status line already, with `blocked` an organization decides about it, and with `changed` it was edited before **Undo** |
 | `--demo-reset-feed` | Populates **NextReset** and ring notices with simulated public announcements and forecasts, with no network request |
 | `--demo-width 640`, `--demo-height 1400` | Set the window's width and height in points; a tall window shows what a page keeps under the fold |
 | `--demo-state full` | Shows another set of sources: `empty` (nothing found yet), `first` (two sources still taking their first reading), `unopened` (tools that only have to be opened once), `old` (saved figures from a while ago), `trouble` (a stale reading, a rejected sign-in, a source awaiting setup, a limit used up) or `full` (three accounts, long names, every token layer, three balances) |

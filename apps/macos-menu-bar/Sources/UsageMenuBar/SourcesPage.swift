@@ -60,16 +60,77 @@ final class SourcesModel: ObservableObject {
     @Published private(set) var checking = false
     // The collector didn't answer, or is a version without /api/sources.
     @Published private(set) var unreported = false
+    // That the note about the line the app added by itself is still up. It lasts
+    // over a restart, until it is dismissed.
+    @Published private var claudeNoteKept: Bool
+    // What came of Undo in that note.
+    @Published private(set) var claudeNoteAnswer: String?
+    private var claudeLineRefused = false
+    private var readClaudeLines = false
+    private static let claudeNoteKey = "claude.lineNote"
     private var lookedAt: Date?
     private var looking = false
     private let demo: Bool
+    private let defaults: UserDefaults
 
-    init(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) {
+    init(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"), defaults: UserDefaults = .standard) {
         self.demo = demo
+        self.defaults = defaults
+        claudeNoteKept = !demo && defaults.bool(forKey: Self.claudeNoteKey)
         if demo {
             statuses = demoStatuses()
             claudeLines = demoClaudeLines()
+            claudeNoteKept = demoClaudeLine == "added"
         }
+    }
+
+    private func keepClaudeNote(_ kept: Bool) {
+        claudeNoteKept = kept
+        if !demo { defaults.set(kept, forKey: Self.claudeNoteKey) }
+    }
+
+    // Whether Overview has something to say about the line: it is about to be
+    // added, was added, or was just undone.
+    var showsClaudeNote: Bool {
+        guard claudeNoteAnswer == nil, let line = claudeLines["claude"] else { return claudeNoteAnswer != nil }
+        return line.byItself == true || (claudeNoteKept && line.isOn)
+    }
+
+    func dismissClaudeNote() {
+        claudeNoteAnswer = nil
+        keepClaudeNote(false)
+    }
+
+    func addClaudeLineByItself() async {
+        guard claudeLines["claude"]?.byItself == true else { return }
+        // Kept first: should the app end here, the note is there again.
+        keepClaudeNote(true)
+        guard let line = await askForClaudeLine(["byItself": true], demo: ClaudeLine(state: "on", own: false, heard: false)) else { return }
+        // Refused, it is not tried again before the next start.
+        claudeLineRefused = !line.isOn
+        keepClaudeNote(line.isOn)
+        claudeLines["claude"] = line
+    }
+
+    func undoClaudeNote() async {
+        let refused = await setClaudeLine("claude", on: false)
+        claudeNoteAnswer = refused ?? tr("Undone. BurnRings will not add the line again by itself. You can switch it on under Sources.")
+    }
+
+    // At the first answer of the collector, so that the note comes with the
+    // first rings. Later the lines come with the sources.
+    func lookForClaudeLines() async {
+        guard !demo, !readClaudeLines else { return }
+        readClaudeLines = true
+        guard let (data, response) = try? await URLSession.shared.data(from: URL(string: "\(collectorOrigin)/api/claude-line")!),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let lines = try? JSONDecoder().decode([String: ClaudeLine].self, from: data) else { return }
+        take(lines)
+    }
+
+    private func take(_ lines: [String: ClaudeLine]) {
+        claudeLines = lines
+        if claudeLineRefused { claudeLines["claude"]?.byItself = nil }
     }
 
     // For a card. What is on and of no use is a matter for the Sources page.
@@ -79,23 +140,27 @@ final class SourcesModel: ObservableObject {
 
     // Returns what to tell the user when it did not come out as asked.
     func setClaudeLine(_ card: String, on: Bool) async -> String? {
-        if demo {
-            let changed = "The line in Claude Code’s settings was changed since. BurnRings leaves it alone."
-            claudeLines[card] = !on && demoClaudeLine == "changed" ? ClaudeLine(state: "changed", message: changed)
-                : ClaudeLine(state: on ? "on" : "off", own: claudeLines[card]?.own, heard: on ? false : nil)
-            return claudeLines[card]?.message.map(trCollectorMessage)
-        }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:4317/api/claude-line")!)
+        let changed = "The line in Claude Code’s settings was changed since. BurnRings leaves it alone."
+        let played = !on && demoClaudeLine == "changed" ? ClaudeLine(state: "changed", message: changed)
+            : ClaudeLine(state: on ? "on" : "off", own: claudeLines[card]?.own, heard: on ? false : nil)
+        guard let line = await askForClaudeLine(["card": card, "on": on], demo: played) else { return tr("Connection error") }
+        // Undone where it was of no use, it is not offered again.
+        claudeLines[card] = line.canTurnOn && claudeLines[card]?.idle != nil ? nil : line
+        // Pressed, it needs no note; a refused Undo leaves the note as it is.
+        if card == "claude", on || !line.isOn { dismissClaudeNote() }
+        return line.message.map(trCollectorMessage)
+    }
+
+    private func askForClaudeLine(_ wanted: [String: Any], demo played: ClaudeLine) async -> ClaudeLine? {
+        if demo { return played }
+        var request = URLRequest(url: URL(string: "\(collectorOrigin)/api/claude-line")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 20
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["card": card, "on": on])
+        request.httpBody = try? JSONSerialization.data(withJSONObject: wanted)
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let line = try? JSONDecoder().decode(ClaudeLine.self, from: data) else { return tr("Connection error") }
-        // Undone where it was of no use, it is not offered again.
-        claudeLines[card] = line.canTurnOn && claudeLines[card]?.idle != nil ? nil : line
-        return line.message.map(trCollectorMessage)
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(ClaudeLine.self, from: data)
     }
 
     // The update to mark on a card and its page. OpenCode's Go plan is used
@@ -139,7 +204,7 @@ final class SourcesModel: ObservableObject {
         }
         let report = try JSONDecoder().decode(Report.self, from: data)
         statuses = Dictionary(report.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        claudeLines = report.claudeLines ?? [:]
+        take(report.claudeLines ?? [:])
         collectorVersion = report.version
         unreported = false
     }
@@ -168,7 +233,8 @@ final class SourcesModel: ObservableObject {
 
     // Claude Code in the demo has a status line of its own with
     // `--demo-claude-line own`, a company with rules of its own with `blocked`,
-    // and with `changed` somebody edits the line once it is on.
+    // and with `changed` somebody edits the line once it is on. With `due` the
+    // app is about to add it by itself, with `added` it did.
     private var demoClaudeLine: String? {
         let arguments = ProcessInfo.processInfo.arguments
         return arguments.firstIndex(of: "--demo-claude-line").flatMap { arguments.dropFirst($0 + 1).first }
@@ -177,7 +243,8 @@ final class SourcesModel: ObservableObject {
     private func demoClaudeLines() -> [String: ClaudeLine] {
         let blocked = "Your organization decides about Claude Code’s status line. Nothing was changed."
         return ["claude": demoClaudeLine == "blocked" ? ClaudeLine(state: "blocked", message: blocked)
-            : ClaudeLine(state: "off", own: demoClaudeLine == "own")]
+            : demoClaudeLine == "added" ? ClaudeLine(state: "on", own: false, heard: false)
+            : ClaudeLine(state: "off", own: demoClaudeLine == "own", byItself: demoClaudeLine == "due" ? true : nil)]
     }
 
     // Invented, so the documentation's screenshots show nobody's real paths.

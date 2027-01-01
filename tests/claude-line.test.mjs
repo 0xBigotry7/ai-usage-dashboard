@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { writeFileSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { claudeCards, claudeLine, claudeLineIsOn, claudeLines, turnOff, turnOn } from "../collector/claude-line.mjs";
+import { claudeCards, claudeLine, claudeLineIsOn, claudeLines, turnOff, turnOn, turnOnByItself } from "../collector/claude-line.mjs";
 import { claudeLimitsFile, readClaudeQuota } from "../collector/claude-quota.mjs";
 import { CLAUDE_HANDS_OVER, CLAUDE_NO_LIMITS, CLAUDE_OLD_LIMITS, collectByMethod } from "../collector/collection-method.mjs";
-import { providerAdapters } from "../collector/providers/index.mjs";
+import { collectLocalProviders, providerAdapters } from "../collector/providers/index.mjs";
 
 const skip = process.platform === "win32";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -77,7 +78,7 @@ async function saved(env, done = () => true) {
 }
 const settled = () => new Promise(resolve => setTimeout(resolve, 250));
 
-test("nothing is written before somebody asks for it", { skip }, async t => {
+test("looking writes nothing", { skip }, async t => {
   const { env, settings } = await home(t);
   await writeFile(settings, '{"model":"x"}');
   const before = await everything(env.HOME);
@@ -135,7 +136,7 @@ test("the line goes into the file's own layout, and Undo gives the same bytes ba
       assert.equal(await readFile(settings, "utf8"), text);
       assert.equal((await stat(settings)).mode & 0o777, 0o640);
       assert.deepEqual(await readdir(dirname(settings)), ["projects", "settings.json"]);
-      assert.deepEqual(await readdir(join(env.HOME, ".usage-hub")), []);
+      assert.deepEqual(await readdir(join(env.HOME, ".usage-hub")), ["claude-line-touched"]);
     });
   }
 });
@@ -318,7 +319,7 @@ test("a full disk, at whatever step, leaves everything as it was", { skip }, asy
     };
     const answer = await turnOn(env, { ...free, write });
     if (answer.state === "on") {
-      assert.equal(step, 5);
+      assert.equal(step, 6);
       break;
     }
     assert.equal(answer.state, "off");
@@ -442,7 +443,7 @@ test("Undo right after a reply leaves nothing behind", { skip }, async t => {
     await new Promise(resolve => setTimeout(resolve, round));
     assert.deepEqual(await turnOff(env, free), { state: "off", own: false });
     await new Promise(resolve => setTimeout(resolve, 60));
-    assert.deepEqual(await readdir(join(env.HOME, ".usage-hub")), [], `round ${round}`);
+    assert.deepEqual(await readdir(join(env.HOME, ".usage-hub")), ["claude-line-touched"], `round ${round}`);
   }
 });
 
@@ -596,7 +597,8 @@ test("each Claude account of this computer has a line of its own", { skip }, asy
   await turnOn(claudeCards(desktop, env).get("claude--w1").env, free);
   await turnOff(env, free);
   assert.ok(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), "the other account still uses it");
-  const lines = await claudeLines(desktop, env, free);
+  const lines = await claudeLines(desktop, env, { ...free, collected: true });
+  assert.equal(lines["claude--w1"].byItself, undefined);
   assert.deepEqual(Object.values(lines).map(line => line.state), ["off", "on"]);
   await turnOff(claudeCards(desktop, env).get("claude--w1").env, free);
   assert.equal(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), false);
@@ -607,6 +609,133 @@ test("each Claude account of this computer has a line of its own", { skip }, asy
   assert.deepEqual(await claudeLines({}, { ...env, USAGE_HUB_CLAUDE_QUOTA_FILE: "/x.json" }, free), {});
   await rm(join(env.HOME, ".claude"), { recursive: true });
   assert.deepEqual(await claudeLines({}, env, free), {});
+});
+
+test("an account whose logs are linked to the first one's has the limits of its own sign-in, unasked", { skip }, async t => {
+  const { env } = await home(t);
+  const work = join(env.HOME, "work");
+  await mkdir(work);
+  await symlink(join(env.HOME, ".claude/projects"), join(work, "projects"));
+  const now = Date.now();
+  await writeFile(join(work, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "second" }, cachedUsageUtilization: {
+    fetchedAtMs: now - 60_000, accountUuid: "second", utilization: { seven_day: { utilization: 61, resets_at: new Date(now + 90 * HOUR * 1000).toISOString() } } } }));
+  // What the app writes for it.
+  const desktop = { sources: { claude: { accounts: [
+    { key: "w1", values: { USAGE_HUB_CLAUDE_SIGNIN_DIR: work, CLAUDE_CONFIG_DIR: join(env.HOME, ".usage-hub/accounts/claude-w1") } },
+  ] } } };
+  const cards = await collectLocalProviders({ ...env, USAGE_HUB_PROVIDERS: "claude" }, { desktop, force: true });
+  const second = cards.find(({ id }) => id === "claude--w1");
+  assert.deepEqual([second.sourceKind, second.windows.map(window => window.usedPercent)], ["local_cache", [61]]);
+  assert.equal((await turnOn(claudeCards(desktop, env).get("claude--w1").env, free)).state, "on");
+  assert.match(await command(join(work, "settings.json")), /claude-statusline/);
+});
+
+// What the app does: it asks, puts up its note and asks for the line.
+const app = { ...free, collected: true };
+const due = async (env, desktop = {}, options = app) => (await claudeLines(desktop, env, options)).claude?.byItself === true;
+
+test("without a status line the line is added by itself once, and never again", { skip }, async t => {
+  for (const [name, text, leave] of [
+    ["undone", '{"a":1}', env => turnOff(env, free)],
+    ["undone, without a file before", null, env => turnOff(env, free)],
+    ["taken out by hand", '{"a":1}', (env, settings) => writeFile(settings, '{"a":1}')],
+    ["the file deleted", '{"a":1}', (env, settings) => rm(settings)],
+    ["replaced, and that one taken out later", '{"a":1}', async (env, settings) => {
+      await writeFile(settings, '{"statusLine":{"type":"command","command":"theirs"}}');
+      assert.equal(await due(env), false);
+      assert.equal((await turnOnByItself({}, env, app)).state, "off");
+      assert.equal(await command(settings), "theirs");
+      await writeFile(settings, "{}");
+    }],
+    ["taken out by hand, with ~/.usage-hub", '{"a":1}', async (env, settings) => {
+      await writeFile(settings, '{"a":1}');
+      await rm(join(env.HOME, ".usage-hub"), stillSaving);
+    }],
+  ]) {
+    await t.test(name, async t => {
+      const { env, settings } = await home(t);
+      if (text) await writeFile(settings, text);
+      assert.equal(await due(env), true);
+      assert.deepEqual(await turnOnByItself({}, env, app), { state: "on", own: false, heard: false });
+      assert.match(await command(settings), /claude-statusline/);
+      assert.equal(await due(env), false);
+      await leave(env, settings);
+      const left = await readFile(settings, "utf8").catch(() => null);
+      assert.equal(await due(env), false);
+      assert.equal((await turnOnByItself({}, env, app)).state, "off");
+      assert.equal(await readFile(settings, "utf8").catch(() => null), left);
+      // The button goes on working.
+      assert.equal((await claudeLines({}, env, app)).claude.state, "off");
+      assert.equal((await turnOn(env, free)).state, "on");
+    });
+  }
+});
+
+test("pressed and undone counts as well, for the usual folder and not for another account's", { skip }, async t => {
+  const { env } = await home(t);
+  const work = { ...env, CLAUDE_CONFIG_DIR: join(env.HOME, "work") };
+  await turnOn(work, free);
+  await turnOff(work, free);
+  assert.equal(await due(env), true);
+  await turnOn(env, free);
+  await turnOff(env, free);
+  assert.equal(await due(env), false);
+});
+
+test("the line is not added by itself where somebody may not want it", { skip }, async t => {
+  const settingsOf = claude => ({ sources: { claude } });
+  for (const [name, { text = "{}", env: more = {}, desktop = {}, options = {}, rules, prepare }] of Object.entries({
+    "a line of one's own": { text: '{"statusLine":{"type":"command","command":"mine"}}' },
+    "a line of a kind not known": { text: '{"statusLine":null}' },
+    "Claude off": { desktop: settingsOf({ mode: "off" }) },
+    "Claude passive": { desktop: settingsOf({ mode: "on", method: "passive" }) },
+    "Claude asked": { desktop: settingsOf({ mode: "on", method: "active" }) },
+    "asked through its program": { env: { USAGE_HUB_CLAUDE_BIN: "/x/claude" } },
+    "asked with its sign-in": { env: { USAGE_HUB_CLAUDE_OAUTH_USAGE: "1" } },
+    "a status line set up by hand": { env: { USAGE_HUB_CLAUDE_QUOTA_FILE: "/x.json" } },
+    "discovery off": { env: { USAGE_HUB_AUTO_DISCOVERY: "0" } },
+    "not collected": { options: { collected: false } },
+    "the command line, which says nothing": { options: { collected: undefined } },
+    "another folder": { env: { CLAUDE_CONFIG_DIR: "work" } },
+    "another folder chosen in the app": { desktop: folder => settingsOf({ mode: "on", values: { CLAUDE_CONFIG_DIR: folder } }) },
+    "a company's rules": { rules: '{"permissions":{"deny":["Read(.env)"]}}' },
+    "a company's rules that cannot be read": { rules: "{" },
+    "hooks off": { text: '{"disableAllHooks":true}' },
+    "no JSON": { text: '{ "a": 1, }' },
+    "Claude Code not in use": { prepare: env => rm(join(env.HOME, ".claude/projects"), { recursive: true }) },
+  })) {
+    await t.test(name, async t => {
+      const { env: own, settings } = await home(t);
+      const work = join(own.HOME, "work");
+      await mkdir(join(work, "projects"), { recursive: true });
+      const env = { ...own, ...more, ...(more.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: work } : {}) };
+      await writeFile(settings, text);
+      const system = { folder: join(own.HOME, "company") };
+      await mkdir(system.folder);
+      if (rules) await writeFile(join(system.folder, "managed-settings.json"), rules);
+      await prepare?.(env);
+      const chosen = typeof desktop === "function" ? desktop(work) : desktop;
+      const before = await everything(own.HOME);
+      const all = { ...app, system, ...options };
+      assert.equal(await due(env, chosen, all), false);
+      await turnOnByItself(chosen, env, all);
+      assert.deepEqual(await everything(own.HOME), before);
+    });
+  }
+  // The same home without any of these.
+  const { env } = await home(t);
+  assert.equal(await due(env, settingsOf({ mode: "on", values: {} })), true);
+});
+
+test("a status line that appears while the note is up is left alone", { skip }, async t => {
+  const { env, settings } = await home(t);
+  await writeFile(settings, "{}");
+  const theirs = '{"statusLine":{"type":"command","command":"theirs"}}';
+  // Between the look at the settings and the change.
+  const late = { ...app, get write() { writeFileSync(settings, theirs); return writeFile; } };
+  await turnOnByItself({}, env, late);
+  assert.equal(await readFile(settings, "utf8"), theirs);
+  assert.equal(await exists(join(env.HOME, ".usage-hub/claude-statusline.sh")), false);
 });
 
 test("accounts whose folders are named alike stay apart, and one folder is one however it is written", { skip }, async t => {
@@ -713,7 +842,7 @@ test("the collector answers the app alone, and never writes on its own", { skip 
   listener.close();
   await once(listener, "close");
   const child = spawn(process.execPath, [join(root, "collector/server.mjs")], {
-    env: { ...env, USAGE_HUB_PORT: String(port), USAGE_HUB_AUTO_DISCOVERY: "0", USAGE_HUB_PROVIDERS: "claude", USAGE_HUB_DESKTOP: "1" }, stdio: "ignore",
+    env: { ...env, USAGE_HUB_PORT: String(port), USAGE_HUB_PROVIDERS: "claude", USAGE_HUB_DESKTOP: "1" }, stdio: "ignore",
   });
   t.after(async () => {
     child.kill("SIGKILL");
@@ -728,17 +857,23 @@ test("the collector answers the app alone, and never writes on its own", { skip 
   await fetch(`${url}/api/refresh`, { method: "POST" });
   const { claudeLines: lines } = await (await fetch(`${url}/api/sources`)).json();
   assert.ok(lines.claude, JSON.stringify(lines));
+  assert.deepEqual(await (await fetch(`${url}/api/claude-line`)).json(), lines);
   for (const headers of [{ Origin: "http://localhost:3000" }, { Origin: "https://example.com" }, { "Sec-Fetch-Site": "cross-site" }, { "Sec-Fetch-Site": "same-site" }]) {
-    assert.equal((await post({ card: "claude", on: true }, headers)).status, 403);
+    for (const body of [{ card: "claude", on: true }, { byItself: true }]) assert.equal((await post(body, headers)).status, 403);
+    assert.equal((await fetch(`${url}/api/claude-line`, { headers })).status, 403);
   }
   for (const body of [{}, null, { card: "codex", on: true }, { card: "claude" }, { card: "claude", on: "yes" }]) {
     assert.equal((await post(body)).status, 400);
   }
-  assert.equal((await fetch(`${url}/api/claude-line`)).status, 405);
   assert.equal(await readFile(settings, "utf8"), '{"a":1}');
   // This computer may have an organization's rules; then there is nothing to press.
-  if (lines.claude.state !== "off") return;
-  assert.deepEqual(await (await post({ card: "claude", on: true })).json(), { state: "on", own: false, heard: false });
+  if (!lines.claude.byItself) return;
+  const on = { state: "on", own: false, heard: false };
+  assert.deepEqual(await (await post({ byItself: true })).json(), on);
+  assert.deepEqual(await (await post({ card: "claude", on: false })).json(), { state: "off", own: false });
+  assert.equal((await (await post({ byItself: true })).json()).state, "off");
+  assert.equal(await readFile(settings, "utf8"), '{"a":1}');
+  assert.deepEqual(await (await post({ card: "claude", on: true })).json(), on);
   assert.match(await readFile(settings, "utf8"), /claude-statusline/);
   // Claude switched off in the app: taken out, but not put in.
   await writeFile(join(env.HOME, ".usage-hub/desktop-connections.json"), JSON.stringify({ version: 1, sources: { claude: { mode: "off" } } }));
