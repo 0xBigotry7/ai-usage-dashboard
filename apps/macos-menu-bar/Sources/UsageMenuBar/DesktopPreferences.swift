@@ -126,9 +126,16 @@ struct ConnectionChoice: Codable {
     }
 }
 
+private struct LooseID: Decodable {
+    let id: String?
+    init(from decoder: Decoder) throws { id = try? decoder.singleValueContainer().decode(String.self) }
+}
+
 struct DesktopChoices: Codable {
     var version = 1
     var widgetEnabled = true
+    // The cards the widget leaves out, by id.
+    var widgetHidden: [String] = []
     // The language picked in the app, for the widget; nil while it follows
     // the system.
     var language: String?
@@ -141,6 +148,8 @@ struct DesktopChoices: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
         widgetEnabled = try container.decodeIfPresent(Bool.self, forKey: .widgetEnabled) ?? true
+        // As the collector reads it: what isn't an id is passed over.
+        widgetHidden = (try? container.decodeIfPresent([LooseID].self, forKey: .widgetHidden))?.compactMap(\.id) ?? []
         language = try? container.decodeIfPresent(String.self, forKey: .language)
         shortcuts = try container.decodeIfPresent([String: Bool].self, forKey: .shortcuts) ?? [:]
         sources = try container.decodeIfPresent([String: ConnectionChoice].self, forKey: .sources) ?? [:]

@@ -1039,7 +1039,7 @@ const server = createServer(async (request, response) => {
         }
         return sourceConfiguration(base, desktopPrefs, process.env).mode !== "off";
       });
-      sendJson(response, 200, widgetSnapshot({ ...shown, providers: visible }, desktopPrefs.widgetEnabled, Date.now(), desktopPrefs.language), origin);
+      sendJson(response, 200, widgetSnapshot({ ...shown, providers: visible }, desktopPrefs.widgetEnabled, Date.now(), desktopPrefs.language, desktopPrefs.widgetHidden), origin);
       return;
     }
     if (method === "GET" && url.pathname === "/healthz") {

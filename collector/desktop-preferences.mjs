@@ -7,7 +7,7 @@ import { DISCOVERED } from "./shared.mjs";
 import sources from "./desktop-sources.json" with { type: "json" };
 
 const catalog = new Map(sources.map(source => [source.id, source]));
-const defaults = { widgetEnabled: true, language: null, shortcuts: {}, sources: {} };
+const defaults = { widgetEnabled: true, widgetHidden: [], language: null, shortcuts: {}, sources: {} };
 
 const SETTINGS_FILE = join(".usage-hub", "desktop-connections.json");
 const MAX_SETTINGS_BYTES = 2 * 1024 * 1024;
@@ -31,6 +31,8 @@ export async function readDesktopPreferences(path = join(homedir(), SETTINGS_FIL
     }
     return {
       widgetEnabled: data.widgetEnabled !== false,
+      // The ids of the cards the widget leaves out, picked in the macOS app.
+      widgetHidden: Array.isArray(data.widgetHidden) ? data.widgetHidden.filter((id) => typeof id === "string") : [],
       // The language picked in the macOS app; null while it follows the system.
       language: typeof data.language === "string" ? data.language : null,
       shortcuts: data.shortcuts ?? {},
@@ -215,11 +217,12 @@ function widgetLimits(provider, now) {
 //
 // The sandboxed widget can't read the app's settings, so the language comes
 // along with the reading, also when readings are off: it still says so.
-export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = null) {
+export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = null, hidden = []) {
   if (!enabled) return {enabled: false, language, pools: []};
   const pools = [], balances = [];
   let plans = 0;
   for (const provider of Array.isArray(snapshot?.providers) ? snapshot.providers : []) {
+    if (hidden.includes(provider?.id)) continue;
     // A prepaid source has no share left to show; a cap set on an OpenRouter key
     // is not what remains of the money.
     if (provider?.state === "ready" && provider.billing === "prepaid" && Number.isFinite(provider.balance?.value)) {

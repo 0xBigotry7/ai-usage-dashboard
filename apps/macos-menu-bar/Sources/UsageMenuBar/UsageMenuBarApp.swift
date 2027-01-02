@@ -401,6 +401,7 @@ final class UsageStore: ObservableObject {
     @Published var providers: [UsageProvider] = []
     @Published var cardNames = CardNames(defaults: ProcessInfo.processInfo.arguments.contains("--demo") ? nil : .standard)
     @Published var deviceMarks = DeviceMarks(defaults: ProcessInfo.processInfo.arguments.contains("--demo") ? nil : .standard)
+    @Published var hiddenCards = HiddenCards(defaults: ProcessInfo.processInfo.arguments.contains("--demo") ? nil : .standard)
     // The account or device whose name the window is asking for.
     @Published var renaming: Renaming?
     var presentedProviders: [UsageProvider] { providers.map { deviceMarks.presenting(cardNames.presenting($0)) } }
@@ -511,7 +512,7 @@ final class UsageStore: ObservableObject {
     // Ready ones come first, so a failed one never pushes a working one out of
     // the six slots.
     var menuBarProviders: [UsageProvider] {
-        let plans = inKeptOrder(cardProviders, defaults.string(forKey: KeptOrder.cardsKey) ?? "", accountsTogether: true)
+        let plans = inKeptOrder(cards(in: .menuBar), defaults.string(forKey: KeptOrder.cardsKey) ?? "", accountsTogether: true)
         let ready = plans.filter { $0.state == "ready" && headlineRemaining($0) != nil }
         let rest = plans.filter { !($0.state == "ready" && headlineRemaining($0) != nil) }
         return Array((ready + rest).prefix(6))
@@ -1292,9 +1293,15 @@ private struct MenuBarPanel: View {
         _settingsSection = State(initialValue: section)
     }
 
-    private var planStacks: [CardStackGroup] { cardStacks(store.cardProviders, order: cardOrder) }
+    // The popover hangs from the menu bar and leaves out what is hidden there;
+    // the window has an overview of its own.
+    private var place: CardPlace { style == .popover ? .menuBar : .overview }
+    private var planStacks: [CardStackGroup] { cardStacks(store.cards(in: place), order: cardOrder) }
     private var planProviders: [UsageProvider] { planStacks.flatMap(\.cards) }
-    private var prepaidProviders: [UsageProvider] { store.presentedProviders.filter(\.isPrepaid) }
+    private var prepaidProviders: [UsageProvider] { allPrepaid.filter { store.isShown($0, in: place) } }
+    // Hidden or not, as the sidebar and the pages it leads to have them.
+    private var allPlans: [UsageProvider] { cardStacks(store.cardProviders, order: cardOrder).flatMap(\.cards) }
+    private var allPrepaid: [UsageProvider] { store.presentedProviders.filter(\.isPrepaid) }
     private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
     private var currentPrivacyMode: PrivacyNetworkMode {
         PrivacyNetworkMode(rawValue: onboardingModeRaw) ?? .localOnly
@@ -1373,7 +1380,7 @@ private struct MenuBarPanel: View {
     private var sidebarWidth: CGFloat {
         draggedSidebarWidth ?? SidebarWidth.drawn(
             stored: storedSidebarWidth,
-            fitting: WindowSidebar.fittingWidth(store: store, plans: planProviders, prepaid: prepaidProviders),
+            fitting: WindowSidebar.fittingWidth(store: store, plans: allPlans, prepaid: allPrepaid),
             window: windowWidth, heldOpen: sidebarHeldOpen)
     }
     private var sidebarIsRail: Bool { sidebarWidth <= SidebarWidth.rail }
@@ -1473,7 +1480,7 @@ private struct MenuBarPanel: View {
                 HStack(alignment: .top, spacing: 0) {
                     if showsSidebar {
                         WindowSidebar(store: store, page: $page, section: $settingsSection,
-                                      plans: planProviders, prepaid: prepaidProviders, width: sidebarWidth,
+                                      plans: allPlans, prepaid: allPrepaid, width: sidebarWidth,
                                       dragEdge: dragSidebar, dropEdge: dropSidebar, fitEdge: fitSidebar)
                             // Its edge is taken hold of from the page's side as well.
                             .zIndex(1)
@@ -1495,7 +1502,7 @@ private struct MenuBarPanel: View {
                                 overview
                             }
                         case .prepaid:
-                            if prepaidProviders.isEmpty { overview } else { paged { PrepaidPage(providers: prepaidProviders) } }
+                            if allPrepaid.isEmpty { overview } else { paged { PrepaidPage(providers: allPrepaid) } }
                         case .league:
                             if leagueEnabled && !isDemo {
                                 LeaguePage(report: $leagueReport, initialTab: "tracker", background: store.circleBackground)
@@ -1626,7 +1633,7 @@ private struct MenuBarPanel: View {
     private var subtitle: String {
         switch page {
         case .detail: return detailProvider.map { $0.plan ?? tr($0.isCloudCard ? "Cloud Sync" : "Usage") } ?? statusText
-        case .prepaid: return prepaidProviders.map(\.cardTitle).joined(separator: ", ")
+        case .prepaid: return allPrepaid.map(\.cardTitle).joined(separator: ", ")
         case .league: return tr("Token usage")
         case .resets: return tr("Account times and public announcements")
         case .history: return tr("What was left of each limit")
@@ -1782,6 +1789,12 @@ private struct MenuBarPanel: View {
         return tr("Collector running")
     }
 
+    private var allHidden: some View {
+        Text(CardPlace.allHiddenText)
+            .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 120)
+    }
+
     @ViewBuilder private var overview: some View {
         if store.providers.isEmpty || (store.nodeSetup?.comesBeforeCards == true && !store.collectionStopped) {
             // The window centers it in the room under the header.
@@ -1792,6 +1805,8 @@ private struct MenuBarPanel: View {
                 if !planProviders.isEmpty {
                     CardRail(count: planStacks.count, headroom: StackFront.headroom,
                              offset: $railOffset, maxOffset: $railMax) { cards(scale: 1) }
+                } else if prepaidProviders.isEmpty {
+                    allHidden
                 }
                 if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
             }
@@ -1870,13 +1885,15 @@ private struct MenuBarPanel: View {
                                      offset: $railOffset, maxOffset: $railMax) { cards(scale: scale, beside: under + 14) }
                                 .onChange(of: scale, initial: true) { overviewScale = scale }
                                 .zIndex(1)
+                        } else if prepaidProviders.isEmpty {
+                            allHidden
                         }
                         if !prepaidProviders.isEmpty { PrepaidBalanceStrip(providers: prepaidProviders) }
                         if let snapshot = costModel.cost {
                             OverviewValueStrip(
                                 snapshot: snapshot,
                                 costModel: costModel,
-                                plans: planProviders,
+                                plans: allPlans,
                                 mergedFor: { store.mergedSources(into: $0) }
                             )
                         }
@@ -2278,7 +2295,7 @@ private struct MenuBarPanel: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
                 // A source with no limit, such as an API billed by use, has no trend.
-                ForEach(planProviders.filter { !historySeries(for: $0, history: history, dark: dark).isEmpty }) { provider in
+                ForEach(allPlans.filter { !historySeries(for: $0, history: history, dark: dark).isEmpty }) { provider in
                     let providerSeries = historySeries(for: provider, history: history, dark: dark)
                     let start = historyDomainStart(range: range, series: providerSeries, end: end)
                     let summary = historyRangeSummary(series: providerSeries, range: range, start: start)
@@ -3019,6 +3036,7 @@ private struct PlanDetail: View {
         if provider.deviceID != nil {
             section(tr("Device")) { EmptyView() } content: { DeviceSettings(store: store, provider: provider) }
         }
+        section(tr("Show in")) { EmptyView() } content: { PlacesSettings(store: store, provider: provider) }
         // A source with no limit, such as an API billed by use, has no trend.
         if !series.isEmpty {
             section(tr("Trend of what is left")) {
@@ -6111,7 +6129,7 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         button.attributedTitle = NSAttributedString(string: "")
         button.imagePosition = .imageOnly
         let order = UserDefaults.standard.string(forKey: KeptOrder.cardsKey) ?? ""
-        button.toolTip = menuBarSummary(inKeptOrder(store.cardProviders, order, accountsTogether: true))
+        button.toolTip = menuBarSummary(inKeptOrder(store.cards(in: .menuBar), order, accountsTogether: true))
         button.setAccessibilityLabel(button.toolTip ?? store.displayName)
         statusItem?.length = NSStatusItem.variableLength
     }

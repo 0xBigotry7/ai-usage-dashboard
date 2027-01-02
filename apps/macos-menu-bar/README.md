@@ -280,6 +280,13 @@ from one computer. Click a group to close it or open it again. A closed group
 still has the sign of an account at the alert line. Pay-as-you-go sources are a
 group too, each with its balance. Right-click one there to rename it.
 
+**Show in**, on an account's page and in the same menu, chooses where its card
+appears: the overview, the notch panel, desktop widgets and the menu bar. The
+menu of a group sets it for all its accounts. Pay-as-you-go accounts have the
+choice in the sidebar's menu only. A hidden account is read as before and still
+notifies. The sidebar, **History** and the web page always have it, but the
+summary above the cards counts only the plans shown there.
+
 To add a Claude Code, Codex or Grok account, choose it under **Sources → Add
 source → Another account**, or open the source's details and choose **Add
 account…**. Each account signs in to a folder of its own. Copy the command into

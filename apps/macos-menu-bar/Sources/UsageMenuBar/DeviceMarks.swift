@@ -1,8 +1,9 @@
 import SwiftUI
 
 // Accounts read on another device and brought here by Cloud Sync: which
-// device one is from, the mark that says so and what the device is called. All
-// of it stays on this Mac. Then the folders that the sidebar puts accounts in.
+// device one is from, the mark that says so and what the device is called.
+// And for every account, local ones too: where its card shows. All of it stays
+// on this Mac. Then the folders that the sidebar puts accounts in.
 
 // What stands in the top corner of a cloud account's mark. A cloud until the
 // user picks the kind of machine or the system it runs.
@@ -89,6 +90,51 @@ struct DeviceMarks {
     }
 }
 
+// The places a card can be kept out of. The window's sidebar and History
+// always have every account, so a hidden one can be found again.
+enum CardPlace: String, CaseIterable, Identifiable {
+    case overview, notch, widget, menuBar
+
+    var id: String { rawValue }
+
+    @MainActor var title: String {
+        switch self {
+        case .overview: tr("Overview")
+        case .notch: tr("Notch")
+        case .widget: tr("Desktop widget")
+        case .menuBar: tr("Menu bar")
+        }
+    }
+
+    // For a place that is left without a card.
+    @MainActor static var allHiddenText: String {
+        tr("Every card is hidden here. In the window, right-click an account in the sidebar to show it.")
+    }
+}
+
+// The window, the notch and the menu bar are this app's, and go by its own
+// settings. The widget is drawn from the collector's answer, so its list is
+// kept where the collector reads it (DesktopChoices.widgetHidden).
+struct HiddenCards {
+    static let key = "cards.hidden"
+    private var values: [String: [String]]
+    private let defaults: UserDefaults?
+
+    init(defaults: UserDefaults? = .standard) {
+        self.defaults = defaults
+        values = defaults?.dictionary(forKey: Self.key) as? [String: [String]] ?? [:]
+    }
+
+    func contains(_ id: String, in place: CardPlace) -> Bool { values[place.rawValue]?.contains(id) == true }
+
+    mutating func set(_ hidden: Bool, _ id: String, in place: CardPlace) {
+        var ids = (values[place.rawValue] ?? []).filter { $0 != id }
+        if hidden { ids.append(id) }
+        values[place.rawValue] = ids.isEmpty ? nil : ids
+        defaults?.set(values, forKey: Self.key)
+    }
+}
+
 extension UsageProvider {
     // Which device a cloud card was read on. The collector ends the card's id
     // in a digest of the device's.
@@ -99,6 +145,37 @@ extension UsageProvider {
 }
 
 extension UsageStore {
+    // The demo neither follows nor writes the settings of the real app.
+    private var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("--demo") }
+
+    // The cards to draw in one place.
+    func cards(in place: CardPlace) -> [UsageProvider] { cardProviders.filter { isShown($0, in: place) } }
+
+    func isShown(_ provider: UsageProvider, in place: CardPlace) -> Bool {
+        guard place == .widget, !isDemo else { return !hiddenCards.contains(provider.id, in: place) }
+        return !DesktopPreferences.shared.choices.widgetHidden.contains(provider.id)
+    }
+
+    func show(_ shown: Bool, _ provider: UsageProvider, in place: CardPlace) {
+        guard place == .widget, !isDemo else {
+            hiddenCards.set(!shown, provider.id, in: place)
+            return
+        }
+        objectWillChange.send()
+        DesktopPreferences.shared.save { choices in
+            choices.widgetHidden.removeAll { $0 == provider.id }
+            if !shown { choices.widgetHidden.append(provider.id) }
+        }
+    }
+
+    func binding(_ provider: UsageProvider, in place: CardPlace) -> Binding<Bool> { binding([provider], in: place) }
+
+    // A folder of accounts is shown where all of them are.
+    func binding(_ providers: [UsageProvider], in place: CardPlace) -> Binding<Bool> {
+        Binding(get: { providers.allSatisfy { self.isShown($0, in: place) } },
+                set: { shown in providers.forEach { self.show(shown, $0, in: place) } })
+    }
+
     func markBinding(_ device: String) -> Binding<DeviceMark> {
         Binding(get: { self.deviceMarks.mark(of: device) }, set: { self.deviceMarks.set($0, of: device) })
     }
@@ -155,6 +232,20 @@ struct AccountMenu: View {
         if provider.deviceID != nil {
             Divider()
             DeviceMenu(store: store, provider: provider)
+        }
+        Divider()
+        PlacesMenu(store: store, providers: [provider])
+    }
+}
+
+// Where an account shows, or all those of a folder.
+struct PlacesMenu: View {
+    @ObservedObject var store: UsageStore
+    let providers: [UsageProvider]
+
+    var body: some View {
+        Section(tr("Show in")) {
+            ForEach(CardPlace.allCases) { Toggle($0.title, isOn: store.binding(providers, in: $0)) }
         }
     }
 }
@@ -244,6 +335,32 @@ struct DeviceSettings: View {
         .help(mark.title)
         .accessibilityLabel(mark.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+// On every account's page: where its card shows.
+struct PlacesSettings: View {
+    @ObservedObject var store: UsageStore
+    let provider: UsageProvider
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Two by two where one row would break a name.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { ForEach(CardPlace.allCases) { box($0) } }
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    GridRow { box(.overview); box(.notch) }
+                    GridRow { box(.widget); box(.menuBar) }
+                }
+            }
+            Text(tr("The sidebar always lists this account."))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func box(_ place: CardPlace) -> some View {
+        Toggle(place.title, isOn: store.binding(provider, in: place))
+            .toggleStyle(.checkbox).font(.system(size: 12)).fixedSize()
     }
 }
 
