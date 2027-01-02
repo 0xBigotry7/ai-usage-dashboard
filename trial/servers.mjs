@@ -1,8 +1,9 @@
 // The made-up servers of the trial, all on this throw-away Mac: servers.mjs <folder>
 //   127.0.0.1   the vendors that are asked for quotas (chatgpt.com, api.kimi.com); answers stand in answers.json
 //   127.0.0.67  a GitHub with one release of BurnRings; offer.json names it and can be changed meanwhile
-//   127.0.0.68  the service for the sign-in, for the rehearsal only
-//   127.0.0.66  a dead end for Anthropic's names: says "no such name", and writes down in names.log which one was asked for
+//   127.0.0.68  the service for the sign-in to sync and the page it leads to, both under names that exist nowhere (lib.sh says why)
+//   127.0.0.66  the name server for first-start.test, and a dead end for Anthropic's names: says "no such name", and writes
+//               down in names.log which one was asked for
 // Every request is written down in requests.log, without the values of its query.
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,19 +52,24 @@ serve("github", "127.0.0.67", request => {
   if (at.startsWith(`github.com/0xBigotry7/burnrings/releases/download/v${version}/`) && file) return { status: 302, headers: { location: `https://release-assets.githubusercontent.com/made-up/${file}` } };
   if (host === "release-assets.githubusercontent.com" && file) return { status: 200, type: "application/octet-stream",
     body: file === name ? readFileSync(zip) : `${createHash("sha256").update(readFileSync(zip)).digest("hex")}  ${basename(name)}\n` };
-  if (at === "github.com/login/oauth/authorize") return { status: 200, type: "text/html", body: "<!doctype html><title>A made-up GitHub sign-in page</title><h1>A made-up GitHub sign-in page</h1>\n" };
   return { status: 404, body: "Not Found" };
 });
 
-serve("service", "127.0.0.68", request => new URL(request.url, "https://x").pathname === "/v1/auth/github/start"
-  ? { status: 302, headers: { location: "https://github.com/login/oauth/authorize?client_id=made-up&state=made-up" } } : { status: 404, type: "application/json", body: "{}" });
+serve("service", "127.0.0.68", request => {
+  const at = request.headers.host + new URL(request.url, "https://x").pathname;
+  if (at === "sync.first-start.test/v1/auth/providers") return { status: 200, type: "application/json", body: JSON.stringify({ recoveryCode: true, github: true, google: true, emailOtp: true }) };
+  if (at === "sync.first-start.test/v1/auth/github/start") return { status: 302, headers: { location: "https://github.first-start.test/login/oauth/authorize?client_id=made-up&state=made-up" } };
+  if (at === "github.first-start.test/login/oauth/authorize") return { status: 200, type: "text/html", body: "<!doctype html><title>A made-up GitHub sign-in page</title><h1>A made-up GitHub sign-in page</h1>\n" };
+  return { status: 404, type: "application/json", body: "{}" };
+});
 const names = createSocket("udp4");
 names.on("message", (question, from) => {
   const parts = []; let at = 12;
   while (question[at]) { parts.push(question.subarray(at + 1, at + 1 + question[at]).toString("latin1")); at += question[at] + 1; }
-  appendFileSync(join(DIR, "names.log"), `${clock(Date.now())} ${parts.join(".")} type ${question.readUInt16BE(at + 1)}\n`);
-  const answer = Buffer.from(question.subarray(0, at + 5));
-  [0x8183, 1, 0, 0, 0].forEach((value, i) => answer.writeUInt16BE(value, 2 + i * 2));
+  const name = parts.join("."), type = question.readUInt16BE(at + 1), ours = /(^|\.)first-start\.test$/i.test(name), known = ours && type === 1;
+  appendFileSync(join(DIR, ours ? "names-service.log" : "names.log"), `${clock(Date.now())} ${name} type ${type}\n`);
+  const answer = Buffer.concat([question.subarray(0, at + 5), known ? Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 127, 0, 0, 68]) : Buffer.alloc(0)]);
+  [ours ? 0x8580 : 0x8183, 1, known ? 1 : 0, 0, 0].forEach((value, i) => answer.writeUInt16BE(value, 2 + i * 2));
   names.send(answer, from.port, from.address);
 }).on("error", error => console.error("names", error.message)).bind(53, "127.0.0.66", () => console.log("names on 127.0.0.66"));
 writeFileSync(join(DIR, "servers.pid"), String(process.pid));

@@ -37,10 +37,36 @@ made_up_github() { # <version> <zip>, or off
   flush_names
   say "github.com leads to $(dscacheutil -q host -a name github.com | awk '/ip_address:/ { print $2 }' | head -1 | sed 's/^127.*/the made-up one/; s/^[1-9].*/the real one/')${2:+, which offers $1}"
 }
-made_up_service() { # on | off: where the address of the sign-in leads, for its rehearsal
-  sudo sed -i '' '/# made-up service/d' /etc/hosts
-  [ "$1" = off ] || echo '127.0.0.68 api.burnrings.com # made-up service' | sudo tee -a /etc/hosts > /dev/null
-  flush_names
+
+# WARNING, for whoever works on the sign-in to sync in this trial.
+# An entry in /etc/hosts for the service's real name does NOT keep a browser away from the live service. curl and Node.js
+# obey the entry. Safari asks DNS itself as well, for the record of type 65 (HTTPS) of the name, and goes to the address
+# that comes with it. On 2 January 2027 three presses on "Continue with GitHub" that were meant for a made-up service
+# reached the live one that way, with Safari 27.2 on macOS 15.8.3 and 26.7.3, while a check with curl said all was well.
+# So here the button is pressed only when two things are true, each of which is enough by itself:
+#   1. The collector itself says that its service is SERVICE. That name and the one of its page end in .test, which
+#      exists nowhere (RFC 6761); setup.sh has a name server of the trial's own for them.
+#   2. The packet filter lets nothing through to the network that the live service is in, whatever a name leads to.
+# Never hand a browser a real name here, and never take curl's word for what a browser will do.
+SERVICE=https://sync.first-start.test PAGES=https://github.first-start.test
+LIVE_NAMES='api.burnrings.com league-api.sailinglabs.ai burnboard.burnrings.com'
+live_names_asked() { grep -Ec "$(echo "$LIVE_NAMES" | sed 's/\./\\./g; s/ /|/g')" "$RIG/dns.log"; true; }
+reached() { nc -z -G 3 -w 3 "$1" 443 > /dev/null 2>&1; } # a knock, without a request
+live_service() { # blocked | open
+  if [ "$1" = open ]; then sudo pfctl -q -f /etc/pf.conf 2>/dev/null; sudo pfctl -q -d 2>/dev/null; return 0; fi
+  # Cloudflare's networks, as in cloudflare.com/ips-v4. A page of Cloudflare's own shows that the filter works.
+  sudo tee /etc/pf.first-start.conf > /dev/null <<'RULES'
+live = "{ 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 }"
+block return out quick on ! lo0 inet proto { tcp udp } from any to $live
+block return out quick on ! lo0 inet6 all
+RULES
+  local other before=no after=no name at known=0 open=0
+  other=$(limit 10 dig +short www.cloudflare.com A | grep -Em1 '^[0-9.]+$'); [ -n "$other" ] && reached "$other" && before=yes
+  sudo pfctl -q -e 2>/dev/null; sudo pfctl -q -f /etc/pf.first-start.conf 2>/dev/null
+  [ -n "$other" ] && reached "$other" && after=yes
+  for name in $LIVE_NAMES; do for at in $(limit 10 dig +short "$name" A | grep -E '^[0-9.]+$'); do known=$((known + 1)); reached "$at" && open=$((open + 1)); done; done
+  say "the packet filter: a page of Cloudflare's own could be reached before: $before, now: $after; of the $known addresses of the live service $open can be reached"
+  [ "$before$after" = yesno ] && [ $known -gt 0 ] && [ $open = 0 ]
 }
 
 # Every Node.js that the app or the installer would find.
@@ -80,7 +106,7 @@ quit_app() {
 anthropic_count() { grep -c '127.0.0.66' "$RIG/anthropic.log" 2>/dev/null; true; }
 keep() { # what belongs to the record at the end of a part
   cp "$LOG" "$OUT/$1.collector.log" 2>/dev/null; cp "$RIG/requests.log" "$OUT/requests.log" 2>/dev/null
-  cp "$RIG/anthropic.log" "$RIG/names.log" "$RIG/dns.log" "$OUT/" 2>/dev/null; cp "$RIG/servers.out" "$OUT/servers.txt" 2>/dev/null
+  cp "$RIG/anthropic.log" "$RIG/names.log" "$RIG/names-service.log" "$RIG/dns.log" "$OUT/" 2>/dev/null; cp "$RIG/servers.out" "$OUT/servers.txt" 2>/dev/null
   local crashes; crashes=$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -E '^(UsageMenuBar|node)')
   if [ -n "$crashes" ]; then ( cd "$HOME/Library/Logs/DiagnosticReports" && echo "$crashes" | while read -r f; do cp "$f" "$OUT/"; done ); result WRONG "$1" "there is a crash report: $(echo "$crashes" | tr '\n' ' ')"; fi
   [ "$1" != end ] || limit 60 log show --last 18m --style compact --predicate 'process == "UsageMenuBar" AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -400 | cut -c1-400 > "$OUT/system-log.txt"

@@ -22,7 +22,7 @@ part "Made-up servers"
 cd "$RIG" || exit 1
 printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=Made-up authority of a trial\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n' > ca.cnf
 printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=Made-up servers\n' > server.cnf
-printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:chatgpt.com,DNS:api.kimi.com,DNS:github.com,DNS:api.github.com,DNS:release-assets.githubusercontent.com,DNS:api.burnrings.com\n' > server.ext
+printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:chatgpt.com,DNS:api.kimi.com,DNS:github.com,DNS:api.github.com,DNS:release-assets.githubusercontent.com,DNS:sync.first-start.test,DNS:github.first-start.test\n' > server.ext
 {
   /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 30 -sha256 -config ca.cnf -extensions ca -keyout ca.key -out ca.pem &&
   /usr/bin/openssl req -newkey rsa:2048 -nodes -config server.cnf -keyout server.key -out server.csr &&
@@ -36,11 +36,12 @@ for n in 66 67 68; do sudo ifconfig lo0 alias 127.0.0.$n up; done
 sudo tee -a /etc/hosts > /dev/null <<'HOSTS'
 
 127.0.0.1 chatgpt.com api.kimi.com # made-up vendors
+127.0.0.68 sync.first-start.test github.first-start.test # made-up service, under names that exist nowhere: see the warning in lib.sh
 127.0.0.66 anthropic.com www.anthropic.com api.anthropic.com console.anthropic.com statsig.anthropic.com docs.anthropic.com mcp-proxy.anthropic.com support.anthropic.com # a dead end
 127.0.0.66 claude.ai www.claude.ai downloads.claude.ai api.claude.ai a-api.claude.ai assets-proxy.claude.ai # a dead end
 127.0.0.66 claude.com www.claude.com code.claude.com platform.claude.com support.claude.com docs.claude.com # a dead end
 HOSTS
-sudo mkdir -p /etc/resolver; for d in anthropic.com claude.ai claude.com; do echo "nameserver 127.0.0.66" | sudo tee "/etc/resolver/$d" > /dev/null; done
+sudo mkdir -p /etc/resolver; for d in anthropic.com claude.ai claude.com first-start.test; do echo "nameserver 127.0.0.66" | sudo tee "/etc/resolver/$d" > /dev/null; done
 # The made-up names have an address for IPv4 only. With a way out over IPv6 a question could reach the real one.
 if route -n get -inet6 default > /dev/null 2>&1; then
   networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while read -r s; do sudo networksetup -setv6off "$s"; done; say "IPv6 switched off"

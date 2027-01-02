@@ -24,11 +24,12 @@ made_up_github 1.6.0 "$ZIP"
 if [ "$WAY" = line ]; then
   part "The line in Terminal, while 1.5.1 is open"
   open_app; sleep 1
-  type_the_line "$OUT/u-terminal.txt"; sleep 1; picture u-after-the-line; texts u-after-the-line
+  type_the_line "$OUT/u-terminal.txt"; sleep 1; picture u-after-the-line
   say "on disk $(app_version); the collector is still $(collector_version); in front: $("$AX" front)"
   grep -q 'quit BurnRings and open it again' "$OUT/u-terminal.txt" && result ok u-told "Terminal says: $(grep 'older copy' "$OUT/u-terminal.txt")" || result WRONG u-told "Terminal does not say to quit and open again"
-  # Somebody who does not do that goes on with the old copy.
-  plan_cost u-not-restarted 'Team' && plan_cost_kept u-not-restarted
+  # Somebody who does not do that goes on with the old copy. Once its files are replaced, macOS hands out nothing of its
+  # window through the accessibility API, so there is only a picture of it, a round of the collector later.
+  sleep 65; picture u-not-restarted
   quit_app || result WRONG u-quit "cmd-Q does not end the old copy"
   watch_start u-start 150; T0=$("$AX" now); open_app
 else

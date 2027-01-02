@@ -1,8 +1,8 @@
 #!/bin/bash
-# first-start.sh <zip of 1.6.0> <none|other: settings of Claude Code from before> <rehearsal|live> [then from the zip: one|two accounts of Codex]
+# first-start.sh <zip of 1.6.0> <none|other: settings of Claude Code from before> [then from the zip: one|two accounts of Codex]
 . "$(dirname "$0")/steps.sh"
 set -u
-ZIP=$1 SETTINGS=$2 SIGN_IN=$3 THEN=${4:-}
+ZIP=$1 SETTINGS=$2 THEN=${3:-}
 run "$NODE" "$T/furnish.mjs" "$HOME" "$SETTINGS"
 BEFORE=$(sum "$CLAUDE"); COPY=none; [ "$BEFORE" = none ] || { COPY=$RIG/settings-before.json; cp "$CLAUDE" "$COPY"; }
 say "Claude Code's settings before: $BEFORE"
@@ -20,6 +20,7 @@ modes c-modes
 say "the collector: $(collector_version), $(grep -m1 -i 'node' "$LOG" | cut -c1-200)"
 run tail -n 40 "$LOG"; keep b
 line_works c-line-works
+fable_cases c-fable
 
 part "c. Undo, and a restart"
 undo c-undo "$BEFORE"
@@ -30,9 +31,7 @@ part "d. A plan cost"
 plan_cost d-plan-cost 'Max 5x' && plan_cost_kept d-plan-cost
 
 part "e. Sign-in to sync"
-if [ "$SIGN_IN" = live ]; then made_up_service off; made_up_github off; else made_up_service on; fi
-sign_in e-sign-in "$SIGN_IN"
-made_up_service off; made_up_github 1.6.0 "$ZIP"
+sign_in e-sign-in
 
 part "f. Anthropic"
 nobody_asked_anthropic f-anthropic; keep f

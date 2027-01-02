@@ -219,6 +219,10 @@ case "click", "point":
     press(p)
     print("\(stamp()) clicked \(about)\(right ? "" : " (NOT the thing itself)")")
     exit(right ? 0 : 2)
+// hover <program> <pattern> <right> <down>: puts the mouse there, counted from the corner of the thing.
+case "hover":
+    guard let item = waited(args[1], args[2]) else { quit("not there: \(args[2])") }
+    travel(to: CGPoint(x: item.frame.minX + Double(args[3])!, y: item.frame.minY + Double(args[4])!)); print("\(stamp()) the mouse is at \(args[3]),\(args[4]) in it")
 case "clickat": press(CGPoint(x: Double(args[1])!, y: Double(args[2])!)); print("\(stamp()) clicked at \(args[1]),\(args[2])")
 case "type": type(args[1]); print("\(stamp()) typed")
 case "key":

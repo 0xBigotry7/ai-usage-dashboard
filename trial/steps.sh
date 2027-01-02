@@ -43,13 +43,38 @@ undo() { # <step> <checksum from before>
 }
 # What Claude Code does after each reply: it hands the state of its session to the line. Here a made-up session does
 # it. The claude program is never started.
-line_works() { # <step>
-  local at command printed; at=$(date +%s)
+hand_over() {
+  local at command; at=$(date +%s)
   command=$("$NODE" -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).statusLine.command' "$CLAUDE")
-  printed=$(printf '{"session_id":"made-up","cwd":"/Users/alex/app","model":{"id":"claude-opus-5-6"},"rate_limits":{"five_hour":{"used_percentage":33,"resets_at":%s},"seven_day":{"used_percentage":48,"resets_at":%s}}}' $((at + 9000)) $((at + 280000)) | person /bin/sh -c "$command" 2>&1)
+  printf '{"session_id":"made-up","cwd":"/Users/alex/app","model":{"id":"claude-opus-5-6"},"rate_limits":{"five_hour":{"used_percentage":33,"resets_at":%s},"seven_day":{"used_percentage":48,"resets_at":%s}}}' $((at + 9000)) $((at + 280000)) | person /bin/sh -c "$command" 2>&1
+}
+line_works() { # <step>
+  local at printed; at=$(date +%s); printed=$(hand_over)
   say "the line printed: ${printed:-nothing}"
   if run "$AX" find $EXE 'Claude Code, 52 ?%' --role Button --wait 85; then result ok "$1" "a made-up session handed over 48 % used, and the ring says 52 % left, without the sign of an old reading, after $(($(date +%s) - at)) s"; else result WRONG "$1" "the ring did not take over 52 %: $("$AX" find $EXE 'Claude Code, .*' --role Button --wait 1)"; fi
   picture "$1"; texts "$1"
+}
+# One old limit among current ones: the 5-hour and the weekly limit fresh from the line, Fable's from a /usage of an
+# earlier time. What has to be seen in each case stands in fable.mjs.
+fable() { # <step> <old|fresh|low>
+  local left seen page="$OUT/words/$1.tree.txt"
+  left=$("$NODE" "$T/fable.mjs" set "$HOME" "$2") || { result WRONG "$1" "the made-up reading could not be written: $left"; return 1; }
+  hand_over > /dev/null; say "Fable $left % left, the case \"$2\""
+  run "$AX" click $EXE 'Refresh' --role Button --wait 15
+  "$AX" find $EXE "Claude Code, Weekly 52 ?% remaining.*Fable[^,]* $left ?% remaining.*" --role Button --wait 85 > /dev/null || say "the card does not show these figures"
+  sleep 2; picture "$1"; texts "$1"; limit 6 /usr/bin/curl -s -m 5 http://127.0.0.1:4317/api/widget > "$OUT/$1.widget.json"
+  limit 20 /usr/bin/sips -s format bmp "$OUT/pictures/$1.png" --out "$RIG/card.bmp" > /dev/null 2>&1
+  if seen=$("$NODE" "$T/fable.mjs" judge "$2" "$page" "$RIG/card.bmp" 2>&1); then result ok "$1" "$seen"; else result WRONG "$1" "$seen"; fi
+  say "said of the card: $(grep -Eo '"Claude Code, [^"]*Weekly [^"]*"' "$page" | head -1)"
+  # With the mouse on the line of Fable the card tells more about that limit; and the page of the source has the same rings.
+  run "$AX" hover $EXE 'Claude Code, .*Weekly.*' 112 195 --role Button --wait 3; sleep 1.5; picture "$1-pointed"
+  run "$AX" click $EXE 'Claude Code, 52 ?%.*' --role Button --wait 5; sleep 1.5; picture "$1-page"; texts "$1-page"
+  run "$AX" click $EXE 'Overview(,.*)?' --role Button --wait 8; sleep 1
+}
+fable_cases() { # <step>
+  cp -p "$HOME/.claude.json" "$RIG/claude.json.before"
+  fable "$1-old" old; fable "$1-fresh" fresh; fable "$1-low" low
+  cp -p "$RIG/claude.json.before" "$HOME/.claude.json"; run "$AX" click $EXE 'Refresh' --role Button --wait 15; sleep 3
 }
 # The person's own way back after Undo: under Sources, and then away again.
 keep_it_current() { # <step> <copy of the settings from before, or none> <checksum from before>
@@ -102,29 +127,41 @@ browser_page() {
   local end=$((SECONDS + 40)) line=''
   while [ $SECONDS -lt $end ]; do
     line=$(limit 8 "$AX" page Safari)
-    case "$line" in https://github.com/*) break ;; esac; sleep 0.5
+    case "$line" in "$PAGES"/*) break ;; esac; sleep 0.5
   done
   PAGE=${line%%	*} TITLE=${line#*	}
   say "in front: $("$AX" front); the page: ${PAGE:-none}, its title: $TITLE"
   say "Safari's windows: $("$AX" windows | grep '^Safari' | tr '\n' ';')"
 }
-# Pressed once and never again: this can be the live service.
-sign_in() { # <step> <rehearsal|live>
+# The app with a service of the trial's own. Read the warning in lib.sh before you change anything here.
+sign_in() { # <step>
+  quit_app; launchctl setenv USAGE_HUB_CLOUD_SYNC_ORIGIN "$SERVICE"; open_app
+  "$AX" find $EXE '(OpenAI Codex|Claude Code|Kimi Code), [0-9]+.*' --role Button --wait 40 > /dev/null; sleep 1
+  press_github "$1"
+  launchctl unsetenv USAGE_HUB_CLOUD_SYNC_ORIGIN; live_service open
+}
+press_github() { # <step>, only from sign_in
   run "$AX" click $EXE 'Sync & Privacy' --role Button --wait 10; sleep 1.5; picture "$1-page"; texts "$1-page"
   run "$AX" click $EXE 'Connect account.*' --role Button --wait 8; sleep 1
   if ! run "$AX" point $EXE '(.*, )?Continue with GitHub' --role Button --wait 10; then picture "$1-sheet"; texts "$1-sheet"; result WRONG "$1" "the button can't be clicked, so it was not pressed"; return 1; fi
   picture "$1-sheet"; texts "$1-sheet"
-  if [ "$2" = rehearsal ] && [ "$(limit 15 /usr/bin/curl -s -m 10 -o /dev/null -w '%{remote_ip}' https://api.burnrings.com/)" != 127.0.0.68 ]; then result WRONG "$1" "the made-up service does not answer, so the button was not pressed"; return 1; fi
-  say "pressing the GitHub button, once ($2)"
+  # Where the button leads: the address of the collector, and the one the app would take if the collector gave none.
+  local leads; leads=$(for what in status:origin providers:origin providers:githubStartUrl; do limit 15 /usr/bin/curl -s -m 12 "http://127.0.0.1:4317/api/cloud-sync/${what%:*}" | "$NODE" -p 'String(JSON.parse(require("fs").readFileSync(0, "utf8"))[process.argv[1]])' "${what#*:}" 2>/dev/null || echo unknown; done | tr '\n' ' ')
+  say "the button leads to: $leads"
+  if [ "$leads" != "$SERVICE $SERVICE $SERVICE/v1/auth/github/start " ]; then result look "$1" "NOT PRESSED: the collector does not have the made-up service"; return 1; fi
+  if ! live_service blocked; then result look "$1" "NOT PRESSED: the way to the live service could not be blocked"; return 1; fi
+  # The list of questions is written a moment late, and the filter's own look-ups have to be in it before it is counted.
+  local before asked strayed refusal; sleep 2; before=$(live_names_asked)
+  say "pressing the GitHub button, once"
   run "$AX" click $EXE '(.*, )?Continue with GitHub' --role Button --wait 1
-  browser_page; sleep 3; picture "$1-browser"; texts "$1-after"
-  local refusal; refusal=$("$AX" texts $EXE | grep -E 'older than the local collector|could not read a file it needs|belongs to another user')
+  browser_page; sleep 2; picture "$1-browser"; texts "$1-after"
+  refusal=$("$AX" texts $EXE | grep -E 'older than the local collector|could not read a file it needs|belongs to another user')
+  asked=$(grep '"server":"service"' "$RIG/requests.log" | grep -c '/v1/auth/github/start'); strayed=$(($(live_names_asked) - before))
+  say "asked of the made-up service: $(grep '"server":"service"' "$RIG/requests.log" | tail -3 | cut -c1-300 | tr '\n' ' ')"
+  say "asked of the trial's own name server: $(sort -u -k2 "$RIG/names-service.log" 2>/dev/null | cut -d' ' -f2- | tr '\n' ';')"
   if [ -n "$refusal" ]; then result WRONG "$1" "refused for the key: $refusal"
-  else case "$PAGE" in
-    https://github.com/login*) result ok "$1" "$2: not refused; the browser opened $PAGE, \"$TITLE\"" ;;
-    *) result WRONG "$1" "$2: no refusal, but the browser shows ${PAGE:-nothing}, \"$TITLE\"" ;;
-  esac; fi
-  [ "$2" = live ] || say "asked of the made-up service: $(grep '"server":"service"' "$RIG/requests.log" | tail -3 | cut -c1-300)"
+  elif [ "$PAGE" = "$PAGES/login/oauth/authorize (client_id, state)" ] && [ "$asked" = 1 ] && [ "$strayed" = 0 ]; then result ok "$1" "not refused; the browser came to the made-up sign-in page by way of the made-up service, and nobody asked for a name of the live one"
+  else result WRONG "$1" "no refusal, but the browser shows ${PAGE:-nothing}, \"$TITLE\"; the made-up service was asked $asked times, and a name of the live one $strayed times"; fi
   killall Safari 2>/dev/null; sleep 1
   open_app; sleep 1; picture "$1-waiting"
   run "$AX" click $EXE 'Cancel' --role Button --wait 5; sleep 1
@@ -139,7 +176,17 @@ nobody_asked_anthropic() { # <step>
 what_is_left() { # <step>
   sleep 4
   local running files; running=$(pgrep -fl 'UsageMenuBar|collector/server.mjs|\.usage-hub/' | grep -v pgrep)
-  limit 90 sudo find "$HOME" /Applications /Library /private/var/folders \( -path "$HOME/work" -o -path "$HOME/hostedtoolcache" -o -path "$HOME/Library/Android" -o -path "$HOME/Library/Developer" -o -path "$HOME/.rustup" -o -path "$HOME/.dotnet" -o -path /Library/Developer \) -prune -o \( -iname '*burnrings*' -o -iname '*aiusage*' -o -iname '*usagemenubar*' -o -iname '.usage-hub*' -o -iname 'AI Usage Dashboard*' \) -print 2>/dev/null > "$OUT/$1.left.txt"; [ "${PIPESTATUS[0]}" = 0 ] || say "the search for leftovers ended with a warning or at its limit"
+  # Everything an app leaves lies near the top of these folders. A search of the whole home took longer than its limit.
+  local late=no name='-iname *burnrings* -o -iname *aiusage* -o -iname *usagemenubar* -o -iname .usage-hub* -o -iname AI?Usage?Dashboard*'
+  among() { limit 40 sudo find "$@" -print 2>/dev/null; [ $? -lt 128 ] || late=yes; } # 1 is a folder that nobody may read
+  set -f
+  { among "$HOME" -maxdepth 1 \( $name \)
+    among "$HOME/Library" -maxdepth 3 \( -path "$HOME/Library/Android" -o -path "$HOME/Library/Developer" \) -prune -o \( $name \)
+    among /Applications -maxdepth 2 \( $name \)
+    among /Library -maxdepth 3 -path /Library/Developer -prune -o \( $name \)
+    among /private/var/folders -maxdepth 5 \( $name \)
+  } > "$OUT/$1.left.txt"
+  set +f; [ $late = no ] || say "THE SEARCH FOR LEFTOVERS DID NOT GET TO ITS END"
   limit 60 find "$HOME" \( -path "$HOME/work" -o -path "$HOME/hostedtoolcache" -o -path "$HOME/Library/Android" -o -path "$HOME/Library/Developer" -o -path "$HOME/actions-runner" -o -path "$HOME/Library/Caches" -o -path "$HOME/Library/Metadata" \) -prune -o -newer "$RIG/started" -type f -print 2>/dev/null > "$OUT/$1.new-files.txt"
   files=$(sed "s|$HOME|~|" "$OUT/$1.left.txt" | tr '\n' ';')
   say "programs of BurnRings still there: ${running:-none}"

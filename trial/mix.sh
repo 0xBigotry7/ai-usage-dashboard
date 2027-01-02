@@ -31,15 +31,9 @@ plan_cost m-plan-cost 'Max 5x'
 if [ $SAVED = no ] && "$AX" find $EXE 'This app is older than the local collector.*' --wait 1 --anywhere > /dev/null; then result ok m-plan-cost "not saved, and the person reads why: $("$AX" texts $EXE | grep 'older than the local collector')"; else result WRONG m-plan-cost "saved: $SAVED; see the picture m-plan-cost"; fi
 run "$AX" click $EXE 'Cancel' --role Button --nth 1 --wait 3; sleep 1
 
-part "Sign-in to sync in 1.5.1 beside it, with a made-up service"
-made_up_service on; made_up_github 1.6.0 "$ZIP"
-run "$AX" click $EXE 'Sync & Privacy' --role Button --wait 8; sleep 1
-run "$AX" click $EXE 'Connect account.*' --role Button --wait 8
-run "$AX" click $EXE '(.*, )?Continue with GitHub' --role Button --wait 8; sleep 3; picture m-sign-in; texts m-sign-in
-if "$AX" find $EXE 'This app is older than the local collector.*' --wait 1 --anywhere > /dev/null; then result ok m-sign-in "refused, and the person reads why"; else result look m-sign-in "see the picture m-sign-in; in front: $("$AX" front)"; fi
-say "asked of the made-up service: $(grep -c '"server":"service"' "$RIG/requests.log")"
-run "$AX" key escape; sleep 1; run "$AX" key escape; sleep 0.5; made_up_service off
-
+# The sign-in of 1.5.1 is refused here with the same words; runs 2 and 3 showed it. It is not pressed again: the collector
+# of this job has the live service as its address, and no press of this trial may reach that (see the warning in lib.sh).
+made_up_github 1.6.0 "$ZIP"
 part "What the words advise: update the app, then try again"
 run "$AX" click $EXE 'General(,.*)?' --role Button --wait 8; sleep 1
 "$AX" find $EXE 'Version 1.6.0 is available' --wait 3 || { run "$AX" click $EXE 'Check for updates' --role Button --wait 5; run "$AX" find $EXE 'Version 1.6.0 is available' --wait 30; }
