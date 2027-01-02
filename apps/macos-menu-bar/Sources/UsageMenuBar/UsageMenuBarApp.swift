@@ -2434,7 +2434,7 @@ struct OverviewValueStrip: View {
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 14) {
-                        metricsRow
+                        metricsRow.fixedSize()
                         Spacer(minLength: 8)
                         controlsRow
                     }
@@ -2659,6 +2659,7 @@ struct OverviewValueStrip: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .fixedSize()
             }
             Text(today.apiEquivalentDisplay)
                 .font(.system(size: 16.5, weight: .semibold, design: .rounded))
@@ -2695,6 +2696,7 @@ struct OverviewValueStrip: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .fixedSize()
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(hasCacheData ? period.netCacheSavingsDisplay : "—")
@@ -2773,8 +2775,8 @@ struct OverviewValueStrip: View {
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     HStack(spacing: 6) {
                         Text("—")

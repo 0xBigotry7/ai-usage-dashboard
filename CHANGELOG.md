@@ -80,6 +80,8 @@ the version links below resolve once their tags are pushed.
 - A stack of accounts stays one stack when it is moved. If cards that don't show
   lay between, moving it could split it in two. Accounts of one source that are
   put side by side again stack again.
+- In the overview, "Cache saved" was cut short with room to spare, and a long
+  plan payback line ran past the edge of its card. That line now wraps.
 - The built-in price list knows the current Claude models. BurnBoard and the
   reports use no other list, so usage of those models had no API value there.
   Claude Haiku 5.5 was listed at twelve times its price, and long prompts of
