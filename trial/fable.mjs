@@ -36,7 +36,9 @@ if (!/^updated (just now|[1-4]m ago)$/i.test(freshness)) wrong.push(`the card do
 if (old && !ages.fable.some(age => /\b3 ?(h|hr|hours)\b/.test(age))) wrong.push("no age of 3 hours with Fable");
 if (!old && ages.fable.length) wrong.push("an age with the fresh Fable");
 const line = tree.match(/Button\*? \[\d+,\d+ \d+x30\] "(Claude Code, [^"]*)"/)?.[1];
-if (line !== "Claude Code, 52%") wrong.push("the sidebar has more than the figure");
+// A card with a limit at the alert line says so in the sidebar too, whichever limit it is.
+const wantedLine = name === "low" ? "Claude Code, 52%, At the alert line" : "Claude Code, 52%";
+if (line !== wantedLine) wrong.push(`the sidebar does not say "${wantedLine}"`);
 
 // What the eye sees. The places are measured from the corner of the card on a screen of scale 1: the rings have their
 // middle at 112, 102.5; outside is the weekly limit, then Fable's, inside the 5-hour one. Below are the numbers, on the right.
