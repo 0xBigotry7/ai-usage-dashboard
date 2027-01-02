@@ -72,6 +72,9 @@ struct GaugeDial: View {
     let gauge: UsageGauge
     let arrangement: GaugeArrangement
     let color: (_ pool: Int, _ index: Int) -> Color
+    // Whether a ring was read longer ago than its card. Then it alone is dimmed;
+    // an old card dims the whole dial.
+    let isOlder: (GaugeRing) -> Bool
     let reading: GaugeReading
     @Binding var hovered: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -88,8 +91,9 @@ struct GaugeDial: View {
             )
             ZStack {
                 ForEach(layout.rings) { slot in
+                    let ring = gauge.pools[slot.pool].rings[slot.index]
                     RingMark(
-                        remaining: gauge.pools[slot.pool].rings[slot.index].remainingPercent,
+                        remaining: ring.remainingPercent,
                         color: color(slot.pool, slot.index),
                         lineWidth: slot.lineWidth * scale,
                         pace: reading.markers[slot.id],
@@ -98,7 +102,7 @@ struct GaugeDial: View {
                     )
                     .frame(width: slot.radius * 2 * scale, height: slot.radius * 2 * scale)
                     .position(x: inset.width + slot.center.x * scale, y: inset.height + slot.center.y * scale)
-                    .opacity(highlighted == nil || highlighted == slot.id ? 1 : 0.2)
+                    .opacity((highlighted == nil || highlighted == slot.id ? 1 : 0.2) * (isOlder(ring) ? 0.45 : 1))
                 }
                 ForEach(layout.labels) { label in
                     Text(tr(label.text))

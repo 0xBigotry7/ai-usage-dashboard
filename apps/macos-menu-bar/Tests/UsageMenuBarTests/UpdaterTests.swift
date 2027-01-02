@@ -364,6 +364,17 @@ final class UpdaterTests: XCTestCase {
         XCTAssertNil(UpdateCheck.offer(of: nil, current: "0.10.2", skipped: nil))
     }
 
+    // Updated in Terminal, the app still has the release on record that the old
+    // version found. "The latest release is 1.5.1" beside 1.6.0 would be wrong.
+    func testAReleaseTheAppIsAlreadyPastIsNotNamedAsTheLatest() {
+        XCTAssertNil(UpdateCheck.named(release("1.5.1"), current: "1.6.0"))
+        XCTAssertEqual(UpdateCheck.named(release("1.6.0"), current: "1.6.0")?.version, "1.6.0")
+        XCTAssertEqual(UpdateCheck.named(release("1.6.1"), current: "1.6.0")?.version, "1.6.1")
+        // Run from source, the app has no version of its own.
+        XCTAssertEqual(UpdateCheck.named(release("1.5.1"), current: "0")?.version, "1.5.1")
+        XCTAssertNil(UpdateCheck.named(nil, current: "1.6.0"))
+    }
+
     func testAVersionInstallsByItselfOnlyUnusedAndNotAfterItFailed() {
         XCTAssertTrue(UpdateCheck.installsByItself("0.10.3", mode: .install, inUse: false, failed: nil))
         XCTAssertFalse(UpdateCheck.installsByItself("0.10.3", mode: .install, inUse: true, failed: nil))

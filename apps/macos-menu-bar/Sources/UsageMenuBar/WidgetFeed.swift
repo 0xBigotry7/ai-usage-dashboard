@@ -17,6 +17,10 @@ struct WidgetLimit: Decodable, Equatable {
     let reset: String?
     let dayOnly: Bool
     var seconds: Double?
+    // Only of a limit with a reading of its own that is older than the plan's,
+    // as Claude's Fable can be: that it is old, and when it was read.
+    var stale: Bool?
+    var readAt: String?
 
     var resetDate: Date? { widgetReset(reset, dayOnly: dayOnly) }
 
@@ -127,7 +131,11 @@ struct WidgetPlan: Identifiable {
     let others: [WidgetLimit]
 
     var id: String { pool.id }
-    var stale: Bool { pool.stale }
+    // The plan's one figure is as old as the limit it is about.
+    var stale: Bool { pool.stale || lead.stale == true }
+    var readDate: Date? { lead.stale == true ? UsageTimestamp.parse(lead.readAt) : pool.readDate }
+    // Whether nobody here asks for that reading. Then its age is no warning.
+    var passive: Bool { pool.passive == true || !pool.stale }
     // Said of an old reading as well. Until its reset a limit only runs down,
     // so one that was low, used up or spent too fast is no better now. Only
     // that all is well can't be said of it any more.
@@ -196,7 +204,7 @@ struct WidgetReading {
     // collector away the line over the list says it for all, but for those
     // that were old already when it gave its last answer.
     func dates(_ plan: WidgetPlan) -> Bool {
-        guard plan.stale, offline else { return plan.stale }
+        guard plan.stale, offline, plan.lead.stale != true else { return plan.stale }
         guard let answered, let old = plan.pool.staleDate else { return false }
         return old <= answered
     }
@@ -212,15 +220,15 @@ struct WidgetReading {
             // plan. Its own reading is what the words go by.
             return WidgetHeading(words: first.pace.sentences(about: first.pool.name, part: first.lead.part) + [first.pace.line],
                                  marked: first.state.marked, old: first.stale,
-                                 time: first.stale ? first.pool.readDate ?? (offline ? answered : nil) : answered,
-                                 passive: first.pool.passive == true)
+                                 time: first.stale ? first.readDate ?? (offline ? answered : nil) : answered,
+                                 passive: first.stale && first.passive)
         }
         // The collector's answer dates the list only while it is away. An
         // answer of just now can be all old readings, and then they do.
         if offline || plans.allSatisfy(\.stale) {
             return WidgetHeading(words: [tr("Last reading")], old: true,
-                                 time: offline ? answered : plans.compactMap(\.pool.readDate).max(),
-                                 passive: plans.allSatisfy { $0.pool.passive == true })
+                                 time: offline ? answered : plans.compactMap(\.readDate).max(),
+                                 passive: plans.allSatisfy { offline ? $0.pool.passive == true : $0.passive })
         }
         let calm = plans.allSatisfy { !$0.stale && $0.state == .steady }
         return WidgetHeading(words: [calm ? tr("All on pace") : tr("Quota remaining")], old: false, time: answered)
@@ -244,8 +252,8 @@ struct WidgetHeading: Equatable {
 extension WidgetPlan {
     // How old its reading is.
     func age(at date: Date) -> String {
-        guard let read = pool.readDate, read < date else { return tr("Last reading") }
-        return readingAge(date.timeIntervalSince(read))
+        guard let readDate, readDate < date else { return tr("Last reading") }
+        return readingAge(date.timeIntervalSince(readDate))
     }
 
     // The lines under the number of a plan that stands alone: how it is doing,

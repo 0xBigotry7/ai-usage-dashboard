@@ -409,7 +409,7 @@ private struct WidgetSign: View {
         let old = plan.stale && dated
         if old || plan.state.marked {
             HStack(spacing: 4) {
-                if old { Self.old(size, passive: plan.pool.passive == true) }
+                if old { Self.old(size, passive: plan.passive) }
                 if plan.state.marked { Self.low(size) }
             }
         }
@@ -522,10 +522,10 @@ private struct WidgetRings: View {
         ZStack {
             ForEach(Array(plan.rings.enumerated()), id: \.offset) { index, limit in
                 WidgetArc(remaining: limit.remaining, tint: tint, line: line).padding(CGFloat(index) * (line + gap))
+                    .opacity(plan.pool.stale || limit.stale == true ? 0.45 : 1)
             }
         }
         .frame(width: side, height: side)
-        .opacity(plan.stale ? 0.45 : 1)
         .widgetAccentable()
     }
 }
@@ -587,7 +587,7 @@ extension WidgetPlan {
 
     // The colour of the line that says how the plan is doing.
     var tone: WidgetTone.Tone {
-        state.marked ? .alert : state == .fast || stale && pool.passive != true ? .warning : stale ? .quiet : .plain
+        state.marked ? .alert : state == .fast || stale && !passive ? .warning : stale ? .quiet : .plain
     }
 
     // Another of the plan's limits, beside the one that speaks for it: the

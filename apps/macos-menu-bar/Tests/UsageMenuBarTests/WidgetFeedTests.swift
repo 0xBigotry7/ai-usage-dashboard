@@ -173,6 +173,37 @@ final class WidgetFeedTests: XCTestCase {
         XCTAssertNil(away.plans.first?.pool.passive)
     }
 
+    // Claude's Fable limit has a reading of its own. Where it is the plan's one
+    // figure, the plan is as old as that.
+    func testALimitThatIsOlderThanItsPlanSaysSoWhereItLeads() throws {
+        func claude(_ left: Double) -> WidgetPool {
+            var fable = limit("Fable this week", left, 74)
+            (fable.stale, fable.readAt) = (true, stamp(-3))
+            return pool("claude", [limit("This week", 64, 74), fable], read: 1, good: 45)
+        }
+        let low = answer([claude(9)]), plan = try XCTUnwrap(low.plans.first)
+        XCTAssertEqual(plan.lead.caption, "Fable this week")
+        XCTAssertTrue(plan.stale)
+        XCTAssertTrue(low.dates(plan))
+        XCTAssertEqual(plan.lines(at: now), [plan.pace.line, plan.resetLine(at: now), readingAge(3 * 3_600)])
+        // Nobody here asks for it, so its age is no warning.
+        XCTAssertEqual(low.heading, WidgetHeading(words: try XCTUnwrap(low.heading).words, marked: true, old: true, time: now.addingTimeInterval(-3 * 3_600), passive: true))
+        // With nothing newer on the list, the line over it gives that age too.
+        var alone = claude(88)
+        alone.limits?.removeFirst()
+        XCTAssertEqual(answer([alone]).heading, WidgetHeading(words: [tr("Last reading")], old: true, time: now.addingTimeInterval(-3 * 3_600), passive: true))
+        // Behind a current limit it changes nothing.
+        let good = answer([claude(88)])
+        XCTAssertEqual(good.plans.first?.lead.caption, "This week")
+        XCTAssertEqual(good.plans.first?.stale, false)
+        XCTAssertEqual(good.heading, WidgetHeading(words: [tr("All on pace")], old: false, time: now))
+        // With the collector away it is still older than that last answer.
+        let away = WidgetReading(answer: nil, last: WidgetSnapshot(enabled: true, language: nil, pools: [claude(9)]), lastAt: now, now: now)
+        XCTAssertEqual(away.plans.first?.readDate, now.addingTimeInterval(-3 * 3_600))
+        XCTAssertEqual(away.plans.map { away.dates($0) }, [true])
+        XCTAssertEqual(away.heading?.passive, false)
+    }
+
     func testTheLinesUnderANumberSayWhatIsKnown() throws {
         func lines(_ limit: WidgetLimit, read minutes: Double = 1) -> [String] {
             let reading = answer([pool("codex", [limit], read: minutes)])

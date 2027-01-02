@@ -183,7 +183,9 @@ struct NotchIsland: View {
         let order = KeptOrder.decode(UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
         let ring = provider.gauge?.value.flatMap { gaugeArranged($0, order: order).rows.first?.ring }
         let expired = ring.flatMap { ringResetDate($0) }.map { $0 <= Date() } ?? false
-        let stale = provider.isStale(forExpiredWindow: expired)
+        // A limit older than its card is as old here as there, and no warning.
+        let older = ring.flatMap { provider.olderSource(of: $0, merged: store.mergedSources(into: provider.id)) } != nil
+        let stale = older || provider.isStale(forExpiredWindow: expired)
         let low = ring?.isLow(at: alertAtUsed) ?? false
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -203,7 +205,7 @@ struct NotchIsland: View {
             HStack(spacing: 5) {
                 if stale || provider.olderReading {
                     Image(systemName: "clock").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(stale && provider.passive != true ? Color.orange : Color.secondary)
+                        .foregroundStyle(stale && !older && provider.passive != true ? Color.orange : Color.secondary)
                 }
                 if low { LowMark(size: 10) }
                 // Dimmed as on its card, and so is the number unless it is low.
@@ -270,13 +272,15 @@ struct NotchIsland: View {
     private var verdict: (lines: [String], pace: LimitPace, old: Bool)? {
         guard !store.collectionStopped else { return nil }
         let now = Date()
-        let limits = plans.filter { $0.sourceKind != "manual" }.flatMap { provider -> [(plan: UsageProvider, part: String?, pace: LimitPace)] in
+        let limits = plans.filter { $0.sourceKind != "manual" }.flatMap { provider -> [(plan: UsageProvider, part: String?, pace: LimitPace, old: Bool)] in
             guard let (gauge, rows) = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id))) else { return [] }
-            return limitPaces(rows, merged: store.mergedSources(into: provider.id), alertAtUsed: alertAtUsed, now: now)
-                .filter(\.pace.isNews).map { (provider, gaugePart(gauge, pool: $0.row.pool, ring: $0.row.ring), $0.pace) }
+            let merged = store.mergedSources(into: provider.id)
+            return limitPaces(rows, merged: merged, alertAtUsed: alertAtUsed, now: now).filter(\.pace.isNews).map {
+                (provider, gaugePart(gauge, pool: $0.row.pool, ring: $0.row.ring), $0.pace, provider.isStale($0.row.ring, merged: merged, at: now))
+            }
         }
         guard let index = tightest(limits.map(\.pace)) else { return nil }
-        let (plan, part, pace) = limits[index], old = plan.isStale(at: now)
+        let (plan, part, pace, old) = limits[index]
         // A name of the user's own is not cut.
         if let name = plan.localCardName { return ([pace.sentence(about: [name, part].compactMap { $0 }.joined(separator: " "))], pace, old) }
         return (pace.sentences(about: plan.name, part: part, number: plan.accountNumber), pace, old)

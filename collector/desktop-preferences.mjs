@@ -198,9 +198,30 @@ function windowExpiry(window) {
   return NaN;
 }
 
+// Same staleness rule as the menu bar and the web dashboard: a manual
+// snapshot stays valid until its window ends; every other reading goes stale
+// with age.
+function staleAfter(provider) {
+  const remoteTTL = provider.sourceKind === "remote_snapshot" && provider.attentionAfterSeconds;
+  return Number.isFinite(remoteTTL) && remoteTTL > 0
+    ? Math.min(7200, remoteTTL) * 1000
+    : provider.id.startsWith("claude") ? CLAUDE_STALE_AFTER_MS : STALE_AFTER_MS;
+}
+const isStale = (provider, now) =>
+  provider.sourceKind !== "manual" && !(now - Date.parse(provider.updatedAt) <= staleAfter(provider));
+
+const isoTime = (value) => Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+
+// A limit is as old as its own reading. One that another source reads, as
+// Claude's Fable is, can be older than the plan it is a ring of.
+function olderThanPlan(ring, provider, providers, now) {
+  const source = ring.source !== provider.id && !isStale(provider, now) && providers.find((other) => other?.id === ring.source);
+  return source && isStale(source, now) ? { stale: true, readAt: isoTime(source.updatedAt) } : {};
+}
+
 // Every limit of a plan as its card draws it (gauge.mjs), for the widget's
 // rings and its line about pace: percentages, names of windows and times only.
-function widgetLimits(provider, now) {
+function widgetLimits(provider, now, providers) {
   const pools = Array.isArray(provider.gauge?.pools) ? provider.gauge.pools : [];
   return pools.flatMap(({ name, rings }, pool) => rings.filter((ring) => !(windowExpiry(ring) <= now)).map((ring) => ({
     pool, ...(pools.length > 1 && name ? { allowance: name } : {}), ...(ring.scope ? { scope: ring.scope } : {}),
@@ -208,13 +229,10 @@ function widgetLimits(provider, now) {
     remaining: Math.round(Math.max(0, Math.min(100, 100 - ring.usedPercent))),
     reset: ring.resetDate || ring.resetsAt || null, dayOnly: Boolean(ring.resetDate),
     ...(ring.durationSeconds ? { seconds: ring.durationSeconds } : {}),
+    ...olderThanPlan(ring, provider, providers, now),
   })));
 }
 
-// Same staleness rule as the menu bar and the web dashboard: a manual
-// snapshot stays valid until its window ends; every other reading goes stale
-// with age.
-//
 // The sandboxed widget can't read the app's settings, so the language comes
 // along with the reading, also when readings are off: it still says so.
 export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = null, hidden = []) {
@@ -238,28 +256,23 @@ export function widgetSnapshot(snapshot, enabled, now = Date.now(), language = n
     const expiry = windowExpiry(window);
     if (expiry <= now) continue;
     const readAt = Date.parse(provider.updatedAt);
-    const remoteTTL = provider.sourceKind === "remote_snapshot" && provider.attentionAfterSeconds;
-    const staleAfter = Number.isFinite(remoteTTL) && remoteTTL > 0
-      ? Math.min(7200, remoteTTL) * 1000
-      : provider.id.startsWith("claude") ? CLAUDE_STALE_AFTER_MS : STALE_AFTER_MS;
-    const ages = provider.sourceKind !== "manual";
     const staleAt = Math.min(
-      ages && Number.isFinite(readAt) ? readAt + staleAfter : Infinity,
+      provider.sourceKind !== "manual" && Number.isFinite(readAt) ? readAt + staleAfter(provider) : Infinity,
       window.resetDate && Number.isFinite(expiry) ? expiry : Infinity,
     );
     pools.push({
       id: provider.id, name: provider.name,
       remaining: Math.round(Math.max(0, Math.min(100, 100 - window.usedPercent))),
       reset: window.resetDate || window.resetsAt || null, dayOnly: Boolean(window.resetDate),
-      stale: ages && (!Number.isFinite(readAt) || now - readAt > staleAfter),
+      stale: isStale(provider, now),
       ...(provider.passive ? { passive: true } : {}),
       // WidgetKit may not ask again for a long time, so the widget is told
       // when this reading turns stale and can mark it by itself.
       staleAt: Number.isFinite(staleAt) ? new Date(staleAt).toISOString() : null,
-      readAt: Number.isFinite(readAt) ? new Date(readAt).toISOString() : null,
+      readAt: isoTime(provider.updatedAt),
       ...(typeof provider.plan === "string" ? { plan: provider.plan } : {}),
       ...(typeof provider.accent === "string" ? { accent: provider.accent } : {}),
-      limits: widgetLimits(provider, now),
+      limits: widgetLimits(provider, now, snapshot.providers),
     });
   }
   pools.sort((a,b) => Number(a.stale) - Number(b.stale) || a.remaining - b.remaining || a.id.localeCompare(b.id));
