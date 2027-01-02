@@ -69,7 +69,8 @@ names.on("message", (question, from) => {
   const parts = []; let at = 12;
   while (question[at]) { parts.push(question.subarray(at + 1, at + 1 + question[at]).toString("latin1")); at += question[at] + 1; }
   const name = parts.join("."), type = question.readUInt16BE(at + 1), ours = /(^|\.)first-start\.test$/i.test(name), known = ours && type === 1;
-  appendFileSync(join(DIR, ours ? "names-service.log" : "names.log"), `${clock(Date.now())} ${name} type ${type}\n`);
+  // macOS also asks a name server about itself (_dns.resolver.arpa), and at 127.0.0.69 that is nobody's question for Anthropic.
+  appendFileSync(join(DIR, address === "127.0.0.69" && !/anthropic|claude/i.test(name) ? "names-service.log" : "names.log"), `${clock(Date.now())} ${name} type ${type}\n`);
   const answer = Buffer.concat([question.subarray(0, at + 5), known ? Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 127, 0, 0, 68]) : Buffer.alloc(0)]);
   [ours ? 0x8580 : 0x8183, 1, known ? 1 : 0, 0, 0].forEach((value, i) => answer.writeUInt16BE(value, 2 + i * 2));
   names.send(answer, from.port, from.address);
