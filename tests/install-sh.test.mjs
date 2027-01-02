@@ -152,29 +152,39 @@ test("a download that breaks in the middle goes on from there", { skip: process.
   });
   await once(server.listen(0, "localhost"), "listening");
 
-  // Without the second between two tries.
-  await writeFile(at("part.sh"), source.replace(/main "\$@"\n$/, 'sleep() { :; }\ndownload "$1" "$2"\n'));
-  const download = (name, PATH = "/usr/bin:/bin") => run("/bin/sh", [at("part.sh"), `https://localhost:${server.address().port}/${name}`, at(name)], {
-    env: { PATH, HOME: sandbox, CURL_CA_BUNDLE: at("cert") },
+  // The curl of macOS 27.3, 8.14.1, forgets a failure if it was told to --retry
+  // and didn't: it ends with 0. This gives the curl of any Mac the same fault.
+  await writeFile(at("curl"), `#!/bin/sh
+    /usr/bin/curl "$@" && exit
+    code=$?
+    case " $* " in *" --retry "[1-9]*) exit 0 ;; esac
+    exit "$code"\n`, { mode: 0o755 });
+  // The seconds between two tries are only counted.
+  await writeFile(at("part.sh"), source.replace(/main "\$@"\n$/, 'sleep() { printf "%$1s" "" >>"$HOME/slept"; }\ndownload "$1" "$2"\n'));
+  const download = (name) => run("/bin/sh", [at("part.sh"), `https://localhost:${server.address().port}/${name}`, at(name)], {
+    env: { PATH: `${sandbox}:/usr/bin:/bin`, HOME: sandbox, CURL_CA_BUNDLE: at("cert") },
   });
   await download("app.zip");
   assert.equal(await readFile(at("app.zip"), "utf8"), body);
-  // What the server says it doesn't have is asked for once.
+  // What the server says it doesn't have isn't asked for ten times.
   asked.length = 0;
   await assert.rejects(download("none.zip"));
-  assert.deepEqual(asked, ["/none.zip"]);
+  assert.deepEqual(asked, ["/none.zip", "/none.zip", "/none.zip"]);
   // A server that can't go on in the middle: curl refuses, and it starts again.
   asked.length = 0;
   await download("whole.zip");
   assert.equal(await readFile(at("whole.zip"), "utf8"), body);
   assert.equal(asked.length, 3);
 
-  // How often curl is started, by what it ends with. 28 comes after more than a
-  // minute of silence, three times over, so ten of them would be half an hour.
-  for (const [code, tries] of [[22, 1], [28, 1], [56, 10]]) {
+  // How often curl is started and how long the script waits, by what curl ends
+  // with. 28 comes after more than a minute of silence, so not ten times. 6 is
+  // a Mac without a network, which may be back soon.
+  for (const [code, ...expected] of [[6, 10, 39], [22, 3, 2], [28, 3, 2], [56, 10, 9]]) {
     await writeFile(at("curl"), `#!/bin/sh\nprintf x >>"$HOME/tries"\nexit ${code}\n`, { mode: 0o755 });
-    await assert.rejects(download("app.zip", `${sandbox}:/usr/bin:/bin`));
-    assert.equal((await readFile(at("tries"), "utf8")).length, tries, `after curl's ${code}`);
+    await writeFile(at("slept"), "");
+    await assert.rejects(download("app.zip"));
+    const [tries, slept] = await Promise.all(["tries", "slept"].map((name) => readFile(at(name), "utf8")));
+    assert.deepEqual([tries.length, slept.length], expected, `after curl's ${code}`);
     await rm(at("tries"));
   }
 });

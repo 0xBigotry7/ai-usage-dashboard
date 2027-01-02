@@ -141,6 +141,9 @@ the version links below resolve once their tags are pushed.
   server can't. One break during a download ended it, with the words that
   BurnRings was not installed, even when the app was in place and only its
   Node.js was missing.
+- `install.sh` also goes on after a break on macOS 27.3, and with any other
+  `curl` 8.14. That version reports a broken download as complete, so the script
+  said that the app doesn't match its published SHA-256.
 - `install.sh` as an update leaves the copy that is still running alone and says
   to quit it and open BurnRings again. It brought that older copy to the front
   and said that BurnRings is open.

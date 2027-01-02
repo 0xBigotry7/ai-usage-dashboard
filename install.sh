@@ -117,15 +117,19 @@ check_this_mac() {
     fail "the app needs macOS 14 or later; this Mac has macOS $macos."
 }
 
-# Goes on where the line broke, at most nine times; --retry leaves that case out.
+# Goes on where the line broke, at most nine times. curl's own --retry stays off,
+# also when ~/.curlrc has one: with it, the curl 8.14.1 in macOS 27.3 ends with 0
+# after a download that broke, as if all of it were there.
 download() {
   tries=0
   until curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-    --retry 2 --continue-at - --output "$2" "$1"; do
+    --retry 0 --continue-at - --output "$2" "$1"; do
     case "$?" in
-      # 22: the server has answered, for example that there is no such file.
-      # 28: it can't be reached, and --retry has waited for it three times.
-      22 | 28) return 1 ;;
+      # 5, 6: no address for the name. A lost network has 40 seconds to come back.
+      5 | 6) sleep 3 ;;
+      # 22: the server answers with an error. 28: it can't be reached, which takes
+      # more than a minute to show. Both are tried three times.
+      22 | 28) tries=$((tries + 3)) ;;
       # 33: it only gives the whole file, so the next try starts from zero.
       33) rm -f "$2" ;;
     esac
