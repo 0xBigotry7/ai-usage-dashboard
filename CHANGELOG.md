@@ -107,6 +107,12 @@ the version links below resolve once their tags are pushed.
   **Claude Code executable** under **Sources**.
 - An older Fable limit on a current Claude card no longer counts as a source that
   needs attention.
+- An older Fable limit no longer looks as current as the Claude card it is on.
+  Its ring is dimmed, its number grey with a small clock, and the card says how
+  old it is. Where Fable stands for the whole plan, the menu bar, the sidebar,
+  the notch and the widget mark it as old too.
+- After an update in Terminal, **General** no longer names the version before as
+  the latest release.
 
 - The dot beside the burn rate kept the whole window busy while it was open,
   which made other animations stutter.

@@ -203,6 +203,18 @@ struct UsageProvider: Decodable, Identifiable {
         return now.timeIntervalSince(updatedDate) > threshold
     }
 
+    // A limit is as old as its own reading. One that another source reads, as
+    // Claude's Fable is, can be hours older than the card it is a ring on. This
+    // is that source then; nil where the card's own age holds for the limit.
+    func olderSource(of ring: GaugeRing, merged: [UsageProvider], at now: Date = Date()) -> UsageProvider? {
+        guard let source = merged.first(where: { $0.id == ring.source }), source.isStale(at: now), !isStale(at: now) else { return nil }
+        return source
+    }
+
+    func isStale(_ ring: GaugeRing, merged: [UsageProvider], at now: Date = Date()) -> Bool {
+        isStale(at: now) || olderSource(of: ring, merged: merged, at: now) != nil
+    }
+
     var isDegraded: Bool {
         isDegraded(at: Date())
     }
@@ -3202,12 +3214,13 @@ private struct PlanDetail: View {
 
     // The detail page's list of limits, one block per ring, in kept order.
     private func limits(_ gauge: UsageGauge, _ rows: [GaugeRow], reading: GaugeReading) -> some View {
-        let palette = GaugePalette(provider: provider, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
+        let palette = GaugePalette(provider: provider, merged: merged, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
         return VStack(alignment: .leading, spacing: 12) {
             GaugeDial(
                 gauge: gauge,
                 arrangement: gaugeArrangement(gauge, stored: storedArrangement),
                 color: palette.ring,
+                isOlder: { palette.older($0) != nil },
                 reading: reading,
                 hovered: $highlighted,
                 onTap: { slot in
@@ -3223,14 +3236,17 @@ private struct PlanDetail: View {
                                        now: reading.now, format: localizedShortDuration)
                 let active = reading.focused?.slot == row.slot
                 let color = palette.ring(pool: row.pool, index: row.index)
+                let older = palette.older(row.ring)
+                let left = formatPercent(row.ring.remainingPercent)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(gaugeHeroCaption(gauge, pool: row.pool, ring: row.ring)).font(.system(size: 13))
                         Spacer(minLength: 6)
-                        if palette.isLow(row.ring) { LowMark() }
-                        Text(formatPercent(row.ring.remainingPercent))
+                        palette.sign(row.ring)
+                        Text(left)
                             .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                             .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
+                            .accessibilityLabel([left, older.map(cardFreshness)].compactMap { $0 }.joined(separator: ", "))
                     }
                     ResetBar(share: reading.markers[row.slot]?.timeRemaining ?? clock.share, color: color, height: 6, projection: reading.projections[row.slot])
                     if let projection = reading.projections[row.slot] {
@@ -3251,6 +3267,7 @@ private struct PlanDetail: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(active ? 0.08 : 0)))
                 .padding(.horizontal, -6)
                 .contentShape(Rectangle())
+                .help(older.map(olderNote) ?? "")
                 .onTapGesture { reading.togglePin(row) }
                 .onHover { inside in
                     if inside { highlighted = row.slot } else if highlighted == row.slot { highlighted = nil }
@@ -3361,6 +3378,8 @@ struct LowMark: View {
 // in every state; only the number of a limit at the alert line leaves it.
 struct GaugePalette {
     let provider: UsageProvider
+    // Sources whose only limit is a ring on this card.
+    var merged: [UsageProvider] = []
     let gauge: UsageGauge?
     // The used share, in percent, at which a limit takes the alert colour.
     let alertAtUsed: Double
@@ -3391,7 +3410,19 @@ struct GaugePalette {
     // What is left of a limit, in figures. An old one is grey, since it is not
     // what is left now. A low one stays red: there can only be less.
     func number(pool: Int, ring: GaugeRing) -> Color {
-        provider.isStale && !isLow(ring) ? .secondary : text(pool: pool, ring: ring)
+        provider.isStale(ring, merged: merged) && !isLow(ring) ? .secondary : text(pool: pool, ring: ring)
+    }
+
+    func older(_ ring: GaugeRing) -> UsageProvider? { provider.olderSource(of: ring, merged: merged) }
+
+    // The sign beside that figure: a low limit's, or a clock where the reading
+    // is older than the card. On an old card the clock is under the bar.
+    @ViewBuilder func sign(_ ring: GaugeRing, size: CGFloat = 11, clock: Bool = true) -> some View {
+        if isLow(ring) {
+            LowMark(size: size)
+        } else if clock, older(ring) != nil {
+            Image(systemName: "clock").font(.system(size: size, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
     }
 }
 
@@ -3413,11 +3444,18 @@ func headlineRemaining(_ provider: UsageProvider) -> Double? {
     headlineRemaining(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))
 }
 
+private func headlineRing(_ provider: UsageProvider) -> GaugeRing? {
+    keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows.first?.ring
+}
+
+// Whether that limit was read too long ago to look current.
+func headlineIsStale(_ provider: UsageProvider, merged: [UsageProvider]) -> Bool {
+    headlineRing(provider).map { provider.isStale($0, merged: merged) } ?? provider.isStale
+}
+
 // Whether that limit is at the alert line, as its card has it.
 func headlineIsLow(_ provider: UsageProvider, alertAtUsed: Double) -> Bool {
-    if let ring = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows.first?.ring {
-        return ring.isLow(at: alertAtUsed)
-    }
+    if let ring = headlineRing(provider) { return ring.isLow(at: alertAtUsed) }
     guard let window = provider.primaryWindow, let used = window.usedPercent else { return false }
     return used >= alertAtUsed && !window.isExpired()
 }
@@ -3474,6 +3512,14 @@ private func cardFreshness(_ provider: UsageProvider) -> String {
     return provider.sourceKind == "manual" ? tr("Updated %@", localDateTime(date)) : freshnessText(date)
 }
 
+// The tooltip of a limit that is older than its card: its age, the time itself
+// and what brings a newer one.
+private func olderNote(_ source: UsageProvider) -> String {
+    [cardFreshness(source), source.updatedDate.map { tr("Updated %@", localDateTime($0)) },
+     source.passive == true && source.id.hasPrefix("claude") ? tr("Open /usage in Claude Code to update.") : nil]
+        .compactMap { $0 }.joined(separator: "\n")
+}
+
 // One plan as a card: its rings, the number that matters most, every other
 // limit on a line of its own, then when it resets and what was used today.
 // Every card is the same size whatever it holds.
@@ -3526,7 +3572,7 @@ struct GaugeCard: View {
     private var arrangedGauge: (gauge: UsageGauge, rows: [GaugeRow])? { keptGauge(provider, order: storedOrder) }
     private var gauge: UsageGauge? { arrangedGauge?.gauge }
     private var palette: GaugePalette {
-        GaugePalette(provider: provider, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
+        GaugePalette(provider: provider, merged: merged, gauge: gauge, alertAtUsed: alertAtUsed, dark: colorScheme == .dark)
     }
     private var tint: Color { palette.tint }
     private var update: ToolUpdate? { sources.update(for: provider) }
@@ -3551,6 +3597,7 @@ struct GaugeCard: View {
                     gauge: gauge,
                     arrangement: gaugeArrangement(gauge, stored: storedArrangement),
                     color: ringColor,
+                    isOlder: { palette.older($0) != nil },
                     reading: reading,
                     hovered: $highlighted,
                     onTap: { slot in
@@ -3565,7 +3612,8 @@ struct GaugeCard: View {
                 // Its numbers go grey instead: faint text is hard to read, and
                 // the line under the bar says how old they are.
                 readouts(gauge, rows: rows, reading: reading)
-                    .overlay(alignment: .bottomLeading) { if rows.count < 4 { keepCurrent } }
+                    // Midway between a third line and the rule under it.
+                    .overlay(alignment: .bottomLeading) { if rows.count < 4 { keepCurrent.offset(y: 6) } }
             } else {
                 fallback
             }
@@ -3687,15 +3735,10 @@ struct GaugeCard: View {
             ForEach(Array(shown.enumerated()), id: \.element.key) { position, row in
                 Group {
                     if position == 0 {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(gaugeHeroCaption(gauge, pool: row.pool, ring: row.ring))
-                                .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
-                                .foregroundStyle(row.key == marked ? ringColor(pool: row.pool, index: row.index) : Color.secondary)
-                            Spacer(minLength: 6)
-                            if palette.isLow(row.ring) { LowMark(size: 13) }
-                            Text(formatPercent(row.ring.remainingPercent))
-                                .font(.system(size: 24, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
+                        // The clock only where the name keeps its size beside it.
+                        ViewThatFits(in: .horizontal) {
+                            headline(gauge, row, marked: row.key == marked, clock: true)
+                            headline(gauge, row, marked: row.key == marked, clock: false)
                         }
                         .frame(height: readoutHeroHeight)
                     } else {
@@ -3705,7 +3748,7 @@ struct GaugeCard: View {
                                 .foregroundStyle(row.key == marked ? ringColor(pool: row.pool, index: row.index) : Color.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
-                            if palette.isLow(row.ring) { LowMark(size: 9.5) }
+                            palette.sign(row.ring, size: 9.5)
                             Text(formatPercent(row.ring.remainingPercent))
                                 .fontWeight(.semibold).monospacedDigit()
                                 .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
@@ -3724,6 +3767,7 @@ struct GaugeCard: View {
                 .padding(.horizontal, -5)
                 .opacity(draggedRow == row.key ? 0.35 : 1)
                 .contentShape(Rectangle())
+                .help(palette.older(row.ring).map(olderNote) ?? "")
                 .onHover { hover(row, $0) }
                 .onTapGesture { choose(row, reading) }
                 .gesture(rowDrag(row, in: rows, shown: shown.count))
@@ -3733,6 +3777,19 @@ struct GaugeCard: View {
         .coordinateSpace(name: readoutSpace)
         .animation(.easeOut(duration: 0.18), value: storedOrder)
         .animation(.easeOut(duration: 0.2), value: marked)
+    }
+
+    private func headline(_ gauge: UsageGauge, _ row: GaugeRow, marked: Bool, clock: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(gaugeHeroCaption(gauge, pool: row.pool, ring: row.ring))
+                .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
+                .foregroundStyle(marked ? ringColor(pool: row.pool, index: row.index) : Color.secondary)
+            Spacer(minLength: 6)
+            palette.sign(row.ring, size: 13, clock: clock)
+            Text(formatPercent(row.ring.remainingPercent))
+                .font(.system(size: 24, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(palette.number(pool: row.pool, ring: row.ring))
+        }
     }
 
     private let readoutHeroHeight: CGFloat = 30
@@ -3881,8 +3938,9 @@ struct GaugeCard: View {
                 .lineLimit(1).minimumScaleFactor(0.82)
                 .frame(maxWidth: .infinity, minHeight: 19, maxHeight: 19, alignment: .leading)
                 // Beside the age of an old reading, the time itself.
-                .help([provider.lastObservation ? provider.updatedDate.map { tr("Updated %@", localDateTime($0)) } : nil,
-                       provider.message.map(trCollectorMessage)].compactMap { $0 }.joined(separator: "\n"))
+                .help(olderLimit(reading).map { olderNote($0.source) }
+                    ?? [provider.lastObservation ? provider.updatedDate.map { tr("Updated %@", localDateTime($0)) } : nil,
+                        provider.message.map(trCollectorMessage)].compactMap { $0 }.joined(separator: "\n"))
         }
         .padding(.top, 6)
     }
@@ -3897,9 +3955,17 @@ struct GaugeCard: View {
                 Text(savedHint ?? cardFreshness(provider))
             }
             .foregroundStyle(provider.needsAttention ? AnyShapeStyle(warningText) : AnyShapeStyle(.secondary))
+        } else if let (row, source) = olderLimit(reading) {
+            // Behind a name there is no room for the date of a cycle that is
+            // over; the tooltip has it.
+            let over = source.primaryWindow?.isExpired(now: reading.now) == true
+            HStack(spacing: 4) {
+                Image(systemName: "clock").font(.system(size: 10))
+                Text(named(row, over ? tr("Previous cycle") : cardFreshness(source)))
+            }
+            .foregroundStyle(.secondary)
         } else if let (row, pace) = speaker(reading) {
-            let line = paceLine(row, pace)
-            Text(line).foregroundStyle(pace.state.marked ? alertText : pace.state == .fast ? warningText : .secondary)
+            Text(named(row, pace.line)).foregroundStyle(pace.state.marked ? alertText : pace.state == .fast ? warningText : .secondary)
         } else {
             Text(verbatim: " ")
         }
@@ -3914,10 +3980,21 @@ struct GaugeCard: View {
         return pace.state == .steady && !pace.measured ? nil : (row, pace)
     }
 
+    // The limit under the pointer, or else the one the bar is on, where it is
+    // older than the card: the line gives its age then.
+    private func olderLimit(_ reading: GaugeReading) -> (row: GaugeRow, source: UsageProvider)? {
+        guard let rows = arrangedGauge?.rows, let row = reading.focused ?? currentRow(rows),
+              let source = palette.older(row.ring) else { return nil }
+        // A bar that stays on the first line must not keep a warning about
+        // another limit from being seen.
+        if reading.focused == nil, current == nil, let (other, pace) = speaker(reading), other.key != row.key, pace.state != .steady { return nil }
+        return (row, source)
+    }
+
     // Any limit but the one that heads the card is named.
-    private func paceLine(_ row: GaugeRow, _ pace: LimitPace) -> String {
-        guard let gauge, row.key != arrangedGauge?.rows.first?.key else { return pace.line }
-        return phrases([gaugeRowLabel(gauge, pool: row.pool, ring: row.ring), pace.line])
+    private func named(_ row: GaugeRow, _ words: String) -> String {
+        guard let gauge, row.key != arrangedGauge?.rows.first?.key else { return words }
+        return phrases([gaugeRowLabel(gauge, pool: row.pool, ring: row.ring), words])
     }
 
     // How long until a limit resets: a bar that starts full and runs down,
@@ -4043,13 +4120,14 @@ struct GaugeCard: View {
                 let pace = reading.markers["\(poolIndex)-\(index)"]
                 let forecast = reading.projections["\(poolIndex)-\(index)"]?.descriptionText
                 return gaugeLongName(gauge, pool: poolIndex, ring: ring) + " " + tr("%@ remaining", formatPercent(ring.remainingPercent))
+                    + (palette.older(ring).map { ", " + cardFreshness($0) } ?? "")
                     + ", " + ringResetText(ring, capitalized: false, now: reading.now)
                     + (pace.map { ", " + $0.targetText + ", " + $0.gapText } ?? "")
                     + (forecast.map { ", " + $0 } ?? "")
             }
         }
         // Of an old reading only bad news can still be said.
-        let pace = speaker(reading).flatMap { provider.isStale && $0.1.state == .steady ? nil : paceLine($0.0, $0.1) }
+        let pace = speaker(reading).flatMap { provider.isStale && $0.1.state == .steady ? nil : named($0.0, $0.1.line) }
         return (limits + [pace, cardFreshness(provider)].compactMap { $0 }).joined(separator: ", ")
     }
 }
@@ -5685,7 +5763,8 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
                     var picture = menuBar == nil ? window.picture() : nil
                     if let menuBar {
                         NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
-                            let item = menuBarImage(menuBarPlans(store.menuBarProviders, leastLeftOnly: menuBar == "notched"))
+                            let item = menuBarImage(menuBarPlans(store.menuBarProviders, leastLeftOnly: menuBar == "notched"),
+                                                    merged: { store.mergedSources(into: $0) })
                             let ground = NSImage(size: item.size)
                             ground.lockFocus()
                             NSColor.windowBackgroundColor.setFill()
@@ -6126,12 +6205,13 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
         let screen = button.window?.screen ?? NSScreen.screens.first
         let plans = menuBarPlans(store.menuBarProviders, leastLeftOnly: screen?.auxiliaryTopRightArea != nil)
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            button.image = menuBarImage(plans)
+            button.image = menuBarImage(plans, merged: { store.mergedSources(into: $0) })
         }
         button.attributedTitle = NSAttributedString(string: "")
         button.imagePosition = .imageOnly
         let order = UserDefaults.standard.string(forKey: KeptOrder.cardsKey) ?? ""
-        button.toolTip = menuBarSummary(inKeptOrder(store.cards(in: .menuBar), order, accountsTogether: true))
+        button.toolTip = menuBarSummary(inKeptOrder(store.cards(in: .menuBar), order, accountsTogether: true),
+                                        merged: { store.mergedSources(into: $0) })
         button.setAccessibilityLabel(button.toolTip ?? store.displayName)
         statusItem?.length = NSStatusItem.variableLength
     }
@@ -6140,13 +6220,14 @@ private final class UsageMenuBarDelegate: NSObject, NSApplicationDelegate, UNUse
 // The menu bar item in words, for its tooltip and for VoiceOver: what is left
 // of each plan. A plan with no limit, such as an API billed by use, has
 // nothing left to name and is left out; nil when no plan is.
-func menuBarSummary(_ plans: [UsageProvider]) -> String? {
+func menuBarSummary(_ plans: [UsageProvider], merged: (String) -> [UsageProvider] = { _ in [] }) -> String? {
     let lines = plans.compactMap { plan -> String? in
         guard plan.state == "ready" else {
             return "\(plan.nameBesideMark): \(plan.isAwaited ? plan.awaitedText : tr("Unavailable"))"
         }
         guard let left = headlineRemaining(plan) else { return nil }
-        return "\(plan.nameBesideMark): " + tr("%@ left", formatPercent(left)) + (plan.isStale ? " (\(tr("Stale")))" : "")
+        let stale = headlineIsStale(plan, merged: merged(plan.id))
+        return "\(plan.nameBesideMark): " + tr("%@ left", formatPercent(left)) + (stale ? " (\(tr("Stale")))" : "")
     }
     return lines.isEmpty ? nil : lines.joined(separator: "\n")
 }
@@ -6220,14 +6301,15 @@ func menuBarPlans(_ plans: [UsageProvider], leastLeftOnly: Bool) -> [UsageProvid
 // where a source has several, and what is left of the limit its card leads
 // with. Drawn in the colours of the appearance in force.
 @MainActor
-func menuBarImage(_ plans: [UsageProvider]) -> NSImage {
+func menuBarImage(_ plans: [UsageProvider], merged: (String) -> [UsageProvider] = { _ in [] }) -> NSImage {
     let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-    let values = plans.map { provider -> (UsageProvider, String) in
+    let values = plans.map { provider -> (provider: UsageProvider, value: String, stale: Bool) in
         let value = provider.state == "ready" ? formatPercent(headlineRemaining(provider)) : "—"
-        return (provider, value + (provider.state == "ready" && provider.isStale ? "*" : ""))
+        let stale = provider.state == "ready" && headlineIsStale(provider, merged: merged(provider.id))
+        return (provider, value + (stale ? "*" : ""), stale)
     }
     let width = values.reduce(CGFloat(8)) { total, item in
-        total + 18 + 4 + (item.1 as NSString).size(withAttributes: [.font: font]).width + 10
+        total + 18 + 4 + (item.value as NSString).size(withAttributes: [.font: font]).width + 10
     }
     let image = NSImage(size: NSSize(width: max(width, 36), height: 24))
     image.lockFocus()
@@ -6235,7 +6317,7 @@ func menuBarImage(_ plans: [UsageProvider]) -> NSImage {
     if values.isEmpty {
         ("AI" as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: NSColor.labelColor])
     }
-    for (provider, value) in values {
+    for (provider, value, stale) in values {
         let mark = NSRect(x: x, y: 3, width: 18, height: 18)
         (BrandAssets.image(for: provider.id) ?? NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: provider.name))?.draw(in: mark)
         // The marks are single-colour; tint them like the text so they
@@ -6261,7 +6343,7 @@ func menuBarImage(_ plans: [UsageProvider]) -> NSImage {
         x += 22
         let color: NSColor = provider.isAwaited ? .secondaryLabelColor
             : provider.state != "ready" ? .systemRed : provider.needsAttention ? .systemOrange
-            : provider.isStale ? .secondaryLabelColor : .labelColor
+            : stale ? .secondaryLabelColor : .labelColor
         (value as NSString).draw(at: NSPoint(x: x, y: 4), withAttributes: [.font: font, .foregroundColor: color])
         x += (value as NSString).size(withAttributes: [.font: font]).width + 10
     }

@@ -336,7 +336,8 @@ struct WindowSidebar: View {
         let line = Double(store.notificationThreshold), own = headlineIsLow(provider, alertAtUsed: line)
         let rows = keptGauge(provider, order: UserDefaults.standard.string(forKey: KeptOrder.ringsKey(provider.id)))?.rows ?? []
         return Trailing(text: formatPercent(headlineRemaining(provider)), color: own ? alertText : .secondary,
-                        low: own || rows.contains { $0.ring.isLow(at: line) }, old: provider.isStale,
+                        low: own || rows.contains { $0.ring.isLow(at: line) },
+                        old: headlineIsStale(provider, merged: store.mergedSources(into: provider.id)),
                         clock: provider.needsAttention ? warningText : .secondary)
     }
 
