@@ -82,12 +82,12 @@ struct NotchIsland: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(KeptOrder.cardsKey) private var cardOrder = ""
-    private var planStacks: [CardStackGroup] { cardStacks(store.cardProviders, order: cardOrder) }
+    private var planStacks: [CardStackGroup] { cardStacks(store.cards(in: .notch), order: cardOrder) }
     private var plans: [UsageProvider] { planStacks.flatMap(\.cards) }
     private var tickerPlans: [UsageProvider] {
         plans.filter { $0.state == "ready" && $0.gauge?.value != nil }
     }
-    private var prepaid: [UsageProvider] { store.presentedProviders.filter { $0.isPrepaid && $0.state == "ready" } }
+    private var prepaid: [UsageProvider] { store.presentedProviders.filter { $0.isPrepaid && $0.state == "ready" && store.isShown($0, in: .notch) } }
     private var openHeight: CGFloat { NotchMetrics.openHeight(notchHeight: state.notchHeight, scale: state.scale) }
     private var alertAtUsed: Double { Double(store.notificationThreshold) }
 
@@ -314,7 +314,8 @@ struct NotchIsland: View {
     // The cards and the line under them.
     @ViewBuilder private func cardsAndFooter(byDay: Bool) -> some View {
         if plans.isEmpty {
-            Text(tr("No plans to show yet")).font(.system(size: 12 * state.scale)).foregroundStyle(.secondary)
+            Text(store.cardProviders.isEmpty ? tr("No plans to show yet") : CardPlace.allHiddenText)
+                .font(.system(size: 12 * state.scale)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity).frame(height: gaugeCardHeight * state.scale)
                 .padding(.top, 8)
         } else {
@@ -733,7 +734,7 @@ final class NotchPanelController {
             state.notchHeight = NotchPlace.standInHeight
         }
         state.isOpen = !ears
-        state.tick = store.cardProviders.filter { $0.state == "ready" && $0.gauge?.value != nil }.count
+        state.tick = store.cards(in: .notch).filter { $0.state == "ready" && $0.gauge?.value != nil }.count
         state.scale = CardSize.stored(UserDefaults.standard.string(forKey: CardSize.preferenceKey)).scale
         state.panelWidth = NotchMetrics.openWidth(scale: state.scale, screenWidth: 1470)
         let size = ears

@@ -29,6 +29,17 @@ test("widget exposes quota fields only and honors disabled, missing and expired 
   assert.deepEqual(widgetSnapshot(snapshot,true,now).pools,[{id:"demo",name:"Demo",remaining:83,reset:"2030-01-02T00:00:00Z",dayOnly:false,stale:false,staleAt:"2030-01-01T00:10:00.000Z",readAt:"2030-01-01T00:00:00.000Z",limits:[]}]);
 });
 
+test("widget leaves out the cards hidden in the app, plans and balances alike", async () => {
+  const now = Date.parse("2030-01-01T00:00:00Z");
+  const plan = (id) => ({ id, name: id, updatedAt: new Date(now).toISOString(), state: "ready", windows: [{ id: "weekly", usedPercent: 10, resetsAt: "2030-01-02T00:00:00Z" }] });
+  const balance = { id: "deepseek--cloud1", name: "DeepSeek", updatedAt: new Date(now).toISOString(), state: "ready", billing: "prepaid", balance: { value: 5, currency: "USD" }, windows: [] };
+  const snapshot = { providers: [plan("codex"), plan("codex--cloud1"), balance] };
+  assert.match(JSON.stringify(widgetSnapshot(snapshot, true, now)), /codex--cloud1.*deepseek--cloud1/s);
+  const answer = JSON.stringify(widgetSnapshot(snapshot, true, now, null, ["codex--cloud1", "deepseek--cloud1"]));
+  assert.match(answer, /"codex"/);
+  assert.doesNotMatch(answer, /cloud1/);
+});
+
 // WidgetFeedTests.swift reads an answer of this shape.
 test("widget gets every limit of a card, and nothing private along with them", () => {
   const now = Date.parse("2030-01-01T00:00:00Z");

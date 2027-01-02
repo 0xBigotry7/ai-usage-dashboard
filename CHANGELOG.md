@@ -27,6 +27,11 @@ the version links below resolve once their tags are pushed.
   from one computer. A click on a group closes it or opens it again.
   Pay-as-you-go sources are a group too, each with its balance, and can be
   renamed there.
+- **Show in** chooses where an account's card appears: the overview, the notch
+  panel, desktop widgets and the menu bar. It is on the account's page, and in
+  the menu of a right-click on the account or on its group in the sidebar. A
+  hidden account is read as before and still notifies, and the sidebar always
+  lists it.
 
 ### Changed
 

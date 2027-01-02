@@ -49,6 +49,28 @@ final class DeviceMarksTests: XCTestCase {
         XCTAssertEqual(names.presenting(claude).cardTitle, "Main")
     }
 
+    func testACardIsHiddenInOnePlaceOnly() {
+        var hidden = HiddenCards(defaults: defaults)
+        hidden.set(true, "a", in: .notch)
+        hidden.set(true, "a", in: .notch)
+        hidden = HiddenCards(defaults: defaults)
+        XCTAssertTrue(hidden.contains("a", in: .notch))
+        XCTAssertFalse(hidden.contains("a", in: .menuBar))
+        XCTAssertFalse(hidden.contains("b", in: .notch))
+        hidden.set(false, "a", in: .notch)
+        XCTAssertFalse(HiddenCards(defaults: defaults).contains("a", in: .notch))
+    }
+
+    func testTheWidgetsListSurvivesSavingAndOldSettingsHaveNone() throws {
+        var choices = try JSONDecoder().decode(DesktopChoices.self, from: Data(#"{"version":1}"#.utf8))
+        XCTAssertEqual(choices.widgetHidden, [])
+        choices.widgetHidden = ["a"]
+        let kept = try JSONDecoder().decode(DesktopChoices.self, from: JSONEncoder().encode(choices))
+        XCTAssertEqual(kept.widgetHidden, ["a"])
+        let edited = Data(#"{"version":1,"widgetHidden":["a",7,null,"b"]}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(DesktopChoices.self, from: edited).widgetHidden, ["a", "b"])
+    }
+
     func testSidebarFoldersFollowTheCardsAndPutDevicesLast() throws {
         let plans = try [
             card("codex", "OpenAI Codex"), card("claude--cloud012345abcdef", "Claude Code", alias: "Mac"),

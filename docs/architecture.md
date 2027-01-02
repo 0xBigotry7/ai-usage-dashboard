@@ -339,7 +339,7 @@ in `apps/macos-menu-bar/Sources/UsageMenuBar`:
 | `ResetCalendarPage.swift` and the other `Reset*.swift` | NextReset, local recovery matching, and the opt-in public reset feed |
 | `SettingsPage.swift`, `SourcesPage.swift`, `AboutLine.swift` | Settings |
 | `LeaguePage.swift` and the other `League*.swift` | [BurnBoard](league.md) |
-| `DeviceMarks.swift` | Names and marks of synced computers, groups in the sidebar |
+| `DeviceMarks.swift` | Names and marks of synced computers, where each card shows, groups in the sidebar |
 | `DesktopPreferences.swift`, `Accounts.swift` | The settings file shared with the collector; telling accounts apart |
 | `Localization.swift`, `Translations.swift` | Languages; also compiled into the widget |
 | `MarkMotion.swift`, `AppIcon.swift` | The moving marks and the app icon, drawn in code |

@@ -171,7 +171,9 @@ struct WindowSidebar: View {
         .contextMenu {
             if group.kind == .device, let first = group.plans.first {
                 DeviceMenu(store: store, provider: first)
+                Divider()
             }
+            PlacesMenu(store: store, providers: group.plans)
         }
     }
 
@@ -690,7 +692,8 @@ struct OverviewStatusStrip: View {
         let threshold = Double(store.notificationThreshold)
         let alerts = limits.filter { $0.ring.usedPercent >= threshold }
         let alertPlans = Set(alerts.map(\.provider.id)).count
-        let sources = plans.count + prepaid.count
+        // What is read, wherever it is shown.
+        let sources = store.cardProviders.count + store.providers.filter(\.isPrepaid).count
         let time = store.lastUpdated.map { $0.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) }
         cell(tr("Collector"), value: health.word, valueColor: health.color == .green || health.stopped ? .primary : health.color,
              caption: health.stopped ? time.map { tr("Data from %@", $0) } ?? health.long
