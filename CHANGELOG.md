@@ -11,6 +11,8 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-02
+
 ### Upgrading
 
 - Did you add a second Claude Code account in the Mac app with 1.5.0 or 1.5.1?
@@ -1258,7 +1260,8 @@ the version links below resolve once their tags are pushed.
   receipt time, so a pusher with a skewed clock cannot write history rows
   dated in the future.
 
-[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/0xBigotry7/burnrings/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.6.0
 [1.5.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.5.1
 [1.5.0]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.5.0
 [1.4.1]: https://github.com/0xBigotry7/burnrings/releases/tag/v1.4.1
