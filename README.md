@@ -222,7 +222,7 @@ The sidebar gives dedicated views for **Overview**, every **Source**, **Pay-as-y
 
 ### More Native Details
 
-- **Multiple accounts per provider** — BurnRings detects common separate Codex homes. On Mac, rename accounts from the sidebar and reorder their cards under **Display → Card order**. You can also specify CLI folders or API keys ([guide](docs/configuration.md#several-accounts-of-one-source)).
+- **Multiple accounts per provider** — BurnRings detects common separate Codex homes. On Mac, rename and group accounts in the sidebar, and reorder their cards under **Display → Card order**. You can also specify CLI folders or API keys ([guide](docs/configuration.md#several-accounts-of-one-source)).
 - **Desktop Widgets & Menu Bar Popover** — small, medium, and large macOS widgets with rings and provider marks, plus optional menu bar icons.
 - **Eight Languages** — English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Arabic (full RTL), Spanish, and French.
 - **Per-Source Collection Methods** — Local-only passive reads, active account queries, or local-first with refresh on staleness ([guide](apps/macos-menu-bar/README.md#choose-a-quota-method)).

@@ -275,6 +275,11 @@ use the pencil at the top of its page. The cards synced from another computer
 carry its mark. The page of such an account names the computer, for all its
 cards, and sets the mark: a cloud, a kind of computer or the logo of its system.
 
+The window's sidebar groups the accounts of one source, and the cards synced
+from one computer. Click a group to close it or open it again. A closed group
+still has the sign of an account at the alert line. Pay-as-you-go sources are a
+group too, each with its balance. Right-click one there to rename it.
+
 To add a Claude Code, Codex or Grok account, choose it under **Sources → Add
 source → Another account**, or open the source's details and choose **Add
 account…**. Each account signs in to a folder of its own. Copy the command into

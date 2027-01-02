@@ -2,7 +2,7 @@ import SwiftUI
 
 // Accounts read on another device and brought here by Cloud Sync: which
 // device one is from, the mark that says so and what the device is called. All
-// of it stays on this Mac.
+// of it stays on this Mac. Then the folders that the sidebar puts accounts in.
 
 // What stands in the top corner of a cloud account's mark. A cloud until the
 // user picks the kind of machine or the system it runs.
@@ -159,7 +159,7 @@ struct AccountMenu: View {
     }
 }
 
-// The part about the device of a synced account.
+// The part about the device, which the device's own line has by itself.
 struct DeviceMenu: View {
     @ObservedObject var store: UsageStore
     let provider: UsageProvider
@@ -244,5 +244,40 @@ struct DeviceSettings: View {
         .help(mark.title)
         .accessibilityLabel(mark.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+// The accounts in the sidebar, in folders: a source's own ones under the
+// source, and those of another device under that device, whatever their
+// source. The sources come first. Both kinds are in the order of the cards, so
+// moving a card moves its folder.
+struct SidebarGroup: Identifiable {
+    enum Kind { case source, device }
+    let id: String
+    let kind: Kind
+    var plans: [UsageProvider]
+
+    // One account needs no folder around it.
+    var folds: Bool { plans.count > 1 }
+
+    static func groups(_ plans: [UsageProvider]) -> [SidebarGroup] {
+        var groups: [SidebarGroup] = []
+        for plan in plans {
+            let id = plan.deviceID.map { "device:" + $0 } ?? accountBaseID(plan.id)
+            if let index = groups.firstIndex(where: { $0.id == id }) { groups[index].plans.append(plan) }
+            else { groups.append(SidebarGroup(id: id, kind: plan.deviceID == nil ? .source : .device, plans: [plan])) }
+        }
+        return groups.filter { $0.kind == .source } + groups.filter { $0.kind == .device }
+    }
+}
+
+// Which folders of the sidebar are closed.
+enum ClosedFolders {
+    static let key = "windowSidebarClosed"
+
+    static func toggled(_ id: String, in stored: String) -> String {
+        var ids = KeptOrder.decode(stored)
+        if ids.contains(id) { ids.removeAll { $0 == id } } else { ids.append(id) }
+        return KeptOrder.encode(ids)
     }
 }

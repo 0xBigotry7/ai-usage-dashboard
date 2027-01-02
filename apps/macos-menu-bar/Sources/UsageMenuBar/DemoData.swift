@@ -290,9 +290,9 @@ func menuBarDemoData(state: String? = nil, linked: Bool = false, say: (String) -
             card["updatedAt"] = iso.string(from: now.addingTimeInterval(-hours * 3_600))
             return card
         }
-        let (mini, rack) = ("b55ba9155369", "0c41d2e7f680")
-        providers.insert(synced(providers[0], "claude", "Claude Code", mini, "macOS Device · b55b", hours: 1), at: 2)
-        providers.append(synced(antigravity, "antigravity", "Antigravity", mini, "macOS Device · b55b", hours: 1))
+        let (mini, rack) = ("1a2b3c4d5e6f", "0c41d2e7f680")
+        providers.insert(synced(providers[0], "claude", "Claude Code", mini, "macOS Device · 1a2b", hours: 1), at: 2)
+        providers.append(synced(antigravity, "antigravity", "Antigravity", mini, "macOS Device · 1a2b", hours: 1))
         providers.append(synced(codex, "codex", "OpenAI Codex", rack, "Linux Device · 0c41", hours: 5))
         codex["sourceName"] = "OpenAI Codex"
         codex["accountNumber"] = 1

@@ -23,6 +23,7 @@ struct WindowSidebar: View {
     @ObservedObject private var updates = Updater.shared
     @ObservedObject private var resetFeed = ResetFeed.shared
     @ObservedObject private var resetAlerts = ResetAnnouncementAlertState.shared
+    @AppStorage(ClosedFolders.key) private var closedFolders = ""
     @State private var pointed: String?
     @State private var edgePointed = false
     @Environment(\.colorScheme) private var colorScheme
@@ -53,6 +54,19 @@ struct WindowSidebar: View {
         return provider.nameBesideMark
     }
 
+    // Under its device a plan needs no more than its source's name.
+    private static func lineName(_ provider: UsageProvider, in group: SidebarGroup) -> String {
+        group.folds && group.kind == .device ? provider.localCardName ?? provider.plainName : planName(provider)
+    }
+
+    private static func folderName(_ group: SidebarGroup) -> String {
+        guard let first = group.plans.first else { return "" }
+        return group.kind == .device ? first.accountLabel ?? first.name : first.plainName
+    }
+
+    // How far the lines in a folder stand in.
+    private static let indent: CGFloat = 16
+
     private var rail: Bool { width <= SidebarWidth.rail }
     // Dragged narrower than the names need, the names get the sign's room.
     private var signOnIcon: Bool { width < 200 }
@@ -66,16 +80,13 @@ struct WindowSidebar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     if !rail { brand }
                     item(.overview, tr("Overview")) { SidebarSymbol(symbol: "square.grid.2x2", tint: .primary, lit: $0) }
-                    ForEach(plans) { provider in
-                        item(.detail(provider.id), Self.planName(provider), full: provider.cardTitle, trailing: left(provider)) {
-                            SidebarMark(provider: provider, lit: $0)
+                    ForEach(SidebarGroup.groups(plans)) { group in
+                        if group.folds, !rail { folder(group) }
+                        if rail || !group.folds || isOpen(group.id) {
+                            ForEach(group.plans) { plan($0, in: group) }
                         }
-                        .simultaneousGesture(TapGesture(count: 2).onEnded { store.renaming = Renaming(provider) })
-                        .contextMenu { AccountMenu(store: store, provider: provider) }
                     }
-                    if !prepaid.isEmpty {
-                        item(.prepaid, tr("Pay-as-you-go"), trailing: Self.balance(prepaid)) { SidebarSymbol(symbol: "creditcard", tint: .primary, lit: $0) }
-                    }
+                    if !prepaid.isEmpty { balances }
                     heading(tr("Details"))
                     item(.history, tr("History")) { SidebarSymbol(symbol: "chart.line.uptrend.xyaxis", tint: .primary, lit: $0) }
                     item(.resets, "NextReset", amberDot: hasUnreadOfficialReset) {
@@ -126,6 +137,62 @@ struct WindowSidebar: View {
         }
     }
 
+    private func isOpen(_ folder: String) -> Bool { !KeptOrder.decode(closedFolders).contains(folder) }
+
+    private func toggle(_ folder: String) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { closedFolders = ClosedFolders.toggled(folder, in: closedFolders) }
+    }
+
+    private func plan(_ provider: UsageProvider, in group: SidebarGroup) -> some View {
+        item(.detail(provider.id), Self.lineName(provider, in: group), full: provider.cardTitle,
+             indent: group.folds && !rail ? Self.indent : 0, trailing: left(provider)) {
+            SidebarMark(provider: provider, lit: $0)
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { store.renaming = Renaming(provider) })
+        .contextMenu { AccountMenu(store: store, provider: provider) }
+    }
+
+    // A folder says no percentage: its accounts do, once it is open. Closed,
+    // it has the sign one of them would have, and the plate of an open page.
+    private func folder(_ group: SidebarGroup) -> some View {
+        let open = isOpen(group.id)
+        let holdsPage = group.plans.contains { page == .detail($0.id) }
+        let low = group.plans.contains { left($0).low }
+        return row(id: "folder." + group.id, selected: !open && holdsPage, title: Self.folderName(group),
+                   trailing: !open && low ? Trailing(text: "", low: true) : nil, open: open, go: { toggle(group.id) }) { lit in
+            if group.kind == .device, let first = group.plans.first {
+                DeviceGlyph(mark: first.deviceMark ?? .cloud, size: 15)
+                    .foregroundStyle(lit ? .primary : .secondary)
+                    .frame(width: 20, height: 20)
+            } else if let first = group.plans.first {
+                SidebarMark(provider: first, lit: lit, numbered: false)
+            }
+        }
+        .contextMenu {
+            if group.kind == .device, let first = group.plans.first {
+                DeviceMenu(store: store, provider: first)
+            }
+        }
+    }
+
+    // Every balance has its line; they share one page, which each line opens.
+    @ViewBuilder private var balances: some View {
+        let id = "prepaid", open = isOpen(id)
+        row(id: "folder." + id, selected: page == .prepaid, title: tr("Pay-as-you-go"), trailing: nil,
+            open: rail ? nil : open, go: {
+            if rail { page = .prepaid } else { toggle(id) }
+        }) { SidebarSymbol(symbol: "creditcard", tint: .primary, lit: $0) }
+        if open, !rail {
+            ForEach(prepaid) { provider in
+                row(id: "prepaid." + provider.id, selected: false, title: provider.cardTitle, indent: Self.indent,
+                    trailing: provider.state == "ready" ? provider.balance.map { Trailing(text: formatBalance($0)) } : Trailing(text: "—", color: alertText),
+                    go: { page = .prepaid }) { SidebarMark(provider: provider, lit: $0) }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { store.renaming = Renaming(provider) })
+                    .contextMenu { AccountMenu(store: store, provider: provider) }
+            }
+        }
+    }
+
     // The width at which no name is cut short: the widest line, with the
     // room `row` puts around it. Rounded up, so that a balance gaining a
     // digit does not move the page.
@@ -139,8 +206,12 @@ struct WindowSidebar: View {
         let league = UserDefaults.standard.bool(forKey: "League.feature.enabled") ? ["BurnBoard"] : []
         let pages = [tr("Overview"), tr("History"), "NextReset"] + league + SettingsSection.allCases.map(\.title)
         let widest = max(pages.map { line($0) }.max() ?? 0,
-                         plans.map { line(Self.planName($0), formatPercent(100), sign: true) }.max() ?? 0,
-                         prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), balance(prepaid)?.text))
+                         SidebarGroup.groups(plans).flatMap { group in
+                             (group.folds ? [line(folderName(group), " ", sign: true)] : [])
+                                 + group.plans.map { line(lineName($0, in: group), formatPercent(100), sign: true) + (group.folds ? indent : 0) }
+                         }.max() ?? 0,
+                         prepaid.map { line($0.cardTitle, $0.balance.map(formatBalance)) + indent }.max() ?? 0,
+                         prepaid.isEmpty ? 0 : line(tr("Pay-as-you-go"), " "))
         return min(SidebarWidth.widest, max(200, (widest / 10).rounded(.up) * 10))
     }
 
@@ -184,22 +255,22 @@ struct WindowSidebar: View {
         }
 
         var spoken: String {
-            ([text] + (low ? [tr("At the alert line")] : []) + (old ? [tr("Last reading")] : [])).joined(separator: ", ")
+            ((text.isEmpty ? [] : [text]) + (low ? [tr("At the alert line")] : []) + (old ? [tr("Last reading")] : [])).joined(separator: ", ")
         }
     }
 
-    private func item<Icon: View>(_ target: PanelPage, _ title: String, full: String? = nil,
+    private func item<Icon: View>(_ target: PanelPage, _ title: String, full: String? = nil, indent: CGFloat = 0,
                                   trailing: Trailing? = nil, amberDot: Bool = false,
                                   @ViewBuilder icon: (Bool) -> Icon) -> some View {
-        row(id: String(describing: target), selected: page == target, title: title, full: full,
+        row(id: String(describing: target), selected: page == target, title: title, full: full, indent: indent,
             trailing: trailing, amberDot: amberDot, go: { page = target }, icon: icon)
     }
 
     // `full` is the name to give in the tooltip and to VoiceOver, where the
     // icon says part of it. `icon` is told whether to light up: under the
-    // pointer, or the open page.
-    private func row<Icon: View>(id: String, selected: Bool, title: String, full: String? = nil,
-                                 trailing: Trailing?, amberDot: Bool = false,
+    // pointer, or the open page. `open` is set for a folder.
+    private func row<Icon: View>(id: String, selected: Bool, title: String, full: String? = nil, indent: CGFloat = 0,
+                                 trailing: Trailing?, amberDot: Bool = false, open: Bool? = nil,
                                  go: @escaping () -> Void, @ViewBuilder icon: (Bool) -> Icon) -> some View {
         let spoken = full ?? title
         return Button(action: go) {
@@ -232,8 +303,14 @@ struct WindowSidebar: View {
                         // In a sidebar dragged narrow the name gives way.
                         .fixedSize()
                     }
+                    if let open {
+                        Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(open ? (layoutDirection == .rightToLeft ? -90 : 90) : 0))
+                            .frame(width: 12)
+                    }
                 }
             }
+            .padding(.leading, indent)
             .padding(.horizontal, rail ? 0 : 8)
             .frame(maxWidth: .infinity, minHeight: 30, alignment: rail ? .center : .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(selected ? 0.1 : pointed == id ? 0.05 : 0)))
@@ -245,6 +322,7 @@ struct WindowSidebar: View {
         }
         .help(spoken)
         .accessibilityLabel(trailing.map { spoken + ", " + $0.spoken } ?? spoken)
+        .accessibilityValue(open.map { tr($0 ? "Expanded" : "Collapsed") } ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -258,11 +336,6 @@ struct WindowSidebar: View {
         return Trailing(text: formatPercent(headlineRemaining(provider)), color: own ? alertText : .secondary,
                         low: own || rows.contains { $0.ring.isLow(at: line) }, old: provider.isStale,
                         clock: provider.needsAttention ? warningText : .secondary)
-    }
-
-    private static func balance(_ prepaid: [UsageProvider]) -> Trailing? {
-        guard prepaid.count == 1, let balance = prepaid.first?.balance else { return nil }
-        return Trailing(text: formatBalance(balance))
     }
 
     // Calm live status on the left (click to refresh, or open Sources if paused
@@ -432,6 +505,7 @@ struct SidebarSymbol: View {
 struct SidebarMark: View {
     let provider: UsageProvider
     let lit: Bool
+    var numbered = true
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -446,7 +520,7 @@ struct SidebarMark: View {
         }
         .foregroundStyle(lit ? AnyShapeStyle(brand) : AnyShapeStyle(.secondary))
         .frame(width: 20, height: 20)
-        .accountBadge(provider.accountNumber, size: 11, fill: badge, overhang: 1.5)
+        .accountBadge(numbered ? provider.accountNumber : nil, size: 11, fill: badge, overhang: 1.5)
         .deviceBadge(provider.deviceMark, size: 12, fill: badge, overhang: 2.5)
         .animation(.easeOut(duration: 0.12), value: lit)
     }

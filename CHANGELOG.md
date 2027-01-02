@@ -23,6 +23,10 @@ the version links below resolve once their tags are pushed.
   from. Names stay on this Mac.
 - Synced cards have the mark of the computer they come from. Choose a cloud, a
   kind of computer or the logo of its system on the card's page.
+- The window's sidebar groups the accounts of one source, and the cards synced
+  from one computer. A click on a group closes it or opens it again.
+  Pay-as-you-go sources are a group too, each with its balance, and can be
+  renamed there.
 
 ### Changed
 
