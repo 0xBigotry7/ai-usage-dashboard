@@ -213,6 +213,13 @@ enum UpdateCheck {
         return latest
     }
 
+    // The release to name beside the version that runs: not one it is already
+    // past, as the one on record is for a while after an update in Terminal.
+    static func named(_ latest: UpdateOffer?, current: String) -> UpdateOffer? {
+        guard let latest, !isNewer(current, than: latest.version) else { return nil }
+        return latest
+    }
+
     // Whether a version found is installed without being asked for: only in
     // that mode, only while nobody is at the app, since installing closes its
     // windows, and not a version that has already failed to install.
@@ -1208,8 +1215,9 @@ struct UpdateSettings: View {
         guard updater.offer == nil else { return tr("Checked %@", when) }
         // Its date shows why there is nothing newer: work that has not been
         // released yet is not an update.
-        // With no release on record there is nothing to be up to date with.
-        guard let latest = updater.latest else { return tr("Checked %@", when) }
+        // With no release on record, or only one older than this copy, there is
+        // nothing to be up to date with.
+        guard let latest = UpdateCheck.named(updater.latest, current: updater.current) else { return tr("Checked %@", when) }
         guard let released = latest.publishedAt else { return tr("Checked %@ · up to date", when) }
         return tr("Checked %@ · the latest release is %@, from %@", when, latest.version,
                   released.formatted(.dateTime.month().day().locale(locale)))

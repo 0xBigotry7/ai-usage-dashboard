@@ -88,6 +88,24 @@ test("widget is told which part of a plan a limit is about", () => {
   });
 });
 
+test("widget is told which limit is older than its plan", () => {
+  const now = Date.parse("2030-01-01T00:00:00Z");
+  const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
+  const windows = [{ id: "weekly", label: "Weekly", usedPercent: 20, resetsAt: "2030-01-04T02:00:00Z", durationSeconds: 604_800 }];
+  const claude = (account, card, fable) => [
+    { id: `claude${account}`, name: "Claude Code", state: "ready", updatedAt: ago(card), windows },
+    { id: `claude-fable${account}`, name: "Claude Fable", state: "ready", updatedAt: ago(fable), windows },
+  ];
+  const ages = (...providers) => Object.fromEntries(widgetSnapshot({ providers: withGauges(providers.flat()) }, true, now).pools
+    .map(({ id, stale, limits }) => [id, [stale, ...limits.map((limit) => limit.stale ? limit.readAt : null)]]));
+  // The status line brings no Fable limit, so that one may be hours older.
+  assert.deepEqual(ages(claude("", 1, 180)), { claude: [false, null, ago(180)] });
+  assert.deepEqual(ages(claude("", 1, 44)), { claude: [false, null, null] });
+  // Of an old plan everything is old, and the plan says so.
+  assert.deepEqual(ages(claude("", 180, 180)), { claude: [true, null, null] });
+  assert.deepEqual(ages(claude("", 1, 1), claude("--work", 1, 300)), { claude: [false, null, null], "claude--work": [false, null, ago(300)] });
+});
+
 test("widget gets the language picked in the app, also while its readings are off", async () => {
   const file = join(await mkdtemp(join(tmpdir(), "usage-hub-desktop-")), "desktop-connections.json");
   const read = async (settings) => {

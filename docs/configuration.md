@@ -369,7 +369,8 @@ Where it cannot help:
 
 - Claude Code hands limits over only in a terminal, on a Claude subscription
   and after the first reply of a session. The Fable limit is not among them; it
-  still comes from the last `/usage`.
+  still comes from the last `/usage`. Once that is 45 minutes old, the card dims
+  this limit and says how old it is.
 - A project or an organization with a status line of its own comes first. There,
   nothing arrives.
 - With any status line, Claude Code stops showing some hints in its footer, such
